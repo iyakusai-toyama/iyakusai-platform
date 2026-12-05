@@ -147,7 +147,9 @@ export interface YayoiLedgerExportResponse {
 /**
  * What the import does with a 弥生 journal of the file:
  * - new: written (a 収入・支出・移動・付け替え, an item 未払・未収, or the payment of items);
- * - mismatch: does not fit yet: choose (組む・科目を決める・あとで・基盤で記録済み), then preview again;
+ * - mismatch: does not fit yet, or may be money the book has already (the same amount on its day, made here and not in
+ *   弥生: the parallel run's double entry): choose (組む・科目を決める・あとで・基盤で記録済み・新しく取り込む), then
+ *   preview again;
  * - ours: sent from here ([KB J-…] of the old books, [KB T-…] of the single-entry book): not written;
  * - duplicate: twice in the file, or imported already;
  * - changed: imported already and changed in 弥生 since: shown with what it became here, not changed here (仮の扱い,
@@ -177,10 +179,13 @@ export const YAYOI_IMPORT_ACTION_LABELS: Record<YayoiImportAction, string> = {
 export const YAYOI_JOURNAL_SHAPES = ['tx', 'accrual', 'settlement', 'other'] as const;
 export type YayoiJournalShape = (typeof YAYOI_JOURNAL_SHAPES)[number];
 
-/** What a person may choose for a journal: 組む and 科目を決める for a settlement only. */
-export const YAYOI_IMPORT_CHOICES = ['pair', 'categorize', 'later', 'matched'] as const;
+/**
+ * What a person may choose for a journal: 組む and 科目を決める for a settlement only; 新しく取り込む for a journal the book
+ * may have already (maybe_recorded).
+ */
+export const YAYOI_IMPORT_CHOICES = ['pair', 'categorize', 'later', 'matched', 'asNew'] as const;
 export type YayoiImportChoice = (typeof YAYOI_IMPORT_CHOICES)[number];
-export const YAYOI_IMPORT_CHOICE_LABELS: Record<YayoiImportChoice, string> = { pair: '組む', categorize: '科目を決める', later: 'あとで', matched: '基盤で記録済み' };
+export const YAYOI_IMPORT_CHOICE_LABELS: Record<YayoiImportChoice, string> = { pair: '組む', categorize: '科目を決める', later: 'あとで', matched: '基盤で記録済み', asNew: '新しく取り込む' };
 
 /**
  * A person's choice for a journal of the file, by its `ref` (the row's):
@@ -190,13 +195,16 @@ export const YAYOI_IMPORT_CHOICE_LABELS: Record<YayoiImportChoice, string> = { p
  * - later: not now;
  * - matched: the same money as these transactions of the book together (one, or several: a settlement in 弥生 of
  *   advances the book paid back one by one); their amounts add up to the journal's. Each gives its 発生 for an
- *   accrual, its 決済 for a settlement, both for a 収入・支出 journal, the whole for a 移動・付け替え.
+ *   accrual, its 決済 for a settlement, both for a 収入・支出 journal, the whole for a 移動・付け替え;
+ * - asNew: a journal the book may have already (maybe_recorded) is other money: imported as new (組む・科目を決める on a
+ *   settlement say so too).
  */
 export type YayoiImportDecision =
   | { kind: 'pair'; ref: string; itemRefs: string[] }
   | { kind: 'categorize'; ref: string; categoryId: string; accrualDate?: string }
   | { kind: 'later'; ref: string }
-  | { kind: 'matched'; ref: string; txIds: string[] };
+  | { kind: 'matched'; ref: string; txIds: string[] }
+  | { kind: 'asNew'; ref: string };
 
 /** Sent with the file, the same to the preview and to the import (the multipart field `choices`, as JSON). */
 export interface YayoiImportChoices {
@@ -208,9 +216,11 @@ export interface YayoiImportChoices {
 /**
  * Why a journal does not fit: the conversion's reasons (books-conversion.ts), and account_kind (a new 科目 whose kind
  * is not chosen yet), account_inactive (a 科目 set not to be used), closed_period (on or before the closing day),
- * invalid_row (the single-entry book's input rules: a 相手先 too long, …).
+ * invalid_row (the single-entry book's input rules: a 相手先 too long, …), maybe_recorded (the book has a transaction of
+ * the same amount on its day that 弥生 does not have yet, or for a settlement item payments of that day adding up to it:
+ * in the parallel run of 弥生 and the book, most likely the same money entered in both).
  */
-export type YayoiImportMismatchReason = MismatchReason | 'account_kind' | 'account_inactive' | 'closed_period' | 'invalid_row';
+export type YayoiImportMismatchReason = MismatchReason | 'account_kind' | 'account_inactive' | 'closed_period' | 'invalid_row' | 'maybe_recorded';
 
 /**
  * A transaction of the book a journal may be the same money as (基盤で記録済み): the same amount on the same day (日付

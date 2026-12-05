@@ -225,6 +225,7 @@ export function categoryGroupsFor(accounts: readonly AccountView[], prefer: 'inc
 /** A person's choice in words. */
 export function decisionWords(d: YayoiImportDecision, row: YayoiImportRowView, p: YayoiLedgerImportPreview, accountName: (id: string) => string): string {
   if (d.kind === 'later') return 'あとで（今回は入れません。次に同じ仕訳を読むと、また出ます）';
+  if (d.kind === 'asNew') return '新しく取り込む（基盤の同じ金額の取引とは別のお金）';
   if (d.kind === 'categorize') return `組まずに「${accountName(d.categoryId)}」の取引にする（発生日 ${d.accrualDate ?? row.date ?? '弥生の日付'}）`;
   if (d.kind === 'pair') {
     const items = itemsOf(p);

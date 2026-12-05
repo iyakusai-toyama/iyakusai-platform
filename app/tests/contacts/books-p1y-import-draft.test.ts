@@ -90,6 +90,8 @@ describe('the choices sent', () => {
     expect(sameDecision({ kind: 'categorize', ref: 'r', categoryId: 'ac_1' }, { kind: 'categorize', ref: 'r', categoryId: 'ac_1', accrualDate: '2026-01-02' })).toBe(false);
     expect(sameDecision(null, undefined)).toBe(true);
     expect(sameDecision({ kind: 'later', ref: 'r' }, null)).toBe(false);
+    expect(sameDecision({ kind: 'asNew', ref: 'r' }, { kind: 'asNew', ref: 'r' })).toBe(true);
+    expect(sameDecision({ kind: 'asNew', ref: 'r' }, { kind: 'later', ref: 'r' })).toBe(false);
   });
 
   it('lists the new 科目 whose kind is to be chosen, and keeps those chosen', () => {
