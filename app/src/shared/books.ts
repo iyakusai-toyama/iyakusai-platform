@@ -721,7 +721,8 @@ export interface YayoiExportPlan {
 
 export interface YayoiImportRow {
   line: number;
-  action: 'new' | 'duplicate' | 'ours' | 'unreadable';
+  /** replaces: the same payment as a journal made here (手入力・入金から), which is withdrawn for 弥生's (2026-12-05). */
+  action: 'new' | 'replaces' | 'duplicate' | 'ours' | 'unreadable';
   date: string | null;
   amountYen: number | null;
   memo: string;

@@ -237,7 +237,11 @@ function ImportForm({ onImported }: { onImported: () => void }) {
         setPreview(res);
         setAccountKinds({});
       } else {
-        setDone(kind === 'journals' ? `${res.counts.new} 件の仕訳を取り込みました。` : '期首残高を取り込みました。');
+        setDone(
+          kind === 'journals'
+            ? `${res.counts.new + res.counts.replaces} 件の仕訳を取り込みました。${res.counts.replaces > 0 ? `そのうち ${res.counts.replaces} 件は、ここで記帳した同じ取引の仕訳を取り消して置き換えました。` : ''}`
+            : '期首残高を取り込みました。',
+        );
         setPreview(null);
         setFile(null);
         setInputKey((n) => n + 1);
@@ -264,7 +268,9 @@ function ImportForm({ onImported }: { onImported: () => void }) {
   const kindsMissing = unknownNames.filter((n) => !accountKinds[n]).length;
   const problems = preview?.rows.filter((r) => r.action === 'unreadable') ?? [];
   const changes = preview?.rows.filter((r) => r.action === 'new' && r.reason) ?? [];
-  const canImport = preview !== null && kindsMissing === 0 && (kind === 'openings' ? preview.counts.new > 0 : preview.counts.new + preview.counts.ours > 0);
+  const replaced = preview?.rows.filter((r) => r.action === 'replaces') ?? [];
+  const toImport = preview ? preview.counts.new + preview.counts.replaces : 0;
+  const canImport = preview !== null && kindsMissing === 0 && (kind === 'openings' ? preview.counts.new > 0 : toImport + preview.counts.ours > 0);
 
   return (
     <div className="pay-form books-import" data-testid="yayoi-import">
@@ -312,8 +318,13 @@ function ImportForm({ onImported }: { onImported: () => void }) {
             {kind === 'journals' ? (
               <>
                 <li>
-                  取り込む仕訳 <strong>{preview.counts.new} 件</strong>
+                  取り込む仕訳 <strong>{toImport} 件</strong>
                 </li>
+                {preview.counts.replaces > 0 && (
+                  <li data-testid="yayoi-replaces-count">
+                    そのうち、ここで記帳した仕訳と同じ取引 <strong>{preview.counts.replaces} 件</strong>（ここの仕訳を取り消して、弥生の仕訳に置き換えます）
+                  </li>
+                )}
                 <li>もう帳簿にある仕訳 {preview.counts.duplicate} 件（入れません）</li>
                 <li>ここから書き出した仕訳 {preview.counts.ours} 件（弥生の伝票番号だけ控えます）</li>
               </>
@@ -325,6 +336,19 @@ function ImportForm({ onImported }: { onImported: () => void }) {
             {problems.length > 0 && <li className="books-over">読めない行 {problems.length} 行（入れません）</li>}
             <li className="hint">文字コード: {preview.encoding === 'shift_jis' ? 'Shift_JIS（弥生の標準）' : 'UTF-8'}</li>
           </ul>
+          {replaced.length > 0 && (
+            <details className="books-more" open data-testid="yayoi-replaces">
+              <summary>ここで記帳した仕訳と同じ取引（{replaced.length} 件）</summary>
+              <p className="hint">同じ日・同じ口座・同じ金額の仕訳です。取り込むと、ここの仕訳は取り消され、付いていた領収書と入金確認の記帳は弥生の仕訳に移ります。</p>
+              <ul className="pay-plan">
+                {replaced.map((r) => (
+                  <li key={r.line}>
+                    {r.line} 行目 · {r.date} · {r.amountYen === null ? '' : yen(r.amountYen)} · {r.memo} — {r.reason}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {changes.length > 0 && (
             <details className="books-more">
               <summary>弥生で変わった仕訳（{changes.length} 件）</summary>
@@ -351,8 +375,10 @@ function ImportForm({ onImported }: { onImported: () => void }) {
           )}
           {unknownNames.length > 0 && (
             <fieldset className="books-forms books-kind-pick" data-testid="yayoi-kinds">
-              <legend>名前から種類が分からない科目</legend>
-              <p className="hint">種類を選ぶと取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で直せます。</p>
+              <legend>種類を選んでほしい科目</legend>
+              <p className="hint">
+                名前から種類が分からない科目と、名前と使われ方が食い違う科目（名前は「〜費用」なのに入金にだけ使われている、など）です。種類を選ぶと取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で直せます。
+              </p>
               {unknownNames.map((n) => (
                 <label key={n} className="books-kind-line">
                   <span>
@@ -392,7 +418,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
           {kindsMissing > 0 && <p className="hint">上で種類をあと {kindsMissing} つ選ぶと取り込めます。</p>}
           <div className="actions">
             <button type="button" disabled={busy || !canImport} onClick={() => void send(false)} data-testid="yayoi-import-run">
-              {busy ? '取り込んでいます…' : kind === 'openings' ? '期首残高を取り込む' : preview.counts.new === 0 ? '弥生の伝票番号を控える' : `${preview.counts.new} 件を取り込む`}
+              {busy ? '取り込んでいます…' : kind === 'openings' ? '期首残高を取り込む' : toImport === 0 ? '弥生の伝票番号を控える' : `${toImport} 件を取り込む`}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               やめる

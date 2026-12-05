@@ -67,9 +67,9 @@ import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
 import { TX_ID } from '../../shared/books-ledger.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
-import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
+import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type JournalRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
-import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv } from './yayoi.js';
+import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv, type ParsedJournal } from './yayoi.js';
 import { registerYayoiLedgerRoutes } from './yayoi-ledger/routes.js';
 
 // Books (会計の帳簿, 2026-11-05), at /api/books in the committee mailbox's app (its people and sign-in). Permissions,
@@ -243,6 +243,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         return `領収書を付けました（${s('name')}）`;
       case 'receipt_removed':
         return `領収書を外しました（${s('name')}）`;
+      case 'receipt_moved':
+        return `領収書を ${s('from')} から移しました`;
       default:
         for (const text of historyTexts) {
           const words = text(h);
@@ -857,20 +859,39 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   /**
    * The kind of an account first met in a 弥生 file, from its 科目 name: an account of the same name already here (a
-   * new 補助科目 takes its 科目's kind), else what the name says. Null when neither tells.
+   * new 補助科目 takes its 科目's kind), else what the name says. Null when neither tells, or when the name says 支出 but
+   * the file only credits it (収入 and only debits it): 弥生's 科目 names can mislead ("出展団体費用" for the fees the groups
+   * pay in, 2026-12-05), so a person chooses.
    */
-  const kindOfNew = (accountName: string): AccountGuess | null => {
+  const kindOfNew = (accountName: string, usage?: Map<string, { debit: number; credit: number }>): AccountGuess | null => {
     const same = store.accountNamed(accountName);
-    return same ? { kind: same.kind, group: same.grp, money: same.money === 1 } : guessAccount(accountName);
+    if (same) return { kind: same.kind, group: same.grp, money: same.money === 1 };
+    const guess = guessAccount(accountName);
+    const used = usage?.get(accountName);
+    if (guess && used && ((guess.kind === 'expense' && used.credit > 0 && used.debit === 0) || (guess.kind === 'income' && used.debit > 0 && used.credit === 0))) return null;
+    return guess;
+  };
+
+  /** How often each 科目 of a 弥生 file is debited and credited. */
+  const accountUsage = (journals: ParsedJournal[]): Map<string, { debit: number; credit: number }> => {
+    const out = new Map<string, { debit: number; credit: number }>();
+    for (const j of journals) {
+      for (const l of j.lines) {
+        const u = out.get(l.account) ?? { debit: 0, credit: 0 };
+        u[l.side] += 1;
+        out.set(l.account, u);
+      }
+    }
+    return out;
   };
 
   /** Each new account's kind, with what the preview chose for the names nothing told; refused while one is missing. */
-  function settleKinds(accounts: YayoiImportResponse['newAccounts'], chosen: Map<string, AccountKind>): Map<string, AccountGuess> {
+  function settleKinds(accounts: YayoiImportResponse['newAccounts'], chosen: Map<string, AccountKind>, usage?: Map<string, { debit: number; credit: number }>): Map<string, AccountGuess> {
     const out = new Map<string, AccountGuess>();
     const missing = new Set<string>();
     for (const a of accounts) {
       if (out.has(a.name)) continue;
-      const known = kindOfNew(a.name);
+      const known = kindOfNew(a.name, usage);
       const pick = chosen.get(a.name);
       if (known) out.set(a.name, known);
       else if (pick) out.set(a.name, { kind: pick, group: KIND_GROUPS[pick], money: false });
@@ -884,13 +905,26 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const parsed = parseYayoiJournals(data);
     const rows: YayoiImportRow[] = parsed.problems.map((p) => ({ line: p.line, action: 'unreadable', date: null, amountYen: null, memo: '', reason: p.reason }));
     const known = store.journalsByYayoiKey(parsed.journals.map((j) => j.key));
+    const fileKeys = new Set(parsed.journals.map((j) => j.key));
+    const usage = accountUsage(parsed.journals);
+    const days = parsed.journals.map((j) => j.date).sort();
+    const span = days.length > 0 ? { from: days[0]!, to: days[days.length - 1]! } : null;
+    // A journal whose date was changed in 弥生 comes back with a new key (伝票No and date): the one imported before is
+    // the live 弥生 journal of the same 伝票No whose key the file no longer has (within the file's days, of the same year).
+    const byNo = new Map<string, JournalRow[]>();
+    for (const r of store.yayoiJournalsByNo(parsed.journals.filter((j) => !known.has(j.key)).map((j) => j.yayoiNo))) byNo.set(r.yayoi_no!, [...(byNo.get(r.yayoi_no!) ?? []), r]);
+    const redated = new Set<string>();
     const seen = new Set<string>();
     const newAccounts = new Map<string, { name: string; sub: string; kind: ReturnType<typeof guessAccount> }>();
-    type Work = { j: (typeof parsed.journals)[number]; action: 'new' | 'changed' | 'ours'; target: string | null };
+    type Work = { j: (typeof parsed.journals)[number]; action: 'new' | 'changed' | 'ours' | 'replaces'; target: string | null; row: YayoiImportRow | null };
     const work: Work[] = [];
     for (const j of parsed.journals) {
       const amount = j.lines.filter((l) => l.side === 'debit').reduce((s, l) => s + l.amountYen, 0);
-      const row = (action: YayoiImportRow['action'], reason: string) => rows.push({ line: j.line, action, date: j.date, amountYen: amount, memo: j.memo, reason });
+      const row = (action: YayoiImportRow['action'], reason: string): YayoiImportRow => {
+        const r = { line: j.line, action, date: j.date, amountYen: amount, memo: j.memo, reason };
+        rows.push(r);
+        return r;
+      };
       if (seen.has(j.key)) {
         row('duplicate', 'ファイルの中で同じ仕訳が 2 回あります');
         continue;
@@ -900,7 +934,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         const mine = store.journalBySeq(Number(j.ours.slice(2)));
         if (mine) {
           row('ours', `基盤から書き出した ${j.ours}（弥生の伝票 ${j.yayoiNo || '番号なし'}）`);
-          work.push({ j, action: 'ours', target: mine.id });
+          work.push({ j, action: 'ours', target: mine.id, row: null });
           continue;
         }
       }
@@ -912,24 +946,78 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
           continue;
         }
         row('new', `弥生で変わった仕訳（${journalNumber(existing.seq)} を弥生に合わせて変えます）`);
-        work.push({ j, action: 'changed', target: existing.id });
+        work.push({ j, action: 'changed', target: existing.id, row: null });
       } else {
-        row('new', '');
-        work.push({ j, action: 'new', target: null });
+        const before = (byNo.get(j.yayoiNo) ?? []).filter(
+          (r) => !fileKeys.has(r.yayoi_key ?? '') && !redated.has(r.id) && r.fiscal_year === yearOf(j.date) && span !== null && r.date >= span.from && r.date <= span.to,
+        );
+        if (j.yayoiNo !== '' && before.length === 1) {
+          const old = before[0]!;
+          redated.add(old.id);
+          row('new', `弥生で日付が変わった仕訳（${journalNumber(old.seq)} の日付 ${old.date} と中身を弥生に合わせて変えます）`);
+          work.push({ j, action: 'changed', target: old.id, row: null });
+        } else {
+          work.push({ j, action: 'new', target: null, row: row('new', '') });
+        }
       }
       for (const l of j.lines) {
-        if (!store.accountByName(l.account, l.sub)) newAccounts.set(`${l.account}\u001f${l.sub}`, { name: l.account, sub: l.sub, kind: kindOfNew(l.account) });
+        if (!store.accountByName(l.account, l.sub)) newAccounts.set(`${l.account}\u001f${l.sub}`, { name: l.account, sub: l.sub, kind: kindOfNew(l.account, usage) });
+      }
+    }
+    // The same payment entered here too (2026-12-05: 弥生 takes the bank's lines itself, so a payment entered on both
+    // sides came in twice). A journal made here (手入力・入金から, not sent to 弥生, not a 立替精算's) on the same day with
+    // the same money lines (口座・向き・金額) is withdrawn for 弥生's: the same 科目 first, then the money lines alone. A
+    // journal with no money line (an advance, a 振替) is too loose to tell and comes in as it is.
+    const fresh = work.filter((w) => w.action === 'new');
+    const here = [...new Set(fresh.map((w) => yearOf(w.j.date)))]
+      .flatMap((y) => store.unexported(y, null))
+      .filter((r) => (r.source === 'manual' || r.source === 'deposit') && r.claim_id === null);
+    if (here.length > 0) {
+      type SigLine = { side: 'debit' | 'credit'; accountId: string; amountYen: number };
+      const money = new Map<string, boolean>();
+      const isMoney = (id: string) => {
+        if (!money.has(id)) money.set(id, store.account(id)?.money === 1);
+        return money.get(id)!;
+      };
+      const sig = (lines: SigLine[], moneyOnly: boolean) =>
+        lines
+          .filter((l) => !moneyOnly || isMoney(l.accountId))
+          .map((l) => `${l.side}:${l.accountId}:${l.amountYen}`)
+          .sort()
+          .join('|');
+      const hereLines = store.linesOf(here.map((r) => r.id));
+      const mine = here.map((r) => {
+        const lines = (hereLines.get(r.id) ?? []).map((l) => ({ side: l.side, accountId: l.account_id, amountYen: l.amount_yen }));
+        return { r, full: sig(lines, false), money: sig(lines, true) };
+      });
+      const theirs = fresh.map((w) => {
+        const lines = w.j.lines.map((l) => ({ side: l.side, accountId: store.accountByName(l.account, l.sub)?.id ?? '', amountYen: l.amountYen }));
+        return { w, full: sig(lines, false), money: sig(lines, true) };
+      });
+      const used = new Set<string>();
+      for (const by of ['full', 'money'] as const) {
+        for (const t of theirs) {
+          if (t.w.action !== 'new' || t.money === '') continue;
+          const hit = mine.find((m) => !used.has(m.r.id) && m.r.date === t.w.j.date && m[by] === t[by]);
+          if (!hit) continue;
+          used.add(hit.r.id);
+          t.w.action = 'replaces';
+          t.w.target = hit.r.id;
+          const number = journalNumber(hit.r.seq);
+          t.w.row!.action = 'replaces';
+          t.w.row!.reason = `ここで記帳した ${number}（${hit.r.source === 'deposit' ? '入金確認から記帳' : '手入力'}）と同じ取引です。${number} を取り消して、弥生の仕訳に置き換えます`;
+        }
       }
     }
     rows.sort((a, b) => a.line - b.line);
-    const counts = { new: 0, duplicate: 0, ours: 0, unreadable: 0 } as YayoiImportResponse['counts'];
+    const counts = { new: 0, replaces: 0, duplicate: 0, ours: 0, unreadable: 0 } as YayoiImportResponse['counts'];
     for (const r of rows) counts[r.action] += 1;
     const accountsOut = [...newAccounts.values()].map((a) => ({ name: a.name, sub: a.sub, kind: a.kind?.kind ?? null }));
-    const plan = { counts, accounts: accountsOut, keys: work.map((w) => `${w.action}:${w.j.key}`) };
+    const plan = { counts, accounts: accountsOut, keys: work.map((w) => `${w.action}:${w.j.key}:${w.target ?? ''}`) };
     const tokenNow = planToken(data, plan);
     if (dryRun) return { dryRun: true, counts, rows, newAccounts: accountsOut, planToken: tokenNow, encoding: parsed.encoding };
     if (token !== tokenNow) throw new DomainError('conflict', '下見のあとで帳簿かファイルが変わりました。もう一度「下見を見る」から進めてください。');
-    const settled = settleKinds(accountsOut, chosen);
+    const settled = settleKinds(accountsOut, chosen, usage);
     const now = deps.clock();
     let added = 0;
     let changedCount = 0;
@@ -972,11 +1060,14 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         };
         if (w.action === 'changed') {
           store.replaceFromYayoi(w.target!, nj, user.id, now);
+          // A date changed in 弥生 changes the key, too.
+          store.setYayoiNo(w.target!, w.j.yayoiNo, w.j.key);
           store.setMeta(`yayoi.digest.${w.target}`, w.j.digest);
           changedCount += 1;
         } else {
           const row = store.insertJournal(nj, null, user.id, now, true);
           store.setMeta(`yayoi.digest.${row.id}`, w.j.digest);
+          if (w.action === 'replaces') store.replaceByYayoi(w.target!, row, user.id, now);
           added += 1;
         }
       }
@@ -1003,7 +1094,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       if (r.amountYen !== 0 && !store.accountByName(r.account, r.sub)) newAccounts.set(`${r.account}\u001f${r.sub}`, { name: r.account, sub: r.sub, kind: kindOfNew(r.account) });
     }
     rows.sort((a, b) => a.line - b.line);
-    const counts = { new: 0, duplicate: 0, ours: 0, unreadable: 0 } as YayoiImportResponse['counts'];
+    const counts = { new: 0, replaces: 0, duplicate: 0, ours: 0, unreadable: 0 } as YayoiImportResponse['counts'];
     for (const r of rows) counts[r.action] += 1;
     const accountsOut = [...newAccounts.values()].map((a) => ({ name: a.name, sub: a.sub, kind: a.kind?.kind ?? null }));
     const total = parsed.rows.reduce((s, r) => s + r.amountYen, 0);

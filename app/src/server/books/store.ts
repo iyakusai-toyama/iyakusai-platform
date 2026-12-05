@@ -919,6 +919,40 @@ export class BooksStore {
     this.bumpRevision();
   }
 
+  /** Live journals imported from 弥生, by 弥生's 伝票No (a journal whose date was changed in 弥生 comes back with a new key). */
+  yayoiJournalsByNo(nos: string[]): JournalRow[] {
+    const out: JournalRow[] = [];
+    const unique = [...new Set(nos.filter((n) => n !== ''))];
+    for (let i = 0; i < unique.length; i += 500) {
+      const part = unique.slice(i, i + 500);
+      out.push(...this.db.prepare(`SELECT * FROM journals WHERE source='yayoi' AND voided=0 AND yayoi_no IN (${part.map(() => '?').join(',')})`).all(...part).map(journalRow));
+    }
+    return out;
+  }
+
+  /**
+   * Withdraws a journal made here (手入力・入金から) that 弥生's file also has, for the 弥生 journal just imported in its
+   * place (2026-12-05: 弥生 takes the bank's lines itself, so a payment entered on both sides came in twice). A deposit it
+   * was booked as stays booked, now as "in the books already" with the 弥生 journal's number, and its receipts go to the
+   * 弥生 journal. Inside the caller's transaction.
+   */
+  replaceByYayoi(id: string, yayoi: JournalRow, actor: string, now: string): void {
+    const before = this.journal(id);
+    if (!before || before.voided === 1 || before.source === 'yayoi' || before.claim_id !== null || before.yayoi_batch !== null) throw new BooksRefused('conflict');
+    const number = journalNumber(yayoi.seq);
+    this.voidJournalIn(id, `弥生の仕訳 ${number} と同じ取引のため、弥生の取り込みで置き換えました`, actor, now);
+    if (before.source === 'deposit' && before.source_ref) {
+      const unlinked = this.db.prepare('DELETE FROM deposit_links WHERE deposit_id=? AND journal_id=?').run(before.source_ref, id);
+      if (Number(unlinked.changes) > 0) {
+        const note = `弥生 ${number} で記帳済み`;
+        this.db.prepare('INSERT INTO deposit_links(deposit_id,journal_id,note,at,actor_id) VALUES(?,?,?,?,?)').run(before.source_ref, null, note, now, actor);
+        this.addHistory('deposit', before.source_ref, actor, now, 'deposit_marked', { journal: null, note });
+      }
+    }
+    const moved = this.db.prepare("UPDATE receipts SET owner_id=? WHERE owner_kind='journal' AND owner_id=?").run(yayoi.id, id);
+    if (Number(moved.changes) > 0) this.addHistory('journal', yayoi.id, actor, now, 'receipt_moved', { from: journalNumber(before.seq) });
+  }
+
   recordYayoiImport(kind: 'journals' | 'openings', label: string, added: number, changed: number, actor: string, now: string): string {
     this.journalsOpen();
     const id = newId('yi');
