@@ -1,12 +1,15 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { BroadcastRecipientView } from '../../shared/line';
+import { labelCounts, sortLabelCounts, withAllLabels } from '../../shared/recipientLabels';
 import { fmtDate } from '../api';
+import { RecipientLabelPicker } from './RecipientLabelPicker';
 
 // The 宛先 field of the official LINE send form (2026-11-09), shaped like the mail form's: type part of a name and
 // pick from the people below the field. Only the account's own 1:1 conversations can be picked (no free text).
 // Nothing is chosen until an arrow key moves to it (so Enter keeps its usual meaning and ends a Japanese
 // conversion); then Enter or Tab picks it, Escape closes. The chosen people show as chips. For people whose name
 // is not remembered, the whole list can be unfolded below, and "everyone it can go to" stays one tick.
+// The people of a label (飲食, a group's name, …) can be put in together from 「ラベルで選ぶ」 (2026-12-06).
 
 const SHOWN = 8;
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
@@ -14,6 +17,7 @@ const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function LineRecipientField({
   id,
   recipients,
+  unsendable = [],
   selected,
   onSelected,
   all,
@@ -25,6 +29,8 @@ export function LineRecipientField({
 }: {
   id: string;
   recipients: BroadcastRecipientView[];
+  /** Labels of the conversations that cannot be sent to (they are counted, never offered). */
+  unsendable?: { labels: string[] }[];
   /** The chosen conversations, in the order they were picked. */
   selected: string[];
   onSelected: (ids: string[]) => void;
@@ -40,6 +46,9 @@ export function LineRecipientField({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [listFilter, setListFilter] = useState('');
+  const [chosenLabels, setChosenLabels] = useState<string[]>([]);
+  // The people the last 「…人を宛先に入れる」 put in (取り消す takes back those still chosen).
+  const [added, setAdded] = useState<{ ids: string[]; labels: string[] } | null>(null);
   const listId = useId();
   const field = useRef<HTMLInputElement>(null);
   const byId = useMemo(() => new Map(recipients.map((r) => [r.conversationId, r])), [recipients]);
@@ -105,6 +114,15 @@ export function LineRecipientField({
   }
 
   const unconfirmed = (r: BroadcastRecipientView | undefined) => (r && !r.friend ? '・友だち未確認' : '');
+  // A label only on conversations that cannot be sent to is still offered (with 0), so its absence is explained.
+  const labelled = useMemo(() => {
+    const counts = labelCounts(recipients);
+    const known = new Set(counts.map((c) => c.label));
+    const only = labelCounts(unsendable).filter((c) => !known.has(c.label)).map((c) => ({ label: c.label, count: 0 }));
+    return sortLabelCounts([...counts, ...only]);
+  }, [recipients, unsendable]);
+  const byLabels = withAllLabels(recipients, chosenLabels);
+  const leftOut = withAllLabels(unsendable, chosenLabels).length;
 
   return (
     <div className="line-to" data-testid="line-to">
@@ -199,6 +217,43 @@ export function LineRecipientField({
         <input type="checkbox" checked={all} onChange={(e) => onAll(e.target.checked)} disabled={disabled || recipients.length === 0} data-testid="broadcast-all" />
         送れる相手すべて（{recipients.length} 人）に送る
       </label>
+      {!all && (
+        <RecipientLabelPicker
+          testId="line-to-labels"
+          summary={`ラベルで選ぶ（${labelled.length} 個）`}
+          labels={labelled}
+          unit="人"
+          noLabels="送れる相手の会話に、ラベルがまだありません。受信箱の会話の「＋ ラベル」で、団体名や「飲食」などを付けられます。"
+          chosen={chosenLabels}
+          onChosen={setChosenLabels}
+          items={byLabels.map((r) => ({ key: r.conversationId, title: r.title, detail: `ID ${r.maskedId}${unconfirmed(r)}`, present: chosen.has(r.conversationId) }))}
+          notes={
+            leftOut > 0 ? (
+              <p className="field-hint" data-testid="label-pick-left-out">
+                ほかに {leftOut} 件の会話にも同じラベルがありますが、送れない相手（グループ・友だち解除・旧履歴など）なので入りません。
+              </p>
+            ) : null
+          }
+          addLabel={(n) => `${n} 人を宛先に入れる`}
+          onAdd={(ids) => {
+            onSelected([...selected, ...ids.filter((id) => !chosen.has(id))]);
+            setAdded({ ids, labels: chosenLabels });
+          }}
+          added={
+            added && added.ids.some((id) => chosen.has(id))
+              ? {
+                  text: `${added.labels.map((l) => `「${l}」`).join('かつ')}の ${added.ids.length} 人を宛先に入れました。`,
+                  onUndo: () => {
+                    const back = new Set(added.ids);
+                    onSelected(selected.filter((s) => !back.has(s)));
+                    setAdded(null);
+                  },
+                }
+              : null
+          }
+          disabled={disabled}
+        />
+      )}
       {!all && (
         <details className="line-to-list">
           <summary>一覧から選ぶ（{recipients.length} 人）</summary>

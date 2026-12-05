@@ -1,5 +1,6 @@
-import { LIMITS, STATUS_LABELS, type AssigneeCandidate, type AttachmentView, type HandlingStatus, type LabelFacet, type MailboxSummary, type NoteView, type ReceiptImagesView, type ReceiptView, type ThreadDetailResponse, type ThreadListResponse, type ThreadStatusResponse, type TriageView } from '../../shared/api.js';
-import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT, type MailAccessResponse, type MailApprovalMark, type MailApprovalMarkSkip, type MailApprovalMarksResponse, type MailSentResponse } from '../../shared/mailbox.js';
+import { LIMITS, STATUS_LABELS, type Address, type AssigneeCandidate, type AttachmentView, type HandlingStatus, type LabelFacet, type MailboxSummary, type NoteView, type ReceiptImagesView, type ReceiptView, type ThreadDetailResponse, type ThreadListResponse, type ThreadStatusResponse, type TriageView } from '../../shared/api.js';
+import { departmentsOfLabel, isMailAddress, TEMPORARY_STAFF_DEPARTMENT, type MailAccessResponse, type MailApprovalMark, type MailApprovalMarkSkip, type MailApprovalMarksResponse, type MailSentResponse } from '../../shared/mailbox.js';
+import { MAIL_LABEL_MESSAGES_MAX, sortLabelCounts, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { sanitizeMailHtml } from '../domain/sanitize.js';
 import { normalizeLabels } from '../domain/triage.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
@@ -350,6 +351,44 @@ export class MailboxService {
   labelFacets(user: User, mailboxId?: string): LabelFacet[] {
     const f = this.filter(user, mailboxId ? { mailboxId } : {});
     return this.store.labelCounts(f.mailboxIds).sort((a, b) => a.label.localeCompare(b.label, 'ja'));
+  }
+
+  /**
+   * The people of the mail with every chosen label (the mail form's 「ラベルで選ぶ」, 2026-12-06), as a reply would
+   * address them (replyDraft in the client): the committee's own mail, to whom it was sent; any other, Reply-To, else
+   * the author a group passed on, else From. A group's own address and every committee address are left out, and so is
+   * sign-in mail this person may not read. The most recent people first.
+   */
+  labelRecipients(user: User, labels: string[]): MailLabelRecipientsResponse {
+    const f = this.filter(user, {});
+    const facets = sortLabelCounts(this.store.labelCounts(f.mailboxIds));
+    const rows = this.store.labeledMessages(f.mailboxIds, labels, MAIL_LABEL_MESSAGES_MAX + 1);
+    const truncated = rows.length > MAIL_LABEL_MESSAGES_MAX;
+    const looked = rows.slice(0, MAIL_LABEL_MESSAGES_MAX).filter((r) => !this.hidden(user, r));
+    const outside = (a: Address) => isMailAddress(a.address) && !this.addresses.isCommitteeAddress(a.address);
+    const people = new Map<string, { name: string | null; address: string; messages: number; latestAt: string }>();
+    let skipped = 0;
+    for (const row of looked) {
+      const from: Address = { name: row.from_name, address: row.from_address };
+      const viaGroup = GROUP_REWRITE.test(row.from_name ?? '') && this.addresses.isCommitteeAddress(row.from_address);
+      const targets = this.store.replyTargets(row.id);
+      let found: Address[];
+      if (!viaGroup && this.addresses.isCommitteeAddress(row.from_address)) found = (JSON.parse(row.to_json) as Address[]).filter(outside);
+      else {
+        const asked = (targets?.replyTo ?? []).filter(outside);
+        const author = targets?.originalFrom && outside(targets.originalFrom) ? [targets.originalFrom] : [];
+        found = asked.length > 0 ? asked : author.length > 0 ? author : !viaGroup && outside(from) ? [from] : [];
+      }
+      if (found.length === 0) skipped += 1;
+      for (const a of new Map(found.map((x) => [x.address.toLowerCase(), x])).values()) {
+        const key = a.address.toLowerCase();
+        const seen = people.get(key);
+        if (seen) seen.messages += 1;
+        // Rows come newest first: the first name met is the latest one.
+        else people.set(key, { name: a.name?.trim() || null, address: a.address, messages: 1, latestAt: row.received_at });
+      }
+    }
+    return { labels: facets, items: [...people.values()], messages: looked.length, skipped, truncated };
   }
 
   private editable(user: User, id: string): { row: MessageRow; linked: string[] } {

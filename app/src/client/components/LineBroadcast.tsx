@@ -162,6 +162,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
             <LineRecipientField
               id="line-send-to"
               recipients={o.recipients}
+              unsendable={o.unsendable ?? []}
               selected={selected}
               onSelected={(ids) => {
                 setSelected(ids);

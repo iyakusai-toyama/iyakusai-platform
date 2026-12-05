@@ -1583,6 +1583,22 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .line-to-list summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; color: var(--blue); }
 .line-to-list > input { margin: 0 0 6px; }
 .line-to-list .broadcast-list label { min-height: 36px; align-items: center; }
+/* 「ラベルで選ぶ」 under 宛先 of the official LINE and the mail forms (2026-12-06): the labels as chips (several narrow),
+   the people they give with ticks, then one button that puts them in. */
+.label-pick[open] { display: grid; gap: 6px; }
+.label-pick > input[type="search"] { margin: 0; }
+.label-pick-chips { max-height: 220px; overflow-y: auto; padding: 2px 0; }
+.label-pick-head { display: grid; gap: 4px; margin: 0 0 4px; }
+.label-pick-head > label { font-size: 14px; font-weight: 700; }
+.compose-form .label-pick-head select { justify-self: start; width: auto; max-width: 100%; }
+.label-pick-source { border: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 16px; min-width: 0; }
+.label-pick-source legend { font-size: 14px; font-weight: 700; padding: 0; margin: 0 0 2px; }
+.label-pick-source .confirm-check { min-height: 44px; }
+.label-pick-count { margin: 4px 0 0; font-weight: 700; }
+.label-pick-actions { display: grid; gap: 4px; justify-items: start; }
+.label-pick-bulk { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.label-pick-bulk button { min-height: 36px; padding: 4px 2px; }
+.field-hint.caution { color: var(--amber); }
 /* Images (up to four) and files sent as links with an official LINE message (2026-11-10). */
 .line-attach-images, .compose-files .line-attach-images { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .line-attach-images li { display: grid; gap: 2px; justify-items: start; }

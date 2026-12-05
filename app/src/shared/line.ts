@@ -377,12 +377,19 @@ export interface BroadcastRecipientView {
   /** The person is a known friend (else: not known; LINE delivers only to friends). */
   friend: boolean;
   latestAt: string | null;
+  /** The conversation's labels (2026-12-06: 宛先 can be picked by label); absent on an older server. */
+  labels?: string[];
 }
 
 export interface BroadcastOptionsResponse {
   account: { id: string; name: string };
   /** 1:1 conversations with a user ID that have not unfollowed or blocked. */
   recipients: BroadcastRecipientView[];
+  /**
+   * The labels of the labelled conversations that cannot be sent to (groups, people who unfollowed, read-only
+   * history), one entry each, without who they are (2026-12-06): 「ラベルで選ぶ」 says how many of a label it leaves out.
+   */
+  unsendable?: { labels: string[] }[];
   monthUsed: number;
   monthlyLimit: number | null;
   imagesEnabled: boolean;

@@ -175,6 +175,22 @@ export class ContactsStore {
     return rows.map((r) => ({ tag: r.tag, count: Number(r.n) }));
   }
 
+  /** Tags of the contacts that have a mail address, most used first (picking recipients by tag, 2026-12-06). */
+  addressTagCounts(): { tag: string; count: number }[] {
+    const rows = this.db
+      .prepare("SELECT t.value AS tag, count(*) AS n FROM contacts c, json_each(c.data_json, '$.tags') t WHERE EXISTS (SELECT 1 FROM contact_emails e WHERE e.contact_id = c.id) GROUP BY t.value ORDER BY n DESC, t.value")
+      .all() as { tag: string; n: number }[];
+    return rows.map((r) => ({ tag: r.tag, count: Number(r.n) }));
+  }
+
+  /** Contacts carrying every one of these tags, in the list's order. */
+  withTags(tags: string[], limit: number): ContactRow[] {
+    if (tags.length === 0) return [];
+    const sql = tags.map(() => "EXISTS (SELECT 1 FROM json_each(contacts.data_json, '$.tags') t WHERE t.value = ?)").join(' AND ');
+    const rows = this.db.prepare(`SELECT * FROM contacts WHERE ${sql} ORDER BY sort_key, id LIMIT ?`).all(...tags, limit) as unknown as RawRow[];
+    return rows.map(ContactsStore.row);
+  }
+
   get(id: string): ContactRow | null {
     const raw = this.db.prepare('SELECT * FROM contacts WHERE id=?').get(id) as unknown as RawRow | undefined;
     return raw ? ContactsStore.row(raw) : null;

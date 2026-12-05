@@ -6,6 +6,7 @@ import { HANDLING_STATUSES, LIMITS } from '../../shared/api.js';
 import type { InboxResponse } from '../../shared/line.js';
 import { MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
+import { RECIPIENT_LABELS_MAX, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { fiscalYearOf, tokyoDate } from '../../shared/books.js';
 import { registerBankRoutes } from '../bank/routes.js';
 import { BANK_SWEEP_INTERVAL_MS, BankService } from '../bank/service.js';
@@ -157,6 +158,10 @@ const sentQuery = z
   .refine((q) => !(q.mailboxId && q.personal), { message: '受信箱と個人のアドレスは同時に指定できません' });
 const inboxQuery = z.strictObject({ ...filters, ...page, source: z.enum(['all', 'email', 'line']).default('all'), lineAccountId: shortId.optional() });
 // `source` narrows the labels to one tab's kind (2026-11-03: メール and 公式LINE are separate tabs).
+// A label given once arrives as a string, given more than once as a list.
+const recipientLabelsQuery = z.strictObject({
+  label: z.preprocess((v) => (typeof v === 'string' ? [v] : v), z.array(z.string().min(1).max(LIMITS.labelMaxLength)).max(RECIPIENT_LABELS_MAX)).optional(),
+});
 const labelQuery = z.strictObject({ source: z.enum(['all', 'email', 'line']).default('all'), mailboxId: shortId.optional(), lineAccountId: shortId.optional() });
 const triageBody = z
   .strictObject({
@@ -590,6 +595,13 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const user = reader(request, false);
     const { mailboxId } = deps.parse(z.strictObject({ mailboxId: shortId.optional() }), request.query);
     return service.labelFacets(user, mailboxId);
+  });
+
+  // The people of the labelled mail, for the mail form's 「ラベルで選ぶ」 (2026-12-06). It reads mail: the idle limit applies.
+  app.get('/api/mail/label-recipients', async (request): Promise<MailLabelRecipientsResponse> => {
+    const user = reader(request, true);
+    const { label } = deps.parse(recipientLabelsQuery, request.query);
+    return service.labelRecipients(user, [...new Set(label ?? [])]);
   });
 
   app.get('/api/threads/:threadId', async (request) => {

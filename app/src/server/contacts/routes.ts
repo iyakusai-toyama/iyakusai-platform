@@ -18,6 +18,7 @@ import {
   type ContactView,
 } from '../../shared/contacts.js';
 import { departmentsOfLabel, isMailAddress, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
+import { RECIPIENT_LABELS_MAX, sortLabelCounts, type ContactTagRecipientsResponse } from '../../shared/recipientLabels.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
@@ -48,11 +49,16 @@ const listQuery = z.strictObject({
   pageSize: z.coerce.number().int().min(1).max(CONTACT_LIMITS.pageSizeMax).default(50),
 });
 const suggestQuery = z.strictObject({ q: z.string().min(1).max(100) });
+// A tag given once arrives as a string, given more than once as a list.
+const tagList = z.preprocess((v) => (typeof v === 'string' ? [v] : v), z.array(z.string().min(1).max(CONTACT_LIMITS.tag)).max(RECIPIENT_LABELS_MAX));
+const recipientsQuery = z.strictObject({ tag: tagList.optional() });
 const addressQuery = z.strictObject({ addresses: z.string().min(1).max(50 * 256) });
 const updateBody = z.strictObject({ expectedVersion: z.number().int().min(1), contact: z.unknown() });
 const deleteQuery = z.strictObject({ expectedVersion: z.coerce.number().int().min(1) });
 const importBody = z.strictObject({ contacts: z.array(z.unknown()).min(1).max(CONTACT_LIMITS.importMax), dryRun: z.boolean() });
 const SUGGESTIONS = 8;
+/** Contacts read for one choice of tags (the committee has a few hundred). */
+const TAG_RECIPIENTS_MAX = CONTACT_LIMITS.importMax;
 
 const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean).slice(0, 10) : []);
 
@@ -156,6 +162,21 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
       const email = row.data.emails[idx]!;
       return { contactId: row.id, name: contactTitle(row.data), organization: row.data.name ? row.data.organization : '', address: email.address, label: email.label };
     });
+  });
+
+  // Recipients picked by tag in the mail form (2026-12-06): the first address of each contact with every chosen tag.
+  app.get('/api/contacts/recipients', async (request): Promise<ContactTagRecipientsResponse> => {
+    member(request);
+    const tags = [...new Set(deps.parse(recipientsQuery, request.query).tag ?? [])];
+    const rows = store.withTags(tags, TAG_RECIPIENTS_MAX);
+    const items: ContactTagRecipientsResponse['items'] = [];
+    let withoutAddress = 0;
+    for (const row of rows) {
+      const email = row.data.emails[0];
+      if (!email) withoutAddress += 1;
+      else items.push({ contactId: row.id, name: contactTitle(row.data), organization: row.data.name ? row.data.organization : '', address: email.address });
+    }
+    return { tags: sortLabelCounts(store.addressTagCounts().map((t) => ({ label: t.tag, count: t.count }))), items, withoutAddress };
   });
 
   // Which senders of a thread are already in the contacts (the 連絡先に追加 / 連絡先を見る buttons).

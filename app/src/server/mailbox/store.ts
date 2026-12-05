@@ -525,6 +525,14 @@ export class MailboxStore {
     return Number((this.db.prepare(`SELECT count(*) AS n FROM messages m WHERE ${where.sql}`).get(...where.params) as { n: number }).n);
   }
 
+  /** Messages in these mailboxes carrying every one of these labels, newest first (picking recipients by label). */
+  labeledMessages(mailboxIds: string[], labels: string[], limit: number): MessageRow[] {
+    if (labels.length === 0) return [];
+    const where = this.scope('m', { mailboxIds, terms: [] }, false);
+    const each = labels.map(() => 'EXISTS (SELECT 1 FROM json_each(m.labels_json) j WHERE j.value = ?)').join(' AND ');
+    return this.db.prepare(`SELECT m.* FROM messages m WHERE ${where.sql} AND ${each} ORDER BY m.received_at DESC, m.id LIMIT ?`).all(...where.params, ...labels, limit) as unknown as MessageRow[];
+  }
+
   labelCounts(mailboxIds: string[]): { label: string; count: number }[] {
     const where = this.scope('m', { mailboxIds, terms: [] }, false);
     return (this.db
