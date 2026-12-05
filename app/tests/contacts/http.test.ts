@@ -175,6 +175,36 @@ describe('committee contacts', () => {
     expect(mixed.json.map((m: { address: string }) => m.address)).toEqual(['ichiro@partner.example']);
   });
 
+  it('gives the contacts with every chosen tag for the mail form (first address; none without an address)', async () => {
+    const member = await signIn(MEMBER, '21000002');
+    await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, tags: ['協賛', '確定'], emails: [{ label: '', address: 'ichiro@partner.example' }, { label: '請求書', address: 'billing@partner.example' }] } });
+    await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, organization: '合成商店', name: '合成 二郎', nameKana: '', tags: ['協賛', '交渉中'], emails: [{ label: '', address: 'jiro@shop.example' }] } });
+    await call('POST', '/api/contacts', { cookie: member, body: { ...sponsor, organization: '合成工房', name: '', nameKana: '', tags: ['協賛', '確定'], emails: [] } });
+
+    const none = await call('GET', '/api/contacts/recipients', { cookie: member });
+    expect(none.status).toBe(200);
+    // Counted on contacts with an address: the one without an address is not in the count.
+    expect(none.json).toEqual({ tags: [{ label: '協賛', count: 2 }, { label: '確定', count: 1 }, { label: '交渉中', count: 1 }], items: [], withoutAddress: 0 });
+
+    const sponsors = await call('GET', `/api/contacts/recipients?tag=${encodeURIComponent('協賛')}`, { cookie: member });
+    expect(sponsors.json.items.map((i: { name: string; address: string }) => [i.name, i.address])).toEqual([
+      ['合成 一郎', 'ichiro@partner.example'],
+      ['合成 二郎', 'jiro@shop.example'],
+    ]);
+    expect(sponsors.json.withoutAddress).toBe(1);
+
+    // Two tags: the contacts with both.
+    const settled = await call('GET', `/api/contacts/recipients?tag=${encodeURIComponent('協賛')}&tag=${encodeURIComponent('確定')}`, { cookie: member });
+    expect(settled.json.items).toEqual([{ contactId: expect.stringMatching(/^ct_/), name: '合成 一郎', organization: '株式会社合成商事', address: 'ichiro@partner.example' }]);
+    expect(settled.json.withoutAddress).toBe(1);
+
+    // Six tags at once are refused; temporary staff see no contacts here either.
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((t) => `tag=${t}`).join('&');
+    expect((await call('GET', `/api/contacts/recipients?${six}`, { cookie: member })).status).toBe(400);
+    const staff = await signIn(OTHER, '21000003', [ROLE_STAFF]);
+    expect((await call('GET', `/api/contacts/recipients?tag=${encodeURIComponent('協賛')}`, { cookie: staff })).status).toBe(403);
+  });
+
   it('keeps delete, import and export for access administrators', async () => {
     const member = await signIn(MEMBER, '21000002');
     const chair = await signIn(CHAIR, '21000001');

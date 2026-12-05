@@ -194,6 +194,48 @@ describe('reading and handling mail', () => {
     expect(direct.replyTo).toBeUndefined();
   });
 
+  it('gives the people of the mail with every chosen label, as a reply would address them (2026-12-06)', async () => {
+    const member = await signIn(MEMBER, '21000002');
+    const base = Date.parse('2026-10-13T01:00:00.000Z');
+    const mails: [string, NonNullable<Parameters<typeof rawMail>[0]>, string[]][] = [
+      ['m1', { from: '"取引先 一" <one@partner.example>', to: SPONSOR, subject: '出店の相談', cc: 'boss@partner.example' }, ['飲食', '確定']],
+      // A group passed it on: Reply-To names the author.
+      ['m2', { from: `"'取引先 担当' via 協賛" <${SPONSOR}>`, to: SPONSOR, subject: 'グループ経由', headers: [`Reply-To: "取引先 担当" <${OUTSIDE}>`] }, ['飲食']],
+      // A group passed it on and nothing names the author: nobody.
+      ['m3', { from: `"'誰か' via 協賛" <${SPONSOR}>`, to: SPONSOR, subject: '差出人不明' }, ['飲食']],
+      // The committee's own mail: to whom it was sent, without the committee's addresses.
+      ['m4', { from: `"問い合わせ" <${CONTACT}>`, to: '"出店者" <shop@shop.example>', cc: ADM, subject: '委員会から' }, ['飲食']],
+      // The same person again, later (the address in other case): counted twice, the later name kept.
+      ['m5', { from: '"取引先 一（新）" <ONE@partner.example>', to: SPONSOR, subject: '出店の相談 2' }, ['飲食']],
+      ['m6', { from: '"展示の人" <exhibit@other.example>', to: SPONSOR, subject: '展示' }, ['展示']],
+    ];
+    for (const [i, [id, o, labels]] of mails.entries()) {
+      await put(rawMail({ messageId: `${id}@partner.example`, ...o }), { id, at: base + i * 60_000 });
+      const thread = (await call('GET', `/api/inbox?q=${encodeURIComponent(o.subject!)}`, { cookie: member.cookie })).json.items[0].threadId;
+      const receipt = (await call('GET', `/api/threads/${thread}`, { cookie: member.cookie })).json.receipts.at(-1).receiptId;
+      expect((await call('PATCH', `/api/receipts/${receipt}/triage`, { cookie: member.cookie, body: { expectedVersion: 1, labels } })).status).toBe(200);
+    }
+
+    const none = await call('GET', '/api/mail/label-recipients', { cookie: member.cookie });
+    expect(none.status).toBe(200);
+    expect(none.json).toEqual({ labels: [{ label: '飲食', count: 5 }, { label: '展示', count: 1 }, { label: '確定', count: 1 }], items: [], messages: 0, skipped: 0, truncated: false });
+
+    const food = (await call('GET', `/api/mail/label-recipients?label=${encodeURIComponent('飲食')}`, { cookie: member.cookie })).json;
+    expect(food.items.map((p: { name: string | null; address: string; messages: number }) => [p.name, p.address, p.messages])).toEqual([
+      ['取引先 一（新）', 'one@partner.example', 2],
+      ['出店者', 'shop@shop.example', 1],
+      ['取引先 担当', OUTSIDE, 1],
+    ]);
+    expect(food).toMatchObject({ messages: 5, skipped: 1, truncated: false });
+
+    // Two labels: the mail with both.
+    const settled = (await call('GET', `/api/mail/label-recipients?label=${encodeURIComponent('飲食')}&label=${encodeURIComponent('確定')}`, { cookie: member.cookie })).json;
+    expect(settled.items).toEqual([{ name: '取引先 一', address: 'one@partner.example', messages: 1, latestAt: new Date(base).toISOString() }]);
+
+    expect((await call('GET', `/api/mail/label-recipients?label=${'あ'.repeat(21)}`, { cookie: member.cookie })).status).toBe(400);
+    expect((await call('GET', '/api/mail/label-recipients')).status).toBe(401);
+  });
+
   it('requires mailbox grants for notes only; administrators grant edit', async () => {
     const chair = await signIn(CHAIR, '21000001');
     const member = await signIn(MEMBER, '21000002');

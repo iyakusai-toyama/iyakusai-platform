@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { ReceiptView } from '../../src/shared/api.js';
 import type { MailSendOptions, MailSendRequest } from '../../src/shared/mailbox.js';
+import type { ContactTagRecipientsResponse, MailLabelRecipientsResponse } from '../../src/shared/recipientLabels.js';
 import { MAIL_SIGNATURE_RULE, type SignatureView } from '../../src/shared/signature.js';
 import { installBotFake, MAIL_SUBJECT } from './assistant-fake.js';
 import { draftsFake } from './drafts-fake.js';
@@ -168,6 +169,89 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   expect(sent[0]!.message).toMatchObject({ mailboxId: 'sponsorship', to: ['株式会社 合成 ご担当者様 <contact@partner.example>', '"山田, 太郎" <yamada@partner.example>'], replyToReceiptId: null, markThreadDone: false });
   expect(sent[0]!.message.body).toContain('協賛（sponsorship@committee.example）');
   expect(sent[0]!.files).toEqual(['協賛申込書.pdf']);
+});
+
+test('recipients picked by label: contacts tags into BCC, mail labels into 宛先, the limit kept, and taken back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { sent } = await mailbox(page);
+  // The contacts' tags and the mail's labels (2026-12-06), answered with synthetic data.
+  const contact = (n: number, tags: string[]) => ({ contactId: `ct_${String(n).padStart(16, '0')}`, name: `合成 担当${n}`, organization: `合成商事${n}`, address: `a${n}@partner.example`, tags });
+  const contacts = [contact(1, ['協賛', '確定']), contact(2, ['協賛', '確定']), contact(3, ['協賛']), ...Array.from({ length: 31 }, (_, i) => contact(10 + i, ['大口']))];
+  const asked: string[][] = [];
+  await page.route('**/api/contacts/recipients**', (route) => {
+    const tags = new URL(route.request().url()).searchParams.getAll('tag');
+    asked.push(tags);
+    const items = tags.length === 0 ? [] : contacts.filter((c) => tags.every((t) => c.tags.includes(t))).map(({ tags: _t, ...c }) => c);
+    const body: ContactTagRecipientsResponse = { tags: [{ label: '大口', count: 31 }, { label: '協賛', count: 3 }, { label: '確定', count: 2 }], items, withoutAddress: tags.includes('協賛') ? 1 : 0 };
+    return route.fulfill({ json: body });
+  });
+  await page.route('**/api/mail/label-recipients**', (route) => {
+    const labels = new URL(route.request().url()).searchParams.getAll('label');
+    const body: MailLabelRecipientsResponse = {
+      labels: [{ label: '飲食', count: 5 }],
+      items: labels.includes('飲食') ? [{ name: '合成 出店者', address: 'shop@shop.example', messages: 3, latestAt: '2026-11-20T01:00:00Z' }, { name: null, address: 'b@shop.example', messages: 1, latestAt: '2026-11-19T01:00:00Z' }] : [],
+      messages: labels.length ? 5 : 0, skipped: labels.length ? 1 : 0, truncated: false,
+    };
+    return route.fulfill({ json: body });
+  });
+  await page.goto('/#/all?thread=th_0000000000000001');
+  await page.getByRole('button', { name: 'メールを送信' }).click();
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  await compose.getByLabel('宛先', { exact: true }).fill('合成 担当1 <A1@partner.example>');
+  await compose.getByLabel('件名').fill('協賛のお礼');
+
+  // Folded until asked for; unfolding loads the contacts' tags (BCC is where they go unless changed).
+  const picker = compose.getByTestId('compose-labels');
+  await picker.getByText('ラベルで選ぶ').click();
+  await expect(picker.getByTestId('label-pick-chip')).toHaveText(['大口 31件', '協賛 3件', '確定 2件']);
+  await expect(picker.getByLabel('入れる欄')).toHaveValue('bcc');
+  await picker.getByRole('button', { name: /^協賛/ }).click();
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「協賛」：3 件（入力済み 1 件）');
+  await expect(picker.getByText('アドレスの無い連絡先 1 件は入りません。')).toBeVisible();
+  // The one already in 宛先 is shown, never put in twice.
+  await expect(picker.getByTestId('label-pick-item').first()).toBeDisabled();
+  await picker.getByRole('button', { name: '2 件を BCC に入れる' }).click();
+  await expect(compose.getByLabel('BCC', { exact: true })).toHaveValue('合成 担当2 <a2@partner.example>, 合成 担当3 <a3@partner.example>');
+  await expect(picker.getByTestId('label-pick-added')).toContainText('「協賛」の 2 件を BCC に入れました。');
+
+  // Two tags narrow; another tag alone gives more than one mail takes: nothing goes in until some are unticked.
+  await picker.getByRole('button', { name: /^確定/ }).click();
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「協賛」かつ「確定」：2 件（入力済み 2 件）');
+  expect(asked.at(-1)).toEqual(['協賛', '確定']);
+  await picker.getByRole('button', { name: /^協賛/ }).click();
+  await picker.getByRole('button', { name: /^確定/ }).click();
+  await picker.getByRole('button', { name: /^大口/ }).click();
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「大口」：31 件');
+  const tooMany = picker.getByRole('button', { name: '31 件を BCC に入れる' });
+  await expect(tooMany).toBeDisabled();
+  await expect(picker.getByRole('alert')).toContainText('あと 27 件しか入りません（いま 31 件を選んでいます）');
+  for (let i = 0; i < 4; i += 1) await picker.getByTestId('label-pick-item').nth(i).uncheck();
+  await expect(picker.getByRole('button', { name: '27 件を BCC に入れる' })).toBeEnabled();
+  await picker.getByRole('button', { name: /^大口/ }).click();
+
+  // The labels of the mail received: the people a reply would go to, into 宛先 when chosen (with the caution).
+  await picker.getByTestId('label-source-mail').check();
+  await expect(picker.getByTestId('label-pick-chip')).toHaveText(['飲食 5通']);
+  await picker.getByRole('button', { name: /^飲食/ }).click();
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「飲食」：2 件');
+  await expect(picker.getByText('1 通は、差出人が分からない（グループ経由など）ため相手を取れませんでした。')).toBeVisible();
+  await picker.getByLabel('入れる欄').selectOption('to');
+  await expect(picker.getByText('宛先に入れると、受け取った人どうしでお互いのアドレスが見えます。', { exact: false })).toBeVisible();
+  await picker.getByRole('button', { name: '2 件を宛先に入れる' }).click();
+  const to = compose.getByLabel('宛先', { exact: true });
+  await expect(to).toHaveValue('合成 担当1 <A1@partner.example>, 合成 出店者 <shop@shop.example>, b@shop.example');
+  // 取り消す takes back exactly those two.
+  await picker.getByTestId('label-pick-undo').click();
+  await expect(to).toHaveValue('合成 担当1 <A1@partner.example>');
+  await expect(picker.getByTestId('label-pick-added')).toHaveCount(0);
+  mkdirSync('.tmp', { recursive: true });
+  await page.screenshot({ path: '.tmp/mail-send-labels.png', fullPage: true });
+
+  await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByRole('button', { name: '送信する' }).click();
+  await expect(compose).toBeHidden();
+  expect(sent[0]!.message).toMatchObject({ to: ['合成 担当1 <A1@partner.example>'], cc: [], bcc: ['合成 担当2 <a2@partner.example>', '合成 担当3 <a3@partner.example>'] });
 });
 
 test('new mail can name a reply-to address other than From; it shows when checking, and one outside is pointed out', async ({ page }) => {

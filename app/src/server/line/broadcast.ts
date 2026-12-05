@@ -81,6 +81,7 @@ export function broadcastOptions(state: LineState, user: User, accountId: string
       maskedId: masked(c),
       friend: c.eligibility.relation === 'friend',
       latestAt: messagesOf(state, c).at(-1)?.sentAt ?? null,
+      labels: [...c.triage.labels].sort(),
     })),
     monthUsed: monthlyUsage(state, a.id, nowMs),
     monthlyLimit: a.monthlyLimit ?? null,

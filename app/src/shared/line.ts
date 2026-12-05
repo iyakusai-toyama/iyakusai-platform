@@ -377,6 +377,8 @@ export interface BroadcastRecipientView {
   /** The person is a known friend (else: not known; LINE delivers only to friends). */
   friend: boolean;
   latestAt: string | null;
+  /** The conversation's labels (2026-12-06: 宛先 can be picked by label); absent on an older server. */
+  labels?: string[];
 }
 
 export interface BroadcastOptionsResponse {

@@ -152,6 +152,84 @@ test('with many people: narrow by name, pick with the mouse, remove a chip, pick
   await page.screenshot({ path: '.tmp/line-send-all.png', fullPage: true });
 });
 
+test('people picked by label: press a label, untick one, put the rest in, narrow with a second label, take back', async ({ page }) => {
+  // 飲食: 1 3 5 7 9 / 展示: 4 10 / 合成サークルA: 3 6 9 (2026-12-06, synthetic labels).
+  const labels: Record<number, string[]> = { 1: ['飲食'], 3: ['飲食', '合成サークルA'], 4: ['展示'], 5: ['飲食'], 6: ['合成サークルA'], 7: ['飲食'], 9: ['飲食', '合成サークルA'], 10: ['展示'] };
+  const recipients = Array.from({ length: 10 }, (_, i) => ({ ...recipient(i + 1, i + 1 !== 10), labels: labels[i + 1] ?? [] }));
+  const asked: (string[] | 'all')[] = [];
+  await page.route('**/api/line/accounts/*/broadcast', (route) =>
+    route.fulfill({ json: { account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' }, recipients, monthUsed: 0, monthlyLimit: 200, imagesEnabled: false, mock: true } satisfies BroadcastOptionsResponse }),
+  );
+  await page.route('**/api/line/accounts/*/broadcast/preview', async (route) => {
+    const input = route.request().postDataJSON() as { recipients: string[] | 'all'; body: string };
+    asked.push(input.recipients);
+    const chosen = recipients.filter((r) => input.recipients === 'all' || input.recipients.includes(r.conversationId));
+    const preview: BroadcastPreviewResponse = {
+      consentId: 'consent-synthetic', expiresAt: '2026-11-09T15:00:00Z', account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' },
+      recipients: chosen.map((r) => ({ conversationId: r.conversationId, title: r.title, maskedId: r.maskedId })), count: chosen.length, body: input.body.trim(),
+      image: null, monthUsed: 0, monthlyLimit: 200, lineUsage: 0, lineLimit: 200, mock: true, notices: [],
+    };
+    await route.fulfill({ json: preview });
+  });
+  await loginAs(page, 'u-editor-c');
+  const form = await openSend(page);
+  const picker = form.getByTestId('line-to-labels');
+  await picker.getByText('ラベルで選ぶ（3 個）').click();
+  // The exhibit categories first, then the others; each with how many people carry it.
+  await expect(picker.getByTestId('label-pick-chip')).toHaveText(['飲食 5人', '展示 2人', '合成サークルA 3人']);
+  await expect(picker).toContainText('ラベルを押すと、その相手が下に出ます。');
+
+  await picker.getByRole('button', { name: /^飲食/ }).click();
+  await expect(picker.getByRole('button', { name: /^飲食/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「飲食」：5 人');
+  await picker.getByRole('checkbox', { name: /合成メンバー3/ }).uncheck();
+  await picker.getByRole('button', { name: '4 人を宛先に入れる' }).click();
+  const chips = form.getByTestId('line-chips');
+  await expect(chips.getByRole('listitem')).toHaveText([/合成メンバー1/, /合成メンバー5/, /合成メンバー7/, /合成メンバー9/]);
+  await expect(picker.getByTestId('label-pick-added')).toContainText('「飲食」の 4 人を宛先に入れました。');
+
+  // A second label narrows to the people with both; those already chosen are shown, not put in again.
+  await picker.getByRole('button', { name: /^合成サークルA/ }).click();
+  await expect(picker.getByTestId('label-pick-count')).toHaveText('「飲食」かつ「合成サークルA」：2 人（入力済み 1 人）');
+  await picker.getByRole('button', { name: '1 人を宛先に入れる' }).click();
+  await expect(chips.getByRole('listitem')).toHaveCount(5);
+  // 取り消す takes back only what that press put in.
+  await picker.getByTestId('label-pick-undo').click();
+  await expect(chips.getByRole('listitem')).toHaveCount(4);
+  await expect(chips).not.toContainText('合成メンバー3');
+  await expect(picker.getByRole('button', { name: '1 人を宛先に入れる' })).toBeEnabled();
+
+  // Nobody with both of two labels: said so. Chips can still be taken out one by one.
+  await picker.getByRole('button', { name: /^合成サークルA/ }).click();
+  await picker.getByRole('button', { name: /^展示/ }).click();
+  await expect(picker).toContainText('「飲食」かつ「展示」の相手はいません。');
+  await chips.getByRole('button', { name: '合成メンバー9 を外す' }).click();
+
+  await form.getByRole('textbox', { name: '本文' }).fill('飲食の団体の皆さまへ。明日は 9 時集合です。');
+  await form.getByRole('button', { name: '送信内容を確認' }).click();
+  await expect(form.getByTestId('broadcast-preview')).toBeVisible();
+  expect(asked.at(-1)).toEqual(['lc_synthetic_0001', 'lc_synthetic_0005', 'lc_synthetic_0007']);
+});
+
+test('on a phone, labels are picked with the finger and the form does not spill sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const recipients = Array.from({ length: 6 }, (_, i) => ({ ...recipient(i + 1), labels: i % 2 === 0 ? ['飲食', `合成の長い団体名をもつサークル${i}`] : ['ステージ'] }));
+  await page.route('**/api/line/accounts/*/broadcast', (route) =>
+    route.fulfill({ json: { account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' }, recipients, monthUsed: 0, monthlyLimit: 200, imagesEnabled: false, mock: true } satisfies BroadcastOptionsResponse }),
+  );
+  await loginAs(page, 'u-editor-c');
+  await openLineTab(page);
+  await page.getByTestId('line-broadcast-open').click();
+  const form = page.getByTestId('line-broadcast');
+  const picker = form.getByTestId('line-to-labels');
+  await picker.getByText(/^ラベルで選ぶ/).click();
+  await picker.getByRole('button', { name: /^ステージ/ }).click();
+  await picker.getByRole('button', { name: '3 人を宛先に入れる' }).click();
+  await expect(form.getByTestId('line-chips').getByRole('listitem')).toHaveCount(3);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: '.tmp/line-send-labels-mobile.png', fullPage: true });
+});
+
 test('the Bot proofreads the LINE message being written, without the people’s names or IDs', async ({ page }) => {
   const fake = await installBotFake(page);
   await loginAs(page, 'u-editor-c');

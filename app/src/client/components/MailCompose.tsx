@@ -17,12 +17,14 @@ import {
 } from '../../shared/mailbox';
 import { isDueDate, japaneseDay, jstDay, replyDueSentence } from '../../shared/mailDue';
 import { screenMail, type ScreenFinding } from '../../shared/mailScreen';
+import { appendRecipients, removeRecipients } from '../../shared/recipientLabels';
 import { apiForm, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { loadAssistantMeta } from './BotReview';
 import { MailDraftAsk } from './MailDraftAsk';
 import { MailReview } from './MailReview';
 import { signature, withBotDraft, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
+import { MailLabelPicker } from './MailLabelPicker';
 import { RecipientInput } from './RecipientInput';
 
 // Writing and sending mail from a committee address (2026-10-26): a reply, a reply to all, or new mail.
@@ -209,6 +211,13 @@ export function MailCompose({
     setDraft((d) => ({ ...d, [key]: value }));
     if (key === 'subject' || key === 'body') setBeforeBot(null);
     // What was checked is no longer what would be sent.
+    setPreview(null);
+    setConfirmed(false);
+  }
+
+  /** A recipient field changed from what it holds now (「ラベルで選ぶ」 adds and takes back, 2026-12-06). */
+  function editWith(key: 'to' | 'cc' | 'bcc', change: (text: string) => string) {
+    setDraft((d) => ({ ...d, [key]: change(d[key]) }));
     setPreview(null);
     setConfirmed(false);
   }
@@ -475,6 +484,20 @@ export function MailCompose({
               ＋ CC・BCC・返信先
             </button>
           )}
+          <MailLabelPicker
+            idPrefix={p}
+            to={draft.to}
+            cc={draft.cc}
+            bcc={draft.bcc}
+            fromAddress={from?.address ?? ''}
+            maxRecipients={options.maxRecipients}
+            onAppend={(key, people) => {
+              editWith(key, (text) => appendRecipients(text, people));
+              if (key !== 'to') setMore(true);
+            }}
+            onRemove={(key, addresses) => editWith(key, (text) => removeRecipients(text, addresses))}
+            disabled={busy}
+          />
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
               <span>件名と本文に Bot の草案を入れました。【 】の箇所を埋め、宛先・日時・金額などを確かめてから送ってください。</span>
