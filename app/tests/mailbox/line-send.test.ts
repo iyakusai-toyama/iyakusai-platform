@@ -847,6 +847,14 @@ describe('broadcast', () => {
     expect((await call('PATCH', `/api/line/conversations/${hanako.conversationId}/triage`, { cookie: chair.cookie, body: { expectedVersion: 1, labels: ['飲食', '合成サークル'] } })).status).toBe(200);
     const labelled = (await call('GET', '/api/line/accounts/oa/broadcast', { cookie: chair.cookie })).json;
     expect(labelled.recipients.find((r: Json) => r.title === '合成 花子さん').labels).toEqual(['合成サークル', '飲食']);
+    // A labelled group and a person who unfollowed cannot be sent to: only their labels are told, never who they are.
+    expect(labelled.unsendable).toEqual([]);
+    const group = items.find((i) => i.targetType === 'group')!;
+    const jiro = items.find((i) => i.title === '合成 次郎さん')!;
+    for (const c of [group, jiro]) expect((await call('PATCH', `/api/line/conversations/${c.conversationId}/triage`, { cookie: chair.cookie, body: { expectedVersion: 1, labels: ['飲食'] } })).status).toBe(200);
+    const left = (await call('GET', '/api/line/accounts/oa/broadcast', { cookie: chair.cookie })).json;
+    expect(left.unsendable).toEqual([{ labels: ['飲食'] }, { labels: ['飲食'] }]);
+    expect(JSON.stringify(left.unsendable)).not.toContain('次郎');
 
     const unfollowed = items.find((i) => i.title === '合成 次郎さん')!;
     expect((await call('POST', '/api/line/accounts/oa/broadcast/preview', { cookie: chair.cookie, body: { recipients: [unfollowed.conversationId], body: 'x', imageId: null } })).status).toBe(422);

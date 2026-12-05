@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { BroadcastRecipientView } from '../../shared/line';
-import { labelCounts, withAllLabels } from '../../shared/recipientLabels';
+import { labelCounts, sortLabelCounts, withAllLabels } from '../../shared/recipientLabels';
 import { fmtDate } from '../api';
 import { RecipientLabelPicker } from './RecipientLabelPicker';
 
@@ -17,6 +17,7 @@ const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function LineRecipientField({
   id,
   recipients,
+  unsendable = [],
   selected,
   onSelected,
   all,
@@ -28,6 +29,8 @@ export function LineRecipientField({
 }: {
   id: string;
   recipients: BroadcastRecipientView[];
+  /** Labels of the conversations that cannot be sent to (they are counted, never offered). */
+  unsendable?: { labels: string[] }[];
   /** The chosen conversations, in the order they were picked. */
   selected: string[];
   onSelected: (ids: string[]) => void;
@@ -111,8 +114,15 @@ export function LineRecipientField({
   }
 
   const unconfirmed = (r: BroadcastRecipientView | undefined) => (r && !r.friend ? '・友だち未確認' : '');
-  const labelled = useMemo(() => labelCounts(recipients), [recipients]);
+  // A label only on conversations that cannot be sent to is still offered (with 0), so its absence is explained.
+  const labelled = useMemo(() => {
+    const counts = labelCounts(recipients);
+    const known = new Set(counts.map((c) => c.label));
+    const only = labelCounts(unsendable).filter((c) => !known.has(c.label)).map((c) => ({ label: c.label, count: 0 }));
+    return sortLabelCounts([...counts, ...only]);
+  }, [recipients, unsendable]);
   const byLabels = withAllLabels(recipients, chosenLabels);
+  const leftOut = withAllLabels(unsendable, chosenLabels).length;
 
   return (
     <div className="line-to" data-testid="line-to">
@@ -217,6 +227,13 @@ export function LineRecipientField({
           chosen={chosenLabels}
           onChosen={setChosenLabels}
           items={byLabels.map((r) => ({ key: r.conversationId, title: r.title, detail: `ID ${r.maskedId}${unconfirmed(r)}`, present: chosen.has(r.conversationId) }))}
+          notes={
+            leftOut > 0 ? (
+              <p className="field-hint" data-testid="label-pick-left-out">
+                ほかに {leftOut} 件の会話にも同じラベルがありますが、送れない相手（グループ・友だち解除・旧履歴など）なので入りません。
+              </p>
+            ) : null
+          }
           addLabel={(n) => `${n} 人を宛先に入れる`}
           onAdd={(ids) => {
             onSelected([...selected, ...ids.filter((id) => !chosen.has(id))]);

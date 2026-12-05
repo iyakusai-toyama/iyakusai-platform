@@ -385,6 +385,11 @@ export interface BroadcastOptionsResponse {
   account: { id: string; name: string };
   /** 1:1 conversations with a user ID that have not unfollowed or blocked. */
   recipients: BroadcastRecipientView[];
+  /**
+   * The labels of the labelled conversations that cannot be sent to (groups, people who unfollowed, read-only
+   * history), one entry each, without who they are (2026-12-06): 「ラベルで選ぶ」 says how many of a label it leaves out.
+   */
+  unsendable?: { labels: string[] }[];
   monthUsed: number;
   monthlyLimit: number | null;
   imagesEnabled: boolean;

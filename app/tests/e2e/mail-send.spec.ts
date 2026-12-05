@@ -227,6 +227,14 @@ test('recipients picked by label: contacts tags into BCC, mail labels into 宛�
   await expect(picker.getByRole('alert')).toContainText('あと 27 件しか入りません（いま 31 件を選んでいます）');
   for (let i = 0; i < 4; i += 1) await picker.getByTestId('label-pick-item').nth(i).uncheck();
   await expect(picker.getByRole('button', { name: '27 件を BCC に入れる' })).toBeEnabled();
+  // Or at once: none, then the first that fit.
+  await picker.getByRole('button', { name: 'すべて外す' }).click();
+  await expect(picker.getByRole('button', { name: '0 件を BCC に入れる' })).toBeDisabled();
+  await picker.getByTestId('label-pick-fit').click();
+  await expect(picker.getByTestId('label-pick-fit')).toHaveText('上から 27 件だけ選ぶ');
+  await expect(picker.getByRole('button', { name: '27 件を BCC に入れる' })).toBeEnabled();
+  await expect(picker.getByTestId('label-pick-item').nth(26)).toBeChecked();
+  await expect(picker.getByTestId('label-pick-item').nth(27)).not.toBeChecked();
   await picker.getByRole('button', { name: /^大口/ }).click();
 
   // The labels of the mail received: the people a reply would go to, into 宛先 when chosen (with the caution).

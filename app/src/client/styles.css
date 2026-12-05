@@ -1596,6 +1596,8 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .label-pick-source .confirm-check { min-height: 44px; }
 .label-pick-count { margin: 4px 0 0; font-weight: 700; }
 .label-pick-actions { display: grid; gap: 4px; justify-items: start; }
+.label-pick-bulk { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.label-pick-bulk button { min-height: 36px; padding: 4px 2px; }
 .field-hint.caution { color: var(--amber); }
 /* Images (up to four) and files sent as links with an official LINE message (2026-11-10). */
 .line-attach-images, .compose-files .line-attach-images { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

@@ -77,12 +77,19 @@ export function RecipientLabelPicker({
   const f = fold(filter.trim());
   const shown = all.filter((l) => chosen.includes(l.label) || !f || fold(l.label).includes(f));
   const full = chosen.length >= RECIPIENT_LABELS_MAX;
-  const picked = (items ?? []).filter((i) => !i.present && !off.has(i.key));
+  const selectable = (items ?? []).filter((i) => !i.present);
+  const picked = selectable.filter((i) => !off.has(i.key));
   const present = (items ?? []).filter((i) => i.present).length;
   const over = room !== undefined && picked.length > room;
 
   function toggle(label: string) {
     onChosen(chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label]);
+  }
+
+  /** Ticks exactly these (the rest of the choice unticked). */
+  function tickOnly(keys: string[]) {
+    const on = new Set(keys);
+    setUnticked({ choice, keys: new Set(selectable.filter((i) => !on.has(i.key)).map((i) => i.key)) });
   }
 
   function tick(key: string, on: boolean) {
@@ -157,6 +164,21 @@ export function RecipientLabelPicker({
                 {quoted(chosen)}：{items.length.toLocaleString('ja-JP')} {itemUnit}
                 {present > 0 && <span className="hint">（入力済み {present.toLocaleString('ja-JP')} {itemUnit}）</span>}
               </p>
+              {selectable.length > 1 && (
+                <div className="label-pick-bulk">
+                  <button type="button" className="quiet" onClick={() => tickOnly(selectable.map((i) => i.key))} disabled={disabled || picked.length === selectable.length}>
+                    すべて選ぶ
+                  </button>
+                  <button type="button" className="quiet" onClick={() => tickOnly([])} disabled={disabled || picked.length === 0}>
+                    すべて外す
+                  </button>
+                  {room !== undefined && room > 0 && selectable.length > room && (
+                    <button type="button" className="quiet" onClick={() => tickOnly(selectable.slice(0, room).map((i) => i.key))} disabled={disabled} data-testid="label-pick-fit">
+                      上から {room.toLocaleString('ja-JP')} {itemUnit}だけ選ぶ
+                    </button>
+                  )}
+                </div>
+              )}
               <ul className="broadcast-list" aria-label={`${quoted(chosen)}の相手`}>
                 {items.map((i) => (
                   <li key={i.key}>

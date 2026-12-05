@@ -158,7 +158,7 @@ test('people picked by label: press a label, untick one, put the rest in, narrow
   const recipients = Array.from({ length: 10 }, (_, i) => ({ ...recipient(i + 1, i + 1 !== 10), labels: labels[i + 1] ?? [] }));
   const asked: (string[] | 'all')[] = [];
   await page.route('**/api/line/accounts/*/broadcast', (route) =>
-    route.fulfill({ json: { account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' }, recipients, monthUsed: 0, monthlyLimit: 200, imagesEnabled: false, mock: true } satisfies BroadcastOptionsResponse }),
+    route.fulfill({ json: { account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' }, recipients, unsendable: [{ labels: ['飲食'] }, { labels: ['合成の旧団体'] }], monthUsed: 0, monthlyLimit: 200, imagesEnabled: false, mock: true } satisfies BroadcastOptionsResponse }),
   );
   await page.route('**/api/line/accounts/*/broadcast/preview', async (route) => {
     const input = route.request().postDataJSON() as { recipients: string[] | 'all'; body: string };
@@ -174,14 +174,17 @@ test('people picked by label: press a label, untick one, put the rest in, narrow
   await loginAs(page, 'u-editor-c');
   const form = await openSend(page);
   const picker = form.getByTestId('line-to-labels');
-  await picker.getByText('ラベルで選ぶ（3 個）').click();
-  // The exhibit categories first, then the others; each with how many people carry it.
-  await expect(picker.getByTestId('label-pick-chip')).toHaveText(['飲食 5人', '展示 2人', '合成サークルA 3人']);
+  await picker.getByText('ラベルで選ぶ（4 個）').click();
+  // The exhibit categories first, then the others; each with how many people carry it. A label only on conversations
+  // that cannot be sent to is offered with 0.
+  await expect(picker.getByTestId('label-pick-chip')).toHaveText(['飲食 5人', '展示 2人', '合成サークルA 3人', '合成の旧団体 0人']);
   await expect(picker).toContainText('ラベルを押すと、その相手が下に出ます。');
 
   await picker.getByRole('button', { name: /^飲食/ }).click();
   await expect(picker.getByRole('button', { name: /^飲食/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(picker.getByTestId('label-pick-count')).toHaveText('「飲食」：5 人');
+  // The labelled conversations that cannot be sent to are counted, not dropped silently.
+  await expect(picker.getByTestId('label-pick-left-out')).toHaveText('ほかに 1 件の会話にも同じラベルがありますが、送れない相手（グループ・友だち解除・旧履歴など）なので入りません。');
   await picker.getByRole('checkbox', { name: /合成メンバー3/ }).uncheck();
   await picker.getByRole('button', { name: '4 人を宛先に入れる' }).click();
   const chips = form.getByTestId('line-chips');

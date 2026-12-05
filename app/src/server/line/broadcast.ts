@@ -70,11 +70,25 @@ export function broadcastTargets(state: LineState, accountId: string): LineConve
 
 const masked = (c: LineConversation) => (c.target.kind === 'messaging_api' ? `…${c.target.id.slice(-4)}` : '');
 
+/**
+ * Labelled conversations of this account, and of the read-only history, that a broadcast cannot reach (2026-12-06):
+ * their labels only. History shown inside a 1:1 conversation is that conversation's and is not counted.
+ */
+function unsendableLabels(state: LineState, user: User, accountId: string, targets: LineConversation[]): { labels: string[] }[] {
+  const sendable = new Set(targets.map((c) => c.id));
+  const accounts = new Set([accountId, ...state.accounts.filter((x) => x.destination === null).map((x) => x.id)]);
+  return state.conversations
+    .filter((c) => accounts.has(c.accountId) && !c.mergedInto && !sendable.has(c.id) && c.triage.labels.length > 0 && canReadLine(state, user, c.accountId))
+    .map((c) => ({ labels: [...c.triage.labels].sort() }));
+}
+
 export function broadcastOptions(state: LineState, user: User, accountId: string, nowMs: number, ctx: SendContext): BroadcastOptionsResponse {
   const a = account(state, user, accountId);
+  const targets = broadcastTargets(state, a.id);
   return {
     account: { id: a.id, name: a.name },
-    recipients: broadcastTargets(state, a.id).map((c) => ({
+    unsendable: unsendableLabels(state, user, a.id, targets),
+    recipients: targets.map((c) => ({
       conversationId: c.id,
       title: shownTitle(state, c),
       lineName: lineNameBeside(state, c),
