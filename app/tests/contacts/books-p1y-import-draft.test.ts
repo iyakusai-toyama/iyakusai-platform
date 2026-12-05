@@ -35,6 +35,7 @@ const row = (r: Partial<YayoiImportRowView> & { line: number }): YayoiImportRowV
   becomes: '',
   choices: ['later', 'matched'],
   chosen: null,
+  autoMatched: false,
   matchTxs: [],
   ...r,
 });

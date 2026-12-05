@@ -340,7 +340,10 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
 
     // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit.
     await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 11 件`);
-    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 7 件');
+    await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 6 件');
+    // Line 7 is the transaction entered here (the same day, account and amount): 基盤で記録済み chosen by the import itself.
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
+    await expect(line(page, 7)).toContainText('自動で選びました');
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 2 件');
     await expect(page.getByTestId('yayoi-import-count-unreadable')).toContainText('読めない 1 件');
     await expect(page.getByTestId('yayoi-import-count-duplicate')).toContainText('取り込み済み・重複 1 件');
@@ -401,7 +404,14 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 6)).toContainText('支出 1 件（科目を決めた）');
     await expect(page.getByTestId('yayoi-import-error')).toHaveCount(0);
 
-    // 基盤で記録済み on line 7: the transaction entered by hand (its total equal to the journal's).
+    // Line 7 as a new transaction after all, and back to what the import chose.
+    await line(page, 7).getByTestId('yayoi-import-change').click();
+    await line(page, 7).getByTestId('yayoi-import-choice-new').click();
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'new');
+    await expect(line(page, 7).getByTestId('yayoi-import-chosen')).toContainText('新しい取引として入れる');
+    await line(page, 7).getByTestId('yayoi-import-unchoose').click();
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
+    // 基盤で記録済み on line 7 chosen by hand, too: the transaction entered by hand (its total equal to the journal's).
     await line(page, 7).getByTestId('yayoi-import-change').click();
     await line(page, 7).getByTestId('yayoi-import-choice-matched').click();
     const match = line(page, 7).getByTestId('yayoi-import-panel-matched');

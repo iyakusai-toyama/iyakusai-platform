@@ -25,6 +25,7 @@ const CHOICE_HINTS: Record<YayoiImportChoice, string> = {
   categorize: '発生と組まず、科目を選んで収入・支出にする',
   later: '今回は入れない（次に読むとまた出ます）',
   matched: '基盤にもう同じお金の動きの取引がある',
+  new: '自動で選んだ基盤の取引とは別のお金の動きなので、新しい取引を作る',
 };
 
 export interface RowProps {
@@ -52,10 +53,10 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
 
   const pick = (c: YayoiImportChoice) => {
     if (!ref) return;
-    if (c === 'later') {
+    if (c === 'later' || c === 'new') {
       setMode(null);
       setChanging(false);
-      onChoose({ kind: 'later', ref });
+      onChoose({ kind: c, ref });
       return;
     }
     setMode((m) => (m === c ? null : c));
@@ -125,7 +126,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
                 key={c}
                 type="button"
                 className="secondary"
-                aria-pressed={mode === c || (c === 'later' && pending?.kind === 'later')}
+                aria-pressed={mode === c || ((c === 'later' || c === 'new') && pending?.kind === c)}
                 disabled={busy}
                 title={CHOICE_HINTS[c]}
                 onClick={() => pick(c)}

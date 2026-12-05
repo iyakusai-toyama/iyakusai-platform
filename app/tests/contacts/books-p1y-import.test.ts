@@ -309,7 +309,8 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
       { no: '22', date: '2026-02-01', debit: '普通預金', credit: '協賛金', yen: 90_000, memo: '合成の協賛（二度目）' },
     ];
     const first = preview(yfile(B));
-    expect(first.rows.map((r) => r.action)).toEqual(['new', 'new', 'new']);
+    // The same day, money account and amount as the transaction here: 基盤で記録済み is chosen by the import itself.
+    expect(first.rows.map((r) => [r.action, r.autoMatched])).toEqual([['matched', true], ['new', false], ['new', false]]);
     // 基盤で記録済み: the book's live transactions of the same amount and day are offered.
     expect(first.rows[0]!.matchTxs.map((t) => [t.number, t.sourceLabel, t.account])).toEqual([[here.number, '手入力', '現金']]);
     expect(first.rows[2]!.matchTxs.map((t) => t.txId)).toEqual([fromYayoi.id]);
@@ -349,6 +350,60 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     // The same transaction cannot be matched again for a half 弥生 has now.
     const twice = preview(yfile([{ ...B[0]!, no: '23' }]), { decisions: [{ kind: 'matched', ref: 'no:2026-04-08:23', txIds: [here.id] }] });
     expect(twice.mismatches.map((m) => m.reason)).toEqual(['decision_invalid']);
+  });
+
+  it('chooses 基盤で記録済み by itself for the same payment here (as many on both sides), and a person can still say new', () => {
+    const { a, ledger } = switchedBook();
+    const tx = (date: string, amountYen: number, memo: string) =>
+      createTx(ledger, { kind: 'expense', date, accrualDate: date, amountYen, accountId: a.cash, toAccountId: null, categoryId: a.meet, toCategoryId: null, counterparty: '', memo, department: '', source: 'manual', sourceRef: null }, { ...w, by: 'manual' });
+    const here = tx('2026-04-08', 1_200, '合成の打ち合わせ');
+    tx('2026-04-10', 100, '合成の手数料（基盤は 1 件）');
+    const B: YRow[] = [
+      { no: '20', date: '2026-04-08', debit: '消耗品費', credit: '現金', yen: 1_200, memo: '合成の打ち合わせ（弥生・科目違い）' },
+      { no: '24', date: '2026-04-10', debit: '会議費', credit: '現金', yen: 100, memo: '合成の手数料 1' },
+      { no: '25', date: '2026-04-10', debit: '会議費', credit: '現金', yen: 100, memo: '合成の手数料 2' },
+      { no: '26', date: '2026-04-11', debit: '会議費', credit: '現金', yen: 1_200, memo: '合成の別の日' },
+    ];
+    const first = preview(yfile(B));
+    expect(first.rows.map((r) => [r.action, r.autoMatched])).toEqual([['matched', true], ['new', false], ['new', false], ['new', false]]);
+    expect(first.rows[0]!.becomes).toContain(`${here.number} と同じお金の動き`);
+    expect(first.rows[0]!.becomes).toContain('自動で選びました');
+    expect(first.rows[0]!.choices).toContain('new');
+    // Two in the file and one here: not chosen by itself; the person picks from the candidates.
+    expect(first.rows[1]!.matchTxs).toHaveLength(1);
+
+    // A person says it is another payment: a new transaction after all.
+    const asNew: YayoiImportChoices = { decisions: [{ kind: 'new', ref: 'no:2026-04-08:20' }] };
+    const second = preview(yfile(B), asNew);
+    expect(second.rows.map((r) => [r.action, r.autoMatched])).toEqual([['new', false], ['new', false], ['new', false], ['new', false]]);
+    expect(second.rows[0]!.chosen).toEqual({ kind: 'new', ref: 'no:2026-04-08:20' });
+    expect(second.writes.journals).toBe(4);
+
+    // Imported as the import chose: the book's transaction stays, and its halves are in 弥生 now.
+    expect(preview(yfile(B)).writes).toMatchObject({ journals: 3, matched: 1 });
+    importFile(yfile(B));
+    expect(ledger.tx(here.id)!.voided).toBe(false);
+    expect(ledger.txs("source='yayoi'")).toHaveLength(3);
+    expect(books.db.prepare("SELECT DISTINCT tx_id FROM yayoi_ledger_halves WHERE how='matched'").all()).toEqual([{ tx_id: here.id }]);
+    expect(preview(yfile(B)).rows.map((r) => r.action)).toEqual(['duplicate', 'duplicate', 'duplicate', 'duplicate']);
+  });
+
+  it('tells a journal whose date was changed in 弥生 (before and after the switch) as changed, not new', () => {
+    switchedBook();
+    // J1 was imported before the switch on 02-01; 弥生 moved it to 02-03.
+    const early: YRow = { no: '9', date: '2026-01-20', debit: '会議費', credit: '現金', yen: 300, memo: '合成の早い仕訳' };
+    const moved = preview(yfile([early, { ...J1, date: '2026-02-03' }]));
+    expect(moved.rows.map((r) => r.action)).toEqual(['new', 'changed']);
+    expect(moved.rows[1]!.reason).toContain('弥生で日付が変わった仕訳です（前は 2026-02-01）');
+    expect(moved.rows[1]!.becomes).toContain('J-000001');
+    // After the switch: imported on 04-12, then moved to 04-14 in 弥生.
+    const late: YRow = { no: '30', date: '2026-04-12', debit: '会議費', credit: '現金', yen: 700, memo: '合成の会議' };
+    importFile(yfile([late]));
+    const again = preview(yfile([early, { ...late, date: '2026-04-14' }]));
+    expect(again.rows.map((r) => r.action)).toEqual(['new', 'changed']);
+    expect(again.rows[1]!.reason).toContain('前は 2026-04-12');
+    // A file of other days only (the old day outside it) cannot tell: new, as before.
+    expect(preview(yfile([{ ...late, date: '2026-04-14' }])).rows.map((r) => r.action)).toEqual(['new']);
   });
 
   it('pairs a settlement as the person chose, and refuses what does not add up', () => {
