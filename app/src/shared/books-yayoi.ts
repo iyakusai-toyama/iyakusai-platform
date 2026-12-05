@@ -196,8 +196,8 @@ export const YAYOI_IMPORT_CHOICE_LABELS: Record<YayoiImportChoice, string> = { p
  * - matched: the same money as these transactions of the book together (one, or several: a settlement in 弥生 of
  *   advances the book paid back one by one); their amounts add up to the journal's. Each gives its 発生 for an
  *   accrual, its 決済 for a settlement, both for a 収入・支出 journal, the whole for a 移動・付け替え;
- * - asNew: a journal the book may have already (maybe_recorded) is other money: imported as new (組む・科目を決める on a
- *   settlement say so too).
+ * - asNew: a journal the book may have already (maybe_recorded), or one the import made 基盤で記録済み by itself
+ *   (autoMatched), is other money: imported as new (組む・科目を決める on a settlement say so too).
  */
 export type YayoiImportDecision =
   | { kind: 'pair'; ref: string; itemRefs: string[] }
@@ -262,6 +262,11 @@ export interface YayoiImportRowView {
   choices: YayoiImportChoice[];
   /** The choice sent for it, if any. */
   chosen: YayoiImportDecision | null;
+  /**
+   * 基盤で記録済み chosen by the import itself, nobody having chosen anything (2026-12-05 委員長「B」): the book has a
+   * transaction (not from 弥生) on the same day, of the same money account, way and amount, as many as the file's.
+   */
+  autoMatched: boolean;
   /** For 基盤で記録済み: the book's live transactions it may be (YayoiImportMatchTx; not from 弥生; at most 10). */
   matchTxs: YayoiImportMatchTx[];
 }

@@ -64,6 +64,16 @@ function keptOf(r: Record<string, unknown>): KeptKey {
   };
 }
 
+/** The kept keys of 弥生's 伝票No (no:<date>:<No>), with the date and the 伝票No read from the key. */
+export function keptByNo(books: BooksStore): { key: string; no: string; date: string; kept: KeptKey }[] {
+  const rows = books.db.prepare("SELECT * FROM yayoi_ledger_keys WHERE key LIKE 'no:%'").all() as Record<string, unknown>[];
+  return rows.flatMap((r) => {
+    const k = keptOf(r);
+    const m = /^no:(\d{4}-\d{2}-\d{2}):(.+)$/.exec(k.key);
+    return m ? [{ key: k.key, date: m[1]!, no: m[2]!, kept: k }] : [];
+  });
+}
+
 /** The kept keys among these. */
 export function keptKeys(books: BooksStore, keys: string[]): Map<string, KeptKey> {
   const out = new Map<string, KeptKey>();

@@ -242,7 +242,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="弥生で変わった仕訳"
             testId="yayoi-import-changed"
             attention
-            hint="取り込んだあとで、弥生で直された仕訳です。自動では直しません。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて直してください。"
+            hint="取り込んだあとで、弥生で直された仕訳です（日付を直したものも、ここに出ます）。自動では直しません。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて直してください。"
             rows={rowsIn(p, ['changed'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -257,7 +257,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           <RowGroup
             title="あとで・基盤で記録済みにした仕訳"
             testId="yayoi-import-decided"
-            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。"
+            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変える」→「新しく取り込む」。"
             rows={rowsIn(p, ['later', 'matched'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}

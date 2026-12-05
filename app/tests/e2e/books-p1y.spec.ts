@@ -338,16 +338,19 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await page.unroute(isPreview, failOnce);
     await page.getByTestId('yayoi-import-retry').click();
 
-    // The preview, read as soon as the file is chosen: the counts, and the import waits for the three that do not fit
-    // (line 7 is held: the book has its money, entered by hand, not in 弥生).
+    // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit
+    // (line 7 is the book's money, entered by hand on the same account: 基盤で記録済み by itself, not held).
     await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 11 件`);
     await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 6 件');
-    await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 3 件');
+    // Line 7 is the transaction entered here (the same day, account and amount): 基盤で記録済み chosen by the import itself.
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
+    await expect(line(page, 7)).toContainText('自動で選びました');
+    await expect(page.getByTestId('yayoi-import-count-mismatch')).toContainText('扱いを決める 2 件');
     await expect(page.getByTestId('yayoi-import-count-unreadable')).toContainText('読めない 1 件');
     await expect(page.getByTestId('yayoi-import-count-duplicate')).toContainText('取り込み済み・重複 1 件');
     const run = page.getByTestId('yayoi-import-run');
     await expect(run).toBeDisabled();
-    await expect(page.locator('#yl-import-why')).toContainText('扱いを決めていない仕訳が 3 件');
+    await expect(page.locator('#yl-import-why')).toContainText('扱いを決めていない仕訳が 2 件');
     await expect(line(page, 1)).toContainText('帳簿では：支出 1 件');
     await expect(line(page, 1)).toContainText('消耗品費／普通預金');
     await expect(line(page, 2)).toContainText('未払の項目（立替金）');
@@ -358,10 +361,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 8).getByTestId('yayoi-import-reason')).toContainText('種類が分からない科目');
     await expect(line(page, 9)).toHaveAttribute('data-action', 'unreadable');
     await expect(line(page, 10)).toHaveAttribute('data-action', 'duplicate');
-    await expect(line(page, 7)).toHaveAttribute('data-action', 'mismatch');
-    await expect(line(page, 7).getByTestId('yayoi-import-reason')).toContainText('同じ日・同じ金額で弥生にまだ無い取引');
-    await expect(line(page, 7).getByTestId('yayoi-import-maybe-recorded')).toContainText(same.number);
-    await expect(line(page, 7).getByTestId('yayoi-import-choice-asNew')).toBeVisible();
+    await expect(line(page, 7)).toContainText(`${same.number} と同じお金の動き`);
 
     // 組む again: line 4 pays the advance of line 3 instead (only a total equal to it can be chosen); line 5 then takes 2.
     const ref2 = (await line(page, 2).getAttribute('data-ref'))!;
@@ -406,7 +406,15 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 6)).toContainText('支出 1 件（科目を決めた）');
     await expect(page.getByTestId('yayoi-import-error')).toHaveCount(0);
 
-    // 基盤で記録済み on line 7: the transaction entered by hand (its total equal to the journal's).
+    // Line 7 as a new transaction after all, and back to what the import chose.
+    await line(page, 7).getByTestId('yayoi-import-change').click();
+    await line(page, 7).getByTestId('yayoi-import-choice-asNew').click();
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'new');
+    await expect(line(page, 7).getByTestId('yayoi-import-chosen')).toContainText('新しく取り込む');
+    await line(page, 7).getByTestId('yayoi-import-unchoose').click();
+    await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
+    // 基盤で記録済み on line 7 chosen by hand, too: the transaction entered by hand (its total equal to the journal's).
+    await line(page, 7).getByTestId('yayoi-import-change').click();
     await line(page, 7).getByTestId('yayoi-import-choice-matched').click();
     const match = line(page, 7).getByTestId('yayoi-import-panel-matched');
     await match.locator(`[data-tx="${same.number}"]`).check();

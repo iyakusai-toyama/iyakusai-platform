@@ -29,7 +29,7 @@ import { addDays, createTx, LedgerStore, moneyBalance, openItem, settleItems } f
 import { journalNumber, newId, type AccountRow, type BooksStore } from '../store.js';
 import { parseYayoiJournals, parseYayoiOpenings, type ParsedJournal } from '../yayoi.js';
 import { pieceDigest } from './halves.js';
-import { importedListAccounts, keepKey, keptKeys, refOfKey, type KeyRefs } from './keys.js';
+import { importedListAccounts, keepKey, keptByNo, keptKeys, refOfKey, type KeyRefs } from './keys.js';
 import { LegacyJournals } from './legacy.js';
 import { yayoiStates } from './state.js';
 
@@ -143,6 +143,8 @@ interface Row {
   targets: string[];
   /** matched: the transactions it is the same money as, with the halves of each. */
   matched: { tx: Tx; halves: YayoiHalf[] }[] | null;
+  /** matched by the import itself (nobody chose anything). */
+  autoMatched: boolean;
   matchTxs: YayoiImportMatchTx[];
   /** The book has money like it that 弥生 does not have yet (maybe_recorded; asked unless the person chose). */
   maybeRecorded: boolean;
@@ -235,12 +237,27 @@ function keptTargets(ledger: LedgerStore, refs: KeyRefs): string[] {
 export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: YayoiImportChoices = {}): LedgerImportPlan {
   const ledger = LedgerStore.of(books);
   const parsed = parseYayoiJournals(data);
-  const blank = { ref: null, reason: '', becomes: '', shape: null, chosen: null, ours: null, oursKept: false, targets: [], matched: null, matchTxs: [], maybeRecorded: false };
+  const blank = { ref: null, reason: '', becomes: '', shape: null, chosen: null, ours: null, oursKept: false, targets: [], matched: null, autoMatched: false, matchTxs: [], maybeRecorded: false };
   const rows: Row[] = parsed.problems.map((p): Row => ({ ...blank, line: p.line, j: null, action: 'unreadable', reason: p.reason }));
   const keys = parsed.journals.map((j) => j.key);
   const oldByKey = books.journalsByYayoiKey(keys);
   const kept = keptKeys(books, keys);
   const seen = new Set<string>();
+  // A journal whose date was changed in 弥生 comes back with a new key (伝票No and date), so it looked new and came in
+  // twice (2026-12-05). The journal met before is the one of the same 伝票No whose key the file no longer has, within
+  // the file's days: imported before the switch (the old books) or after it (yayoi_ledger_keys).
+  const fileKeys = new Set(keys);
+  const days = parsed.journals.map((j) => j.date).sort();
+  const within = (day: string) => days.length > 0 && day >= days[0]! && day <= days[days.length - 1]!;
+  const metByNo = new Map<string, { date: string; targets: () => string[] }[]>();
+  const meet = (no: string, m: { date: string; targets: () => string[] }) => metByNo.set(no, [...(metByNo.get(no) ?? []), m]);
+  for (const old of books.yayoiJournalsByNo(parsed.journals.map((j) => j.yayoiNo))) {
+    if (!fileKeys.has(old.yayoi_key ?? '') && within(old.date)) meet(old.yayoi_no!, { date: old.date, targets: () => legacyTargets(ledger, journalNumber(old.seq)) });
+  }
+  for (const k of keptByNo(books)) {
+    if (!fileKeys.has(k.key) && within(k.date)) meet(k.no, { date: k.date, targets: () => keptTargets(ledger, k.kept.refs) });
+  }
+  const redated = new Set<string>();
 
   // ---- 1. told apart
   for (const j of parsed.journals) {
@@ -289,6 +306,13 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
         set('changed', '取り込んだあとで弥生で変わった仕訳です。基盤の取引を直してください（自動では直しません）');
         row.targets = keptTargets(ledger, k.refs);
       }
+      continue;
+    }
+    const met = j.yayoiNo !== '' && !redated.has(j.yayoiNo) ? (metByNo.get(j.yayoiNo) ?? []) : [];
+    if (met.length === 1) {
+      redated.add(j.yayoiNo);
+      set('changed', `弥生で日付が変わった仕訳です（前は ${met[0]!.date}）。基盤の取引の日付を直してください（自動では直しません）`);
+      row.targets = met[0]!.targets();
     }
   }
   rows.sort((a, b) => a.line - b.line);
@@ -318,6 +342,23 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
   const problem = (ref: string, reason: YayoiImportMismatchReason, note: string) => problems.set(ref, [...(problems.get(ref) ?? []), { reason, note }]);
   let states: Map<string, ReturnType<typeof yayoiStates>[number]> | null = null;
   const takenHalves = new Set<string>();
+  /** Makes a row 基盤で記録済み of these transactions; else says which of their halves are in 弥生 already. */
+  const matchWith = (r: Row, chosen: Tx[]): string | null => {
+    states ??= new Map(yayoiStates(books).map((s) => [s.tx.id, s]));
+    const matched = chosen.map((tx) => ({ tx, halves: matchedHalves(tx, r.shape) }));
+    const there = matched.flatMap(({ tx, halves }) => {
+      const has = states!.get(tx.id)?.has ?? { accrual: false, payment: false };
+      const inYayoi = halves.filter((h) => (h === 'whole' ? has.accrual || has.payment : has[h]) || takenHalves.has(`${tx.id}:${h}`));
+      return inYayoi.length > 0 ? [`${tx.number} の${inYayoi.map((h) => HALF_WORDS[h]).join('と')}`] : [];
+    });
+    if (there.length > 0) return there.join('、');
+    for (const { tx, halves } of matched) for (const h of halves) takenHalves.add(`${tx.id}:${h}`);
+    r.action = 'matched';
+    r.matched = matched;
+    const words = [...new Set(matched.flatMap(({ halves }) => halves.map((h) => HALF_WORDS[h])))].join('と');
+    r.becomes = `${matched.map(({ tx }) => tx.number).join('・')} と同じお金の動き（${words}を弥生にあるものとします）`;
+    return null;
+  };
   for (const r of rows) {
     if (r.action !== 'new') continue;
     r.shape = shapeOf(r.j!, acct);
@@ -339,22 +380,56 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
         problem(r.ref!, 'decision_invalid', `選んだ取引の合計（${total.toLocaleString('ja-JP')}円）が、弥生の仕訳の金額（${amountOf(r.j!).toLocaleString('ja-JP')}円）と合いません。`);
         continue;
       }
-      states ??= new Map(yayoiStates(books).map((s) => [s.tx.id, s]));
-      const matched = chosen.map((tx) => ({ tx, halves: matchedHalves(tx, r.shape) }));
-      const there = matched.flatMap(({ tx, halves }) => {
-        const has = states!.get(tx.id)?.has ?? { accrual: false, payment: false };
-        const inYayoi = halves.filter((h) => (h === 'whole' ? has.accrual || has.payment : has[h]) || takenHalves.has(`${tx.id}:${h}`));
-        return inYayoi.length > 0 ? [`${tx.number} の${inYayoi.map((h) => HALF_WORDS[h]).join('と')}`] : [];
+      const there = matchWith(r, chosen);
+      if (there) problem(r.ref!, 'decision_invalid', `選んだ取引（${there}）は、もう弥生にあります（書き出し済み・弥生から来た・ほかの仕訳で選んだ）。`);
+    }
+    // asNew: stays new (the person said it is other money than the book's transaction like it).
+  }
+
+  // ---- 3b. 基盤で記録済み chosen by the import itself (2026-12-05 委員長「B」): the money of a journal nobody chose for
+  // is in the book already when the book has a transaction (not from 弥生) on its day, of the same money account(s), way
+  // and amount. 弥生 takes the bank's lines itself, so a payment entered here too came in twice. Only when the file and
+  // the book have as many of them (in the file's order and the book's numbers); else the person picks from the candidates.
+  const sigOfJournal = (j: ParsedJournal): string | null => {
+    if (j.lines.length !== 2) return null;
+    const money = j.lines.filter((l) => acct(l.account, l.sub)?.money === true);
+    if (money.length === 1) return `${money[0]!.side === 'debit' ? 'in' : 'out'}:${idOf(money[0]!.account, money[0]!.sub)}:${money[0]!.amountYen}`;
+    const to = money.find((l) => l.side === 'debit');
+    const from = money.find((l) => l.side === 'credit');
+    return money.length === 2 && to && from ? `move:${idOf(from.account, from.sub)}:${idOf(to.account, to.sub)}:${to.amountYen}` : null;
+  };
+  const sigOfTx = (t: Tx): string | null => {
+    if (t.kind === 'income' && t.accountId) return `in:${t.accountId}:${t.amountYen}`;
+    if (t.kind === 'expense' && t.accountId) return `out:${t.accountId}:${t.amountYen}`;
+    if (t.kind === 'move' && t.accountId && t.toAccountId) return `move:${t.accountId}:${t.toAccountId}:${t.amountYen}`;
+    return null;
+  };
+  const autoGroups = new Map<string, { rows: Row[]; txs: Tx[] }>();
+  const group = (key: string) => {
+    let g = autoGroups.get(key);
+    if (!g) autoGroups.set(key, (g = { rows: [], txs: [] }));
+    return g;
+  };
+  for (const r of rows) {
+    if (r.action !== 'new' || r.chosen !== null || problems.has(r.ref!)) continue;
+    const sig = sigOfJournal(r.j!);
+    if (sig) group(`${r.j!.date}|${sig}`).rows.push(r);
+  }
+  if (autoGroups.size > 0) {
+    for (const t of ledger.liveTxs()) {
+      if (t.source === 'yayoi') continue;
+      const sig = sigOfTx(t);
+      const g = sig ? autoGroups.get(`${t.date}|${sig}`) : undefined;
+      if (g) g.txs.push(t);
+    }
+    for (const g of autoGroups.values()) {
+      if (g.txs.length !== g.rows.length) continue;
+      const txs = [...g.txs].sort((a, b) => a.number.localeCompare(b.number));
+      g.rows.forEach((r, i) => {
+        if (matchWith(r, [txs[i]!]) !== null) return;
+        r.autoMatched = true;
+        r.becomes += '。基盤に同じ日・同じ口座・同じ金額の取引があるので、自動で選びました（違うときは「扱いを変える」→「新しく取り込む」）';
       });
-      if (there.length > 0) {
-        problem(r.ref!, 'decision_invalid', `選んだ取引（${there.join('、')}）は、もう弥生にあります（書き出し済み・弥生から来た・ほかの仕訳で選んだ）。`);
-        continue;
-      }
-      for (const { tx, halves } of matched) for (const h of halves) takenHalves.add(`${tx.id}:${h}`);
-      r.action = 'matched';
-      r.matched = matched;
-      const words = [...new Set(matched.flatMap(({ halves }) => halves.map((h) => HALF_WORDS[h])))].join('と');
-      r.becomes = `${matched.map(({ tx }) => tx.number).join('・')} と同じお金の動き（${words}を弥生にあるものとします）`;
     }
   }
 
@@ -606,7 +681,7 @@ export function importPreviewOf(p: LedgerImportPlan, out: { dryRun: boolean; imp
   const choicesOf = (r: Row): YayoiImportChoice[] => {
     if (!['new', 'mismatch', 'later', 'matched'].includes(r.action)) return [];
     const base: YayoiImportChoice[] = r.shape === 'settlement' ? ['pair', 'categorize', 'later', 'matched'] : ['later', 'matched'];
-    return r.maybeRecorded || r.chosen?.kind === 'asNew' ? [...base, 'asNew'] : base;
+    return r.maybeRecorded || r.autoMatched || r.chosen?.kind === 'asNew' ? [...base, 'asNew'] : base;
   };
   const planned = new Set(p.journals.map((j) => j.ref));
   const itemView = (ref: string, it: { kind: Item['kind']; accrualDate: string; amountYen: number; categoryId: string | null; counterparty: string; memo: string; department: string }, listAccountId: string, itemId: string | null, label: string): YayoiImportItemView => ({
@@ -640,6 +715,7 @@ export function importPreviewOf(p: LedgerImportPlan, out: { dryRun: boolean; imp
       becomes: r.action === 'changed' ? r.targets.join('・') : r.becomes,
       choices: choicesOf(r),
       chosen: r.chosen,
+      autoMatched: r.autoMatched,
       matchTxs: r.matchTxs,
     })),
     newAccounts,
