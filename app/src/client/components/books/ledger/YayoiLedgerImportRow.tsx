@@ -17,15 +17,16 @@ import { categoryGroupsFor, decisionWords, directionOf, itemOrder, matchChoices,
 // the only place they show), 摘要, what it becomes here or why it does not fit, and the person's choice. A journal that
 // does not fit shows its choices as buttons; one to be imported (or left for later, or matched) shows them behind
 // 「扱いを変える」. あとで needs nothing more and is chosen at once; 組む・科目を決める・基盤で記録済み open a panel under
-// the row, and each is chosen only when it can fit (a total equal to the journal's, a 科目). The parent reads the
-// preview again with every choice.
+// the row, and each is chosen only when it can fit (a total equal to the journal's, a 科目). 新しく取り込む (offered when
+// the book may have the money already: maybe_recorded) is chosen at once too, and such a row lists the book's
+// transactions it may be. The parent reads the preview again with every choice.
 
 const CHOICE_HINTS: Record<YayoiImportChoice, string> = {
   pair: 'この決済で返した・受け取った発生を選ぶ',
   categorize: '発生と組まず、科目を選んで収入・支出にする',
   later: '今回は入れない（次に読むとまた出ます）',
   matched: '基盤にもう同じお金の動きの取引がある',
-  new: '自動で選んだ基盤の取引とは別のお金の動きなので、新しい取引を作る',
+  asNew: '基盤の同じ金額の取引とは別のお金として取り込む',
 };
 
 export interface RowProps {
@@ -50,10 +51,11 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
   const nameOf = (id: string) => accounts.find((a) => a.id === id)?.title ?? '（選んだ科目）';
   const paired = row.shape === 'settlement' ? pairedItems(row, preview) : null;
   const showChoices = row.choices.length > 0 && (row.action === 'mismatch' || changing);
+  const maybeRecorded = row.action === 'mismatch' && preview.mismatches.some((m) => m.ref === ref && m.reason === 'maybe_recorded');
 
   const pick = (c: YayoiImportChoice) => {
     if (!ref) return;
-    if (c === 'later' || c === 'new') {
+    if (c === 'later' || c === 'asNew') {
       setMode(null);
       setChanging(false);
       onChoose({ kind: c, ref });
@@ -84,6 +86,18 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
       {(row.action === 'mismatch' || row.action === 'unreadable' || row.action === 'changed' || row.action === 'duplicate' || row.action === 'ours') && row.reason && (
         <span className={row.action === 'mismatch' ? 'yl-row-why' : row.action === 'unreadable' ? 'yl-row-why yl-warn' : 'hint'} data-testid="yayoi-import-reason">
           {row.reason}
+        </span>
+      )}
+      {maybeRecorded && row.matchTxs.length > 0 && (
+        <span className="yl-row-paired" data-testid="yayoi-import-maybe-recorded">
+          <span className="hint">基盤の、同じ日・同じ金額の取引（弥生にはまだ無いもの）</span>
+          <ul className="yl-items">
+            {row.matchTxs.map((tx) => (
+              <li key={tx.txId}>
+                <TxText tx={tx} />
+              </li>
+            ))}
+          </ul>
         </span>
       )}
       {row.becomes && (
@@ -126,7 +140,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
                 key={c}
                 type="button"
                 className="secondary"
-                aria-pressed={mode === c || ((c === 'later' || c === 'new') && pending?.kind === c)}
+                aria-pressed={mode === c || ((c === 'later' || c === 'asNew') && pending?.kind === c)}
                 disabled={busy}
                 title={CHOICE_HINTS[c]}
                 onClick={() => pick(c)}

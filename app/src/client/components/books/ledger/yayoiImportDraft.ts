@@ -225,12 +225,12 @@ export function categoryGroupsFor(accounts: readonly AccountView[], prefer: 'inc
 /** A person's choice in words. */
 export function decisionWords(d: YayoiImportDecision, row: YayoiImportRowView, p: YayoiLedgerImportPreview, accountName: (id: string) => string): string {
   if (d.kind === 'later') return 'あとで（今回は入れません。次に同じ仕訳を読むと、また出ます）';
+  if (d.kind === 'asNew') return '新しく取り込む（基盤の同じ金額の取引とは別のお金。自動で選んだ「基盤で記録済み」も外します）';
   if (d.kind === 'categorize') return `組まずに「${accountName(d.categoryId)}」の取引にする（発生日 ${d.accrualDate ?? row.date ?? '弥生の日付'}）`;
   if (d.kind === 'pair') {
     const items = itemsOf(p);
     return `${d.itemRefs.length} 件の発生と組む（${d.itemRefs.map((r) => items.get(r)?.accrualDate ?? '？').join('・')} の発生）`;
   }
-  if (d.kind === 'new') return '新しい取引として入れる（自動で選んだ「基盤で記録済み」を外しました）';
   const numbers = d.txIds.map((id) => row.matchTxs.find((t) => t.txId === id)?.number ?? '（下見に無い取引）');
   return `基盤の ${numbers.join('・')} と同じお金の動き（基盤で記録済み）`;
 }

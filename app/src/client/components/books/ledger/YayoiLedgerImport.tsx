@@ -257,7 +257,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           <RowGroup
             title="あとで・基盤で記録済みにした仕訳"
             testId="yayoi-import-decided"
-            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変える」→「新しい取引として入れる」。"
+            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変える」→「新しく取り込む」。"
             rows={rowsIn(p, ['later', 'matched'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}

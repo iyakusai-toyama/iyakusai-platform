@@ -338,7 +338,8 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await page.unroute(isPreview, failOnce);
     await page.getByTestId('yayoi-import-retry').click();
 
-    // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit.
+    // The preview, read as soon as the file is chosen: the counts, and the import waits for the two that do not fit
+    // (line 7 is the book's money, entered by hand on the same account: 基盤で記録済み by itself, not held).
     await expect(page.getByTestId('yayoi-import-summary')).toContainText(`${NAME}（Shift_JIS・弥生の標準）の仕訳 11 件`);
     await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 6 件');
     // Line 7 is the transaction entered here (the same day, account and amount): 基盤で記録済み chosen by the import itself.
@@ -360,6 +361,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 8).getByTestId('yayoi-import-reason')).toContainText('種類が分からない科目');
     await expect(line(page, 9)).toHaveAttribute('data-action', 'unreadable');
     await expect(line(page, 10)).toHaveAttribute('data-action', 'duplicate');
+    await expect(line(page, 7)).toContainText(`${same.number} と同じお金の動き`);
 
     // 組む again: line 4 pays the advance of line 3 instead (only a total equal to it can be chosen); line 5 then takes 2.
     const ref2 = (await line(page, 2).getAttribute('data-ref'))!;
@@ -406,9 +408,9 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
 
     // Line 7 as a new transaction after all, and back to what the import chose.
     await line(page, 7).getByTestId('yayoi-import-change').click();
-    await line(page, 7).getByTestId('yayoi-import-choice-new').click();
+    await line(page, 7).getByTestId('yayoi-import-choice-asNew').click();
     await expect(line(page, 7)).toHaveAttribute('data-action', 'new');
-    await expect(line(page, 7).getByTestId('yayoi-import-chosen')).toContainText('新しい取引として入れる');
+    await expect(line(page, 7).getByTestId('yayoi-import-chosen')).toContainText('新しく取り込む');
     await line(page, 7).getByTestId('yayoi-import-unchoose').click();
     await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
     // 基盤で記録済み on line 7 chosen by hand, too: the transaction entered by hand (its total equal to the journal's).
