@@ -414,7 +414,7 @@ describe('books: 弥生', () => {
     // 弥生 writes it back with its own number, next to a journal entered in 弥生 only.
     const back = [yayoiRow('7', '2026/07/01', '消耗品費', '現金', 3300, `養生テープ 合成ホームセンター [KB J-000001]`), yayoiRow('8', '2026/07/02', '普通預金', '学内寄付金', 30000, '寄付', '合成後援会')].join('\r\n') + '\r\n';
     const first = await importYayoi(accountant.cookie, 'journals', back);
-    expect(first.dry.counts).toEqual({ new: 1, duplicate: 0, ours: 1, unreadable: 0 });
+    expect(first.dry.counts).toEqual({ new: 1, replaces: 0, duplicate: 0, ours: 1, unreadable: 0 });
     expect(first.done.status).toBe(200);
     const journals = (await call('GET', '/api/books/journals?fiscalYear=2026', { cookie: accountant.cookie })).json.journals as { number: string; source: string; yayoiNo: string; amountYen: number }[];
     expect(journals.map((j) => [j.number, j.source, j.yayoiNo, j.amountYen])).toEqual([
@@ -425,6 +425,85 @@ describe('books: 弥生', () => {
     const second = await importYayoi(accountant.cookie, 'journals', back);
     expect(second.dry.counts).toMatchObject({ new: 0, duplicate: 1, ours: 1 });
     expect((await call('GET', '/api/books/journals?fiscalYear=2026', { cookie: accountant.cookie })).json.journals).toHaveLength(2);
+  });
+
+  it('takes 弥生’s journal in place of the same payment entered here, and follows a date changed in 弥生', async () => {
+    await build();
+    const { accountant, id } = await setUpBooks();
+    type J = { id: string; number: string; date: string; source: string; yayoiNo: string; voided: boolean; voidNote: string; receipts: unknown[] };
+    const make = async (changes: Record<string, unknown>) => {
+      const made = await call('POST', '/api/books/journals', { cookie: accountant.cookie, body: { clientToken: token(), entry: entry({ moneyAccountId: id('現金'), accountId: id('消耗品費'), ...changes }) } });
+      expect(made.status).toBe(201);
+      return made.json.journal as J;
+    };
+    const detail = async (journalId: string) => (await call('GET', `/api/books/journals/${journalId}`, { cookie: accountant.cookie })).json as { journal: J; history: { text: string }[] };
+    const live = async () => (await call('GET', '/api/books/journals?fiscalYear=2026', { cookie: accountant.cookie })).json.journals as J[];
+    // Entered here: 弥生 has the first with the same 科目, the second with another 科目, the third on another day.
+    const tape = await make({ memo: '養生テープ' });
+    const battery = await make({ amountYen: 500, memo: '電池' });
+    const other = await make({ amountYen: 700, date: '2026-07-05', memo: '別の日' });
+    expect((await upload(`/api/books/journals/${tape.id}/receipts`, accountant.cookie, 'receipt.png', PNG)).status).toBe(201);
+
+    const rows = (day23: string) =>
+      [
+        yayoiRow('21', '2026/07/01', '消耗品費', '現金', 3300, '養生テープ（弥生）'),
+        yayoiRow('22', '2026/07/01', '合成事務用品費', '現金', 500, '電池（弥生）'),
+        yayoiRow('23', day23, '消耗品費', '現金', 700, '別の日（弥生）'),
+      ].join('\r\n') + '\r\n';
+    const first = await importYayoi(accountant.cookie, 'journals', rows('2026/07/06'));
+    expect(first.dry.counts).toEqual({ new: 1, replaces: 2, duplicate: 0, ours: 0, unreadable: 0 });
+    const reasons = (first.dry.rows as { action: string; reason: string }[]).filter((r) => r.action === 'replaces').map((r) => r.reason);
+    expect(reasons).toEqual([expect.stringContaining('J-000001（手入力）と同じ取引'), expect.stringContaining('J-000002（手入力）と同じ取引')]);
+    expect(first.done.status).toBe(200);
+
+    const after = await live();
+    expect(after.map((j) => [j.source, j.yayoiNo, j.date]).sort()).toEqual([
+      ['manual', '', '2026-07-05'],
+      ['yayoi', '21', '2026-07-01'],
+      ['yayoi', '22', '2026-07-01'],
+      ['yayoi', '23', '2026-07-06'],
+    ]);
+    expect(after.find((j) => j.id === other.id)).toBeDefined();
+    const yayoiTape = after.find((j) => j.yayoiNo === '21')!;
+    const gone = await detail(tape.id);
+    expect(gone.journal).toMatchObject({ voided: true, voidNote: `弥生の仕訳 ${yayoiTape.number} と同じ取引のため、弥生の取り込みで置き換えました` });
+    expect((await detail(battery.id)).journal.voided).toBe(true);
+    // The receipt went with it.
+    const taken = await detail(yayoiTape.id);
+    expect(taken.journal.receipts).toHaveLength(1);
+    expect(taken.history.map((h) => h.text)).toContain('領収書を J-000001 から移しました');
+    const summary = (await call('GET', '/api/books/summary?fiscalYear=2026', { cookie: accountant.cookie })).json;
+    expect(summary.balances.find((b: { title: string }) => b.title === '現金')).toMatchObject({ outYen: 3_300 + 500 + 700 + 700 });
+
+    // The same file again changes nothing.
+    const again = await importYayoi(accountant.cookie, 'journals', rows('2026/07/06'));
+    expect(again.dry.counts).toEqual({ new: 0, replaces: 0, duplicate: 3, ours: 0, unreadable: 0 });
+
+    // 弥生 moves 伝票 23 to another day: the journal imported before follows it (no second copy is left).
+    const moved = await importYayoi(accountant.cookie, 'journals', rows('2026/07/08'));
+    expect(moved.dry.counts).toEqual({ new: 1, replaces: 0, duplicate: 2, ours: 0, unreadable: 0 });
+    expect((moved.dry.rows as { action: string; reason: string }[]).find((r) => r.action === 'new')!.reason).toContain('弥生で日付が変わった仕訳');
+    expect(moved.done.status).toBe(200);
+    const final = await live();
+    expect(final.filter((j) => j.yayoiNo === '23').map((j) => j.date)).toEqual(['2026-07-08']);
+    expect(final).toHaveLength(4);
+    expect((await importYayoi(accountant.cookie, 'journals', rows('2026/07/08'))).dry.counts).toMatchObject({ new: 0, duplicate: 3 });
+  });
+
+  it('asks for the kind of a 科目 whose name says 支出 when 弥生 only credits it', async () => {
+    await build();
+    const { accountant } = await setUpBooks();
+    const data = Buffer.from(encodeShiftJis([yayoiRow('31', '2026/11/10', '普通預金', '合成出展団体費用', 2000, '出展料'), yayoiRow('32', '2026/11/10', '合成会場費用', '普通預金', 3000, '会場')].join('\r\n') + '\r\n'));
+    const dry = await upload('/api/books/yayoi/import?kind=journals&dryRun=1', accountant.cookie, 'yayoi.csv', data);
+    expect(dry.json.newAccounts).toEqual([
+      { name: '合成出展団体費用', sub: '', kind: null },
+      { name: '合成会場費用', sub: '', kind: 'expense' },
+    ]);
+    const url = `/api/books/yayoi/import?kind=journals&dryRun=0&planToken=${dry.json.planToken}`;
+    expect((await upload(url, accountant.cookie, 'yayoi.csv', data)).status).toBe(422);
+    expect((await upload(url, accountant.cookie, 'yayoi.csv', data, { kinds: JSON.stringify({ 合成出展団体費用: 'income' }) })).status).toBe(200);
+    const accounts = (await call('GET', '/api/books/settings', { cookie: accountant.cookie })).json.accounts as { name: string; kind: string }[];
+    expect(accounts.find((a) => a.name === '合成出展団体費用')!.kind).toBe('income');
   });
 
   it('reads 弥生’s opening balances only when the sides agree, and refuses a stale preview', async () => {
@@ -476,6 +555,17 @@ describe('books: the deposits confirmed on the payments screen', () => {
     expect(after.booked).toEqual([expect.objectContaining({ depositId, journalNumber: 'J-000001' })]);
     const summary = (await call('GET', '/api/books/summary?fiscalYear=2026', { cookie: accountant.cookie })).json;
     expect(summary.incomeYen).toBe(300_000);
+
+    // 弥生 takes the same deposit from the bank: its journal takes the place of J-000001, and the deposit stays booked.
+    const fromYayoi = await importYayoi(accountant.cookie, 'journals', yayoiRow('41', '2026/11/02', '普通預金', '協賛金', 300000, '振込 ゴウセイシヨウジ') + '\r\n');
+    expect(fromYayoi.dry.counts).toMatchObject({ new: 0, replaces: 1 });
+    expect(fromYayoi.dry.rows[0].reason).toContain('J-000001（入金確認から記帳）と同じ取引');
+    expect(fromYayoi.done.status).toBe(200);
+    const later = (await call('GET', '/api/books/deposits', { cookie: accountant.cookie })).json;
+    expect(later.toBook).toHaveLength(0);
+    expect(later.booked).toHaveLength(0);
+    expect(later.markedElsewhere).toEqual([expect.objectContaining({ depositId, note: expect.stringMatching(/^弥生 J-000002 で記帳済み$/) })]);
+    expect((await call('GET', '/api/books/summary?fiscalYear=2026', { cookie: accountant.cookie })).json.incomeYen).toBe(300_000);
   });
 });
 
