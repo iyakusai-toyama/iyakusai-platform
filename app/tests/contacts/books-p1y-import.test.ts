@@ -309,7 +309,10 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
       { no: '22', date: '2026-02-01', debit: '普通預金', credit: '協賛金', yen: 90_000, memo: '合成の協賛（二度目）' },
     ];
     const first = preview(yfile(B));
-    expect(first.rows.map((r) => r.action)).toEqual(['new', 'new', 'new']);
+    // The book has 20's money (made here, not in 弥生): it waits for a person. 22's like is from 弥生: not held.
+    expect(first.rows.map((r) => r.action)).toEqual(['mismatch', 'new', 'new']);
+    expect(first.mismatches.map((m) => [m.ref, m.reason])).toEqual([['no:2026-04-08:20', 'maybe_recorded']]);
+    expect(first.rows.map((r) => r.choices)).toEqual([['later', 'matched', 'asNew'], ['later', 'matched'], ['later', 'matched']]);
     // 基盤で記録済み: the book's live transactions of the same amount and day are offered.
     expect(first.rows[0]!.matchTxs.map((t) => [t.number, t.sourceLabel, t.account])).toEqual([[here.number, '手入力', '現金']]);
     expect(first.rows[2]!.matchTxs.map((t) => t.txId)).toEqual([fromYayoi.id]);
@@ -351,6 +354,63 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     expect(twice.mismatches.map((m) => m.reason)).toEqual(['decision_invalid']);
   });
 
+  it('holds a journal the book may have already (弥生 and the book kept side by side) until a person says which', () => {
+    const { a, ledger } = switchedBook();
+    const here = createTx(
+      ledger,
+      { kind: 'income', date: '2026-04-10', accrualDate: '2026-04-10', amountYen: 3_000, accountId: a.bank, toAccountId: null, categoryId: a.spon, toCategoryId: null, counterparty: '', memo: '合成の出展料（基盤で入れた）', department: '', source: 'manual', sourceRef: null },
+      { ...w, by: 'manual' },
+    );
+    const E: YRow[] = [
+      { no: '40', date: '2026-04-10', debit: '普通預金', credit: '協賛金', yen: 3_000, memo: '合成の出展料（弥生で入れた）' },
+      { no: '41', date: '2026-04-10', debit: '普通預金', credit: '協賛金', yen: 2_000, memo: '合成の出展料（別の金額）' },
+      { no: '42', date: '2026-04-11', debit: '普通預金', credit: '協賛金', yen: 3_000, memo: '合成の出展料（別の日）' },
+    ];
+    const ref = 'no:2026-04-10:40';
+    const p = preview(yfile(E));
+    expect(p.rows.map((r) => r.action)).toEqual(['mismatch', 'new', 'new']);
+    expect(p.mismatches.map((m) => [m.ref, m.reason])).toEqual([[ref, 'maybe_recorded']]);
+    expect(p.mismatches[0]!.note).toContain(here.number);
+    expect(p.rows[0]!.matchTxs.map((t) => t.txId)).toEqual([here.id]);
+    expect(p.writes.journals).toBe(2);
+    // Not imported while it waits.
+    expect(refusal(() => importFile(yfile(E))).code).toBe('validation');
+    expect(ledger.txs("source='yayoi'")).toEqual([]);
+
+    // 新しく取り込む: other money of the same amount; imported with the rest.
+    const asNew: YayoiImportChoices = { decisions: [{ kind: 'asNew', ref }] };
+    const q = preview(yfile(E), asNew);
+    expect(q.mismatches).toEqual([]);
+    expect(q.rows.map((r) => [r.action, r.choices])).toEqual([
+      ['new', ['later', 'matched', 'asNew']],
+      ['new', ['later', 'matched']],
+      ['new', ['later', 'matched']],
+    ]);
+    expect(q.rows[0]!.becomes).toBe('収入 1 件（基盤の同じ金額の取引とは別のお金として）');
+    importFile(yfile(E), asNew);
+    expect(ledger.txs("source='yayoi'").map((t) => t.amountYen).sort()).toEqual([2_000, 3_000, 3_000]);
+    // Read again: done, nothing held.
+    expect(preview(yfile(E)).rows.map((r) => r.action)).toEqual(['duplicate', 'duplicate', 'duplicate']);
+  });
+
+  it('does not hold what 弥生 has already, and lets 基盤で記録済み settle a held journal', () => {
+    const { a, ledger } = switchedBook();
+    const here = createTx(
+      ledger,
+      { kind: 'expense', date: '2026-04-12', accrualDate: '2026-04-12', amountYen: 900, accountId: a.cash, toAccountId: null, categoryId: a.supp, toCategoryId: null, counterparty: '', memo: '合成の文具（基盤）', department: '', source: 'manual', sourceRef: null },
+      { ...w, by: 'manual' },
+    );
+    const F = yfile([{ no: '50', date: '2026-04-12', debit: '消耗品費', credit: '現金', yen: 900, memo: '合成の文具（弥生）' }]);
+    const ref = 'no:2026-04-12:50';
+    expect(preview(F).mismatches.map((m) => m.reason)).toEqual(['maybe_recorded']);
+    const matched: YayoiImportChoices = { decisions: [{ kind: 'matched', ref, txIds: [here.id] }] };
+    expect(preview(F, matched).mismatches).toEqual([]);
+    importFile(F, matched);
+    // Now 弥生 has its halves: the same amount on that day again (another 弥生 journal) is not held.
+    const G = yfile([{ no: '51', date: '2026-04-12', debit: '消耗品費', credit: '現金', yen: 900, memo: '合成の文具（二つ目）' }]);
+    expect(preview(G).rows.map((r) => [r.action, r.choices])).toEqual([['new', ['later', 'matched']]]);
+  });
+
   it('pairs a settlement as the person chose, and refuses what does not add up', () => {
     const { ledger } = switchedBook();
     const old = ledger.items({ owner: 'migration' })[0]!;
@@ -389,6 +449,8 @@ describe('telling 弥生’s journals apart and planning the new ones', () => {
     const refunds = settleItems(ledger, [{ itemId: one.id, expectedVersion: one.version }, { itemId: two.id, expectedVersion: two.version }], { date: '2026-04-15', accountId: a.bank }, { ...w, by: 'claim' });
     const ids = refunds.map((t) => t.id);
     expect(preview(D).rows[0]!.matchTxs.map((t) => t.txId)).toEqual(ids);
+    // Those refunds add up to it and 弥生 does not have them: held as maybe recorded, besides pairing with nothing.
+    expect(preview(D).mismatches.map((m) => m.reason)).toEqual(['unpaired_settlement', 'maybe_recorded']);
     const pieces = () => planLedgerExport(books, { fiscalYear: 2026, to: null }).pieces.filter((x) => ids.includes(x.state.tx.id)).map((x) => [x.piece, x.bridge?.id]);
     expect(pieces()).toEqual([
       ['accrual', a.adv],
@@ -439,6 +501,8 @@ describe('refusals and the book’s rules', () => {
     expect(field('{"decisions":[{"kind":"later","ref":"a"},{"kind":"later","ref":"a"}]}')).toEqual(['decisions.a', '同じ仕訳に 2 つの扱いがあります。']);
     expect(field('{"decisions":[{"kind":"later","ref":"a"},{"kind":"matched","ref":"b","txIds":[]}]}')?.[0]).toBe('decisions.b');
     expect(field('{"decisions":[{"kind":"guess","ref":"c"}]}')?.[0]).toBe('decisions.c');
+    expect(field('{"decisions":[{"kind":"asNew","ref":"d","txIds":[]}]}')?.[0]).toBe('decisions.d');
+    expect(field('{"decisions":[{"kind":"asNew","ref":"e"}]}')).toBeNull();
     expect(field('not json')?.[0]).toBe('choices');
     expect(field('{"kinds":{"合成":"cash"}}')?.[0]).toBe('choices');
   });

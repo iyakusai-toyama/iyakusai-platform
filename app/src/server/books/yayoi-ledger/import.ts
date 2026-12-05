@@ -67,6 +67,7 @@ const choicesSchema = z.strictObject({
         z.strictObject({ kind: z.literal('categorize'), ref: refText, categoryId: z.string().regex(ACCOUNT_ID), accrualDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
         z.strictObject({ kind: z.literal('later'), ref: refText }),
         z.strictObject({ kind: z.literal('matched'), ref: refText, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }),
+        z.strictObject({ kind: z.literal('asNew'), ref: refText }),
       ]),
     )
     .max(2000)
@@ -143,6 +144,8 @@ interface Row {
   /** matched: the transactions it is the same money as, with the halves of each. */
   matched: { tx: Tx; halves: YayoiHalf[] }[] | null;
   matchTxs: YayoiImportMatchTx[];
+  /** The book has money like it that 弥生 does not have yet (maybe_recorded; asked unless the person chose). */
+  maybeRecorded: boolean;
 }
 
 /** One of the book's open items offered to the file's payments. */
@@ -232,7 +235,7 @@ function keptTargets(ledger: LedgerStore, refs: KeyRefs): string[] {
 export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: YayoiImportChoices = {}): LedgerImportPlan {
   const ledger = LedgerStore.of(books);
   const parsed = parseYayoiJournals(data);
-  const blank = { ref: null, reason: '', becomes: '', shape: null, chosen: null, ours: null, oursKept: false, targets: [], matched: null, matchTxs: [] };
+  const blank = { ref: null, reason: '', becomes: '', shape: null, chosen: null, ours: null, oursKept: false, targets: [], matched: null, matchTxs: [], maybeRecorded: false };
   const rows: Row[] = parsed.problems.map((p): Row => ({ ...blank, line: p.line, j: null, action: 'unreadable', reason: p.reason }));
   const keys = parsed.journals.map((j) => j.key);
   const oldByKey = books.journalsByYayoiKey(keys);
@@ -457,6 +460,40 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     });
   }
 
+  // ---- 5b. 基盤で記録済みかもしれない (2026-12-05): while 弥生 and the book are both kept (the parallel run), the same
+  // money is often entered in both, and a 弥生 journal of it reads as new here (its key is 弥生's). A journal to write
+  // whose amount the book has on its day in a transaction 弥生 does not have yet (made here: 手入力・入金確認・立替精算…;
+  // not from 弥生, not sent), or for a settlement in item payments of that day adding up to it, waits for a person:
+  // 基盤で記録済み, あとで or 新しく取り込む (組む・科目を決める on a settlement say 新しく as well).
+  const liveByDay = new Map<string, Tx[]>();
+  for (const t of ledger.liveTxs()) {
+    if (t.source === 'yayoi') continue;
+    for (const day of new Set([t.date, t.accrualDate])) liveByDay.set(day, [...(liveByDay.get(day) ?? []), t]);
+  }
+  states ??= new Map(yayoiStates(books).map((s) => [s.tx.id, s]));
+  const inYayoi = (t: Tx, h: YayoiHalf) => {
+    const has = states!.get(t.id)?.has ?? { accrual: false, payment: false };
+    return h === 'whole' ? has.accrual || has.payment : has[h];
+  };
+  const sameMoney = (r: Row): Tx[] => {
+    const amount = amountOf(r.j!);
+    const free = (t: Tx) => !matchedHalves(t, r.shape).some((h) => inYayoi(t, h));
+    const day = (liveByDay.get(r.j!.date) ?? []).filter(free);
+    const same = day.filter((t) => t.amountYen === amount);
+    if (same.length > 0 || r.shape !== 'settlement') return same;
+    const parts = day.filter((t) => t.itemId !== null && t.date === r.j!.date && t.amountYen < amount);
+    return parts.length > 1 && parts.reduce((n, t) => n + t.amountYen, 0) === amount ? parts : [];
+  };
+  for (const r of rows) {
+    if (r.action !== 'new') continue;
+    const txs = sameMoney(r);
+    if (txs.length === 0) continue;
+    r.maybeRecorded = true;
+    if (r.chosen) continue;
+    const listed = `${txs.slice(0, 5).map((t) => t.number).join('・')}${txs.length > 5 ? ` ほか ${txs.length - 5} 件` : ''}`;
+    problem(r.ref!, 'maybe_recorded', `基盤に、同じ日・同じ金額で弥生にまだ無い取引があります（${listed}）。同じお金の動きなら「基盤で記録済み」、別のものなら「新しく取り込む」を選んでください。`);
+  }
+
   // ---- 6. the rows: what each becomes, what may be chosen
   const txsOf = new Map<string, PlanTx[]>();
   for (const t of plan.txs) txsOf.set(t.journalRef, [...(txsOf.get(t.journalRef) ?? []), t]);
@@ -483,16 +520,11 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     else {
       const counts = new Map<string, number>();
       for (const t of txs) counts.set(TX_KIND_LABELS[t.kind], (counts.get(TX_KIND_LABELS[t.kind]) ?? 0) + 1);
-      r.becomes = [...counts.entries()].map(([k, n]) => `${k} ${n} 件`).join('・') + (r.chosen?.kind === 'categorize' ? '（科目を決めた）' : '');
+      r.becomes = [...counts.entries()].map(([k, n]) => `${k} ${n} 件`).join('・') + (r.chosen?.kind === 'categorize' ? '（科目を決めた）' : r.chosen?.kind === 'asNew' ? '（基盤の同じ金額の取引とは別のお金として）' : '');
     }
   }
   // 基盤で記録済み: the same amount on the same day; for a settlement, also the payments of items on its day (several
   // may add up to it: the book pays advances back one by one, 弥生 often in one).
-  const liveByDay = new Map<string, Tx[]>();
-  for (const t of ledger.liveTxs()) {
-    if (t.source === 'yayoi') continue;
-    for (const day of new Set([t.date, t.accrualDate])) liveByDay.set(day, [...(liveByDay.get(day) ?? []), t]);
-  }
   for (const r of rows) {
     if (!r.j || !['new', 'mismatch', 'later', 'matched'].includes(r.action)) continue;
     const amount = amountOf(r.j);
@@ -573,7 +605,8 @@ export function importPreviewOf(p: LedgerImportPlan, out: { dryRun: boolean; imp
   for (const r of p.rows) counts[r.action] += 1;
   const choicesOf = (r: Row): YayoiImportChoice[] => {
     if (!['new', 'mismatch', 'later', 'matched'].includes(r.action)) return [];
-    return r.shape === 'settlement' ? ['pair', 'categorize', 'later', 'matched'] : ['later', 'matched'];
+    const base: YayoiImportChoice[] = r.shape === 'settlement' ? ['pair', 'categorize', 'later', 'matched'] : ['later', 'matched'];
+    return r.maybeRecorded || r.chosen?.kind === 'asNew' ? [...base, 'asNew'] : base;
   };
   const planned = new Set(p.journals.map((j) => j.ref));
   const itemView = (ref: string, it: { kind: Item['kind']; accrualDate: string; amountYen: number; categoryId: string | null; counterparty: string; memo: string; department: string }, listAccountId: string, itemId: string | null, label: string): YayoiImportItemView => ({
