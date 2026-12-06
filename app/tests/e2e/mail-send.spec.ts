@@ -89,7 +89,8 @@ test('a member with a send grant replies from the thread after checking what wil
   const { sent } = await mailbox(page);
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: '返信', exact: true }).click();
-  const compose = page.getByRole('region', { name: '返信' });
+  // The reply opens in the compose window (2026-12-07), full screen on a phone.
+  const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   await expect(compose).toBeVisible();
   await expect(compose.getByLabel('差出人')).toHaveValue('contact');
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
@@ -117,7 +118,7 @@ test('a member with a send grant replies from the thread after checking what wil
   await page.screenshot({ path: '.tmp/mail-send-reply-mobile.png', fullPage: true });
   await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
   await send.click();
-  await expect(page.getByTestId('compose-sent')).toHaveText('送信しました。スレッドを「完了」にしました。');
+  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。スレッドを「完了」にしました。');
   await expect(compose).toBeHidden();
   expect(sent).toHaveLength(1);
   expect(sent[0]!.message).toMatchObject({ mailboxId: 'contact', to: ['取引先 <sender@partner.example>'], cc: [], bcc: [], subject: 'Re: 合成メールの問い合わせ', replyToReceiptId: 'rc_0000000000000001', markThreadDone: true });
@@ -134,8 +135,9 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   // A reply to all brings CC, so the folded fields are open from the start.
   await expect(all.getByLabel('CC', { exact: true })).toHaveValue('取引先 上長 <boss@partner.example>');
   await expect(all.getByRole('button', { name: '＋ CC・BCC・返信先' })).toHaveCount(0);
-  await all.getByRole('button', { name: '閉じる' }).click();
+  await page.getByTestId('compose-dock-close').click();
   await expect(all).toBeHidden();
+  await expect(page.getByRole('button', { name: '全員に返信' })).toBeFocused();
 
   await page.getByRole('button', { name: 'メールを送信' }).click();
   // New mail opens in the compose window (2026-12-04): the address stays the thread's.
@@ -404,13 +406,15 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
 
-  // The reply opens in the thread (no trip to the Bot tab) with the draft form open at 要件.
+  // The reply opens in the compose window beside the thread (no trip to the Bot tab) with the draft form open at
+  // 要件; 相手 and これまでのやりとり are filled already (2026-12-07).
   await expect(page).toHaveURL(/thread=th_0000000000000001/);
-  const compose = page.getByRole('region', { name: '返信' });
+  const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   const ask = compose.getByTestId('compose-bot');
   await expect(ask).toBeVisible();
   await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
+  await expect(ask.getByLabel('相手とのこれまでのやりとり')).toHaveValue('ongoing');
   await expect(ask.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
   await ask.getByTestId('compose-bot-details').locator('summary').click();
   await expect(ask.getByLabel('返信先のメール本文')).toHaveValue('合成テストの本文です。\n二行目です。');
@@ -421,17 +425,19 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   await ask.getByTestId('compose-bot-purpose').fill('問い合わせに回答する');
   await ask.getByRole('button', { name: '草案を作る' }).click();
   await expect(ask.getByTestId('compose-bot-draft')).toBeVisible({ timeout: 15_000 });
-  await expect(ask.getByTestId('compose-bot-subject')).toHaveText(MAIL_SUBJECT);
+  // A reply keeps its own subject: the Bot's is not offered.
+  await expect(ask.getByTestId('compose-bot-subject')).toHaveCount(0);
   await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
 
   // What reached the Bot: the same /doc job as /mail, with the person's name and the message answered, no addresses.
   const job = [...fake.jobs.values()].find((j) => j.input.docType === 'mail')!;
   expect(job.kind).toBe('doc');
   expect(job.input).toMatchObject({ docType: 'mail', format: 'txt', useSources: true, model: 'auto' });
-  expect(job.input.content).toBe('【相手】取引先 様\n【差出人】合成 太郎\n【要件】\n問い合わせに回答する\n【届いたメール(これへの返信を書く)】\n合成テストの本文です。\n二行目です。');
+  expect(job.input.content).toBe('【相手】取引先 様\n【差出人】合成 太郎\n【これまでのやりとり】以前からやりとりがある\n【要件】\n問い合わせに回答する\n【届いたメール(これへの返信を書く)】\n合成テストの本文です。\n二行目です。');
 
-  await ask.getByRole('button', { name: '件名と本文に入れる' }).click();
-  await expect(compose.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
+  await ask.getByRole('button', { name: '本文に入れる' }).click();
+  await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
+  await expect(compose.getByTestId('compose-bot-used')).toContainText('件名は返信のまま');
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
   await expect(compose.getByLabel('本文', { exact: true })).toBeFocused();
   const body = await compose.getByLabel('本文', { exact: true }).inputValue();
@@ -448,17 +454,76 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
   await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
 
-  await ask.getByRole('button', { name: '件名と本文に入れる' }).click();
+  await ask.getByRole('button', { name: '本文に入れる' }).click();
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   // While what will be sent is checked, the draft form is out of sight but kept.
   await expect(ask).toBeHidden();
   await expect(compose.getByTestId('compose-screen')).toContainText('書きかけの箇所が残っているようです：【担当者名】、【氏名】');
   await expect(compose.getByLabel(/注意 1 件を確かめたうえで/)).toBeVisible();
   await compose.getByRole('button', { name: '編集に戻る' }).click();
-  await expect(ask.getByTestId('compose-bot-subject')).toHaveText(MAIL_SUBJECT);
+  await expect(ask.getByTestId('compose-bot-body')).toBeVisible();
   // Changed by hand: no way back to before the draft any more.
   await compose.getByLabel('本文', { exact: true }).fill('書き直した本文');
   await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
+
+  // A reply may leave 要件 empty: the draft takes the shape of a reply, with the answers left to fill in.
+  await ask.getByTestId('compose-bot-purpose').fill('');
+  await ask.getByRole('button', { name: 'もう一度作る' }).click();
+  await expect.poll(() => [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').length).toBe(2);
+  const empty = [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').at(-1)!;
+  expect(String(empty.input.content)).toContain('【要件】\n届いたメールに返信する。答えの中身の指定はないので');
+});
+
+test('a reply is written in the compose window beside its thread, kept as a draft, and still answers its message when opened again', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { sent, drafts } = await mailbox(page);
+  await installBotFake(page);
+  await page.goto('/#/all?thread=th_0000000000000001');
+  const replyButton = page.getByRole('button', { name: '返信', exact: true });
+  await replyButton.click();
+  const dock = page.getByTestId('compose-dock');
+  const compose = dock.getByRole('region', { name: '返信' });
+  await expect(compose).toBeVisible();
+  await expect(dock.getByTestId('compose-dock-toggle')).toContainText('Re: 合成メールの問い合わせ');
+  // The mail answered stays where it was (no form under the thread to scroll to).
+  await expect(page.getByRole('heading', { name: '合成メールの問い合わせ' })).toBeInViewport();
+  await expect(page.locator('.thread-detail').getByTestId('mail-compose')).toHaveCount(0);
+  // The keyboard is at the start of the body, above the signature and the quote.
+  const body = compose.getByLabel('本文', { exact: true });
+  await expect(body).toBeFocused();
+  expect(await body.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(0);
+  await page.keyboard.type('取引先 様');
+  mkdirSync('.tmp', { recursive: true });
+  await page.screenshot({ path: '.tmp/mail-reply-dock-desktop.png' });
+  // A second press brings the same reply back: no second window, nothing lost.
+  await replyButton.click();
+  await expect(page.getByTestId('compose-dock')).toHaveCount(1);
+  await expect(body).toHaveValue(/^取引先 様\n/);
+
+  // Closed: kept as a draft that knows the message it answers (its ids only, never the text of the mail).
+  await page.getByTestId('compose-dock-close').click();
+  await expect(dock).toHaveCount(0);
+  await expect(replyButton).toBeFocused();
+  await expect.poll(() => drafts.drafts.size).toBe(1);
+  const saved = [...drafts.drafts.values()][0]!;
+  expect(saved.content.reply).toEqual({ receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'reply' });
+  expect(saved.content.subject).toBe('Re: 合成メールの問い合わせ');
+  expect(JSON.stringify(saved.content)).not.toContain('"received"');
+
+  // Opened again from 下書き: still a reply (its Bot form has the message again), and it is sent as one.
+  await page.getByTestId('drafts-open').click();
+  await page.getByTestId('draft-list').getByText('Re: 合成メールの問い合わせ').click();
+  const again = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
+  await expect(again.getByLabel('本文', { exact: true })).toHaveValue(/^取引先 様\n/);
+  await again.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  await expect(again.getByTestId('compose-bot').getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
+  await expect(again.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
+  await again.getByRole('button', { name: '送信内容を確認' }).click();
+  await again.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await again.getByRole('button', { name: '送信する' }).click();
+  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。スレッドを「完了」にしました。');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.message).toMatchObject({ subject: 'Re: 合成メールの問い合わせ', replyToReceiptId: 'rc_0000000000000001', markThreadDone: true });
 });
 
 test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛先, and keeps the recipients when the draft is put in', async ({ page }) => {
@@ -470,7 +535,7 @@ test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛�
   await compose.getByLabel('宛先', { exact: true }).fill('株式会社サンプル 営業部 <sales@partner.example>');
   await compose.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
   const ask = compose.getByTestId('compose-bot');
-  await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('株式会社サンプル 営業部');
+  await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('株式会社サンプル 営業部 様');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   // No 返信先 field for new mail; nothing typed: the reason is said beside the field.
   await expect(ask.getByLabel('返信先のメール本文')).toHaveCount(0);
@@ -556,7 +621,10 @@ test('the reply form says the Bot cannot draft now when its documents are off', 
   const compose = page.getByRole('region', { name: '返信' });
   await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は頼めません');
   await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
+  await page.getByTestId('compose-dock-close').click();
+  await expect(compose).toHaveCount(0);
   await page.getByRole('button', { name: '返信', exact: true }).click();
+  await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
   await expect(compose.getByTestId('compose-bot-off')).toHaveCount(0);
   await expect(compose.getByRole('button', { name: '＋ Bot に草案を頼む' })).toHaveCount(0);
 });

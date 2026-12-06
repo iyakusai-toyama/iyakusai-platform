@@ -33,6 +33,17 @@ export interface MailDraftContent {
   clientToken: string;
   /** Files that were attached when it was saved (names and sizes only; the files themselves are not kept). */
   attachments: { filename: string; size: number }[];
+  /**
+   * A reply (2026-12-07, written in the compose window like new mail): the message answered and how. Only the ids are
+   * kept; the message's text is read again from its thread when the draft opens. Absent: new mail (older drafts too).
+   */
+  reply?: MailDraftReply;
+}
+
+export interface MailDraftReply {
+  receiptId: string;
+  threadId: string;
+  mode: 'reply' | 'replyAll';
 }
 
 export interface MailDraftView {
