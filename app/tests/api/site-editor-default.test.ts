@@ -55,6 +55,8 @@ const PATHS: [string, string][] = [
   ['GET', '/site-editor/api/editions/2027/theme'],
   ['POST', '/site-editor/api/editions/2027/switch'],
   ['POST', '/site-editor/api/editions/undo-switch'],
+  // How an edition is shown (2026-12-07): access administrators only, as the rest of the managing.
+  ['POST', '/site-editor/api/editions/2027/visibility'],
   ['GET', '/site-editor/api/design'],
   ['POST', '/site-editor/api/design/publish'],
   ['GET', '/site-editor/api/pages/top/load'],

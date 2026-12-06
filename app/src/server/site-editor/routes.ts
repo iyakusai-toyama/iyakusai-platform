@@ -17,6 +17,7 @@ import { signedBytesHeaders } from '../tasks/signing.js';
 import { effectiveAccess, type SiteEditorAccessStore } from './access.js';
 import type { SiteEditorConfig } from './config.js';
 import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, scopeRefusal, scopeRights, settled, verdictIn } from './scopes.js';
+import { hostOf, VIEW_ACTOR_PATTERN, VIEW_TICKET_MS, viewTicket, viewTicketNonce, viewTicketUrl, viewUrlOf } from './view-ticket.js';
 
 // The website editor over HTTP (2026-11-23). WebGenEngine's editor and save API run in a container of their own (the
 // "upstream"), which answers only the requests this app signs (svc-auth/v1, the person's account ID as the actor). Here:
@@ -42,6 +43,10 @@ import { canEditAnything, candidateScopes, kindInList, kindOfNew, ruleRights, sc
 // administrators only. Their writes run on to the end on the editor's server when the app stops waiting (§3.7), so the
 // app waits longer for them (300 s), and the tab reads the list again when no answer comes. The look of a switch and
 // publishing the design (or taking it back) are waited for as long.
+// A private edition (2026-12-07, WebGenEngine's editions.md §5.1 and server.md §6.5): GET /site-editor/view/<id> lets
+// any committee member signed in (no writing right needed) see an edition made private, with a ticket signed with the
+// shared key, on the editor's server's own origin (site-editor.json's viewOrigin, view-ticket.ts). That way (/_view/) is
+// never relayed here: a site's pages may carry scripts, which must not run on this app's origin with its sign-in.
 
 export interface SiteEditorRuntime {
   config: SiteEditorConfig;
@@ -106,7 +111,9 @@ const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'pub
   { method: 'POST', pattern: new RegExp(`^${P}/api/editions$`), kind: 'api', need: 'manage', slow: true },
   { method: 'POST', pattern: new RegExp(`^${P}/api/editions/undo-switch$`), kind: 'api', need: 'manage', slow: true },
   { method: 'GET', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types)$`), kind: 'api', need: 'manage' },
-  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types|remove|switch)$`), kind: 'api', need: 'manage', slow: true },
+  // How an edition is shown (2026-12-07, WebGenEngine's editions.md §5.1): public, noindex or private; made private, the
+  // live one's root gets the stopped pages and every page is written again elsewhere (slow).
+  { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/(?:settings|theme|types|remove|switch|visibility)$`), kind: 'api', need: 'manage', slow: true },
   // The look of a switch reads both whole sites (2026-12-05: waited for as long as the switch).
   { method: 'POST', pattern: new RegExp(`^${P}/api/editions/${EDITION_ID}/switch/preview$`), kind: 'api', need: 'manage', slow: true },
   // The site's design (its fonts; WebGenEngine's design.md §5), of an edition too: what the editor's design.html asks.
@@ -119,6 +126,8 @@ const ROUTES: { method: 'GET' | 'POST'; pattern: RegExp; kind: Kind; need?: 'pub
 const PAGE_PATH = new RegExp(`^${P}((?:/e/${EDITION_ID})?)/api/pages/(${PAGE_ID})/([a-z-]+)`);
 // An edition's own first address: its editor's list, as /site-editor/ is the live one's.
 const EDITION_HOME = new RegExp(`^${P}/e/(${EDITION_ID})/?$`);
+// The way in to a private edition (2026-12-07): exactly this, no query, no trailing slash.
+const VIEW_ENTRANCE = new RegExp(`^${P}/view/(${EDITION_ID})$`);
 
 const TYPES = new Map([
   ['text/html', 'text/html; charset=utf-8'],
@@ -147,6 +156,84 @@ const SAID = {
   unavailable: 'Webサイトの編集サーバーにつながりません。しばらくしてからもう一度試してください。続くときはシステム課に知らせてください。',
   notFound: 'ページが見つかりません。',
 };
+
+const KEY_SAID = 'Webサイトの編集サーバーが署名を受け付けませんでした。site-editor.json の鍵と、編集サーバーの WGE_SVC_KEY_FILE・WGE_SVC_CLIENT・時計を確かめてください。';
+
+// The pages of the way in to a private edition (2026-12-07), each with what happened and what to do next. One and the
+// same for every id that is not private now (none, public, noindex): it opens nothing either way.
+type ViewCase = 'arrived' | 'signedOut' | 'notMember' | 'notSetUp' | 'notPrivate' | 'unavailable' | 'notFound';
+const VIEW_SAID: Record<ViewCase, { status: number; title: string; lines: string[]; links: ('open' | 'login' | 'again' | 'home')[] }> = {
+  // The session cookie is SameSite=Strict: a link followed from another site (a chat on the web) brings none, even for
+  // someone signed in. A click on this page's link comes from this origin and brings it.
+  arrived: {
+    status: 401,
+    title: '非公開のサイトを開く',
+    lines: ['このサイトは、統合アプリにログインした委員だけが見られます。下の「サイトを開く」を押すと、ログインを確かめてから開きます。'],
+    links: ['open'],
+  },
+  signedOut: {
+    status: 401,
+    title: '統合アプリにログインしてください',
+    lines: [
+      'このサイトは、統合アプリにログインした委員だけが見られます。ログインしていないか、ログインが切れています。',
+      '「ログインする」で統合アプリを別のタブに開いてログインし、この画面に戻って「もう一度開く」を押してください。',
+    ],
+    links: ['login', 'again'],
+  },
+  notMember: {
+    status: 403,
+    title: 'このアカウントでは見られません',
+    lines: ['非公開のサイトを見られるのは、Discord につながった委員のアカウントだけです（臨時スタッフのアカウントでは見られません）。'],
+    links: ['home'],
+  },
+  notSetUp: {
+    status: 404,
+    title: '非公開のサイトを開けません',
+    lines: ['このサーバーには、非公開のサイトを見る道が設定されていません。システム課に知らせてください。'],
+    links: ['home'],
+  },
+  notPrivate: {
+    status: 404,
+    title: 'このリンクのサイトは開けません',
+    lines: [
+      'このリンクで開ける非公開のサイトはありません。非公開をやめたか、そのサイトが外された可能性があります。',
+      '非公開をやめたサイトは、ふつうのサイトのアドレスで見られます。分からないときは、リンクを送った人に聞いてください。',
+    ],
+    links: ['home'],
+  },
+  unavailable: {
+    status: 502,
+    title: '非公開のサイトを開けません',
+    lines: ['Webサイトの編集サーバーにつながりません。しばらくしてから「もう一度開く」を押してください。続くときはシステム課に知らせてください。'],
+    links: ['again', 'home'],
+  },
+  notFound: {
+    status: 404,
+    title: 'ページが見つかりません',
+    lines: ['このアドレスのページはありません。リンクが途中で切れていないか確かめてください。'],
+    links: ['home'],
+  },
+};
+
+function viewPage(reply: FastifyReply, which: ViewCase, here: string | null) {
+  const said = VIEW_SAID[which];
+  const link = (l: 'open' | 'login' | 'again' | 'home') => {
+    if (l === 'open' && here) return `<a class="primary" href="${here}">サイトを開く</a>`;
+    if (l === 'again' && here) return `<a href="${here}">もう一度開く</a>`;
+    if (l === 'login') return '<a class="primary" href="/login" target="_blank" rel="noopener">ログインする</a>';
+    return l === 'home' ? '<a href="/">統合アプリへ戻る</a>' : '';
+  };
+  return reply
+    .code(said.status)
+    .header('Cache-Control', 'no-store')
+    .type('text/html; charset=utf-8')
+    .send(
+      '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">' +
+        `<title>${said.title}｜Webサイト</title>` +
+        '<style>body{font-family:system-ui,sans-serif;margin:24px 16px;max-width:40em;line-height:1.7}h1{font-size:1.25rem}p.links a{display:inline-block;min-height:44px;line-height:44px;margin-right:24px}a.primary{padding:0 20px;border-radius:6px;background:#1a5fb4;color:#fff;text-decoration:none}a:focus-visible{outline:3px solid #1a5fb4;outline-offset:2px}</style>' +
+        `</head><body><h1>${said.title}</h1>${said.lines.map((l) => `<p>${l}</p>`).join('')}<p class="links">${said.links.map(link).join('')}</p></body></html>`,
+    );
+}
 
 /** What the whole site's rule lets a person do: access administrators both; else as the lists that apply now say. */
 export function siteEditorRights(access: SiteEditorAccess, viewer: SiteEditorViewer): { canEdit: boolean; canPublish: boolean } {
@@ -307,6 +394,94 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     return kindInList(list, pageId, action === 'restore') ?? (action === 'load' ? kindOfNew(body) : null);
   };
 
+  // ---- a private edition (2026-12-07, WebGenEngine's editions.md §5.1, server.md §6.5)
+
+  // What is wrong with the setting, said once each in the log (never the person, the ticket nor the key).
+  const viewWarned = new Set<string>();
+  const warnView = (what: string) => {
+    if (viewWarned.has(what)) return;
+    viewWarned.add(what);
+    console.error(what);
+  };
+
+  /** The editor's server's editions (GET /api/editions, as the person), null where it keeps none (404). */
+  const editionsNow = async (actor: string): Promise<Record<string, unknown>[] | null | 'unavailable'> => {
+    const path = '/api/editions';
+    try {
+      const res = await send(`${config.upstream}${path}`, {
+        method: 'GET',
+        headers: signedBytesHeaders(config.key, { client: SITE_EDITOR_CLIENT, method: 'GET', path, body: Buffer.alloc(0), actor, now: Date.parse(deps.clock()) }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeouts.normal),
+      });
+      if (res.status !== 200) {
+        await res.body?.cancel().catch(() => undefined);
+        if (res.status === 404) return null;
+        if (res.status === 403 && !keyWarned) {
+          keyWarned = true;
+          console.error(KEY_SAID);
+        }
+        return 'unavailable';
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length > MAX_RESPONSE_BYTES) return 'unavailable';
+      const list = (JSON.parse(bytes.toString('utf8')) as { editions?: unknown }).editions;
+      if (!Array.isArray(list)) return 'unavailable';
+      return list.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && !Array.isArray(e));
+    } catch {
+      return 'unavailable';
+    }
+  };
+
+  // Any committee member signed in, as for the people the access administrators may choose (deps.members: no temporary
+  // staff, no disabled account, a Discord account): seeing is not writing, so no right of the editor is asked. Then the
+  // edition must be private now, and the editor's server must show it where site-editor.json says (its viewUrl). The
+  // browser is sent there with a ticket that ends in a minute; the ticket is never logged nor kept.
+  app.get(`${P}/view/:id`, { exposeHeadRoute: false }, async (request, reply) => {
+    const match = VIEW_ENTRANCE.exec(request.raw.url ?? '');
+    if (!match) return viewPage(reply, 'notFound', null);
+    const id = match[1]!;
+    const here = `${P}/view/${id}`;
+    let viewer: SiteEditorViewer | null;
+    try {
+      viewer = deps.viewer(request);
+    } catch (err) {
+      if (err instanceof DomainError && err.code === 'unauthenticated') return viewPage(reply, request.headers['sec-fetch-site'] === 'cross-site' ? 'arrived' : 'signedOut', here);
+      throw err;
+    }
+    if (!viewer) return viewPage(reply, 'notMember', here);
+
+    const origin = config.viewOrigin;
+    if (!origin) {
+      warnView('非公開のサイトを見る入口（/site-editor/view/）が開かれましたが、site-editor.json に viewOrigin がありません。');
+      return viewPage(reply, 'notSetUp', here);
+    }
+    // Never this app's own host: the site's scripts would run beside the sign-in (WebGenEngine's server.md §6.5).
+    if (hostOf(origin) === hostOf(request.headers.host)) {
+      warnView('site-editor.json の viewOrigin が統合アプリと同じホストです。非公開のサイトを見せる専用のホストにしてください。');
+      return viewPage(reply, 'notSetUp', here);
+    }
+    const editions = await editionsNow(viewer.user.id);
+    if (editions === 'unavailable') return viewPage(reply, 'unavailable', here);
+    const edition = editions?.find((e) => e.id === id);
+    if (!edition || edition.visibility !== 'private') return viewPage(reply, 'notPrivate', here);
+    if (edition.viewUrl !== viewUrlOf(origin, id)) {
+      warnView(
+        edition.viewUrl === null || edition.viewUrl === undefined
+          ? '編集サーバーに非公開のサイトを見せる道がありません（WGE_VIEW_ORIGIN が無いか、公開サイト・試しの場所と同じホストのため無効）。'
+          : 'site-editor.json の viewOrigin と、編集サーバーの WGE_VIEW_ORIGIN が違います。一字一句同じにしてください。',
+      );
+      return viewPage(reply, 'notSetUp', here);
+    }
+    const created = edition.createdAt;
+    if (typeof created !== 'number' || !Number.isSafeInteger(created) || created < 0 || !VIEW_ACTOR_PATTERN.test(viewer.user.id)) {
+      warnView('非公開のサイトの切符を作れませんでした（編集サーバーの答えの createdAt か、アカウントの ID の形が違います）。');
+      return viewPage(reply, 'unavailable', here);
+    }
+    const ticket = viewTicket(config.key, SITE_EDITOR_CLIENT, { edition: id, created, origin, exp: Date.parse(deps.clock()) + VIEW_TICKET_MS, actor: viewer.user.id, nonce: viewTicketNonce() });
+    return reply.code(303).header('Cache-Control', 'no-store').header('Location', viewTicketUrl(origin, id, ticket)).send();
+  });
+
   app.get(P, async (_request, reply) => reply.redirect(`${P}/editor/posts.html`, 302));
   await app.register(async (scope) => {
     // The body goes on as the bytes it came in (they are signed); only JSON is accepted, as the editor sends.
@@ -376,7 +551,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
           if (upstream.status === 403 && !keyWarned) {
             // Said once, without the person: the two sides do not share the key or the client ID, or a clock is off.
             keyWarned = true;
-            console.error('Webサイトの編集サーバーが署名を受け付けませんでした。site-editor.json の鍵と、編集サーバーの WGE_SVC_KEY_FILE・WGE_SVC_CLIENT・時計を確かめてください。');
+            console.error(KEY_SAID);
           }
           await upstream.body?.cancel().catch(() => undefined);
           return refuse(reply, route.kind, 502, 'unavailable', SAID.unavailable);

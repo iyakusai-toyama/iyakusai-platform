@@ -39,6 +39,8 @@ const WAYS: [method: 'GET' | 'POST', url: string, slow: boolean][] = [
   ['GET', '/site-editor/api/editions/2027/types', false],
   ['POST', '/site-editor/api/editions/2027/types', true],
   ['POST', '/site-editor/api/editions/2027/remove', true],
+  // How an edition is shown (2026-12-07, WebGenEngine's editions.md §5.1): a write that runs on to the end.
+  ['POST', '/site-editor/api/editions/2027/visibility', true],
   ['POST', '/site-editor/api/editions/2027/switch/preview', true],
   ['POST', '/site-editor/api/editions/2027/switch', true],
   ['GET', '/site-editor/api/design', false],
@@ -153,6 +155,10 @@ describe('managing the editions (/site-editor/api/editions/…, …/api/design)'
       ['GET', '/site-editor/api/editions/2027/switch'],
       ['GET', '/site-editor/api/editions/2027/switch/preview'],
       ['GET', '/site-editor/api/editions/undo-switch'],
+      ['GET', '/site-editor/api/editions/2027/visibility'],
+      ['POST', '/site-editor/e/2027/api/editions/2027/visibility'],
+      ['POST', '/site-editor/api/editions/2027/visibility/x'],
+      ['POST', '/site-editor/api/editions/Bad/visibility'],
       ['POST', '/site-editor/api/editions/2027/plugins'],
       ['POST', '/site-editor/api/editions/2027/switch/preview/x'],
       ['POST', '/site-editor/api/editions/Bad/settings'],
@@ -186,6 +192,19 @@ describe('managing the editions (/site-editor/api/editions/…, …/api/design)'
       expect(res.status).toBe(status);
       expect(res.json).toEqual(body);
     }
+    // How an edition is shown (2026-12-07): its refusals and its answer, as WebGenEngine's editions.md §6 says them.
+    for (const [status, body] of [
+      [409, { wge: 1, ok: false, reason: 'path-occupied', path: 'about/index.html', paths: ['about/index.html'] }],
+      [422, { wge: 1, ok: false, reason: 'confirm-needed' }],
+      [409, { wge: 1, ok: false, reason: 'private-place' }],
+      [500, { wge: 1, ok: false, reason: 'storage', restored: true, errors: [] }],
+      [200, { wge: 1, ok: true, changed: true, visibility: 'private', rewrote: 16, edition: { id: '2027', visibility: 'private', url: null, viewUrl: 'https://view.example.invalid/_view/2027/' } }],
+    ] as const) {
+      answer = [status, JSON.stringify(body)];
+      const res = await call(ADMIN, 'POST', '/site-editor/api/editions/2027/visibility', '{"visibility":"private"}');
+      expect(res.status).toBe(status);
+      expect(res.json).toEqual(body);
+    }
   });
 
   it("leave the editor's design page to the editor's files, as before (its ways are what is guarded)", async () => {
@@ -201,6 +220,7 @@ describe("how long the app waits for the editor's server", () => {
     expect(SITE_EDITOR_TIMEOUTS).toEqual({ normal: 20_000, slow: 300_000 });
   });
 
+  // Each slow way waits 300 ms for its answer, one after another: longer than vitest's 5 s by default.
   it('lets a slow write take longer than any other path may', async () => {
     // The editor's server answers after 300 ms, unless the app has stopped waiting by then.
     const late = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -223,5 +243,5 @@ describe("how long the app waits for the editor's server", () => {
     // The editor's own ways keep the short wait.
     expect((await call(WRITER, 'GET', '/site-editor/api/pages')).json).toMatchObject({ reason: 'unavailable' });
     expect((await call(ADMIN, 'POST', '/site-editor/api/plugins/collection-filter/enable', '{}')).json).toMatchObject({ reason: 'unavailable' });
-  });
+  }, 15_000);
 });

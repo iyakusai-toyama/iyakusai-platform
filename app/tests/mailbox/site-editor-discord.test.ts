@@ -10,7 +10,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
-import { MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
+import { MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, testConfig } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { testMailboxConfig } from './helpers.js';
 
@@ -23,18 +23,31 @@ let mail: MailboxStore;
 let app: FastifyInstance;
 let seen: { url: string; actor: string | undefined }[];
 const ORIGIN = `http://${TEST_HOST}`;
+const VIEW_ORIGIN = 'https://view.example.invalid';
+const ROLE_STAFF = '1000000000000002099';
+// The editions as the editor's server lists them: 2027 made private (2026-12-07).
+const EDITIONS = JSON.stringify({
+  wge: 1,
+  ok: true,
+  editions: [
+    { id: '2026', label: '2026 年のサイト', state: 'live', url: 'https://site.example.invalid/', createdAt: 1790000000000, switchedAt: null, visibility: 'public' },
+    { id: '2027', label: '2027 年のサイト', state: 'preparing', url: null, createdAt: 1796000000000, switchedAt: null, visibility: 'private', viewUrl: `${VIEW_ORIGIN}/_view/2027/` },
+  ],
+  switching: false,
+  lastSwitch: null,
+});
 
 const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const headers = (init?.headers ?? {}) as Record<string, string>;
   seen.push({ url: String(input), actor: headers['x-svc-actor'] });
-  return new Response('{"wge":1,"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
+  return new Response(String(input).endsWith('/api/editions') ? EDITIONS : '{"wge":1,"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
 beforeEach(async () => {
   seen = [];
   dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-site-editor-discord-'));
   writeFileSync(path.join(dir, 'names.json'), JSON.stringify({ version: 1, names: { [MEMBER]: '合成 太郎', [OTHER]: '合成 花子' } }));
-  ctx = setup();
+  ctx = setup({ config: testConfig({ departmentRoleIds: { ...testConfig().departmentRoleIds, [ROLE_STAFF]: '臨時スタッフ' } }) });
   const config = testMailboxConfig(path.join(dir, 'mail'), {}, randomBytes(32));
   mail = new MailboxStore(config.dataDir, config.restrictedSenderDomains);
   const seed = await seedState();
@@ -47,7 +60,7 @@ beforeEach(async () => {
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases) },
     siteEditor: {
-      config: { upstream: 'http://wge.invalid:8080', key: randomBytes(32), siteUrl: null, editors: { everyone: false, departments: ['企画部'], userIds: [] }, publishers: { departments: [], userIds: [] } },
+      config: { upstream: 'http://wge.invalid:8080', key: randomBytes(32), siteUrl: null, editors: { everyone: false, departments: ['企画部'], userIds: [] }, publishers: { departments: [], userIds: [] }, viewOrigin: VIEW_ORIGIN },
       fetch: fakeFetch,
     },
   });
@@ -130,5 +143,33 @@ describe('the website editor with the Discord login', () => {
   it('is not on the routes a temporary staff account may call', () => {
     for (const method of ['GET', 'POST'] as const) expect(staffRouteAllowed(method, '/site-editor/*'), method).toBe(false);
     expect(staffRouteAllowed('GET', '/api/site-editor/meta')).toBe(false);
+    expect(staffRouteAllowed('GET', '/site-editor/view/:id')).toBe(false);
+  });
+
+  // A private edition (2026-12-07): any committee member signed in may see it, with no right of the editor.
+  it('sends a member who may not edit on to a private edition with a ticket for the account ID', async () => {
+    const plain = await signIn('1000000000000001004', '21000004');
+    expect((await call('GET', '/site-editor/editor/', { cookie: plain })).status).toBe(403);
+    const res = await app.inject({ method: 'GET', url: '/site-editor/view/2027', headers: { host: TEST_HOST, cookie: plain } });
+    expect(res.statusCode).toBe(303);
+    const location = String(res.headers.location);
+    expect(location.startsWith(`${VIEW_ORIGIN}/_view/2027/_ticket/`)).toBe(true);
+    const payload = JSON.parse(Buffer.from(location.split('/_ticket/')[1]!.split('.')[0]!, 'base64url').toString('utf8'));
+    // The account's ID (iy-…), never the student ID; the same actor the list was asked with.
+    expect(payload.actor).toMatch(/^iy-\d+$/);
+    expect(seen).toEqual([{ url: 'http://wge.invalid:8080/api/editions', actor: payload.actor }]);
+  });
+
+  it('asks someone not signed in to sign in, and refuses a member of the temporary staff, before anything is asked', async () => {
+    const res = await call('GET', '/site-editor/view/2027');
+    expect(res.status).toBe(401);
+    expect(res.text).toContain('統合アプリにログインしてください');
+    // A Discord member with the temporary staff's role (the staff accounts of the rental are refused before, by the
+    // login's gate, as on the rest of /site-editor/: the route above is not one they may call).
+    const staff = await signIn(OTHER, '21000003', [ROLE_STAFF]);
+    const refused = await call('GET', '/site-editor/view/2027', { cookie: staff });
+    expect(refused.status).toBe(403);
+    expect(refused.text).toContain('このアカウントでは見られません');
+    expect(seen).toHaveLength(0);
   });
 });

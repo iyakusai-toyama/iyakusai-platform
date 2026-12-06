@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
+import { VIEW_ORIGIN_PATTERN } from './view-ticket.js';
 
 // The website editor (2026-11-23): an operator file `site-editor.json` next to the mailbox configuration
 // (SMM_MAIL_CONFIG), like vault.json. Present and valid, the editor opens at /site-editor/ for the people it names;
@@ -29,6 +30,10 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 //   (scopes.ts). Absent or false: the screen offers no split and a split kept in site-editor-access.json does not
 //   apply, so everything is as before. Turn it on only with an editor's server that shows the app's refusal of
 //   opening a page (docs/site-editor.md §3.1): an older one falls back to saving in the browser instead.
+// - viewOrigin (2026-12-07, optional): where the editor's server shows an edition of the site made private
+//   (https://host[:port], no path), WebGenEngine's WGE_VIEW_ORIGIN written exactly as there: it goes into the ticket as it
+//   is and the editor's server compares it character by character. A host of its own, never this app's nor the
+//   published site's. Absent: GET /site-editor/view/<id> says that private sites cannot be opened here (routes.ts).
 
 export const SITE_EDITOR_CONFIG_FILE = 'site-editor.json';
 
@@ -46,9 +51,11 @@ export interface SiteEditorConfig {
   publishers: SiteEditorPeople;
   /** The editing may be split by kind of thing (2026-11-30); absent or false: it may not. */
   scopes?: boolean;
+  /** WebGenEngine's WGE_VIEW_ORIGIN, as written (2026-12-07); absent: private editions are not shown from here. */
+  viewOrigin?: string;
 }
 
-const KNOWN = new Set(['version', 'upstream', 'keyFile', 'siteUrl', 'editors', 'publishers', 'scopes']);
+const KNOWN = new Set(['version', 'upstream', 'keyFile', 'siteUrl', 'editors', 'publishers', 'scopes', 'viewOrigin']);
 const PEOPLE_KNOWN = new Set(['departments', 'userIds']);
 const EDITORS_KNOWN = new Set(['everyone', 'departments', 'userIds']);
 // eslint-disable-next-line no-control-regex
@@ -122,6 +129,10 @@ export function validateSiteEditorConfig(raw: unknown, key: Buffer): SiteEditorC
   if (unknown.length > 0) throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} に知らない項目があります: ${unknown.join(', ')}`);
   if (o.version !== 1) throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} の version は 1 にしてください。`);
   if (o.scopes !== undefined && typeof o.scopes !== 'boolean') throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} の scopes は true か false にしてください。`);
+  // Kept as written, never made canonical: the editor's server compares the ticket's origin with its own exactly.
+  if (o.viewOrigin !== undefined && (typeof o.viewOrigin !== 'string' || !VIEW_ORIGIN_PATTERN.test(o.viewOrigin))) {
+    throw new ConfigError(`${SITE_EDITOR_CONFIG_FILE} の viewOrigin は https://ホスト名 の形にしてください（ポートは付けてよい。道・末尾の / は付けない）。編集サーバーの WGE_VIEW_ORIGIN と一字一句同じにします。`);
+  }
   const editors = peopleOf(o.editors, 'editors', EDITORS_KNOWN);
   return {
     upstream: upstreamOf(o.upstream),
@@ -130,6 +141,7 @@ export function validateSiteEditorConfig(raw: unknown, key: Buffer): SiteEditorC
     editors: { everyone: editors.everyone ?? false, departments: editors.departments, userIds: editors.userIds },
     publishers: peopleOf(o.publishers, 'publishers'),
     ...(o.scopes === true ? { scopes: true } : {}),
+    ...(typeof o.viewOrigin === 'string' ? { viewOrigin: o.viewOrigin } : {}),
   };
 }
 
