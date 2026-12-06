@@ -159,6 +159,29 @@ class ReplyAndHonorificRulesTests(unittest.TestCase):
         self.assertIn("尊敬語", rules)
 
 
+class CommitteeStyleTests(unittest.TestCase):
+    """2026-12-07: 委員が Bot の草案を直して送った差分(と〜申します→です・お礼を先・依頼に無い【候補日】や事情を消す)から。
+    草案と送る前の校閲(mail_review)は同じ書き方(mail_style.MAIL_STYLE)を読む。"""
+
+    def test_the_draft_reads_the_same_style_as_the_review(self):
+        from iyakusai_bot import mail_review, mail_style
+        self.assertIn(mail_style.MAIL_STYLE, M.MAIL_INSTRUCTIONS)
+        self.assertIn(mail_style.MAIL_STYLE, mail_review.REVIEW_INSTRUCTIONS)
+
+    def test_nothing_the_request_did_not_ask_for(self):
+        self.assertIn("依頼に無い事情・理由・評価を作らない", M.MAIL_INSTRUCTIONS)
+        self.assertIn("候補日時・訪問場所・返信期限・所要時間・振込日などは、依頼にあるときだけ書く", M.MAIL_INSTRUCTIONS)
+        self.assertIn("期限は依頼にあるときだけ書く", M.MAIL_INSTRUCTIONS)
+        self.assertNotIn("何を・いつまでに、をはっきり書く", M.MAIL_INSTRUCTIONS)
+        # 返信の要件が空のとき(アプリの REPLY_PURPOSE)は、答えの所を【 】にする決まりのまま
+        self.assertIn("答えや予定が要る所を【 】にして形だけ作る", M.MAIL_INSTRUCTIONS)
+
+    def test_thanks_before_the_request_and_only_first_contacts_say_moushimasu(self):
+        self.assertIn("催促・お願いより先に置く(返信へのお礼は「返信のとき」のとおり 1 文まで)", M.MAIL_INSTRUCTIONS)
+        self.assertIn("初めての相手は「{委員会名}の〇〇と申します。」、それ以外は", M.MAIL_INSTRUCTIONS)
+        self.assertIn("# 出す前に確かめること", M.MAIL_INSTRUCTIONS)
+
+
 class NormalizeTests(unittest.TestCase):
     def test_signature_address_comes_from_the_config(self):
         self.assertIn("【住所】", M.build_prompt("依頼", ""))
