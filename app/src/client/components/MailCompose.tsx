@@ -100,6 +100,8 @@ export interface ComposeSnapshot {
   dueSentence: boolean;
   note: string;
   files: { filename: string; size: number }[];
+  /** A reply: whether its thread is set to 「完了」 when it is sent (kept with a reply's draft, 2026-12-07). */
+  markDone: boolean;
 }
 
 export function MailCompose({
@@ -134,7 +136,7 @@ export function MailCompose({
   initialMarkDone?: boolean;
   /** Offers the Bot's draft (not for a returned request): for a reply, the message answered; startOpen when asked for from the thread. */
   botDraft?: { reply: BotReplyRequest | null; startOpen?: boolean };
-  /** The start of the form's ids: the compose window and a reply in a thread can be open at once (2026-12-04). */
+  /** The start of the form's ids ("dock" in the compose window, where new mail and replies are written since 2026-12-07). */
   idPrefix?: string;
   /** The send token kept with a draft, so a mail sent again from its draft is never sent twice. */
   clientToken?: string;
@@ -184,8 +186,8 @@ export function MailCompose({
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
   useEffect(() => {
-    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })) });
-  }, [draft, replyDue, dueSentence, note, files, onSnapshot]);
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone });
+  }, [draft, replyDue, dueSentence, note, files, markDone, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
@@ -222,10 +224,10 @@ export function MailCompose({
     setConfirmed(false);
   }
 
-  /** A Bot draft into 件名 and 本文 (with the committee's signature, and the quote of a reply); the rest stays. */
+  /** A Bot draft into 本文 (with the committee's signature, and the quote of a reply) and, for new mail, 件名. */
   function putBotDraft(bot: { subject: string; body: string }) {
     setBeforeBot((b) => b ?? { subject: draft.subject, body: draft.body });
-    setDraft((d) => ({ ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: initial.subject, quote: d.quote }, bot) }));
+    setDraft((d) => ({ ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: d.replyToReceiptId ? d.subject : initial.subject, quote: d.quote, replyToReceiptId: d.replyToReceiptId }, bot) }));
     setPreview(null);
     setConfirmed(false);
     // Down to what was put in (the line above 件名 says so and offers the way back), the caret at the body's start.
@@ -394,6 +396,7 @@ export function MailCompose({
             meta={meta}
             metaLoading={metaLoader.loading}
             reply={botDraft.reply}
+            replying={!!draft.replyToReceiptId}
             toNames={toNames}
             sender={[options.signature?.title, options.senderName].filter(Boolean).join(' ').slice(0, MAIL_LIMITS.senderMax)}
             startOpen={!!botDraft.startOpen}
@@ -500,7 +503,7 @@ export function MailCompose({
           />
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
-              <span>件名と本文に Bot の草案を入れました。【 】の箇所を埋め、宛先・日時・金額などを確かめてから送ってください。</span>
+              <span>{draft.replyToReceiptId ? '本文に Bot の草案を入れました（件名は返信のまま）。' : '件名と本文に Bot の草案を入れました。'}【 】の箇所を埋め、宛先・日時・金額などを確かめてから送ってください。</span>
               <button type="button" className="quiet" onClick={undoBotDraft} data-testid="compose-bot-undo">
                 元に戻す
               </button>

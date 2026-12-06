@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABELS, type Address, type ReceiptView, type ThreadDetailResponse } from '../../shared/api';
 import { DecisionRegisterLink } from './decisions/DecisionRegisterLink';
 import { japanDay } from './decisions/decisionLinks';
-import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions, type MailSendResponse } from '../../shared/mailbox';
+import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions } from '../../shared/mailbox';
 import { api, fmtDate } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import { MailBody } from './MailBody';
 import { MailIcon, SenderAvatar } from './MailIcons';
-import { botReplyRequest } from '../../shared/mailHandoff';
 import type { ContactAddressMatch } from '../../shared/contacts';
 import type { ContactPrefill } from './contacts/ContactsView';
-import { MailCompose, replyDraft, sentNoteText, SUBMITTED_NOTE } from './MailCompose';
+import { useComposeDock } from './ComposeDock';
 import { Notes } from './Notes';
 import { ThreadStatusButtons } from './ThreadStatusButtons';
 import { DONE_HINT, TriageForm } from './TriageForm';
@@ -226,7 +225,7 @@ export function ThreadDetail({
   refresh: number;
   onChanged: () => void;
   caseTasks?: boolean;
-  /** The line shown once on opening, when a new mail of this thread was just sent (see sentNoteText). */
+  /** The line shown once on opening, when a mail of this thread was just sent (the window's 「送ったメールを開く」). */
   notice?: string | null;
   /** The mail screens need the password again (committee mailbox idle limit). */
   onReauthRequired?: () => void;
@@ -275,42 +274,13 @@ export function ThreadDetail({
     };
   };
 
-  // Replies: committee mail only, for people with a send grant (the server checks again on sending).
+  // Replies: committee mail only, for people with a send grant (the server checks again on sending). A reply is written
+  // in the compose window like new mail (2026-12-07; before, under the thread, which scrolled the mail answered away),
+  // so the message stays readable beside it. What happened after sending is said by the window.
   const canSend = !!data?.receipts[0]?.mailboxes && !!sendOptions?.enabled && sendOptions.from.length > 0;
-  // The reply being written; askBot: opened from 「Bot に返信の草案を頼む」 (the draft form opens with it).
-  const [compose, setCompose] = useState<{ mode: 'reply' | 'replyAll'; receipt: ReceiptView; key: string; askBot?: boolean } | null>(null);
-  const [sentNote, setSentNote] = useState<string | null>(notice);
-  const composeRef = useRef<HTMLDivElement>(null);
-  const composeKey = compose?.key ?? null;
-  useEffect(() => {
-    if (composeKey) composeRef.current?.scrollIntoView({ block: 'start' });
-  }, [composeKey]);
-  const closeCompose = () => setCompose(null);
-  const replyTo = (r: ReceiptView) =>
-    canSend
-      ? (mode: 'reply' | 'replyAll') => {
-          setSentNote(null);
-          setCompose({ mode, receipt: r, key: `${r.receiptId}:${mode}:${Date.now()}` });
-        }
-      : undefined;
-  const askBot = (r: ReceiptView) =>
-    canSend
-      ? () => {
-          setSentNote(null);
-          setCompose({ mode: 'reply', receipt: r, key: `${r.receiptId}:bot:${Date.now()}`, askBot: true });
-        }
-      : undefined;
-  const sent = (result: MailSendResponse) => {
-    closeCompose();
-    setSentNote(sentNoteText(result));
-    onChanged();
-  };
-  // The reply waits for a reviewer's approval (2026-11-11): nothing was sent yet.
-  const submitted = () => {
-    closeCompose();
-    setSentNote(SUBMITTED_NOTE);
-    onChanged();
-  };
+  const dock = useComposeDock();
+  const replyTo = (r: ReceiptView) => (canSend ? (mode: 'reply' | 'replyAll') => dock.openReply({ receipt: r, mode }) : undefined);
+  const askBot = (r: ReceiptView) => (canSend ? () => dock.openReply({ receipt: r, mode: 'reply', askBot: true }) : undefined);
 
   return (
     <div className="thread-detail">
@@ -364,24 +334,10 @@ export function ThreadDetail({
               </FoldedReceipt>
             ),
           )}
-          {sentNote && (
+          {notice && (
             <p className="status ok" role="status" data-testid="compose-sent">
-              {sentNote}
+              {notice}
             </p>
-          )}
-          {compose && sendOptions && (
-            <div ref={composeRef}>
-              <MailCompose
-                key={compose.key}
-                options={sendOptions}
-                initial={replyDraft(sendOptions, compose.receipt, compose.mode)}
-                mode={compose.mode}
-                botDraft={{ reply: botReplyRequest(compose.receipt), startOpen: !!compose.askBot }}
-                onCancel={closeCompose}
-                onSent={sent}
-                onSubmitted={submitted}
-              />
-            </div>
           )}
         </>
       )}

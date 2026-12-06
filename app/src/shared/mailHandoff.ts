@@ -1,6 +1,7 @@
 import type { ReceiptView } from './api.js';
 import { withoutGroupFooter } from './groupFooter.js';
 import { MAIL_LIMITS } from './mailDraft.js';
+import { withoutQuotedHistory } from './quotedHistory.js';
 
 // Mail drafts by the Bot (2026-12-03: asked for in the mailbox's compose form, no longer on the Bot tab):
 // - the message to answer fills the draft form beside the reply. The Bot gets it only when the person presses
@@ -13,7 +14,7 @@ export interface BotReplyRequest {
   receiptId: string;
   threadId: string;
   subject: string;
-  /** For the draft form's 相手 field. */
+  /** For the draft form's 相手 field: the author's name as a 宛名 (addresseeName), or empty. */
   to: string;
   /** The message text without quoted lines, cut to the Bot's limit. */
   received: string;
@@ -37,20 +38,43 @@ export interface MailBotLink {
   onCompose: () => void;
 }
 
+/** A name already addressed politely: kept as it is. */
+const HONORIFIC = /(様|さま|先生|殿|御中|各位|さん|くん|君)$/;
+
+/**
+ * A display name as the 宛名 the Bot writes (2026-12-07): without the quotes and the " via <group>" Google Groups put
+ * around the author ("'名前' via 役員会"), with 様 when it has no honorific. Empty when there is no name to use (an
+ * address is never given to the Bot).
+ */
+export function addresseeName(name: string | null | undefined): string {
+  let n = (name ?? '').trim();
+  const via = /^(.+?)\s+via\s+\S.*$/i.exec(n);
+  if (via) n = via[1]!;
+  n = n.replace(/^['"‘’“”]+|['"‘’“”]+$/g, '').trim();
+  if (!n || n.includes('@')) return '';
+  return HONORIFIC.test(n) ? n : `${n} 様`;
+}
+
+/**
+ * The message to answer, for the Bot's draft form: its own text without the quoted lines, the Google Groups note and
+ * the earlier mail it carries under a header (Outlook's -----Original Message-----, "On … wrote:"; 2026-12-07: the Bot
+ * took the committee's earlier apology in it for something to say again), cut to the Bot's limit. 相手 is its author
+ * (for mail a group passed on, the author the group named).
+ */
 export function botReplyRequest(receipt: ReceiptView): BotReplyRequest {
-  const text = withoutGroupFooter(receipt.text)
+  const text = withoutQuotedHistory(withoutGroupFooter(receipt.text))
     .split('\n')
-    .filter((l) => !/^\s*>/.test(l))
+    .filter((l) => !/^\s*[>＞]/.test(l))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const cut = text.length > MAIL_LIMITS.receivedMax;
-  const name = receipt.from.name?.trim();
+  const author = receipt.viaGroup && receipt.originalFrom ? receipt.originalFrom : receipt.from;
   return {
     receiptId: receipt.receiptId,
     threadId: receipt.threadId,
     subject: receipt.subject,
-    to: (name ? `${name} 様` : receipt.from.address).slice(0, MAIL_LIMITS.toMax),
+    to: (addresseeName(author.name) || addresseeName(receipt.from.name)).slice(0, MAIL_LIMITS.toMax),
     received: cut ? text.slice(0, MAIL_LIMITS.receivedMax) : text,
     cut,
   };

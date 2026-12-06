@@ -134,6 +134,14 @@ describe('the Bot proofreading request', () => {
     expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
   });
 
+  it('leaves out the earlier mail the quoted message carries under itself', () => {
+    const body = ['承知いたしました。', '', '> 書類は秘書に預けてください。', '>', '> -----Original Message-----', '> From: 委員会', '> 返信が遅くなり申し訳ございません。'].join('\n');
+    const { content } = composeMailReviewRequest({ subject: 'Re: 書類', toNames: [], body, fromName: base.fromName });
+    expect(content).toContain('【返信元のメール(参考)】\n書類は秘書に預けてください。');
+    expect(content).not.toContain('Original Message');
+    expect(content).not.toContain('申し訳ございません');
+  });
+
   it('splits the own text from the signature and the quote', () => {
     expect(splitForReview('本文\n--\n署名\n\n> 引用')).toEqual({ own: '本文', quoted: '引用' });
     expect(splitForReview('本文\n-----Original Message-----\nFrom: 相手\n本文の続きではない')).toEqual({ own: '本文', quoted: '' });
@@ -165,7 +173,8 @@ describe('mailbox → Bot', () => {
 
   it('passes the sender as 相手 and the text without quoted lines, cut to the Bot limit', () => {
     expect(botReplyRequest(receipt('ご質問です。\n\n> 以前のメール\n> 引用'))).toEqual({ receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', subject: 'お問い合わせ', to: '取引先 担当 様', received: 'ご質問です。', cut: false });
-    expect(botReplyRequest(receipt('ご質問です。', null)).to).toBe('sender@partner.example');
+    // No name: 相手 is left empty (an address is never given to the Bot; a reply may ask with 相手 empty, 2026-12-07).
+    expect(botReplyRequest(receipt('ご質問です。', null)).to).toBe('');
     const long = botReplyRequest(receipt('あ'.repeat(MAIL_LIMITS.receivedMax + 10)));
     expect(long.cut).toBe(true);
     expect(long.received).toHaveLength(MAIL_LIMITS.receivedMax);
