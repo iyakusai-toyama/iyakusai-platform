@@ -180,17 +180,42 @@ test('coming back from the editor\'s screen reads the years\' sites again: one m
   expect(sentTo(w, 'GET', '/site-editor/api/editions').length).toBe(reads + 1);
   await expect(row(page, '2027')).toHaveCount(0);
   await expect(page.getByTestId('site-manage-panel-types')).toHaveCount(0);
-  // Nothing is asked of a panel that is gone (no unsaved changes kept for it).
-  let asked = false;
-  page.on('dialog', (d) => {
-    asked = true;
-    void d.dismiss();
-  });
+  // Nothing is asked of a panel that is gone (no unsaved changes kept for it): the fixture fails on any dialog, and one
+  // dismissed would leave the panel closed.
   await row(page, '2028').getByTestId('site-manage-theme').click();
   await expect(page.getByTestId('site-manage-panel-theme')).toBeVisible();
-  expect(asked).toBe(false);
   await page.getByTestId('site-edition-2028').click();
   await expect(page.getByTestId('site-manage-open')).toHaveAttribute('href', '/site-editor/e/2028/editor/editions.html');
+});
+
+// A change not saved, then to another tab (the fonts', the editor's) and back: the list is read again, the change stays.
+test('coming back from another tab keeps a colour being changed in the theme', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  const reads = () => sentTo(w, 'GET', '/site-editor/api/editions').length;
+  await row(page, '2026').getByTestId('site-manage-theme').click();
+  const primary = page.locator('[data-testid="site-theme-field"][data-key="color.primary"] input:not([type="color"])');
+  await primary.fill('#a1b2c3');
+  const before = reads();
+  await comeBack(page);
+  await expect.poll(reads).toBe(before + 1);
+  await expect(primary).toHaveValue('#a1b2c3');
+  await expect(page.getByTestId('site-theme-save')).toBeEnabled();
+  expect(sentTo(w, 'GET', '/site-editor/api/editions/2026/theme')).toHaveLength(1);
+});
+
+test('coming back from another tab keeps a name being changed in the data types', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  const reads = () => sentTo(w, 'GET', '/site-editor/api/editions').length;
+  await row(page, '2027').getByTestId('site-manage-types').click();
+  await page.getByTestId('site-type-label').fill('合成の出展 改');
+  const before = reads();
+  await comeBack(page);
+  await expect.poll(reads).toBe(before + 1);
+  await expect(page.getByTestId('site-type-label')).toHaveValue('合成の出展 改');
+  await expect(page.getByTestId('site-types-save')).toBeEnabled();
+  expect(sentTo(w, 'GET', '/site-editor/api/editions/2027/types')).toHaveLength(1);
 });
 
 test('an editor’s server before the ways of managing: no way in, no theme or data types, only why; the years’ sites are chosen and written as before', async ({ page }) => {
