@@ -17,7 +17,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from . import docgen, go_quota, mail_draft
+from . import docgen, go_quota, mail_draft, mail_review
 from . import access_check
 from .ai_provider import AIError, elapsed_note
 from .knowledge import _chunks, safe_send
@@ -57,6 +57,7 @@ RELATION_CHOICES = [
 _SEARCH_BUDGET_SEC = 120
 _SEARCH_SKIPPED_NOTE = "-# ⚠ 共有ドライブの応答が遅く、資料を参照せずに起草しました(事実関係は要確認)。"
 _MAIL_CHECK_NOTE = "-# 宛先・日時・金額などの事実は、送る前に必ず確かめてください。送信は各自の委員会のメールアドレスから。"
+_REVIEW_NOTE = "-# 誤りと、このまま送ると相手が困る点だけを挙げています。直したら、送る前にもう一度頼めます。"
 _CURRENT_YEAR_DOCS = 2   # メールの草案で、今年度のフォルダから先頭に足す文書の数
 
 
@@ -145,6 +146,7 @@ class Documents(commands.Cog):
                               内容: str, fmt: str, 資料参照: bool, model_override: str | None,
                               *, inline: bool = False) -> str | None:
         """/doc と /mail の本体。種類がメール文面なら mail_draft の指示で起草し、件名の行をそろえる。
+        統合アプリの「送る前のメールの校閲」(1 行目が mail_review.REQUEST_MARK)は mail_review の指示で確かめる。
         inline=True(/mail)は草案を本文としても投稿する。失敗のときは監査用の code を返す（成功は None）。"""
         if self.provider is None:
             await itx.response.send_message(
@@ -155,10 +157,18 @@ class Documents(commands.Cog):
         await itx.response.defer(thinking=True)
         t0 = time.time()   # 経過表示は「受付→応答」の体感時間(検索・変換込み)
         is_mail = mail_draft.is_mail_kind(kind_value)
-        query = mail_draft.search_text(内容) if is_mail else 内容
+        # 校閲の依頼は種類「自由」で来る(2026-12-07 までは文書起草の指示で動いていた)
+        review = None if is_mail else mail_review.parse(内容)
+        if is_mail:
+            query = mail_draft.search_text(内容)
+        elif review is not None:
+            query = mail_review.search_text(review)
+        else:
+            query = 内容
 
         context = ""
         search_note = ""
+        used_sources: list[str] = []   # AI に渡った資料(校閲の見出しに出す)
         if 資料参照 and self.kb is not None:
             # use_fields=False: /ask と違い /doc は回答フッターを描画しないので、質問文から
             # 機械抽出した条件(発言者・期間)を利用者に見せる場所が無い。起草指示に委員名が
@@ -168,13 +178,14 @@ class Documents(commands.Cog):
             # スレッドは止まらない**が、読み取り専用なので放置してよい(/ask と同じ扱い)。
             def search():
                 excerpts = list(self.kb.search(query, 6, use_fields=False).excerpts)
-                if is_mail:
+                if is_mail or review is not None:
                     excerpts = _current_year_first(self.kb, query, excerpts)
                 return excerpts
 
             try:
                 excerpts = await asyncio.wait_for(asyncio.to_thread(search), timeout=_SEARCH_BUDGET_SEC)
                 context = render_context(excerpts, budget_chars=6000)
+                used_sources = [e.source for i, e in enumerate(excerpts, 1) if f"[出典{i}: {e.source}]" in context]
             except asyncio.TimeoutError:
                 log.error("%s 資料検索が %d 秒で終わらず打ち切り(共有ドライブのストール?)"
                           " → 資料参照なしで起草: %.40s", command, _SEARCH_BUDGET_SEC, query)
@@ -189,13 +200,20 @@ class Documents(commands.Cog):
         try:
             if is_mail:
                 res = await self.provider.complete(mail_draft.build_prompt(内容, context), model)
+            elif review is not None:
+                res = await self.provider.complete(mail_review.build_prompt(review, context), model)
             else:
                 res = await self.provider.draft(kind_value, 内容, context, model=model)
         except AIError as e:
             log.warning("%s AI失敗: %s", command, e)
             await safe_send(itx, f"⚠️ 起草に失敗しました({e})。時間をおいて再試行してください。")
             return "AI_ERROR"
-        body_md = mail_draft.normalize(res.text) if is_mail else res.text
+        if is_mail:
+            body_md = mail_draft.normalize(res.text)
+        elif review is not None:
+            body_md = mail_review.normalize(res.text)
+        else:
+            body_md = res.text
         # 記帳は共有ドライブへの同期書き込み。ここで OSError が出ると、起草に成功した
         # 文書が丸ごと捨てられて完全沈黙になる(/ask で実証された同型の穴)。
         # 記帳は落ちてよい・回答は落ちてはいけない(_目録/AI作業方針.md §3-4)。
@@ -213,6 +231,14 @@ class Documents(commands.Cog):
                     + (f"{search_note}\n" if search_note else "")
                     + (f"-# 要記入: {' '.join(todo)}\n" if todo else "")
                     + f"{_MAIL_CHECK_NOTE}\n")
+        elif review is not None:
+            title = "メールの校閲"
+            subject = review["subject"][:60]
+            # 「直す点は見つかりませんでした」が「事実も資料で確かめた」と読まれないよう、渡した資料をコードで書く
+            # (AI には「資料に無いことは挙げない」としているので、本文からは照らせたかが分からない)
+            head = ("🔎 **メールの校閲**" + (f"(件名「{subject}」)" if subject else "") + "\n"
+                    + f"{mail_review.sources_note(used_sources, searched=bool(資料参照 and self.kb is not None), failed=bool(search_note))}\n"
+                    + f"{_REVIEW_NOTE}\n")
         else:
             title = body_md.splitlines()[0].lstrip("# ").strip() if body_md.splitlines() else kind_name
             head = (f"📄 **{title}**(たたき台・{kind_name})\n"

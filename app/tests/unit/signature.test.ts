@@ -64,10 +64,13 @@ describe('the mail signature', () => {
     expect(empty.map((f) => f.text)).toContain('本文がほとんど書かれていません。');
   });
 
-  it('does not send the addresses in the text to the Bot', () => {
+  it('does not send the signature or the addresses in it to the Bot', () => {
+    // Since 2026-12-07 the signature (the committee's own, put in by this app) is not sent at all: the Bot called the
+    // hidden addresses half-written and asked for phone numbers.
     const { content } = composeMailReviewRequest({ subject: '件名', toNames: ['相手'], body: `本文です。\n\n${mailSignature(FULL)}`, fromName: FULL.organization });
     expect(content).not.toContain('@');
-    expect(content).toContain('団体代表email : （メールアドレス）');
+    expect(content).not.toContain('団体代表email');
+    expect(content.endsWith('【本文】\n本文です。')).toBe(true);
   });
 });
 
