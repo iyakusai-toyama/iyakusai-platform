@@ -125,6 +125,26 @@ export function repeatedWords(text: string): string | null {
   return null;
 }
 
+const SENSITIVE: { what: string; pattern: RegExp }[] = [
+  { what: '携帯電話の番号', pattern: /(?<![\d-])0[789]0[-‐－ー−\s]?\d{4}[-‐－ー−\s]?\d{4}(?!\d)/ },
+  { what: '口座番号', pattern: /(?:口座番号|普通預金|当座預金|普通|当座)\s*[:：]?\s*(?:No\.?\s*)?\d{6,8}(?!\d)/i },
+  { what: 'パスワード', pattern: /(?:パスワード|password|PW)\s*[:：]\s*\S+/i },
+  { what: '学籍番号', pattern: /学籍番号\s*[:：]?\s*[A-Za-z0-9]{5,}/ },
+];
+
+/**
+ * Things a committee mail should not carry, in the text the person wrote and their signature (not the quote): a
+ * mobile number, an account number, a password, a student number. 2026-12-07: a hand-edited signature carried a
+ * member's own mobile number (2026-11-11), and the Bot's proofreading no longer sees the signature. What was found,
+ * with the text, in the order of the list.
+ */
+export function sensitiveInfo(text: string): string[] {
+  return SENSITIVE.flatMap(({ what, pattern }) => {
+    const m = pattern.exec(text);
+    return m ? [`${what}（${m[0].trim()}）`] : [];
+  });
+}
+
 export function screenMail(input: ScreenInput): ScreenFinding[] {
   const now = input.now ?? new Date();
   const own = ownText(input.body);
@@ -142,6 +162,8 @@ export function screenMail(input: ScreenInput): ScreenFinding[] {
   if (holes.length > 0) out.push({ level: 'warning', text: `書きかけの箇所が残っているようです：${holes.slice(0, 5).join('、')}` });
   const twice = repeatedWords(main);
   if (twice) out.push({ level: 'warning', text: `同じ言葉が続けて 2 回あります：「${twice}」` });
+  const sensitive = sensitiveInfo(`${input.subject}\n${own}`);
+  if (sensitive.length > 0) out.push({ level: 'warning', text: `メールに書いてよいか確かめてください：${sensitive.join('、')}` });
   const mentions = /添付|別添|同封/.test(own);
   if (mentions && input.attachments === 0) out.push({ level: 'warning', text: '本文に「添付」とありますが、ファイルが付いていません。' });
   if (!mentions && input.attachments > 0) out.push({ level: 'info', text: '添付ファイルがありますが、本文では触れていません。' });
