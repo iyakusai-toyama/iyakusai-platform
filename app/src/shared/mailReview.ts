@@ -1,4 +1,5 @@
 import { ASSISTANT_LIMITS, cleanText } from './assistant.js';
+import { withoutQuotedHistory } from './quotedHistory.js';
 import { isSignatureRule } from './signature.js';
 
 // Asking the Bot to proofread and fact-check a mail before it is sent, from the compose screen.
@@ -68,7 +69,9 @@ export function composeMailReviewRequest(input: MailReviewInput): { content: str
   const own = hide(parts.own);
   const room = ASSISTANT_LIMITS.docContentMax - top.length - 40;
   if (own.length > room) return { content: `${top}${own.slice(0, Math.max(0, room))}\n${CUT}`, cut: true };
-  const quoted = hide(parts.quoted);
+  // Only the message answered: the earlier mail it carries under itself (Outlook's Original Message, "On … wrote:")
+  // is left out, as for the Bot's reply draft (quotedHistory.ts).
+  const quoted = hide(withoutQuotedHistory(parts.quoted));
   const left = Math.min(RECEIVED_MAX, room - own.length - L_RECEIVED.length - 2);
   const received = quoted && left > 50 ? `\n${L_RECEIVED}\n${quoted.slice(0, left)}` : '';
   return { content: `${top}${own}${received}`, cut: false };

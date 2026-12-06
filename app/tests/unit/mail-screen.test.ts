@@ -134,6 +134,14 @@ describe('the Bot proofreading request', () => {
     expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
   });
 
+  it('leaves out the earlier mail the quoted message carries under itself', () => {
+    const body = ['承知いたしました。', '', '> 書類は秘書に預けてください。', '>', '> -----Original Message-----', '> From: 委員会', '> 返信が遅くなり申し訳ございません。'].join('\n');
+    const { content } = composeMailReviewRequest({ subject: 'Re: 書類', toNames: [], body, fromName: base.fromName });
+    expect(content).toContain('【返信元のメール(参考)】\n書類は秘書に預けてください。');
+    expect(content).not.toContain('Original Message');
+    expect(content).not.toContain('申し訳ございません');
+  });
+
   it('splits the own text from the signature and the quote', () => {
     expect(splitForReview('本文\n--\n署名\n\n> 引用')).toEqual({ own: '本文', quoted: '引用' });
     expect(splitForReview('本文\n-----Original Message-----\nFrom: 相手\n本文の続きではない')).toEqual({ own: '本文', quoted: '' });

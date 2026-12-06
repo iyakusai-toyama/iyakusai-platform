@@ -657,7 +657,7 @@ test('the Bot proofreads and fact-checks the mail being written, without the add
   const fake = await installBotFake(page);
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: '返信', exact: true }).click();
-  const compose = page.getByRole('region', { name: '返信' });
+  const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\n10月30日（金）に伺います。\n\n--\n合成 医学薬学祭実行委員会\n\n> 合成テストの本文です。');
   const review = compose.getByTestId('mail-review');
   await review.getByRole('button', { name: '校閲・ファクトチェックを頼む' }).click();
