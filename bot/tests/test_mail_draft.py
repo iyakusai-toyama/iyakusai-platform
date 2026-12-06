@@ -132,6 +132,33 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("@", M.MAIL_INSTRUCTIONS)
 
 
+class ReplyAndHonorificRulesTests(unittest.TestCase):
+    """2026-12-07 委員長の指摘: 返信なのに「〜と申します」と名乗る、「＞」の引用が多い、敬意の向きの間違い(委員会側の動作に「ご」)。"""
+
+    def _section(self, title: str) -> str:
+        return M.MAIL_INSTRUCTIONS.split(f"# {title}")[1].split("\n# ")[0]
+
+    def test_a_reply_names_the_writer_briefly_and_does_not_quote_with_marks(self):
+        reply = self._section("返信のとき")
+        self.assertIn("「〜と申します」「突然のご連絡失礼いたします」は使わない", reply)
+        self.assertIn("「＞」で引用しない", reply)
+        self.assertNotIn("引用(「＞」で始める)してから答える", M.MAIL_INSTRUCTIONS)
+        # 答え漏れを防ぐ教訓(協賛メール返信テンプレート)は残す
+        self.assertIn("すべて答える", reply)
+
+    def test_reply_defaults_the_app_sends_are_explained(self):
+        # app/src/client/components/MailDraftAsk.tsx の REPLY_TO_AUTHOR・REPLY_PURPOSE の書き出しと同じ
+        reply = self._section("返信のとき")
+        self.assertIn("【要件】が「届いたメールに返信する。答えの中身の指定はない", reply)
+        self.assertIn("【相手】が「届いたメールの差出人", reply)
+
+    def test_honorifics_point_the_right_way(self):
+        rules = self._section("敬語の向き")
+        self.assertIn("お礼状のご持参について", rules)
+        self.assertIn("謙譲語", rules)
+        self.assertIn("尊敬語", rules)
+
+
 class NormalizeTests(unittest.TestCase):
     def test_signature_address_comes_from_the_config(self):
         self.assertIn("【住所】", M.build_prompt("依頼", ""))
