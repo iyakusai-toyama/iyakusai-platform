@@ -1,38 +1,75 @@
 import { ASSISTANT_LIMITS, cleanText } from './assistant.js';
+import { isSignatureRule } from './signature.js';
 
 // Asking the Bot to proofread and fact-check a mail before it is sent, from the compose screen.
-// It goes as a /doc job (docType free, txt, with the committee's materials), like the
-// mail drafts go as docType mail. The Bot gets the subject, the recipients' names (no addresses) and the person's
-// own text (no quoted lines); the whole request fits the doc limit, so a long body is cut and says so.
+// It goes as a /doc job (docType free, txt, with the committee's materials), like the mail drafts go as docType mail.
+// The first line marks it: the Bot (mail_review.py, 2026-12-07) then checks it with its own instructions (only
+// mistakes and what would trouble the recipient, by the committee's way of writing mails) instead of the ones for
+// drafting a document, and throws away what comes before 【差出人】. The short instruction kept here is for a Bot
+// older than that. The labels must match mail_review.py; change both together.
+//
+// What goes: the subject, the recipients' names (no addresses), what the person wrote above the signature, and, for
+// a reply, the start of the quoted mail as reference, so the Bot can see whether it is answered. The signature is
+// the committee's own, put in by this app: sending it made the Bot ask for phone numbers and posts, and call the
+// hidden addresses half-written (2026-11/12). Addresses are hidden. The whole request fits the doc limit; a long
+// body is cut and says so.
 
 export interface MailReviewInput {
   subject: string;
-  /** Display names of the recipients (or "（名前なし）"); addresses are not sent. */
+  /** Display names of the recipients; addresses are not sent. */
   toNames: string[];
-  /** The person's own text, without the quoted mail. */
+  /** The whole body as in the form (the person's text, the signature, the quoted mail). */
   body: string;
   /** The committee's name (who sends it). */
   fromName: string;
 }
 
+export const MAIL_REVIEW_MARK = '【依頼】委員会から送る前のメールの校閲とファクトチェック';
+
 const HEAD = [
-  '【依頼】委員会から送る前のメールの校閲とファクトチェック',
-  '下のメール（件名と本文）を、送る前に確かめてください。直した方がよい点だけを、項目ごとに箇条書きで挙げてください。直す点が無い項目は「なし」と書いてください。本文を書き直した全文は要りません。',
-  '1. 誤字・脱字・敬語・言い回し（「元の表現 → 直す案」の形で）',
-  '2. 事実の確認：日付・曜日・時刻・金額・数量・名称（団体・人・場所）・締切・連絡先を、委員会の資料と照らして、食い違う点と資料で確かめられない点（確かめた資料の名前を添える）',
-  '3. 宛名・名乗り・結び・署名の有無と、【 】などの書きかけ',
-  '4. 相手に失礼になりうる点、誤解されうる点',
+  MAIL_REVIEW_MARK,
+  '送る直前のメールです。誤り（誤字・敬語・事実の食い違い）と、このまま送ると相手が困る点だけを短く挙げてください。好みの言い換えや、情報を足す案は要りません。直す点が無ければ「直す点は見つかりませんでした。」とだけ書いてください。',
 ].join('\n');
 
+const L_RECEIVED = '【返信元のメール(参考)】';
+const NO_NAME = '（名前なし）';
+const CUT = '（長いので、ここから後は省きました）';
+/** How much of the quoted mail goes along, at most (it is there only to see what is answered). */
+export const RECEIVED_MAX = 600;
+
 const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+/** The line above a quote: this app's reply ("2026/12/04 10:35 名前 <アドレス>:"), Outlook's, Gmail's in English. */
+const QUOTE_HEAD = /^\s*(?:\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}\s.*[:：]|-{3,}\s*Original Message\s*-{3,}|On .+ wrote:)\s*$/i;
+
+const hide = (text: string) => cleanText(text).replace(EMAIL_IN_TEXT, '（メールアドレス）');
+
+/** The person's own text (above the signature and the quote) and the quoted mail (without the "> "). */
+export function splitForReview(body: string): { own: string; quoted: string } {
+  const own: string[] = [];
+  const quoted: string[] = [];
+  let below = false;
+  for (const line of body.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^\s*>/.test(line)) {
+      quoted.push(line.replace(/^\s*>+ ?/, ''));
+      continue;
+    }
+    if (isSignatureRule(line) || QUOTE_HEAD.test(line)) below = true;
+    if (!below) own.push(line);
+  }
+  return { own: own.join('\n').trim(), quoted: quoted.join('\n').trim() };
+}
 
 /** The doc job's content and whether the body had to be cut. */
 export function composeMailReviewRequest(input: MailReviewInput): { content: string; cut: boolean } {
-  const names = input.toNames.map((n) => cleanText(n)).filter(Boolean).join('、') || '（名前なし）';
-  const top = `${HEAD}\n\n【差出人】${cleanText(input.fromName)}\n【宛先】${names}\n【件名】${cleanText(input.subject)}\n【本文】\n`;
-  // Addresses in the text (the signature carries the committee's and the person's own, 2026-11-10) are not sent either.
-  const body = cleanText(input.body).replace(EMAIL_IN_TEXT, '（メールアドレス）');
+  // A recipient without a name (the form says （名前なし）) is left out: the Bot read it as "no recipient set".
+  const names = input.toNames.map((n) => cleanText(n)).filter((n) => n && n !== NO_NAME).join('、');
+  const top = `${HEAD}\n\n【差出人】${cleanText(input.fromName)}\n${names ? `【宛先】${names}\n` : ''}【件名】${cleanText(input.subject)}\n【本文】\n`;
+  const parts = splitForReview(input.body);
+  const own = hide(parts.own);
   const room = ASSISTANT_LIMITS.docContentMax - top.length - 40;
-  if (body.length <= room) return { content: `${top}${body}`, cut: false };
-  return { content: `${top}${body.slice(0, Math.max(0, room))}\n（長いので、ここから後は省きました）`, cut: true };
+  if (own.length > room) return { content: `${top}${own.slice(0, Math.max(0, room))}\n${CUT}`, cut: true };
+  const quoted = hide(parts.quoted);
+  const left = Math.min(RECEIVED_MAX, room - own.length - L_RECEIVED.length - 2);
+  const received = quoted && left > 50 ? `\n${L_RECEIVED}\n${quoted.slice(0, left)}` : '';
+  return { content: `${top}${own}${received}`, cut: false };
 }

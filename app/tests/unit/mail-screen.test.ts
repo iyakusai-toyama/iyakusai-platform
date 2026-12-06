@@ -4,8 +4,8 @@ import type { ReceiptView } from '../../src/shared/api.js';
 import { ASSISTANT_LIMITS } from '../../src/shared/assistant.js';
 import { departmentsOfLabel } from '../../src/shared/mailbox.js';
 import { MAIL_LIMITS } from '../../src/shared/mailDraft.js';
-import { composeMailReviewRequest } from '../../src/shared/mailReview.js';
-import { screenMail, type ScreenInput } from '../../src/shared/mailScreen.js';
+import { composeMailReviewRequest, MAIL_REVIEW_MARK, RECEIVED_MAX, splitForReview } from '../../src/shared/mailReview.js';
+import { repeatedWords, screenMail, type ScreenInput } from '../../src/shared/mailScreen.js';
 
 // Checks before sending, the Bot's proofreading request and the mailbox → Bot handoff (2026-10-26). Synthetic text only.
 
@@ -78,16 +78,66 @@ describe('the reply-to address in the checks', () => {
   });
 });
 
+describe('words written twice in a row', () => {
+  it('finds a phrase pasted twice, with or without 、 between', () => {
+    expect(repeatedWords('本件につきましては、ご丁寧にご対応いただき、ご丁寧にご対応いただき、誠にありがとうございました。')).toBe('ご丁寧にご対応いただき');
+    expect(repeatedWords('よろしくお願いいたします。よろしくお願いいたします。')).toBe('よろしくお願いいたします。');
+    expect(texts({ body: `株式会社サンプル 御中\n\nいつもお世話になっております。協賛のお願いのお願いでご連絡いたしました。ご連絡いたしました。\n\n${SIGNATURE}` })).toContain(
+      'warning:同じ言葉が続けて 2 回あります：「ご連絡いたしました。」',
+    );
+  });
+
+  it('leaves ordinary text, short repeats and rules alone', () => {
+    expect(repeatedWords('いろいろとますますありがとうございます。')).toBeNull();
+    expect(repeatedWords('・テント 3 張\n・長机 20 台\n・テント 3 張')).toBeNull();
+    expect(repeatedWords('ーーー ーーー ーーー ーーー')).toBeNull();
+    expect(repeatedWords('ーーーーーーーーーーーー')).toBeNull();
+    expect(repeatedWords('2026年10月27日、2026年10月28日')).toBeNull();
+    expect(texts({})).toEqual([]);
+  });
+});
+
 describe('the Bot proofreading request', () => {
-  it('carries the names, subject and own text but no addresses, within the doc limit', () => {
+  it('carries the names, subject and own text but no signature and no addresses, within the doc limit', () => {
     const { content, cut } = composeMailReviewRequest({ subject: '協賛のお願い', toNames: ['株式会社サンプル', '（名前なし）'], body: base.body, fromName: base.fromName });
     expect(cut).toBe(false);
-    expect(content).toContain('【宛先】株式会社サンプル、（名前なし）');
+    expect(content.split('\n')[0]).toBe(MAIL_REVIEW_MARK); // the Bot tells the review by this line
+    expect(content).toContain('【宛先】株式会社サンプル\n');
     expect(content).toContain('【件名】協賛のお願い');
     expect(content).toContain('いつもお世話になっております。');
-    expect(content).toContain('委員会の資料と照らして');
-    expect(content).not.toContain('@partner.example');
+    expect(content).toContain('好みの言い換えや、情報を足す案は要りません');
+    expect(content).not.toContain('sponsorship@');
+    expect(content).not.toContain('合成 太郎');
+    expect(content.endsWith('協賛のお願いでご連絡いたしました。')).toBe(true);
     expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
+  });
+
+  it('leaves out 【宛先】 when no recipient has a name', () => {
+    const { content } = composeMailReviewRequest({ subject: '件名', toNames: ['（名前なし）'], body: '本文です。', fromName: base.fromName });
+    expect(content).not.toContain('【宛先】');
+    expect(content).toContain('【件名】件名\n【本文】\n本文です。');
+  });
+
+  it('sends the start of the quoted mail as reference, without the quote line and the addresses', () => {
+    const body = [
+      '取引先 様', '', '承知いたしました。', '', 'ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー', '送信者', '合成 太郎', 'ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー', '',
+      '2026/12/04 10:35 取引先 <sender@partner.example>:', '> 書類は秘書に預けてください。', '> 連絡先 sender@partner.example', '>', `> ${'い'.repeat(800)}`,
+    ].join('\n');
+    const { content, cut } = composeMailReviewRequest({ subject: 'Re: 書類', toNames: ['取引先'], body, fromName: base.fromName });
+    expect(cut).toBe(false);
+    expect(content).toContain('【本文】\n取引先 様\n\n承知いたしました。\n【返信元のメール(参考)】\n書類は秘書に預けてください。\n連絡先 （メールアドレス）');
+    expect(content).not.toContain('2026/12/04 10:35');
+    expect(content).not.toContain('@partner.example');
+    expect(content).not.toContain('送信者');
+    const received = content.split('【返信元のメール(参考)】\n')[1]!;
+    expect(received.length).toBe(RECEIVED_MAX);
+    expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
+  });
+
+  it('splits the own text from the signature and the quote', () => {
+    expect(splitForReview('本文\n--\n署名\n\n> 引用')).toEqual({ own: '本文', quoted: '引用' });
+    expect(splitForReview('本文\n-----Original Message-----\nFrom: 相手\n本文の続きではない')).toEqual({ own: '本文', quoted: '' });
+    expect(splitForReview('本文だけ')).toEqual({ own: '本文だけ', quoted: '' });
   });
 
   it('cuts a long body and says so', () => {

@@ -109,6 +109,22 @@ export function placeholders(text: string): string[] {
   return [...new Set(found)];
 }
 
+/**
+ * Words written twice in a row ("ご丁寧にご対応いただき、ご丁寧にご対応いただき"), as a paste over a Bot draft
+ * leaves them (2026-12-04: such a mail went out). Six characters or more, at least two kinds of letter, side by
+ * side or with 、 or a space between. The first one found, or null.
+ */
+export function repeatedWords(text: string): string | null {
+  for (const line of text.split('\n')) {
+    for (const m of line.matchAll(/([\p{L}\p{N}][^\n]{5,}?)[、，,\s]?\1/gu)) {
+      const unit = m[1]!;
+      const letters = unit.match(/[\p{L}\p{N}]/gu) ?? [];
+      if (letters.length >= 4 && new Set(letters).size >= 2) return unit;
+    }
+  }
+  return null;
+}
+
 export function screenMail(input: ScreenInput): ScreenFinding[] {
   const now = input.now ?? new Date();
   const own = ownText(input.body);
@@ -124,6 +140,8 @@ export function screenMail(input: ScreenInput): ScreenFinding[] {
   if (main.replace(/\s+/g, '').length < 15) out.push({ level: 'warning', text: '本文がほとんど書かれていません。' });
   const holes = placeholders(`${input.subject}\n${own}`);
   if (holes.length > 0) out.push({ level: 'warning', text: `書きかけの箇所が残っているようです：${holes.slice(0, 5).join('、')}` });
+  const twice = repeatedWords(main);
+  if (twice) out.push({ level: 'warning', text: `同じ言葉が続けて 2 回あります：「${twice}」` });
   const mentions = /添付|別添|同封/.test(own);
   if (mentions && input.attachments === 0) out.push({ level: 'warning', text: '本文に「添付」とありますが、ファイルが付いていません。' });
   if (!mentions && input.attachments > 0) out.push({ level: 'info', text: '添付ファイルがありますが、本文では触れていません。' });
