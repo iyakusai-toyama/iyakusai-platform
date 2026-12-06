@@ -169,6 +169,36 @@ describe("an edition's paths (/site-editor/e/<id>/…)", () => {
     expect(seen).toHaveLength(0);
   });
 
+  it("pass on the editor's own screen of the years' sites (年のサイト, 2026-12-07) as its other files, and its ways to access administrators only", async () => {
+    // The tab's way in opens it under the chosen edition; the screen asks the server's root for the editions.
+    for (const url of [
+      '/site-editor/e/2026/editor/editions.html',
+      '/site-editor/e/2026/editor/editions.mjs',
+      '/site-editor/e/2026/editor/editions-core.mjs',
+      '/site-editor/editor/editions.html',
+      '/site-editor/api/editions',
+      '/site-editor/api/editions/2026/settings',
+    ]) {
+      expect((await call(ADMIN, 'GET', url)).status, url).toBe(200);
+    }
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'GET /e/2026/editor/editions.html',
+      'GET /e/2026/editor/editions.mjs',
+      'GET /e/2026/editor/editions-core.mjs',
+      'GET /editor/editions.html',
+      'GET /api/editions',
+      'GET /api/editions/2026/settings',
+    ]);
+    expect(seen.every(signedRight)).toBe(true);
+    // A writer who is not one gets the files (as the editor's design.html), but not the ways of managing.
+    seen = [];
+    expect((await call(EDITOR, 'GET', '/site-editor/e/2026/editor/editions.html')).status).toBe(200);
+    const settings = await call(EDITOR, 'GET', '/site-editor/api/editions/2026/settings');
+    expect(settings.status).toBe(403);
+    expect(settings.json.message).toContain('権限管理者だけ');
+    expect(seen.map((s) => s.url)).toEqual(['/e/2026/editor/editions.html']);
+  });
+
   it("pass the editor's server's refusal of a past edition's change as it is", async () => {
     answer = [409, '{"wge":1,"ok":false,"reason":"edition-past","message":"過去のサイトは直せません。"}'];
     expect((await call(EDITOR, 'POST', '/site-editor/e/2026/api/pages/top/draft', '{}')).json).toEqual({ wge: 1, ok: false, reason: 'edition-past', message: '過去のサイトは直せません。' });

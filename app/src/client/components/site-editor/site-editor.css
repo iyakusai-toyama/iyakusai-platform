@@ -164,11 +164,12 @@
   }
 }
 
-/* 年のサイトの管理 (2026-12-05): the years' sites, one row each (its name, state, id, address and days, then its
-   buttons); what a button opens is under its row, as the kinds' choosers above. Forms are one column, the label above
-   the field. */
+/* 年のサイトの管理 (2026-12-05; 2026-12-07 the way in to the editor's screen of them): the years' sites, one row each
+   (its name and state, then its buttons); what a button opens is under its row, as the kinds' choosers above. Forms are
+   one column, the label above the field. */
 .site-manage { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
 .site-manage h3 { margin: 0 0 4px; }
+.site-manage-open { margin: 8px 0; }
 .site-manage-details { margin: 4px 0 0; padding-left: 1.4em; flex-basis: 100%; }
 .site-manage-details li { overflow-wrap: anywhere; }
 .site-edition-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
@@ -178,16 +179,11 @@
 .chip.site-edition-state { padding: 0 7px; border: 1px solid var(--field); background: var(--neutral-bg); color: var(--ink); }
 .chip.site-edition-live { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
 .chip.site-edition-preparing { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
-.site-edition-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 14px; flex-basis: 100%; min-width: 0; }
-.site-edition-meta a { overflow-wrap: anywhere; }
 .site-edition-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .site-edition-actions button, .site-edition-actions .button { min-height: 36px; }
 /* 外す・消す: red text, over the secondary button's colour (the same weight of selector, loaded in either order). */
 .site-manage button.site-manage-remove { color: var(--red); }
 .site-edition-panel { margin: 8px 0 4px; padding: 4px 0 8px 12px; border-left: 3px solid var(--line); min-width: 0; }
-.site-last-switch { margin-top: 10px; }
-.site-last-switch p { margin: 0 0 6px; overflow-wrap: anywhere; }
-.site-manage-create { margin-top: 10px; }
 
 .site-form { display: grid; gap: 10px; max-width: 760px; min-width: 0; }
 .site-form h4 { margin: 0; font-size: 16px; }
@@ -231,18 +227,8 @@
 .site-type-card-title { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
 .site-type-card > .site-field:has(.site-access-chips) { grid-column: 1 / -1; max-width: none; }
 
-/* 入れ替え: the look's parts one under another; a file or a post on a row with its choice. */
-.site-switch-look { display: grid; gap: 10px; min-width: 0; }
-.site-switch-part { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
-.site-switch-list { list-style: none; margin: 0; padding: 0; }
-.site-switch-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.site-switch-path { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+/* A muted note in a row of the data types' panel. */
 .site-switch-note { color: var(--muted); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
-.site-switch-choices { display: flex; flex-wrap: wrap; gap: 6px; }
-.site-switch-choices .status-option input[type='radio'] { width: 18px; height: 18px; margin: 0; }
-.site-switch-add { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.site-switch-add .site-field { flex: 1 1 16em; }
 @media (max-width: 560px) {
   .site-edition-panel { padding-left: 8px; }
-  .site-switch-file { align-items: flex-start; }
 }

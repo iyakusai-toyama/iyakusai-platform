@@ -5,24 +5,10 @@ import {
   renameSiteField,
   sameJson,
   SITE_THEME_GROUPS,
-  siteArchivePathProblem,
   siteColorForPicker,
   siteColorFromPicker,
-  siteCreateOutcome,
-  siteEditionIdProblem,
-  siteEditionLabelProblem,
   siteEditionsStateOf,
   siteManageRefusal,
-  siteRemoveOutcome,
-  siteRootPathOf,
-  siteSettingsOf,
-  siteSettingsProblems,
-  siteSwitchBody,
-  siteSwitchFileRows,
-  siteSwitchOutcome,
-  siteSwitchPostsToChoose,
-  siteSwitchPreviewOf,
-  siteSwitchProblemWords,
   siteThemeProblems,
   siteThemeValue,
   siteTypesAffectedOf,
@@ -30,7 +16,6 @@ import {
   siteTypesDraftOf,
   siteTypesProblems,
   siteTypesToSend,
-  siteUndoOutcome,
   withoutSiteField,
   withSiteFieldKind,
   withSiteThemeValue,
@@ -38,9 +23,10 @@ import {
   type SiteThemeField,
 } from '../../src/shared/site-editions-manage.js';
 
-// Managing the site's editions on the Webサイト tab (2026-12-05, 来年のWebサイト「システム内で完結」v1 §3, §4.2): reading
-// the editor's server's answers in the shapes the agreement gives, its refusals in the tab's words, what happened when
-// no answer came, and the theme and the data types kept whole while a form changes a part of them. Synthetic only.
+// The theme and the data types of the site's editions on the Webサイト tab (2026-12-05, 来年のWebサイト「システム内で完結」
+// v1 §3.4, §3.5; making, setting up and switching them moved to the editor's own screen on 2026-12-07): reading the
+// list of editions, the editor's server's refusals in the tab's words, and the theme and the data types kept whole
+// while a form changes a part of them. Synthetic only.
 
 const LIST = {
   ok: true,
@@ -54,60 +40,35 @@ const LIST = {
 };
 
 describe('the list of editions as the managing part reads it', () => {
-  it('keeps the order of the tab and adds the days, the past folder, whether a switch runs and the last switch', () => {
+  it('keeps the order of the tab and says whether a switch runs', () => {
     const s = siteEditionsStateOf(LIST);
     expect(s.editions.map((e) => e.id)).toEqual(['2026', '2027', '2025']);
-    expect(s.editions[0]).toEqual({ id: '2026', label: '合成 2026', state: 'live', url: 'https://site.example.invalid/', createdAt: 1_780_000_000_000, switchedAt: 1_790_000_000_000, archivePath: null });
-    expect(s.editions[2]!.archivePath).toBe('2025');
+    expect(s.editions[0]).toEqual({ id: '2026', label: '合成 2026', state: 'live', url: 'https://site.example.invalid/' });
     expect(s.switching).toBe(false);
     expect(s.manageable).toBe(true);
-    expect(s.lastSwitch).toEqual({ n: 3, from: '2025', to: '2026', archivePath: '2025', at: 1_790_000_000_000, undone: false, undoneAt: null });
+    expect(siteEditionsStateOf({ ...LIST, switching: true }).switching).toBe(true);
   });
 
-  it('reads an older answer without the new items as none, from an editor’s server that cannot be managed from here', () => {
+  it('reads an older answer without `switching` as from an editor’s server that cannot be managed from here', () => {
     // WebGenEngine before the ways of managing (8043c0d): its list has no `switching`.
     const s = siteEditionsStateOf({ ok: true, editions: [{ id: '2026', label: 'x', state: 'live', url: null }] });
-    expect(s).toEqual({ editions: [{ id: '2026', label: 'x', state: 'live', url: null, createdAt: null, switchedAt: null, archivePath: null }], manageable: false, switching: false, lastSwitch: null });
-    expect(siteEditionsStateOf(null)).toEqual({ editions: [], manageable: false, switching: false, lastSwitch: null });
+    expect(s).toEqual({ editions: [{ id: '2026', label: 'x', state: 'live', url: null }], manageable: false, switching: false });
+    expect(siteEditionsStateOf(null)).toEqual({ editions: [], manageable: false, switching: false });
     expect(siteEditionsStateOf({ ok: true, editions: [], switching: 'no' }).manageable).toBe(false);
-    expect(siteEditionsStateOf({ ok: true, editions: [], switching: true, lastSwitch: null }).manageable).toBe(true);
-    expect(siteEditionsStateOf({ ...LIST, lastSwitch: { n: 'x', from: '2025', to: '2026' } }).lastSwitch).toBeNull();
-  });
-});
-
-describe('what may be typed', () => {
-  it('checks a new id, a name tag and the past folder as the editor\'s server does', () => {
-    expect(siteEditionIdProblem('2027', ['2026'])).toBeNull();
-    expect(siteEditionIdProblem('a'.repeat(32), [])).toBeNull();
-    expect(siteEditionIdProblem('a'.repeat(33), [])).toContain('32 文字');
-    expect(siteEditionIdProblem('Next', [])).toContain('英小文字');
-    expect(siteEditionIdProblem('-x', [])).toContain('英小文字');
-    expect(siteEditionIdProblem('2026', ['2026'])).toContain('もうあります');
-    expect(siteEditionIdProblem('', [])).toContain('入れて');
-    expect(siteEditionLabelProblem('  2027 年のサイト ')).toBeNull();
-    expect(siteEditionLabelProblem('あ'.repeat(61))).toContain('60 文字');
-    expect(siteEditionLabelProblem('a\nb')).toContain('1 行');
-    expect(siteArchivePathProblem('2026')).toBeNull();
-    expect(siteArchivePathProblem('archive/2026')).toBeNull();
-    for (const bad of ['', 'a/b/c', 'blog', 'media/2026', '_wge', '2026/', 'A2026', '../x']) expect(siteArchivePathProblem(bad), bad).not.toBeNull();
-  });
-
-  it('reads a path from the root typed by hand, or refuses it', () => {
-    expect(siteRootPathOf(' /logo-check.html ')).toBe('logo-check.html');
-    expect(siteRootPathOf('img/map/')).toBe('img/map');
-    for (const bad of ['', '/', '../x', 'a/../b', 'a b', 'a?x=1', 'a#b', 'a\\b', 'a//b']) expect(siteRootPathOf(bad), bad).toBeNull();
+    expect(siteEditionsStateOf({ ok: true, editions: [], switching: true }).manageable).toBe(true);
   });
 });
 
 describe("the editor's server's refusals in the tab's words", () => {
   it('says each reason in words of its own, with the detail where it helps', () => {
     expect(siteManageRefusal({ reason: 'busy' })).toContain('少し待って');
-    expect(siteManageRefusal({ reason: 'edition-first-settings' })).toContain('サーバーの設定');
     expect(siteManageRefusal({ reason: 'theme-stylesheet' })).toContain('「書体」');
     expect(siteManageRefusal({ reason: 'theme-changed' })).toContain('読み込み直す');
-    expect(siteManageRefusal({ reason: 'confirm-needed' })).toContain('id');
+    expect(siteManageRefusal({ reason: 'types-changed' })).toContain('読み込み直す');
+    expect(siteManageRefusal({ reason: 'edition-past' })).toBe('過去のサイトは直せません。');
     expect(siteManageRefusal({ reason: 'theme-invalid', key: 'color.primary', message: '使えない値です' })).toBe('テーマに使えない値があります。（color.primary：使えない値です）');
-    expect(siteManageRefusal({ reason: 'site-settings', message: 'site.langs must be ja,en' })).toContain('site.langs');
+    expect(siteManageRefusal({ reason: 'types-invalid', message: 'types[0].title' })).toContain('types[0].title');
+    expect(siteManageRefusal({ reason: 'storage', message: '書いたあと開き直せなかったので、前のファイルに戻しました' })).toContain('前のファイルに戻しました');
     expect(siteManageRefusal({ reason: 'not-found' })).toContain('版が古く');
   });
 
@@ -116,168 +77,15 @@ describe("the editor's server's refusals in the tab's words", () => {
     expect(siteManageRefusal({ reason: 'something-new', message: '新しい理由。' })).toBe('新しい理由。');
     expect(siteManageRefusal(null, 'だめでした。')).toBe('だめでした。');
   });
-
-  it('says the problems of a switch, naming the path or the post', () => {
-    expect(siteSwitchProblemWords({ reason: 'path-occupied', path: 'access.html' })).toContain('「access.html」');
-    expect(siteSwitchProblemWords({ reason: 'post-conflict', id: '20261101-a1b2' })).toContain('「20261101-a1b2」');
-    expect(siteSwitchProblemWords({ reason: 'post-decision', ids: ['a'] })).toContain('1 件ずつ');
-    expect(siteSwitchProblemWords({ reason: 'post-decision', id: 'a' })).toContain('両方');
-    expect(siteSwitchProblemWords({ reason: 'retire-path', path: 'x.html', message: '台帳のファイルです' })).toBe('「x.html」は根から外せません。台帳のファイルです');
-    expect(siteSwitchProblemWords({ reason: 'blog-needed' })).toContain('ブログの名前');
-    expect(siteSwitchProblemWords({ reason: 'unheard-of', message: '何か' })).toBe('何か');
-    expect(siteSwitchProblemWords({ reason: 'retired-missing', path: 'logo-check.html' })).toContain('「logo-check.html」の控え');
-  });
-
-  it('says a path refused before the look (422 retire-path) with the path', () => {
-    expect(siteManageRefusal({ ok: false, ready: false, reason: 'retire-path', path: 'index.html', message: '台帳のファイルです' })).toBe('「index.html」は根から外せません。台帳のファイルです');
-    expect(siteManageRefusal({ reason: 'storage', message: '書いたあと開き直せなかったので、前のファイルに戻しました' })).toContain('前のファイルに戻しました');
-  });
 });
 
-describe('the look before a switch', () => {
-  const look = {
-    ok: true,
-    ready: false,
-    from: { id: '2026', label: '合成 2026', state: 'live' },
-    to: { id: '2027', label: '合成 2027', state: 'preparing' },
-    archive: { path: '2026', url: 'https://site.example.invalid/2026/' },
-    problems: [{ reason: 'post-decision', ids: ['20270101-a1b2'], message: '…' }],
-    outside: [
-      { path: 'img/map.png', exists: true, pages: ['access.html'] },
-      { path: 'gone.pdf', exists: false, pages: ['index.html'] },
-    ],
-    copy: [],
-    retire: ['logo-check.html'],
-    posts: {
-      move: [{ id: '20261101-a1b2', title: '合成の記事', published: true, deleted: false }],
-      prepared: [
-        { id: '20270101-a1b2', title: '合成の見本', published: false, deleted: false, decision: 'undecided' },
-        { id: '20270102-c3d4', title: '合成の消した見本', published: false, deleted: true, decision: 'drop' },
-      ],
-    },
-    pending: { from: { schedules: 1, requests: 0, unpublished: 2, changed: 0 }, to: { schedules: 0, requests: 0, unpublished: 4, changed: 1 } },
-    files: { live: 30, prepared: 25 },
-    stubs: { count: 25, sample: Array.from({ length: 25 }, (_, i) => `p${i}.html`) },
-  };
-
-  it('reads every part the agreement gives', () => {
-    const p = siteSwitchPreviewOf(look);
-    expect(p).toMatchObject({ ready: false, reason: null, from: { id: '2026', label: '合成 2026' }, to: { id: '2027', label: '合成 2027' }, archive: { path: '2026', url: 'https://site.example.invalid/2026/' }, retire: ['logo-check.html'] });
-    expect(p.problems).toEqual([{ reason: 'post-decision', ids: ['20270101-a1b2'], message: '…' }]);
-    expect(p.outside.map((o) => o.exists)).toEqual([true, false]);
-    expect(p.move).toHaveLength(1);
-    expect(siteSwitchPostsToChoose(p).map((x) => x.id)).toEqual(['20270101-a1b2']);
-    expect(p.pending.to).toEqual({ schedules: 0, requests: 0, unpublished: 4, changed: 1 });
-    expect(p.stubs!.count).toBe(25);
-    expect(p.stubs!.sample).toHaveLength(20);
-  });
-
-  it('reads a look that could not be made, one whose editions could not be opened, and an editor without the stubs', () => {
-    expect(siteSwitchPreviewOf({ ok: false, ready: false, reason: 'edition-unknown' })).toMatchObject({ ready: false, reason: 'edition-unknown', problems: [], outside: [], move: [] });
-    const unserved = siteSwitchPreviewOf({ ok: true, ready: false, from: '2026', to: '2027', problems: [{ reason: 'edition-unserved', message: 'edition 2027: site.json is missing' }] });
-    expect(unserved).toMatchObject({ reason: null, from: { id: '2026', label: '2026' }, to: { id: '2027', label: '2027' }, stubs: null, retire: [] });
-    expect(siteSwitchPreviewOf({ ...look, retire: { paths: ['a.html'] } }).retire).toEqual(['a.html']);
-    expect(siteSwitchPreviewOf({ ...look, archive: { path: '2026', url: 'javascript:x' } }).archive).toEqual({ path: '2026', url: null });
-  });
-
-  it('lists the things of the root and the paths the pages point to, one row a path (WebGenEngine #67 rootOther)', () => {
-    const p = siteSwitchPreviewOf({
-      ...look,
-      outside: [
-        { path: 'img/map.png', exists: true, pages: ['access.html'] },
-        { path: 'favicon.png', exists: true, pages: ['index.html'] },
-        { path: 'gone.pdf', exists: false, pages: ['index.html'] },
-      ],
-      rootOther: [
-        { path: 'logo-check.html', kind: 'file', referenced: false },
-        { path: 'img', kind: 'dir', referenced: true },
-        { path: 'favicon.png', kind: 'file', referenced: true },
-        { path: 'en/old.html', kind: 'file', referenced: false },
-        'x',
-        { kind: 'dir' },
-      ],
-      rootOtherTruncated: true,
-    });
-    expect(p.rootOther).toHaveLength(4);
-    expect(p.rootOtherTruncated).toBe(true);
-    expect(siteSwitchFileRows(p)).toEqual([
-      { path: 'en/old.html', kind: 'file', exists: true, referenced: false, pages: [], inside: [] },
-      { path: 'favicon.png', kind: 'file', exists: true, referenced: true, pages: ['index.html'], inside: [] },
-      { path: 'gone.pdf', kind: null, exists: false, referenced: true, pages: ['index.html'], inside: [] },
-      { path: 'img', kind: 'dir', exists: true, referenced: true, pages: [], inside: [{ path: 'img/map.png', pages: ['access.html'] }] },
-      { path: 'logo-check.html', kind: 'file', exists: true, referenced: false, pages: [], inside: [] },
-    ]);
-    // An editor's server without rootOther: the paths pointed to only, nothing said of what is not.
-    const older = siteSwitchPreviewOf(look);
-    expect(older.rootOther).toBeNull();
-    expect(older.rootOtherTruncated).toBe(false);
-    expect(siteSwitchFileRows(older).map((r) => [r.path, r.kind, r.referenced])).toEqual([
-      ['gone.pdf', null, null],
-      ['img/map.png', null, null],
-    ]);
-  });
-
-  it('sends the choices as the agreement names them, in a fixed order', () => {
-    expect(
-      siteSwitchBody({ archivePath: ' 2026 ', files: { 'z.png': 'copy', 'logo-check.html': 'retire', 'a.pdf': 'copy' }, posts: { b: 'drop', a: 'keep' } }),
-    ).toEqual({ archivePath: '2026', copy: ['a.pdf', 'z.png'], retire: ['logo-check.html'], keepPosts: ['a'], dropPosts: ['b'] });
-  });
-});
-
-describe('what happened when no answer came', () => {
-  const state = (o: object) => siteEditionsStateOf({ ...LIST, ...o });
-  const before = siteEditionsStateOf(LIST).lastSwitch;
-
-  it('tells a switch from the newest switch recorded', () => {
-    expect(siteSwitchOutcome(before, state({ lastSwitch: { n: 4, from: '2026', to: '2027', archivePath: '2026', at: 1, undone: false } }), '2027')).toBe('done');
-    expect(siteSwitchOutcome(before, state({}), '2027')).toBe('not-done');
-    expect(siteSwitchOutcome(before, state({ switching: true }), '2027')).toBe('running');
-    // A newer switch to another edition, or one already taken back, is not this one.
-    expect(siteSwitchOutcome(before, state({ lastSwitch: { n: 4, from: '2026', to: '2028', archivePath: '2026', at: 1 } }), '2027')).toBe('not-done');
-    expect(siteSwitchOutcome(before, state({ lastSwitch: { n: 4, from: '2026', to: '2027', archivePath: '2026', at: 1, undone: true } }), '2027')).toBe('not-done');
-    expect(siteSwitchOutcome(null, state({ lastSwitch: { n: 1, from: '2026', to: '2027', archivePath: '2026', at: 1 } }), '2027')).toBe('done');
-  });
-
-  it('tells taking a switch back, making and taking off an edition', () => {
-    expect(siteUndoOutcome(before!, state({ lastSwitch: { ...LIST.lastSwitch, undone: true, undoneAt: 2 } }))).toBe('done');
-    expect(siteUndoOutcome(before!, state({}))).toBe('not-done');
-    expect(siteUndoOutcome(before!, state({ switching: true }))).toBe('running');
-    expect(siteCreateOutcome(state({}), '2027')).toBe('done');
-    expect(siteCreateOutcome(state({}), '2028')).toBe('not-done');
-    expect(siteRemoveOutcome(state({}), '2028')).toBe('done');
-    expect(siteRemoveOutcome(state({}), '2027')).toBe('not-done');
-    expect(siteRemoveOutcome(state({ switching: true }), '2027')).toBe('running');
-  });
-
+describe('what was saved when no answer came', () => {
   it('compares what was sent with what is read, whatever the order of the keys', () => {
     expect(sameJson({ a: 1, b: { c: [1, { d: 'x' }] } }, { b: { c: [1, { d: 'x' }] }, a: 1 })).toBe(true);
     expect(sameJson({ a: 1 }, { a: 1, b: undefined })).toBe(false);
     expect(sameJson([1, 2], [2, 1])).toBe(false);
     expect(sameJson(null, null)).toBe(true);
     expect(sameJson(null, {})).toBe(false);
-  });
-});
-
-describe('the site\'s settings', () => {
-  it('reads every key as a string and checks them as the editor\'s server does', () => {
-    const s = siteSettingsOf({ name: ' 合成のサイト ', langs: 'ja,en', extra: 1, icon: 3 });
-    expect(s).toEqual({ name: '合成のサイト', nameEn: '', nameJa: '', langs: 'ja,en', icon: '', image: '', pageType: '', blogTitle: '' });
-    expect(siteSettingsProblems(s)).toEqual({});
-    expect(Object.keys(siteSettingsProblems({ ...s, name: '', langs: 'ja', icon: 'img/x.png', image: 'ftp://x', pageType: 'blog', blogTitle: 'a\nb' })).sort()).toEqual(['blogTitle', 'icon', 'image', 'langs', 'name', 'pageType']);
-    expect(siteSettingsProblems({ ...s, icon: '/img/icon.png', image: 'https://example.invalid/x.png', pageType: 'article' })).toEqual({});
-  });
-
-  it('keeps the kind of site as read: a name and a blog\'s name are not taken away, a blog alone gets no name', () => {
-    const site = siteSettingsOf({ name: '合成のサイト', blogTitle: '合成のブログ' });
-    expect(siteSettingsProblems({ ...site, name: '' }, site).name).toContain('空にできません');
-    expect(siteSettingsProblems({ ...site, blogTitle: '' }, site).blogTitle).toContain('空にできません');
-    expect(siteSettingsProblems({ ...site, name: '合成のサイト 改', blogTitle: '合成のブログ 改' }, site)).toEqual({});
-    // A blog given to a site is the editor's server's to allow (it knows whether a page would become a post).
-    const noBlog = { ...site, blogTitle: '' };
-    expect(siteSettingsProblems(site, noBlog)).toEqual({});
-    const blogAlone = siteSettingsOf({ blogTitle: '合成のブログ' });
-    expect(siteSettingsProblems(blogAlone, blogAlone)).toEqual({});
-    expect(siteSettingsProblems({ ...blogAlone, name: '名前' }, blogAlone).name).toContain('付けられません');
   });
 });
 

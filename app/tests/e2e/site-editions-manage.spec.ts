@@ -1,19 +1,17 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.js';
 
-// 年のサイトの管理 on the Webサイト tab (2026-12-05, 来年のWebサイト「システム内で完結」v1 §4.2). The app's answers and the
-// editor's server behind it are a stand-in (page.route) that keeps its own state in the shapes of the agreement (v1 §3):
-// the list with `switching` and `lastSwitch`, making, the settings, the theme, the data types, taking off, the look of a
-// switch, the switch and taking it back. Every name, address and ID is synthetic.
+// 年のサイトの管理 on the Webサイト tab, for access administrators (2026-12-05; since 2026-12-07 the way in to the editor's
+// own screen 「年のサイト」, where the years' sites are made, set up, switched and taken off). What stays on the tab is
+// each site's theme and data types. The app's answers and the editor's server behind it are a stand-in (page.route) that
+// keeps its own state in the shapes of the agreement (来年のWebサイト「システム内で完結」v1 §3). Every name, address and
+// ID is synthetic.
 
 interface Edition {
   id: string;
   label: string;
   state: 'live' | 'preparing' | 'past';
   url: string | null;
-  createdAt: number;
-  switchedAt: number | null;
-  archivePath?: string;
 }
 interface Sent {
   method: string;
@@ -21,7 +19,6 @@ interface Sent {
   body: unknown;
 }
 
-const SETTINGS_2026 = { name: '合成の祭', nameEn: 'Synthetic Festival', nameJa: '', langs: 'ja,en', icon: '/img/icon.png', image: '', pageType: '', blogTitle: '合成のブログ' };
 const DEFAULT_THEME = {
   space: { none: '0', xs: '0.25rem', sm: '0.5rem', md: '1rem', lg: '2rem', xl: '3rem', '2xl': '4rem' },
   fontSize: { sm: '0.875rem', md: '1rem', lg: '1.25rem' },
@@ -50,37 +47,20 @@ const TYPES_2027 = {
   ],
 };
 
-function world(o: { none?: boolean; lastSwitch?: boolean } = {}) {
-  const w = {
+function world(o: { none?: boolean } = {}) {
+  return {
     none: o.none ?? false,
     editions: (o.none ? [] : [
-      { id: '2025', label: '合成 2025 年のサイト', state: 'past', url: 'https://site.example.invalid/2025/', createdAt: Date.parse('2024-12-01T00:00:00Z'), switchedAt: Date.parse('2025-12-20T00:00:00Z'), archivePath: '2025' },
-      { id: '2026', label: '合成 2026 年のサイト', state: 'live', url: 'https://site.example.invalid/', createdAt: Date.parse('2025-11-01T00:00:00Z'), switchedAt: Date.parse('2025-12-20T00:00:00Z') },
-      { id: '2027', label: '合成 2027 年のサイト', state: 'preparing', url: 'https://preview.example.invalid/2027/', createdAt: Date.parse('2026-12-04T00:00:00Z'), switchedAt: null },
+      { id: '2025', label: '合成 2025 年のサイト', state: 'past', url: 'https://site.example.invalid/2025/' },
+      { id: '2026', label: '合成 2026 年のサイト', state: 'live', url: 'https://site.example.invalid/' },
+      { id: '2027', label: '合成 2027 年のサイト', state: 'preparing', url: 'https://preview.example.invalid/2027/' },
     ]) as Edition[],
-    switching: false,
-    lastSwitch: ((o.lastSwitch ?? false) ? { n: 1, from: '2025', to: '2026', archivePath: '2025', at: Date.parse('2025-12-20T00:00:00Z'), undone: false, undoneAt: null } : null) as {
-      n: number;
-      from: string;
-      to: string;
-      archivePath: string;
-      at: number;
-      undone: boolean;
-      undoneAt: number | null;
-    } | null,
-    settings: { '2026': { settings: SETTINGS_2026, fromEnvironment: true }, '2027': { settings: { ...SETTINGS_2026, name: '合成の祭 2027' }, fromEnvironment: false } } as Record<string, { settings: Record<string, string>; fromEnvironment: boolean }>,
     themes: { '2026': { theme: THEME_2026 as object | null, hash: 'theme-1' }, '2027': { theme: null as object | null, hash: null as string | null } } as Record<string, { theme: object | null; hash: string | null }>,
     types: { '2027': { types: TYPES_2027 as object | null, hash: 'types-1' } } as Record<string, { types: object | null; hash: string | null }>,
-    prepared: [{ id: '20270101-a1b2', title: '合成の見本の記事', published: false, deleted: false }],
-    // The switch is done, but its answer is lost on the way (the app's 502).
-    loseSwitch: false,
-    // The root has more than the look lists (rootOtherTruncated).
-    truncated: false,
     // An editor's server before the ways of managing (WebGenEngine 8043c0d): its list says no `switching`.
     old: false,
     sent: [] as Sent[],
   };
-  return w;
 }
 type World = ReturnType<typeof world>;
 
@@ -98,17 +78,10 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
       if (method === 'POST' && request.headers()['x-wge-request'] !== '1') return respond({ wge: 1, ok: false, reason: 'unavailable' }, 502);
     }
     const key = `${method} ${path}`;
-    const own = /^(GET|POST) \/site-editor\/api\/editions\/([a-z0-9-]+)\/(settings|theme|types|remove|switch\/preview|switch)$/.exec(key);
-    if (own && own[2] !== 'undo-switch') {
+    const own = /^(GET|POST) \/site-editor\/api\/editions\/([a-z0-9-]+)\/(theme|types)$/.exec(key);
+    if (own) {
       const [, , id, way] = own as unknown as [string, string, string, string];
-      const e = w.editions.find((x) => x.id === id);
-      if (!e) return respond({ wge: 1, ok: false, reason: 'edition-unknown' }, 404);
-      if (way === 'settings') {
-        if (method === 'GET') return respond({ wge: 1, ok: true, ...w.settings[id]! });
-        if (w.settings[id]!.fromEnvironment) return respond({ wge: 1, ok: false, reason: 'edition-first-settings' }, 409);
-        w.settings[id] = { settings: body.settings as Record<string, string>, fromEnvironment: false };
-        return respond({ wge: 1, ok: true, edition: { id }, settings: body.settings, rewrote: e.state === 'live' ? 16 : 3 });
-      }
+      if (!w.editions.some((x) => x.id === id)) return respond({ wge: 1, ok: false, reason: 'edition-unknown' }, 404);
       if (way === 'theme') {
         const t = w.themes[id] ?? { theme: null, hash: null };
         if (method === 'GET') return respond({ wge: 1, ok: true, theme: t.theme, hash: t.hash, default: DEFAULT_THEME });
@@ -116,65 +89,13 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
         w.themes[id] = { theme: body.theme as object | null, hash: body.theme ? `theme-${w.sent.length}` : null };
         return respond({ wge: 1, ok: true, theme: w.themes[id]!.theme, hash: w.themes[id]!.hash, rewrote: 16 });
       }
-      if (way === 'types') {
-        const t = w.types[id] ?? { types: null, hash: null };
-        if (method === 'GET') return respond({ wge: 1, ok: true, types: t.types, hash: t.hash, pluginTypes: [{ id: 'filterx', label: '合成の絞り込み', plugin: 'collection-filter' }] });
-        if (body.expectedHash !== t.hash) return respond({ wge: 1, ok: false, reason: 'types-changed' }, 409);
-        const affected = [{ type: 'exhibitor', label: '合成の出展', reason: 'invalid', items: 2, ids: ['data-exhibitor-a', 'data-exhibitor-b'] }];
-        if (body.dryRun === true) return respond({ wge: 1, ok: true, affected });
-        w.types[id] = { types: body.types as object | null, hash: `types-${w.sent.length}` };
-        return respond({ wge: 1, ok: true, types: w.types[id]!.types, hash: w.types[id]!.hash, rewrote: 3, affected });
-      }
-      if (way === 'remove') {
-        if (body.confirm !== id) return respond({ wge: 1, ok: false, reason: 'confirm-needed' }, 422);
-        w.editions = w.editions.filter((x) => x.id !== id);
-        return respond({ wge: 1, ok: true, editions: w.editions, removedTo: `editions-removed/${id}-20261205T010203Z` });
-      }
-      // The look, and the switch itself: the prepared posts must each be kept or dropped.
-      const keep = (body.keepPosts as string[] | undefined) ?? [];
-      const drop = (body.dropPosts as string[] | undefined) ?? [];
-      const undecided = w.prepared.filter((p) => !p.deleted && !keep.includes(p.id) && !drop.includes(p.id)).map((p) => p.id);
-      const live = w.editions.find((x) => x.state === 'live')!;
-      const report = {
-        ok: true,
-        ready: undecided.length === 0,
-        from: { id: live.id, label: live.label, state: 'live' },
-        to: { id: e.id, label: e.label, state: e.state },
-        archive: { path: body.archivePath, url: `https://site.example.invalid/${String(body.archivePath)}/` },
-        problems: undecided.length > 0 ? [{ reason: 'post-decision', ids: undecided, message: '…' }] : [],
-        outside: [
-          { path: 'img/synthetic-map.png', exists: true, pages: ['access.html'] },
-          { path: 'gone.pdf', exists: false, pages: ['index.html'] },
-        ],
-        // What of the root may be copied or taken off (WebGenEngine #67).
-        rootOther: [
-          { path: 'docs', kind: 'dir', referenced: false },
-          { path: 'img', kind: 'dir', referenced: true },
-          { path: 'logo-check.html', kind: 'file', referenced: false },
-        ],
-        rootOtherTruncated: w.truncated,
-        copy: body.copy ?? [],
-        retire: body.retire ?? [],
-        posts: {
-          move: [{ id: '20261101-a1b2', title: '合成の記事', published: true, deleted: false }],
-          prepared: w.prepared.map((p) => ({ ...p, decision: drop.includes(p.id) ? 'drop' : keep.includes(p.id) ? 'keep' : 'undecided' })),
-        },
-        pending: { from: { schedules: 1, requests: 0, unpublished: 0, changed: 0 }, to: { schedules: 0, requests: 0, unpublished: 2, changed: 0 } },
-        files: { live: 30, prepared: 20 },
-        stubs: { count: 3, sample: ['old-page.html', 'en/old-page.html', 'x/index.html'] },
-      };
-      if (way === 'switch/preview') return respond(report);
-      if (!report.ready) return respond({ ...report, ok: false, reason: 'not-ready' }, 409);
-      live.state = 'past';
-      live.archivePath = String(body.archivePath);
-      live.url = `https://site.example.invalid/${String(body.archivePath)}/`;
-      live.switchedAt = Date.parse('2026-12-05T01:00:00Z');
-      e.state = 'live';
-      e.url = 'https://site.example.invalid/';
-      e.switchedAt = live.switchedAt;
-      w.lastSwitch = { n: (w.lastSwitch?.n ?? 0) + 1, from: live.id, to: e.id, archivePath: String(body.archivePath), at: live.switchedAt, undone: false, undoneAt: null };
-      if (w.loseSwitch) return respond({ wge: 1, ok: false, reason: 'unavailable', message: 'Webサイトの編集サーバーにつながりません。' }, 502);
-      return respond({ wge: 1, ok: true, editions: w.editions, n: w.lastSwitch.n, from: live.id, to: e.id, archive: report.archive, moved: ['20261101-a1b2'], kept: keep, dropped: drop, removed: [], copied: body.copy ?? [], retired: body.retire ?? [], stubs: report.stubs, backups: {} });
+      const t = w.types[id] ?? { types: null, hash: null };
+      if (method === 'GET') return respond({ wge: 1, ok: true, types: t.types, hash: t.hash, pluginTypes: [{ id: 'filterx', label: '合成の絞り込み', plugin: 'collection-filter' }] });
+      if (body.expectedHash !== t.hash) return respond({ wge: 1, ok: false, reason: 'types-changed' }, 409);
+      const affected = [{ type: 'exhibitor', label: '合成の出展', reason: 'invalid', items: 2, ids: ['data-exhibitor-a', 'data-exhibitor-b'] }];
+      if (body.dryRun === true) return respond({ wge: 1, ok: true, affected });
+      w.types[id] = { types: body.types as object | null, hash: `types-${w.sent.length}` };
+      return respond({ wge: 1, ok: true, types: w.types[id]!.types, hash: w.types[id]!.hash, rewrote: 3, affected });
     }
     switch (key) {
       case 'GET /api/session':
@@ -196,32 +117,7 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
         });
       case 'GET /site-editor/api/editions':
         if (w.none) return respond({ wge: 1, ok: false, reason: 'not-found' }, 404);
-        return respond(w.old ? { ok: true, editions: w.editions } : { ok: true, editions: w.editions, switching: w.switching, lastSwitch: w.lastSwitch });
-      case 'POST /site-editor/api/editions': {
-        const id = String(body.id);
-        if (w.editions.some((x) => x.id === id)) return respond({ wge: 1, ok: false, reason: 'edition-exists' }, 409);
-        if (w.none) {
-          const first = body.first as { id: string; label: string };
-          w.editions = [{ id: first.id, label: first.label, state: 'live', url: 'https://site.example.invalid/', createdAt: Date.parse('2026-12-05T00:00:00Z'), switchedAt: null }];
-          w.none = false;
-        }
-        const made: Edition = { id, label: String(body.label), state: 'preparing', url: `https://preview.example.invalid/${id}/`, createdAt: Date.parse('2026-12-05T00:00:00Z'), switchedAt: null };
-        w.editions.push(made);
-        return respond({ wge: 1, ok: true, edition: made, editions: w.editions });
-      }
-      case 'POST /site-editor/api/editions/undo-switch': {
-        const last = w.lastSwitch;
-        if (!last || last.undone) return respond({ wge: 1, ok: false, reason: 'nothing-to-undo' }, 409);
-        const report = { wge: 1, ok: true, ready: true, switch: { n: last.n, at: last.at, from: last.from, to: last.to, archivePath: last.archivePath }, problems: [], postsBack: ['20261101-a1b2', '20261201-c3d4'], postsStay: [], stubs: { count: 2, sample: ['old.html', 'en/old.html'] }, retired: ['logo-check.html'] };
-        if (body.dryRun === true) return respond(report);
-        const from = w.editions.find((x) => x.id === last.from)!;
-        const to = w.editions.find((x) => x.id === last.to)!;
-        from.state = 'live';
-        delete from.archivePath;
-        to.state = 'preparing';
-        w.lastSwitch = { ...last, undone: true, undoneAt: Date.parse('2026-12-05T02:00:00Z') };
-        return respond({ wge: 1, ok: true, editions: w.editions, live: from.id, prepared: to.id, postsBack: report.postsBack, stubsRemoved: 2, retiredBack: ['logo-check.html'], backups: {} });
-      }
+        return respond(w.old ? { ok: true, editions: w.editions } : { ok: true, editions: w.editions, switching: false, lastSwitch: null });
       default: {
         // The lists of the tab (each edition's pages and deleted posts).
         if (/^GET \/site-editor(\/e\/[a-z0-9-]+)?\/api\/pages$/.test(key)) return respond({ wge: 1, ok: true, pages: [], sitePages: [] });
@@ -236,40 +132,98 @@ async function open(page: Page, w: World, o: { admin?: boolean } = {}) {
 
 const sentTo = (w: World, method: string, path: string) => w.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, id: string) => page.locator(`[data-testid="site-manage-edition"][data-edition="${id}"]`);
+/** Coming back to the app's browser tab from another one (the editor's). */
+const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
-test('an access administrator sees the years\' sites, each with what it may have done', async ({ page }) => {
+test('an access administrator gets the way in to the editor\'s screen of the years\' sites, and each site\'s theme and data types', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const w = world({ lastSwitch: true });
+  const w = world();
   await open(page, w);
   const manage = page.getByTestId('site-manage');
   await expect(manage.getByRole('heading', { name: '年のサイトの管理' })).toBeVisible();
-  // The live one first, then the one being prepared, then the past one.
-  await expect(page.getByTestId('site-manage-edition')).toHaveCount(3);
+  await expect(manage).toContainText('年のサイトを作る・設定を直す・入れ替える・入れ替えを取り消す・外すは、Webサイトの編集サーバーの画面「年のサイト」で行います。');
+  // The way in: the editor's screen of the edition chosen on the tab (the live one first), in a tab of its own.
+  const way = page.getByTestId('site-manage-open');
+  await expect(way).toHaveText('年のサイトの画面を開く');
+  await expect(way).toHaveAttribute('href', '/site-editor/e/2026/editor/editions.html');
+  await expect(way).toHaveAttribute('target', '_blank');
+  await expect(way).toHaveAttribute('rel', 'noopener');
+  // A row a site, its name tag and state, and only what stays here: the theme, the data types and the fonts.
   expect(await page.getByTestId('site-manage-edition').evaluateAll((els) => els.map((e) => e.getAttribute('data-edition')))).toEqual(['2026', '2027', '2025']);
-  await expect(row(page, '2026')).toContainText('公開中');
-  await expect(row(page, '2026')).toContainText('id：2026');
-  await expect(row(page, '2026')).toContainText('https://site.example.invalid/');
-  await expect(row(page, '2026')).toContainText('作った日 2025/11/01');
-  await expect(row(page, '2025')).toContainText('過去のフォルダ 2025/');
-  // Its fonts: the editor's design screen of that edition, in a tab of its own.
+  await expect(row(page, '2027')).toContainText('合成 2027 年のサイト');
+  await expect(row(page, '2027')).toContainText('準備中');
+  await expect(row(page, '2027').getByRole('button')).toHaveText(['テーマ', 'データの型']);
   await expect(row(page, '2027').getByTestId('site-manage-design')).toHaveAttribute('href', '/site-editor/e/2027/editor/design.html');
-  await expect(row(page, '2026').getByTestId('site-manage-design')).toHaveAttribute('href', '/site-editor/e/2026/editor/design.html');
   await expect(row(page, '2025').getByTestId('site-manage-design')).toHaveCount(0);
-  // Only the one being prepared is switched in or taken off.
-  await expect(row(page, '2027').getByTestId('site-manage-switch')).toBeVisible();
-  await expect(row(page, '2027').getByTestId('site-manage-remove')).toBeVisible();
-  await expect(row(page, '2026').getByTestId('site-manage-switch')).toHaveCount(0);
-  await expect(row(page, '2025').getByTestId('site-manage-remove')).toHaveCount(0);
-  await expect(page.getByTestId('site-last-switch')).toContainText('「合成 2025 年のサイト」から「合成 2026 年のサイト」へ入れ替えました');
-  await manage.screenshot({ path: '.tmp/site-editions-list.png' });
+  // What moved to the editor's screen is not here, nor asked for.
+  for (const id of ['site-manage-create', 'site-manage-settings', 'site-manage-switch', 'site-manage-remove', 'site-manage-undo', 'site-last-switch']) await expect(page.getByTestId(id)).toHaveCount(0);
+  await manage.screenshot({ path: '.tmp/site-editions-entry.png' });
+  // Another site chosen on the tab: the screen opens on it.
+  await page.getByTestId('site-edition-2027').click();
+  await expect(way).toHaveAttribute('href', '/site-editor/e/2027/editor/editions.html');
+  await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
+  expect(w.sent.filter((s) => s.path !== '/site-editor/api/editions')).toEqual([]);
 });
 
-test('an editor’s server before the ways of managing: nothing to make, set up or switch, only why; the years’ sites are chosen and written as before', async ({ page }) => {
-  const w = world({ lastSwitch: true });
+test('coming back from the editor\'s screen reads the years\' sites again: one made there can be chosen, and one taken off takes its open panel away', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  await row(page, '2027').getByTestId('site-manage-types').click();
+  await expect(page.getByTestId('site-manage-panel-types')).toBeVisible();
+  // A change not saved yet in the panel of the site about to be taken off.
+  await page.getByTestId('site-type-label').fill('合成の出展 改');
+  // Made and taken off on the editor's screen, in its own tab.
+  w.editions = [...w.editions.filter((e) => e.id !== '2027'), { id: '2028', label: '合成 2028 年のサイト', state: 'preparing', url: 'https://preview.example.invalid/2028/' }];
+  const reads = sentTo(w, 'GET', '/site-editor/api/editions').length;
+  await comeBack(page);
+  await expect(page.getByTestId('site-edition-2028')).toBeVisible();
+  expect(sentTo(w, 'GET', '/site-editor/api/editions').length).toBe(reads + 1);
+  await expect(row(page, '2027')).toHaveCount(0);
+  await expect(page.getByTestId('site-manage-panel-types')).toHaveCount(0);
+  // Nothing is asked of a panel that is gone (no unsaved changes kept for it): the fixture fails on any dialog, and one
+  // dismissed would leave the panel closed.
+  await row(page, '2028').getByTestId('site-manage-theme').click();
+  await expect(page.getByTestId('site-manage-panel-theme')).toBeVisible();
+  await page.getByTestId('site-edition-2028').click();
+  await expect(page.getByTestId('site-manage-open')).toHaveAttribute('href', '/site-editor/e/2028/editor/editions.html');
+});
+
+// A change not saved, then to another tab (the fonts', the editor's) and back: the list is read again, the change stays.
+test('coming back from another tab keeps a colour being changed in the theme', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  const reads = () => sentTo(w, 'GET', '/site-editor/api/editions').length;
+  await row(page, '2026').getByTestId('site-manage-theme').click();
+  const primary = page.locator('[data-testid="site-theme-field"][data-key="color.primary"] input:not([type="color"])');
+  await primary.fill('#a1b2c3');
+  const before = reads();
+  await comeBack(page);
+  await expect.poll(reads).toBe(before + 1);
+  await expect(primary).toHaveValue('#a1b2c3');
+  await expect(page.getByTestId('site-theme-save')).toBeEnabled();
+  expect(sentTo(w, 'GET', '/site-editor/api/editions/2026/theme')).toHaveLength(1);
+});
+
+test('coming back from another tab keeps a name being changed in the data types', async ({ page }) => {
+  const w = world();
+  await open(page, w);
+  const reads = () => sentTo(w, 'GET', '/site-editor/api/editions').length;
+  await row(page, '2027').getByTestId('site-manage-types').click();
+  await page.getByTestId('site-type-label').fill('合成の出展 改');
+  const before = reads();
+  await comeBack(page);
+  await expect.poll(reads).toBe(before + 1);
+  await expect(page.getByTestId('site-type-label')).toHaveValue('合成の出展 改');
+  await expect(page.getByTestId('site-types-save')).toBeEnabled();
+  expect(sentTo(w, 'GET', '/site-editor/api/editions/2027/types')).toHaveLength(1);
+});
+
+test('an editor’s server before the ways of managing: no way in, no theme or data types, only why; the years’ sites are chosen and written as before', async ({ page }) => {
+  const w = world();
   w.old = true;
   await open(page, w);
-  await expect(page.getByTestId('site-manage-old')).toContainText('編集サーバーの版が古いため、ここからは年のサイトを操作できません');
-  for (const id of ['site-manage-edition', 'site-manage-create', 'site-manage-undo', 'site-manage-switch', 'site-manage-remove', 'site-manage-settings']) await expect(page.getByTestId(id)).toHaveCount(0);
+  await expect(page.getByTestId('site-manage-old')).toContainText('編集サーバーの版が古いため、年のサイトの管理（年のサイトの画面・テーマ・データの型）を使えません');
+  for (const id of ['site-manage-open', 'site-manage-edition', 'site-manage-theme', 'site-manage-types']) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId('site-editions')).toBeVisible();
   await page.getByTestId('site-edition-2027').click();
   await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
@@ -277,78 +231,21 @@ test('an editor’s server before the ways of managing: nothing to make, set up 
   expect(w.sent.filter((x) => x.path !== '/site-editor/api/editions')).toEqual([]);
 });
 
+test('an editor’s server that keeps no years’ sites yet: who makes the first one is said, and nothing to open', async ({ page }) => {
+  const w = world({ none: true });
+  await open(page, w);
+  await expect(page.getByTestId('site-manage-none')).toHaveText('まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作ります（画面からは作れません）。');
+  await expect(page.getByTestId('site-manage-open')).toHaveCount(0);
+  await expect(page.getByTestId('site-manage-edition')).toHaveCount(0);
+  await expect(page.getByTestId('site-editions')).toHaveCount(0);
+});
+
 test('a writer who is not an access administrator does not see the years’ sites, nor is anything about them asked', async ({ page }) => {
-  const w = world({ lastSwitch: true });
+  const w = world();
   await open(page, w, { admin: false });
   await expect(page.getByTestId('site-editions')).toBeVisible();
   await expect(page.getByTestId('site-manage')).toHaveCount(0);
   expect(w.sent.filter((s) => s.path !== '/site-editor/api/editions')).toEqual([]);
-});
-
-test('makes next year\'s site: the id is checked on the screen, the live site\'s name and look are copied, and it can be worked on at once', async ({ page }) => {
-  const w = world();
-  await open(page, w);
-  await page.getByTestId('site-manage-create').click();
-  await expect(page.getByTestId('site-create-name')).toHaveValue('合成の祭');
-  await expect(page.getByTestId('site-create-from')).toHaveValue('2026');
-  await page.getByTestId('site-create-id').fill('Next Year');
-  await page.getByTestId('site-create-label').fill('合成 2028 年のサイト');
-  await page.getByTestId('site-create-submit').click();
-  await expect(page.getByTestId('site-manage-panel-create')).toContainText('英小文字か数字で始め');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions')).toHaveLength(0);
-  await page.getByTestId('site-create-id').fill('2027');
-  await page.getByTestId('site-create-submit').click();
-  await expect(page.getByTestId('site-manage-panel-create')).toContainText('もうあります');
-  await page.getByTestId('site-create-id').fill('2028');
-  await page.getByTestId('site-create-submit').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('「合成 2028 年のサイト」を作りました。準備中です。');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions').map((s) => s.body)).toEqual([{ id: '2028', label: '合成 2028 年のサイト', site: { name: '合成の祭' }, filesFrom: '2026' }]);
-  await expect(row(page, '2028')).toContainText('準備中');
-  await page.getByTestId('site-manage-pick').click();
-  await expect(page.getByTestId('site-edition-2028')).toHaveAttribute('aria-pressed', 'true');
-});
-
-test('makes the first year\'s site on a server that keeps none, naming today\'s site too', async ({ page }) => {
-  const w = world({ none: true });
-  await open(page, w);
-  await expect(page.getByTestId('site-manage-none')).toBeVisible();
-  await page.getByTestId('site-manage-create').click();
-  await page.getByTestId('site-create-first-id').fill('2026');
-  await page.getByTestId('site-create-first-label').fill('合成 2026 年のサイト');
-  await page.getByTestId('site-create-id').fill('2027');
-  await page.getByTestId('site-create-label').fill('合成 2027 年のサイト');
-  await page.getByTestId('site-create-submit').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('作りました');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions').map((s) => s.body)).toEqual([{ id: '2027', label: '合成 2027 年のサイト', first: { id: '2026', label: '合成 2026 年のサイト' }, filesFrom: '2026' }]);
-  await expect(page.getByTestId('site-manage-edition')).toHaveCount(2);
-  await expect(page.getByTestId('site-editions')).toBeVisible();
-});
-
-test('the settings: the first site\'s are the server\'s and read only; next year\'s are saved', async ({ page }) => {
-  const w = world();
-  await open(page, w);
-  await row(page, '2026').getByTestId('site-manage-settings').click();
-  await expect(page.getByTestId('site-settings-env')).toBeVisible();
-  await expect(page.getByTestId('site-settings-name')).toBeDisabled();
-  await expect(page.getByTestId('site-settings-save')).toHaveCount(0);
-  await row(page, '2027').getByTestId('site-manage-settings').click();
-  await expect(page.getByTestId('site-manage-panel-settings')).toHaveCount(1);
-  await expect(page.getByTestId('site-settings-name')).toHaveValue('合成の祭 2027');
-  await page.getByTestId('site-settings-name').fill('');
-  await expect(page.getByTestId('site-manage-panel-settings')).toContainText('サイトの名前は空にできません（サイトの種類が変わるため）。');
-  await expect(page.getByTestId('site-settings-save')).toBeDisabled();
-  await page.getByTestId('site-settings-name').fill('合成の祭 2027 改');
-  // The kind of site stays (WebGenEngine #67): a blog's name is not taken away.
-  await page.getByTestId('site-settings-blog').fill('');
-  await expect(page.getByTestId('site-manage-panel-settings')).toContainText('ブログの名前は空にできません');
-  await expect(page.getByTestId('site-settings-save')).toBeDisabled();
-  await page.getByTestId('site-settings-blog').fill('合成のブログ 2027');
-  await page.getByTestId('site-settings-save').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('「合成 2027 年のサイト」の設定を保存しました。公開したページ 3 件を書き直しました。');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/settings').map((s) => s.body)).toEqual([{ settings: { ...SETTINGS_2026, name: '合成の祭 2027 改', blogTitle: '合成のブログ 2027' } }]);
-  // A new thing to do takes the line about the last one away (it is not read as this one's while it runs).
-  await row(page, '2027').getByTestId('site-manage-theme').click();
-  await expect(page.getByTestId('site-manage-notice')).toHaveCount(0);
 });
 
 test('the theme of the live site: a colour changed, asked first, saved with the fonts as they were', async ({ page }) => {
@@ -413,112 +310,13 @@ test('the data types: a field added, what would leave the pages shown first, the
   expect(saved.types).toEqual({ ...TYPES_2027, types: [{ ...TYPES_2027.types[0]!, fields: [...TYPES_2027.types[0]!.fields, { name: 'stage', label: 'ステージ名', type: 'choice', values: ['野外', '体育館'] }] }] });
 });
 
-test('the switch: looked at, each post chosen, looked at again, the name tag typed; when the answer is lost the list tells it is done', async ({ page }) => {
-  const w = world();
-  w.loseSwitch = true;
-  await open(page, w);
-  await row(page, '2027').getByTestId('site-manage-switch').click();
-  await expect(page.getByTestId('site-switch-archive')).toHaveValue('2026');
-  await page.getByTestId('site-switch-preview').click();
-  await expect(page.getByTestId('site-switch-problems')).toContainText('1 件ずつ「残す」か「消す」か選んでください');
-  await expect(page.getByTestId('site-switch-stubs')).toContainText('案内ページ 3 件');
-  await expect(page.getByTestId('site-switch-submit')).toHaveCount(0);
-  await page.locator('[data-testid="site-switch-post"][data-post="20270101-a1b2"]').getByLabel('残す').check();
-  // The things of the root and what the pages point to, one row a path: the map under its folder, a page nothing
-  // points to said so, a path that is not there without a choice; no field to type a path while the list is whole.
-  const files = page.getByTestId('site-switch-file');
-  expect(await files.evaluateAll((els) => els.map((e) => e.getAttribute('data-path')))).toEqual(['docs', 'gone.pdf', 'img', 'logo-check.html']);
-  await expect(page.locator('[data-testid="site-switch-file"][data-path="img"]')).toContainText('この中でページが指しているもの：img/synthetic-map.png（access.html）');
-  await expect(page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]')).toContainText('どのページも指していません');
-  await expect(page.locator('[data-testid="site-switch-file"][data-path="gone.pdf"]').getByRole('radio')).toHaveCount(0);
-  await expect(page.getByTestId('site-switch-path')).toHaveCount(0);
-  await page.locator('[data-testid="site-switch-file"][data-path="img"]').getByLabel('過去のフォルダへ写す').check();
-  await page.locator('[data-testid="site-switch-file"][data-path="logo-check.html"]').getByLabel('根から外す（写してから消す）').check();
-  await expect(page.getByTestId('site-switch-stale')).toBeVisible();
-  await page.getByTestId('site-switch-preview').click();
-  await expect(page.getByTestId('site-switch-look')).toContainText('入れ替えられます。');
-  await expect(page.getByTestId('site-switch-submit')).toBeDisabled();
-  await page.getByTestId('site-switch-confirm').fill('合成 2027');
-  await expect(page.getByTestId('site-switch-submit')).toBeDisabled();
-  await page.getByTestId('site-switch-confirm').fill('合成 2027 年のサイト');
-  await page.getByTestId('site-manage-panel-switch').screenshot({ path: '.tmp/site-editions-switch.png' });
-  await page.getByTestId('site-switch-submit').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('入れ替えました。「合成 2027 年のサイト」が公開中になり、「合成 2026 年のサイト」は過去のサイトとして 2026/');
-  await expect(page.getByTestId('site-manage-notice')).toContainText('一覧を読み直して確かめました');
-  const previews = sentTo(w, 'POST', '/site-editor/api/editions/2027/switch/preview');
-  const switches = sentTo(w, 'POST', '/site-editor/api/editions/2027/switch');
-  expect(switches).toHaveLength(1);
-  expect(switches[0]!.body).toEqual(previews.at(-1)!.body);
-  expect(switches[0]!.body).toEqual({ archivePath: '2026', copy: ['img'], retire: ['logo-check.html'], keepPosts: ['20270101-a1b2'], dropPosts: [] });
-  await expect(row(page, '2027')).toContainText('公開中');
-  await expect(row(page, '2026')).toContainText('過去');
-  await expect(page.getByTestId('site-last-switch')).toContainText('「合成 2026 年のサイト」から「合成 2027 年のサイト」へ入れ替えました');
-});
-
-test('the switch answered: what was moved, taken off the root and sent on is said; a path typed when the list is cut short', async ({ page }) => {
-  const w = world();
-  w.truncated = true;
-  await open(page, w);
-  await row(page, '2027').getByTestId('site-manage-switch').click();
-  await page.getByTestId('site-switch-preview').click();
-  await page.locator('[data-testid="site-switch-post"][data-post="20270101-a1b2"]').getByLabel('消す（削除した記事へ）').check();
-  await expect(page.getByTestId('site-switch-truncated')).toContainText('最初の 3 件だけを出しています');
-  await page.getByTestId('site-switch-path').fill('/old-campaign.html');
-  await page.getByTestId('site-switch-path-add').click();
-  await page.locator('[data-testid="site-switch-file"][data-path="old-campaign.html"]').getByLabel('根から外す（写してから消す）').check();
-  await page.getByTestId('site-switch-preview').click();
-  await page.getByTestId('site-switch-confirm').fill('合成 2027 年のサイト');
-  await page.getByTestId('site-switch-submit').click();
-  const notice = page.getByTestId('site-manage-notice');
-  await expect(notice).toContainText('入れ替えました。');
-  await expect(notice).not.toContainText('一覧を読み直して');
-  await expect(notice).toContainText('ブログの記事 1 件を新しい公開中へ移しました。');
-  await expect(notice).toContainText('準備中の記事 1 件を消しました');
-  await expect(notice).toContainText('根から外したファイル：old-campaign.html');
-  await expect(notice).toContainText('案内ページを 3 件置きました');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/switch').map((x) => x.body)).toEqual([{ archivePath: '2026', copy: [], retire: ['old-campaign.html'], keepPosts: [], dropPosts: ['20270101-a1b2'] }]);
-});
-
-test('taking the last switch back: looked at first, then done', async ({ page }) => {
-  const w = world({ lastSwitch: true });
-  await open(page, w);
-  await page.getByTestId('site-manage-undo').click();
-  await expect(page.getByTestId('site-undo-look')).toContainText('ブログの記事 2 件を「合成 2025 年のサイト」へ戻します');
-  await expect(page.getByTestId('site-undo-look')).toContainText('案内ページ 2 件を消し');
-  await expect(page.getByTestId('site-undo-look')).toContainText('根から外したファイル 1 件（logo-check.html）を根に戻します');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/undo-switch').map((s) => s.body)).toEqual([{ dryRun: true }]);
-  await page.getByTestId('site-undo-submit').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('入れ替えを取り消しました。公開中は「合成 2025 年のサイト」に戻り');
-  await expect(page.getByTestId('site-manage-notice')).toContainText('案内ページ 2 件を消しました。');
-  await expect(page.getByTestId('site-manage-notice')).toContainText('根から外したファイル 1 件を根に戻しました。');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/undo-switch').map((s) => s.body)).toEqual([{ dryRun: true }, {}]);
-  await expect(row(page, '2025')).toContainText('公開中');
-  await expect(page.getByTestId('site-last-switch')).toHaveCount(0);
-});
-
-test('taking next year\'s site off needs its id typed, and says where it was kept', async ({ page }) => {
-  const w = world();
-  await open(page, w);
-  await row(page, '2027').getByTestId('site-manage-remove').click();
-  await expect(page.getByTestId('site-remove-submit')).toBeDisabled();
-  await page.getByTestId('site-remove-confirm').fill('2026');
-  await expect(page.getByTestId('site-remove-submit')).toBeDisabled();
-  await page.getByTestId('site-remove-confirm').fill('2027');
-  await page.getByTestId('site-remove-submit').click();
-  await expect(page.getByTestId('site-manage-notice')).toContainText('「合成 2027 年のサイト」を外しました。データは消さずにサーバーに退避しています（退避先：editions-removed/2027-20261205T010203Z）');
-  expect(sentTo(w, 'POST', '/site-editor/api/editions/2027/remove').map((s) => s.body)).toEqual([{ confirm: '2027' }]);
-  await expect(row(page, '2027')).toHaveCount(0);
-});
-
-test('on a phone, the look of a switch fits the width', async ({ page }) => {
+test('on a phone, the way in and the data types fit the width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   const w = world();
   await open(page, w);
-  await row(page, '2027').getByTestId('site-manage-switch').click();
-  await page.getByTestId('site-switch-preview').click();
-  await expect(page.getByTestId('site-switch-look')).toBeVisible();
+  await expect(page.getByTestId('site-manage-open')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-  await page.getByTestId('site-manage').screenshot({ path: '.tmp/site-editions-switch-375.png' });
+  await page.getByTestId('site-manage').screenshot({ path: '.tmp/site-editions-entry-375.png' });
   await row(page, '2027').getByTestId('site-manage-types').click();
   await expect(page.getByTestId('site-type-editor')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
