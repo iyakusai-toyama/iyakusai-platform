@@ -164,6 +164,11 @@ describe('the website editor with the Discord login', () => {
     const res = await call('GET', '/site-editor/view/2027');
     expect(res.status).toBe(401);
     expect(res.text).toContain('統合アプリにログインしてください');
+    // Followed from another site (a chat on the web): the SameSite=Strict session cookie is not sent, and the login's
+    // gate lets the page through to offer opening it from here.
+    const arrived = await app.inject({ method: 'GET', url: '/site-editor/view/2027', headers: { host: TEST_HOST, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } });
+    expect(arrived.statusCode).toBe(401);
+    expect(arrived.body).toContain('<a class="primary" href="/site-editor/view/2027">サイトを開く</a>');
     // A Discord member with the temporary staff's role (the staff accounts of the rental are refused before, by the
     // login's gate, as on the rest of /site-editor/: the route above is not one they may call).
     const staff = await signIn(OTHER, '21000003', [ROLE_STAFF]);
