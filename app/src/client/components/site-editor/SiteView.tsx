@@ -183,7 +183,7 @@ export function SiteView() {
           {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
           {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} newPosts={state === 'live'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
           {/* The years' sites themselves, for the access administrators only: the way in to the editor's screen of
-              them (2026-12-07), and each one's theme and data types. */}
+              them (2026-12-07), where each one's theme, data types and fonts are opened too. */}
           {m.canAdminister && editionsLoaded.data && <EditionsManager answer={editionsLoaded.data.answer} editorBase={base} />}
           {/* One rule for every edition: said so where there is a choice of site, so it is not taken for the chosen one's. */}
           {m.canAdminister && <AccessEditor onSaved={() => setRefresh((n) => n + 1)} common={editions.length > 1} />}

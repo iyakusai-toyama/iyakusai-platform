@@ -199,6 +199,50 @@ describe("an edition's paths (/site-editor/e/<id>/…)", () => {
     expect(seen.map((s) => s.url)).toEqual(['/e/2026/editor/editions.html']);
   });
 
+  it("pass on the editor's own pages of an edition's theme and data types (WebGenEngine de0d431, editions.md §8.5) as its other files, and their ways to access administrators only", async () => {
+    // Opened from a row of 年のサイト, beside it (the folder of the edition chosen on the tab) with #e=<id>, which the
+    // browser keeps to itself: every file they load, and the renderer and the names of the theme from ../source/.
+    const PAGES = ['theme.html', 'theme.mjs', 'theme-core.mjs', 'types.html', 'types.mjs', 'types-core.mjs', 'edition-page.mjs', 'admin-dom.mjs', 'edition-core.mjs', 'editions-core.mjs', 'media-core.mjs', 'posts-core.mjs', 'editor.css'];
+    const SOURCE = ['js/render.mjs', 'js/sanitize-html.mjs', 'schema.json'];
+    const files = [...PAGES.map((f) => `/e/2026/editor/${f}`), ...SOURCE.map((f) => `/e/2026/source/${f}`), '/editor/theme.html', '/editor/types.html', '/source/js/render.mjs'];
+    for (const f of files) expect((await call(ADMIN, 'GET', `/site-editor${f}`)).status, f).toBe(200);
+    // What the pages ask: the list (which edition, and whether a write is still running), the edition's theme or types
+    // at the server's root (a dry run of the types as they are typed), and the edition's own languages and pages.
+    const ways = [
+      ['GET', '/api/editions'],
+      ['GET', '/api/editions/2027/theme'],
+      ['POST', '/api/editions/2027/theme'],
+      ['GET', '/api/editions/2027/types'],
+      ['POST', '/api/editions/2027/types'],
+      ['GET', '/e/2027/api/ping'],
+      ['GET', '/e/2027/api/pages'],
+    ] as const;
+    for (const [method, url] of ways) expect((await call(ADMIN, method, `/site-editor${url}`, method === 'POST' ? '{"dryRun":true}' : undefined)).status, `${method} ${url}`).toBe(200);
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([...files.map((f) => `GET ${f}`), ...ways.map(([m, u]) => `${m} ${u}`)]);
+    expect(seen.every(signedRight)).toBe(true);
+    expect(seen.filter((s) => s.method === 'POST').map((s) => s.body.toString('utf8'))).toEqual(['{"dryRun":true}', '{"dryRun":true}']);
+    // A writer who is not one gets the files and the edition's own lists (as the editor's design.html and
+    // editions.html), but neither the theme nor the data types: nothing of those reaches the editor's server.
+    seen = [];
+    expect((await call(EDITOR, 'GET', '/site-editor/e/2026/editor/types.html')).status).toBe(200);
+    expect((await call(EDITOR, 'GET', '/site-editor/e/2027/api/ping')).status).toBe(200);
+    for (const [method, url] of [
+      ['GET', '/site-editor/api/editions/2027/theme'],
+      ['POST', '/site-editor/api/editions/2027/theme'],
+      ['GET', '/site-editor/api/editions/2027/types'],
+      ['POST', '/site-editor/api/editions/2027/types'],
+    ] as const) {
+      const res = await call(EDITOR, method, url, method === 'POST' ? '{}' : undefined);
+      expect(res.status, `${method} ${url}`).toBe(403);
+      expect(res.json.message).toContain('権限管理者だけ');
+    }
+    expect(seen.map((s) => s.url)).toEqual(['/e/2026/editor/types.html', '/e/2027/api/ping']);
+    // The theme and the data types are the server's, never an edition's (as the pages ask them).
+    seen = [];
+    for (const url of ['/site-editor/e/2027/api/editions/2027/theme', '/site-editor/e/2027/api/editions/2027/types']) expect((await call(ADMIN, 'GET', url)).status, url).toBe(404);
+    expect(seen).toHaveLength(0);
+  });
+
   it("pass the editor's server's refusal of a past edition's change as it is", async () => {
     answer = [409, '{"wge":1,"ok":false,"reason":"edition-past","message":"過去のサイトは直せません。"}'];
     expect((await call(EDITOR, 'POST', '/site-editor/e/2026/api/pages/top/draft', '{}')).json).toEqual({ wge: 1, ok: false, reason: 'edition-past', message: '過去のサイトは直せません。' });
