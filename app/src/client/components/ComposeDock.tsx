@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ReceiptView, ThreadDetailResponse } from '../../shared/api';
 import type { MailApprovalDetail, MailSendOptions, MailSendResponse } from '../../shared/mailbox';
-import type { MailDraftContent, MailDraftView } from '../../shared/mailDrafts';
-import type { DraftToSend } from '../../shared/mailHandoff';
+import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
+import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
-import { MailCompose, newDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeSnapshot } from './MailCompose';
+import { MailCompose, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 
 // The compose window (2026-12-04, docs/ui-guidelines.md §12): new mail is written in a window at the bottom right, like
@@ -13,6 +14,8 @@ import { MailIcon } from './MailIcons';
 // window is closed; files are not kept in a draft (their names are). One window at a time: opening another mail keeps
 // the one being written as a draft first. A returned request (差し戻し) opens here too, without a draft (the request
 // itself keeps it). A server without drafts: the text stays in memory and closing it asks first.
+// Replies are written here too (2026-12-07; before, under the thread, which scrolled the mail answered away): the
+// draft keeps which message it answers, and the Bot's draft form gets that message (read again when a draft opens).
 
 /** What the screens around the window give it, once they know the person. */
 export interface ComposeDockHost {
@@ -29,6 +32,8 @@ export interface ComposeDockHost {
 
 export interface ComposeDockControl {
   openNew: (o?: { mailboxId?: string | null; to?: string; botDraft?: DraftToSend }) => void;
+  /** A reply to one message; askBot: from 「Bot に返信の草案を頼む」 (the draft form opens at 要件). */
+  openReply: (o: { receipt: ReceiptView; mode: 'reply' | 'replyAll'; askBot?: boolean }) => void;
   openResubmit: (detail: MailApprovalDetail) => void;
   openDraft: (id: string) => void;
   /** A draft deleted from the drafts list: the window closes if it holds it. */
@@ -63,6 +68,13 @@ interface Session {
   savedFiles: { filename: string; size: number }[];
   /** Kept as a draft even before it is changed (元に戻す after 破棄); otherwise an untouched window keeps nothing. */
   keepAsIs?: boolean;
+  mode: ComposeMode;
+  /** A reply: the message answered, and (when its text could be read) what the Bot's draft form is given. */
+  reply: (Omit<MailDraftReply, 'markDone'> & { request: BotReplyRequest | null }) | null;
+  /** Opened from 「Bot に返信の草案を頼む」: the draft form opens, and takes the keyboard. */
+  askBot: boolean;
+  /** A reply opened from its draft: whether its thread is set to 「完了」 when sent, as it was left. */
+  markDone?: boolean;
 }
 
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'error'; text: string } | { kind: 'conflict'; version: number } | { kind: 'off' };
@@ -94,12 +106,18 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
     attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
+    ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode, markDone: snap.markDone } } : {}),
   };
 }
 
-/** A saved draft's content as the form's start (a From no longer allowed falls back to the first, and says so). */
-function fromContent(options: MailSendOptions, c: MailDraftContent): Omit<Session, 'key'> {
+/**
+ * A saved draft's content as the form's start (a From no longer allowed falls back to the first, and says so). A reply
+ * answers its message again; `answered` is that message when it could be read (the quote the Bot's draft keeps under
+ * it, the group's own address to warn about, and the text the Bot's draft form is given).
+ */
+function fromContent(options: MailSendOptions, c: MailDraftContent, answered: ReceiptView | null = null): Omit<Session, 'key'> {
   const allowed = options.from.some((f) => f.mailboxId === c.mailboxId);
+  const again = c.reply && answered ? replyDraft(options, answered, c.reply.mode) : null;
   const initial: ComposeDraft = {
     mailboxId: allowed ? c.mailboxId : newDraft(options).mailboxId,
     to: c.to,
@@ -108,19 +126,71 @@ function fromContent(options: MailSendOptions, c: MailDraftContent): Omit<Sessio
     replyTo: c.replyTo,
     subject: c.subject,
     body: c.body,
-    replyToReceiptId: null,
+    replyToReceiptId: c.reply?.receiptId ?? null,
+    ...(again?.quote ? { quote: again.quote } : {}),
+    ...(again?.viaGroupAddress ? { viaGroupAddress: again.viaGroupAddress } : {}),
     ...(allowed ? {} : { notice: '下書きを書いたときの差出人からは、今は送れません。差出人を選び直してください。' }),
   };
-  return { initial, token: c.clientToken, botDraft: true, resubmit: null, replyDue: c.replyDue, dueSentence: c.dueSentence, note: c.note, savedFiles: c.attachments };
+  return {
+    initial,
+    token: c.clientToken,
+    botDraft: true,
+    resubmit: null,
+    replyDue: c.replyDue,
+    dueSentence: c.dueSentence,
+    note: c.note,
+    savedFiles: c.attachments,
+    mode: c.reply?.mode ?? 'new',
+    reply: c.reply ? { receiptId: c.reply.receiptId, threadId: c.reply.threadId, mode: c.reply.mode, request: answered ? botReplyRequest(answered) : null } : null,
+    ...(c.reply?.markDone !== undefined ? { markDone: c.reply.markDone } : {}),
+    askBot: false,
+  };
 }
 
-/** After the window closes, the keyboard goes back to the 「メールを送信」 it came from, when it is on the screen. */
-function focusComposeButton(): void {
+/** The message a reply draft answers, read again from its thread; null when it cannot be read (the reply still goes). */
+async function answeredMessage(reply: MailDraftReply | undefined): Promise<ReceiptView | null> {
+  if (!reply) return null;
+  try {
+    const thread = await api<ThreadDetailResponse>('GET', `/api/threads/${encodeURIComponent(reply.threadId)}`);
+    return thread.receipts.find((r) => r.receiptId === reply.receiptId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * After the window closes, the keyboard goes back to what opened it (「メールを送信」, 「返信」 under the message) when it
+ * is still on the screen, else to 「メールを送信」 when that is.
+ */
+function focusComposeButton(opener: HTMLElement | null = null): void {
   window.requestAnimationFrame(() => {
+    if (opener && opener.isConnected && opener.offsetParent !== null && !opener.closest('[data-testid="compose-dock"]')) {
+      opener.focus();
+      return;
+    }
     const buttons = document.querySelectorAll<HTMLElement>('[data-testid="compose-new"], [data-testid="compose-new-list"]');
     Array.from(buttons)
       .find((b) => b.offsetParent !== null)
       ?.focus();
+  });
+}
+
+/** What has the keyboard when a mail is opened (to give it back when the window closes). */
+function activeElement(): HTMLElement | null {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && el !== document.body ? el : null;
+}
+
+/** The first field to write in: To when it is empty, else the subject, else the body at its start (above a reply's quote). */
+function focusFirstField(s: Session): void {
+  window.requestAnimationFrame(() => {
+    if (!s.initial.to.trim()) return document.getElementById('dock-to')?.focus();
+    if (!s.initial.subject.trim()) return document.getElementById('dock-subject')?.focus();
+    const body = document.getElementById('dock-body');
+    if (!(body instanceof HTMLTextAreaElement)) return;
+    body.focus({ preventScroll: true });
+    body.setSelectionRange(0, 0);
+    body.scrollTop = 0;
   });
 }
 
@@ -159,6 +229,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const inflight = useRef<Promise<boolean> | null>(null);
   // Null: not known yet (the first save says); false: the server has no drafts.
   const supported = useRef<boolean | null>(null);
+  // What opened the window (「返信」 under a message, 「メールを送信」): the keyboard goes back there when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+  const giveBackFocus = useCallback(() => focusComposeButton(opener.current), []);
 
   const setHost = useCallback((next: ComposeDockHost | null) => {
     hostRef.current = next;
@@ -200,11 +273,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     setHasFiles(false);
     setSession(s);
     setView('open');
-    // The first field to write in: To when it is empty, else the subject or the body.
-    window.requestAnimationFrame(() => {
-      const target = !s.initial.to.trim() ? 'dock-to' : !s.initial.subject.trim() ? 'dock-subject' : 'dock-body';
-      document.getElementById(target)?.focus();
-    });
+    // The Bot's draft form takes the keyboard itself (at 要件) when it was asked for.
+    if (!s.askBot) focusFirstField(s);
   }, []);
 
   const end = useCallback(() => {
@@ -329,10 +399,53 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       void (async () => {
         const options = hostRef.current?.options;
         if (!options) return;
+        const from = activeElement();
         if (!(await makeRoom())) return;
+        opener.current = from;
         keyRef.current += 1;
         const initial = newDraft(options, o.mailboxId ?? undefined, o.botDraft ?? undefined, o.botDraft ? '' : (o.to ?? ''));
-        begin({ key: keyRef.current, initial, token: newToken(), botDraft: true, resubmit: null, replyDue: '', dueSentence: undefined, note: undefined, savedFiles: [] }, null);
+        begin({ key: keyRef.current, initial, token: newToken(), botDraft: true, resubmit: null, replyDue: '', dueSentence: undefined, note: undefined, savedFiles: [], mode: 'new', reply: null, askBot: false }, null);
+      })();
+    },
+    [begin, makeRoom],
+  );
+
+  const openReply = useCallback<ComposeDockControl['openReply']>(
+    ({ receipt, mode, askBot = false }) => {
+      void (async () => {
+        const options = hostRef.current?.options;
+        if (!options) return;
+        const now = sessionRef.current;
+        if (now?.reply && now.reply.receiptId === receipt.receiptId && now.reply.mode === mode) {
+          // The same reply is being written: it comes back as it is (a second press never makes a second draft).
+          setView((v) => (v === 'min' ? 'open' : v));
+          window.requestAnimationFrame(() => {
+            const target = askBot ? (document.getElementById('dock-bot-purpose') ?? document.querySelector<HTMLElement>('[data-testid="compose-dock"] [data-testid="compose-bot-open"]')) : document.getElementById('dock-body');
+            target?.focus();
+          });
+          return;
+        }
+        const from = activeElement();
+        if (!(await makeRoom())) return;
+        opener.current = from;
+        keyRef.current += 1;
+        begin(
+          {
+            key: keyRef.current,
+            initial: replyDraft(options, receipt, mode),
+            token: newToken(),
+            botDraft: true,
+            resubmit: null,
+            replyDue: '',
+            dueSentence: undefined,
+            note: undefined,
+            savedFiles: [],
+            mode,
+            reply: { receiptId: receipt.receiptId, threadId: receipt.threadId, mode, request: botReplyRequest(receipt) },
+            askBot,
+          },
+          null,
+        );
       })();
     },
     [begin, makeRoom],
@@ -342,10 +455,15 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     (detail) => {
       void (async () => {
         if (!hostRef.current?.options) return;
+        const from = activeElement();
         if (!(await makeRoom())) return;
+        opener.current = from;
         keyRef.current += 1;
         const r = resubmitDraft(detail);
-        begin({ key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: detail.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, savedFiles: [] }, null);
+        begin(
+          { key: keyRef.current, initial: r.initial, token: newToken(), botDraft: false, resubmit: { ...r, id: detail.id }, replyDue: r.replyDue, dueSentence: undefined, note: undefined, savedFiles: [], mode: r.mode, reply: null, askBot: false },
+          null,
+        );
       })();
     },
     [begin, makeRoom],
@@ -360,6 +478,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
           setView((v) => (v === 'min' ? 'open' : v));
           return;
         }
+        const from = activeElement();
         let d: MailDraftView;
         try {
           d = await api<MailDraftView>('GET', `/api/mail/drafts/${id}`);
@@ -367,9 +486,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
           notify({ text: `下書きを開けませんでした。${toFailure(err).message}` });
           return;
         }
+        const answered = await answeredMessage(d.content.reply);
         if (!(await makeRoom())) return;
+        opener.current = from;
         keyRef.current += 1;
-        begin({ key: keyRef.current, ...fromContent(options, d.content) }, { id: d.id, version: d.version, json: JSON.stringify(d.content) });
+        begin({ key: keyRef.current, ...fromContent(options, d.content, answered) }, { id: d.id, version: d.version, json: JSON.stringify(d.content) });
         supported.current = true;
       })();
     },
@@ -389,27 +510,27 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     if (!s) return;
     if (s.resubmit) {
       end();
-      focusComposeButton();
+      giveBackFocus();
       return;
     }
     // Nothing written, or opened (to a contact, from a Bot draft) and left as it was: nothing is kept.
     const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
     if (!draftIdRef.current && (isEmpty(snapshot.current, s) || (unchanged && !s.keepAsIs))) {
       end();
-      focusComposeButton();
+      giveBackFocus();
       return;
     }
     if (await saveNow()) {
       const files = snapshot.current?.files.length ?? 0;
       end();
-      focusComposeButton();
+      giveBackFocus();
       notify({ text: `下書きに保存しました。${files > 0 ? '添付ファイルは下書きに残りません。' : ''}` });
       return;
     }
     if (!window.confirm('下書きを保存できませんでした。閉じると、書いた内容は消えます。閉じますか？')) return;
     end();
-    focusComposeButton();
-  }, [end, notify, saveNow]);
+    giveBackFocus();
+  }, [end, giveBackFocus, notify, saveNow]);
 
   /** 元に戻す after 破棄: the mail opens again with what it held (kept as a new draft; files are attached again). */
   const reopen = useCallback(
@@ -417,9 +538,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       void (async () => {
         const options = hostRef.current?.options;
         if (!options) return;
+        const answered = await answeredMessage(content.reply);
         if (!(await makeRoom())) return;
         keyRef.current += 1;
-        begin({ key: keyRef.current, ...fromContent(options, content), keepAsIs: true }, null);
+        begin({ key: keyRef.current, ...fromContent(options, content, answered), keepAsIs: true }, null);
       })();
     },
     [begin, makeRoom],
@@ -452,9 +574,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       setDraftsTick((n) => n + 1);
     }
     end();
-    focusComposeButton();
+    giveBackFocus();
     if (written && content) notify({ text: 'メールを破棄しました。', action: { label: '元に戻す', run: () => reopen(content) } });
-  }, [end, notify, reopen]);
+  }, [end, giveBackFocus, notify, reopen]);
 
   /** After a send or an approval request: its draft goes, the window closes, and a line says what happened. */
   const finish = useCallback(
@@ -463,7 +585,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       while (inflight.current) await inflight.current;
       const id = draftIdRef.current;
       end();
-      focusComposeButton();
+      giveBackFocus();
       let left = false;
       if (id) {
         try {
@@ -476,7 +598,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       hostRef.current?.onChanged();
       notify({ text: left ? `${text} 下書きは消せませんでした（「下書き」から消せます）。` : text, ...(action ? { action } : {}) });
     },
-    [end, notify],
+    [end, giveBackFocus, notify],
   );
 
   const onSent = useCallback(
@@ -503,6 +625,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       const s = sessionRef.current;
       const snap = snapshot.current;
       if (!s || isEmpty(snap, s)) return;
+      // Opened (a reply, to a contact) and left as it was: nothing would be lost.
+      if (!draftIdRef.current && !s.keepAsIs && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === startJson.current) return;
       const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
       if (kept) return;
       event.preventDefault();
@@ -513,13 +637,13 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   }, [session]);
 
   const control = useMemo<ComposeDockControl>(
-    () => ({ openNew, openResubmit, openDraft, forgetDraft, setHost, active: !!session, draftId, draftsTick }),
-    [openNew, openResubmit, openDraft, forgetDraft, setHost, session, draftId, draftsTick],
+    () => ({ openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, active: !!session, draftId, draftsTick }),
+    [openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, session, draftId, draftsTick],
   );
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
   const options = host ? knownOptions : null;
-  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを直す' : '新しいメール');
+  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを直す' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
   const stateText =
     save.kind === 'saving'
       ? '保存しています…'
@@ -609,13 +733,13 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               inWindow
               options={options}
               initial={session.initial}
-              mode={session.resubmit ? session.resubmit.mode : 'new'}
+              mode={session.resubmit ? session.resubmit.mode : session.mode}
               clientToken={token || session.token}
               initialReplyDue={session.replyDue}
               {...(session.dueSentence !== undefined ? { initialDueSentence: session.dueSentence } : {})}
               {...(session.note !== undefined ? { initialNote: session.note } : {})}
-              {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : {})}
-              {...(session.botDraft ? { botDraft: { reply: null } } : {})}
+              {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : session.markDone !== undefined ? { initialMarkDone: session.markDone } : {})}
+              {...(session.botDraft ? { botDraft: { reply: session.reply?.request ?? null, startOpen: session.askBot } } : {})}
               onSnapshot={onSnapshot}
               onSent={onSent}
               onSubmitted={onSubmitted}

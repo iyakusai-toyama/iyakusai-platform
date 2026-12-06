@@ -115,7 +115,8 @@ describe('mailbox → Bot', () => {
 
   it('passes the sender as 相手 and the text without quoted lines, cut to the Bot limit', () => {
     expect(botReplyRequest(receipt('ご質問です。\n\n> 以前のメール\n> 引用'))).toEqual({ receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', subject: 'お問い合わせ', to: '取引先 担当 様', received: 'ご質問です。', cut: false });
-    expect(botReplyRequest(receipt('ご質問です。', null)).to).toBe('sender@partner.example');
+    // No name: 相手 is left empty (an address is never given to the Bot; a reply may ask with 相手 empty, 2026-12-07).
+    expect(botReplyRequest(receipt('ご質問です。', null)).to).toBe('');
     const long = botReplyRequest(receipt('あ'.repeat(MAIL_LIMITS.receivedMax + 10)));
     expect(long.cut).toBe(true);
     expect(long.received).toHaveLength(MAIL_LIMITS.receivedMax);

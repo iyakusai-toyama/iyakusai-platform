@@ -56,13 +56,20 @@ function withSignature(options: MailSendOptions, mailboxId: string, body: string
 }
 
 /**
- * The subject and the body a Bot draft gives the form: the Bot's subject (a reply keeps its own when the Bot wrote
- * none), and its body with the committee's signature, then the quote of the message answered.
+ * The subject and the body a Bot draft gives the form: its body with the committee's signature, then the quote of the
+ * message answered. New mail takes the Bot's subject (the form's when the Bot wrote none); a reply keeps its own
+ * ("Re: " and the subject answered, 2026-12-07): the Bot never sees that subject and made up another, which took the
+ * reply out of its thread on the other side.
  */
-export function withBotDraft(options: MailSendOptions, draft: Pick<ComposeDraft, 'mailboxId' | 'subject' | 'quote'>, bot: { subject: string; body: string }): { subject: string; body: string } {
+export function withBotDraft(
+  options: MailSendOptions,
+  draft: Pick<ComposeDraft, 'mailboxId' | 'subject' | 'quote'> & { replyToReceiptId?: string | null },
+  bot: { subject: string; body: string },
+): { subject: string; body: string } {
   const body = withSignature(options, draft.mailboxId, bot.body);
+  const reply = !!draft.replyToReceiptId || !!draft.quote;
   return {
-    subject: (bot.subject.trim() || draft.subject).slice(0, MAIL_SUBJECT_MAX),
+    subject: (reply ? draft.subject : bot.subject.trim() || draft.subject).slice(0, MAIL_SUBJECT_MAX),
     body: draft.quote ? `${body}\n${draft.quote}` : body,
   };
 }
