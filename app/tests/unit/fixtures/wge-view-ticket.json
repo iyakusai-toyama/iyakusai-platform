@@ -1,0 +1,17 @@
+{
+  "comment": "A ticket to view a private edition (wge-view/v1, docs/design/server.md §6.5): made apart from WGE's code, and checked against it in the tests. A front checks its own against it. The key is the fixed test value of svc-auth.json, not a secret.",
+  "keyHex": "891b9dc7df77068e925db72870d26f36e07106410415ed3f7a7162d072b8f6e5",
+  "client": "front-app",
+  "edition": "2027",
+  "created": 1795000000000,
+  "origin": "https://view.example.org",
+  "now": 1795431331287,
+  "exp": 1795431391287,
+  "actor": "member-0001",
+  "nonce": "VmlldzEtdGlja2V0LTIwMjYtMTI",
+  "payloadJson": "{\"v\":1,\"e\":\"2027\",\"c\":1795000000000,\"o\":\"https://view.example.org\",\"exp\":1795431391287,\"actor\":\"member-0001\",\"nonce\":\"VmlldzEtdGlja2V0LTIwMjYtMTI\"}",
+  "payload": "eyJ2IjoxLCJlIjoiMjAyNyIsImMiOjE3OTUwMDAwMDAwMDAsIm8iOiJodHRwczovL3ZpZXcuZXhhbXBsZS5vcmciLCJleHAiOjE3OTU0MzEzOTEyODcsImFjdG9yIjoibWVtYmVyLTAwMDEiLCJub25jZSI6IlZtbGxkekV0ZEdsamEyVjBMVEl3TWpZdE1USSJ9",
+  "signed": "wge-view/v1\nfront-app\neyJ2IjoxLCJlIjoiMjAyNyIsImMiOjE3OTUwMDAwMDAwMDAsIm8iOiJodHRwczovL3ZpZXcuZXhhbXBsZS5vcmciLCJleHAiOjE3OTU0MzEzOTEyODcsImFjdG9yIjoibWVtYmVyLTAwMDEiLCJub25jZSI6IlZtbGxkekV0ZEdsamEyVjBMVEl3TWpZdE1USSJ9",
+  "ticket": "eyJ2IjoxLCJlIjoiMjAyNyIsImMiOjE3OTUwMDAwMDAwMDAsIm8iOiJodHRwczovL3ZpZXcuZXhhbXBsZS5vcmciLCJleHAiOjE3OTU0MzEzOTEyODcsImFjdG9yIjoibWVtYmVyLTAwMDEiLCJub25jZSI6IlZtbGxkekV0ZEdsamEyVjBMVEl3TWpZdE1USSJ9.c9ae91b528e545b0b50d3f8045fe64c4f8824a2a8bdc4c2ac9b38287ce7609d3",
+  "path": "/_view/2027/_ticket/eyJ2IjoxLCJlIjoiMjAyNyIsImMiOjE3OTUwMDAwMDAwMDAsIm8iOiJodHRwczovL3ZpZXcuZXhhbXBsZS5vcmciLCJleHAiOjE3OTU0MzEzOTEyODcsImFjdG9yIjoibWVtYmVyLTAwMDEiLCJub25jZSI6IlZtbGxkekV0ZEdsamEyVjBMVEl3TWpZdE1USSJ9.c9ae91b528e545b0b50d3f8045fe64c4f8824a2a8bdc4c2ac9b38287ce7609d3"
+}
