@@ -225,11 +225,12 @@ describe('mail drafts', () => {
     expect((await bad({ attachments: Array.from({ length: 11 }, (_, i) => ({ filename: `f${i}.pdf`, size: 1 })) })).status).toBe(400);
     expect((await bad({ extra: true })).status).toBe(400);
     // A reply (2026-12-07) keeps which message it answers: the ids and the mode only.
-    const reply = { receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'replyAll' };
+    const reply = { receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'replyAll', markDone: false };
     const kept = await bad({ reply });
     expect(kept.status).toBe(201);
     expect((await call('GET', `/api/mail/drafts/${kept.json.id as string}`, { cookie: me.cookie })).json.content.reply).toEqual(reply);
     expect((await bad({ reply: { ...reply, mode: 'forward' } })).status).toBe(400);
+    expect((await bad({ reply: { ...reply, markDone: 'yes' } })).status).toBe(400);
     expect((await bad({ reply: { ...reply, received: '届いたメールの本文' } })).status).toBe(400);
     expect((await bad({ reply: { receiptId: '', threadId: 'th_0000000000000001', mode: 'reply' } })).status).toBe(400);
     // Recipients are kept as typed: they are checked when the mail is checked before sending.

@@ -100,6 +100,8 @@ export interface ComposeSnapshot {
   dueSentence: boolean;
   note: string;
   files: { filename: string; size: number }[];
+  /** A reply: whether its thread is set to 「完了」 when it is sent (kept with a reply's draft, 2026-12-07). */
+  markDone: boolean;
 }
 
 export function MailCompose({
@@ -184,8 +186,8 @@ export function MailCompose({
   const fileInput = useRef<HTMLInputElement>(null);
   // The compose window keeps what is written as a draft: it hears of every change (its callback is stable).
   useEffect(() => {
-    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })) });
-  }, [draft, replyDue, dueSentence, note, files, onSnapshot]);
+    onSnapshot?.({ draft, replyDue, dueSentence, note, files: files.map((f) => ({ filename: f.name, size: f.size })), markDone });
+  }, [draft, replyDue, dueSentence, note, files, markDone, onSnapshot]);
 
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.

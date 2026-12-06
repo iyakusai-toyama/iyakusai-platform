@@ -500,13 +500,15 @@ test('a reply is written in the compose window beside its thread, kept as a draf
   await expect(page.getByTestId('compose-dock')).toHaveCount(1);
   await expect(body).toHaveValue(/^取引先 様\n/);
 
-  // Closed: kept as a draft that knows the message it answers (its ids only, never the text of the mail).
+  // 「完了」にしないで送る、と決めて閉じる: kept as a draft that knows the message it answers and that choice (its ids
+  // only, never the text of the mail).
+  await compose.getByLabel('送ったら、このスレッドを「完了」にする').uncheck();
   await page.getByTestId('compose-dock-close').click();
   await expect(dock).toHaveCount(0);
   await expect(replyButton).toBeFocused();
   await expect.poll(() => drafts.drafts.size).toBe(1);
   const saved = [...drafts.drafts.values()][0]!;
-  expect(saved.content.reply).toEqual({ receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'reply' });
+  expect(saved.content.reply).toEqual({ receiptId: 'rc_0000000000000001', threadId: 'th_0000000000000001', mode: 'reply', markDone: false });
   expect(saved.content.subject).toBe('Re: 合成メールの問い合わせ');
   expect(JSON.stringify(saved.content)).not.toContain('"received"');
 
@@ -518,12 +520,14 @@ test('a reply is written in the compose window beside its thread, kept as a draf
   await again.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
   await expect(again.getByTestId('compose-bot').getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
   await expect(again.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
+  await expect(again.getByLabel('送ったら、このスレッドを「完了」にする')).not.toBeChecked();
   await again.getByRole('button', { name: '送信内容を確認' }).click();
   await again.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
   await again.getByRole('button', { name: '送信する' }).click();
-  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。スレッドを「完了」にしました。');
+  await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
+  await expect(page.getByTestId('dock-notice')).not.toContainText('完了');
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.message).toMatchObject({ subject: 'Re: 合成メールの問い合わせ', replyToReceiptId: 'rc_0000000000000001', markThreadDone: true });
+  expect(sent[0]!.message).toMatchObject({ subject: 'Re: 合成メールの問い合わせ', replyToReceiptId: 'rc_0000000000000001', markThreadDone: false });
 });
 
 test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛先, and keeps the recipients when the draft is put in', async ({ page }) => {

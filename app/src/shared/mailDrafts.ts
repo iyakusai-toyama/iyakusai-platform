@@ -44,6 +44,8 @@ export interface MailDraftReply {
   receiptId: string;
   threadId: string;
   mode: 'reply' | 'replyAll';
+  /** Whether the thread is set to 「完了」 when the reply is sent (absent: yes, the form's start). */
+  markDone?: boolean;
 }
 
 export interface MailDraftView {

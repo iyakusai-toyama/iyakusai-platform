@@ -70,9 +70,11 @@ interface Session {
   keepAsIs?: boolean;
   mode: ComposeMode;
   /** A reply: the message answered, and (when its text could be read) what the Bot's draft form is given. */
-  reply: (MailDraftReply & { request: BotReplyRequest | null }) | null;
+  reply: (Omit<MailDraftReply, 'markDone'> & { request: BotReplyRequest | null }) | null;
   /** Opened from 「Bot に返信の草案を頼む」: the draft form opens, and takes the keyboard. */
   askBot: boolean;
+  /** A reply opened from its draft: whether its thread is set to 「完了」 when sent, as it was left. */
+  markDone?: boolean;
 }
 
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'error'; text: string } | { kind: 'conflict'; version: number } | { kind: 'off' };
@@ -104,7 +106,7 @@ function contentOf(snap: ComposeSnapshot, s: Session, token: string): MailDraftC
     clientToken: token,
     // Until a file is attached again, the names saved before stay as the reminder.
     attachments: (snap.files.length > 0 ? snap.files : s.savedFiles).slice(0, 10),
-    ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode } } : {}),
+    ...(s.reply ? { reply: { receiptId: s.reply.receiptId, threadId: s.reply.threadId, mode: s.reply.mode, markDone: snap.markDone } } : {}),
   };
 }
 
@@ -139,7 +141,8 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     note: c.note,
     savedFiles: c.attachments,
     mode: c.reply?.mode ?? 'new',
-    reply: c.reply ? { ...c.reply, request: answered ? botReplyRequest(answered) : null } : null,
+    reply: c.reply ? { receiptId: c.reply.receiptId, threadId: c.reply.threadId, mode: c.reply.mode, request: answered ? botReplyRequest(answered) : null } : null,
+    ...(c.reply?.markDone !== undefined ? { markDone: c.reply.markDone } : {}),
     askBot: false,
   };
 }
@@ -622,6 +625,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       const s = sessionRef.current;
       const snap = snapshot.current;
       if (!s || isEmpty(snap, s)) return;
+      // Opened (a reply, to a contact) and left as it was: nothing would be lost.
+      if (!draftIdRef.current && !s.keepAsIs && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === startJson.current) return;
       const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
       if (kept) return;
       event.preventDefault();
@@ -733,7 +738,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               initialReplyDue={session.replyDue}
               {...(session.dueSentence !== undefined ? { initialDueSentence: session.dueSentence } : {})}
               {...(session.note !== undefined ? { initialNote: session.note } : {})}
-              {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : {})}
+              {...(session.resubmit ? { resubmit: session.resubmit.resubmit, initialMarkDone: session.resubmit.markDone } : session.markDone !== undefined ? { initialMarkDone: session.markDone } : {})}
               {...(session.botDraft ? { botDraft: { reply: session.reply?.request ?? null, startOpen: session.askBot } } : {})}
               onSnapshot={onSnapshot}
               onSent={onSent}

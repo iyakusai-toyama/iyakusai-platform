@@ -115,9 +115,12 @@ export function MailDraftAsk({
     );
   }
 
-  // A reply may leave 相手 and 要件 empty: the message answered says whom, and the draft leaves the answers to fill in.
-  const requestOf = (toText: string, purposeText: string, receivedText: string) =>
-    composeMailRequest({ to: toText || (reply ? REPLY_TO_AUTHOR : ''), purpose: purposeText || (reply ? REPLY_PURPOSE : ''), sender, relation: relation || null, received: receivedText });
+  // A reply may leave 相手 and 要件 empty while the message answered goes with it: that message says whom, and the draft
+  // leaves the answers to fill in.
+  const requestOf = (toText: string, purposeText: string, receivedText: string) => {
+    const answering = !!reply && !!receivedText;
+    return composeMailRequest({ to: toText || (answering ? REPLY_TO_AUTHOR : ''), purpose: purposeText || (answering ? REPLY_PURPOSE : ''), sender, relation: relation || null, received: receivedText });
+  };
   const content = requestOf(cleanText(to), cleanText(purpose), cleanText(received));
   const share = meta?.shareChannel ? `Discord の #${meta.shareChannel.name} にも投稿され、` : '';
   const docModels = meta?.models.filter((m) => m.doc) ?? [];
@@ -133,8 +136,9 @@ export function MailDraftAsk({
     const toText = cleanText(to);
     const purposeText = cleanText(purpose);
     const receivedText = cleanText(received);
-    if (!toText && !reply) return refuse('to', '相手を入力してください。');
-    if (!purposeText && !reply) return refuse('purpose', '要件を入力してください。');
+    const answering = !!reply && !!receivedText;
+    if (!toText && !answering) return refuse('to', reply ? '相手を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '相手を入力してください。');
+    if (!purposeText && !answering) return refuse('purpose', reply ? '要件を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '要件を入力してください。');
     if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから頼んでください。`);
     if (receivedText.length > MAIL_LIMITS.receivedMax) return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
     setFormMessage(null);
