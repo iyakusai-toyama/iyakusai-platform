@@ -5,7 +5,7 @@ import { ASSISTANT_LIMITS } from '../../src/shared/assistant.js';
 import { departmentsOfLabel } from '../../src/shared/mailbox.js';
 import { MAIL_LIMITS } from '../../src/shared/mailDraft.js';
 import { composeMailReviewRequest, MAIL_REVIEW_MARK, RECEIVED_MAX, splitForReview } from '../../src/shared/mailReview.js';
-import { repeatedWords, screenMail, type ScreenInput } from '../../src/shared/mailScreen.js';
+import { repeatedWords, screenMail, sensitiveInfo, type ScreenInput } from '../../src/shared/mailScreen.js';
 
 // Checks before sending, the Bot's proofreading request and the mailbox → Bot handoff (2026-10-26). Synthetic text only.
 
@@ -75,6 +75,24 @@ describe('the reply-to address in the checks', () => {
   it('says when answers would go outside the committee', () => {
     expect(texts({ replyTo: { name: null, address: 'contact@committee.example' } })).toEqual([]);
     expect(texts({ replyTo: { name: '個人', address: 'someone@partner.example' } })).toEqual(['warning:返信先（someone@partner.example）が委員会の外のアドレスです。相手の返信は委員会の受信箱に入りません。']);
+  });
+});
+
+describe('things a committee mail should not carry', () => {
+  it('finds a mobile number, an account number, a password and a student number, also in the signature', () => {
+    expect(sensitiveInfo('ご連絡は 090-1234-5678 まで')).toEqual(['携帯電話の番号（090-1234-5678）']);
+    expect(sensitiveInfo('TEL：08012345678')).toEqual(['携帯電話の番号（08012345678）']);
+    expect(sensitiveInfo('振込先：合成銀行 本店 普通 1234567')).toEqual(['口座番号（普通 1234567）']);
+    expect(sensitiveInfo('仮のパスワード：abc123 でログインしてください')).toEqual(['パスワード（パスワード：abc123）']);
+    expect(sensitiveInfo('学籍番号 12345678 の者です')).toEqual(['学籍番号（学籍番号 12345678）']);
+    const body = `株式会社サンプル 御中\n\nいつもお世話になっております。協賛のお願いでご連絡いたしました。\n\n${SIGNATURE}\nTEL：070-1111-2222`;
+    expect(texts({ body })).toContain('warning:メールに書いてよいか確かめてください：携帯電話の番号（070-1111-2222）');
+  });
+
+  it('leaves amounts, dates, landline-like and quoted numbers alone', () => {
+    expect(sensitiveInfo('協賛金 100,000円を 2026-10-31 までに。代表 076-123-4567')).toEqual([]);
+    expect(sensitiveInfo('普通に 10 口でお願いします')).toEqual([]);
+    expect(texts({ body: `${base.body}\n\n> 相手の携帯 090-1234-5678` })).toEqual([]);
   });
 });
 

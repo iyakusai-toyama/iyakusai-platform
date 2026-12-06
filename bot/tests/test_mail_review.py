@@ -118,7 +118,7 @@ class PromptTests(unittest.TestCase):
         prompt = R.build_prompt(R.parse(OLD), "")
         self.assertNotIn("# 資料抜粋", prompt)
         self.assertNotIn("# 返信元のメール", prompt)
-        self.assertNotIn("【宛先】", prompt)
+        self.assertNotIn("【宛先】", prompt.split("# 確かめるメール")[1])
 
     def test_review_reads_the_committee_style(self):
         self.assertIn(S.MAIL_STYLE, R.REVIEW_INSTRUCTIONS)
@@ -127,6 +127,16 @@ class PromptTests(unittest.TestCase):
         # 多いこと自体は問題ではない(2026-12-07 委員長)。絞るのは「何を挙げるか」の基準だけ
         self.assertNotIn("件まで", R.REVIEW_INSTRUCTIONS)
         self.assertIn("数は絞らない", R.REVIEW_INSTRUCTIONS)
+
+    def test_mismatches_secrets_and_promises_are_also_named(self):
+        # 2026-12-07 委員長「全部入れよう」: 食い違い・書いてはいけない情報・決まっていない約束
+        for kind in ("[誤り]", "[事実]", "[食い違い]", "[相手]", "[注意]", "[確約]", "[言い回し]"):
+            self.assertIn(kind, R.REVIEW_INSTRUCTIONS)
+        self.assertIn("【宛先】の名前と本文の宛名が別の人・団体を指している", R.REVIEW_INSTRUCTIONS)
+        self.assertIn("個人の携帯番号・個人の住所・学籍番号・口座番号・パスワード", R.REVIEW_INSTRUCTIONS)
+        self.assertIn("→ 委員会で決まっているか確かめる", R.REVIEW_INSTRUCTIONS)
+        # 差出人が自分で行うふつうの予定まで挙げると、また指摘が増える
+        self.assertIn("差出人が自分で行うふつうの予定や作業", R.REVIEW_INSTRUCTIONS)
 
     def test_sources_note_says_how_far_the_facts_were_checked(self):
         self.assertIn("照らさずに", R.sources_note([], searched=True, failed=True))
