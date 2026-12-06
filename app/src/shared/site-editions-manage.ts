@@ -1,104 +1,37 @@
 import { siteEditionsOf, type SiteEditorEdition } from './site-editor.js';
 
-// Managing the site's editions from the Webサイト tab (2026-12-05, 来年のWebサイト「システム内で完結」v1 §3, §4): the
-// access administrators make next year's site, change its settings, theme and data types, switch it in and take a
-// switch back. The editor's server (WebGenEngine) does each; this file reads its answers, says its refusals in the
-// tab's words, tells what happened when no answer came (the list's `switching` and `lastSwitch`), and keeps the theme
-// and the data types whole while a form changes a part of them. Nothing here talks to a server.
+// The theme and the data types of the site's editions, changed from the Webサイト tab by the access administrators
+// (2026-12-05, 来年のWebサイト「システム内で完結」v1 §3.4, §3.5). Making, setting up, switching and taking off the
+// editions moved to the editor's own screen 「年のサイト」 on 2026-12-07 (docs/site-editor.md §1.1). The editor's
+// server (WebGenEngine) does each change; this file reads the list of editions, says its refusals in the tab's words,
+// and keeps the theme and the data types whole while a form changes a part of them. Nothing here talks to a server.
 
-/** One edition as the managing list shows it (GET /api/editions, v1 §3.1). Times are milliseconds. */
-export interface SiteEditionRow extends SiteEditorEdition {
-  createdAt: number | null;
-  /** When it was last switched in or out (made live, made past, or back by an undo). */
-  switchedAt: number | null;
-  /** Its folder of the site, for a past one. */
-  archivePath: string | null;
-}
-
-/** The newest switch (v1 §3.1): what was switched, where the past one went, and whether it was taken back. */
-export interface SiteLastSwitch {
-  n: number;
-  from: string;
-  to: string;
-  archivePath: string;
-  at: number;
-  undone: boolean;
-  undoneAt: number | null;
-}
+/** One edition, as the theme and the data types are opened for it. */
+export type SiteEditionRow = SiteEditorEdition;
 
 export interface SiteEditionsState {
   /** The live one first, then those being prepared, then the past ones (siteEditionsOf); none without one live. */
   editions: SiteEditionRow[];
   /**
    * The editor's server has the ways of managing editions (v1 §3, WebGenEngine #67): its list says `switching`. One
-   * before them (8043c0d) can make, switch and take a switch back, but knows no settings, theme, types, taking off,
-   * retire or the pages that send on; the tab offers nothing there (it would switch without what was chosen).
+   * before them (8043c0d) has no theme or data types to change, nor the editor's screen of the editions.
    */
   manageable: boolean;
   /** A switch (or another write that holds the server's lock) is running now. */
   switching: boolean;
-  lastSwitch: SiteLastSwitch | null;
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
 /** The list as the managing part reads it; an edition the tab cannot name is left out, as on the tab. */
 export function siteEditionsStateOf(answer: unknown): SiteEditionsState {
   const o = answer && typeof answer === 'object' ? (answer as Record<string, unknown>) : {};
-  const raw = Array.isArray(o.editions) ? (o.editions as unknown[]) : [];
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const e of raw) if (e && typeof e === 'object' && typeof (e as { id?: unknown }).id === 'string' && !byId.has((e as { id: string }).id)) byId.set((e as { id: string }).id, e as Record<string, unknown>);
-  const editions = siteEditionsOf(answer).map((e): SiteEditionRow => {
-    const r = byId.get(e.id) ?? {};
-    return { ...e, createdAt: num(r.createdAt), switchedAt: num(r.switchedAt), archivePath: e.state === 'past' ? str(r.archivePath) : null };
-  });
-  const l = o.lastSwitch && typeof o.lastSwitch === 'object' ? (o.lastSwitch as Record<string, unknown>) : null;
-  const n = num(l?.n);
-  const lastSwitch: SiteLastSwitch | null =
-    l && n !== null && str(l.from) && str(l.to)
-      ? { n, from: l.from as string, to: l.to as string, archivePath: str(l.archivePath) ?? '', at: num(l.at) ?? 0, undone: l.undone === true, undoneAt: num(l.undoneAt) }
-      : null;
-  return { editions, manageable: typeof o.switching === 'boolean', switching: o.switching === true, lastSwitch };
+  return { editions: siteEditionsOf(answer), manageable: typeof o.switching === 'boolean', switching: o.switching === true };
 }
 
-// ---------------------------------------------------------------- what may be typed
-
-/** A new edition's id (WebGenEngine's Editions::ID): 32 characters at most there. */
-export const SITE_NEW_EDITION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-export const SITE_EDITION_LABEL_MAX = 60;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
-
-export function siteEditionIdProblem(id: string, taken: string[]): string | null {
-  if (id === '') return 'id を入れてください（例：2027）。';
-  if (!SITE_NEW_EDITION_ID.test(id)) return 'id は英小文字か数字で始め、英小文字・数字・ハイフンで 32 文字までにしてください（例：2027）。';
-  if (taken.includes(id)) return 'その id の年のサイトはもうあります。別の id にしてください。';
-  return null;
-}
-
-export function siteEditionLabelProblem(label: string): string | null {
-  const t = label.trim();
-  if (t === '') return '名札を入れてください（例：2027 年のサイト）。';
-  if ([...t].length > SITE_EDITION_LABEL_MAX || CONTROL.test(t)) return `名札は 1 行で、${SITE_EDITION_LABEL_MAX} 文字までにしてください。`;
-  return null;
-}
-
-/** The folder the live site is kept in at a switch (WebGenEngine's Editions::validArchivePath). */
-export function siteArchivePathProblem(path: string): string | null {
-  if (path === '') return '過去のフォルダの名前を入れてください（例：2026）。';
-  if (!/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63})?$/.test(path) || ['media', 'blog', '_wge'].includes(path.split('/')[0]!)) {
-    return '過去のフォルダの名前は、英小文字・数字・ハイフンの名前 1 つか 2 つ（「2026」や「archive/2026」）にしてください。media・blog・_wge では始められません。';
-  }
-  return null;
-}
-
-/** A path from the site's root, typed by hand for the files outside the editor's to copy or take off at a switch. */
-export function siteRootPathOf(typed: string): string | null {
-  const p = typed.trim().replace(/^\/+/, '').replace(/\/+$/, '');
-  if (p === '' || p.length > 300 || CONTROL.test(p) || p.split('/').some((s) => s === '' || s === '.' || s === '..') || /[\s"'<>\\?#%]/.test(p)) return null;
-  return p;
-}
 
 // ---------------------------------------------------------------- the editor's server's words
 
@@ -115,29 +48,15 @@ const REASONS: Record<string, string> = {
   'bad-request': '送った内容の形が正しくありません。画面を読み込み直して、もう一度試してください。',
   busy: 'ほかの入れ替えか保存かバックアップが動いています。少し待ってから、もう一度試してください。',
   'edition-switching': 'サイトの入れ替えの最中です。終わってから、もう一度試してください。',
-  'edition-exists': 'その id の年のサイトはもうあります。別の id にしてください。',
-  'edition-folder': 'その id の前のフォルダがサーバーに残っています。システム課に片付けを頼んでから作ってください。',
-  'edition-id': 'id は英小文字か数字で始め、英小文字・数字・ハイフンで 32 文字までにしてください（例：2027）。',
-  'edition-label': `名札は 1 行で、${SITE_EDITION_LABEL_MAX} 文字までにしてください。`,
-  'first-needed': '今のサイトにも id と名札を付けてください。',
-  'site-settings': 'サイトの設定に使えない値があります。',
   'edition-unknown': 'その年のサイトが見つかりません。一覧を読み込み直してください。',
-  'edition-first-settings': '最初の年のサイトの設定は、サーバーの設定で決まっています。画面からは変えられません。',
   'edition-past': '過去のサイトは直せません。',
-  'edition-not-preparing': '外せるのは、準備中の年のサイトだけです。',
-  'edition-first': '最初の年のサイトは外せません。',
-  'confirm-needed': '確かめのために打った id が違います。外す年のサイトの id をそのまま打ってください。',
   'theme-invalid': 'テーマに使えない値があります。',
   'theme-stylesheet': '書体の読み込み先は、この画面では変えられません。書体は「書体」の画面で選んでください。',
   'theme-changed': 'ほかの人が先にテーマを変えました。「読み込み直す」を押してから、もう一度直してください。',
   'types-invalid': 'データの型に使えない書き方があります。',
   'types-changed': 'ほかの人が先にデータの型を変えました。「読み込み直す」を押してから、もう一度直してください。',
-  'not-a-site': 'ページのサイト（サイトの名前があるもの）ではないため、この操作は使えません。設定で「サイトの名前」を入れてください。',
-  'not-ready': '入れ替えの準備が整っていません。下見をやり直して、問題を直してください。',
-  'nothing-to-undo': '取り消せる入れ替えがありません。',
-  'switch-changed': '入れ替えのあとに年のサイトの状態が変わったため、取り消せません。システム課に知らせてください。',
+  'not-a-site': 'ページのサイト（サイトの名前があるもの）ではないため、この操作は使えません。年のサイトの画面の「設定」で「サイトの名前」を入れてください。',
   'edition-unserved': 'サーバーの設定に誤りがあり、年のサイトを開けません。システム課に知らせてください。',
-  'backup-failed': '入れ替えの前のバックアップを取れませんでした。何も変えていません。システム課に知らせてください。',
   storage: 'サーバーに保存できませんでした。システム課に知らせてください。',
   'not-found': '編集サーバーの版が古く、この操作はまだ使えません。システム課に知らせてください。',
   method: '編集サーバーの版が古く、この操作はまだ使えません。システム課に知らせてください。',
@@ -152,255 +71,11 @@ export function siteManageRefusal(answer: SiteManageAnswer | null | undefined, f
   const reason = answer?.reason;
   const message = typeof answer?.message === 'string' && answer.message !== '' ? answer.message : null;
   if (reason === 'forbidden' || reason === 'unauthenticated') return message ?? fallback;
-  // A path that cannot be taken off the root is refused before the look (422 retire-path, WebGenEngine #67), with it.
-  if (reason === 'retire-path') return siteSwitchProblemWords({ reason, ...(message ? { message } : {}), ...(typeof answer?.path === 'string' ? { path: answer.path } : {}) });
   const words = reason ? REASONS[reason] : undefined;
   if (!words) return message ?? fallback;
   // The server's detail where the words say only what kind of problem it is.
-  if ((reason === 'site-settings' || reason === 'theme-invalid' || reason === 'types-invalid' || reason === 'storage') && message) return `${words}（${answer?.key ? `${answer.key}：` : ''}${message}）`;
+  if ((reason === 'theme-invalid' || reason === 'types-invalid' || reason === 'storage') && message) return `${words}（${answer?.key ? `${answer.key}：` : ''}${message}）`;
   return words;
-}
-
-/** A problem of the look before a switch (or before taking it back), with what it is about. */
-export interface SiteSwitchProblem {
-  reason: string;
-  message?: string;
-  path?: string;
-  id?: string;
-  ids?: string[];
-}
-
-/** A problem of the look before a switch, in the tab's words. */
-export function siteSwitchProblemWords(p: SiteSwitchProblem): string {
-  const path = p.path ? `「${p.path}」` : '';
-  const id = p.id ? `「${p.id}」` : '';
-  switch (p.reason) {
-    case 'not-preparing':
-      return '入れ替えられるのは、準備中の年のサイトだけです。';
-    case 'archive-path':
-      return '過去のフォルダの名前は、英小文字・数字・ハイフンの名前 1 つか 2 つにしてください（例：2026）。media・blog・_wge では始められません。';
-    case 'archive-taken':
-      return `過去のフォルダの名前がもう使われています。別の名前にしてください。${p.message ? `（${p.message}）` : ''}`;
-    case 'path-reserved':
-      return `新しく公開するページ${path}の場所が、過去のフォルダと重なります。そのページの書き出し先を変えるか、過去のフォルダの名前を変えてください。`;
-    case 'path-occupied':
-      return `サイトの根に、編集サーバーが書いていないファイル${path}があり、新しく公開するページとぶつかります。システム課に知らせてください。`;
-    case 'copy-path':
-      return `${path}は過去のフォルダへ写せません。${p.message ?? ''}`;
-    case 'retire-path':
-      return `${path}は根から外せません。${p.message ?? ''}`;
-    case 'blog-needed':
-      return '今のサイトのブログの記事を移す先にブログがありません。新しいサイトの「設定」で「ブログの名前」を入れてください。';
-    case 'post-unknown':
-      return `準備中のサイトに記事${id}がありません。下見をやり直してください。`;
-    case 'post-decision':
-      return p.id ? `記事${id}が「残す」と「消す」の両方になっています。` : '準備中のサイトの記事を、1 件ずつ「残す」か「消す」か選んでください。';
-    case 'post-conflict':
-      return `記事${id}と同じ id のページが、もう一方のサイトにあります。システム課に知らせてください。`;
-    case 'retired-missing':
-      return `入れ替えで根から外したファイル${path}の控えがサーバーに無いため、根に戻せません。システム課に知らせてください。`;
-    case 'edition-unserved':
-      return 'サーバーの設定に誤りがあり、年のサイトを開けません。システム課に知らせてください。';
-    case 'not-a-site':
-      return '入れ替えられるのは、ページのサイト（サイトの名前があるもの）どうしだけです。';
-    default:
-      return p.message ?? `問題があります（${p.reason}）。`;
-  }
-}
-
-export function siteSwitchProblemsOf(value: unknown): SiteSwitchProblem[] {
-  if (!Array.isArray(value)) return [];
-  const out: SiteSwitchProblem[] = [];
-  for (const v of value) {
-    if (!v || typeof v !== 'object' || typeof (v as { reason?: unknown }).reason !== 'string') continue;
-    const p = v as Record<string, unknown>;
-    out.push({
-      reason: p.reason as string,
-      ...(typeof p.message === 'string' ? { message: p.message } : {}),
-      ...(typeof p.path === 'string' ? { path: p.path } : {}),
-      ...(typeof p.id === 'string' ? { id: p.id } : {}),
-      ...(Array.isArray(p.ids) ? { ids: p.ids.filter((x): x is string => typeof x === 'string') } : {}),
-    });
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------- the look before a switch
-
-export interface SiteSwitchPost {
-  id: string;
-  title: string;
-  published: boolean;
-  deleted: boolean;
-  decision?: 'keep' | 'drop' | 'undecided';
-}
-
-export interface SiteSwitchPending {
-  schedules: number;
-  requests: number;
-  unpublished: number;
-  changed: number;
-}
-
-/** The look before a switch (POST …/switch/preview, WebGenEngine's editions.md §9 and v1 §3.6), as far as it came. */
-export interface SiteSwitchPreview {
-  ready: boolean;
-  /** The reason of a look that could not be made at all (400, 404). */
-  reason: string | null;
-  message: string | null;
-  from: { id: string; label: string } | null;
-  to: { id: string; label: string } | null;
-  archive: { path: string; url: string | null } | null;
-  problems: SiteSwitchProblem[];
-  outside: { path: string; exists: boolean; pages: string[] }[];
-  /**
-   * What of the root may be copied or taken off (WebGenEngine #67 `rootOther`): files and folders not the editor's,
-   * each saying whether a live page points to it; at most 200, in the order of their paths. Null from an editor's
-   * server without it.
-   */
-  rootOther: { path: string; kind: 'file' | 'dir'; referenced: boolean }[] | null;
-  /** There were more than rootOther lists: the rest are named by typing their paths. */
-  rootOtherTruncated: boolean;
-  copy: string[];
-  retire: string[];
-  move: SiteSwitchPost[];
-  prepared: SiteSwitchPost[];
-  pending: { from: SiteSwitchPending | null; to: SiteSwitchPending | null };
-  stubs: { count: number; sample: string[] } | null;
-}
-
-const said = (v: unknown): { id: string; label: string } | null => {
-  if (typeof v === 'string' && v !== '') return { id: v, label: v };
-  if (v && typeof v === 'object' && typeof (v as { id?: unknown }).id === 'string') {
-    const o = v as { id: string; label?: unknown };
-    return { id: o.id, label: typeof o.label === 'string' && o.label.trim() ? o.label.trim() : o.id };
-  }
-  return null;
-};
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-const pendingOf = (v: unknown): SiteSwitchPending | null => {
-  if (!v || typeof v !== 'object') return null;
-  const o = v as Record<string, unknown>;
-  return { schedules: num(o.schedules) ?? 0, requests: num(o.requests) ?? 0, unpublished: num(o.unpublished) ?? 0, changed: num(o.changed) ?? 0 };
-};
-const postsOf = (v: unknown): SiteSwitchPost[] =>
-  Array.isArray(v)
-    ? v.flatMap((p) => {
-        if (!p || typeof p !== 'object' || typeof (p as { id?: unknown }).id !== 'string') return [];
-        const o = p as Record<string, unknown>;
-        const decision = o.decision === 'keep' || o.decision === 'drop' || o.decision === 'undecided' ? o.decision : undefined;
-        return [{ id: o.id as string, title: typeof o.title === 'string' && o.title.trim() ? o.title.trim() : (o.id as string), published: o.published === true, deleted: o.deleted === true, ...(decision ? { decision } : {}) }];
-      })
-    : [];
-
-/**
- * The look as the tab reads it. A look that could not be made (400, 404) has only a reason; one whose editions could
- * not be opened has their ids as strings and no lists; the retire list and the stubs come only from an editor's server
- * that has them (v1 §3.6).
- */
-export function siteSwitchPreviewOf(answer: unknown): SiteSwitchPreview {
-  const o = answer && typeof answer === 'object' ? (answer as Record<string, unknown>) : {};
-  const posts = o.posts && typeof o.posts === 'object' ? (o.posts as Record<string, unknown>) : {};
-  const pending = o.pending && typeof o.pending === 'object' ? (o.pending as Record<string, unknown>) : {};
-  const archive = o.archive && typeof o.archive === 'object' && typeof (o.archive as { path?: unknown }).path === 'string' ? (o.archive as { path: string; url?: unknown }) : null;
-  const stubs = o.stubs && typeof o.stubs === 'object' ? (o.stubs as Record<string, unknown>) : null;
-  const outside = Array.isArray(o.outside)
-    ? o.outside.flatMap((x) => (x && typeof x === 'object' && typeof (x as { path?: unknown }).path === 'string' ? [{ path: (x as { path: string }).path, exists: (x as { exists?: unknown }).exists !== false, pages: strings((x as { pages?: unknown }).pages) }] : []))
-    : [];
-  const rootOther = Array.isArray(o.rootOther)
-    ? o.rootOther.flatMap((x) => {
-        if (!x || typeof x !== 'object' || typeof (x as { path?: unknown }).path !== 'string') return [];
-        const r = x as { path: string; kind?: unknown; referenced?: unknown };
-        return [{ path: r.path, kind: r.kind === 'dir' ? ('dir' as const) : ('file' as const), referenced: r.referenced === true }];
-      })
-    : null;
-  // The retire list as accepted: a list of paths, or {paths} (the form is not fixed by v1 §3.6).
-  const retire = Array.isArray(o.retire) ? strings(o.retire) : o.retire && typeof o.retire === 'object' ? strings((o.retire as { paths?: unknown }).paths) : [];
-  return {
-    ready: o.ready === true,
-    reason: o.ok === false && typeof o.reason === 'string' ? o.reason : null,
-    message: typeof o.message === 'string' ? o.message : null,
-    from: said(o.from),
-    to: said(o.to),
-    archive: archive ? { path: archive.path, url: typeof archive.url === 'string' && /^https?:\/\//.test(archive.url) ? archive.url : null } : null,
-    problems: siteSwitchProblemsOf(o.problems),
-    outside,
-    rootOther,
-    rootOtherTruncated: o.rootOtherTruncated === true,
-    copy: strings(o.copy),
-    retire,
-    move: postsOf(posts.move),
-    prepared: postsOf(posts.prepared),
-    pending: { from: pendingOf(pending.from), to: pendingOf(pending.to) },
-    stubs: stubs ? { count: num(stubs.count) ?? 0, sample: strings(stubs.sample).slice(0, 20) } : null,
-  };
-}
-
-/** One row of the files outside the editor's on the look of a switch: a thing of the root, or a path a page points to. */
-export interface SiteSwitchFileRow {
-  path: string;
-  /** A file or a folder of the root (rootOther); null for a path only a page names (outside). */
-  kind: 'file' | 'dir' | null;
-  /** It is at the root (a path a page names may not be). Only these can be copied or taken off. */
-  exists: boolean;
-  /** A live page points to it (or into it); null when the editor's server did not say. */
-  referenced: boolean | null;
-  /** The pages that point to it. */
-  pages: string[];
-  /** For a folder: the paths in it the pages point to, and from which pages. */
-  inside: { path: string; pages: string[] }[];
-}
-
-/**
- * The rows the look lists to choose for (WebGenEngine #67): every thing of the root (rootOther) and every path the live
- * pages point to (outside), one row for one path; a path in a folder listed is said under the folder's row (copying or
- * taking off the folder takes it too). In the order of their paths. From an editor's server without rootOther, the
- * paths pointed to only.
- */
-export function siteSwitchFileRows(preview: SiteSwitchPreview): SiteSwitchFileRow[] {
-  const rows = new Map<string, SiteSwitchFileRow>();
-  for (const r of preview.rootOther ?? []) rows.set(r.path, { path: r.path, kind: r.kind, exists: true, referenced: r.referenced, pages: [], inside: [] });
-  const dirs = [...rows.values()].filter((r) => r.kind === 'dir');
-  for (const o of preview.outside) {
-    const same = rows.get(o.path);
-    if (same) {
-      same.pages = o.pages;
-      continue;
-    }
-    const dir = dirs.find((d) => o.path.startsWith(`${d.path}/`));
-    if (dir) {
-      dir.inside.push({ path: o.path, pages: o.pages });
-      continue;
-    }
-    rows.set(o.path, { path: o.path, kind: null, exists: o.exists, referenced: preview.rootOther === null ? null : true, pages: o.pages, inside: [] });
-  }
-  return [...rows.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-}
-
-/** The prepared posts that need a choice: those not deleted there (a deleted one goes as dropped, never asked). */
-export function siteSwitchPostsToChoose(preview: SiteSwitchPreview): SiteSwitchPost[] {
-  return preview.prepared.filter((p) => !p.deleted);
-}
-
-/** What one asks a switch to do (its look and itself are sent the same body). */
-export interface SiteSwitchChoice {
-  archivePath: string;
-  /** Per path from the root outside the editor's ledger: copy it to the past folder, or take it off the root too. */
-  files: Record<string, 'copy' | 'retire'>;
-  /** Per prepared post: keep it (it goes live) or drop it (marked deleted). */
-  posts: Record<string, 'keep' | 'drop'>;
-}
-
-export function siteSwitchBody(choice: SiteSwitchChoice): { archivePath: string; copy: string[]; retire: string[]; keepPosts: string[]; dropPosts: string[] } {
-  const files = Object.entries(choice.files).sort(([a], [b]) => a.localeCompare(b));
-  const posts = Object.entries(choice.posts).sort(([a], [b]) => a.localeCompare(b));
-  return {
-    archivePath: choice.archivePath.trim(),
-    copy: files.filter(([, v]) => v === 'copy').map(([p]) => p),
-    retire: files.filter(([, v]) => v === 'retire').map(([p]) => p),
-    keepPosts: posts.filter(([, v]) => v === 'keep').map(([p]) => p),
-    dropPosts: posts.filter(([, v]) => v === 'drop').map(([p]) => p),
-  };
 }
 
 // ---------------------------------------------------------------- when no answer came
@@ -411,32 +86,6 @@ export function siteSwitchBody(choice: SiteSwitchChoice): { archivePath: string;
  */
 export type SiteManageOutcome = 'done' | 'running' | 'not-done';
 
-/** A switch to $to: done when a newer switch to it is recorded than the one before it was asked. */
-export function siteSwitchOutcome(before: SiteLastSwitch | null, after: SiteEditionsState, to: string): SiteManageOutcome {
-  const last = after.lastSwitch;
-  if (last && (before === null || last.n > before.n) && last.to === to && !last.undone) return 'done';
-  return after.switching ? 'running' : 'not-done';
-}
-
-/** Taking switch $before back: done when that switch is marked as taken back. */
-export function siteUndoOutcome(before: SiteLastSwitch, after: SiteEditionsState): SiteManageOutcome {
-  const last = after.lastSwitch;
-  if (last && last.n === before.n && last.undone) return 'done';
-  return after.switching ? 'running' : 'not-done';
-}
-
-/** Making an edition: done when it is listed. */
-export function siteCreateOutcome(after: SiteEditionsState, id: string): SiteManageOutcome {
-  if (after.editions.some((e) => e.id === id)) return 'done';
-  return after.switching ? 'running' : 'not-done';
-}
-
-/** Taking an edition off: done when it is no longer listed. */
-export function siteRemoveOutcome(after: SiteEditionsState, id: string): SiteManageOutcome {
-  if (after.editions.length > 0 && !after.editions.some((e) => e.id === id)) return 'done';
-  return after.switching ? 'running' : 'not-done';
-}
-
 /** The same JSON value, whatever the order of an object's keys. */
 export function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -445,46 +94,6 @@ export function sameJson(a: unknown, b: unknown): boolean {
   const ka = Object.keys(a as object);
   const kb = Object.keys(b as object);
   return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-}
-
-// ---------------------------------------------------------------- the site's settings (v1 §3.2)
-
-export const SITE_SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle'] as const;
-export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number];
-export type SiteSettings = Record<SiteSettingKey, string>;
-
-/** The settings as read (every key a string, "" for none). */
-export function siteSettingsOf(value: unknown): SiteSettings {
-  const o = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-  return Object.fromEntries(SITE_SETTING_KEYS.map((k) => [k, typeof o[k] === 'string' ? (o[k] as string).trim() : ''])) as SiteSettings;
-}
-
-const SHARED = /^(?:\/[^\s"<>]*|https?:\/\/[^\s"<>]+)$/;
-
-/**
- * The problems of the settings, by the rules WebGenEngine reads them with (Editions::checkSettings), or none. Against the
- * settings as read ($before), also what WebGenEngine refuses because the kind of site would change (#67): a name given
- * or taken away, a blog's name taken away. A blog's name given to a site is let through (the editor's server allows it
- * only while no page would become a post, which it alone can tell).
- */
-export function siteSettingsProblems(s: SiteSettings, before?: SiteSettings): Partial<Record<SiteSettingKey, string>> {
-  const out: Partial<Record<SiteSettingKey, string>> = {};
-  const oneLine = (v: string, max: number) => [...v].length <= max && !CONTROL.test(v);
-  if (before && before.name === '') {
-    // A blog alone (no name) stays one.
-    if (s.name !== '') out.name = 'このサイトはブログだけの形なので、サイトの名前は付けられません（サイトの種類が変わるため）。';
-  } else if (s.name === '') out.name = before ? 'サイトの名前は空にできません（サイトの種類が変わるため）。' : 'サイトの名前を入れてください。';
-  else if (!oneLine(s.name, 120)) out.name = '1 行で 120 文字までにしてください。';
-  if (before && before.blogTitle !== '' && s.blogTitle === '') out.blogTitle = 'ブログの名前は空にできません（サイトの種類が変わるため）。';
-  else if (s.blogTitle !== '' && !oneLine(s.blogTitle, 120)) out.blogTitle = '1 行で 120 文字までにしてください。';
-  if (s.langs !== '' && s.langs !== 'ja,en' && s.langs !== 'en,ja') out.langs = '言語は「日本語だけ」「日本語と英語」「英語と日本語」から選んでください。';
-  if (s.nameEn !== '' && !oneLine(s.nameEn, 120)) out.nameEn = '1 行で 120 文字までにしてください。';
-  if (s.nameJa !== '' && !oneLine(s.nameJa, 120)) out.nameJa = '1 行で 120 文字までにしてください。';
-  for (const k of ['icon', 'image'] as const) {
-    if (s[k] !== '' && (s[k].length > 2000 || !SHARED.test(s[k]))) out[k] = 'サイトの根からの道（/img/icon.png の形）か、http:// か https:// で始まるアドレスにしてください。';
-  }
-  if (s.pageType !== '' && s.pageType !== 'website' && s.pageType !== 'article') out.pageType = '「website」か「article」にしてください。';
-  return out;
 }
 
 // ---------------------------------------------------------------- the theme (v1 §3.4, WebGenEngine's rendering.md §4)
@@ -893,11 +502,6 @@ export function siteTypesAffectedWords(a: SiteTypesAffected): string {
   return a.reason === 'removed'
     ? `「${a.label}」の型を消すので、その ${a.items} 件はページにもエディタの一覧にも出なくなります（件は消えず、型を戻せば戻ります）。`
     : `「${a.label}」の ${a.items} 件が新しい項目に合わなくなります。公開中のものはページに出たままですが、直すまで保存も公開もし直せません。`;
-}
-
-/** A line of text the editor's server takes (one line, $max characters at most), or what is wrong with it. */
-export function siteOneLineProblem(value: string, max: number): string | null {
-  return [...value].length > max || CONTROL.test(value) ? `1 行で ${max} 文字までにしてください。` : null;
 }
 
 /**

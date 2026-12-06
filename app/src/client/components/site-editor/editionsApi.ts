@@ -68,9 +68,6 @@ export function rewroteOf(answer: SiteManageAnswer | null): number | null {
   return null;
 }
 
-export const dayOf = (ms: number | null) => (ms === null ? null : new Date(ms).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }));
-export const timeOf = (ms: number) => new Date(ms).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-
 /** Whether the screen that asked is still there (a check that waits stops when it is gone). */
 export function useAlive(): () => boolean {
   const alive = useRef(true);
@@ -83,13 +80,10 @@ export function useAlive(): () => boolean {
   return useCallback(() => alive.current, []);
 }
 
-/** A line under the heading of 年のサイトの管理 after a change: what happened, and what to do next. */
+/** A line after a change: what happened, and what to do next. */
 export interface Notice {
   text: string;
   tone: 'ok' | 'error' | 'warning';
-  /** The edition just made, to work on it at once. */
-  pick?: string;
-  details?: string[];
 }
 
 /**
