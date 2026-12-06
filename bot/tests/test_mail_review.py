@@ -123,6 +123,11 @@ class PromptTests(unittest.TestCase):
     def test_review_reads_the_committee_style(self):
         self.assertIn(S.MAIL_STYLE, R.REVIEW_INSTRUCTIONS)
 
+    def test_no_cap_on_the_number_of_findings(self):
+        # 多いこと自体は問題ではない(2026-12-07 委員長)。絞るのは「何を挙げるか」の基準だけ
+        self.assertNotIn("件まで", R.REVIEW_INSTRUCTIONS)
+        self.assertIn("数は絞らない", R.REVIEW_INSTRUCTIONS)
+
     def test_sources_note_says_how_far_the_facts_were_checked(self):
         self.assertIn("照らさずに", R.sources_note([], searched=True, failed=True))
         self.assertIn("資料は使わずに", R.sources_note([], searched=False))
