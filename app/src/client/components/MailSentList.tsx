@@ -75,7 +75,7 @@ function SentRow({ item, selected, showMailbox, onOpen }: { item: MailSentItem; 
   }
   // Not kept here: the subject is not known (a reply names the thread it answers).
   const title = item.replyTo ? `返信: ${item.replyTo.subject}` : '新しいメール（件名は残っていません）';
-  const note = item.state === 'failed' ? `${item.reason ?? 'メールサーバーが受け付けませんでした'}。相手には届いていません。` : item.state === 'sent' ? '送信済みです。件名と本文は、委員会の Gmail から記録が取り込まれると（数分）出ます。' : STATE_NOTES[item.state];
+  const note = item.state === 'failed' ? `${item.reason ?? 'メールサーバーが受け付けませんでした'}。相手には届いていません。` : item.state === 'sent' ? '送信済みです。件名と本文は数分後に表示されます。' : STATE_NOTES[item.state];
   return (
     <li className={`row thread-row sent-unkept sent-${item.state}`} data-sent-id={item.id}>
       <div className="row-open thread">
@@ -108,8 +108,6 @@ export function MailSentList(props: {
   mailboxes: { id: string; name: string }[];
   selectedThreadId: string | null;
   refresh: number;
-  /** The person can write mail (the empty list then says where to start). */
-  canSend: boolean;
   onOpenThread: (threadId: string) => void;
   onChooseMailbox: (mailboxId: string | null) => void;
   onBack: () => void;
@@ -281,7 +279,7 @@ export function MailSentList(props: {
                   </button>
                 </>
               ) : (
-                <p>まだ送信したメールはありません。{props.canSend ? '「メールを送信」から送信すると、ここに出ます。' : ''}</p>
+                <p>まだ送信したメールはありません。</p>
               )}
             </div>
           )}

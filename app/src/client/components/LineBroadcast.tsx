@@ -64,7 +64,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
 
   function check(): boolean {
     const next: typeof errors = {};
-    if (count === 0) next.to = '宛先を選んでください。名前を入力して候補から選ぶか、「一覧から選ぶ」から選びます。';
+    if (count === 0) next.to = '宛先を選んでください。';
     if (own.length === 0) next.body = '本文を入力してください。';
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(next);
@@ -136,7 +136,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
           <h3 id="line-send-title">
             公式LINEを送信 <span className="source-badge source-line">LINE</span>
           </h3>
-          <p className="hint compose-sub">公式アカウントから、選んだ相手に 1 人ずつ送信します（1 人でも複数でも）。送信したものは、それぞれの会話に送信記録として残ります。</p>
+          <p className="hint compose-sub">選んだ相手に 1 人ずつ送信します。送信記録はそれぞれの会話に残ります。</p>
         </div>
         <button type="button" className="quiet" onClick={onClose} disabled={busy}>
           閉じる
@@ -179,7 +179,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               below={
                 <>
                   <p className="field-hint" id="line-send-to-hint">
-                    名前の一部を入力すると候補が出ます。宛先にできるのは、利用者 ID が分かっていて友だち解除・ブロックされていない 1:1 の相手です。
+                    宛先にできるのは、友だち解除・ブロックされていない 1:1 の相手です。
                   </p>
                   {errorOf('to')}
                 </>
@@ -305,7 +305,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
         <BotReview
           request={composeLineReviewRequest({ accountName: o.account.name, audience: audienceOf(count), body })}
           empty={own.length === 0}
-          intro="誤字・敬語、日付・曜日・金額・名称などを委員会の資料と照らした食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の人数・本文が Bot に渡ります。相手の名前と LINE の ID は渡しません。"
+          intro="誤字・敬語、資料との食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の人数・本文が Bot に渡り、相手の名前と LINE の ID は渡しません。"
           changedWhat="本文か宛先の人数"
           testId="line-review"
         />

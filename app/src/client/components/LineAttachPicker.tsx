@@ -130,7 +130,7 @@ export function LineAttachPicker({
             <p className="hint">JPEG・PNG。文のあとに LINE の画像として届きます。</p>
           </>
         ) : (
-          <p className="hint">このサーバーでは画像を送信できません（公開 URL が設定されていません）。</p>
+          <p className="hint">画像は送信できない設定です。</p>
         )}
       </div>
       {filesEnabled && (
@@ -154,7 +154,7 @@ export function LineAttachPicker({
               <input ref={fileInput} type="file" accept={FILE_ACCEPT} multiple className="sr-only" onChange={(e) => void addFiles(e.target.files)} disabled={off} data-testid="line-file-input" />
             </label>
           )}
-          <p className="hint">PDF・Word・Excel・PowerPoint、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。LINE はファイルをそのまま送信できないため、本文の末尾にリンクを付けます。リンクを知っている人は誰でも開けます。</p>
+          <p className="hint">PDF・Word・Excel・PowerPoint、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。本文の末尾にリンクとして付き、リンクを知っている人は誰でも開けます。</p>
         </div>
       )}
       {error && (
@@ -172,7 +172,7 @@ export function LineAttachPicker({
               </option>
             ))}
           </select>
-          <p className="hint">画像とファイルのリンクを開ける期間です。過ぎると開けなくなります（画像はアップロードから 7 日より短くはなりません）。</p>
+          <p className="hint">過ぎると、画像とファイルのリンクは開けなくなります。</p>
         </div>
       )}
     </>

@@ -606,7 +606,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         setDraftsTick((n) => n + 1);
       }
       hostRef.current?.onChanged();
-      notify({ text: left ? `${text} 下書きは破棄できませんでした（「下書き」から破棄できます）。` : text, ...(action ? { action } : {}) });
+      notify({ text: left ? `${text} 下書きは破棄できませんでした。「下書き」から破棄してください。` : text, ...(action ? { action } : {}) });
     },
     [end, giveBackFocus, notify],
   );
@@ -729,7 +729,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
             )}
             {save.kind === 'off' && (
               <p className="status warning" role="status" data-testid="compose-dock-off">
-                このサーバーでは下書きを保存できません。閉じると、書いた内容は消えます。
+                下書きは保存できません。閉じると、書いた内容は消えます。
               </p>
             )}
             {session.savedFiles.length > 0 && !hasFiles && (

@@ -122,7 +122,7 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
     try {
       await put(nextPresets, defaultId);
       setEditing(null);
-      setMessage({ text: editing.isNew ? `「${name}」を追加しました。送信の画面の「署名」で選べます。` : `「${name}」を保存しました。`, error: false });
+      setMessage({ text: editing.isNew ? `「${name}」を追加しました。` : `「${name}」を保存しました。`, error: false });
       focusLater(`${id}-edit-${item.id}`);
     } catch (error) {
       setErrors({ form: toFailure(error).message });
@@ -185,7 +185,7 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
     <section className="signature-presets" aria-labelledby={`${id}-title`} data-testid="signature-presets">
       <h4 id={`${id}-title`}>メールの署名</h4>
       <p className="hint">
-        自分で書いた署名を {SIGNATURE_PRESET_LIMITS.count} 件まで追加できます。新しいメールと返信には「最初に入る署名」が入り、送信の画面の本文の上にある「署名」で切り替えられます。
+        自分で作成した署名を {SIGNATURE_PRESET_LIMITS.count} 件まで追加し、送信の画面の「署名」で切り替えられます。
       </p>
       <div className="signature-default">
         <label htmlFor={`${id}-default`}>最初に入る署名</label>
@@ -214,7 +214,7 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
             <strong>{STANDARD_SIGNATURE_NAME}</strong>
             {defaultId === null && <span className="signature-preset-default">最初に入る</span>}
           </div>
-          <p className="hint">肩書き・自分のメールアドレス・委員会の行から作ります（下の「自分の行」と「見え方」）。</p>
+          <p className="hint">肩書き・自分のメールアドレス・委員会の行から作成します。</p>
         </li>
         {presets.map((p) =>
           editing?.id === p.id ? (
@@ -339,7 +339,7 @@ function PresetForm({
       </p>
       {showCopied && (
         <div className="signature-preset-copied">
-          <p className="hint">委員会の標準をコピーして入れてあります。コピーした文は、あとで肩書きや委員会の行を変更しても変わりません。</p>
+          <p className="hint">委員会の標準のコピーです。あとで肩書きや委員会の行を変更しても、この署名は変わりません。</p>
           <button
             type="button"
             className="secondary"
@@ -360,7 +360,7 @@ function PresetForm({
       )}
       {noCommittee && (
         <p className="status warning" data-testid="signature-preset-no-committee">
-          委員会の名前（{organization}）が入っていません。このままでも保存できますが、送信前のチェックで「署名が見当たりません」と出ます。
+          委員会の名前（{organization}）が入っていません。このままでも保存できます。
         </p>
       )}
       {sensitive.length > 0 && (

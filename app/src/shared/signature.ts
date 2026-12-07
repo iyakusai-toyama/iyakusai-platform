@@ -119,7 +119,7 @@ const email = (label: string) =>
   z
     .string()
     .transform((v) => v.trim())
-    .refine((v) => v === '' || (v.length <= SIGNATURE_LIMITS.email && EMAIL.test(v)), `${label}はメールアドレスの形で書いてください（空欄なら行を出しません）。`);
+    .refine((v) => v === '' || (v.length <= SIGNATURE_LIMITS.email && EMAIL.test(v)), `${label}はメールアドレスの形式で入力してください。`);
 
 /** PUT /api/signature: the person's own title and address (empty: not used). */
 export const ownSignatureBody = z.strictObject({

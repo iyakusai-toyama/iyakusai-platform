@@ -29,7 +29,7 @@ export function MailReauth({ idleHours, onDone }: { idleHours: number; onDone: (
     <main className="main mail-reauth" aria-labelledby="mail-reauth-title" data-testid="mail-reauth">
       <h2 id="mail-reauth-title">メールを開くにはパスワードが必要です</h2>
       <p className="hint">
-        この端末で {idleHours} 時間メールを使っていなかったため、メールの画面だけ鍵をかけています。タスク・物品貸出・設定はこのまま使えます。
+        この端末で {idleHours} 時間メールを使っていなかったため、メールの画面をロックしています。
       </p>
       <form className="account-form" onSubmit={submit}>
         <label>

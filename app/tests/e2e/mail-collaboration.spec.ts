@@ -186,7 +186,7 @@ test("shows the mail's own images at once and those on other servers after the b
 
   await page.getByRole('button', { name: '外部の画像を表示' }).click();
   await expect(frame.locator('img')).toHaveCount(2);
-  await expect(page.getByText('外部の画像はアプリのサーバーが取得して表示しています')).toBeVisible();
+  await expect(page.getByText('外部の画像を表示しています。')).toBeVisible();
   expect(imageRequests).toEqual(['', '?remote=1']);
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-images.png', fullPage: true });

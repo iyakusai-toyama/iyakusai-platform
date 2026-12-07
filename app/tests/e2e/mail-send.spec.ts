@@ -386,7 +386,7 @@ test('replies to the committee own mail go back to its recipients, never to our 
   await expect(all.getByLabel('CC', { exact: true })).toHaveValue('上長 <boss@partner.example>');
   // The CC the reply to all brought is asked about before sending: every recipient sees it.
   await all.getByRole('button', { name: '送信内容を確認' }).click();
-  await expect(all.getByTestId('compose-screen')).toContainText('CC にアドレスが 1 件入っています。このままでよいですか？ 宛先・CC のアドレスは、受け取った人どうしでお互いに見えます。');
+  await expect(all.getByTestId('compose-screen')).toContainText('CC のアドレス 1 件は、受け取った人どうしでお互いに見えます。');
 });
 
 test('a reply to mail from another committee address goes to that address', async ({ page }) => {
@@ -443,7 +443,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
 
   await ask.getByRole('button', { name: '本文に挿入' }).click();
   await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
-  await expect(compose.getByTestId('compose-bot-used')).toContainText('件名は返信のまま');
+  await expect(compose.getByTestId('compose-bot-used')).toContainText('本文に Bot の草案を挿入しました。');
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
   await expect(compose.getByLabel('本文', { exact: true })).toBeFocused();
   const body = await compose.getByLabel('本文', { exact: true }).inputValue();
@@ -629,7 +629,7 @@ test('the reply form says the Bot cannot draft now when its documents are off', 
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: 'Bot に返信の草案を依頼' }).click();
   const compose = page.getByRole('region', { name: '返信' });
-  await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は依頼できません');
+  await expect(compose.getByTestId('compose-bot-off')).toContainText('草案を依頼できません');
   await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
   await page.getByTestId('compose-dock-close').click();
   await expect(compose).toHaveCount(0);

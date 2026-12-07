@@ -298,10 +298,10 @@ export function LineConversation({
           ) : (
             <p className="hint" data-testid="line-live-notice">
               {d.sending === 'live'
-                ? '公式LINE への返信はこのアプリから送信します。スマホの公式アカウントアプリから送信した返信は、ここには出ません。'
+                ? 'スマホの公式アカウントアプリから送信した返信は、ここには出ません。'
                 : d.account.kind === 'legacy_archive'
-                  ? '公式アカウントの管理画面の履歴のうち、相手の利用者 ID が分からなかった会話です（閲覧だけ）。'
-                  : 'このサーバーでは公式LINE の送信は設定されていません（閲覧だけ）。'}
+                  ? '管理画面の履歴から取り込んだ会話のため、閲覧のみです。'
+                  : '公式LINE の送信は設定されていないため、閲覧のみです。'}
             </p>
           )}
           <p className="hint">
@@ -310,7 +310,7 @@ export function LineConversation({
             {d.target.memberCount !== null ? ` ・ 確認済みの参加人数 ${d.target.memberCount} 人` : ''}
           </p>
           {d.origin === 'legacy_export' && (
-            <p className="hint">旧履歴から取り込んだ記録です。過去のすべてのやり取りを再現するものではなく、画像などの内容は取り込んでいません。</p>
+            <p className="hint">旧履歴から取り込んだ記録です。画像などの内容は含みません。</p>
           )}
           <HistoryMerge detail={d} onChanged={onChanged} />
           {/* Handling before the messages, as in mail, so it is changed without scrolling past a long conversation. */}
@@ -320,7 +320,7 @@ export function LineConversation({
                 対応状況<span className="hint">押すとすぐ保存</span>
               </h3>
               <ThreadStatusButtons target={{ kind: 'line', conversationId: d.conversationId, version: d.triage.version }} subject={d.title} statuses={[d.triage.status]} onChanged={onChanged} />
-              <p className="hint">「完了」はアプリ内の対応状況です。返信の送信や配信を意味しません。</p>
+              <p className="hint">「完了」にしても返信は送信されません。</p>
             </section>
           )}
           <section className="handling" aria-label="対応情報">

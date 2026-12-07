@@ -192,8 +192,8 @@ export function attachmentNotices(images: number, files: number, until: string |
   if (!until) return [];
   const day = japaneseDay(jstDay(until), jstDay(nowMs));
   const out: string[] = [];
-  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（1 回の送信なので通数は 1 人 1 通です）。画像は推測できない URL で、少なくとも${day}まで公開されます（アップロードから 7 日より短くはなりません）。`);
-  if (files > 0) out.push(`LINE はファイルをそのまま送信できないため、本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも（転送された先の人も）${day}まで開けます。`);
+  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（通数は 1 人 1 通です）。画像は${day}まで公開されます。`);
+  if (files > 0) out.push(`本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも${day}まで開けます。`);
   return out;
 }
 
@@ -395,7 +395,7 @@ export function previewReply(
       ];
   notices.push(...attachmentNotices(images.length, files.length, until, nowMs));
   if (check.unconfirmed) {
-    notices.unshift('この相手が友だちかどうかは確認できません（友だち追加がこのアプリの受け取りより前で、最後の 1:1 メッセージから 7 日を過ぎています）。友だちでなければ、LINE は「受付済み」と返しても相手には届きません。');
+    notices.unshift('この相手が友だちかどうかは確認できません。友だちでなければ、「受付済み」になっても相手には届きません。');
   }
   if (conv.target.kind === 'messaging_api' && conv.target.type !== 'user') {
     notices.unshift(`この返信は${TYPE_LABEL[conv.target.type]}の参加者全員（確認済みの人数: ${check.billableRecipients} 人）に届き、人数分の通数として数えられます。個人宛てには送信されません。`);
