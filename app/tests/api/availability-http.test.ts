@@ -304,14 +304,21 @@ describe('seeing', () => {
     expect((await list(NAIMU)).json.people).toEqual([]);
   });
 
-  it('keeps the asked days within today and the days read, and refuses too long a range', async () => {
+  it('keeps the asked days within the days read (two months back to the horizon), reads them in parts, and refuses too long a range', async () => {
     await build();
     await connect(OWNER, CAL, { audience: audience({ everyone: true }) });
+    // Yesterday is read since 2026-12-08 (the calendar shows the past two months); the day before the window is not.
     google.add(CAL, '2026-11-19T14:00:00+09:00', '2026-11-19T16:00:00+09:00');
+    google.add(CAL, '2026-09-18T14:00:00+09:00', '2026-09-18T16:00:00+09:00');
+    const calls = google.calls;
     await readAll();
+    // 2026-09-19 to 2026-12-31 is 104 days: two questions of at most 60 days.
+    expect(google.calls - calls).toBe(2);
     const res = await list(NAIMU, '2026-11-01', '2026-12-31');
+    expect(res.json.coveredFrom).toBe('2026-09-19');
     expect(res.json.coveredTo).toBe('2026-12-31');
-    expect(res.json.people[0].days).toEqual([]);
+    expect(res.json.people[0].days.map((d: { date: string }) => d.date)).toEqual(['2026-11-19']);
+    expect((await list(NAIMU, '2026-09-01', '2026-09-30')).json.people[0].days).toEqual([]);
     expect((await list(NAIMU, '2026-11-01', '2027-02-01')).status).toBe(422);
   });
 });

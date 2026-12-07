@@ -239,7 +239,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   if (!opened) {
     const unavailable = async (request: FastifyRequest) => {
       member(request);
-      throw new HttpError(503, { error: 'minutes_unavailable', message: '議事録の保存ファイルを開けませんでした。システム課に連絡してください（ほかの機能は使えます）。' });
+      throw new HttpError(503, { error: 'minutes_unavailable', message: '議事録を開けませんでした。システム課に連絡してください。' });
     };
     app.all('/api/minutes', unavailable);
     app.all('/api/minutes/*', unavailable);
@@ -485,7 +485,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
 
   function ownUpload(uploadId: string, user: User): Upload {
     const u = uploads.get(uploadId);
-    if (!u || u.userId !== user.id) throw new DomainError('not_found', 'この取り込みは見つかりません（時間がたって取り消された可能性があります）。最初から取り込み直してください。');
+    if (!u || u.userId !== user.id) throw new DomainError('not_found', 'この取り込みは見つかりません。最初から取り込み直してください。');
     return u;
   }
 
@@ -676,7 +676,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   // readers loses the meeting at once; items already registered stay in the decision register.
   app.put('/api/minutes/:meetingId/settings', async (request): Promise<MinutesDetail> => {
     const { user, row } = visible(request);
-    if (!canManage(row, user)) throw new DomainError('forbidden', '会議名・日付・閲覧できる人を変えられるのは、録音した人と権限管理者だけです。');
+    if (!canManage(row, user)) throw new DomainError('forbidden', '会議名・日付・閲覧できる人を変更できるのは、録音した人と権限管理者だけです。');
     const body = deps.parse(settingsBody, request.body);
     const viewers = checkedViewers(body.viewers, row.createdBy, row.viewers);
     const result = store.updateSettings(row.id, { title: body.title, heldOn: body.heldOn, visibility: body.visibility, viewers }, user.id, deps.clock());
@@ -761,8 +761,8 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const result = store.requestSuggestions(row.id, targets, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', 'AI の案を作成できるのは、下書き（訂正中を含む）の間だけです。');
-    if (result === 'busy') throw new DomainError('conflict', 'AI の案はいま作っているところです。終わるまでお待ちください。');
-    if (result === 'none') throw new DomainError('conflict', '聞き直す文が残っていないので、AI の案は作りません。');
+    if (result === 'busy') throw new DomainError('conflict', 'AI の案を作成中です。終わるまでお待ちください。');
+    if (result === 'none') throw new DomainError('conflict', '聞き直す文が残っていないため、AI の案は作成しません。');
     return detail(result, user);
   });
 
@@ -783,7 +783,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const body = deps.parse(versionOnly, request.body);
     const result = store.discard(row.id, body.expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'locked') throw new DomainError('conflict', 'やめられるのは、確定した議事録の訂正中だけです。');
+    if (result === 'locked') throw new DomainError('conflict', '中止できるのは、確定した議事録の訂正中だけです。');
     if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みしてください。');
     return detail(result, user);
   });

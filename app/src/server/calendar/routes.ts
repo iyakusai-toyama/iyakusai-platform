@@ -74,8 +74,11 @@ const deleteQuery = z.strictObject({ expectedVersion: z.coerce.number().int().mi
 const createQuery = z.strictObject({ requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional() });
 /** The home screen looks this many days ahead (the largest reminder choice is 14 days). */
 const HOME_HORIZON_DAYS = 60;
-/** The feed covers this many days back and forward from today. */
-const FEED_BACK_DAYS = 30;
+/**
+ * The feed covers this many days back and forward from today. Back was 30 days until 2026-12-08: a subscribed calendar
+ * dropped the committee's events after a month; now it keeps the past year.
+ */
+const FEED_BACK_DAYS = 365;
 const FEED_FORWARD_DAYS = 400;
 const FEED_TTL_MS = 10 * 60_000;
 

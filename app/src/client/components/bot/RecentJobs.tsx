@@ -69,7 +69,7 @@ export function RecentJobs({
       </div>
       {first.loading && <p className="status loading" role="status">読み込み中…</p>}
       {first.error && <ErrorLine error={first.error} what={`${title}の一覧を読み込み`} onRetry={first.retry} />}
-      {page && jobs.length === 0 && <p className="empty">{read.length > 0 && next ? '最近の依頼の中にはありません。「もっと見る」で前の依頼を探せます。' : 'まだ依頼はありません。'}</p>}
+      {page && jobs.length === 0 && <p className="empty">{read.length > 0 && next ? '最近の依頼の中にはありません。' : 'まだ依頼はありません。'}</p>}
       {jobs.length > 0 && (
         <ul className="bot-recent-list">
           {jobs.map((job) => (

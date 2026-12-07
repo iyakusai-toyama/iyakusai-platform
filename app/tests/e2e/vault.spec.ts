@@ -124,7 +124,7 @@ test('a member opens the tab after typing the password again, copies a password,
   await expect(page.getByTestId('vault-entry').getByRole('button', { name: '編集', exact: true })).toHaveCount(0);
 
   await page.getByTestId('vault-copy').click();
-  await expect(page.getByRole('status').filter({ hasText: 'コピーしました' })).toContainText('30 秒後にクリップボードを空にします');
+  await expect(page.getByRole('status').filter({ hasText: 'コピーしました' })).toContainText('30 秒後に消去');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PASSWORD);
   await page.getByRole('button', { name: '「合成の管理画面」のパスワードを表示' }).click();
   await expect(page.getByTestId('vault-shown-password')).toHaveText(PASSWORD);
@@ -169,7 +169,7 @@ test('an editor registers a site with its use, who can open it, its address, use
   await page.getByLabel('URL（任意）').fill('https://billing.example.invalid');
   await page.getByTestId('vault-form-username').fill('synthetic-billing');
   await page.getByTestId('vault-form-email').fill('not an address');
-  await expect(page.getByText('メールアドレスの形（○○@○○）にしてください')).toBeVisible();
+  await expect(page.getByText('メールアドレスの形式で入力してください')).toBeVisible();
   await expect(page.getByTestId('vault-form-save')).toBeDisabled();
   await page.getByTestId('vault-form-email').fill('synthetic-billing@example.invalid');
   await page.getByTestId('vault-form-password').fill('Synthetic-Billing-0001');
@@ -202,7 +202,7 @@ test('a member on no section has no tab, and the address explains why it is empt
   await expect(page.getByTestId('nav-settings')).toBeVisible();
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
-  await expect(page.getByText('あなたが閲覧できるグループがありません')).toBeVisible();
+  await expect(page.getByText('閲覧できるグループがありません。権限管理者に依頼してください。')).toBeVisible();
   // Nor from another screen: seen from 会計, there is no link to the book either.
   await page.getByTestId('nav-books').click();
   await expect(page).toHaveURL(/#\/books$/);
@@ -222,16 +222,16 @@ test('an administrator on a book without groups is led from making a group to re
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { noSections: true, canAdminister: true });
   const first = page.getByTestId('vault-first');
-  await expect(first).toContainText('グループを作る');
+  await expect(first).toContainText('グループを作成');
   await expect(first).toContainText('パスワードを登録');
   await expect(page.getByTestId('vault-add')).toHaveCount(0);
   await page.getByTestId('vault-section-name').fill('合成のシステム');
   await page.getByTestId('vault-section-create').click();
   await expect(first).toHaveCount(0);
-  await expect(page.getByTestId('vault-notice')).toContainText('グループ「合成のシステム」を作りました');
+  await expect(page.getByTestId('vault-notice')).toContainText('グループ「合成のシステム」を作成しました');
   await expect(page.getByTestId('vault-section-tools')).toContainText('合成のシステム');
   // Nothing registered yet: no search, and registering is the strong button.
-  await expect(page.getByText('まだパスワードがありません。「パスワードを登録」から登録します。')).toBeVisible();
+  await expect(page.getByText('まだパスワードがありません。')).toBeVisible();
   await expect(page.getByTestId('vault-search')).toHaveCount(0);
   await expect(page.getByTestId('vault-add')).not.toHaveClass(/secondary/);
   await page.getByTestId('vault-add').click();
@@ -296,7 +296,7 @@ test('when the typed password runs out during a registration, the form asks for 
   // The paper copy is offered right there, and opens the group's print confirmation.
   await page.getByTestId('vault-reprint').click();
   await expect(page.getByTestId('vault-print-confirm')).toBeVisible();
-  await expect(page.getByTestId('vault-print-confirm')).toContainText('このグループのパスワードとメモを 1 件すべて紙に出します');
+  await expect(page.getByTestId('vault-print-confirm')).toContainText('1 件を印刷します');
 });
 
 for (const width of [375, 320]) {

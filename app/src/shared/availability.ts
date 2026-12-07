@@ -84,6 +84,8 @@ export interface AvailabilityListResponse {
   enabled: boolean;
   from: string;
   to: string;
+  /** The first day read from Google (2026-12-08; absent from an older server, which read from today): earlier days are not known. */
+  coveredFrom?: string;
   /** The last day read from Google: later days are not known (not free). */
   coveredTo: string;
   people: AvailabilityPerson[];

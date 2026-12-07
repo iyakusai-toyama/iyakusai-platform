@@ -631,7 +631,7 @@ describe('sending back, listening again and correcting confirmed minutes', { tim
     // Segment 1 has a word the model was unsure of: it alone is queued.
     expect(m.suggest).toMatchObject({ status: 'wait', done: 0, total: 1, changed: 0, unchanged: 0, requestedByName: '下書きのあと自動' });
     expect(m.can).toMatchObject({ check: true, suggest: false });
-    expect((await call('POST', `/api/minutes/${id}/suggest`, { cookie: recorder, body: {} })).json.message).toContain('作っているところ');
+    expect((await call('POST', `/api/minutes/${id}/suggest`, { cookie: recorder, body: {} })).json.message).toContain('作成中');
 
     // A worker asking for its own stages only (one of before) never gets a part of the guesses.
     expect((await worker(WORKER_PATHS.claim, { stages: ['transcribe', 'summarize'] })).json.job).toBeNull();
