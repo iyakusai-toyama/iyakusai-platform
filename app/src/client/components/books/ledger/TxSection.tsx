@@ -204,7 +204,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
           )}
         </div>
       </div>
-      {!me.canEdit && <p className="hint">見る権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
+      {!me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
       {data?.closedThrough && <p className="hint">{data.closedThrough} までは締めてあります。</p>}
       {notice?.error && (
         <p className="status error" role="alert" data-testid="ledger-tx-receipt-error">

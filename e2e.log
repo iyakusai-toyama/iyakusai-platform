@@ -1,0 +1,721 @@
+[WebServer] (node:50452) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+[WebServer] (node:64340) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+[WebServer] (node:57340) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+[WebServer] (node:64072) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 371 tests using 1 worker
+
+[1/371] [chromium] › tests\e2e\account.spec.ts:42:1 › first registration by mock DM code, own password, protected common entry, logout and password login
+[2/371] [chromium] › tests\e2e\account.spec.ts:90:1 › nested-group member logs in but sees only the mailboxes granted to them; no demo controls exist
+  1) [chromium] › tests\e2e\account.spec.ts:90:1 › nested-group member logs in but sees only the mailboxes granted to them; no demo controls exist 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('[data-mailbox-id="mbx-sales"]')
+    Expected: 0
+    Received: 1
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" locator('[data-mailbox-id="mbx-sales"]') with timeout 5000ms
+      - waiting for locator('[data-mailbox-id="mbx-sales"]')
+        14 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      94 |   await expect(page.locator('[data-mailbox-id="mbx-support"]')).toBeVisible();
+      95 |   await expect(page.locator('[data-mailbox-id="mbx-billing"]')).toBeVisible();
+    > 96 |   await expect(page.locator('[data-mailbox-id="mbx-sales"]')).toHaveCount(0);
+         |                                                               ^
+      97 |   await expect(page.getByText('デモ用ペルソナ')).toHaveCount(0);
+      98 |   expect((await page.request.get('/api/personas')).status()).toBe(404);
+      99 |   await logout(page);
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\account.spec.ts:96:63
+
+    Error Context: .tmp\playwright-results\account-nested-group-membe-e8673-them-no-demo-controls-exist-chromium\error-context.md
+
+
+[3/371] [chromium] › tests\e2e\account.spec.ts:102:1 › membership loss in the mock directory ends every session of that person
+  2) [chromium] › tests\e2e\account.spec.ts:102:1 › membership loss in the mock directory ends every session of that person 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: getByTestId('current-user')
+    Expected substring: "権限なしD"
+    Received string:    "ログイン中: 委員D（委員（共有受信箱の閲覧のみ））"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "toContainText" getByTestId('current-user') with timeout 5000ms
+      - waiting for getByTestId('current-user')
+        9 × locator resolved to <span class="current-user" data-testid="current-user">…</span>
+          - unexpected value "ログイン中: 委員D（委員（共有受信箱の閲覧のみ））"
+
+
+      103 |   await page.context().clearCookies();
+      104 |   await register(page, 'noaccess-d@staff.invalid', '権限なしD');
+    > 105 |   await expect(page.getByTestId('current-user')).toContainText('権限なしD');
+          |                                                  ^
+      106 |
+      107 |   // A second browser logs in with the password; a later password reset ends it.
+      108 |   const other = await browser.newContext({ baseURL: BASE });
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\account.spec.ts:105:50
+
+    Error Context: .tmp\playwright-results\account-membership-loss-in-95115-very-session-of-that-person-chromium\error-context.md
+
+
+[4/371] [chromium] › tests\e2e\app.spec.ts:7:1 › editor triages a receipt: status, assignee, labels, note, history, persistence
+  3) [chromium] › tests\e2e\app.spec.ts:7:1 › editor triages a receipt: status, assignee, labels, note, history, persistence 
+
+    Error: expect(locator).not.toContainText(expected) failed
+
+    Locator: getByRole('navigation', { name: '受信箱' })
+    Expected substring: not "請求窓口"
+    Received string: "受信箱すべての許可された受信箱9サポート窓口編集可3営業窓口編集可3請求窓口閲覧のみ3"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "not toContainText" getByRole('navigation', { name: '受信箱' }) with timeout 5000ms
+      - waiting for getByRole('navigation', { name: '受信箱' })
+        14 × locator resolved to <nav aria-label="受信箱">…</nav>
+           - unexpected value "受信箱すべての許可された受信箱9サポート窓口編集可3営業窓口編集可3請求窓口閲覧のみ3"
+
+
+      10 |   await expect(sidebar).toContainText('サポート窓口');
+      11 |   await expect(sidebar).toContainText('営業窓口');
+    > 12 |   await expect(sidebar).not.toContainText('請求窓口');
+         |                             ^
+      13 |
+      14 |   await openThread(page, '見積もりの依頼');
+      15 |   const card = page.locator('article.receipt').first();
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:12:29
+
+    Error Context: .tmp\playwright-results\app-editor-triages-a-recei-cc881-ls-note-history-persistence-chromium\error-context.md
+
+
+[5/371] [chromium] › tests\e2e\app.spec.ts:39:1 › page size: chosen from the list, keeps the first row in view, remembered on this device
+[6/371] [chromium] › tests\e2e\app.spec.ts:66:1 › unified and mailbox views, thread detail, paging and recipient policy
+  4) [chromium] › tests\e2e\app.spec.ts:66:1 › unified and mailbox views, thread detail, paging and recipient policy 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByTestId('thread-count')
+    Expected: "全 6 件中 1–5 件"
+    Received: "全 9 件中 1–9 件"
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveText" getByTestId('thread-count') with timeout 5000ms
+      - waiting for getByTestId('thread-count')
+        13 × locator resolved to <p class="count" data-testid="thread-count">全 9 件中 1–9 件</p>
+           - unexpected value "全 9 件中 1–9 件"
+
+
+      66 | test('unified and mailbox views, thread detail, paging and recipient policy', async ({ page }) => {
+      67 |   await loginAs(page, 'u-editor-a');
+    > 68 |   await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 1–5 件');
+         |                                                  ^
+      69 |   await page.getByRole('button', { name: '次へ' }).click();
+      70 |   await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 6–6 件');
+      71 |
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:68:50
+
+    Error Context: .tmp\playwright-results\app-unified-and-mailbox-vi-d14a4-paging-and-recipient-policy-chromium\error-context.md
+
+
+[7/371] [chromium] › tests\e2e\app.spec.ts:88:1 › viewer has read-only access and sees only permitted mailboxes, search and labels
+  5) [chromium] › tests\e2e\app.spec.ts:88:1 › viewer has read-only access and sees only permitted mailboxes, search and labels 
+
+    Error: expect(locator).not.toContainText(expected) failed
+
+    Locator: getByRole('navigation', { name: '受信箱' })
+    Expected substring: not "営業窓口"
+    Received string: "受信箱すべての許可された受信箱9サポート窓口閲覧のみ3営業窓口閲覧のみ3請求窓口閲覧のみ3"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "not toContainText" getByRole('navigation', { name: '受信箱' }) with timeout 5000ms
+      - waiting for getByRole('navigation', { name: '受信箱' })
+        14 × locator resolved to <nav aria-label="受信箱">…</nav>
+           - unexpected value "受信箱すべての許可された受信箱9サポート窓口閲覧のみ3営業窓口閲覧のみ3請求窓口閲覧のみ3"
+
+
+      90 |   const sidebar = page.getByRole('navigation', { name: '受信箱' });
+      91 |   await expect(sidebar).toContainText('請求窓口');
+    > 92 |   await expect(sidebar).not.toContainText('営業窓口');
+         |                             ^
+      93 |
+      94 |   await page.locator('button[data-mailbox-id="mbx-support"]').click();
+      95 |   await openThread(page, 'ログインできません');
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:92:29
+
+    Error Context: .tmp\playwright-results\app-viewer-has-read-only-a-68807-mailboxes-search-and-labels-chromium\error-context.md
+
+
+[8/371] [chromium] › tests\e2e\app.spec.ts:127:1 › malicious synthetic HTML is inert: no scripts, events, forms, remote loads or navigation
+[9/371] [chromium] › tests\e2e\app.spec.ts:156:1 › failure, retry and cancel keep the previous state
+  6) [chromium] › tests\e2e\app.spec.ts:156:1 › failure, retry and cancel keep the previous state ──
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByTestId('thread-count')
+    Expected: "全 6 件中 1–5 件"
+    Received: "全 9 件中 1–9 件"
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveText" getByTestId('thread-count') with timeout 5000ms
+      - waiting for getByTestId('thread-count')
+        13 × locator resolved to <p class="count" data-testid="thread-count">全 9 件中 1–9 件</p>
+           - unexpected value "全 9 件中 1–9 件"
+
+
+      156 | test('failure, retry and cancel keep the previous state', async ({ page, request }) => {
+      157 |   await loginAs(page, 'u-editor-a');
+    > 158 |   await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 1–5 件');
+          |                                                  ^
+      159 |   // Faults are armed by the demo administrator in a separate API session.
+      160 |   await expect(page.locator('details.fault-panel')).toHaveCount(0);
+      161 |
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:158:50
+
+    Error Context: .tmp\playwright-results\app-failure-retry-and-cancel-keep-the-previous-state-chromium\error-context.md
+
+
+[10/371] [chromium] › tests\e2e\app.spec.ts:200:1 › conflicting edit is rejected and the newer state is shown
+[11/371] [chromium] › tests\e2e\app.spec.ts:218:1 › invalid input is rejected with messages and without losing state
+[12/371] [chromium] › tests\e2e\app.spec.ts:236:1 › demo admin revokes access, syncs the mock connector idempotently and recovers from a connector failure
+  7) [chromium] › tests\e2e\app.spec.ts:236:1 › demo admin revokes access, syncs the mock connector idempotently and recovers from a connector failure 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('thread-not-found')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByTestId('thread-not-found') with timeout 5000ms
+      - waiting for getByTestId('thread-not-found')
+
+
+      264 |   await expect(page.getByRole('navigation', { name: '受信箱' })).not.toContainText('請求窓口');
+      265 |   await page.goto(`/#/all?thread=${billingThread}`);
+    > 266 |   await expect(page.getByTestId('thread-not-found')).toBeVisible();
+          |                                                      ^
+      267 |
+      268 |   await loginAs(page, 'u-editor-a');
+      269 |   await expect(page.getByTestId('thread-count')).toHaveText('全 7 件中 1–5 件');
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:266:54
+
+    Error Context: .tmp\playwright-results\app-demo-admin-revokes-acc-ae82d-rs-from-a-connector-failure-chromium\error-context.md
+
+
+[13/371] [chromium] › tests\e2e\app.spec.ts:278:1 › sample reset and fault simulation are offered only to the demo administrator
+  8) [chromium] › tests\e2e\app.spec.ts:278:1 › sample reset and fault simulation are offered only to the demo administrator 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: locator('button.thread').filter({ has: locator('.subject').filter({ hasText: '見積もりの依頼' }) })
+    Expected substring: "未対応"
+    Received string:    "取引先サンプル19/1 13:00見積もりの依頼営業窓口営業窓口 ご担当者様 標準プラン 10 ライセンスの見積もりをお願いします。 取引先サンプル1 ※これは動作確認用に合成したテスト用メールです。実在の人物・組織とは関係ありません。"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "toContainText" locator('button.thread').filter({ has: locator('.subject').filter({ hasText: '見積もりの依頼' }) }) with timeout 5000ms
+      - waiting for locator('button.thread').filter({ has: locator('.subject').filter({ hasText: '見積もりの依頼' }) })
+        14 × locator resolved to <button type="button" data-thread-id="th_58446cef2afb1958" class="row-open thread  is-unhandled">…</button>
+           - unexpected value "取引先サンプル19/1 13:00見積もりの依頼営業窓口営業窓口 ご担当者様 標準プラン 10 ライセンスの見積もりをお願いします。 取引先サンプル1 ※これは動作確認用に合成したテスト用メールです。実在の人物・組織とは関係ありません。"
+
+
+      303 |
+      304 |   await loginAs(page, 'u-editor-a');
+    > 305 |   await expect(threadButton(page, '見積もりの依頼')).toContainText('未対応');
+          |                                               ^
+      306 | });
+      307 |
+      308 | test('assignment does not grant access', async ({ page }) => {
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\app.spec.ts:305:47
+
+    Error Context: .tmp\playwright-results\app-sample-reset-and-fault-9c7ee-y-to-the-demo-administrator-chromium\error-context.md
+
+
+[14/371] [chromium] › tests\e2e\app.spec.ts:308:1 › assignment does not grant access
+[15/371] [chromium] › tests\e2e\app.spec.ts:330:1 › common tabs and the home screen; on a phone the list and the opened thread take turns
+[16/371] [chromium] › tests\e2e\books-b.spec.ts:59:1 › 現金: switched on from 科目と設定, a movement out, one of 100,000 yen checked and one sent back by the person who watched
+[17/371] [chromium] › tests\e2e\books-b.spec.ts:147:1 › 現金: a count of the safe against the book, the reason of a difference, the cash book
+[18/371] [chromium] › tests\e2e\books-b.spec.ts:184:3 › on a phone (375px, touch) › every view fits the width and every control is 44px high, with its forms and errors open
+[19/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:65:3 › before the switch (版 1) › a file chosen fills the entry, and is attached once the journal is saved
+[20/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:82:3 › before the switch (版 1) › what was typed stays: only the untouched fields take the file’s values
+[21/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:96:3 › before the switch (版 1) › an attach that fails leaves one journal and says where to attach the file
+[22/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:115:5 › before the switch (版 1) › on a phone (375px, touch) › the list of files and the chosen one fit the width
+[23/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:132:3 › after the switch (版 2, port 5483) › a file chosen in the transaction’s form is attached to the transaction
+[24/371] [chromium] › tests\e2e\books-entry-filebox.spec.ts:147:3 › after the switch (版 2, port 5483) › 証憑’s own 記帳して添付 makes a transaction with the file’s values
+[25/371] [chromium] › tests\e2e\books-entry-receipts.spec.ts:34:1 › a receipt chosen in the form is on the saved journal and its row
+[26/371] [chromium] › tests\e2e\books-entry-receipts.spec.ts:48:1 › a receipt that could not be sent: one journal, the reason, and it is added from the opened journal
+[27/371] [chromium] › tests\e2e\books-entry-receipts.spec.ts:64:1 › editing a journal shows no picker, and 続けて記帳する starts without the last files
+[28/371] [chromium] › tests\e2e\books-entry-receipts.spec.ts:83:3 › on a phone (375px, touch) › the form with a file chosen fits the width
+[29/371] [chromium] › tests\e2e\books-filebox.spec.ts:39:1 › 証憑: put a photo in, describe it, 記帳して添付; then attach another to that journal
+[30/371] [chromium] › tests\e2e\books-filebox.spec.ts:111:3 › 証憑: an opened PDF is shown in the page where the browser can (pdfViewerEnabled=true), with the link to a new tab
+[31/371] [chromium] › tests\e2e\books-filebox.spec.ts:111:3 › 証憑: an opened PDF is shown in the page where the browser can (pdfViewerEnabled=false), with the link to a new tab
+[32/371] [chromium] › tests\e2e\books-filebox.spec.ts:161:1 › 証憑: a PDF shows its first page in the list — drawn when put in, and filled in for one put in without
+[33/371] [chromium] › tests\e2e\books-filebox.spec.ts:184:1 › 証憑: set a file aside (対象外) and bring it back
+[34/371] [chromium] › tests\e2e\books-p1fix.spec.ts:25:3 › before the switch (port 5479) › a part switched on in the settings shows its section at once, and hides it when switched off
+[35/371] [chromium] › tests\e2e\books-p1fix.spec.ts:41:3 › after the switch (port 5483) › the settings point to 期首と締め instead of the old book’s 期首残高
+[36/371] [chromium] › tests\e2e\books-p1rep.spec.ts:43:1 › 版 2 の残高と予算: balances, budget, the cash book with its paper sheet, 未収・未払, the balance sheet
+[37/371] [chromium] › tests\e2e\books-p1rep.spec.ts:103:1 › 版 2 の期首: changed with a reason (refused without one), recorded, and put back
+[38/371] [chromium] › tests\e2e\books-p1rep.spec.ts:131:1 › 版 2 の残高と予算: 会計を見る reads without the buttons that change things
+[39/371] [chromium] › tests\e2e\books-p1rep.spec.ts:144:3 › on a phone (375px, touch) › every view fits the width and every control is 44px high, with its forms and errors open
+[40/371] [chromium] › tests\e2e\books-p1tx.spec.ts:48:1 › the single-entry book: listed newest first, an entry made appears, and it is withdrawn with a reason
+[41/371] [chromium] › tests\e2e\books-p1tx.spec.ts:88:1 › a reader sees the list and an opened transaction, without the buttons that write
+[42/371] [chromium] › tests\e2e\books-p1tx.spec.ts:97:1 › a transaction the claims made: changed on their screen (the buttons say why), its 科目 here
+[43/371] [chromium] › tests\e2e\books-p1tx.spec.ts:155:3 › on a phone (375px, touch) › the list, the form and the opened transaction fit, and an entry is made and withdrawn by tapping
+[44/371] [chromium] › tests\e2e\books-p1y.spec.ts:193:1 › 版 2 の弥生: preview, a bridge chosen, the export saved, and 弥生で手で直す
+[45/371] [chromium] › tests\e2e\books-p1y.spec.ts:298:1 › 版 2 の弥生から取り込む: the preview, every choice, a refused choice, a 409, the import and its record
+[46/371] [chromium] › tests\e2e\books-p1y.spec.ts:491:1 › a file written to 弥生, read back, imports nothing: only 弥生’s keys of what was sent from here are kept
+[47/371] [chromium] › tests\e2e\books-p1y.spec.ts:553:3 › on a phone (375px, touch) › the preview, the bridges, the export and its file, and 弥生で手で直す fit and are done by tapping
+[48/371] [chromium] › tests\e2e\books-p1y.spec.ts:596:3 › on a phone (375px, touch) › the import, its choices, the import done and the opening balances fit and are done by tapping
+[49/371] [chromium] › tests\e2e\books-pv.spec.ts:182:1 › deciding the mismatches: a pairing only when the total fits, an opening item’s 科目, a proposal confirmed, then one save of every decision
+[50/371] [chromium] › tests\e2e\books-pv.spec.ts:290:1 › the demo’s own preview opens for 会計の確定 only while the part is on
+[51/371] [chromium] › tests\e2e\books-pv.spec.ts:313:3 › on a phone (375px, touch) › everything fits the width and every control is 44px high, through a choice and the save
+[52/371] [chromium] › tests\e2e\books-settle-items.spec.ts:73:1 › 清算済にする from the line: the form, Esc, the transaction made, the line gone, the record; put back after
+[53/371] [chromium] › tests\e2e\books-settle-items.spec.ts:139:1 › 取り消す asks for a reason before anything is sent; 会計を見る sees no buttons
+[54/371] [chromium] › tests\e2e\books-settle-items.spec.ts:169:3 › on a phone (375px, touch) › the line’s buttons and both forms fit the width, every control 44px high
+[55/371] [chromium] › tests\e2e\books-tabs.spec.ts:15:1 › the accounting section starts at やること, and a waiting claim leads to its screen
+[56/371] [chromium] › tests\e2e\books-tabs.spec.ts:45:1 › やること says when the counts could not be read, and reads them again
+[57/371] [chromium] › tests\e2e\books-tabs.spec.ts:59:1 › on a phone the row is one line inside its own scroll, with the current tab in view
+[58/371] [chromium] › tests\e2e\books-tabs.spec.ts:74:1 › the way of a deposit: 入金確認 then 入金から記帳, side by side, each with the two steps on top
+[59/371] [chromium] › tests\e2e\books-tabs.spec.ts:95:1 › a deposit confirmed in 入金確認 waits at ② at once, is booked there, and leaves the counts
+[60/371] [chromium] › tests\e2e\books-tx-receipts.spec.ts:31:1 › a receipt chosen in the form is on the saved transaction and its row
+[61/371] [chromium] › tests\e2e\books-tx-receipts.spec.ts:44:1 › a receipt that could not be sent: one transaction, the reason, and it is added from the opened transaction
+[62/371] [chromium] › tests\e2e\books-tx-receipts.spec.ts:64:3 › on a phone (375px, touch) › the form with a file chosen fits the width
+[63/371] [chromium] › tests\e2e\books-ux.spec.ts:45:1 › one year across 会計: the payments screen follows the year chosen in the books, and back
+[64/371] [chromium] › tests\e2e\books-ux.spec.ts:66:1 › checking claims: the receipt photo is shown, and approving opens the next claim waiting
+[65/371] [chromium] › tests\e2e\books-ux.spec.ts:99:1 › a claim of the accountant: no approve button, and the next-claim step skips it (paying it back is refused by the server: books-http.test.ts)
+[66/371] [chromium] › tests\e2e\books-ux.spec.ts:133:1 › a claim form keeps the receipts of two picks, each can be taken off, and they are sent with the claim
+[67/371] [chromium] › tests\e2e\books-ux.spec.ts:156:1 › 記帳 offers the committee departments in 部局 and still takes another name
+[68/371] [chromium] › tests\e2e\bot.spec.ts:16:1 › the Bot tab sits between 受信箱 and 設定 and opens the question screen
+[69/371] [chromium] › tests\e2e\bot.spec.ts:28:1 › ask: similar earlier questions before sending, progress, the answer as text, and the recent list
+[70/371] [chromium] › tests\e2e\bot.spec.ts:52:1 › mail: recipient and purpose make a draft sent as a /doc job; the subject and the body are shown with copy buttons
+[71/371] [chromium] › tests\e2e\bot.spec.ts:113:1 › mail: the mail being answered is under 詳細; over the limit it is refused there, with 詳細 opened, and is not cut
+[72/371] [chromium] › tests\e2e\bot.spec.ts:140:1 › mail: the 文書 screen lists a mail draft as "相手 宛：要件"
+[73/371] [chromium] › tests\e2e\bot.spec.ts:151:1 › reminders: overdue and today are marked in text, add, done, and delete asks once inline
+[74/371] [chromium] › tests\e2e\bot.spec.ts:184:1 › candidates: approve from the Bot buttons; returning needs a comment
+[75/371] [chromium] › tests\e2e\bot.spec.ts:206:1 › candidates: 未起票のもの shows only the waiting candidates, and says so when none is left
+[76/371] [chromium] › tests\e2e\bot.spec.ts:225:1 › candidates: 今すぐ抽出する starts a run, waits while it runs, and the new candidate appears
+[77/371] [chromium] › tests\e2e\bot.spec.ts:247:1 › candidates: a run already asked for holds the button; a stalled one can be asked again
+[78/371] [chromium] › tests\e2e\bot.spec.ts:262:1 › candidates: no run button from an older Bot; a Bot that cannot start a run says so
+[79/371] [chromium] › tests\e2e\bot.spec.ts:276:1 › image: the picture is shown with a download; the AI usage is said
+[80/371] [chromium] › tests\e2e\bot.spec.ts:289:1 › image: while the picture feature is postponed (off) its tab is absent and its address shows the questions
+[81/371] [chromium] › tests\e2e\bot.spec.ts:298:1 › a Bot host that does not answer keeps the waiting jobs visible and says so
+[82/371] [chromium] › tests\e2e\bot.spec.ts:308:1 › home: one request for the Bot card, its counts, and the link into the Bot tab
+[83/371] [chromium] › tests\e2e\bot.spec.ts:319:1 › home: the Bot card is hidden while the feature is off
+[84/371] [chromium] › tests\e2e\bot.spec.ts:326:1 › home: a failure is shown with retry and never as a zero
+[85/371] [chromium] › tests\e2e\bot.spec.ts:335:1 › phone widths: no horizontal scroll on the Bot screens and the module tabs, and 44px touch targets
+[86/371] [chromium] › tests\e2e\bot.spec.ts:371:1 › the AI line: model, three windows, and a plain warning near a limit; nothing from an older Bot
+[87/371] [chromium] › tests\e2e\bot.spec.ts:392:1 › the AI line says the AI is stopped when a window is used up, and fits a phone
+[88/371] [chromium] › tests\e2e\bot.spec.ts:410:1 › the AI model: an officer switches in place, sees who switched, and can undo
+[89/371] [chromium] › tests\e2e\bot.spec.ts:435:1 › the AI model: members who are not officers see the last switch but no way to switch
+[90/371] [chromium] › tests\e2e\bot.spec.ts:444:1 › the AI model: a refusal is said beside the list, which stays open; it fits a phone
+[91/371] [chromium] › tests\e2e\calendar-tab.spec.ts:37:1 › the calendar is a tab of its own, after the tasks, and shows the deadlines over the whole width
+[92/371] [chromium] › tests\e2e\calendar-tab.spec.ts:57:1 › a deadline opens its task beside the calendar, which keeps its month; 閉じる and Back work
+[93/371] [chromium] › tests\e2e\calendar-tab.spec.ts:81:1 › on a phone the task opens in place of the calendar, and the way back returns to the same week
+[94/371] [chromium] › tests\e2e\calendar-tab.spec.ts:98:1 › an older link to a day of the calendar under the tasks tab opens the calendar tab on that day
+[95/371] [chromium] › tests\e2e\calendar-tab.spec.ts:107:1 › the tasks tab has no calendar view any more, and a browser that kept it opens the list
+[96/371] [chromium] › tests\e2e\compose-dock.spec.ts:67:1 › new mail is written in a window while other mail is read; it is kept as a draft and opens again from 下書き
+[97/371] [chromium] › tests\e2e\compose-dock.spec.ts:148:1 › on a very wide screen the window is at the bottom right, with the open mail readable beside it
+[98/371] [chromium] › tests\e2e\compose-dock.spec.ts:162:1 › the window stays over other tabs, files are not kept in a draft and are named to attach again
+[99/371] [chromium] › tests\e2e\compose-dock.spec.ts:189:1 › 破棄 removes the mail and its draft at once, with 元に戻す; opening new mail keeps the one being written
+[100/371] [chromium] › tests\e2e\compose-dock.spec.ts:232:1 › a draft sent or discarded elsewhere is kept again as a new draft with a new send token
+[101/371] [chromium] › tests\e2e\compose-dock.spec.ts:257:1 › a window opened to someone and closed untouched keeps no draft; the keyboard goes back to メールを送信
+[102/371] [chromium] › tests\e2e\compose-dock.spec.ts:269:1 › a draft saved elsewhere first says so, and can be saved over on purpose
+[103/371] [chromium] › tests\e2e\compose-dock.spec.ts:289:1 › on a phone the window fills the screen and folds into a bar, so mail can be read and the writing goes on
+[104/371] [chromium] › tests\e2e\compose-dock.spec.ts:328:3 › a server without drafts › keeps the text in memory, says it is not saved, and asks before closing
+[105/371] [chromium] › tests\e2e\contacts.spec.ts:124:1 › from home: search, open a contact, call and write mail to it
+[106/371] [chromium] › tests\e2e\contacts.spec.ts:162:1 › contacts are a tab on every width, and the rows per page can be chosen and are remembered
+[107/371] [chromium] › tests\e2e\contacts.spec.ts:221:1 › the list filters by category and tag on a wide screen; an edit is saved
+[108/371] [chromium] › tests\e2e\contacts.spec.ts:244:1 › a sender is added from the thread, with errors shown at the field
+[109/371] [chromium] › tests\e2e\contacts.spec.ts:270:1 › the mail form offers addresses from the contacts
+[110/371] [chromium] › tests\e2e\contacts.spec.ts:302:1 › an access administrator imports a checked list after a dry run, and deletes
+[111/371] [chromium] › tests\e2e\contacts.spec.ts:329:1 › members without the administrator role see no delete, import or export
+[112/371] [chromium] › tests\e2e\department-roles.spec.ts:75:1 › a master picks a department for a role, sees whose departments change, and saves the whole table
+[113/371] [chromium] › tests\e2e\department-roles.spec.ts:111:1 › a name the app cannot use is pointed out at the row, and nothing can be saved until it is changed
+[114/371] [chromium] › tests\e2e\department-roles.spec.ts:132:1 › is not listed for anyone the server answers 404
+[115/371] [chromium] › tests\e2e\email-login.spec.ts:53:1 › a code sent to the registered address signs in from the sign-in screen
+[116/371] [chromium] › tests\e2e\email-login.spec.ts:95:1 › the way back keeps the address, and a server without it shows the student ID only
+[117/371] [chromium] › tests\e2e\email-login.spec.ts:128:1 › access administrators register addresses from the roster: check, apply, remove
+[118/371] [chromium] › tests\e2e\email-login.spec.ts:188:1 › the own account shows the registered address; a server that is off says so to administrators
+[119/371] [chromium] › tests\e2e\email-login.spec.ts:197:1 › a member changes their own address: password, then the code sent to the new address (phone width)
+[120/371] [chromium] › tests\e2e\envelope.spec.ts:48:1 › not signed in, the envelope tool says to sign in and shows nothing of the tool
+[121/371] [chromium] › tests\e2e\envelope.spec.ts:57:1 › a member opens the envelope tool from the 印刷 tab, reads a list and makes the PDF of the envelopes
+[122/371] [chromium] › tests\e2e\gatchan.spec.ts:38:1 › not signed in, GATCHAN says to sign in and shows nothing of the tool
+[123/371] [chromium] › tests\e2e\gatchan.spec.ts:47:1 › a member opens GATCHAN from the 印刷 tab and saves the tiled PDF of a poster
+[124/371] [chromium] › tests\e2e\head-room.spec.ts:33:3 › on a 1440×900 screen the mail list's last thread shows without scrolling the page
+[125/371] [chromium] › tests\e2e\head-room.spec.ts:33:3 › on a 1024×700 screen the mail list's last thread shows without scrolling the page
+[126/371] [chromium] › tests\e2e\head-room.spec.ts:42:1 › the room stays as measured while the page is scrolled far down, and follows a notice above the tabs
+[127/371] [chromium] › tests\e2e\head-room.spec.ts:64:1 › on a narrow screen, where the page itself scrolls, the list ends without the room
+[128/371] [chromium] › tests\e2e\home-task-summary.spec.ts:10:1 › home counts, department link, date detail and phone layout
+  9) [chromium] › tests\e2e\home-task-summary.spec.ts:10:1 › home counts, department link, date detail and phone layout 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByTestId('task-remaining-total')
+    Expected: "12件"
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" getByTestId('task-remaining-total') with timeout 5000ms
+      - waiting for getByTestId('task-remaining-total')
+
+
+      14 |   await page.goto('/#/home');
+      15 |   const home = page.getByTestId('home-tasks');
+    > 16 |   await expect(page.getByTestId('task-remaining-total')).toHaveText('12件');
+         |                                                          ^
+      17 |   await expect(page.getByTestId('task-deadline-overdue')).toHaveText('2件');
+      18 |   await expect(page.getByTestId('remaining-ws-planning')).toHaveText('7');
+      19 |   expect(summaries).toBe(1); expect(lists).toBe(0);
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\home-task-summary.spec.ts:16:58
+
+    Error Context: .tmp\playwright-results\home-task-summary-home-cou-5f9ff-ate-detail-and-phone-layout-chromium\error-context.md
+
+
+[129/371] [chromium] › tests\e2e\home-task-summary.spec.ts:36:1 › failure preserves old counts and exposes retry; refresh retrieves current counts
+  10) [chromium] › tests\e2e\home-task-summary.spec.ts:36:1 › failure preserves old counts and exposes retry; refresh retrieves current counts 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByTestId('task-remaining-total')
+    Expected: "12件"
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" getByTestId('task-remaining-total') with timeout 5000ms
+      - waiting for getByTestId('task-remaining-total')
+
+
+      41 |   });
+      42 |   await page.goto('/#/home');
+    > 43 |   await expect(page.getByTestId('task-remaining-total')).toHaveText('12件');
+         |                                                          ^
+      44 |   await page.getByRole('button', { name: '再読み込み' }).click();
+      45 |   await expect(page.getByTestId('home-tasks').getByRole('alert')).toBeVisible();
+      46 |   await expect(page.getByTestId('task-remaining-total')).toHaveText('12件');
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\home-task-summary.spec.ts:43:58
+
+    Error Context: .tmp\playwright-results\home-task-summary-failure--dd7f7-sh-retrieves-current-counts-chromium\error-context.md
+
+
+[130/371] [chromium] › tests\e2e\home-task-summary.spec.ts:52:1 › department hierarchy, multi-department explanation and 320px phone
+[131/371] [chromium] › tests\e2e\line-attach.spec.ts:33:1 › a broadcast takes several images and a file, the period is chosen, and the confirmation shows the links
+[132/371] [chromium] › tests\e2e\line-attach.spec.ts:105:1 › the reply in a conversation saves the images and the file with the draft and asks with the period
+[133/371] [chromium] › tests\e2e\line-labels.spec.ts:20:1 › labels are set from a LINE row: a category, a typed name, a name used before and a ledger name
+[134/371] [chromium] › tests\e2e\line-labels.spec.ts:83:1 › a label changed by someone else first is not overwritten from the row
+[135/371] [chromium] › tests\e2e\line-labels.spec.ts:109:1 › a reader without the right to change the handling sees the labels but no button
+[136/371] [chromium] › tests\e2e\line-last-read.spec.ts:45:3 › desktop: opens at the latest first, then just below the last row read
+[137/371] [chromium] › tests\e2e\line-last-read.spec.ts:45:3 › phone: opens at the latest first, then just below the last row read
+[138/371] [chromium] › tests\e2e\line-last-read.spec.ts:107:1 › another device of the same person opens at the place read on the first
+[139/371] [chromium] › tests\e2e\line-last-read.spec.ts:135:1 › the list shows how many messages came since the person last read, and opening the conversation clears it
+[140/371] [chromium] › tests\e2e\line-send.spec.ts:24:1 › the official LINE is sent like a mail: pick by name, check, go back to edit, check again, send once
+[141/371] [chromium] › tests\e2e\line-send.spec.ts:84:1 › with many people: narrow by name, pick with the mouse, remove a chip, pick from the list, or send to everyone
+[142/371] [chromium] › tests\e2e\line-send.spec.ts:155:1 › people picked by label: press a label, untick one, put the rest in, narrow with a second label, take back
+[143/371] [chromium] › tests\e2e\line-send.spec.ts:217:1 › on a phone, labels are picked with the finger and the form does not spill sideways
+[144/371] [chromium] › tests\e2e\line-send.spec.ts:236:1 › the Bot proofreads the LINE message being written, without the people’s names or IDs
+[145/371] [chromium] › tests\e2e\line-send.spec.ts:262:1 › on a phone the form works with taps only: open from above the list, tap a person, check
+[146/371] [chromium] › tests\e2e\line-send.spec.ts:282:1 › the committee's short signature is at the end from the start; the signature alone is not a message
+[147/371] [chromium] › tests\e2e\line.spec.ts:24:1 › editor sees email and LINE on their own tabs, previews the exact reply, edits require re-confirmation, and one mock send is recorded
+[148/371] [chromium] › tests\e2e\line.spec.ts:89:1 › the status is set from the LINE list row and from the top of the conversation, as for mail
+[149/371] [chromium] › tests\e2e\line.spec.ts:116:1 › read-only viewer cannot reply, legacy history is read-only, and users without LINE access see nothing
+[150/371] [chromium] › tests\e2e\line.spec.ts:150:1 › an editor names a conversation and shows a history conversation inside a 1:1 conversation, then undoes both
+[151/371] [chromium] › tests\e2e\line.spec.ts:191:1 › administrator manages LINE grants and releases synthetic events without reading contents; unsend hides the text
+[152/371] [chromium] › tests\e2e\line.spec.ts:208:1 › a LINE reply starts with the committee short signature, which alone is not a message, and a saved draft gets no second one
+[153/371] [chromium] › tests\e2e\login-activity.spec.ts:53:1 › the last access is shown next to the last sign-in
+[154/371] [chromium] › tests\e2e\mail-access.spec.ts:62:1 › a tick shows at once while the save is slow, and the other ticks stay usable
+[155/371] [chromium] › tests\e2e\mail-access.spec.ts:80:1 › a failed save goes back and says so on its row
+[156/371] [chromium] › tests\e2e\mail-access.spec.ts:90:1 › a department grant covers its members, who show it as 部局 and cannot untick it there
+[157/371] [chromium] › tests\e2e\mail-approval.spec.ts:119:1 › a member whose mail needs an approval asks for it from the compose form and sees it wait
+[158/371] [chromium] › tests\e2e\mail-approval.spec.ts:168:1 › a reviewer opens the waiting mail from the side bar, changes it, and approves it after the confirmation tick
+[159/371] [chromium] › tests\e2e\mail-approval.spec.ts:216:1 › the author changes a returned mail in the compose form, keeps its file, and asks again
+[160/371] [chromium] › tests\e2e\mail-approval.spec.ts:243:1 › the grants screen has the review tick for people and departments and the 承認必須 tick for people who can send
+[161/371] [chromium] › tests\e2e\mail-approval.spec.ts:296:1 › the grants screen sets 承認必須 for the picked people in every mailbox at once, and undoes exactly that
+[162/371] [chromium] › tests\e2e\mail-collaboration.spec.ts:78:1 › member labels and assigns mail, clears both, and keeps notes restricted
+[163/371] [chromium] › tests\e2e\mail-collaboration.spec.ts:103:1 › conflict shows the newer data without overwriting another member, then saves only labels
+[164/371] [chromium] › tests\e2e\mail-collaboration.spec.ts:120:1 › member sets the status without a grant from the top of the thread and the list
+[165/371] [chromium] › tests\e2e\mail-collaboration.spec.ts:157:1 › mailbox editor retains the status and internal-note controls
+[166/371] [chromium] › tests\e2e\mail-collaboration.spec.ts:171:1 › shows the mail's own images at once and those on other servers after the button
+[167/371] [chromium] › tests\e2e\mail-send.spec.ts:93:1 › a member with a send grant replies from the thread after checking what will be sent
+[168/371] [chromium] › tests\e2e\mail-send.spec.ts:135:1 › reply to all keeps the other recipients; new mail checks addresses and carries attachments
+[169/371] [chromium] › tests\e2e\mail-send.spec.ts:182:1 › recipients picked by label: contacts tags into BCC, mail labels into 宛先, the limit kept, and taken back
+[170/371] [chromium] › tests\e2e\mail-send.spec.ts:273:1 › new mail can name a reply-to address other than From; it shows when checking, and one outside is pointed out
+[171/371] [chromium] › tests\e2e\mail-send.spec.ts:310:1 › a reply-to address that is From itself is not sent
+[172/371] [chromium] › tests\e2e\mail-send.spec.ts:328:1 › sending has its own place apart from the mailboxes: the side column on a wide screen, above the list on a narrow one
+[173/371] [chromium] › tests\e2e\mail-send.spec.ts:360:1 › a send that may have gone out cannot be sent again from the form
+[174/371] [chromium] › tests\e2e\mail-send.spec.ts:373:1 › replies to the committee own mail go back to its recipients, never to our own addresses or the archive
+[175/371] [chromium] › tests\e2e\mail-send.spec.ts:392:1 › a reply to mail from another committee address goes to that address
+[176/371] [chromium] › tests\e2e\mail-send.spec.ts:399:1 › without a send grant there is no reply or new mail button
+[177/371] [chromium] › tests\e2e\mail-send.spec.ts:407:1 › a reply drafted by the Bot in the reply form: asked for from the thread, put into the form, undone, and checked
+[178/371] [chromium] › tests\e2e\mail-send.spec.ts:483:1 › a reply is written in the compose window beside its thread, kept as a draft, and still answers its message when opened again
+[179/371] [chromium] › tests\e2e\mail-send.spec.ts:539:1 › new mail: the Bot draft form is folded to one line, takes 相手 from 宛先, and keeps the recipients when the draft is put in
+[180/371] [chromium] › tests\e2e\mail-send.spec.ts:568:1 › the Bot tab keeps the record of the drafts; those who can send are sent to the mail form, and a draft opens as new mail
+[181/371] [chromium] › tests\e2e\mail-send.spec.ts:600:1 › the Bot tab: those who can send never see the old form, not even while the mailbox status is still coming
+[182/371] [chromium] › tests\e2e\mail-send.spec.ts:618:1 › the Bot tab tells those who can send when the Bot cannot make drafts now
+[183/371] [chromium] › tests\e2e\mail-send.spec.ts:626:1 › the reply form says the Bot cannot draft now when its documents are off
+[184/371] [chromium] › tests\e2e\mail-send.spec.ts:642:1 › the checks before sending list a wrong weekday, a missing signature and an attachment not attached
+[185/371] [chromium] › tests\e2e\mail-send.spec.ts:661:1 › the Bot proofreads and fact-checks the mail being written, without the addresses
+[186/371] [chromium] › tests\e2e\mail-send.spec.ts:696:1 › with the committee signature: a reply and new mail start with it, another From keeps it, and it is sent
+[187/371] [chromium] › tests\e2e\mail-send.spec.ts:723:1 › one's own signatures (2026-12-07): written in the settings, the one to start with chosen, switched in the form and sent
+[188/371] [chromium] › tests\e2e\mail-send.spec.ts:796:1 › the settings set the title and the own address of the signature, with a preview of both
+[189/371] [chromium] › tests\e2e\mail-sent.spec.ts:74:1 › a member without sending opens 送信箱 from the side column and reads what was sent, opening a thread beside it
+[190/371] [chromium] › tests\e2e\mail-sent.spec.ts:155:1 › on a phone, 送信箱 is above the list, a thread opens over it and goes back to it
+[191/371] [chromium] › tests\e2e\mail-sent.spec.ts:177:1 › an older server without 送信箱 shows no entry, and a link to it opens the mailboxes
+[192/371] [chromium] › tests\e2e\member-names.spec.ts:88:1 › a master fills in the members without a name one after another, and each row stays where it was
+[193/371] [chromium] › tests\e2e\member-names.spec.ts:129:1 › a name is found, put right, taken out and put back; a name of someone who left can be taken out
+[194/371] [chromium] › tests\e2e\member-names.spec.ts:164:1 › the Enter that ends a conversion of the IME does not save
+[195/371] [chromium] › tests\e2e\member-names.spec.ts:179:1 › a conflict keeps what was typed and reads the list again
+[196/371] [chromium] › tests\e2e\member-names.spec.ts:194:1 › is not listed for anyone the server answers 404
+[197/371] [chromium] › tests\e2e\nav-tabs.spec.ts:34:3 › on a screen 1440px wide every module is a tab on one line, with its icon, one press away
+[198/371] [chromium] › tests\e2e\nav-tabs.spec.ts:34:3 › on a screen 1280px wide every module is a tab on one line, with its icon, one press away
+[199/371] [chromium] › tests\e2e\nav-tabs.spec.ts:34:3 › on a screen 1024px wide every module is a tab on one line, without its icon, one press away
+[200/371] [chromium] › tests\e2e\nav-tabs.spec.ts:34:3 › on a screen 920px wide every module is a tab on one line, without its icon, one press away
+[201/371] [chromium] › tests\e2e\nav-tabs.spec.ts:66:1 › the tabs stay at the top while the page scrolls, and what sticks under them starts where they end
+[202/371] [chromium] › tests\e2e\nav-tabs.spec.ts:81:1 › by keyboard: the tabs in their order, each opened with Enter, the focus drawn inside the row
+[203/371] [chromium] › tests\e2e\nav-tabs.spec.ts:101:3 › on a phone 375px wide the row scrolls sideways at 14px, and the module shown is brought into view
+[204/371] [chromium] › tests\e2e\nav-tabs.spec.ts:101:3 › on a phone 320px wide the row scrolls sideways at 14px, and the module shown is brought into view
+[205/371] [chromium] › tests\e2e\nav-tabs.spec.ts:139:1 › rental stopped and no password book: their tabs go and the rest keep their order
+[206/371] [chromium] › tests\e2e\nav-tabs.spec.ts:168:1 › the rental screen: the same row of tabs, its own marked, and on a phone its tab brought into view
+[207/371] [chromium] › tests\e2e\print-no-viewer.spec.ts:20:1 › without a PDF viewer the screen says the print dialog did not open
+[208/371] [chromium] › tests\e2e\proxy.spec.ts:23:3 › mapped editor › sees the authenticated user, only permitted mailboxes, and can add a note
+  11) [chromium] › tests\e2e\proxy.spec.ts:23:3 › mapped editor › sees the authenticated user, only permitted mailboxes, and can add a note 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: getByRole('navigation', { name: '受信箱' })
+    Expected substring: "サポート窓口"
+    Received string:    "受信箱すべての許可された受信箱受信箱を読み込めませんでした: 現役委員であることを確認できません。（前回の内容を表示しています）再試行閲覧を許可された受信箱はありません。"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "toContainText" getByRole('navigation', { name: '受信箱' }) with timeout 5000ms
+      - waiting for getByRole('navigation', { name: '受信箱' })
+        14 × locator resolved to <nav aria-label="受信箱">…</nav>
+           - unexpected value "受信箱すべての許可された受信箱受信箱を読み込めませんでした: 現役委員であることを確認できません。（前回の内容を表示しています）再試行閲覧を許可された受信箱はありません。"
+
+
+      29 |
+      30 |     const sidebar = page.getByRole('navigation', { name: '受信箱' });
+    > 31 |     await expect(sidebar).toContainText('サポート窓口');
+         |                           ^
+      32 |     await expect(sidebar).toContainText('営業窓口');
+      33 |     await expect(sidebar).not.toContainText('請求窓口');
+      34 |
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\proxy.spec.ts:31:27
+
+    Error Context: .tmp\playwright-results\proxy-mapped-editor-sees-t-e06be-ailboxes-and-can-add-a-note-chromium\error-context.md
+
+
+[209/371] [chromium] › tests\e2e\proxy.spec.ts:48:3 › mapped administrator › gets access administration and mock sync but no demo reset, fault or persona controls
+[210/371] [chromium] › tests\e2e\proxy.spec.ts:72:5 › session mode not confirmed › server error shows a neutral banner, never mock authentication, and no operations
+[211/371] [chromium] › tests\e2e\proxy.spec.ts:72:5 › session mode not confirmed › cross-origin refusal shows a neutral banner, never mock authentication, and no operations
+[212/371] [chromium] › tests\e2e\proxy.spec.ts:72:5 › session mode not confirmed › network failure shows a neutral banner, never mock authentication, and no operations
+[213/371] [chromium] › tests\e2e\proxy.spec.ts:94:7 › missing or unmapped identity › identity (none) › shows no mail, persona list or demo controls
+[214/371] [chromium] › tests\e2e\proxy.spec.ts:94:7 › missing or unmapped identity › identity stranger@idp.example › shows no mail, persona list or demo controls
+[215/371] [chromium] › tests\e2e\push-settings.spec.ts:74:1 › a server with notifications lists 通知; this device starts off with one button, and the kinds and devices show
+[216/371] [chromium] › tests\e2e\push-settings.spec.ts:88:1 › a box saves at once for every device, and a device leaves the list
+[217/371] [chromium] › tests\e2e\push-settings.spec.ts:101:1 › turning on in a browser that cannot reach a push service says so and keeps the button
+[218/371] [chromium] › tests\e2e\push-settings.spec.ts:110:1 › a browser that blocks the app’s notifications says how to allow them, without the button
+[219/371] [chromium] › tests\e2e\push-settings.spec.ts:117:1 › a server without notifications does not list 通知, and its address opens the account
+[220/371] [chromium] › tests\e2e\push-settings.spec.ts:124:1 › on a phone 375px wide the part fits without a sideways scroll
+[221/371] [chromium] › tests\e2e\pwa.spec.ts:8:1 › the manifest and its icons are served from the root
+[222/371] [chromium] › tests\e2e\pwa.spec.ts:23:1 › the page registers the app worker and opens without a connection once it is in place
+[223/371] [chromium] › tests\e2e\rental-access.spec.ts:52:1 › only the saved row waits, a choice in another row is kept, and the next save uses the newer revision
+[224/371] [chromium] › tests\e2e\rental-access.spec.ts:75:1 › two saves pressed at once go one after another without a conflict
+[225/371] [chromium] › tests\e2e\rental-access.spec.ts:87:1 › a failed save says so on its row and keeps the choice
+[226/371] [chromium] › tests\e2e\rental-access.spec.ts:97:1 › ticks are squares of their own size, not thin bars
+[227/371] [chromium] › tests\e2e\rental-switch.spec.ts:52:1 › stopping asks once with what is out, takes the tab away, and starting again brings it back
+[228/371] [chromium] › tests\e2e\rental-switch.spec.ts:81:1 › a load while rental is stopped shows no rental tab
+[229/371] [chromium] › tests\e2e\settings-help.spec.ts:78:1 › PC: the ? beside an item opens what it is for, without opening the part
+[230/371] [chromium] › tests\e2e\settings-help.spec.ts:102:1 › phone: the ? is a separate target in the row, and the list stays on the screen
+[231/371] [chromium] › tests\e2e\settings-help.spec.ts:121:1 › mail grants: 欄の意味 explains each tick shown, and the 部局 mark
+[232/371] [chromium] › tests\e2e\settings-help.spec.ts:142:1 › rental, accounting and access managers: the choices of each list are explained
+[233/371] [chromium] › tests\e2e\settings-nav.spec.ts:82:1 › a PC shows the list beside one part; a link opens another part and keeps a choice not saved in the first
+[234/371] [chromium] › tests\e2e\settings-nav.spec.ts:111:1 › a part this server or person does not have is not listed, and its address opens the account
+[235/371] [chromium] › tests\e2e\settings-nav.spec.ts:120:1 › an administrator whose mail asks for the password again still has the official LINE grants
+[236/371] [chromium] › tests\e2e\settings-nav.spec.ts:131:1 › a server without the official LINE does not list its grants
+[237/371] [chromium] › tests\e2e\settings-nav.spec.ts:140:1 › a member sees their own parts only; 銀行の連携 shows for one who may see it
+[238/371] [chromium] › tests\e2e\settings-nav.spec.ts:153:1 › a phone shows the list first, then the part alone with the way back to the list
+[239/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:86:1 › an access administrator gets one way in to the editor's screen of the years' sites, where their theme, data types and fonts are opened too
+[240/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:120:1 › coming back from the editor's screen reads the years' sites again: one made there can be chosen, one taken off is gone
+[241/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:140:1 › an editor’s server before the ways of managing: no way in, only why; the years’ sites are chosen and written as before
+[242/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:156:1 › an editor’s server that keeps no years’ sites yet: who makes the first one is said, and nothing to open
+[243/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:165:1 › a writer who is not an access administrator does not see the years’ sites, nor is anything about them asked
+[244/371] [chromium] › tests\e2e\site-editions-manage.spec.ts:173:1 › on a phone, the way in fits the width and is large enough to press
+[245/371] [chromium] › tests\e2e\site-scopes.spec.ts:67:1 › on a server that does not turn the split on, the screen is as before: no kinds, no ping, a save without them
+[246/371] [chromium] › tests\e2e\site-scopes.spec.ts:79:1 › an access administrator splits a data type off for a department, and takes a kind back to the whole site's rule
+[247/371] [chromium] › tests\e2e\site-scopes.spec.ts:120:1 › without data types on the editor's server, the three kinds can still be split, and a type split before stays listed
+[248/371] [chromium] › tests\e2e\site-scopes.spec.ts:132:1 › an editor's server that cannot be reached says so for the types, with a way to try again
+[249/371] [chromium] › tests\e2e\site-scopes.spec.ts:140:1 › a member who writes a kind of their own only opens the editor, without the posts' list
+[250/371] [chromium] › tests\e2e\site-scopes.spec.ts:152:1 › a member who writes the posts but not the site's pages sees the posts only, and the hint says posts (2026-12-03)
+[251/371] [chromium] › tests\e2e\site-scopes.spec.ts:161:1 › a member who writes the site's pages only sees them, without the posts (2026-12-03)
+[252/371] [chromium] › tests\e2e\site-scopes.spec.ts:172:3 › the kinds fit a phone 375px wide
+[253/371] [chromium] › tests\e2e\site-scopes.spec.ts:172:3 › the kinds fit a phone 320px wide
+[254/371] [chromium] › tests\e2e\site-tab.spec.ts:134:1 › a writer opens the tab, sees the posts newest first with their state, and each opens in the editor
+[255/371] [chromium] › tests\e2e\site-tab.spec.ts:172:1 › a writer deletes a draft without a question, undoes it, and restores another from the deleted posts
+[256/371] [chromium] › tests\e2e\site-tab.spec.ts:206:1 › a post published meanwhile is not deleted, and the message says why
+[257/371] [chromium] › tests\e2e\site-tab.spec.ts:216:1 › a person who may publish makes a published post a draft after a question in its row
+[258/371] [chromium] › tests\e2e\site-tab.spec.ts:251:1 › an editor server that ignores "unpublish" is reported, not taken for a draft
+[259/371] [chromium] › tests\e2e\site-tab.spec.ts:261:1 › a writer who may not publish sees no 非公開に戻す, and the hint says who can
+[260/371] [chromium] › tests\e2e\site-tab.spec.ts:269:1 › an access administrator chooses who may write and publish under the posts
+[261/371] [chromium] › tests\e2e\site-tab.spec.ts:282:1 › its first address under the settings opens the tab
+[262/371] [chromium] › tests\e2e\site-tab.spec.ts:290:1 › no posts yet says how to begin
+[263/371] [chromium] › tests\e2e\site-tab.spec.ts:297:1 › the editor server down says so next to the list, with a way to try again
+[264/371] [chromium] › tests\e2e\site-tab.spec.ts:306:1 › a member who may not write has no tab, and the address explains why it is empty
+[265/371] [chromium] › tests\e2e\site-tab.spec.ts:320:3 › on a phone 375px wide the tab is brought into view, a long title wraps, and nothing scrolls sideways
+[266/371] [chromium] › tests\e2e\site-tab.spec.ts:320:3 › on a phone 320px wide the tab is brought into view, a long title wraps, and nothing scrolls sideways
+[267/371] [chromium] › tests\e2e\site-tab.spec.ts:340:1 › the site's own pages come first, each and its translations open in the editor, and the rest is the editor's list
+[268/371] [chromium] › tests\e2e\site-tab.spec.ts:374:1 › a blog alone lists no pages of its own
+[269/371] [chromium] › tests\e2e\site-tab.spec.ts:382:1 › a site with no pages yet says where to make one
+[270/371] [chromium] › tests\e2e\site-tab.spec.ts:389:3 › on a phone 375px wide the site's pages and their translations fit
+[271/371] [chromium] › tests\e2e\site-tab.spec.ts:389:3 › on a phone 320px wide the site's pages and their translations fit
+[272/371] [chromium] › tests\e2e\site-tab.spec.ts:403:1 › without editions the tab is as before: the live site's paths, no choice of site (2026-12-04)
+[273/371] [chromium] › tests\e2e\site-tab.spec.ts:416:1 › with editions a writer chooses next year's site, sees its own lists, and opens its editor and its place to try (2026-12-04)
+[274/371] [chromium] › tests\e2e\site-tab.spec.ts:456:1 › a past edition is read only: no editor to open, no delete, and says so (2026-12-04)
+[275/371] [chromium] › tests\e2e\site-tab.spec.ts:472:1 › an edition no longer kept falls back to the live one, and a list that cannot be read says so (2026-12-04)
+[276/371] [chromium] › tests\e2e\site-tab.spec.ts:486:1 › the choice of site fits a phone (2026-12-04)
+[277/371] [chromium] › tests\e2e\site-tab.spec.ts:499:1 › a person who writes posts only is told once, on next year's site, that posts are written on the live site (2026-12-04)
+[278/371] [chromium] › tests\e2e\site-tab.spec.ts:517:1 › an access administrator on next year's site sees who may write and publish as common to every year (2026-12-04)
+[279/371] [chromium] › tests\e2e\system-status.spec.ts:65:1 › an access administrator opens サーバーの状態 and reads each meter and the line at the top
+[280/371] [chromium] › tests\e2e\system-status.spec.ts:87:1 › a reading that needs a look is named at the top, worst first, with its label beside the meter
+[281/371] [chromium] › tests\e2e\system-status.spec.ts:107:1 › it asks again every 10 seconds only while it is the part shown
+[282/371] [chromium] › tests\e2e\system-status.spec.ts:130:1 › a failed refresh keeps the last values and says how old they are
+[283/371] [chromium] › tests\e2e\system-status.spec.ts:144:1 › a member who is not an access administrator sees it too
+[284/371] [chromium] › tests\e2e\system-status.spec.ts:152:1 › a PC header shows the state in one line and opens the part
+[285/371] [chromium] › tests\e2e\system-status.spec.ts:164:1 › the header shows the least free space when the data and the backups are on two disks
+[286/371] [chromium] › tests\e2e\system-status.spec.ts:180:1 › the header names what needs a look instead of the figures
+[287/371] [chromium] › tests\e2e\system-status.spec.ts:197:1 › the header asks once a minute, and not at all on a narrower screen
+[288/371] [chromium] › tests\e2e\system-status.spec.ts:213:1 › at the narrowest PC width the badge, the colour button and the signed-in name share the header without overflow
+[289/371] [chromium] › tests\e2e\system-status.spec.ts:226:1 › a phone header has no badge and does not ask
+[290/371] [chromium] › tests\e2e\system-status.spec.ts:235:1 › a server from before it does not list it, and its address opens the account
+[291/371] [chromium] › tests\e2e\system-status.spec.ts:243:1 › a phone shows the part alone without a sideways scroll
+[292/371] [chromium] › tests\e2e\task-draft.spec.ts:99:1 › an outline becomes a checked proposal, and the chosen tasks are created under a new parent
+[293/371] [chromium] › tests\e2e\task-draft.spec.ts:167:1 › drafting from a project puts the tasks under it and proposes no new parent
+[294/371] [chromium] › tests\e2e\task-draft.spec.ts:188:1 › a failed draft says why and keeps the outline for another try
+[295/371] [chromium] › tests\e2e\task-draft.spec.ts:202:1 › the way of creating is remembered, and the switch is absent when the Bot cannot draft
+[296/371] [chromium] › tests\e2e\task-draft.spec.ts:212:1 › the proposal fits a phone: no sideways scrolling, every control reachable
+[297/371] [chromium] › tests\e2e\theme.spec.ts:17:1 › 若葉 is the default, and the header button steps through ライト and ダーク in step with 設定
+[298/371] [chromium] › tests\e2e\theme.spec.ts:47:1 › a dark device still opens in 若葉; 端末の設定に合わせる turns it dark, and ライト keeps it light
+[299/371] [chromium] › tests\e2e\theme.spec.ts:68:1 › the header button fits a 375px phone as a 44px dot
+[300/371] [chromium] › tests\e2e\theme.spec.ts:82:3 › the main screens in the wakaba theme
+[301/371] [chromium] › tests\e2e\theme.spec.ts:82:3 › the main screens in the dark theme
+[302/371] [chromium] › tests\e2e\ux-layout.spec.ts:168:3 › mail list, handling save and return at 375px
+[303/371] [chromium] › tests\e2e\ux-layout.spec.ts:202:3 › task list, one-field save and return at 375px
+[304/371] [chromium] › tests\e2e\ux-layout.spec.ts:168:3 › mail list, handling save and return at 768px
+[305/371] [chromium] › tests\e2e\ux-layout.spec.ts:202:3 › task list, one-field save and return at 768px
+[306/371] [chromium] › tests\e2e\ux-layout.spec.ts:168:3 › mail list, handling save and return at 940px
+[307/371] [chromium] › tests\e2e\ux-layout.spec.ts:202:3 › task list, one-field save and return at 940px
+[308/371] [chromium] › tests\e2e\ux-layout.spec.ts:168:3 › mail list, handling save and return at 1440px
+[309/371] [chromium] › tests\e2e\ux-layout.spec.ts:202:3 › task list, one-field save and return at 1440px
+[310/371] [chromium] › tests\e2e\ux-layout.spec.ts:261:3 › task row status buttons keep to their own row at 320px
+[311/371] [chromium] › tests\e2e\ux-layout.spec.ts:261:3 › task row status buttons keep to their own row at 375px
+[312/371] [chromium] › tests\e2e\ux-layout.spec.ts:261:3 › task row status buttons keep to their own row at 768px
+[313/371] [chromium] › tests\e2e\ux-layout.spec.ts:261:3 › task row status buttons keep to their own row at 940px
+[314/371] [chromium] › tests\e2e\ux-layout.spec.ts:261:3 › task row status buttons keep to their own row at 1440px
+[315/371] [chromium] › tests\e2e\ux-layout.spec.ts:303:3 › task status filter shows several statuses at once at 375px
+[316/371] [chromium] › tests\e2e\ux-layout.spec.ts:303:3 › task status filter shows several statuses at once at 1440px
+[317/371] [chromium] › tests\e2e\ux-layout.spec.ts:383:3 › a member changes task status from the list and completes, undoes and reopens like an officer at 375px
+[318/371] [chromium] › tests\e2e\ux-layout.spec.ts:383:3 › a member changes task status from the list and completes, undoes and reopens like an officer at 1440px
+[319/371] [chromium] › tests\e2e\ux-layout.spec.ts:422:1 › an officer completes without a prompt, undoes to the previous status, and reopens a done task
+[320/371] [chromium] › tests\e2e\ux-layout.spec.ts:454:1 › a read-only member sees no status buttons on the rows
+[321/371] [chromium] › tests\e2e\ux-layout.spec.ts:465:1 › a conflicting status change is reported and the list is fetched once to show the newer state
+[322/371] [chromium] › tests\e2e\ux-layout.spec.ts:484:1 › the home remaining link opens the list with everything but done
+[323/371] [chromium] › tests\e2e\ux-layout.spec.ts:501:1 › tasks completed on the list stay until the status filter changes, and a list with nothing open says so
+[324/371] [chromium] › tests\e2e\ux-layout.spec.ts:530:1 › saving one task field preserves another draft and advances its expected version
+[325/371] [chromium] › tests\e2e\ux-layout.spec.ts:563:1 › a slow status save waits only on its row, shows the pressed button at once, and a failure shows on its row
+[326/371] [chromium] › tests\e2e\ux-layout.spec.ts:586:1 › a slow field save waits only on that field; a second field saves after it with the newer version, without reloads
+[327/371] [chromium] › tests\e2e\ux-redesign.spec.ts:30:1 › the tab reads メール on every screen and names the page
+[328/371] [chromium] › tests\e2e\ux-redesign.spec.ts:39:1 › home leads with the counts that need action, and each opens its place
+[329/371] [chromium] › tests\e2e\ux-redesign.spec.ts:62:1 › a department overdue count on home opens that list already filtered
+[330/371] [chromium] › tests\e2e\ux-redesign.spec.ts:76:1 › tasks: one press for my own, counts beside every filter, and no request to the Task service for any of it
+  12) [chromium] › tests\e2e\ux-redesign.spec.ts:76:1 › tasks: one press for my own, counts beside every filter, and no request to the Task service for any of it 
+
+    Error: expect(received).toBeGreaterThanOrEqual(expected)
+
+    Expected: >= 7
+    Received:    5
+
+      87 |   // Most rows fit the first screen (was two before 2026-10-25).
+      88 |   const inView = await rows.evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().bottom <= innerHeight).length);
+    > 89 |   expect(inView).toBeGreaterThanOrEqual(7);
+         |                  ^
+      90 |   // Open tasks first, nearest deadline first; done tasks last.
+      91 |   const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-task-id')));
+      92 |   const shown = ids.map((id) => world.tasks.find((t) => t.id === id)!);
+        at D:\AiForIyakusai\ui-wording-20261207\app\tests\e2e\ux-redesign.spec.ts:89:18
+
+    Error Context: .tmp\playwright-results\ux-redesign-tasks-one-pres-1bd20--Task-service-for-any-of-it-chromium\error-context.md
+
+
+[331/371] [chromium] › tests\e2e\ux-redesign.spec.ts:119:1 › my own tasks come from the Task service ID in the context; an older server does not offer the filter
+[332/371] [chromium] › tests\e2e\ux-redesign.spec.ts:140:1 › a home link filters the mailbox once: after clearing, another mailbox opens unfiltered
+[333/371] [chromium] › tests\e2e\ux-redesign.spec.ts:157:1 › tasks: the empty detail pane gives the department at a glance, and its counts filter the list
+[334/371] [chromium] › tests\e2e\ux-redesign.spec.ts:172:1 › a row status change saves in place: the list is not fetched again and the rows stay put afterwards
+[335/371] [chromium] › tests\e2e\ux-redesign.spec.ts:198:1 › task detail: the status saves on one press; a field shows its save button only once it changed
+[336/371] [chromium] › tests\e2e\ux-redesign.spec.ts:230:1 › mailbox: list boxes filter at once, the mailbox column lists names and unhandled counts only
+[337/371] [chromium] › tests\e2e\ux-redesign.spec.ts:252:1 › mail detail: the subject once, one status control, earlier messages folded, the body on the first screen
+[338/371] [chromium] › tests\e2e\ux-redesign.spec.ts:280:1 › at 1024px the mailbox column folds into a choice above the list
+[339/371] [chromium] › tests\e2e\ux-redesign.spec.ts:295:1 › on a phone the task filters fold under one button and the list comes first
+[340/371] [chromium] › tests\e2e\ux-redesign.spec.ts:320:1 › tasks: several departments at once, chosen over the list, with no further request
+[341/371] [chromium] › tests\e2e\ux-redesign.spec.ts:396:1 › on a phone the department choice fits the screen and one press shows a department alone
+[342/371] [chromium] › tests\e2e\ux-redesign.spec.ts:416:1 › a new task starts with the departments being viewed, and the list keeps them afterwards
+[343/371] [chromium] › tests\e2e\ux-redesign.spec.ts:435:1 › a Task API without the parts of sections keeps the one-department list
+[344/371] [chromium] › tests\e2e\ux-redesign.spec.ts:464:1 › parent tasks: children sit under their project, fold away, and a project outside the choice comes dimmed
+[345/371] [chromium] › tests\e2e\ux-redesign.spec.ts:504:1 › parent tasks in the detail: a project lists its children, a child links back, and a new child starts under it
+[346/371] [chromium] › tests\e2e\ux-redesign.spec.ts:543:1 › completing a project with open children says they stay open
+[347/371] [chromium] › tests\e2e\ux-redesign.spec.ts:556:1 › an officer completing a project in the detail is told its children stay open
+[348/371] [chromium] › tests\e2e\ux-redesign.spec.ts:567:1 › a parent the Task API refuses says which rule it was; an allowed one moves the task under its project
+[349/371] [chromium] › tests\e2e\ux-redesign.spec.ts:589:1 › on a phone the children stay indented under their project without sideways scrolling
+[350/371] [chromium] › tests\e2e\ux-redesign.spec.ts:604:1 › helpers in the detail: they wait for an assignee, save with it, and leave when made the assignee
+[351/371] [chromium] › tests\e2e\ux-redesign.spec.ts:637:1 › my own tasks include the ones I help on, and the row names the helpers
+[352/371] [chromium] › tests\e2e\ux-redesign.spec.ts:655:1 › a new task can start with helpers once it has an assignee
+[353/371] [chromium] › tests\e2e\ux-redesign.spec.ts:670:1 › a Task API without helpers keeps the single assignee
+[354/371] [chromium] › tests\e2e\ux-redesign.spec.ts:683:1 › on a phone the helpers wrap inside the detail without sideways scrolling
+[355/371] [chromium] › tests\e2e\ux-redesign.spec.ts:714:1 › by department: each department heads its own tasks, sections sit inside their part, and nothing is fetched again
+[356/371] [chromium] › tests\e2e\ux-redesign.spec.ts:784:1 › by department: the filters and the department choice shape the tree, and an empty department stays as a heading
+[357/371] [chromium] › tests\e2e\ux-redesign.spec.ts:822:1 › by department on a phone: the switch fits, sections are indented, and nothing scrolls sideways
+[358/371] [chromium] › tests\e2e\ux-redesign.spec.ts:853:1 › connections: parts, sections and assignees on the left, tasks in the middle, projects on the right, and a node brings its lines forward
+[359/371] [chromium] › tests\e2e\ux-redesign.spec.ts:944:1 › connections on a phone: the five columns scroll sideways inside the picture, the page does not, and a task opens
+[360/371] [chromium] › tests\e2e\ux-redesign.spec.ts:968:1 › temporary staff are sent to the rental screen (and to the item they were reading)
+[361/371] [chromium] › tests\e2e\vault.spec.ts:106:1 › a member opens the tab after typing the password again, copies a password, and leaves no value behind
+[362/371] [chromium] › tests\e2e\vault.spec.ts:150:1 › an editor registers a site with its use, who can open it, its address, user name, e-mail and password
+[363/371] [chromium] › tests\e2e\vault.spec.ts:191:1 › its first address under the settings opens the tab
+[364/371] [chromium] › tests\e2e\vault.spec.ts:199:1 › a member on no section has no tab, and the address explains why it is empty
+[365/371] [chromium] › tests\e2e\vault.spec.ts:221:1 › an administrator on a book without groups is led from making a group to registering a password
+[366/371] [chromium] › tests\e2e\vault.spec.ts:244:1 › a registration being filled in stays when the tab is hidden, with the new password back to dots; without one the book closes
+[367/371] [chromium] › tests\e2e\vault.spec.ts:275:1 › when the typed password runs out during a registration, the form asks for it and registers what was typed
+[368/371] [chromium] › tests\e2e\vault.spec.ts:303:3 › on a phone 375px wide the tabs and the row under them fit, the copy button is large and nothing scrolls sideways
+[369/371] [chromium] › tests\e2e\vault.spec.ts:303:3 › on a phone 320px wide the tabs and the row under them fit, the copy button is large and nothing scrolls sideways
+[370/371] [chromium] › tests\e2e\print.spec.ts:46:1 › a long PDF in small jobs: the plan, the next job to print, a saved job and going on after a reload
+[371/371] [chromium] › tests\e2e\print.spec.ts:133:1 › a file that is not a PDF says so, and the phone width has no sideways scroll
+  12 failed
+    [chromium] › tests\e2e\account.spec.ts:90:1 › nested-group member logs in but sees only the mailboxes granted to them; no demo controls exist 
+    [chromium] › tests\e2e\account.spec.ts:102:1 › membership loss in the mock directory ends every session of that person 
+    [chromium] › tests\e2e\app.spec.ts:7:1 › editor triages a receipt: status, assignee, labels, note, history, persistence 
+    [chromium] › tests\e2e\app.spec.ts:66:1 › unified and mailbox views, thread detail, paging and recipient policy 
+    [chromium] › tests\e2e\app.spec.ts:88:1 › viewer has read-only access and sees only permitted mailboxes, search and labels 
+    [chromium] › tests\e2e\app.spec.ts:156:1 › failure, retry and cancel keep the previous state ───
+    [chromium] › tests\e2e\app.spec.ts:236:1 › demo admin revokes access, syncs the mock connector idempotently and recovers from a connector failure 
+    [chromium] › tests\e2e\app.spec.ts:278:1 › sample reset and fault simulation are offered only to the demo administrator 
+    [chromium] › tests\e2e\home-task-summary.spec.ts:10:1 › home counts, department link, date detail and phone layout 
+    [chromium] › tests\e2e\home-task-summary.spec.ts:36:1 › failure preserves old counts and exposes retry; refresh retrieves current counts 
+    [chromium] › tests\e2e\proxy.spec.ts:23:3 › mapped editor › sees the authenticated user, only permitted mailboxes, and can add a note 
+    [chromium] › tests\e2e\ux-redesign.spec.ts:76:1 › tasks: one press for my own, counts beside every filter, and no request to the Task service for any of it 
+  359 passed (7.9m)
