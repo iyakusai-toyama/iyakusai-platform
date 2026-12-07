@@ -128,7 +128,7 @@ function chosen(state: LineState, accountId: string, recipients: BroadcastInput[
   const out: LineConversation[] = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c) throw new DomainError('validation', '一斉送信できない宛先が含まれています（1:1 の会話で、友だち解除・ブロックされていない相手だけに送信できます）。画面を再読み込みしてください。');
+    if (!c) throw new DomainError('validation', '一斉送信できない宛先が含まれています。画面を再読み込みしてください。');
     out.push(c);
   }
   return out;
@@ -179,7 +179,7 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
     quota
       ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面・Bot から送信した分も含みます。`
       : 'LINE 側の今月の残り通数は読み取れませんでした。',
-    '友だちでない相手（友だち登録が確認できていない相手を含む）には LINE が届けません。届いたか・読まれたかはこのアプリでは分かりません。',
+    '友だちでない相手には届きません。届いたか・読まれたかはこのアプリでは分かりません。',
   ];
   notices.push(...attachmentNotices(images.length, files.length, until, nowMs));
   return {

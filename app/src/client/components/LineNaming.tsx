@@ -69,7 +69,7 @@ export function ConversationName({ detail, onChanged }: { detail: LineConversati
             <input value={name} maxLength={NAME_MAX * 2} onChange={(e) => setName(e.target.value)} disabled={busy} data-testid="line-rename-input" autoFocus />
           </label>
           <p className="hint">
-            {NAME_MAX} 文字まで。返信や一斉送信の確認にもこの名前が出ます。空にして保存すると自動の名前（{naming.automatic}）に戻ります。
+            {NAME_MAX} 文字まで。空にして保存すると自動の名前（{naming.automatic}）に戻ります。
           </p>
           <div className="actions">
             <button type="submit" disabled={busy || Array.from(name.trim()).length > NAME_MAX} data-testid="line-rename-save">
@@ -188,7 +188,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
     <section className="line-merge" aria-label="旧履歴のまとめ" data-testid="line-merge">
       {targets === null ? (
         <>
-          <p className="hint">相手から公式LINE にメッセージが届いて 1:1 の会話ができていれば、この旧履歴をその会話にまとめて表示できます。返信はその会話から送信します。</p>
+          <p className="hint">相手との 1:1 の会話があれば、この旧履歴をその会話にまとめて表示できます。</p>
           <button type="button" className="secondary" disabled={busy} onClick={() => void open()} data-testid="line-merge-open">
             1:1 の会話にまとめる
           </button>
@@ -223,7 +223,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
                 旧履歴「{detail.title}」（{detail.messages.length} 件）を、1:1 の会話「{choice.title}」
                 {choice.lineName ? `（LINE の名前: ${choice.lineName}・ID ${choice.maskedId}）` : `（ID ${choice.maskedId}）`}にまとめて表示します。
               </p>
-              <p className="hint">行は動かしません。送信できる相手かどうかの判定は変わりません。あとで「まとめを解除」で戻せます。</p>
+              <p className="hint">あとで「まとめを解除」で元に戻せます。</p>
               <button
                 type="button"
                 disabled={busy}

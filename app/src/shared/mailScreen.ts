@@ -174,7 +174,7 @@ export function screenMail(input: ScreenInput): ScreenFinding[] {
   if ([...input.to, ...input.cc].some((a) => a.address.toLowerCase() === self)) out.push({ level: 'warning', text: '宛先か CC に、差出人と同じアドレスがあります。' });
   // CC is easy to fill (a reply to all brings it) and shows every address to every recipient; BCC does not.
   if (input.cc.length > 0) {
-    out.push({ level: 'warning', text: `CC にアドレスが ${input.cc.length} 件入っています。このままでよいですか？ 宛先・CC のアドレスは、受け取った人どうしでお互いに見えます。ほかの相手にアドレスを知られたくない人は、BCC に移してください。` });
+    out.push({ level: 'warning', text: `CC のアドレス ${input.cc.length} 件は、受け取った人どうしでお互いに見えます。知られたくない相手は BCC に移してください。` });
   }
   // Answers to an address on another domain do not come back into the committee's mailboxes.
   const domain = (address: string) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();

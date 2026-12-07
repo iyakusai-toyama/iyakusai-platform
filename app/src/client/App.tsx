@@ -584,9 +584,9 @@ function AppScreens() {
       : committeeMail
         ? committeeMail.canOpen
           ? null
-          : '受信箱はまだ公開前です（いまは試行中の委員だけが使えます）。公開されるまでお待ちください。'
+          : '受信箱はまだ公開前です。公開されるまでお待ちください。'
         : inboxCount === 0
-          ? 'このサーバーには、あなたが閲覧できる受信箱がありません。'
+          ? '閲覧できる受信箱がありません。'
           : null;
 
   useEffect(() => {
@@ -796,7 +796,7 @@ function AppScreens() {
               <h2 id="books-unavailable-title">会計</h2>
               {mailStatusSettled ? (
                 <p className="status error" role="alert">
-                  このサーバーでは会計を使えません。
+                  会計は使えません。
                 </p>
               ) : (
                 <LoadStatus loader={mailStatus} what="会計" />
@@ -818,7 +818,7 @@ function AppScreens() {
             <h2 id="contacts-unavailable-title">連絡先</h2>
             {mailStatusSettled ? (
               <p className="status error" role="alert">
-                このサーバーでは連絡先を使えません。
+                連絡先は使えません。
               </p>
             ) : (
               <LoadStatus loader={mailStatus} what="連絡先" />
@@ -997,7 +997,7 @@ function AppScreens() {
           <main className="main" aria-labelledby="line-unavailable-title" data-testid="line-unavailable">
             <h2 id="line-unavailable-title">公式LINE</h2>
             <p className="status error" role="alert">
-              このサーバーには、あなたが閲覧できる公式LINE のアカウントがありません。
+              閲覧できる公式LINE のアカウントがありません。
             </p>
           </main>
         </div>
@@ -1030,7 +1030,7 @@ function AppScreens() {
                 >
                   公式LINEを送信
                 </button>
-                <p className="hint">選んだ相手（1 人でも複数でも）に送信します。</p>
+                <p className="hint">選んだ相手に送信します。</p>
               </section>
             )}
             <nav aria-label="公式LINE のアカウント">
@@ -1142,7 +1142,7 @@ function AppScreens() {
                 ) : (
                   <div className="detail-placeholder">
                     <h2>会話を選択</h2>
-                    <p>一覧から選ぶと、やりとりと対応状況・担当・ラベル・内部メモがここに出ます。{sendableLine ? '新しく送信するときは「公式LINEを送信」から。' : ''}</p>
+                    <p>一覧から選ぶと、やりとりと対応状況・担当・ラベル・内部メモがここに出ます。</p>
                   </div>
                 )}
               </section>
@@ -1293,7 +1293,6 @@ function AppScreens() {
                   mailboxes={mailboxList}
                   selectedThreadId={route.threadId}
                   refresh={refresh}
-                  canSend={canSendMail}
                   onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, mailboxId: route.mailboxId, mailSent: true, threadId })}
                   onChooseMailbox={(mailboxId) => navigate({ ...EMPTY_ROUTE, mailboxId, mailSent: true })}
                   onBack={() => navigate({ ...EMPTY_ROUTE })}

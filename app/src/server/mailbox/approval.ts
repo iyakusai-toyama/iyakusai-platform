@@ -364,7 +364,7 @@ export class MailApprovals {
       // Refused before anything went out (a rule of the mail, the hourly limit, the mail server): it waits again.
       back('send_failed', err instanceof Error ? err.message.slice(0, 300) : null);
       if (code === 'send_failed') {
-        throw new HttpError(502, { error: 'send_failed', message: 'メールを送信できませんでした。メールは送信されていません。承認待ちのまま残っているので、少し待ってからもう一度「承認して送信」を押してください。' });
+        throw new HttpError(502, { error: 'send_failed', message: 'メールを送信できませんでした。承認待ちのまま残っているので、少し待ってからもう一度「承認して送信」を押してください。' });
       }
       throw err;
     }

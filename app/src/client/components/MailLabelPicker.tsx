@@ -38,7 +38,7 @@ function fromContacts(r: ContactTagRecipientsResponse): Pick<Loaded, 'labels' | 
 }
 
 function fromMail(r: MailLabelRecipientsResponse): Pick<Loaded, 'labels' | 'people' | 'notes'> {
-  const notes = r.messages > 0 ? [`${n(r.messages)} 通のメールの相手です（返信したときの宛先。委員会のアドレスは入りません）。`] : [];
+  const notes = r.messages > 0 ? [`${n(r.messages)} 通のメールの相手です。`] : [];
   if (r.skipped > 0) notes.push(`${n(r.skipped)} 通は、差出人が分からない（グループ経由など）ため相手を取れませんでした。`);
   if (r.truncated) notes.push(`新しい ${n(MAIL_LABEL_MESSAGES_MAX)} 通だけを見ています。`);
   return {
@@ -92,7 +92,7 @@ export function MailLabelPicker({
       (err: unknown) => {
         if (controller.signal.aborted) return;
         const failure = toFailure(err);
-        setError({ choice, text: failure.status === 404 ? 'このサーバーでは、ラベルで選ぶ機能を使えません。' : failure.message });
+        setError({ choice, text: failure.status === 404 ? 'ラベルで選ぶ機能は使えません。' : failure.message });
       },
     );
     return () => controller.abort();
@@ -156,7 +156,7 @@ export function MailLabelPicker({
         <option value="cc">CC</option>
       </select>
       {field === 'bcc' ? (
-        !to.trim() && <p className="field-hint">宛先が空のままでは送信できません。BCC で一斉に送信するときは、宛先に差出人（{fromAddress}）を入力するのがふつうです（送信する前の確認で「差出人と同じアドレス」と出ますが、そのまま送信できます）。</p>
+        !to.trim() && <p className="field-hint">宛先が空のままでは送信できません。BCC で一斉に送信するときは、宛先に差出人（{fromAddress}）を入力してください。</p>
       ) : (
         <p className="field-hint caution">{INTO[field].trim()}入れると、受け取った人どうしでお互いのアドレスが見えます。外部の相手に一斉に送信するときは BCC にします。</p>
       )}
@@ -172,7 +172,7 @@ export function MailLabelPicker({
       labels={labels}
       unit={source === 'contacts' ? '件' : '通'}
       itemUnit="件"
-      noLabels={source === 'contacts' ? 'アドレスのある連絡先に、タグがまだありません。連絡先の画面でタグを付けられます。' : '受信メールに、ラベルがまだありません。受信箱のメールの「ラベル」で付けられます。'}
+      noLabels={source === 'contacts' ? 'アドレスのある連絡先に、タグがまだありません。' : '受信メールに、ラベルがまだありません。'}
       chosen={chosen}
       onChosen={setChosen}
       items={items}

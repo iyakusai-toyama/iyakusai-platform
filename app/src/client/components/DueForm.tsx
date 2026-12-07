@@ -82,7 +82,7 @@ export function DueForm({ basePath, due, onSaved }: { basePath: string; due: Mes
         {base.replyWait && (
           <p>
             返事待ち：{japaneseDay(base.replyWait.dueOn, today)}まで（
-            {base.replyWait.overdue ? '回答期限を過ぎています。電話など別の方法で、届いているかを確認することを考えてください' : '相手の返信を待っています'}）
+            {base.replyWait.overdue ? '回答期限を過ぎています。届いているか、電話などで相手に確認してください' : '相手の返信を待っています'}）
           </p>
         )}
         <p className="hint">期限の付与と変更は、この受信箱の編集権限が要ります。</p>
@@ -95,7 +95,7 @@ export function DueForm({ basePath, due, onSaved }: { basePath: string; due: Mes
       <h4>期限</h4>
       {base.replyWait?.overdue && (
         <p className="status warning" role="status">
-          回答期限を過ぎています。電話など別の方法で、相手に届いているかを確認することを考えてください。
+          回答期限を過ぎています。届いているか、電話などで相手に確認してください。
         </p>
       )}
       <form className="due-form" onSubmit={(e) => void save(e)} aria-label="期限の編集">
@@ -112,7 +112,7 @@ export function DueForm({ basePath, due, onSaved }: { basePath: string; due: Mes
             </label>
           )}
         </div>
-        {base.replyWaitAllowed && <p className="hint">回答期限は、このメールを送信したときに付きます。ここでも変更できます。相手の返信が届くと、返事待ちは自動で外れます。</p>}
+        {base.replyWaitAllowed && <p className="hint">相手の返信が届くと、返事待ちは自動で解除されます。</p>}
         {conflict && (
           <div className="status conflict" role="alert">
             他の利用者が先に更新したため保存しませんでした。最新の期限を表示しています。

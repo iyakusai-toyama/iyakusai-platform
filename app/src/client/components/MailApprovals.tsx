@@ -106,7 +106,7 @@ export function MailApprovalList({ refresh, selectedId, onSelect, onBack }: { re
           {data.review.length > 0 && section('review', '承認する', data.review, true, '古い順')}
           {data.mine.length > 0 && section('mine', '自分の依頼', data.mine, false)}
           {!data.reviewer && data.mine.length === 0 && data.done.length === 0 && (
-            <p className="empty">依頼したメールはまだありません。「メールを送信」から書いて「承認を依頼する」と、ここに出ます。</p>
+            <p className="empty">依頼したメールはまだありません。</p>
           )}
           {data.done.length > 0 && section('done', '済んだもの', data.done, true, '新しい順・最近の 30 件')}
         </>
@@ -177,7 +177,7 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       }}
       data-testid="approval-edit"
     >
-      <p className="hint">修正した内容は、書いた人にも「校閲者が修正した項目」として見えます。添付ファイルは変えられません（変えるときは差し戻します）。</p>
+      <p className="hint">修正した項目は書いた人にも表示されます。添付ファイルを変更するときは差し戻してください。</p>
       <label htmlFor="approval-edit-to">宛先</label>
       <RecipientInput id="approval-edit-to" rows={1} value={draft.to} onValueChange={(v) => set('to', v)} {...field('to')} />
       {errorOf('to')}
@@ -327,7 +327,7 @@ export function MailApprovalDetailView({
   if (notFound) {
     return (
       <p className="status error" role="alert" data-testid="approval-not-found">
-        この依頼は見つからないか、見る権限がありません（書いた人と、その受信箱の校閲者だけが見られます）。
+        この依頼は見つからないか、閲覧する権限がありません。
       </p>
     );
   }
@@ -385,7 +385,7 @@ export function MailApprovalDetailView({
       )}
       {detail.state === 'unknown' && (
         <p className="status warning" role="alert">
-          承認のあと、送信の途中で接続が切れました。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。届いていなければ、新しく書いて出し直します。
+          送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認し、届いていなければ新しく作成してください。
         </p>
       )}
       {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
@@ -399,7 +399,7 @@ export function MailApprovalDetailView({
       <Submitted detail={detail} />
 
       {mode === 'edit' ? (
-        <EditForm detail={detail} onSaved={(next) => done(next, '修正を保存しました。内容を確認してから、承認して送信できます。')} onCancel={() => setMode('view')} onConflict={conflict} />
+        <EditForm detail={detail} onSaved={(next) => done(next, '修正を保存しました。')} onCancel={() => setMode('view')} onConflict={conflict} />
       ) : (
         <div className="compose-preview approval-mail">
           <dl>
@@ -496,7 +496,7 @@ export function MailApprovalDetailView({
               className="compose-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void act('return', { comment }, '差し戻しました。書いた人の「承認待ち」に、理由と一緒に出ます。');
+                void act('return', { comment }, '差し戻しました。');
               }}
             >
               <label htmlFor="approval-return-comment">差し戻す理由（書いた人に見えます）</label>

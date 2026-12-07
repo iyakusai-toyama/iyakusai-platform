@@ -103,7 +103,7 @@ function ReceiptCard({
           <dt>受信箱</dt>
           <dd>{(receipt.mailboxes ?? [receipt.mailbox]).map((m) => m.name).join('・')}</dd>
         </dl>
-        {!committee && <p className="hint">宛先表示の方針: この受信箱のアドレスとアプリ外のアドレスだけを表示し、他の受信箱のアドレスや配送情報は表示しません。</p>}
+        {!committee && <p className="hint">ほかの受信箱のアドレスと配送情報は表示していません。</p>}
       </header>
       {/* Handling before the body, so it is changed without scrolling past a long mail. */}
       <section className="handling" aria-label="対応情報">
@@ -319,7 +319,7 @@ export function ThreadDetail({
                 statuses={[...new Set(data.receipts.map((r) => r.triage.status))]}
                 onChanged={onChanged}
               />
-              <p className="hint">{canSend ? '「完了」にしても返信は送信されません。返信は各メールの「返信」から送信します。' : DONE_HINT}</p>
+              <p className="hint">{canSend ? '「完了」にしても返信は送信されません。' : DONE_HINT}</p>
             </section>
           )}
           {receipts.length > 1 && (

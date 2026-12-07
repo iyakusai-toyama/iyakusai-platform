@@ -96,7 +96,7 @@ export function MailDraftList(props: { refresh: number; currentId: string | null
       <header className="pane-head">
         <div className="pane-title">
           <h2>下書き</h2>
-          <span className="pane-sub">書きかけのメール（自分だけに見えます）。選ぶと右下の窓で続きを書けます。</span>
+          <span className="pane-sub">自分だけに見える書きかけのメール</span>
         </div>
       </header>
       {problem && (
@@ -113,7 +113,7 @@ export function MailDraftList(props: { refresh: number; currentId: string | null
         </p>
       )}
       {list.error?.status === 404 ? (
-        <p className="empty">このサーバーでは下書きを使えません。</p>
+        <p className="empty">下書きは使えません。</p>
       ) : (
         <LoadStatus loader={list} what="下書きの一覧" />
       )}
@@ -126,7 +126,7 @@ export function MailDraftList(props: { refresh: number; currentId: string | null
           </div>
           {data.drafts.length === 0 ? (
             <p className="empty" data-testid="draft-empty">
-              下書きはありません。書いているメールは、閉じたときや書いている途中に、自動でここに残ります。
+              下書きはありません。
             </p>
           ) : (
             <ul className="rows-list threads">

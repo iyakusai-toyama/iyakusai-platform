@@ -144,7 +144,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
       <div className="compose-head">
         <div>
           <h3 id="line-reply-title">{title}</h3>
-          <p className="hint compose-sub">この会話の相手に、公式アカウントから手動で送信します（自動返信はしません。複数の相手には「公式LINE」タブの「公式LINEを送信」から）。</p>
+          <p className="hint compose-sub">この会話の相手に、公式アカウントから送信します。</p>
         </div>
       </div>
       {!preview ? (
@@ -201,7 +201,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
               {busy ? '確認中…' : '送信内容を確認'}
             </button>
           </div>
-          <p className="field-hint">「送信内容を確認」を押すと、本文は下書きとして保存されます（送信するまでは相手に届きません）。</p>
+          <p className="field-hint">「送信内容を確認」を押すと、本文は下書きに保存されます。送信するまで相手には届きません。</p>
         </form>
       ) : (
         <div className="compose-preview" data-testid="line-reply-preview">
@@ -256,7 +256,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
       <BotReview
         request={composeLineReviewRequest({ accountName: detail.account.name, audience, body })}
         empty={lineOwnText(body, signature).length === 0}
-        intro="誤字・敬語、日付・曜日・金額・名称などを委員会の資料と照らした食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の種類と人数・本文が Bot に渡ります。相手の名前と LINE の ID は渡しません。"
+        intro="誤字・敬語、資料との食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の種類と人数・本文が Bot に渡り、相手の名前と LINE の ID は渡しません。"
         changedWhat="本文"
         testId="line-review"
       />

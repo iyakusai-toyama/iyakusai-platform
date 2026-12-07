@@ -16,8 +16,8 @@ const keyOf = (t: Target, mailboxId: string, kind: Kind) => `${'userId' in t ? `
 
 /** Why a mark was not set, as the result line says it (2026-11-23). */
 const SKIP_TEXT: Record<MailApprovalMarkSkip, (n: number) => string> = {
-  cannot_send: (n) => `送信権限の無い ${n} 件（もともと承認を通ります）`,
-  no_reviewer: (n) => `校閲者がいない（本人だけの）受信箱の ${n} 件（設定するとその受信箱から送信できなくなるので、先に校閲を設定してください）`,
+  cannot_send: (n) => `送信権限の無い ${n} 件`,
+  no_reviewer: (n) => `校閲者がいない受信箱の ${n} 件（先に校閲を設定してください）`,
   person: (n) => `アカウントが見つからない ${n} 件`,
   mailbox: (n) => `送信できない受信箱の ${n} 件`,
 };
@@ -41,25 +41,25 @@ const TEXT = {
   mail: {
     endpoint: '/api/mail/admin/access',
     title: 'メールの権限',
-    intro: 'メールの閲覧・ラベル付け・担当者変更・対応状況の変更は委員全員ができます。ここで受信箱ごとに設定するのは、内部メモを追加する「編集」と、その受信箱のアドレスを差出人にしてアプリからメールを送信する「送信」です。部局に設定すると、その部局の委員全員（あとから入った人も）が持ちます。',
+    intro: '「編集」は内部メモの追加、「送信」は受信箱のアドレスからの送信の権限です。部局に設定すると、あとから入った委員も持ちます。',
     approval:
-      '「校閲」を設定した人は、その受信箱から送信するメールの承認待ちを見て、承認して送信・編集・差し戻しができます（自分が書いたメールは承認できません）。校閲者が 1 人でもいる受信箱では、送信権限の無い委員も「承認を依頼する」でメールを出せるようになり、校閲者が承認すると送信されます。送信権限のある人にも承認を通させたいとき（1 年生など）は、その人に「承認必須」を設定します。',
+      '「校閲」の人は、その受信箱から送信するメールを承認・差し戻しできます。校閲者がいる受信箱では、送信権限の無い人や「承認必須」の人（例：1 年生）のメールは、承認後に送信されます。',
     what: '受信箱の権限',
     pick: '受信箱',
     ingested: (n: number) => `取り込み済み ${n} 通`,
-    noSend: 'このサーバーでは、アプリからの送信は設定されていません。',
-    cannotSend: (name: string) => `「${name}」のアドレスからは送信できない設定です（送信用アカウントに差出人として登録した受信箱だけ送信権限を付与できます）。`,
+    noSend: 'アプリからの送信は設定されていません。',
+    cannotSend: (name: string) => `「${name}」のアドレスからは送信できない設定です。`,
     prefix: '',
   },
   line: {
     endpoint: '/api/line/admin/access',
     title: '公式LINE の権限',
-    intro: '公式LINE の閲覧・ラベル付け・担当者変更・対応状況の変更は委員全員ができます（臨時スタッフを除く）。ここで設定するのは、内部メモを追加する「編集」と、アプリから公式LINE で送信する「送信」です。部局に設定すると、その部局の委員全員（あとから入った人も）が持ちます。',
+    intro: '「編集」は内部メモの追加、「送信」はアプリからの公式LINE の送信の権限です。部局に設定すると、あとから入った委員も持ちます。',
     approval: null,
     what: '公式LINE の権限',
     pick: 'アカウント',
     ingested: (n: number) => `取り込み済み ${n} 件`,
-    noSend: 'このサーバーでは、公式LINE の送信（チャネルアクセストークン）は設定されていません。今は閲覧だけです。',
+    noSend: '公式LINE の送信は設定されていないため、閲覧のみです。',
     cannotSend: (name: string) => `「${name}」からは送信できない設定です。`,
     prefix: 'line-',
   },
@@ -161,7 +161,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
     const parts: string[] = [];
     if (undoing) parts.push(res.changed.length > 0 ? `元に戻しました（${res.changed.length} 件）。` : '戻すものはありませんでした。');
     else if (res.changed.length > 0) parts.push(`${changedPeople} 人の承認必須を${req.approval ? '設定しました' : '解除しました'}（${changedBoxes}・計 ${res.changed.length} 件）。`);
-    else parts.push(req.approval ? '新しく設定したものはありません。' : '解除するものはありませんでした（選んだ人には設定されていません）。');
+    else parts.push(req.approval ? '新しく設定したものはありません。' : '解除するものはありませんでした。');
     const same = req.items.length - res.changed.length - res.skipped.length;
     if (!undoing && req.approval && same > 0 && res.changed.length > 0) parts.push(`すでに付いていた ${same} 件はそのままです。`);
     const counts = new Map<MailApprovalMarkSkip, number>();

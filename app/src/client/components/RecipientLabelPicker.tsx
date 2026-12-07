@@ -143,7 +143,7 @@ export function RecipientLabelPicker({
             {shown.length === 0 && <span className="hint">「{filter.trim()}」に当たるラベルはありません。</span>}
           </div>
           {chosen.length === 0 ? (
-            <p className="hint">ラベルを押すと、その相手が下に出ます。2 つ以上押すと、全部が付いた相手だけに絞ります。</p>
+            <p className="hint">2 つ以上選ぶと、すべてのラベルが付いた相手に絞り込みます。</p>
           ) : items === null ? (
             error ? (
               <p className="field-error" role="alert">

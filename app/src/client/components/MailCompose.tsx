@@ -75,7 +75,7 @@ export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDra
 }
 
 /** The line shown after an approval was asked for. */
-export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。状況は「承認待ち」で確認できます。';
+export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。';
 
 /** The line shown after a send: that it went, and whether its reply deadline was kept (the thread and the app use it). */
 export function sentNoteText(result: MailSendResponse): string {
@@ -195,7 +195,7 @@ export function MailCompose({
   const backToGroup = !!preview && !!initial.viaGroupAddress && parsed(preview.to).some((a) => a.address.toLowerCase() === initial.viaGroupAddress);
   const findings: ScreenFinding[] = preview
     ? [
-        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送信しても相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
+        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループのため、相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
         ...screenMail({
           subject: draft.subject,
           body: preview.body,
@@ -396,7 +396,7 @@ export function MailCompose({
         <div>
           {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
-            {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます（承認されるまでは送信されません）。' : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
+            {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます。' : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
         </div>
         {!inWindow && (
@@ -466,7 +466,7 @@ export function MailCompose({
               {errorOf('bcc')}
               {options.bcc && (
                 <p className="field-hint" id={`${p}-bcc-hint`}>
-                  委員会の記録用に {options.bcc} にも BCC で届きます（自動）。
+                  委員会の記録用に {options.bcc} にも BCC で届きます。
                 </p>
               )}
               <label htmlFor={`${p}-reply-to`}>返信先（任意）</label>
@@ -525,7 +525,7 @@ export function MailCompose({
           />
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
-              <span>{draft.replyToReceiptId ? '本文に Bot の草案を挿入しました（件名は返信のまま）。' : '件名と本文に Bot の草案を挿入しました。'}【 】の箇所を埋め、宛先・日時・金額などを確認してから送信してください。</span>
+              <span>{draft.replyToReceiptId ? '本文に Bot の草案を挿入しました。' : '件名と本文に Bot の草案を挿入しました。'}【 】の箇所を埋め、宛先・日時・金額などを確認してから送信してください。</span>
               <button type="button" className="quiet" onClick={undoBotDraft} data-testid="compose-bot-undo">
                 元に戻す
               </button>
@@ -735,7 +735,6 @@ export function MailCompose({
                 ))}
               </ul>
             )}
-            {warnings > 0 && <p className="hint">修正するときは「編集に戻る」。このままで良ければ、確認したうえで送信できます。</p>}
           </section>
           <label className="confirm-check">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />

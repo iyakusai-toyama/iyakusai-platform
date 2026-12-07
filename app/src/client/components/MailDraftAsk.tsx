@@ -91,7 +91,7 @@ export function MailDraftAsk({
     if (!startOpen || metaLoading) return null;
     return (
       <p className="status warning" role="status" data-testid="compose-bot-off">
-        Bot がいま文書を作成できないため、草案は依頼できません。返信はこのまま書いて送信できます。
+        今は草案を依頼できません。返信はこのまま作成して送信できます。
       </p>
     );
   }
@@ -122,7 +122,7 @@ export function MailDraftAsk({
     return composeMailRequest({ to: toText || (answering ? REPLY_TO_AUTHOR : ''), purpose: purposeText || (answering ? REPLY_PURPOSE : ''), sender, relation: relation || null, received: receivedText });
   };
   const content = requestOf(cleanText(to), cleanText(purpose), cleanText(received));
-  const share = meta?.shareChannel ? `Discord の #${meta.shareChannel.name} にも投稿され、` : '';
+  const share = meta?.shareChannel ? `Discord の #${meta.shareChannel.name} に投稿され、` : '';
   const docModels = meta?.models.filter((m) => m.doc) ?? [];
 
   function refuse(field: Field, text: string) {
@@ -137,8 +137,8 @@ export function MailDraftAsk({
     const purposeText = cleanText(purpose);
     const receivedText = cleanText(received);
     const answering = !!reply && !!receivedText;
-    if (!toText && !answering) return refuse('to', reply ? '相手を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '相手を入力してください。');
-    if (!purposeText && !answering) return refuse('purpose', reply ? '要件を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '要件を入力してください。');
+    if (!toText && !answering) return refuse('to', '相手を入力してください。');
+    if (!purposeText && !answering) return refuse('purpose', '要件を入力してください。');
     if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから依頼してください。`);
     if (receivedText.length > MAIL_LIMITS.receivedMax) return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
     setFormMessage(null);
@@ -184,8 +184,7 @@ export function MailDraftAsk({
         </button>
       </div>
       <p className="field-hint">
-        相手と要件から、Bot（AI）が件名と本文の草案を作成します。Bot に渡るのは相手・要件・あなたの名前{reply ? '・返信先のメール本文（引用を除く）' : ''}
-        で、アドレスは渡しません。依頼と草案は{share}Bot タブの「メール」に記録が残ります（委員の誰でも見られます）。
+        相手・要件・あなたの名前{reply ? '・返信先のメール本文' : ''}が Bot（AI）に渡り、アドレスは渡しません。依頼と草案は{share}Bot タブに残り、委員全員が閲覧できます。
       </p>
       {reply?.cut && (
         <p className="status info" role="status" data-testid="compose-bot-cut">
@@ -238,7 +237,7 @@ export function MailDraftAsk({
           <>
             <label htmlFor={`${idPrefix}-received`}>返信先のメール本文</label>
             <p className="field-hint" id={`${idPrefix}-received-hint`}>
-              Bot に渡す部分です。関係のない部分は削除してかまいません（届いたメールは変わりません）。
+              Bot に渡す部分です。関係のない部分は削除できます。
             </p>
             <textarea
               id={`${idPrefix}-received`}
@@ -328,8 +327,8 @@ function DraftResult({ text, reply, onUse }: { text: string; reply: boolean; onU
         </button>
         <p className="hint">
           {reply
-            ? 'いまの本文を、この草案に委員会の署名と返信先の引用を付けたものに置き換えます。件名は返信のままです（元に戻せます）。'
-            : 'いまの件名と本文を、この草案に委員会の署名を付けたものに置き換えます（元に戻せます）。'}
+            ? 'いまの本文を、この草案に署名と返信先の引用を付けたものに置き換えます。元に戻せます。'
+            : 'いまの件名と本文を、この草案に署名を付けたものに置き換えます。元に戻せます。'}
         </p>
       </div>
     </div>

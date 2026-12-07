@@ -109,7 +109,7 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
   if (!opened) {
     const unavailable = async (request: FastifyRequest) => {
       member(request);
-      throw new HttpError(503, { error: 'contacts_unavailable', message: '連絡先の保存ファイルを開けませんでした。システム課に連絡してください（メールなどほかの機能は使えます）。' });
+      throw new HttpError(503, { error: 'contacts_unavailable', message: '連絡先を開けませんでした。システム課に連絡してください。' });
     };
     app.all('/api/contacts', unavailable);
     app.all('/api/contacts/*', unavailable);

@@ -57,15 +57,15 @@ export function MailBody({ receipt }: { receipt: ReceiptView }) {
         <>
           {receipt.remoteImages === undefined ? (
             <p className="hint safety-note">
-              HTML はスクリプト・フォーム・イベントを除去し、隔離した枠内に表示しています。外部画像などは読み込みません
+              外部の画像などは読み込みません
               {receipt.blockedRemoteResources > 0 ? `（${receipt.blockedRemoteResources} 件をブロック）` : ''}
               。リンクは自動で開かず、URL を文字で表示します。
             </p>
           ) : (
             <div className="hint safety-note mail-images">
-              <p>HTML はスクリプト・フォーム・イベントを除去し、隔離した枠内に表示しています。リンクは自動で開かず、URL を文字で表示します。</p>
+              <p>リンクは自動で開かず、URL を文字で表示します。</p>
               {images?.remote ? (
-                <p>外部の画像はアプリのサーバーが取得して表示しています（送り主に、このメールが開かれたことが伝わる場合があります）。</p>
+                <p>外部の画像を表示しています。送り主に、このメールが開かれたことが伝わる場合があります。</p>
               ) : remote > 0 ? (
                 <p>
                   {inline > 0 ? 'メールに含まれる画像は表示しています。' : ''}外部の画像（{remote} 件）は読み込んでいません。
@@ -74,7 +74,7 @@ export function MailBody({ receipt }: { receipt: ReceiptView }) {
                   </button>
                 </p>
               ) : null}
-              {images && images.failed > 0 && <p>表示できなかった画像が {images.failed} 件あります（見つからない・画像でない・大きすぎる・取得できない）。</p>}
+              {images && images.failed > 0 && <p>表示できなかった画像が {images.failed} 件あります。</p>}
               {loader.error && (
                 <p role="alert">
                   画像を読み込めませんでした: {loader.error.message}
