@@ -280,7 +280,7 @@ test('the grants screen has the review tick for people and departments and the �
   // 承認必須 shows only for a person who could send at once (here through the department's send grant).
   await expect(panel.getByLabel(`${CHAIR} さんの承認必須`)).toHaveCount(0);
   await panel.getByLabel(`${CHAIR} さんの校閲権限`).check();
-  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${CHAIR} さんの「問い合わせ」の校閲権限を設定しました。`);
+  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${CHAIR} さんの「問い合わせ」の校閲権限を付与しました。`);
   await panel.getByLabel(`${ME} さんの承認必須`).check();
   await expect(panel.getByTestId('mail-access-message')).toHaveText(`${ME} さんの「問い合わせ」の承認必須を設定しました。`);
   await panel.getByLabel('総務部 の校閲権限').check();

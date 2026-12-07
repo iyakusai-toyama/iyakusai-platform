@@ -48,7 +48,7 @@ const TEXT = {
     pick: '受信箱',
     ingested: (n: number) => `取り込み済み ${n} 通`,
     noSend: 'このサーバーでは、アプリからの送信は設定されていません。',
-    cannotSend: (name: string) => `「${name}」のアドレスからは送信できない設定です（送信用アカウントに差出人として登録した受信箱だけ送信権限を設定できます）。`,
+    cannotSend: (name: string) => `「${name}」のアドレスからは送信できない設定です（送信用アカウントに差出人として登録した受信箱だけ送信権限を付与できます）。`,
     prefix: '',
   },
   line: {
@@ -204,7 +204,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
     try {
       const next = await api<MailAccessResponse>('PUT', text.endpoint, { ...target, mailboxId: box.id, [kind]: on });
       setSaved(next);
-      setMessage({ text: `${name}の「${box.name}」の${KIND_NAMES[kind]}を${on ? '設定しました' : '解除しました'}。`, error: false });
+      setMessage({ text: `${name}の「${box.name}」の${KIND_NAMES[kind]}を${on ? (kind === 'approval' ? '設定しました' : '付与しました') : '解除しました'}。`, error: false });
     } catch (err) {
       setMessage({ text: `${name}：${toFailure(err).message}`, error: true });
       setFailed(key);
@@ -366,7 +366,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
                   const box = (kind: Kind, own: boolean) => {
                     const via = viaDept(kind) && !own;
                     return (
-                      <label className="checkbox" key={kind} title={via ? '部局に設定した権限で持っています（解除するときは部局ごとの欄で）' : undefined}>
+                      <label className="checkbox" key={kind} title={via ? '部局に付与した権限で持っています（解除するときは部局ごとの欄で）' : undefined}>
                         <input
                           type="checkbox"
                           checked={shown(t, kind, own) || via}

@@ -69,7 +69,7 @@ test('a tick shows at once while the save is slow, and the other ticks stay usab
   await expect(hanako).toBeEnabled();
   await hanako.check({ timeout: 1000 });
   await expect(hanako).toBeChecked({ timeout: 300 });
-  await expect(panel.getByTestId('mail-access-message')).toContainText('合成 花子 さんの「問い合わせ」の編集権限を設定しました。', { timeout: 5000 });
+  await expect(panel.getByTestId('mail-access-message')).toContainText('合成 花子 さんの「問い合わせ」の編集権限を付与しました。', { timeout: 5000 });
   await expect(taro).toBeChecked();
   expect(puts).toEqual([{ userId: 'iy-000002', mailboxId: 'contact', edit: true }, { userId: 'iy-000003', mailboxId: 'contact', edit: true }]);
   // Only the answers of the saves were used: no reload of the whole list.
@@ -94,7 +94,7 @@ test('a department grant covers its members, who show it as 部局 and cannot un
   const departments = panel.getByTestId('grant-departments');
   await expect(departments.getByRole('listitem')).toHaveText([/企画部/, /渉外課/, /総務部/]);
   await departments.getByLabel('渉外課 の送信権限').check();
-  await expect(panel.getByTestId('mail-access-message')).toContainText('渉外課（部局）の「共用アカウント」の送信権限を設定しました。');
+  await expect(panel.getByTestId('mail-access-message')).toContainText('渉外課（部局）の「共用アカウント」の送信権限を付与しました。');
   expect(puts.at(-1)).toEqual({ department: '渉外課', mailboxId: 'iyakusai', send: true });
   const taroSend = panel.getByLabel('合成 太郎 さんの送信権限');
   await expect(taroSend).toBeChecked();

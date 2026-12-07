@@ -775,7 +775,7 @@ test('one\'s own signatures (2026-12-07): written in the settings, the one to st
   await compose.getByLabel('件名').fill('協賛のお願い');
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(own);
