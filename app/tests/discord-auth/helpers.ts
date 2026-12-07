@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { LoginAudit } from '../../src/server/discord-auth/audit.js';
 import type { DiscordAuthConfig } from '../../src/server/discord-auth/config.js';
+import { DepartmentRoleTable } from '../../src/server/discord-auth/department-roles.js';
 import { DiscordAccountService, type EmailCodeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
 import { AccountStore } from '../../src/server/discord-auth/store.js';
 import { LOW_COST_TEST_ONLY, PasswordHasher } from '../../src/server/login/password.js';
@@ -90,7 +91,17 @@ export class FakeMailOut {
   }
 }
 
-export function setup(options: { config?: Partial<DiscordAuthConfig>; store?: AccountStore; hasher?: PasswordHasher; roster?: Record<string, string>; emailLogin?: boolean } = {}) {
+export function setup(
+  options: {
+    config?: Partial<DiscordAuthConfig>;
+    store?: AccountStore;
+    hasher?: PasswordHasher;
+    roster?: Record<string, string>;
+    emailLogin?: boolean;
+    /** Where the table of roles and departments is saved (department-roles.json); none: the configuration's only. */
+    departmentRolesFile?: string;
+  } = {},
+) {
   const clock = { now: 1_760_000_000_000 };
   const host = new FakeBotHost(() => clock.now);
   const mail = new FakeMailOut();
@@ -107,6 +118,7 @@ export function setup(options: { config?: Partial<DiscordAuthConfig>; store?: Ac
     rosterStudentId: (uid) => options.roster?.[uid] ?? null,
     audit,
     emailCode: options.emailLogin ? mail.send : null,
+    ...(options.departmentRolesFile ? { departmentRoles: new DepartmentRoleTable(options.departmentRolesFile, config.departmentRoleIds) } : {}),
   });
   return { clock, host, config, store, service, audit, mail };
 }

@@ -1,0 +1,32 @@
+/* 設定 › ロールと部署 (2026-12-07). Rows like the other settings lists (who on the left, the choice on the
+   right); the save bar stays at the bottom of the screen while there are changes (ui-guidelines.md §4–§7). */
+.department-roles .status, .department-role-list { max-width: 760px; }
+.department-role-list { margin: 12px 0 0; }
+.department-role-list .department-role { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); gap: 8px 16px; align-items: start; padding: 12px 0; }
+.department-role-list .department-role.changed { box-shadow: inset 3px 0 0 var(--blue); padding-left: 12px; }
+.department-role-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.department-role-who .hint { margin: 0; }
+.department-role-id { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.department-role-choice { display: grid; gap: 6px; min-width: 0; }
+.department-role-choice label { display: grid; gap: 4px; font-size: 14px; }
+.department-role-choice select, .department-role-choice input { width: 100%; }
+.department-role-choice .field-failed, .department-role-change { margin: 0; font-size: 14px; }
+.department-role-change { font-weight: 700; color: var(--blue); }
+
+.department-roles-save { position: sticky; bottom: 0; z-index: 4; display: grid; gap: 8px; max-width: 760px; margin: 12px 0 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 -2px 8px var(--shadow-soft); }
+.department-roles-save-status { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.department-roles-moved summary { cursor: pointer; font-size: 14px; }
+.department-roles-moved ul { margin: 6px 0 0; padding-left: 1.2em; max-height: 30vh; overflow: auto; font-size: 14px; }
+.department-roles-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.department-roles-add { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.department-roles-add summary { cursor: pointer; }
+.department-roles-add-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.department-roles-add-row label { display: grid; gap: 4px; font-size: 14px; }
+.department-roles-add-row input { width: 24ch; max-width: 100%; }
+
+@media (max-width: 680px) {
+  .department-role-list .department-role { grid-template-columns: minmax(0, 1fr); }
+  /* The bar shares a phone's screen with the list: the names scroll inside it. */
+  .department-roles-moved ul { max-height: 18vh; }
+}
