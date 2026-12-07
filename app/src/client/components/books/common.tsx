@@ -108,7 +108,7 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
     <section className="pay-section" aria-label="領収書">
       <h3>領収書</h3>
       {receipts.length === 0 ? (
-        <p className="hint">{canChange ? 'まだ付いていません。レシートや領収書の写真か PDF を付けてください。' : '付いていません。'}</p>
+        <p className="hint">{canChange ? 'まだ付いていません。' : '付いていません。'}</p>
       ) : (
         <ul className="books-receipts">
           {receipts.map((r) => (

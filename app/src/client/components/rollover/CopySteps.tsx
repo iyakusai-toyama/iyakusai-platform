@@ -54,13 +54,13 @@ function StandingRun({ run, targetLabel, again, resume, onUndone, onClose, busy 
       <span>
         {takingBack
           ? run.stale
-            ? `${targetLabel}への引き継ぎの取り消しが途中で止まっています。「この引き継ぎを取り消す」で続きを取り消してください。取り消しが終わると、もう一度引き継げます。`
+            ? `${targetLabel}への引き継ぎの取り消しが途中で止まっています。「この引き継ぎを取り消す」で続きを取り消してください。`
             : `${targetLabel}への引き継ぎを、ほかの管理者が取り消している途中です。終わってから、この手順を開き直してください。`
           : run.stale
-            ? `${targetLabel}への引き継ぎが途中で止まっています。${resume}引き継いだ分だけで終えるときは「ここまでで記録を閉じる」、やめるときは「この引き継ぎを取り消す」を押してください。`
+            ? `${targetLabel}への引き継ぎが途中で止まっています。${resume}`
             : run.status === 'running'
               ? `${targetLabel}への引き継ぎを、ほかの管理者が実行中です。終わってから、この手順を開き直してください。`
-              : `${targetLabel}への引き継ぎは済んでいます。この年度へは一度だけ引き継げます。${again}`}
+              : `${targetLabel}への引き継ぎは済んでいます。${again}`}
       </span>
       <RunLine run={run} />
       <div className="admin-actions">
@@ -219,8 +219,8 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
         <StandingRun
           run={standing}
           targetLabel={`${targetYear}年度`}
-          again="追加で引き継ぐときは、この引き継ぎを取り消してから、引き継ぐ種別・段階をまとめて選び直して引き継いでください（引き継いだあとに変えた団体とメールを送信した団体は、取り消しても残ります）。"
-          resume="続けて引き継ぐときは、下で種別と段階を選んでプレビューを作成し、確定してください（前回に引き継いだ団体は二重になりません）。"
+          again="追加で引き継ぐときは、この引き継ぎを取り消してから、種別・段階をまとめて選び直してください。"
+          resume="続けて引き継ぐときは、下で種別と段階を選んでプレビューを作成し、確定してください。"
           onUndone={afterUndo}
           onClose={close}
           busy={busy}
@@ -248,7 +248,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
             ))}
           </fieldset>
           <p className="hint">
-            引き継いだ団体は、段階が最初（協賛は「依頼前」、出展団体は「申込」）に戻り、金額・内容・次にすること・委員会側の担当は空になります。{sourceYear}年度の段階・金額・内容・担当は、メモの「前年度の実績」に残します。相手の担当者（連絡先）は結んだままです。{sourceYear}年度の団体は変わりません。
+            引き継いだ団体は段階が最初に戻り、金額・内容・次の対応・委員会側の担当は空になります。{sourceYear}年度の値はメモの「前年度の実績」に残し、相手の担当者は結んだままです。
           </p>
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || chosen.length === 0}>
@@ -286,7 +286,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
                   ))}
                 </ul>
               )}
-              <p className="hint">{targetYear}年度への引き継ぎは一度だけです。引き継ぐ種別・段階をまとめて選んでから確定してください（あとから追加で引き継ぐには、この引き継ぎを取り消してから引き継ぎ直します）。</p>
+              <p className="hint">{targetYear}年度への引き継ぎは一度だけです。引き継ぐ種別・段階をまとめて選んでから確定してください。</p>
               <div className="admin-actions">
                 <button type="button" onClick={() => void apply()} disabled={busy || preview.counts.copy === 0}>
                   {busy ? '処理中…' : `${preview.counts.copy} 件を ${targetYear}年度に引き継ぐ${standing?.stale && !undoing(standing) ? '（途中から続ける）' : ''}`}
@@ -361,8 +361,8 @@ export function CalendarStep({ sourceYear, onChanged }: { sourceYear: number; on
         <StandingRun
           run={standing}
           targetLabel={`${targetYear}年`}
-          again="やり直すときは、この引き継ぎを取り消してから、引き継がない予定と日付の決め方をまとめて選び直して引き継いでください（引き継いだあとに変えた予定は、取り消しても残ります）。"
-          resume="続けて引き継ぐときは、下の一覧を確認して確定してください（前回に引き継いだ予定は二重になりません）。"
+          again="やり直すときは、この引き継ぎを取り消してから、引き継がない予定と日付の決め方をまとめて選び直してください。"
+          resume="続けて引き継ぐときは、下の一覧を確認して確定してください。"
           onUndone={afterUndo}
           // With nothing left to copy, the confirm only closes the record of the cut-off run.
           onClose={data && data.counts.copy === 0 ? () => void apply() : undefined}
@@ -370,11 +370,11 @@ export function CalendarStep({ sourceYear, onChanged }: { sourceYear: number; on
         />
       )}
       {notice && (blocked || !data || data.items.length === 0) && <NoticeBox notice={notice} onRetry={() => setReload((n) => n + 1)} />}
-      {data && data.items.length === 0 && !result && !standing && <p className="empty">{sourceYear}年の毎年の予定はありません。カレンダーで予定に「毎年」の印を付けると、ここに出ます。</p>}
+      {data && data.items.length === 0 && !result && !standing && <p className="empty">{sourceYear}年の毎年の予定はありません。</p>}
       {data && data.items.length > 0 && !result && !blocked && (
         <>
           <p className="hint">
-            「毎年」の予定を{targetYear}年の同じ月日（2月29日は2月28日）に引き継ぎます。日付が曜日で決まる予定は「同じ週・同じ曜日」を選んでください。引き継いだ予定のメモの先頭には「日付を確かめる」の印が付きます。カレンダーで日付を確認したら、その行を削除してください。元の予定は日付・題名・メモを変えず、「毎年」の印だけを引き継いだ予定へ移します。
+            「毎年」の予定を{targetYear}年の同じ月日に引き継ぎます。曜日で決まる予定は「同じ週・同じ曜日」を選び、引き継いだ予定はカレンダーで日付を確認してください。
           </p>
           <p className="rollover-counts">
             引き継ぐ <strong>{data.counts.copy}</strong> 件・引き継がない {data.counts.skip} 件・外した {data.counts.excluded} 件

@@ -88,7 +88,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
     return (
       <div className="pay-form">
         <h2>請求を作成</h2>
-        <p className="list-empty">{mode.fiscalYear}年度の団体には、すべて請求があります（または団体がまだありません）。団体を追加すると、ここで請求を作成できます。</p>
+        <p className="list-empty">{mode.fiscalYear}年度に、まだ請求のない団体はありません。</p>
         <div className="actions">
           <button type="button" className="secondary" onClick={onCancel}>
             閉じる

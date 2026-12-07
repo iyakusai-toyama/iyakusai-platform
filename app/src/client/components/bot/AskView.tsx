@@ -105,7 +105,7 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       )}
       <section className="panel" aria-labelledby="ask-form-title">
         <h2 id="ask-form-title">質問する</h2>
-        {!enabled && <FeatureOff reason="質問は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
+        {!enabled && <FeatureOff reason="質問は、いまこの Bot では使えません。" />}
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={!enabled || submitting}>
             <label htmlFor="ask-question">質問</label>

@@ -10,6 +10,13 @@ import type { AvailabilityStore } from './store.js';
 
 /** Periods older than this are dropped even if every later read failed. */
 const DROP_AFTER_MS = 12 * 3600_000;
+/**
+ * Days before today that are read too (2026-12-08): the calendar shows the busy days of the past two months, not only
+ * from today on. The days a question to Google covers stay within READ_CHUNK_DAYS (the longest span read before, as
+ * horizonDays is at most 60), so a longer window is read in several questions.
+ */
+export const BACK_DAYS = 62;
+const READ_CHUNK_DAYS = 60;
 
 export interface AvailabilityServiceOptions {
   store: AvailabilityStore;
@@ -57,10 +64,28 @@ export class AvailabilityService {
     return this.options.serviceAccount;
   }
 
-  /** Today and the days read from Google (Japan dates, both included). */
+  /** The days read from Google: BACK_DAYS before today to the horizon (Japan dates, both included). */
   window(nowIso = this.options.clock()): { from: string; to: string } {
-    const from = jstDate(new Date(nowIso));
-    return { from, to: addDays(from, this.options.horizonDays - 1) };
+    const today = jstDate(new Date(nowIso));
+    return { from: addDays(today, -BACK_DAYS), to: addDays(today, this.options.horizonDays - 1) };
+  }
+
+  /** One question per READ_CHUNK_DAYS days; a calendar is ok only if every part was, and not shared if any part says so. */
+  private async queryWindow(calendarIds: string[], from: string, to: string): Promise<Map<string, CalendarFreeBusy>> {
+    const parts: Map<string, CalendarFreeBusy>[] = [];
+    for (let start = from; start <= to; start = addDays(start, READ_CHUNK_DAYS)) {
+      const last = addDays(start, READ_CHUNK_DAYS - 1);
+      const end = last < to ? last : to;
+      parts.push(await this.options.source.query(calendarIds, jstMidnight(start), jstMidnight(addDays(end, 1))));
+    }
+    const out = new Map<string, CalendarFreeBusy>();
+    for (const id of calendarIds) {
+      const answers = parts.map((p) => p.get(id) ?? { kind: 'error' as const });
+      if (answers.some((a) => a.kind === 'not_shared')) out.set(id, { kind: 'not_shared' });
+      else if (answers.some((a) => a.kind !== 'ok')) out.set(id, { kind: 'error' });
+      else out.set(id, { kind: 'ok', busy: answers.flatMap((a) => (a.kind === 'ok' ? a.busy : [])) });
+    }
+    return out;
   }
 
   start(): void {
@@ -123,7 +148,7 @@ export class AvailabilityService {
     const { from, to } = this.window(nowIso);
     let answers: Map<string, CalendarFreeBusy> | null = null;
     try {
-      answers = await this.options.source.query([...new Set(targets.map((t) => t.calendarId))], jstMidnight(from), jstMidnight(addDays(to, 1)));
+      answers = await this.queryWindow([...new Set(targets.map((t) => t.calendarId))], from, to);
       this.lastFailure = null;
     } catch (err) {
       const kind = err instanceof FreeBusyError ? err.failure : 'error';

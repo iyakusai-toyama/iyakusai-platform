@@ -200,7 +200,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
   if (!opened) {
     const unavailable = async (request: FastifyRequest) => {
       member(request);
-      throw new HttpError(503, { error: 'organizations_unavailable', message: '団体の保存ファイルを開けませんでした。システム課に連絡してください（連絡先やメールなどほかの機能は使えます）。' });
+      throw new HttpError(503, { error: 'organizations_unavailable', message: '団体の台帳を開けませんでした。システム課に連絡してください。' });
     };
     app.all('/api/organizations', unavailable);
     app.all('/api/organizations/*', unavailable);
@@ -541,7 +541,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
         checkLinks(valid);
         if (current) {
           const changed = changedFields(current.data, valid).map((k) => ORG_FIELD_LABELS[k as keyof OrgInput] ?? k);
-          if (changed.length === 0) return skip('変更はありません（今の内容と同じです）');
+          if (changed.length === 0) return skip('変更はありません');
           writes.push({ kind: 'update', id: current.id, version: current.version, data: valid });
           rows.push({ line, action: 'update', name, message: changed.join('・') + (note ? `（${note}）` : ''), changed });
         } else {
@@ -741,7 +741,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const orgs: OrgRow[] = [];
     for (const id of body.organizationIds) {
       const row = store.get(id);
-      if (!row) throw new DomainError('validation', '選んだ団体の一部が見つかりません（削除された可能性があります）。一覧を再読み込みしてください。');
+      if (!row) throw new DomainError('validation', '選んだ団体の一部が見つかりません。一覧を再読み込みしてください。');
       orgs.push(row);
     }
     const nowIso = new Date(deps.now()).toISOString();

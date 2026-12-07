@@ -95,7 +95,7 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
     if (isActive(job)) {
       setWatchId(job.id);
       setWatching(key);
-      put(key, { text: 'Bot が処理しています。終わると一覧に反映されます。' });
+      put(key, { text: 'Bot が処理しています。' });
       return;
     }
     put(key, { text: job.result?.message ?? job.error?.message ?? '' });
@@ -168,7 +168,7 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
 
   return (
     <div className="bot-remind">
-      {!enabled && <FeatureOff reason="リマインドは、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
+      {!enabled && <FeatureOff reason="リマインドは、いまこの Bot では使えません。" />}
       <section className="panel" aria-labelledby="remind-list-title">
         <div className="panel-head">
           <h2 id="remind-list-title">自分のリマインド</h2>
@@ -176,10 +176,10 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
             {formOpen ? '追加を閉じる' : 'リマインドを追加'}
           </button>
         </div>
-        {page && snapshotAge === null && <p className="hint">一覧の情報がまだありません。Bot が起動すると表示されます。</p>}
+        {page && snapshotAge === null && <p className="hint">一覧の情報がまだありません。</p>}
         {page && snapshotAge !== null && snapshotAge > STALE_MS && (
           <p className="hint" data-testid="reminder-stale">
-            {Math.round(snapshotAge / 60_000)}分前の情報です。Bot が 30 秒ごとに更新します。
+            {Math.round(snapshotAge / 60_000)}分前の情報です。
           </p>
         )}
         {list.loading && <p className="status loading" role="status">読み込み中…</p>}

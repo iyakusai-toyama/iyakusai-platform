@@ -112,7 +112,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
       const dropped = picked.size - kept.length;
       setDetail(latest);
       setPicked(new Set(kept));
-      if (dropped > 0) return `最新の内容を読み込みました。選んでいた入金のうち ${dropped} 件は、ほかの請求に充てられたか照合の対象外になったため選択を解除しました`;
+      if (dropped > 0) return `最新の内容を読み込みました。選んでいた入金のうち ${dropped} 件の選択を解除しました`;
       return picked.size > 0 ? '最新の内容を読み込みました。選んだ入金はそのままです' : '最新の内容を読み込みました';
     } catch {
       setReloadKey((n) => n + 1);
@@ -168,7 +168,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
         : await api<InvoiceDetailResponse>('POST', `/api/payments/invoices/${encodeURIComponent(inv.id)}/restore`, { expectedVersion: inv.version });
       setVoiding(false);
       setVoidNote('');
-      const text = `${on ? '請求を取り消しました（記録は残ります。「取り消しを戻す」で戻せます）。' : '請求の取り消しを戻しました。'}${ORG_AFTER_CHANGE[detail.org ?? 'unchanged']}`;
+      const text = `${on ? '請求を取り消しました。' : '請求の取り消しを戻しました。'}${ORG_AFTER_CHANGE[detail.org ?? 'unchanged']}`;
       return { detail, message: { text, tone: detail.org === 'failed' ? 'warning' : 'ok' } };
     });
 
@@ -226,7 +226,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
           {message.text}
         </p>
       )}
-      {!inv.orgExists && <p className="status warning">この請求の団体は台帳から削除されています（請求の記録は残っています）。</p>}
+      {!inv.orgExists && <p className="status warning">この請求の団体は台帳から削除されています。</p>}
 
       <dl className="pay-facts">
         <dt>請求額</dt>
@@ -308,15 +308,12 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
         <section className="pay-section" aria-labelledby="pay-candidates-title">
           <h3 id="pay-candidates-title">この請求の入金を選ぶ</h3>
           {detail.candidates.length === 0 ? (
-            <p className="hint">
-              照合できていない入金がありません。
-              {inv.state === 'partial' ? '残りの入金を待つか、振込手数料などで足りないまま入金が終わったときは、下で不足を認めて入金済みにできます。' : '銀行の明細を取り込むと、ここに候補が出ます。'}
-            </p>
+            <p className="hint">照合できていない入金がありません。</p>
           ) : (
             <>
               {detail.candidatesTotal > detail.candidates.length && (
                 <p className="hint">
-                  照合できていない入金 {detail.candidatesTotal} 件のうち、近い順に {detail.candidates.length} 件を出しています。ここに無い入金は、「照合できていない入金」の一覧から開いて、この請求に充てられます。
+                  照合できていない入金 {detail.candidatesTotal} 件のうち、近い順に {detail.candidates.length} 件を表示しています。
                 </p>
               )}
               {good.length > 0 ? (
@@ -324,7 +321,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
                   {good.map(pickRow)}
                 </ul>
               ) : (
-                <p className="hint">金額や振込名義が近い入金はありません。ほかの入金から選べます。</p>
+                <p className="hint">金額や振込名義が近い入金はありません。</p>
               )}
               {rest.length > 0 &&
                 (showAll || good.length === 0 ? (
@@ -419,7 +416,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
               </button>
             </div>
           ) : detail.allocations.length > 0 ? (
-            <p className="hint">確定した入金がある請求は取り消せません（先に「確定を解除」で入金の確定を解除してください）。</p>
+            <p className="hint">確定した入金がある請求は取り消せません。先に入金の確定を解除してください。</p>
           ) : voiding ? (
             <div className="status warning" role="group" aria-label="請求の取り消し">
               <label style={{ display: 'grid', gap: 4, width: '100%' }}>

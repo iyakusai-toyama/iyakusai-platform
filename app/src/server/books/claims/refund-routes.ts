@@ -20,7 +20,7 @@ import { claimNumber, claimsStore } from './store.js';
 // Without books-refund.json (no key) the part answers 503 for saving and for the file, and says so on the screen.
 // Accounts never go to the history, the logs, the spreadsheet or a demo.
 
-const UNAVAILABLE = '返金先の保存の鍵がサーバーに設定されていません。システム課に連絡してください（立替精算のほかの操作は使えます）。';
+const UNAVAILABLE = '今は返金先を扱えません。システム課に連絡してください。';
 
 /** The cipher of the accounts, or null when the server has no key (books-refund.json). */
 export function refundCipherOf(ctx: BooksRouteContext): RefundCipher | null {

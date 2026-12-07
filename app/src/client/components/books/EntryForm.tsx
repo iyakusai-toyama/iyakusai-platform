@@ -206,7 +206,7 @@ export function EntryForm({
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="entry-form">
       <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
-      {editing?.yayoiExportedAt && <p className="status warning">この仕訳は弥生へ書き出し済みです。変更したら、弥生の同じ仕訳も手で直してください（「弥生会計連携」の画面に出ます）。</p>}
+      {editing?.yayoiExportedAt && <p className="status warning">この仕訳は弥生へ書き出し済みです。変更したら、弥生の同じ仕訳も手で修正してください。</p>}
       <fieldset className="books-forms">
         <legend>種類</legend>
         {FORMS.map((f) => (

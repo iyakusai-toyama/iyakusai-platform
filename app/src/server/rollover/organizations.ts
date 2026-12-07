@@ -190,7 +190,7 @@ export function undoOrganizations(store: OrganizationsStore, rollover: RolloverS
     const later = store.history(item.madeId).filter((h) => h.action !== 'created');
     if (later.length > 0) {
       const mailed = later.some((h) => h.action === 'mail_sent');
-      kept.push({ name: item.name, reason: mailed ? '引き継いだあとにメールを送信した記録があるため残しました（団体の履歴に送信の記録があります）' : '引き継いだあとの記録が団体の履歴にあるため残しました' });
+      kept.push({ name: item.name, reason: mailed ? '引き継いだあとにメールを送信した記録があるため残しました' : '引き継いだあとの記録が団体の履歴にあるため残しました' });
       continue;
     }
     const result = store.delete(item.madeId, 1, actorId, now);

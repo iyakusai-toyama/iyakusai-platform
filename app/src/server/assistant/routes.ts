@@ -273,7 +273,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     if (!taskActor) throw new DomainError('forbidden', 'タスク機能を利用する権限がありません。');
     const failed = (err: unknown): never => {
       if (err instanceof TaskServiceError && err.kind === 'definitive' && err.status === 403) throw new DomainError('forbidden', 'タスク機能を利用する権限がありません。');
-      throw new HttpError(503, { error: 'task_service_unavailable', message: 'タスクサービスに接続できないため、担当の候補を集められませんでした。しばらくしてから再試行してください。' });
+      throw new HttpError(503, { error: 'task_service_unavailable', message: '担当の候補を取得できませんでした。しばらくしてから再試行してください。' });
     };
     const me = await tasks.client.me(taskActor).catch(failed);
     const first = me.memberships[0];

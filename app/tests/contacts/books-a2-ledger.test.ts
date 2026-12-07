@@ -165,7 +165,7 @@ describe('books a-2: 立替精算 in the single-entry book', () => {
     setBookVersion(books, '2', '試験の切り替え', { actor: EDITOR, now: NOW });
     const notMoved = await call(EDITOR, 'POST', '/api/books/claims/pay', { paidOn: '2027-01-10', moneyAccountId: id('現金'), claims: [{ id: old.id, expectedVersion: oldApproved.version }] });
     expect(notMoved.status).toBe(409);
-    expect(notMoved.json.message).toContain('まだ新しい帳簿に移していません');
+    expect(notMoved.json.message).toContain('まだ単式の帳簿に移していない');
     expect((await call(EDITOR, 'POST', `/api/books/claims/${old.id}/unapprove`, { expectedVersion: oldApproved.version, note: '合成' })).status).toBe(409);
 
     // The accountant's own claim: approved and paid back by someone else only.
