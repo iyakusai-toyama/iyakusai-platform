@@ -90,7 +90,7 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
     <section className="admin rental-access access-managers" aria-labelledby="access-managers-title" data-testid="access-managers">
       <h3 id="access-managers-title">権限設定者</h3>
       <p className="hint">
-        権限設定者は、この設定画面でメール・公式LINE・会計・物品などの権限を付与できる人です。マスター管理者は権限設定者を兼ね、権限設定者とマスター管理者を選べます。
+        メール・公式LINE・会計・物品などの権限を付与できる人を選びます。
       </p>
       <LoadStatus loader={loaded} what="権限設定者" compact />
       {message && (
@@ -107,10 +107,10 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
             </p>
           </div>
           <TermsHelp title="役割の意味" terms={termsOf(ROLES, MANAGER_ROLE_TEXT)} />
-          {!data.canEdit && <p className="hint">変えられるのはマスター管理者だけです。変えたいときはマスター管理者に頼んでください。</p>}
+          {!data.canEdit && <p className="hint">変更はマスター管理者に依頼してください。</p>}
           {byConfig.length > 0 && (
             <p className="hint">
-              サーバーの設定ファイルでも権限設定者になっている人がいます（{byConfig.map((p) => p.name).join('、')}）。この画面では外せません。
+              この画面では解除できない権限設定者がいます（{byConfig.map((p) => p.name).join('、')}）。
             </p>
           )}
           <label className="rental-access-search">
@@ -132,7 +132,7 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
               ))}
             </ul>
           ) : (
-            <p className="empty">{data.people.length ? '該当する委員がいません。絞り込みを変えてください。' : '登録済みの委員がいません。'}</p>
+            <p className="empty">{data.people.length ? '該当する委員がいません。' : '登録済みの委員がいません。'}</p>
           )}
           <details className="rental-access-history">
             <summary>最近の変更（{data.history.length} 件）</summary>
@@ -216,7 +216,7 @@ function PersonRow({ person, canEdit, disabled, saving, error, onSave }: { perso
       )}
       {confirm && (
         <div className="status warning access-managers-confirm" role="alert">
-          <p>自分をマスター管理者から外すと、自分では戻せません（ほかのマスター管理者に頼むことになります）。</p>
+          <p>自分をマスター管理者から解除すると、自分では元に戻せません。</p>
           <button type="button" disabled={disabled || saving} onClick={submit}>
             解除する
           </button>{' '}

@@ -73,7 +73,7 @@ const RATE_LIMITED = fail('rate_limited', '試行が続いたため、しばら�
 const UNAVAILABLE = fail('unavailable', 'Discord との確認ができませんでした。しばらくしてから再試行してください。');
 const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確認するか、委員会のシステム担当に連絡してください。');
 const STUDENT_ID_REQUIRED = fail('validation', '学籍番号を入力してください（委員会の名簿にあなたの学籍番号が見つかりませんでした）。');
-const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。');
+const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。コードを再送信してください。');
 const EMAIL_LOGIN_OFF = fail('not_found', 'メールでのログインは使えません。');
 
 function rawHeaderValues(request: FastifyRequest, name: string): string[] {
@@ -99,7 +99,7 @@ const isApi = (request: FastifyRequest) => routeStartsWith(request, '/api/');
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof CardAuthError) {
     const messages = {
-      card_rejected: 'この委員カードは使えません。未有効化・期限切れ・停止済みの可能性があります。パスワードでログインするか、発行担当に確認してください。',
+      card_rejected: 'この委員カードは使えません。パスワードでログインするか、発行担当に確認してください。',
       device_required: 'このブラウザでは、初回の本人確認が必要です。パスワードでログインし、設定の「委員カード」でこの端末を登録してから、もう一度カードにタッチしてください。',
       account_switch: '別のアカウントでログイン中です。入力中の内容を保存してから、カードのアカウントに切り替えてください。',
       card_forbidden: '設定を変更するには、パスワードを入力して本人確認してください。カードの発行・有効化は共通システムの権限管理者が行います。',
@@ -542,7 +542,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       unchanged: [409, 'conflict', 'いま登録されているアドレスと同じです。'],
       taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
       send_failed: [503, 'unavailable', '確認コードのメールを送信できませんでした。アドレスを確認して、しばらくしてからやり直してください。'],
-      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。'],
+      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。コードを再送信してください。'],
     } as const;
     const [status, code, message] = answers[err.code];
     return reply.code(status).send(fail(code, message));

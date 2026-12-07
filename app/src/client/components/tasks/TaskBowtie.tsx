@@ -115,7 +115,7 @@ export function TaskBowtie({
 
   return (
     <div className={`task-bowtie ${related ? 'has-focus' : ''}`} data-testid="task-bowtie">
-      <p className="bowtie-hint">部・課・担当者を押すと、その下のタスクと親タスクへの線を強調します（もう一度押すと戻ります）。</p>
+      <p className="bowtie-hint">部・課・担当者を押すと、その下のタスクと親タスクへの線を強調します。</p>
       <div className="bowtie-scroll">
         <div className="bowtie-heads" aria-hidden="true">
           <span>部</span>

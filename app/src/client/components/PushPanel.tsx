@@ -36,7 +36,7 @@ export function PushPanel({ onAvailable }: { onAvailable?: (available: boolean) 
   return (
     <section className="admin push-settings" aria-labelledby="push-title" data-testid="push-settings">
       <h3 id="push-title">通知</h3>
-      <p className="hint">メールの承認依頼・公式LINE の新着・掲示板のお知らせを、この端末に通知で知らせます。通知に出るのは種類と件名（公式LINE は会話の名前）だけで、本文は出ません。押すとアプリのその画面が開きます。</p>
+      <p className="hint">メールの承認依頼・公式LINE の新着・掲示板のお知らせを、この端末に通知します。通知には種類と件名だけが表示され、本文は表示されません。</p>
       <LoadStatus loader={loader} what="通知の設定" compact />
       {data && data.enabled && (
         <>
@@ -85,7 +85,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
       setMessage({
         text:
           error instanceof PushRefused
-            ? 'ブラウザが通知を許可しませんでした。許可するには、ブラウザのサイトの設定でこのアプリの通知を「許可」にしてから、もう一度押してください。'
+            ? 'ブラウザが通知を許可しませんでした。サイトの設定で通知を「許可」にしてから、もう一度押してください。'
             : error instanceof DOMException
               ? 'この端末では通知を受け取れませんでした。ブラウザを最新にしてからもう一度お試しください。'
               : toFailure(error).message,
@@ -99,7 +99,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
     act(async () => {
       onChanged(await subscribeThisDevice(meta.publicKey ?? ''));
       setOn(true);
-      setMessage({ text: 'この端末で通知を受け取ります。「テスト通知を送信」で届くか確認できます。', error: false });
+      setMessage({ text: 'この端末で通知を受け取ります。', error: false });
     });
   const turnOff = () =>
     act(async () => {
@@ -113,7 +113,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
       const result = await api<PushTestResponse>('POST', '/api/push/test', {});
       setMessage(
         result.sent > 0
-          ? { text: `テスト通知を ${result.sent} 台に送信しました${result.failed > 0 ? `（${result.failed} 台には届きませんでした。下の一覧で理由を確認してください）` : ''}。届かないときは、端末の通知の設定を確認してください。`, error: false }
+          ? { text: `テスト通知を ${result.sent} 台に送信しました${result.failed > 0 ? `（${result.failed} 台には届きませんでした）` : ''}。届かないときは、端末の通知の設定を確認してください。`, error: false }
           : { text: 'テスト通知を届けられませんでした。下の一覧で理由を確認してください。', error: true },
       );
       onChanged(await api<PushMetaResponse>('GET', META));
@@ -124,7 +124,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
       <h4>この端末</h4>
       {support === 'ios-browser' ? (
         <p className="status info" data-testid="push-device-state">
-          iPhone・iPad では、ホーム画面に追加したアプリで通知を受け取れます。下の「ホーム画面に追加」のとおりに追加し、追加したアイコンから開いて、ここでもう一度設定してください。
+          iPhone・iPad では、ホーム画面に追加したアプリで通知を受け取れます。追加したアイコンから開いて、ここで設定してください。
         </p>
       ) : support === 'unsupported' ? (
         <p className="status info" data-testid="push-device-state">
@@ -132,7 +132,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
         </p>
       ) : denied ? (
         <p className="status warning" data-testid="push-device-state">
-          このブラウザでは、このアプリの通知が「ブロック」になっています。ブラウザのサイトの設定で「許可」に変えてから、この画面を開き直してください。
+          通知が「ブロック」になっています。サイトの設定で「許可」に変更してから、この画面を開き直してください。
         </p>
       ) : on === null ? (
         <p className="hint">確認中…</p>
@@ -237,7 +237,7 @@ function Devices({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (next
     <div className="push-devices" data-testid="push-devices">
       <h4>通知を受け取る端末（{meta.devices.length} 台）</h4>
       {meta.devices.length === 0 ? (
-        <p className="hint">まだありません。通知を受け取りたい端末でこの画面を開き、「この端末で通知を受け取る」を押してください。</p>
+        <p className="hint">まだありません。</p>
       ) : (
         <ul>
           {meta.devices.map((device) => (
@@ -288,7 +288,7 @@ function HomeScreen() {
           <strong>PC</strong>：Chrome・Edge のアドレス欄の右にある「インストール」のアイコン、またはメニューの「アプリをインストール」。
         </li>
       </ul>
-      <p className="hint">追加したアイコンから開くと、アドレス欄の無い画面で開きます。ログインはブラウザとは別になることがあります。</p>
+      <p className="hint">追加したアイコンから開くと、ログインがブラウザとは別になることがあります。</p>
     </details>
   );
 }

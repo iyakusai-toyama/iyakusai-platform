@@ -59,7 +59,7 @@ export function CaseTasks({ kind, sourceId }: { kind: CaseKind; sourceId: string
       <LoadStatus loader={links} what="関連タスク" compact />
       {data && (
         <>
-          {data.unavailable && <p className="status warning">タスクサービスに接続できないため、関連タスクの一部を確認できません。</p>}
+          {data.unavailable && <p className="status warning">関連タスクの一部を読み込めませんでした。</p>}
           {data.tasks.length === 0 && !data.unavailable && <p className="hint">表示できる関連タスクはありません。</p>}
           <ul>
             {data.tasks.map((t) => (
@@ -73,7 +73,7 @@ export function CaseTasks({ kind, sourceId }: { kind: CaseKind; sourceId: string
           </ul>
           {data.pending.map((p) => (
             <div key={p.clientOperationId} className="status warning" role="alert" data-testid="case-task-pending">
-              {fmtDate(p.requestedAt)} の作成依頼「{p.input.title}」の結果が未確定です。同じ内容で再試行すると、重複せずに確定します。
+              {fmtDate(p.requestedAt)} の作成依頼「{p.input.title}」の結果が未確定です。再試行しても重複しません。
               <button type="button" disabled={retrying !== null} onClick={() => void retryPending(p)}>
                 {retrying === p.clientOperationId ? '確認中…' : '再試行'}
               </button>
@@ -151,7 +151,7 @@ function CaseTaskForm({ base, onCancel, onDone, onPendingChanged }: { base: stri
   return (
     <form className="case-task-form" onSubmit={(e) => void submit(e)} aria-label="受信案件からタスクを作成">
       <p className="hint">
-        件名・本文・添付はタスクに自動では転記しません。タスクを読める委員に共有してよい内容だけを入力してください。元の案件は、案件を閲覧できる人にだけ表示されます。
+        件名・本文・添付はタスクに転記されません。タスクを閲覧できる委員に共有してよい内容だけを入力してください。
       </p>
       <LoadStatus loader={context} what="委員会" compact />
       {context.data && eligible.length === 0 && <p className="status info">タスクを作成できる委員会がありません（編集者以上の役割が必要です）。</p>}

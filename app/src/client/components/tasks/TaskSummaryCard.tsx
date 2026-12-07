@@ -24,7 +24,7 @@ export function TaskSummaryCard({ context, loader, onOpenTasks }: { context: Tas
         </button>
       </div>
       {!context.bound ? (
-        <p className="hint">このアカウントはタスク機能の利用者として登録されていません。</p>
+        <p className="hint">タスク機能の権限がありません。</p>
       ) : (
         <>
           <LoadStatus loader={loader} what="タスクの残数" compact />

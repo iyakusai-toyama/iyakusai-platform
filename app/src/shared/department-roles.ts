@@ -32,8 +32,8 @@ export function departmentNameProblem(name: string): string | null {
   if (!name) return '部署の名前を入力してください。';
   if (name.length > DEPARTMENT_ROLE_LIMITS.label) return `部署の名前は ${DEPARTMENT_ROLE_LIMITS.label} 文字までです。`;
   if (CONTROL.test(name)) return '部署の名前に使えない文字が入っています。';
-  if (name.includes(DEPARTMENT_JOINER)) return `「${DEPARTMENT_JOINER}」は、ひとりの部署を並べるときのつなぎに使うため、部署の名前には使えません。`;
-  if (name === NO_DEPARTMENT_LABEL) return `「${NO_DEPARTMENT_LABEL}」は部署が無い人の表示のため、部署の名前には使えません。`;
+  if (name.includes(DEPARTMENT_JOINER)) return `「${DEPARTMENT_JOINER}」は部署の名前には使えません。`;
+  if (name === NO_DEPARTMENT_LABEL) return `「${NO_DEPARTMENT_LABEL}」は部署の名前には使えません。`;
   return null;
 }
 

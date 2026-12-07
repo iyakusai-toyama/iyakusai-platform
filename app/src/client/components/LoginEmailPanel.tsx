@@ -109,7 +109,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
       setSaved(answer);
       const outcome = answer.results[0]?.outcome;
       if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを削除しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
-      else setMessage({ text: `${person.name} さんのアドレスを外せませんでした：${outcome ? OUTCOME[outcome].preview : '理由が分かりません'}`, error: true });
+      else setMessage({ text: `${person.name} さんのアドレスを削除できませんでした：${outcome ? OUTCOME[outcome].preview : '理由が分かりません'}`, error: true });
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });
     } finally {
@@ -125,16 +125,15 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
     <section className="admin login-emails" aria-labelledby="login-emails-title" data-testid="login-emails">
       <h3 id="login-emails-title">ログイン用メール</h3>
       <p className="hint">
-        登録した委員は、そのアドレスに届くコード、またはそのアドレスとパスワードでログインできます。Discord や Bot が止まっていても入れます（Discord
-        でまだ在籍を確認できないあいだは、最後に確認した登録のまま入れます）。
+        登録した委員は、Discord や Bot が止まっていても、このアドレスでログインできます。
       </p>
       <p className="hint">
-        アドレスを登録できる人は、その委員として入れることになります。委員会の名簿で確認したアドレスだけを登録し、やめた人のアドレスはすぐに削除してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます。
+        名簿で確認したアドレスだけを登録し、やめた人のアドレスはすぐに削除してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変更できます。
       </p>
       <LoadStatus loader={loaded} what="ログイン用メール" compact />
       {data && !data.enabled && (
         <p className="status warning" role="status">
-          このサーバーでは、メールでのログインはまだ有効になっていません。アドレスは先に登録しておけます（有効にするのはサーバーの設定です）。
+          メールでのログインはまだ有効になっていません。アドレスは先に登録できます。
         </p>
       )}
       {message && (
@@ -159,7 +158,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
               />
             </label>
             <p className="hint">
-              表計算ソフトの列をそのまま貼れます（タブ・カンマ・空白で区切り。間に名前の列があっても構いません）。アドレスの無い行（見出しなど）は読み飛ばします。
+              表計算ソフトの列をそのまま貼り付けられます（タブ・カンマ・空白区切り）。アドレスの無い行は読み飛ばします。
               {roster.entries.length > 0 && ` いま ${roster.entries.length} 行${roster.skipped ? `（読み飛ばし ${roster.skipped} 行）` : ''}。`}
             </p>
             {tooMany && <p className="status error">一度に登録できるのは {MAX_LINES} 行までです。分けて登録してください。</p>}
@@ -224,7 +223,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
               ))}
             </ul>
           ) : (
-            <p className="empty">{data.people.length ? '該当する委員がいません。絞り込みを変えてください。' : '利用登録の済んだ委員がいません。'}</p>
+            <p className="empty">{data.people.length ? '該当する委員がいません。' : '利用登録の済んだ委員がいません。'}</p>
           )}
           <button
             type="button"

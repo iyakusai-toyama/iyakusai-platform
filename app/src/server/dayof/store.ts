@@ -114,7 +114,7 @@ export interface AdminHistoryRow {
 }
 
 /** A retried post with the same token but other content: the first one is stored, so the second is refused. */
-const SAME_TOKEN_OTHER_CONTENT = '同じ送信がすでに保存されていて、内容が違うため保存できませんでした。連絡板で保存された内容を確認してください。';
+const SAME_TOKEN_OTHER_CONTENT = '同じ送信が別の内容ですでに保存されています。連絡板で内容を確認してください。';
 
 const newId = () => `dp_${randomBytes(8).toString('hex')}`;
 

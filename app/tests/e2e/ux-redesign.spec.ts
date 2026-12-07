@@ -512,7 +512,7 @@ test('parent tasks in the detail: a project lists its children, a child links ba
   await expect(kids.locator('.section-label')).toContainText('1/3 完了');
   // A project cannot go under another (one level), and says why.
   await expect(detail.locator('#task-parent')).toBeDisabled();
-  await expect(detail.locator('#task-parent-hint')).toHaveText('子タスクがあるタスクは、ほかのタスクの下に入れられません（親子は 1 段までです）。');
+  await expect(detail.locator('#task-parent-hint')).toHaveText('子タスクがあるタスクは、ほかのタスクの下に入れられません。');
   await shot(page, 'task-detail-project-1440');
   // A child links back to its project; its parent choice leaves out children and itself.
   await kids.getByRole('button', { name: titleOf(world, 'T-108'), exact: true }).click();

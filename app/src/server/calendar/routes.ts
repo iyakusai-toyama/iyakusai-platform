@@ -64,7 +64,7 @@ export interface CalendarRouteDeps {
 }
 
 const NOT_FOUND = { error: 'not_found', message: 'API が見つかりません。' } as const;
-const UNAVAILABLE = { error: CALENDAR_UNAVAILABLE, message: 'カレンダーの保存ファイルを開けませんでした。システム課に連絡してください（メールなどほかの機能は使えます）。' } as const;
+const UNAVAILABLE = { error: CALENDAR_UNAVAILABLE, message: 'カレンダーを開けませんでした。システム課に連絡してください。' } as const;
 const eventParams = z.strictObject({ eventId: z.string().regex(/^ev_[0-9a-f]{16}$/) });
 const rangeQuery = z.strictObject({ from: z.string().max(10), to: z.string().max(10) });
 const yearQuery = z.strictObject({ year: z.coerce.number().int().min(2000).max(2100).optional() });

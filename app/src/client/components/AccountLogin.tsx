@@ -138,7 +138,7 @@ export function AccountLogin({ session, onLoggedIn }: { session: AccountSessionR
       {step.kind === 'request' && (
         <form onSubmit={submitRequest} aria-label="確認コードの申請" className="account-form">
           <p className="hint">
-            登録済みのメールアドレスを入力すると、連携済みの Discord アカウントへ Bot から DM で短時間だけ有効な確認コードを送信します。DM の宛先は入力では変えられません。パスワードは DM では送信しません。
+            登録済みのメールアドレスを入力すると、連携済みの Discord に確認コードを DM で送信します。
           </p>
           <label>
             メールアドレス
@@ -168,14 +168,14 @@ export function AccountLogin({ session, onLoggedIn }: { session: AccountSessionR
               最初からやり直す
             </button>
           </div>
-          <p className="hint">再送すると前のコードは使えなくなります。コードは一度だけ使えます。</p>
+          <p className="hint">再送すると前のコードは使えなくなります。</p>
         </form>
       )}
 
       {step.kind === 'password' && (
         <form onSubmit={submitPassword} aria-label="パスワードの設定" className="account-form">
           <p className="hint">
-            自分だけが知るパスワードを設定してください。{minLength}〜{maxLength} 文字（日本語や空白も使えます）。メールアドレスを含めないでください。長すぎる入力は切り詰めずに拒否します。
+            {minLength}〜{maxLength} 文字で設定してください（日本語や空白も使えます）。メールアドレスは含めないでください。
           </p>
           <label>
             新しいパスワード

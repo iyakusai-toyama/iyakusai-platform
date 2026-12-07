@@ -146,7 +146,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
       {base && mode !== 'new' && (
         <p className="hint">
           {mode === 'change'
-            ? '今の決定は「変更された」になり、この内容が新しい決定になります。決めた日は今日、決めた場は元の決定のままです。違うときは修正してください。'
+            ? '今の決定は「変更された」になり、この内容が新しい決定になります。決めた日と場が違うときは修正してください。'
             : '編集した内容は履歴に残ります。'}
         </p>
       )}
@@ -241,7 +241,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
             </button>
           </div>
         ))}
-        <p className="hint">リンクは「#/」で始まる、このアプリの中の場所です（メール・LINE・議事録から開くと自動で入ります）。手入力では空のままで構いません。</p>
+        <p className="hint">リンクは「#/」で始まるアプリ内の場所です。手入力では空欄で構いません。</p>
         {sources.length < DECISION_LIMITS.sources && (
           <button type="button" className="secondary" onClick={() => setSources((list) => [...list, { kind: 'manual', label: '', refId: '', link: '' }])}>
             出典を追加

@@ -16,7 +16,7 @@ export function EditionsManager({ answer, editorBase }: { answer: unknown; edito
       <section className="site-manage" aria-labelledby="site-manage-title" data-testid="site-manage">
         <h3 id="site-manage-title">年のサイトの管理</h3>
         <p className="status warning" data-testid="site-manage-old">
-          Webサイトの編集サーバーの版が古いため、年のサイトの画面（作る・入れ替え・テーマ・データの型など）を使えません。システム課に知らせてください。年のサイトを選んで書くことは、今までどおりできます。
+          年のサイトの画面を使えません。システム課に連絡してください。
         </p>
       </section>
     );
@@ -27,12 +27,12 @@ export function EditionsManager({ answer, editorBase }: { answer: unknown; edito
       {answer === null ? (
         // The editor's screen cannot make the first one (it names today's site too): the server's operator does.
         <p className="hint" data-testid="site-manage-none">
-          まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作成します（画面からは作成できません）。
+          まだ年ごとのサイトはありません。最初の年のサイトは、システム課が作成します。
         </p>
       ) : (
         <>
           <p className="hint" data-testid="site-manage-hint">
-            年のサイトを作る・設定を直す・入れ替える・入れ替えを取り消す・外すは、Webサイトの編集サーバーの画面「年のサイト」で行います。テーマ・データの型・書体も、その画面で年のサイトごとの行から開きます。ここは権限管理者だけに出ています。
+            年のサイトの作成・設定・入れ替えと、テーマ・データの型・書体は、「年のサイト」の画面で行います。
           </p>
           <p className="site-manage-open">
             <a className="button secondary" href={`${editorBase}/editor/editions.html`} target="_blank" rel="noopener" aria-label="年のサイトの画面を開く（別のタブで開く）" data-testid="site-manage-open">

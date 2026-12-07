@@ -63,7 +63,7 @@ export function SubscribePanel() {
     <section className="cal-subscribe panel" aria-labelledby="cal-subscribe-title">
       <h3 id="cal-subscribe-title">自分のカレンダーに取り込む</h3>
       <p className="hint">
-        Google カレンダーなどの「URL で追加」に、下の URL を貼ります。中身は、自分の部局の予定と委員会全体の予定、自分が担当・副担当のタスクの期限です。題名と日付だけで、時刻・メモ・担当者は入らず、すべて終日の予定になります。URL は本人だけのものなので、ほかの人に教えないでください。
+        Google カレンダーなどの「URL で追加」に貼り付けると、自分の部局と委員会全体の予定、自分のタスクの期限が、題名と日付だけの終日の予定として入ります。URL はほかの人に教えないでください。
       </p>
       {subscription.loading && !data && <p className="hint">状態を確認しています…</p>}
       {subscription.error && (
@@ -75,7 +75,7 @@ export function SubscribePanel() {
         </p>
       )}
       {data && !issued && (
-        <p className="hint">{data.subscribed ? `取り込み用の URL を作成済みです（作成: ${fmtDate(data.createdAt ?? '')}、作り直し: ${fmtDate(data.rotatedAt ?? '')}）。URL は作成したときだけ表示されるため、忘れたら作り直してください。` : 'まだ取り込み用の URL はありません。'}</p>
+        <p className="hint">{data.subscribed ? `取り込み用の URL を作成済みです（作成: ${fmtDate(data.createdAt ?? '')}、作り直し: ${fmtDate(data.rotatedAt ?? '')}）。URL を忘れたときは作り直してください。` : 'まだ取り込み用の URL はありません。'}</p>
       )}
       {issued && (
         <div className="cal-url">

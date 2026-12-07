@@ -204,11 +204,11 @@ export function HomeView({
             ))}
           </ul>
         ) : settled && !failed ? (
-          <p className="status ok">いま掲示板の新着、期限を過ぎたタスクや返事待ち、未対応のメール、今日・明日の予定と期限はありません。</p>
+          <p className="status ok">いま対応が必要なものはありません。</p>
         ) : !settled ? (
           <p className="hint">件数を確認しています…</p>
         ) : null}
-        {settled && failed && <p className="hint">一部の件数を取得できませんでした。下の各欄で理由と再試行を確認してください。</p>}
+        {settled && failed && <p className="hint">一部の件数を取得できませんでした。下の各欄を確認してください。</p>}
       </section>
       <BulletinHomePanel refresh={refresh} onCount={setBoardNew} />
       <div className="home-columns">
@@ -329,7 +329,7 @@ function RentalCard({ loader }: { loader: Loader<RentalSummary | null> }) {
               </dd>
             </div>
           </dl>
-          {s.planned > 0 && <p className="hint">貸出できる物品のうち {s.planned} 件は、貸出先の団体が決まっています（来たら読み取るだけで入ります）。</p>}
+          {s.planned > 0 && <p className="hint">貸出できる物品のうち {s.planned} 件は、貸出先の団体が決まっています。</p>}
           {s.counts.review > 0 && (
             <>
               <h3>要確認の物品（整備・破損で返却）</h3>
@@ -412,7 +412,7 @@ function InboxCard({
     >
       {locked ? (
         <p className="hint" data-testid="home-inbox-locked">
-          メールを開くにはパスワードの再入力が必要です（しばらくメールを使っていなかったため）。「メール」を開くと入力できます。
+          メールを開くにはパスワードの再入力が必要です。
         </p>
       ) : (
         <>

@@ -75,7 +75,7 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
           未割当の未完了タスク
         </h2>
         <LoadStatus loader={members} what="委員の名簿" />
-        <p className="people-note">期限が近い順です。{editable ? '担当者を選び、「担当に設定」を押すと主担当になります。' : '担当を付けられるのは編集者と管理者です。'}</p>
+        <p className="people-note">期限が近い順です。{editable ? '' : '担当を設定できるのは編集者と管理者です。'}</p>
         {unassigned.length === 0 ? (
           <p className="empty">未割当の未完了タスクはありません。</p>
         ) : (
@@ -114,7 +114,7 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
         </label>
       </div>
       <p className="people-note">
-        未完了のタスクだけを数えます。持ちは主担当と副担当の合計です。「手が空いていそう」は{multi ? '全部局で' : 'この委員会の中で'}未完了の主担当が {FREE_LEAD_LIMIT} 件以下の編集者・管理者に出す目安で、断定ではありません。
+        持ちは、未完了の主担当と副担当の合計です。「手が空いていそう」は、{multi ? '全部局で' : 'この委員会の中で'}未完了の主担当が {FREE_LEAD_LIMIT} 件以下の編集者・管理者に出す目安です。
       </p>
       <LoadStatus loader={members} what="委員の名簿" />
       {listState === 'empty' && <p className="empty">名簿に委員がいません。</p>}

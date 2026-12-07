@@ -90,7 +90,7 @@ test('an access administrator gets one way in to the editor\'s screen of the yea
   const manage = page.getByTestId('site-manage');
   await expect(manage.getByRole('heading', { name: '年のサイトの管理' })).toBeVisible();
   await expect(page.getByTestId('site-manage-hint')).toHaveText(
-    '年のサイトを作る・設定を直す・入れ替える・入れ替えを取り消す・外すは、Webサイトの編集サーバーの画面「年のサイト」で行います。テーマ・データの型・書体も、その画面で年のサイトごとの行から開きます。ここは権限管理者だけに出ています。',
+    '年のサイトの作成・設定・入れ替えと、テーマ・データの型・書体は、「年のサイト」の画面で行います。',
   );
   // The way in: the editor's screen of the edition chosen on the tab (the live one first), in a tab of its own.
   const way = page.getByTestId('site-manage-open');
@@ -142,7 +142,7 @@ test('an editor’s server before the ways of managing: no way in, only why; the
   w.old = true;
   await open(page, w);
   await expect(page.getByTestId('site-manage-old')).toHaveText(
-    'Webサイトの編集サーバーの版が古いため、年のサイトの画面（作る・入れ替え・テーマ・データの型など）を使えません。システム課に知らせてください。年のサイトを選んで書くことは、今までどおりできます。',
+    '年のサイトの画面を使えません。システム課に連絡してください。',
   );
   await expect(page.getByTestId('site-manage-open')).toHaveCount(0);
   await expect(page.getByTestId('site-manage-hint')).toHaveCount(0);
@@ -156,7 +156,7 @@ test('an editor’s server before the ways of managing: no way in, only why; the
 test('an editor’s server that keeps no years’ sites yet: who makes the first one is said, and nothing to open', async ({ page }) => {
   const w = world({ none: true });
   await open(page, w);
-  await expect(page.getByTestId('site-manage-none')).toHaveText('まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作成します（画面からは作成できません）。');
+  await expect(page.getByTestId('site-manage-none')).toHaveText('まだ年ごとのサイトはありません。最初の年のサイトは、システム課が作成します。');
   await expect(page.getByTestId('site-manage-open')).toHaveCount(0);
   await expect(page.getByTestId('site-manage-hint')).toHaveCount(0);
   await expect(page.getByTestId('site-editions')).toHaveCount(0);

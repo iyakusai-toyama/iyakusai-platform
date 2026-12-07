@@ -74,7 +74,7 @@ test('a code sent to the registered address signs in from the sign-in screen', a
   await form.getByRole('button', { name: 'メールでログイン' }).click();
   await page.getByLabel('メールアドレス').fill('member@example.invalid');
   await page.getByRole('button', { name: 'コードを送信' }).click();
-  await expect(page.getByRole('status')).toContainText('member@example.invalid が登録済みのアドレスなら');
+  await expect(page.getByRole('status')).toContainText('member@example.invalid が登録済みなら');
 
   await page.getByLabel('ログインコード（8 桁）').fill('00000000');
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();

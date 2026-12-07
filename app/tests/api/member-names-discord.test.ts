@@ -173,7 +173,7 @@ describe('委員の氏名', () => {
 
     const refused = await call(t, 'PUT', '/api/member-names', { discordUserId: CHAIR, name: '合成 委員長', expectedVersion: 0 });
     expect(refused.status).toBe(409);
-    expect(refused.json.message).toContain('名簿ファイル');
+    expect(refused.json.message).toContain('名簿の初期値');
     const saved = await call(t, 'PUT', '/api/member-names', { discordUserId: CHAIR, name: '合成 委員長', expectedVersion: 0, startEmpty: true });
     expect(saved.json).toMatchObject({ version: 1, source: 'saved', initialUnreadable: null });
   });

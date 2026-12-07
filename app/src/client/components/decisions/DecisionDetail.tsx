@@ -89,7 +89,7 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
   function onRevoke(e: FormEvent) {
     e.preventDefault();
     if (!d) return;
-    void run(() => decisionApi.revoke(d.id, { expectedVersion: d.version, note: revokeNote.trim() }), '取り消しました。取り消しは「取り消しを戻す」で元に戻せます。');
+    void run(() => decisionApi.revoke(d.id, { expectedVersion: d.version, note: revokeNote.trim() }), '取り消しました。');
   }
 
   return (
@@ -192,7 +192,7 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
               <section className="decision-section" aria-label="変更の流れ">
                 <h3 className="section-label">変更の流れ</h3>
                 {shown.chain.length <= 1 ? (
-                  <p className="hint">この決定は、ほかの決定から変更されたことも、変更したこともありません。</p>
+                  <p className="hint">変更の履歴はありません。</p>
                 ) : (
                   <ol className="decision-chain">
                     {shown.chain.map((c) => (

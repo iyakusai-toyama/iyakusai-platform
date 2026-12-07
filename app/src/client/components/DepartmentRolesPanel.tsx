@@ -122,7 +122,7 @@ export function DepartmentRolesPanel({ onAvailable }: { onAvailable?: (available
       const result = await api<DepartmentRolesResponse>('PUT', '/api/department-roles', { departmentRoleIds: next, expectedVersion: data.version });
       setSaved(result);
       reset();
-      setMessage({ text: moved ? `保存しました。${moved} 人の部署が変わりました（もう効いています）。` : '保存しました。', error: false });
+      setMessage({ text: moved ? `保存しました。${moved} 人の部署が変わりました。` : '保存しました。', error: false });
     } catch (error) {
       const failure = toFailure(error);
       setMessage({ text: failure.message, error: true });
@@ -150,10 +150,10 @@ export function DepartmentRolesPanel({ onAvailable }: { onAvailable?: (available
     <section className="admin department-roles" aria-labelledby="department-roles-title" data-testid="department-roles">
       <h3 id="department-roles-title">ロールと部署</h3>
       <p className="hint">
-        Discord のロールごとに、このアプリでの部署を決めます。委員の部署と、部局に付与した権限（メール・公式LINE・掲示板・会計など）は、ロールとこの対応で決まります。保存するとすぐ効きます。
+        Discord のロールごとに、このアプリでの部署を決めます。部局に付与した権限もこの対応で決まり、保存するとすぐ反映されます。
       </p>
       <p className="hint">
-        ロールの名前はアプリから見えないので、持っている委員の名前で見分けてください。人数と名前は、各委員が最後にアプリを使ったときのものです（付けたばかりのロールは、持つ人が次にアプリを開くと出ます）。
+        ロールの名前は表示されないため、持っている委員の名前で見分けてください。人数と名前は、各委員が最後にアプリを使ったときのものです。
       </p>
       <LoadStatus loader={loaded} what="ロールと部署の対応" compact />
       {message && (
@@ -181,7 +181,7 @@ export function DepartmentRolesPanel({ onAvailable }: { onAvailable?: (available
               ))}
             </ul>
           ) : (
-            <p className="empty">まだロールがありません。委員がアプリにログインすると、その人のロールがここに出ます。</p>
+            <p className="empty">まだロールがありません。</p>
           )}
           {(pending || data.unreadable) && (
             <SaveBar
@@ -240,11 +240,11 @@ function Notices({ data }: { data: DepartmentRolesResponse }) {
         今の対応：
         {data.source === 'saved'
           ? `この画面で保存したもの（${data.updatedAt ? fmtDate(data.updatedAt) : '日時不明'}・${data.updatedByName ?? '不明'}）`
-          : 'サーバーの設定ファイルの初めの値（まだこの画面で保存していません）'}
+          : '初期値（まだ保存していません）'}
       </p>
       {data.unreadable && (
         <p className="status error" role="alert" data-testid="department-roles-unreadable">
-          この画面で保存した対応表を読めません（{data.unreadable}）。いまはサーバーの設定ファイルの初めの値で動いています。下の「保存し直す」で、今の一覧の対応を保存し直せます（読めないファイルは別の名前で残ります）。
+          保存した対応表を読み込めません（{data.unreadable}）。今は初期値で動いています。「保存し直す」で今の対応を保存し直してください。
         </p>
       )}
       {without.count > 0 && (
@@ -260,7 +260,7 @@ function Notices({ data }: { data: DepartmentRolesResponse }) {
       )}
       {data.unusableCandidates.length > 0 && (
         <p className="hint">
-          {`部署の割り振りの${data.unusableCandidates.map((n) => `「${n}」`).join('')}は選べません。アプリはひとりの部署を「・」でつないで扱うため、「・」の入った名前は部署の名前にできません。`}
+          {`部署の割り振りの${data.unusableCandidates.map((n) => `「${n}」`).join('')}は、「・」を含むため選べません。`}
         </p>
       )}
     </>
@@ -356,7 +356,7 @@ function SaveBar({
 }) {
   const moved = preview?.result?.changes ?? [];
   let status: string;
-  if (incomplete) status = '「ほかの名前を入力…」を選んだ行に、部署の名前を入力してください（使えない名前はその行に理由が出ます）。';
+  if (incomplete) status = '「ほかの名前を入力…」を選んだ行に、部署の名前を入力してください。';
   else if (!changes.length && !unreadable) status = '変更はありません。';
   else if (preview?.error) status = preview.error;
   else if (!preview?.result) status = '部署が変わる委員を確認しています…';
@@ -416,7 +416,7 @@ function AddRole({ listed, disabled, onAdd }: { listed: string[]; disabled: bool
     <details className="department-roles-add">
       <summary>一覧にないロールを ID で追加</summary>
       <p className="hint">
-        まだ誰も持っていないロール（持つ人がまだアプリを開いていないロール）に、先に部署を決めておくときに使います。ID は Discord の［ユーザー設定 › 詳細設定］で開発者モードを入れ、サーバー設定のロールを右クリック →「ロール ID をコピー」で取れます。
+        一覧にまだ出ていないロールに、先に部署を決めておくときに使います。ID は、Discord の［ユーザー設定 › 詳細設定］で開発者モードをオンにし、ロールを右クリック →「ロール ID をコピー」で取得します。
       </p>
       <div className="department-roles-add-row">
         <label>

@@ -157,7 +157,7 @@ export function failureText(err: unknown): string {
     if (err.status === 409 && err.body?.error === 'version_conflict') return `${err.message} 最新の内容を読み込んでから、もう一度操作してください。`;
     // The Task API names only the code; say which rule it was.
     if (err.body?.error === 'invalid_parent') {
-      return 'その親タスクにはできません。親子は 1 段までです（子タスクの下には入れられず、子タスクのあるタスクはほかの下に入れられません）。';
+      return 'その親タスクにはできません。親子は 1 段までです。';
     }
     if (err.body?.error === 'invalid_assignees') {
       return 'その担当にはできません。副担当は主担当のいるタスクにだけ付けられ、主担当の人は副担当にできません（副担当がいるうちは主担当を未割当にできません）。';

@@ -103,7 +103,7 @@ export function SiteView() {
       {absent && (
         <section className="site-panel" data-testid="site-absent">
           <h2 className="site-title">Webサイト</h2>
-          <p className="hint">このサーバーでは Webサイトの編集を使っていないか、あなたには編集する権限がありません。編集できるようにするには、権限管理者に依頼してください。</p>
+          <p className="hint">Webサイトを編集する権限がありません。権限管理者に依頼してください。</p>
         </section>
       )}
       {!absent && m && (
@@ -145,12 +145,12 @@ export function SiteView() {
           )}
           {edition && state === 'preparing' && (
             <p className="status info site-edition-note" data-testid="site-edition-note">
-              「{edition.label}」は準備中です。公開すると、試しの場所{edition.url ? `（${edition.url}）` : ''}に出ます。検索には出ませんが、URL を知っている人は見られます。
+              「{edition.label}」は準備中です。公開すると、試しの場所{edition.url ? `（${edition.url}）` : ''}に出て、URL を知っている人は閲覧できます。
             </p>
           )}
           {edition && state === 'past' && (
             <p className="status info site-edition-note" data-testid="site-edition-note">
-              「{edition.label}」は過去のサイトです。読むだけで、編集することはできません。
+              「{edition.label}」は過去のサイトのため、編集できません。
             </p>
           )}
           {editionsLoaded.error && (
@@ -165,23 +165,23 @@ export function SiteView() {
             // Next year's site: its pages are written here; the blog runs on across the years, so posts are written on
             // the live site (one word about posts, not the live site's).
             <p className="hint" data-testid="site-preparing-hint">
-              {editPages && 'ページはエディタ（別のタブ）で書きます。書いた内容は自動で下書きに保存され、「公開」を押すまで試しの場所には出ません。'}
+              {editPages && 'ページはエディタ（別のタブ）で編集します。「公開」を押すまで試しの場所には出ません。'}
               {editPosts && `記事は「${liveLabel}」（公開中のサイト）で書きます。`}
             </p>
           ) : editPosts ? (
             <p className="hint">
-              {m.canPublish ? 'あなたは書くことと公開（非公開に戻すことも）ができます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
-              {editPages ? '記事もページもエディタ（別のタブ）で書きます。' : '記事はエディタ（別のタブ）で書きます。'}書いた内容は自動で下書きに保存され、「公開」を押すまでサイトには出ません。
+              {m.canPublish ? 'あなたは公開も、非公開に戻すこともできます。' : '書いた記事は、公開できる人か権限管理者が公開します。'}
+              「公開」を押すまでサイトには出ません。
             </p>
           ) : (
             m.canEdit && (
               <p className="hint" data-testid="site-scoped-hint">
-                あなたが書けるのは、権限管理者が範囲ごとに分けたうちの、あなたが選ばれている範囲だけです（記事は書けません）。エディタ（別のタブ）で開きます。
+                あなたが編集できるのは選ばれている範囲だけで、記事は編集できません。
               </p>
             )
           )}
           {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
-          {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} newPosts={state === 'live'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
+          {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
           {/* The years' sites themselves, for the access administrators only: the way in to the editor's screen of
               them (2026-12-07), where each one's theme, data types and fonts are opened too. */}
           {m.canAdminister && editionsLoaded.data && <EditionsManager answer={editionsLoaded.data.answer} editorBase={base} />}
@@ -232,7 +232,7 @@ type PagesLoader = ReturnType<typeof useLoader<SiteEditorPagesResponse>>;
  * The site's pages and the blog's posts, from one list of the editor's server (GET /api/pages: the posts as `pages`, a
  * site's pages apart as `sitePages`). Read again when the person comes back from the editor's browser tab.
  */
-function SiteLists({ base, readOnly, newPosts, editPosts, editPages, canPublish }: { base: string; readOnly: boolean; newPosts: boolean; editPosts: boolean; editPages: boolean; canPublish: boolean }) {
+function SiteLists({ base, readOnly, editPosts, editPages, canPublish }: { base: string; readOnly: boolean; editPosts: boolean; editPages: boolean; canPublish: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -264,7 +264,7 @@ function SiteLists({ base, readOnly, newPosts, editPosts, editPages, canPublish 
         </p>
       )}
       {!editPosts && !pages.data && !pages.error && <p className="status loading">ページの一覧を読み込んでいます…</p>}
-      {editPosts && <PostList base={base} readOnly={readOnly} newPosts={newPosts} pages={pages} refresh={refresh} onChanged={() => setRefresh((n) => n + 1)} canPublish={canPublish} />}
+      {editPosts && <PostList base={base} readOnly={readOnly} pages={pages} refresh={refresh} onChanged={() => setRefresh((n) => n + 1)} canPublish={canPublish} />}
     </>
   );
 }
@@ -284,7 +284,7 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
       <h3 id="site-pages-title">
         サイトのページ<span className="site-count">{`${pages.length} 件・公開中 ${published} 件`}</span>
       </h3>
-      {rows.length === 0 && <p className="empty">まだページはありません。「エディタを開く」から作成します。</p>}
+      {rows.length === 0 && <p className="empty">まだページはありません。</p>}
       {rows.length > 0 && (
         <ul className="site-post-list" data-testid="site-page-list">
           {rows.map(({ page, translations }) => {
@@ -333,7 +333,7 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
  * person who may publish makes a published post a draft with 非公開に戻す (2026-11-26, WebGenEngine #26): it leaves the
  * site at once, so it asks first.
  */
-function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPublish }: { base: string; readOnly: boolean; newPosts: boolean; pages: PagesLoader; refresh: number; onChanged: () => void; canPublish: boolean }) {
+function PostList({ base, readOnly, pages, refresh, onChanged, canPublish }: { base: string; readOnly: boolean; pages: PagesLoader; refresh: number; onChanged: () => void; canPublish: boolean }) {
   const loadDeleted = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -368,7 +368,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
     onChanged();
     // An editor's server older than WebGenEngine #26 ignores "unpublish" and goes back to the version before.
     if (res.ok && res.published) {
-      setNotice({ text: `「${title}」は 1 つ前の公開版に戻っただけで、まだ公開中です。編集サーバーの版が古いため、システム課に連絡してください。`, ok: false });
+      setNotice({ text: `「${title}」はまだ公開中です（1 つ前の公開版に戻りました）。システム課に連絡してください。`, ok: false });
       return;
     }
     if (res.ok) {
@@ -393,7 +393,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
       return;
     }
     const why: Record<string, string> = {
-      published: canPublish ? 'この記事は公開中のため削除できません。「非公開に戻す」を押してから削除してください。' : 'この記事は公開中のため削除できません。公開できる人か権限管理者に、非公開に戻してもらってから削除してください。',
+      published: canPublish ? 'この記事は公開中のため削除できません。「非公開に戻す」を押してから削除してください。' : 'この記事は公開中のため削除できません。公開できる人か権限管理者に、非公開に戻すよう依頼してください。',
       deleted: 'この記事はすでに削除されています。',
       'not-deleted': 'この記事はすでに一覧に戻っています。',
     };
@@ -424,7 +424,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
         </p>
       )}
       {!pages.data && !pages.error && <p className="status loading">記事の一覧を読み込んでいます…</p>}
-      {pages.data && list.length === 0 && <p className="empty">{newPosts ? 'まだ記事はありません。「新しい記事を作成」から始めます。' : 'まだ記事はありません。'}</p>}
+      {pages.data && list.length === 0 && <p className="empty">まだ記事はありません。</p>}
       {list.length > 0 && (
         <ul className="site-post-list" data-testid="site-posts">
           {list.map((p) => (
@@ -446,7 +446,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
               )}
               {asking === p.id && (
                 <div className="status warning site-post-confirm" role="alert" data-testid="site-unpublish-confirm">
-                  <p>「{p.title?.trim() || '題名なし'}」を非公開に戻しますか？ サイトから外れます。書いた内容は下書きに残り、エディタでもう一度公開すれば戻ります。</p>
+                  <p>「{p.title?.trim() || '題名なし'}」を非公開に戻しますか？ サイトから外れ、下書きに戻ります。</p>
                   <button type="button" disabled={busy !== null} onClick={() => void unpublish(p.id, p.title?.trim() || '題名なし')} data-testid="site-unpublish-yes">
                     非公開に戻す
                   </button>{' '}
@@ -459,7 +459,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
           ))}
         </ul>
       )}
-      {list.length > 0 && !readOnly && <p className="hint">題名を押すと、その記事がエディタ（別のタブ）で開きます。下書きは「削除」で一覧から外せます。{canPublish ? '公開中の記事は「非公開に戻す」で下書きにしてから削除します。' : '公開中の記事を非公開に戻せるのは、公開できる人と権限管理者です。'}</p>}
+      {list.length > 0 && !readOnly && <p className="hint">題名を押すと、エディタ（別のタブ）で開きます。{canPublish ? '公開中の記事は、非公開に戻してから削除します。' : '公開中の記事を非公開に戻せるのは、公開できる人と権限管理者です。'}</p>}
       {deleted.error && (
         <p className="status error">
           削除した記事を読み込めませんでした。{deleted.error.message}
@@ -579,10 +579,10 @@ function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolea
       <h3 id="site-access-title">{common ? '編集できる人・公開できる人（全部の年のサイトに共通）' : '編集できる人・公開できる人'}</h3>
       {common && (
         <p className="hint" data-testid="site-access-common">
-          ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。
+          ここでの設定は、すべての年のサイトに共通です。
         </p>
       )}
-      <p className="hint">権限管理者は、選ばなくても書くことと公開ができます。{data.access.updatedAt ? `最後の変更：${new Date(data.access.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（${data.access.updatedByName ?? '不明'}）` : 'まだ画面から変えていません（サーバーの設定の値です）。'}</p>
+      <p className="hint">権限管理者は、選ばなくても編集と公開ができます。{data.access.updatedAt ? `最後の変更：${new Date(data.access.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（${data.access.updatedByName ?? '不明'}）` : '初期値のままです。'}</p>
 
       <RuleFields
         rule={draft}

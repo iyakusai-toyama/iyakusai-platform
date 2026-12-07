@@ -276,7 +276,7 @@ test('the grants screen has the review tick for people and departments and the �
   });
   await page.goto('/#/settings/mail');
   const panel = page.getByTestId('mail-access');
-  await expect(panel.getByText('校閲者が 1 人でもいる受信箱では')).toBeVisible();
+  await expect(panel.getByText('校閲者がいる受信箱では')).toBeVisible();
   // 承認必須 shows only for a person who could send at once (here through the department's send grant).
   await expect(panel.getByLabel(`${CHAIR} さんの承認必須`)).toHaveCount(0);
   await panel.getByLabel(`${CHAIR} さんの校閲権限`).check();

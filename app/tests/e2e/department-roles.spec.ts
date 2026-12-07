@@ -79,9 +79,9 @@ test('a master picks a department for a role, sees whose departments change, and
   const panel = page.getByTestId('department-roles');
   await expect(panel.getByRole('heading', { name: 'ロールと部署' })).toBeVisible();
   await expect(page.getByTestId('settings-section-roles')).toBeVisible();
-  await expect(page.getByTestId('department-roles-source')).toContainText('サーバーの設定ファイルの初めの値');
+  await expect(page.getByTestId('department-roles-source')).toContainText('初期値');
   await expect(page.getByTestId('department-roles-without')).toContainText('部署の付かない委員が 1 人います（合成 太郎）');
-  await expect(panel).toContainText('「会場・設備課」は選べません');
+  await expect(panel).toContainText('「会場・設備課」は、「・」を含むため選べません');
 
   // Each role is named by its last digits and who holds it; the role nobody holds is listed too.
   const row = (roleId: string) => panel.locator(`li[data-role="${roleId}"]`);
@@ -99,7 +99,7 @@ test('a master picks a department for a role, sees whose departments change, and
   expect(sent.preview.at(-1)).toEqual({ departmentRoleIds: { [ROLE_SOMU]: '総務部', [ROLE_UNHELD]: '渉外課', [ROLE_NEW]: '会計課' } });
 
   await bar.getByRole('button', { name: '保存する' }).click();
-  await expect(page.getByTestId('department-roles-message')).toHaveText('保存しました。1 人の部署が変わりました（もう効いています）。');
+  await expect(page.getByTestId('department-roles-message')).toHaveText('保存しました。1 人の部署が変わりました。');
   // The whole table, with the role nobody holds kept, and the version read.
   expect(sent.save).toEqual([{ departmentRoleIds: { [ROLE_SOMU]: '総務部', [ROLE_UNHELD]: '渉外課', [ROLE_NEW]: '会計課' }, expectedVersion: 0 }]);
   await expect(page.getByTestId('department-roles-save')).toHaveCount(0);

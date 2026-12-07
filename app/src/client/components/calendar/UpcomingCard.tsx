@@ -50,7 +50,7 @@ export function UpcomingCard({ onItems }: { onItems?: (items: UpcomingItem[] | n
           ))}
         </ul>
       )}
-      {data?.tasks === 'unbound' && <p className="hint">このアカウントはタスクと結び付いていないため、タスクの期限は出ていません。</p>}
+      {data?.tasks === 'unbound' && <p className="hint">タスク機能の権限がないため、タスクの期限は表示していません。</p>}
       {data?.tasks === 'unavailable' && (
         <p className="hint">
           タスクの期限を取得できませんでした（予定は出しています）。

@@ -105,7 +105,7 @@ export function PostForm({
       {drift.kind === 'changed' && (
         <div className="dayof-drift" role="status" data-testid="dayof-edit-drift">
           <p>
-            <strong>編集しているあいだに、ほかの人がこの連絡を変更しました。</strong>いまの内容と比べて、入れ替えるか、自分の文で上書きするかを選んでください。あなたが書いた文は下に残っています。
+            <strong>編集しているあいだに、ほかの人がこの連絡を変更しました。</strong>いまの内容に入れ替えるか、上書きするかを選んでください（あなたの文は下に残っています）。
           </p>
           <p className="hint">
             いまの内容（{DAYOF_PRIORITY_LABELS[drift.latest.priority]}
@@ -128,7 +128,7 @@ export function PostForm({
             <strong>
               {drift.status === 'resolved' ? '編集しているあいだに、ほかの人がこの連絡を対応済みにしました。' : drift.status === 'withdrawn' ? '編集しているあいだに、この連絡は取り下げられました。' : 'この連絡は当日の欄から外れました。'}
             </strong>
-            この連絡はもう編集できません。あなたが書いた文は下に残っています。必要ならコピーしてから「キャンセル」を押してください。
+            この連絡はもう編集できません。必要なら下の文をコピーしてください。
           </p>
         </div>
       )}
