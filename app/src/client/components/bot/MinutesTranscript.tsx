@@ -80,11 +80,11 @@ const GuessDiff = memo(function GuessDiff({ heard, guess }: { heard: string; gue
         p.kind === 'same' ? (
           <span key={i}>{p.text}</span>
         ) : p.kind === 'del' ? (
-          <del key={i} className="minutes-guess-del" title="AI が消した文字">
+          <del key={i} className="minutes-guess-del" title="AI が削除した文字">
             {p.text}
           </del>
         ) : (
-          <ins key={i} className="minutes-guess-ins" title="AI が入れた文字">
+          <ins key={i} className="minutes-guess-ins" title="AI が追加した文字">
             {p.text}
           </ins>
         ),
@@ -314,7 +314,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
               <select value={order} onChange={(e) => setOrder(e.target.value as 'time' | 'certainty' | 'guess')}>
                 <option value="time">時刻順</option>
                 <option value="certainty">自信の低い順</option>
-                <option value="guess">AI が直した文を先に</option>
+                <option value="guess">AI が修正した文を先に</option>
               </select>
             </label>
             <label className="bot-check">
@@ -336,7 +336,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
                       </span>
                     ))}
                     {r.certainty !== null && <span className="minutes-certainty">確からしさ {r.certainty}%</span>}
-                    {!r.s.checked && r.s.suggestion !== undefined && !changedByGuess(r.s) && <span className="minutes-guess-same">AI: 直す所なし</span>}
+                    {!r.s.checked && r.s.suggestion !== undefined && !changedByGuess(r.s) && <span className="minutes-guess-same">AI: 修正なし</span>}
                   </span>
                 </div>
                 <p className="minutes-heard">

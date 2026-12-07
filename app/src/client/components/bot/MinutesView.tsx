@@ -365,7 +365,7 @@ function ViewerFields(props: {
   const { idPrefix, people, visibility, viewers, onVisibility, onViewers, hint } = props;
   return (
     <fieldset>
-      <legend className="minutes-legend">閲覧できる人（録音した人と権限管理者はいつでも見られます）</legend>
+      <legend className="minutes-legend">閲覧できる人（録音した人と権限管理者はいつでも閲覧できます）</legend>
       {hint && <p className="field-hint">{hint}</p>}
       <div className="bot-check">
         <input id={`${idPrefix}-vis-selected`} type="radio" name={`${idPrefix}-visibility`} checked={visibility === 'selected'} onChange={() => onVisibility('selected')} />
