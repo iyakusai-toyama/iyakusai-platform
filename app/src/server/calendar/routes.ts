@@ -336,7 +336,7 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     const body = deps.parse(updateBody, request.body);
     const result = store.update(eventId, body.expectedVersion, checked(body.event), user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を読み込み直してから、もう一度変更してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を再読み込みしてから、もう一度変更してください。');
     return { event: view(result, user), history: historyOf(result.id) };
   });
 
@@ -349,7 +349,7 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     if (!(user.canManageAccess || row.createdBy === user.id)) throw new DomainError('forbidden', '予定を削除できるのは、登録した人と権限の管理者だけです。');
     const result = store.delete(eventId, expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を確かめてから削除してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を確認してから削除してください。');
     return reply.code(204).send();
   });
 

@@ -141,7 +141,7 @@ export function validateCalendarEvent(input: unknown): CalendarEventInput {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = String(issue?.path[0] ?? '');
-    const message = field === 'kind' ? '種類を選んでください。' : field === 'departments' ? '部局は 10 件までです。' : field === 'remindDays' ? '知らせる日は 5 件までです。' : '入力内容を確かめてください。';
+    const message = field === 'kind' ? '種類を選んでください。' : field === 'departments' ? '部局は 10 件までです。' : field === 'remindDays' ? '知らせる日は 5 件までです。' : '入力内容を確認してください。';
     throw new CalendarValidationError(field || 'event', message);
   }
   const e = parsed.data;

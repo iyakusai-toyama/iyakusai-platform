@@ -166,7 +166,7 @@ function DecisionList({ departments, selectedId, canRegister, refresh }: { depar
 
       <form className="decision-filters" role="search" aria-label="決定事項を検索" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
-          <label htmlFor="decision-search">探す（内容・詳しい内容・出典・タスク）</label>
+          <label htmlFor="decision-search">検索（内容・詳しい内容・出典・タスク）</label>
           <input id="decision-search" type="search" value={search} maxLength={200} onChange={(e) => setSearch(e.target.value)} data-testid="decision-search" />
         </div>
         <details className="decision-more" open={filtered}>

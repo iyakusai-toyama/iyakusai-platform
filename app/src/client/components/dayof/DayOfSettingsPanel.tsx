@@ -119,7 +119,7 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
           <input id={`${id}-end`} type="date" value={endDate} min={startDate || undefined} max={startDate ? addDays(startDate, DAYOF_LIMITS.periodDays - 1) : undefined} onChange={(e) => setEndDate(e.target.value)} />
         </label>
       </div>
-      <p className="hint">日付は日本時間で、両端の日を含みます。期間をやめるときは両方を空にして保存します（連絡や記録は消えません）。</p>
+      <p className="hint">日付は日本時間で、両端の日を含みます。期間を解除するときは両方を空にして保存します（連絡や記録は消えません）。</p>
       <label htmlFor={`${id}-rules`}>決め方（誰が何を決めるか。当日の欄のいちばん上に出ます）</label>
       <textarea id={`${id}-rules`} rows={5} value={rules} onChange={(e) => setRules(e.target.value)} aria-describedby={`${id}-rules-hint`} />
       <span id={`${id}-rules-hint`} className={`hint ${length > DAYOF_LIMITS.rules ? 'dayof-over' : ''}`}>
@@ -238,7 +238,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
                   <span className="row-main">{p.displayName}</span>
                   <span className="row-sub">{p.roleLabel}</span>
                 </span>
-                <label className="checkbox" title={viaDept && !own ? '部局に付けた権限で書けます（外すときは部局ごとの欄で）' : undefined}>
+                <label className="checkbox" title={viaDept && !own ? '部局に付けた権限で書けます（解除するときは部局ごとの欄で）' : undefined}>
                   <input
                     type="checkbox"
                     checked={shown(t, own) || viaDept}

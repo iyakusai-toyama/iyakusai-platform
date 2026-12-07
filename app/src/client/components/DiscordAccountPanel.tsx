@@ -158,7 +158,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
           <h4>ログイン用メール</h4>
           <p className="hint">
             {current ? `いまのアドレス：${current}。` : 'まだ登録していません。'}
-            このアドレスに届くコード、またはこのアドレスとパスワードでもログインできます（Discord が止まっているときの予備）。変えると、新しいアドレスに確認コードを送ります。
+            このアドレスに届くコード、またはこのアドレスとパスワードでもログインできます（Discord が止まっているときの予備）。変えると、新しいアドレスに確認コードを送信します。
           </p>
           <label>
             {current ? '新しいメールアドレス' : 'メールアドレス'}
@@ -176,7 +176,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
         <form onSubmit={confirm} className="account-form">
           <h4>ログイン用メール</h4>
           <p className="status" role="status">
-            {pending.email} に確認コードを送りました。メールに書かれた 8 桁を {until} までに入れると、このアドレスに変わります。
+            {pending.email} に確認コードを送信しました。メールに書かれた 8 桁を {until} までに入力すると、このアドレスに変わります。
           </p>
           <label>
             確認コード（8 桁）

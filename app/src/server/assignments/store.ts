@@ -72,7 +72,7 @@ const newPositionId = () => `dp_${randomBytes(6).toString('hex')}`;
 const invalid = (message: string, field: string): never => {
   throw new DomainError('validation', message, { field });
 };
-const STALE = 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。';
+const STALE = 'ほかの人が先に変更しました。最新の内容を再読み込みしてから、もう一度操作してください。';
 
 interface RawUnit {
   id: string;
@@ -216,7 +216,7 @@ export class AssignmentsStore {
   private checkParent(parentId: string | null, selfId: string | null): void {
     if (parentId === null) return;
     const parent = this.unit(parentId);
-    if (!parent) invalid('上の部署が見つかりません。読み込み直してください。', 'parentId');
+    if (!parent) invalid('上の部署が見つかりません。再読み込みしてください。', 'parentId');
     if (parent!.id === selfId) invalid('自分自身の下には置けません。', 'parentId');
     if (parent!.parentId !== null) invalid('課の下には置けません。部・局の下に置いてください。', 'parentId');
     if (parent!.retired) invalid('使わなくなった部署の下には置けません。', 'parentId');
@@ -251,7 +251,7 @@ export class AssignmentsStore {
     return this.tx(() => {
       this.begin(expectedVersion);
       const before = this.unit(id);
-      if (!before) throw new DomainError('not_found', '部署が見つかりません。読み込み直してください。');
+      if (!before) throw new DomainError('not_found', '部署が見つかりません。再読み込みしてください。');
       const lines: string[] = [];
       if (change.name !== undefined) {
         const name = this.cleanUnitName(change.name, id);
@@ -308,7 +308,7 @@ export class AssignmentsStore {
   private checkPositionUnit(unitId: string | null): void {
     if (unitId === null) return;
     const unit = this.unit(unitId);
-    if (!unit) invalid('部署が見つかりません。読み込み直してください。', 'unitId');
+    if (!unit) invalid('部署が見つかりません。再読み込みしてください。', 'unitId');
     if (unit!.retired) invalid('使わない設定の部署には結びつけられません。', 'unitId');
   }
 
@@ -336,7 +336,7 @@ export class AssignmentsStore {
     return this.tx(() => {
       this.begin(expectedVersion);
       const before = this.position(id);
-      if (!before) throw new DomainError('not_found', '役職が見つかりません。読み込み直してください。');
+      if (!before) throw new DomainError('not_found', '役職が見つかりません。再読み込みしてください。');
       const lines: string[] = [];
       if (change.name !== undefined) {
         const name = this.cleanPositionName(change.name, id);
@@ -381,10 +381,10 @@ export class AssignmentsStore {
         const seen = new Set<string>();
         for (const id of ids) {
           const item = known.get(id);
-          if (!item) invalid(`${what}が見つかりません。読み込み直してください。`, field);
+          if (!item) invalid(`${what}が見つかりません。再読み込みしてください。`, field);
           if (seen.has(id)) invalid(`「${item!.name}」が二度入っています。`, field);
           seen.add(id);
-          if (item!.retired && !had.includes(id)) invalid(`「${item!.name}」は使わない設定のため、新しく入れられません。`, field);
+          if (item!.retired && !had.includes(id)) invalid(`「${item!.name}」は使わない設定のため、新しく追加できません。`, field);
         }
       };
       check(next.unitIds, units, before.unitIds, '部署', 'unitIds');

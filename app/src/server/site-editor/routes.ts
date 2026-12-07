@@ -168,7 +168,7 @@ const VIEW_SAID: Record<ViewCase, { status: number; title: string; lines: string
   arrived: {
     status: 401,
     title: '非公開のサイトを開く',
-    lines: ['このサイトは、統合アプリにログインした委員だけが見られます。下の「サイトを開く」を押すと、ログインを確かめてから開きます。'],
+    lines: ['このサイトは、統合アプリにログインした委員だけが見られます。下の「サイトを開く」を押すと、ログインを確認してから開きます。'],
     links: ['open'],
   },
   signedOut: {
@@ -210,7 +210,7 @@ const VIEW_SAID: Record<ViewCase, { status: number; title: string; lines: string
   notFound: {
     status: 404,
     title: 'ページが見つかりません',
-    lines: ['このアドレスのページはありません。リンクが途中で切れていないか確かめてください。'],
+    lines: ['このアドレスのページはありません。リンクが途中で切れていないか確認してください。'],
     links: ['home'],
   },
 };
@@ -328,7 +328,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     if (!store) throw new DomainError('conflict', 'このサーバーでは、書ける人・公開できる人を画面から変えられません（site-editor.json で決めています）。');
     if (b.scopes !== undefined && config.scopes !== true) throw new DomainError('conflict', 'このサーバーでは、範囲ごとに分けられません（site-editor.json で有効になっていません）。全体の書ける人・公開できる人だけを保存してください。');
     const current = accessNow();
-    if (current.version !== b.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。読み込み直してから、もう一度選んでください。');
+    if (current.version !== b.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。再読み込みしてから、もう一度選んでください。');
     // A new choice names today's members and their departments; a name already chosen may stay (someone who left, a
     // department whose role was renamed), so a save never fails over it. The same for every kind's own rule.
     const people = deps.members();
@@ -341,7 +341,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const knownPeople = new Set([...people.map((p) => p.id), ...rulesNow.flatMap((r) => [...r.editors.userIds, ...r.publishers.userIds])]);
     const unique = (list: string[]) => [...new Set(list)];
     for (const d of rulesNext.flatMap((r) => [...r.editors.departments, ...r.publishers.departments])) if (!knownDepartments.has(d)) throw new DomainError('validation', `委員の所属に「${d}」がありません。`);
-    for (const id of rulesNext.flatMap((r) => [...r.editors.userIds, ...r.publishers.userIds])) if (!knownPeople.has(id)) throw new DomainError('validation', '委員の中にいない人が選ばれています。読み込み直してください。');
+    for (const id of rulesNext.flatMap((r) => [...r.editors.userIds, ...r.publishers.userIds])) if (!knownPeople.has(id)) throw new DomainError('validation', '委員の中にいない人が選ばれています。再読み込みしてください。');
     const scopes: Record<string, SiteEditorScopeRule> = {};
     for (const [scope, r] of Object.entries(nextScopes)) {
       scopes[scope] = {

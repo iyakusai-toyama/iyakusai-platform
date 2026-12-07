@@ -101,7 +101,7 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
       </nav>
       {!isMinutes && recording && (
         <p className="banner banner-error" role="status" data-testid="minutes-recording-elsewhere">
-          議事録の録音中か、まだ送っていない録音があります。
+          議事録の録音中か、まだ送信していない録音があります。
           <a href="#/bot/minutes" onClick={select('minutes')}>
             議事録を開く
           </a>

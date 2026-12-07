@@ -627,7 +627,7 @@ test('helpers in the detail: they wait for an assignee, save with it, and leave 
   // A helper made the assignee leaves the helpers; × removes one.
   await detail.locator('#task-assignee').selectOption({ label: '見本 さくら' });
   await expect(detail.getByRole('list', { name: '副担当' }).locator('li')).toHaveText([/例示 美咲/]);
-  await detail.getByRole('button', { name: '例示 美咲を副担当から外す' }).click();
+  await detail.getByRole('button', { name: '例示 美咲を副担当から削除' }).click();
   await expect(detail.getByRole('list', { name: '副担当' })).toHaveCount(0);
   await detail.getByRole('button', { name: '担当を保存' }).click();
   await expect.poll(() => [task().assignee?.displayName, task().helperIds]).toEqual(['見本 さくら', []]);
@@ -686,7 +686,7 @@ test('on a phone the helpers wrap inside the detail without sideways scrolling',
   await page.goto('/#/tasks?ws=dept-gaimu&task=T-101');
   const detail = page.getByRole('region', { name: 'タスク詳細', exact: true });
   await expect(detail.getByRole('list', { name: '副担当' }).locator('li')).toHaveCount(3);
-  const remove = detail.getByRole('button', { name: /を副担当から外す$/ }).first();
+  const remove = detail.getByRole('button', { name: /を副担当から削除$/ }).first();
   const box = (await remove.boundingBox())!;
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(32);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

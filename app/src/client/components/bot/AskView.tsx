@@ -68,7 +68,7 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       return;
     }
     if (q.length > ASSISTANT_LIMITS.questionMax) {
-      setFormMessage(`質問は ${ASSISTANT_LIMITS.questionMax} 字までです。短くしてから送ってください。`);
+      setFormMessage(`質問は ${ASSISTANT_LIMITS.questionMax} 字までです。短くしてから送信してください。`);
       return;
     }
     setFormMessage(null);

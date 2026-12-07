@@ -27,9 +27,9 @@ export async function openPdf(bytes: ArrayBuffer | Uint8Array): Promise<OpenedPd
     // Read even when protected, to say so: pdf-lib's own EncryptedPDFError is not an instanceof match (ES5 build).
     source = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: true });
   } catch {
-    throw new SplitError('PDFとして読めませんでした。ファイルが壊れていないか、PDFかどうかを確かめてください。');
+    throw new SplitError('PDFとして読めませんでした。ファイルが壊れていないか、PDFかどうかを確認してください。');
   }
-  if (source.isEncrypted) throw new SplitError('パスワードや編集の制限が付いたPDFは読めません。制限を外したPDFを保存してから選んでください。');
+  if (source.isEncrypted) throw new SplitError('パスワードや編集の制限が付いたPDFは読めません。制限を解除したPDFを保存してから選んでください。');
   const pageCount = source.getPageCount();
   if (pageCount < 1) throw new SplitError('ページの無いPDFです。');
   return {

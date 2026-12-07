@@ -212,7 +212,7 @@ export function HelperPicker({
             <li key={userId} className="chip helper-chip">
               {name(userId)}
               {inactive(userId) && '（無効な所属）'}
-              <button type="button" className="helper-remove" disabled={disabled} aria-label={`${name(userId)}を副担当から外す`} onClick={() => onChange(value.filter((v) => v !== userId))}>
+              <button type="button" className="helper-remove" disabled={disabled} aria-label={`${name(userId)}を副担当から削除`} onClick={() => onChange(value.filter((v) => v !== userId))}>
                 ×
               </button>
             </li>
