@@ -166,7 +166,7 @@ export function ReportsSection({ me, year, onYear, summary, onChanged }: { me: B
             )}
           </table>
         )}
-        {summary && summary.owedYen > 0 && <p className="hint">このほかに、承認して返金していない立替が {yen(summary.owedYen)} あります（「立替精算」の画面）。</p>}
+        {summary && summary.owedYen > 0 && <p className="hint">このほかに、承認して返金していない立替が {yen(summary.owedYen)} あります。</p>}
       </section>
       <section className="books-report" aria-labelledby="budget-head">
         <h3 id="budget-head">予算と実績</h3>
@@ -185,14 +185,14 @@ export function ReportsSection({ me, year, onYear, summary, onChanged }: { me: B
         )}
         {data && !editing && (
           <>
-            {data.lines.length === 0 && <p className="hint">{year}年度の予算はまだありません。{me.canEdit ? '「予算を編集」から入力できます。' : ''}実績だけを出しています。</p>}
+            {data.lines.length === 0 && <p className="hint">{year}年度の予算はまだありません。実績だけを出しています。</p>}
             {data.rows.length === 0 ? (
               <p className="hint">収入・支出の仕訳も予算もまだありません。</p>
             ) : (
               <>
                 {table('income', data.rows.filter((r) => r.kind === 'income'))}
                 {table('expense', data.rows.filter((r) => r.kind === 'expense'))}
-                <p className="hint">予算との差は「実績 − 予算」です（支出の＋は予算を超えた額）。取り消した仕訳は数えていません。実績は {year}年度の日付の仕訳の合計です（期首残高は入りません）。</p>
+                <p className="hint">予算との差は「実績 − 予算」で、支出が＋なら予算超過です。実績は、取り消した仕訳と期首残高を除く {year}年度の仕訳の合計です。</p>
               </>
             )}
           </>

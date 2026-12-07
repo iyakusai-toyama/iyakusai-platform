@@ -269,7 +269,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
       <div className="filebox-head">
         <div>
           <h2 id="filebox-title">証憑</h2>
-          <p className="hint">領収書・請求書の写真や PDF を先にアップロードしておき、あとで帳簿に添付します。スマホならその場で撮ってアップロードできます。</p>
+          <p className="hint">領収書・請求書の写真や PDF を先にアップロードし、あとで帳簿に添付します。</p>
           {data?.onlyOwn && <p className="hint">ご自身がアップロードした証憑だけが出ます。</p>}
         </div>
         {canUpload ? (
@@ -278,7 +278,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
             <span className="hint filebox-drop-hint">ここにドロップしてもアップロードできます</span>
           </div>
         ) : (
-          <p className="hint filebox-no-upload">証憑をアップロードするには「証憑を入れる」の権限が要ります（権限管理者に依頼してください）。</p>
+          <p className="hint filebox-no-upload">証憑をアップロードするには「証憑を入れる」の権限が要ります。権限管理者に依頼してください。</p>
         )}
       </div>
       {upload.result && (
@@ -318,7 +318,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           {data.counts.all === 0 ? (
             <>
               <p>まだ証憑がありません。</p>
-              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF をアップロード」からアップロードしてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人がアップロードすると、ここに並びます。'}</p>
             </>
           ) : (
             <>

@@ -132,7 +132,7 @@ export function recordLedgerExport(books: BooksStore, q: { fiscalYear: number; t
     ledger.assertWritable();
     const plan = planLedgerExport(books, q);
     if (plan.pieces.length === 0) throw new DomainError('validation', '弥生へ書き出す取引がありません（すべて書き出し済みです）。');
-    if (plan.hash !== q.planHash) throw new DomainError('conflict', '書き出す中身が変わりました（ほかの人が記帳したか、科目の設定が変わりました）。再読み込みしてから、もう一度書き出してください。');
+    if (plan.hash !== q.planHash) throw new DomainError('conflict', '書き出す中身が変わりました。再読み込みしてから、もう一度書き出してください。');
     if (plan.missing.length > 0) {
       const list = plan.missing.map((p) => `${p.journal.number}（${ROLE_WORDS[p.role!]}）`).join('、');
       throw new DomainError('validation', `つなぎの科目が決まらない取引があります（${list}）。「弥生への書き出しで使う科目」で選んでから書き出してください。`);

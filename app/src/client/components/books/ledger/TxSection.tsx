@@ -322,7 +322,6 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
             ) : (
               <div className="list-empty">
                 <p>{year}年度の取引はまだありません。</p>
-                {me.canEdit && <p className="hint">「記帳する」から入力してください。</p>}
               </div>
             )}
           </div>

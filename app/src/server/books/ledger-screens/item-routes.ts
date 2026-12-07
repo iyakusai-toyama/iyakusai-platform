@@ -173,7 +173,7 @@ export function registerLedgerItemRoutes(app: FastifyInstance, ctx: BooksRouteCo
     ctx.changed();
     const kindLabel = ITEM_KIND_LABELS[before.kind];
     const notice = after.voided
-      ? `「${nameOfItem(before)}」の${kindLabel} ${yen(before.openYen)} を取り消しました（一覧と科目の実績から外しました。記録には理由と一緒に残ります）。`
+      ? `「${nameOfItem(before)}」の${kindLabel} ${yen(before.openYen)} を取り消し、一覧と科目の実績から除外しました（理由とともに記録されます）。`
       : `「${nameOfItem(before)}」の${kindLabel}の残り ${yen(before.openYen)} を取り消しました（${before.kind === 'payable' ? '払った' : '受け取った'} ${yen(after.settledYen)} はそのままです）。`;
     return { notice, tx: null };
   });

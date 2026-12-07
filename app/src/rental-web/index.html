@@ -35,7 +35,7 @@
   <main>
     <div id="message" class="message" role="status" aria-live="polite" hidden></div>
     <section id="login-panel" class="login-panel">
-      <h1>ログイン</h1><p id="login-text">医薬祭アカウントでログインしてください。ログインすると、この画面に戻ります。</p>
+      <h1>ログイン</h1><p id="login-text">医薬祭アカウントでログインしてください。</p>
       <button id="login-button" class="primary" type="button">ログイン画面を開く</button>
       <p class="small">この端末で保留した登録は、ログイン後に再送できます。</p>
     </section>
@@ -47,8 +47,8 @@
       <section class="batch" aria-labelledby="batch-title">
         <div class="section-line"><h1 id="batch-title">連続して処理する</h1><button id="new-batch" class="quiet">区切って次の団体へ</button></div>
         <div class="mode-tabs" role="group" aria-label="処理の種類"><button data-mode="borrow" class="selected" aria-pressed="true">貸出</button><button data-mode="return" aria-pressed="false">返却</button><button data-mode="check" aria-pressed="false"><span class="mode-word">随時</span><span class="mode-word">チェック</span></button></div>
-        <p class="small auto-mode-hint">読取り時に物品の状態に合わせて切り替えます。貸出中は、返却か随時チェックを選んでください。</p>
-        <div id="borrower-row" class="borrower-row"><label for="borrower">今回の貸出先</label><input id="borrower" list="borrower-options" placeholder="登録済みの団体・部署・受取人" autocomplete="off"><datalist id="borrower-options"></datalist><span class="small">事前に割り当てた団体は読取り時に入ります。変更もできます。</span></div>
+        <p class="small auto-mode-hint">読取り時に物品の状態に合わせて切り替えます。</p>
+        <div id="borrower-row" class="borrower-row"><label for="borrower">今回の貸出先</label><input id="borrower" list="borrower-options" placeholder="登録済みの団体・部署・受取人" autocomplete="off"><datalist id="borrower-options"></datalist><span class="small">事前に割り当てた団体は読取り時に入ります。</span></div>
         <label id="photo-skip-row" class="skip-row"><input id="photo-skip" type="checkbox"><span>写真を省略する <span class="small">椅子など写真が要らない物品。傷があれば撮れます。</span></span></label>
         <div class="section-line"><div id="batch-summary" class="batch-summary"></div><button id="edit-batch" class="quiet" hidden>設定を開く</button></div>
       </section>
@@ -58,13 +58,13 @@
             <div class="scan-actions"><button id="scan-qr" class="primary">QRを連続で読む</button><button id="scan-nfc" hidden>NFCを連続で読む</button><button id="scan-pc" type="button" aria-pressed="false" hidden>PCの読取機を使う</button><button id="stop-camera" hidden>カメラを閉じる</button></div>
             <p id="reader-status" class="reader-status" role="status" aria-live="polite" hidden></p>
             <form id="item-form"><label class="sr-only" for="item-code">個体コードまたはURL</label><input id="item-code" placeholder="No.・個体コード／URL" inputmode="text" autocomplete="off" autocapitalize="characters"><button type="submit">開く</button></form>
-            <p class="small">NFCはスマホで読み取ってこの画面を開けます。iPhoneでNFCを読むときはカメラを閉じてください。<span id="pc-reader-hint" hidden>PCでは、RC-S370をつないで「物品読取」を起動し、「PCの読取機を使う」を押すと、置いたカードがこの画面で開きます。</span></p>
+            <p class="small">NFCはスマホで読み取ってこの画面を開けます。iPhoneでNFCを読むときはカメラを閉じてください。<span id="pc-reader-hint" hidden>PCでは、RC-S370をつないで「物品読取」を起動し、「PCの読取機を使う」を押してください。</span></p>
           </section>
           <section id="camera-panel" class="camera-panel" hidden aria-label="カメラ">
             <video id="camera" muted playsinline autoplay></video><div id="scan-frame" class="scan-frame"></div><div id="camera-label" class="camera-label">次のQRを写してください</div>
             <div id="capture-actions" class="capture-actions" hidden><button id="capture-photo">1枚撮る</button><button id="capture-and-next" class="primary">撮って登録・次へ</button></div>
           </section>
-          <section id="empty-item" class="empty-item"><div class="empty-mark" aria-hidden="true">▥</div><h2>最初の物品を読み取る</h2><p>貸出先を1回選んだら、読取り・撮影・登録を繰り返せます。送信中も次へ進めます。</p></section>
+          <section id="empty-item" class="empty-item"><div class="empty-mark" aria-hidden="true">▥</div><h2>最初の物品を読み取る</h2><p>貸出可能な物品は貸出に、貸出中の物品は返却か随時チェックに進みます。</p></section>
           <section id="item-panel" class="item-panel" hidden aria-labelledby="item-title">
             <div class="item-top"><div><p id="current-code" class="item-code"></p><h2 id="item-title"></h2><p id="item-state"></p><p id="item-origin" class="small"></p><p id="planned-borrower" class="small" hidden></p><p id="lend-note" class="lend-note" hidden></p></div><button id="edit-current-item" class="quiet" type="button" hidden>物品情報を編集</button><button id="correct-current-item" class="quiet" type="button" hidden>登録を訂正・取消</button><button id="skip-item" class="quiet">この物品を閉じる</button></div>
             <div id="item-warning" class="item-warning" hidden></div>
@@ -73,7 +73,7 @@
               <h3 id="workflow-title" tabindex="-1"></h3>
               <div id="workflow-context" class="workflow-context" aria-label="入力中の物品"><strong id="workflow-context-item"></strong><span id="workflow-context-action"></span></div>
               <div id="workflow-details" data-feedback hidden>
-                <p>今回貸す物品を入力し、券面の手書き内容と照合してください。同じ品名の物品をまとめて貸し、全数をまとめて返却するカードです。</p>
+                <p>今回貸す物品を入力し、券面の手書き内容と照合してください。</p>
                 <div class="irregular-fields">
                   <label>品名<input id="irregular-name" maxlength="160" autocomplete="off" placeholder="例：延長コード 5m"></label>
                   <div class="irregular-quantity"><label>数量<input id="irregular-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric"></label><label>単位<input id="irregular-unit" maxlength="20" placeholder="個・本・セット"></label></div>
@@ -92,7 +92,7 @@
               <p id="operation-choice-item" class="operation-choice-item"></p>
               <h3 id="operation-choice-title">この貸出中の物品をどうしますか？</h3>
               <div class="operation-choice-actions"><button type="button" data-choice="return">返却する</button><button type="button" data-choice="check">随時チェック</button></div>
-              <p id="operation-choice-hint" class="small">選んだ後に状態・写真・メモを確認して登録します。随時チェックは、貸出中の状態を保ったまま今回の確認記録を保存します。</p>
+              <p id="operation-choice-hint" class="small">随時チェックは、貸出中のまま確認の記録だけを保存します。</p>
             </section>
             <section id="inspection-panel" class="inspection-panel" hidden tabindex="-1" aria-label="随時チェック">
               <div class="section-line"><h3>随時チェック</h3><button id="check-refresh" type="button">最新情報に更新</button></div>
@@ -114,7 +114,7 @@
           </section>
           <section id="workflow-completion" class="workflow-completion" hidden aria-label="処理結果" data-feedback><h2 id="completion-title" tabindex="-1"></h2><p id="completion-item"></p><p id="completion-status" role="status" aria-live="polite"></p><button id="completion-next" class="primary" type="button">次の物品を読み取る</button></section>
         </div>
-        <aside class="queue-panel" aria-labelledby="queue-title"><div class="section-line"><h2 id="queue-title">今回の処理</h2><button id="resend" class="quiet">再送</button></div><div id="queue-summary" class="queue-summary"></div><p id="storage-info" class="small"></p><ol id="queue-list" class="queue-list"></ol><p class="small storage-warning">端末の未送信写真は、ブラウザのデータを削除すると失われます。登録済みとDrive保存済みは別に表示します。</p></aside>
+        <aside class="queue-panel" aria-labelledby="queue-title"><div class="section-line"><h2 id="queue-title">今回の処理</h2><button id="resend" class="quiet">再送</button></div><div id="queue-summary" class="queue-summary"></div><p id="storage-info" class="small"></p><ol id="queue-list" class="queue-list"></ol><p class="small storage-warning">未送信の写真は、ブラウザのデータを削除すると失われます。</p></aside>
       </div>
       <details class="label-panel" hidden><summary>貼付ラベルをまとめて作成</summary><p class="small">名刺サイズ91×55 mm、A4に10枚。1行に「個体コード・物品名・HTTPS URL」をタブ区切りで入力してください。</p><form id="label-form"><label for="label-items">ラベル一覧 <span class="small">最大200個体</span></label><textarea id="label-items" rows="4" spellcheck="false" placeholder="IY-TEST-000001&#9;試験用カード&#9;https://example.com/?iy=IY-TEST-000001"></textarea><div class="label-actions"><button id="label-current" type="button">表示中の物品を追加</button><button class="primary" type="submit">印刷用PDFを作成</button></div><a id="label-download" hidden download="物品ラベル.pdf">PDFを開く・保存する</a><button id="label-export" type="button" hidden>書込み用データを保存</button><p class="small">PDFと書込み用データを同じフォルダーに保存し、印刷したラベルと合わせて使ってください。ラベル作成だけでは物品登録やカード発行は完了しません。</p></form></details>
       </div>
@@ -126,7 +126,7 @@
         <label class="sr-only" for="info-filter">団体名・No.・物品名で絞り込む</label><input id="info-filter" type="search" placeholder="団体名・No.・物品名で絞り込む" autocomplete="off">
         <label class="info-check"><input id="info-open-only" type="checkbox"><span>貸出中・要確認がある団体だけ</span></label>
         <div id="info-groups" class="info-groups"></div>
-        <p class="small">返却の確認：団体から戻ったカードの枚数が「貸出中」の数と合えば、全点が戻っています。合わないときは団体を開き、貸出中の No. を確認してください。No. を押すと貸出・返却の画面で開きます。</p>
+        <p class="small">返却の確認：戻ったカードの枚数が「貸出中」の数と合えば全点戻っています。合わないときは団体を開き、貸出中の No. を確認してください。</p>
       </section>
     </div>
   </main><footer>医薬祭実行委員会 <span id="staff-name"></span></footer>
@@ -134,13 +134,13 @@
     <form id="item-edit-form">
       <div class="section-line"><h2 id="item-edit-title">物品情報を編集</h2><button id="item-edit-close" type="button" class="quiet">閉じる</button></div>
       <p id="item-edit-code" class="item-code"></p>
-      <p class="small">番号・QR・貸出状態はそのままです。過去の貸出記録と写真は保持されます。変更はこの管理システムに保存されます。</p>
+      <p class="small">番号・QR・貸出状態と、過去の記録・写真はそのままです。</p>
       <div class="irregular-fields">
         <label>物品名<input id="edit-item-name" maxlength="200" required autocomplete="off"></label>
         <label>物品区分<select id="edit-item-scope"><option value="">未確認</option><option>学内</option><option>学外</option><option>委員会</option></select></label>
         <label>借用元<span class="small">（学外物品は必須）</span><input id="edit-item-owner" maxlength="120" autocomplete="off"></label>
       </div>
-      <p class="small">学外物品は写真が必要です。印刷済みの券面や元のスプレッドシートは自動では変わりません。</p>
+      <p class="small">学外物品は写真が必要です。印刷済みの券面は自動では変わりません。</p>
       <p id="item-edit-status" class="item-edit-status" role="status" aria-live="polite"></p>
       <p id="item-edit-current" class="item-edit-current" hidden></p>
       <div class="item-edit-actions"><button id="item-edit-save" class="primary" type="submit">変更を保存</button><button id="item-edit-compare" type="button" hidden>最新の情報を確認</button></div>
@@ -151,7 +151,7 @@
     <div class="section-line"><h2 id="correction-title">登録の訂正・取消</h2><button id="correction-close" type="button" class="quiet">閉じる</button></div>
     <p id="correction-item" class="item-code"></p>
     <p id="correction-state" class="correction-state"></p>
-    <p class="small">誤って登録したときに使います。元の記録と写真は削除せずに残し、「取消」「訂正」として、この画面の履歴とDriveの台帳シートに記録します。</p>
+    <p class="small">元の記録と写真は残り、取消・訂正は履歴とDriveの台帳シートに記録されます。</p>
     <p id="correction-status" class="item-edit-status" role="status" aria-live="polite"></p>
     <button id="correction-reload" type="button" hidden>再読み込み</button>
     <section id="correction-release" class="correction-action" hidden aria-labelledby="correction-release-title">

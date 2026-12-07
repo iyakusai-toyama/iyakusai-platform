@@ -213,7 +213,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     onMetaChanged();
     setSelected(id);
     setTool(null);
-    setNotice(`グループ「${name}」を作りました。次は「パスワードを登録」から登録します。ほかの人にも見せるときは、「閲覧できる人」から部局か人を付けます。`);
+    setNotice(`グループ「${name}」を作成しました。`);
   };
   const entriesChanged = useCallback(() => {
     reloadSections();
@@ -230,7 +230,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
           <div className="vault-head-actions">
             {freshLabel && (
               <span className="hint vault-fresh" data-testid="vault-fresh">
-                {freshLabel} まで開いています（過ぎたらパスワードをもう一度）
+                {freshLabel} まで開いています
               </span>
             )}
             <button type="button" className="secondary" onClick={() => close('閉じました。')} data-testid="vault-lock">
@@ -239,7 +239,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
           </div>
         )}
       </div>
-      <p className="hint vault-intro">委員会のアカウントのログイン情報です。サーバーで暗号化して保存し、表示・コピー・印刷はすべて記録に残ります。</p>
+      <p className="hint vault-intro">表示・コピー・印刷はすべて記録されます。</p>
 
       {phase === 'password' ? (
         <VaultReauth
@@ -403,7 +403,7 @@ function OpenBook({
         setMaskTick((n) => n + 1);
         return;
       }
-      onClose('画面を離れたため、表示していた内容を消しました。');
+      onClose('画面を離れたため、非表示にしました。');
     };
     const root = rootRef.current;
     root?.addEventListener('pointerdown', touch);
@@ -411,7 +411,7 @@ function OpenBook({
     document.addEventListener('visibilitychange', hidden);
     const idleMs = idleMinutes * 60_000;
     const timer = window.setInterval(() => {
-      if (Date.now() - lastUse.current > idleMs) onClose(`${idleMinutes} 分操作が無かったため、表示していた内容を消しました。`);
+      if (Date.now() - lastUse.current > idleMs) onClose(`${idleMinutes} 分操作が無かったため、非表示にしました。`);
     }, 15_000);
     return () => {
       root?.removeEventListener('pointerdown', touch);
@@ -429,7 +429,7 @@ function OpenBook({
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      setMessage({ text: `${what}をコピーできませんでした（ブラウザーがクリップボードを使わせませんでした）。「表示」で確かめてください。`, error: true });
+      setMessage({ text: `${what}をコピーできませんでした。「表示」で確認してください。`, error: true });
       return;
     }
     if (!clearLater) {
@@ -437,7 +437,7 @@ function OpenBook({
       return;
     }
     scheduleClipboardClear();
-    setMessage({ text: `${what}をコピーしました。30 秒後にクリップボードを空にします。`, error: false });
+    setMessage({ text: `${what}をコピーしました（30 秒後に消去）。`, error: false });
   };
   const reveal = async (entry: VaultEntryItem, field: VaultRevealField, purpose: 'show' | 'copy' | 'edit'): Promise<string | null> => {
     setMessage(null);
@@ -505,7 +505,7 @@ function OpenBook({
       )}
       {entries && entries.unreadable > 0 && (
         <p className="status error" role="alert">
-          開けないパスワードが {entries.unreadable} 件あります（鍵が替わったか、保存ファイルが変わっています）。権限管理者に知らせてください。
+          開けないパスワードが {entries.unreadable} 件あります。権限管理者に連絡してください。
         </p>
       )}
       {editing && (
@@ -573,7 +573,7 @@ function VaultReauth({ minutes, onDone }: { minutes: number; onDone: () => void 
   }
   return (
     <form className="account-form vault-reauth" onSubmit={submit} data-testid="vault-reauth">
-      <p>パスワード帳を開くには、ログインのパスワードをもう一度入力してください。入力してから {minutes} 分のあいだ開けます。</p>
+      <p>ログインのパスワードを入力してください（{minutes} 分間開きます）。</p>
       <label>
         パスワード
         <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
@@ -611,7 +611,7 @@ function SectionBar({ sections, selected, onSelect, children }: { sections: Vaul
       </div>
       {sections.some(isStale) && (
         <p className="hint vault-legend">
-          <span className="vault-stale-dot" aria-hidden="true" /> 紙の控えが古いグループ（未印刷か、印刷のあとに変更あり）
+          <span className="vault-stale-dot" aria-hidden="true" /> 紙の控えが古いグループ
         </p>
       )}
     </div>
@@ -626,13 +626,13 @@ function FirstSteps({ onCreated, onFail }: { onCreated: (id: string, name: strin
       <ol className="vault-steps">
         <li>
           <p>
-            <strong>グループを作る</strong>：パスワードはグループに入れます。閲覧できる人はグループごとに決めます（例：システム、会計）。
+            <strong>グループを作成</strong>：システム・会計など、閲覧できる人ごとに分けます。
           </p>
           <NewSection startOpen onCreated={onCreated} onFail={onFail} />
         </li>
         <li className="vault-step-later">
           <p>
-            <strong>パスワードを登録</strong>：グループを作ると登録できます。
+            <strong>パスワードを登録</strong>：グループを作成すると登録できます。
           </p>
         </li>
       </ol>
@@ -677,7 +677,7 @@ function NewSection({ startOpen = false, onCreated, onFail }: { startOpen?: bool
         説明（任意）
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={VAULT_LIMITS.sectionNote} />
       </label>
-      <p className="hint">作った人がこのグループの最初の「管理する」になります。部局や人を付けたあと、自分を外すこともできます。</p>
+      <p className="hint">作成した人がこのグループの「管理する」になります。</p>
       <div className="admin-actions">
         <button type="submit" disabled={busy || name.trim() === ''} data-testid="vault-section-create">
           {busy ? '作成中…' : '作成'}
@@ -707,12 +707,12 @@ function EntryList(props: {
   canAdd: boolean;
 }) {
   if (props.total === 0) {
-    return <p className="hint">まだパスワードがありません。{props.canAdd ? '「パスワードを登録」から登録します。' : '「編集する」を持つ人が登録すると、ここに出ます。'}</p>;
+    return <p className="hint">まだパスワードがありません。</p>;
   }
   if (props.entries.length === 0) {
     return (
       <p className="hint">
-        当てはまるものがありません。
+        一致するパスワードはありません。
         {props.filtered && (
           <button type="button" className="link-button" onClick={props.onClear}>
             条件を解除
@@ -838,7 +838,7 @@ function SectionOpeners({ sectionId }: { sectionId: string }) {
           {openers.map((o) => `${o.name}（${VAULT_ROLE_LABELS[o.role]}）`).join('、')}
         </p>
       )}
-      <p className="hint">閲覧できる人はグループで決まります。変えるときは、グループの「閲覧できる人」から（「管理する」を持つ人か権限管理者）。</p>
+      <p className="hint">閲覧できる人はグループごとに設定します。</p>
     </div>
   );
 }
@@ -919,10 +919,10 @@ function EntryForm({
       }
       if (entry) {
         await api<VaultEntryResponse>('PUT', `/api/vault/entries/${entry.id}`, { sectionId, name, purpose, url, username, email, password: changePassword ? password : null, notes, expectedVersion: entry.version });
-        onDone(`「${name.trim()}」を保存しました。紙の控えが古くなりました。`, sectionId);
+        onDone(`「${name.trim()}」を保存しました。紙の控えを再印刷してください。`, sectionId);
       } else {
         await api<VaultEntryResponse>('POST', '/api/vault/entries', { sectionId, name, purpose, url, username, email, password, notes: notes ?? '', clientToken: token.current });
-        onDone(`「${name.trim()}」を登録しました。紙の控えが古くなりました。`, sectionId);
+        onDone(`「${name.trim()}」を登録しました。紙の控えを再印刷してください。`, sectionId);
       }
     } catch (err) {
       if (isReauth(err)) {
@@ -938,7 +938,7 @@ function EntryForm({
     setBusy(true);
     try {
       await api('DELETE', `/api/vault/entries/${entry.id}?expectedVersion=${entry.version}`);
-      onDone(`「${entry.name}」を消しました。紙の控えが古くなりました。`, entry.sectionId);
+      onDone(`「${entry.name}」を削除しました。紙の控えを再印刷してください。`, entry.sectionId);
     } catch (err) {
       onFail(err);
     } finally {
@@ -985,7 +985,7 @@ function EntryForm({
         />
         {emailWrong && (
           <span className="field-error" id="vault-form-email-error">
-            メールアドレスの形（○○@○○）にしてください。無ければ空欄のままで構いません。
+            メールアドレスの形式で入力してください。
           </span>
         )}
       </label>
@@ -1027,7 +1027,7 @@ function EntryForm({
         </div>
       ) : (
         <p className="vault-keep">
-          パスワードはそのまま残します。{' '}
+          パスワードは今のままです。{' '}
           <button type="button" className="link-button" onClick={() => setChangePassword(true)}>
             パスワードを変更
           </button>
@@ -1035,7 +1035,7 @@ function EntryForm({
       )}
       {notes === null ? (
         <p className="vault-keep">
-          {entry?.hasNotes ? 'メモはそのまま残します。' : 'メモはありません。'}{' '}
+          {entry?.hasNotes ? 'メモは今のままです。' : 'メモはありません。'}{' '}
           <button type="button" className="link-button" onClick={() => (entry?.hasNotes ? void editNotes() : setNotes(''))}>
             {entry?.hasNotes ? 'メモを編集' : 'メモを追加'}
           </button>
@@ -1072,7 +1072,7 @@ function EntryForm({
       {reauth && (
         <div className="status warning vault-form-reauth" role="group" aria-label="ログインのパスワード" data-testid="vault-form-reauth">
           <p>
-            パスワードを入れてから {minutes} 分が過ぎました。ログインのパスワードを入れると、入力した内容のまま{saveLabel}します。
+            {minutes} 分が過ぎました。ログインのパスワードを入力すると{saveLabel}します（入力内容は消えません）。
           </p>
           <label>
             ログインのパスワード
@@ -1114,7 +1114,7 @@ function EntryForm({
         <div className="vault-danger">
           {confirmDelete ? (
             <span className="confirm">
-              消すと戻せません（アプリからは前の値も見られなくなります）。
+              削除すると元に戻せません。
               <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
                 削除
               </button>
@@ -1127,7 +1127,7 @@ function EntryForm({
               「{entry.name}」を消す
             </button>
           )}
-          <p className="hint">最終更新 {fmtDate(entry.updatedAt)}（{entry.updatedByName}）・{VAULT_ROLE_LABELS.edit}の権限で編集できます。</p>
+          <p className="hint">最終更新 {fmtDate(entry.updatedAt)}（{entry.updatedByName}）</p>
         </div>
       )}
     </form>

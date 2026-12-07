@@ -234,8 +234,8 @@ export function TxForm({
   return (
     <form className="pay-form ledger-tx-form" onSubmit={(e) => void submit(e)} noValidate data-testid="tx-form">
       <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
-      {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日は変えられません（変えるときは取り消して、もう一度返金・入金します）。</p>}
-      {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座は変えられません（先に明細との結び付けを解除します）。</p>}
+      {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日を変更するときは、取り消してもう一度返金・入金してください。</p>}
+      {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座を変更するときは、先に結び付けを解除してください。</p>}
       <fieldset className="books-forms" disabled={itemLocked || moneyLocked}>
         <legend>区分</legend>
         {KINDS.map((k) => (

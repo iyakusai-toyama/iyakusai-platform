@@ -171,7 +171,7 @@ function ModelSwitch({ ai, botAlive, onSwitched }: SwitchProps) {
             }}
             data-testid="bot-ai-switch-open"
           >
-            既定を替える
+            既定を変更
           </button>
         </p>
         {result && (
@@ -213,7 +213,7 @@ function ModelSwitch({ ai, botAlive, onSwitched }: SwitchProps) {
         ))}
       </fieldset>
       <p className="bot-ai-picker-note">
-        モデルを選ばない質問・文書と、定期スクリーニング・議事録の要約が、次の呼び出しから替わります（処理中の議事録は途中から替わります）。質問・文書の「詳細」では、その回だけ別のモデルを選べます。
+        モデルを選ばない質問・文書と、定期スクリーニング・議事録の要約で、次の依頼から使われます。
       </p>
       {!botAlive && <p className="field-error">Bot が応答していないため、いまは切り替えられません。</p>}
       {error && (
@@ -223,7 +223,7 @@ function ModelSwitch({ ai, botAlive, onSwitched }: SwitchProps) {
       )}
       <div className="bot-ai-picker-actions">
         <button type="submit" disabled={busy || !botAlive || !picked || picked === ai.model} data-testid="bot-ai-switch-submit">
-          {busy ? '切り替えています…' : '切り替える'}
+          {busy ? '切り替え中…' : '切り替える'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setOpen(false)}>
           キャンセル

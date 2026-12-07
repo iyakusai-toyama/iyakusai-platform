@@ -137,8 +137,8 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
 
       <section className="books-report" aria-labelledby="yl-out">
         <h3 id="yl-out">弥生へ書き出す</h3>
-        <p className="hint">帳簿の取引を、弥生会計の「弥生インポート形式」のファイルにします。弥生会計の仕訳のインポートで読み込んでください。弥生にもうある半分（弥生から来たもの・前に書き出したもの）は書かず、一度書き出したものは次から出ません。</p>
-        <p className="hint">発生日と日付が違う取引は 2 本にします。発生日に「科目／つなぎの科目」、日付に「つなぎの科目／口座」です。年度と日付は、弥生に入る仕訳の日付で選びます。</p>
+        <p className="hint">取引を「弥生インポート形式」で書き出し、弥生会計の仕訳のインポートで読み込みます。弥生にもうある分と、一度書き出した分は書き出しません。</p>
+        <p className="hint">発生日と日付が違う取引は、つなぎの科目を使って 2 本に分けます。年度と日付は、弥生に入る仕訳の日付で選びます。</p>
         <label className="books-inline-field">
           この日までの仕訳
           <input
@@ -199,7 +199,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
             )}
             <div className="books-export" data-testid="yayoi-ledger-summary">
               {p.count === 0 ? (
-                <p>{p.fiscalYear}年度で、弥生にまだ無い仕訳はありません（書き出し済みか、弥生から来たものです）。</p>
+                <p>{p.fiscalYear}年度で、弥生にまだ無い仕訳はありません。</p>
               ) : (
                 <>
                   <p>
@@ -233,7 +233,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
                 <summary>
                   書く仕訳を見る（{p.count} 本・取引 {groups.length} 件）
                 </summary>
-                <p className="hint">左が借方、右が貸方です（弥生の仕訳の形）。「発生の 1 本だけ」「決済の 1 本だけ」の取引は、もう片方が弥生にあるか、ほかの年度・この日より後の日付に入ります。</p>
+                <p className="hint">左が借方、右が貸方です。「発生の 1 本だけ」「決済の 1 本だけ」の取引は、もう片方が弥生にあるか、ほかの年度・この日より後の日付に入ります。</p>
                 <ul className="yl-txs">
                   {groups.slice(0, shownTx).map((g) => {
                     const shape = shapeOf(g);

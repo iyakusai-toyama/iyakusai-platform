@@ -22,11 +22,11 @@ function lastRunLine(status: AssistantScreeningStatus): string {
   const when = at(run.startedAt);
   switch (run.status) {
     case 'running':
-      return `${when} から抽出しています。数分かかります。終わると下の一覧に出ます。`;
+      return `${when} から抽出しています。数分かかります。`;
     case 'error':
-      return `前回の抽出（${when}）は失敗しました。もう一度押してください。続くときはシステム課に知らせてください。`;
+      return `前回の抽出（${when}）は失敗しました。もう一度押しても続くときは、システム課に連絡してください。`;
     case 'skipped':
-      return `前回の依頼（${when}）は、前の処理が続いていたため見送りました。もう一度押してください。`;
+      return `前回の依頼（${when}）は見送りました。もう一度押してください。`;
     case 'abandoned':
       return `前回の抽出（${when}）は途中で止まりました。もう一度押してください。`;
     default: {
@@ -42,7 +42,7 @@ function requestLine(status: AssistantScreeningStatus): string | null {
   const when = at(status.requestedAt);
   const who = status.requestedBy ? `${status.requestedBy} さんが` : '';
   if (status.state === 'requested') return `${when} に${who}依頼しました。始まるまでお待ちください。`;
-  if (status.state === 'stalled') return `${when} の依頼から 15 分たっても抽出が始まっていません。もう一度押してください。続くときはシステム課に知らせてください。`;
+  if (status.state === 'stalled') return `${when} の依頼から 15 分たっても抽出が始まっていません。もう一度押しても続くときは、システム課に連絡してください。`;
   return null;
 }
 

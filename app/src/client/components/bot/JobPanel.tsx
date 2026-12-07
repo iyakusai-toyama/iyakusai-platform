@@ -43,11 +43,11 @@ export function JobPanel({
         <StateTag state={job.state} />
       </div>
       <p className="hint">依頼の受付 {fmtDate(job.createdAt)}</p>
-      {job.state === 'queued' && <p className="hint">Bot の応答を待っています。Bot が止まっていると、この依頼はまだ処理されません。</p>}
+      {job.state === 'queued' && <p className="hint">Bot の応答を待っています。</p>}
       {job.state === 'running' && <p className="hint" data-testid="job-progress">{job.progress?.text || '処理中…'}</p>}
       {job.state === 'failed' && (
         <p className="status error" role="alert" data-testid="job-error">
-          {job.error?.message || '処理できませんでした。内容を変えて、もう一度お試しください。'}
+          {job.error?.message || '処理できませんでした。内容を変更して、もう一度お試しください。'}
         </p>
       )}
       {job.state === 'canceled' && <p className="empty">この依頼は取り消されました。</p>}

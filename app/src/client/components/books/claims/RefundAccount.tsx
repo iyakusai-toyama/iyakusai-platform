@@ -32,7 +32,7 @@ export function RefundAccountForm({ onSaved, onCancel }: { onSaved: (account: Ac
       <div className="books-pane" data-testid="refund-unavailable">
         <h2>返金先</h2>
         <p className="status warning" role="note">
-          返金先を保存する仕組みが、まだサーバーで準備できていません。システム課に連絡してください。立替精算の申請はこのままできます。
+          返金先を登録できません。システム課に連絡してください。
         </p>
         <div className="actions">
           <button type="button" className="secondary" onClick={onCancel}>
@@ -97,10 +97,10 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="refund-form">
       <h2>返金先</h2>
-      <p className="hint">立替精算の返金の受け取り方です。口座は暗号化して保存し、ご本人と「会計の確定」の権限がある人だけが見られます。</p>
+      <p className="hint">口座は、ご本人と「会計の確定」の権限がある人だけが閲覧できます。</p>
       {unreadable && (
         <p className="status warning" role="note" data-testid="refund-unreadable">
-          前に登録した口座を読み出せませんでした（保存の鍵が変わったため）。お手数ですが、もう一度入力してください。
+          前に登録した口座を読み込めませんでした。もう一度入力してください。
         </p>
       )}
       <fieldset className="books-forms">
@@ -110,7 +110,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
             <input type="radio" name="refund-method" value={m} checked={method === m} onChange={() => setMethod(m)} data-testid={`refund-method-${m}`} />
             <span>
               <strong>{REFUND_METHOD_LABELS[m]}</strong>
-              <span className="hint">{m === 'transfer' ? '下の口座に振り込んでもらう' : '金庫の現金で受け取る（口座は入れなくてよい）'}</span>
+              <span className="hint">{m === 'transfer' ? '下の口座に振り込んでもらう' : '金庫の現金で受け取る'}</span>
             </span>
           </label>
         ))}
@@ -119,7 +119,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
       {method === 'transfer' && (
         <>
           <p className="hint">
-            金融機関コード（4 桁）と支店コード（3 桁）は、銀行のアプリや Web サイトの口座情報、通帳などで分かります。ゆうちょ銀行は「振込用」の店番と口座番号を使い、金融機関コードは 9900 です。
+            金融機関コード（4 桁）と支店コード（3 桁）は、通帳や銀行のアプリで確認できます。ゆうちょ銀行は「振込用」の店番と口座番号を使い、金融機関コードは 9900 です。
           </p>
           <div className="books-refund-pair">
             {text('金融機関コード', bankCode, setBankCode, 'bankCode', { inputMode: 'numeric', maxLength: 4, testId: 'refund-bank-code' })}
@@ -169,7 +169,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
 export function refundText(summary: RefundSummary | null | undefined): string {
   if (!summary || !summary.method) return '未登録（申請した人が「返金先」で登録します）';
   if (summary.method === 'cash') return '現金で受け取る';
-  if (summary.unreadable) return '振込（口座を読み出せないため、登録し直しが要ります）';
+  if (summary.unreadable) return '振込（口座の再登録が必要）';
   if (!summary.registered) return '振込（口座が未登録）';
   return summary.line ? `振込：${summary.line}` : '振込（口座は登録済み）';
 }
@@ -183,8 +183,8 @@ export function OwnRefund() {
   return (
     <p className={account ? 'hint' : 'status warning'} data-testid="claim-own-refund">
       {account
-        ? `返金の受け取り方：${account.method === 'cash' ? '現金' : `振込（${account.bankName || account.bankCode} ${account.branchName || account.branchCode} ${REFUND_ACCOUNT_TYPE_LABELS[account.accountType]} ${account.accountNumber}）`}。変えるときは上の「返金先」から。`
-        : '返金先がまだ登録されていません。申請のあと、上の「返金先」から振込先か現金を選んでください。'}
+        ? `返金の受け取り方：${account.method === 'cash' ? '現金' : `振込（${account.bankName || account.bankCode} ${account.branchName || account.branchCode} ${REFUND_ACCOUNT_TYPE_LABELS[account.accountType]} ${account.accountNumber}）`}。`
+        : '返金先がまだ登録されていません。上の「返金先」から登録してください。'}
     </p>
   );
 }
