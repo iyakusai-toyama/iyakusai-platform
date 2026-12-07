@@ -385,7 +385,7 @@ export function MailApprovalDetailView({
       )}
       {detail.state === 'unknown' && (
         <p className="status warning" role="alert">
-          送信できたか確認できませんでした。届いている可能性があるため、委員会の Gmail の送信済みか相手に確認し、届いていなければ新しく作成してください。
+          送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認し、届いていなければ新しく作成してください。
         </p>
       )}
       {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}

@@ -586,7 +586,7 @@ function AppScreens() {
           ? null
           : '受信箱はまだ公開前です。公開されるまでお待ちください。'
         : inboxCount === 0
-          ? '閲覧できる受信箱がありません。権限管理者に依頼してください。'
+          ? '閲覧できる受信箱がありません。'
           : null;
 
   useEffect(() => {
@@ -997,7 +997,7 @@ function AppScreens() {
           <main className="main" aria-labelledby="line-unavailable-title" data-testid="line-unavailable">
             <h2 id="line-unavailable-title">公式LINE</h2>
             <p className="status error" role="alert">
-              閲覧できる公式LINE のアカウントがありません。権限管理者に依頼してください。
+              閲覧できる公式LINE のアカウントがありません。
             </p>
           </main>
         </div>

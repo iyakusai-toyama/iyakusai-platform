@@ -172,7 +172,7 @@ export function LineAttachPicker({
               </option>
             ))}
           </select>
-          <p className="hint">過ぎると、画像とファイルのリンクは開けなくなります。</p>
+          <p className="hint">過ぎると、リンクは開けなくなります。画像はアップロードから 7 日間は開けます。</p>
         </div>
       )}
     </>

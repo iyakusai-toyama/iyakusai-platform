@@ -192,7 +192,7 @@ export function attachmentNotices(images: number, files: number, until: string |
   if (!until) return [];
   const day = japaneseDay(jstDay(until), jstDay(nowMs));
   const out: string[] = [];
-  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（通数は 1 人 1 通です）。画像は${day}まで公開されます。`);
+  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（通数は 1 人 1 通です）。画像は少なくとも${day}まで公開されます。`);
   if (files > 0) out.push(`本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも${day}まで開けます。`);
   return out;
 }
