@@ -80,11 +80,11 @@ const GuessDiff = memo(function GuessDiff({ heard, guess }: { heard: string; gue
         p.kind === 'same' ? (
           <span key={i}>{p.text}</span>
         ) : p.kind === 'del' ? (
-          <del key={i} className="minutes-guess-del" title="AI が消した文字">
+          <del key={i} className="minutes-guess-del" title="AI が削除した文字">
             {p.text}
           </del>
         ) : (
-          <ins key={i} className="minutes-guess-ins" title="AI が入れた文字">
+          <ins key={i} className="minutes-guess-ins" title="AI が追加した文字">
             {p.text}
           </ins>
         ),
@@ -113,11 +113,11 @@ function GuessStatus({ m, onSaved }: { m: MinutesDetail; onSaved: (next: Minutes
   const text = !s
     ? 'AI の案はまだありません。'
     : s.status === 'wait'
-      ? `AI の案：順番待ち（${fmtDate(s.requestedAt)}・${s.requestedByName}${s.done > 0 ? `・${count}済み` : ''}）。処理役が取りに来ると始まります。`
+      ? `AI の案：順番待ち（${fmtDate(s.requestedAt)}・${s.requestedByName}${s.done > 0 ? `・${count}済み` : ''}）。`
       : s.status === 'run'
-        ? `AI の案を作っています（${count}済み）。できた所から下の欄に入ります。`
+        ? `AI の案を作成中です（${count}済み）。`
         : s.status === 'done'
-          ? `AI の案：${s.changed} 文に直す案、${s.unchanged} 文は直す所なし（${s.doneAt ? fmtDate(s.doneAt) : ''}）。`
+          ? `AI の案：${s.changed} 文に修正案、${s.unchanged} 文は修正なし（${s.doneAt ? fmtDate(s.doneAt) : ''}）。`
           : `AI の案づくりが途中で止まりました（${count}済み）：${s.error ?? '理由は不明'}`;
   const label = s?.status === 'failed' ? '続きから作成' : s ? '作り直す' : 'AI の案を作成';
   return (
@@ -301,10 +301,10 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
           <p className="hint">
             {measured
               ? '音声認識の自信が低い文と、AI が要確認とした所だけを並べています。'
-              : 'この文字起こしは確からしさを記録する前に作られたため、AI が要確認とした所だけを並べています。'}
-            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '（音声を聞けるのは、録音した人と権限管理者だけです。文字は読んで修正できます）' : '（音声は消去済みです。文字は読んで修正できます）'}
+              : 'AI が要確認とした所だけを並べています。'}
+            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '音声を聞けるのは、録音した人と権限管理者だけです。' : '音声は消去済みです。'}
             {m.can.check
-              ? '欄の文で確定するときは Enter。AI の案が入っている行は案のまま確定するので、聞いたままが正しいときは Esc で戻してから Enter を押してください。AI の案は前後の発言と用語集からの推測で、AI は音声を聞いていません。聞いて確認してから確定してください。'
+              ? 'Enter で欄の文のまま確定し、Esc で聞いたままの文に戻します。AI の案は音声を聞かずに推測したものなので、聞いて確認してから確定してください。'
               : ''}
           </p>
           {(m.can.check || m.suggest) && <GuessStatus m={m} onSaved={onSaved} />}
@@ -314,7 +314,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
               <select value={order} onChange={(e) => setOrder(e.target.value as 'time' | 'certainty' | 'guess')}>
                 <option value="time">時刻順</option>
                 <option value="certainty">自信の低い順</option>
-                <option value="guess">AI が直した文を先に</option>
+                <option value="guess">AI が修正した文を先に</option>
               </select>
             </label>
             <label className="bot-check">
@@ -336,7 +336,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
                       </span>
                     ))}
                     {r.certainty !== null && <span className="minutes-certainty">確からしさ {r.certainty}%</span>}
-                    {!r.s.checked && r.s.suggestion !== undefined && !changedByGuess(r.s) && <span className="minutes-guess-same">AI: 直す所なし</span>}
+                    {!r.s.checked && r.s.suggestion !== undefined && !changedByGuess(r.s) && <span className="minutes-guess-same">AI: 修正なし</span>}
                   </span>
                 </div>
                 <p className="minutes-heard">
