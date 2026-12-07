@@ -510,7 +510,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     check(t.journalRef, () => {
       validateTxInput(txInputOf(t, (id) => id));
       const off = inactive(t.itemRef ? [t.accountId] : [t.accountId, t.toAccountId, t.categoryId, t.toCategoryId]);
-      if (off.length > 0) problem(t.journalRef, 'account_inactive', `使わない設定の科目（${off.map(titleOf).join('、')}）があります。科目の設定で「使う」に戻すか、「あとで」にしてください。`);
+      if (off.length > 0) problem(t.journalRef, 'account_inactive', `無効の科目（${off.map(titleOf).join('、')}）があります。科目の設定で「使う」に戻すか、「あとで」にしてください。`);
       else if (through && (t.itemRef ? [t.date] : [t.date, t.accrualDate]).some((d) => d <= through)) problem(t.journalRef, 'closed_period', `締めた期間（${through} まで）の日付です。`);
       else {
         for (const id of [t.accountId, t.toAccountId]) {
@@ -529,7 +529,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     check(it.ref, () => {
       validateItemInput({ kind: it.kind, owner: 'yayoi', ownerRef: it.ref, accrualDate: it.accrualDate, dueDate: null, amountYen: it.amountYen, categoryId: it.categoryId ?? '', counterparty: it.counterparty, memo: it.memo, department: it.department });
       const off = inactive([it.categoryId]);
-      if (off.length > 0) problem(it.ref, 'account_inactive', `使わない設定の科目（${off.map(titleOf).join('、')}）があります。科目の設定で「使う」に戻すか、「あとで」にしてください。`);
+      if (off.length > 0) problem(it.ref, 'account_inactive', `無効の科目（${off.map(titleOf).join('、')}）があります。科目の設定で「使う」に戻すか、「あとで」にしてください。`);
       else if (through && it.accrualDate <= through) problem(it.ref, 'closed_period', `締めた期間（${through} まで）の日付です。`);
       else if (ledger.itemByOwner('yayoi', it.ref)) problem(it.ref, 'invalid_row', '同じ番号の項目がもう帳簿にあります。');
     });

@@ -108,7 +108,7 @@ const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message:
   not_voided: { code: 'conflict', message: 'この仕訳は取り消されていません。再読み込みしてください。' },
   unbalanced: { code: 'validation', message: '借方と貸方の合計が合いません。' },
   account_unknown: { code: 'validation', message: '科目が見つかりません。科目の設定を再読み込みしてください。' },
-  account_inactive: { code: 'validation', message: '使わない設定の科目は選べません。科目の設定で「使う」に戻してください。' },
+  account_inactive: { code: 'validation', message: '無効の科目は選べません。科目の設定で有効に戻してください。' },
   account_taken: { code: 'conflict', message: '同じ科目名・補助科目の科目がもうあります。' },
   claim_state: { code: 'conflict', message: 'この申請は、ほかの人が先に状態を変えました。再読み込みしてください。' },
   not_editable: { code: 'conflict', message: 'この操作はここではできません（立替精算・入金確認・弥生から来た仕訳は、それぞれの画面で修正します。使われている科目の名前は変えられません）。' },
@@ -303,7 +303,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     historyView,
     featureOn: (key) => featureOn(store, key),
     requireFeature: (key) => {
-      if (!featureOn(store, key)) throw new DomainError('not_found', 'この機能は、会計の設定で「使う」になっていません。');
+      if (!featureOn(store, key)) throw new DomainError('not_found', 'この機能は、会計の設定で「有効」になっていません。');
     },
     addHistoryText: (text) => void historyTexts.push(text),
     addSummaryCount: (key, count) => void summaryCounts.set(key, count),

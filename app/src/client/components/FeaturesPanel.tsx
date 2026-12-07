@@ -52,9 +52,9 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
 
   return (
     <section className="admin features" aria-labelledby="features-title" data-testid="features">
-      <h3 id="features-title">使う機能</h3>
+      <h3 id="features-title">機能の有効・無効</h3>
       <p className="hint">しばらく使わない機能は止めておけます。止めた機能はタブとホームから消え、その画面と操作も使えなくなります。記録と権限は消えないので、再開すれば元どおりに使えます。</p>
-      <LoadStatus loader={loader} what="使う機能" compact />
+      <LoadStatus loader={loader} what="機能の有効・無効" compact />
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'} data-testid="features-message">
           {message.text}
@@ -66,7 +66,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
             <div className="rental-access-policy-title">
               <h4>物品貸出</h4>
               <span className={`status ${data.enabled ? 'ok' : 'info'}`} data-testid="feature-rental-state">
-                {data.enabled ? '使用中' : '停止中'}
+                {data.enabled ? '有効' : '停止中'}
               </span>
             </div>
             <p className="hint">

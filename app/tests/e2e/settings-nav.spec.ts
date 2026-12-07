@@ -82,7 +82,7 @@ const part = (page: Page, key: string) => page.locator(`.settings-part[data-sect
 test('a PC shows the list beside one part; a link opens another part and keeps a choice not saved in the first', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, '/#/settings');
-  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '使う機能', 'ログインの記録']);
+  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '機能の有効・無効', 'ログインの記録']);
   await expect(nav(page).getByRole('link', { name: 'アカウント' })).toHaveAttribute('aria-current', 'page');
   await expect(part(page, 'account')).toBeVisible();
   await expect(page.getByTestId('mail-access')).toBeHidden();
@@ -113,7 +113,7 @@ test('a part this server or person does not have is not listed, and its address 
   await open(page, '/#/settings/rental', { rental: false });
   await expect(part(page, 'account')).toBeVisible();
   await expect(nav(page).getByRole('link', { name: '物品の権限' })).toHaveCount(0);
-  await expect(nav(page).getByRole('link', { name: '使う機能' })).toHaveCount(0);
+  await expect(nav(page).getByRole('link', { name: '機能の有効・無効' })).toHaveCount(0);
   await expect(nav(page).getByRole('link', { name: 'メールの権限' })).toBeVisible();
 });
 
@@ -121,7 +121,7 @@ test('an administrator whose mail asks for the password again still has the offi
   // 2026-11-30: the part followed the LINE accounts the screen had loaded, and those wait for the mail's password.
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, '/#/settings', { mailLocked: true });
-  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '使う機能', 'ログインの記録']);
+  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '機能の有効・無効', 'ログインの記録']);
   await nav(page).getByRole('link', { name: '公式LINE の権限' }).click();
   await expect(page).toHaveURL(/#\/settings\/line$/);
   await expect(page.getByTestId('line-mail-access')).toBeVisible();
@@ -154,7 +154,7 @@ test('a phone shows the list first, then the part alone with the way back to the
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, '/#/settings');
   await expect(nav(page)).toBeVisible();
-  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '使う機能', 'ログインの記録']);
+  await expect(nav(page).getByRole('link')).toHaveText(['アカウント', '委員カード', '画面の色', 'メールの権限', '公式LINE の権限', '物品の権限', '機能の有効・無効', 'ログインの記録']);
   await expect(nav(page).getByRole('link', { name: 'アカウント' })).not.toHaveAttribute('aria-current', 'page');
   await expect(part(page, 'account')).toBeHidden();
   for (const link of await nav(page).getByRole('link').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);

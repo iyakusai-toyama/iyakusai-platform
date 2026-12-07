@@ -36,7 +36,7 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
     setError(null);
     try {
       await api<BooksFeaturesResponse>('PUT', '/api/books/features', { expectedVersion: data.version, key, enabled });
-      setNotice(`「${label}」を${enabled ? '使う' : '使わない'}にしました。`);
+      setNotice(`「${label}」を${enabled ? '有効' : '無効'}にしました。`);
       onChanged();
     } catch (err) {
       setError(failureOf(err).message);
@@ -51,7 +51,7 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
       <div className="books-report-head">
         <h3 id="features-head">機能の切り替え</h3>
       </div>
-      <p className="hint">作っている途中の機能は「使わない」から始まります。使い始めるときに「使う」にしてください（記録は消えません）。</p>
+      <p className="hint">作っている途中の機能は「無効」から始まります。使い始めるときに「有効にする」を押してください（記録は消えません）。</p>
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -69,12 +69,12 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
             <div key={f.key} className="books-fact-pair">
               <dt>{f.label}</dt>
               <dd>
-                {f.enabled ? '使う' : '使わない'}
+                {f.enabled ? '有効' : '無効'}
                 {me.canEdit && (
                   <>
                     {' '}
                     <button type="button" className="secondary" disabled={busy !== null} onClick={() => void flip(f.key, f.label, !f.enabled)} data-testid={`books-feature-${f.key}`}>
-                      {f.enabled ? '使わないにする' : '使うにする'}
+                      {f.enabled ? '無効にする' : '有効にする'}
                     </button>
                   </>
                 )}

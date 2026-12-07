@@ -63,7 +63,7 @@ export const LEDGER_REFUSALS: Record<LedgerRefusal, { code: 'conflict' | 'valida
   switched: { code: 'conflict', message: '帳簿は単式に切り替わりました。前の帳簿（仕訳）は読むだけです。' },
   closed_period: { code: 'conflict', message: '締めた期間の取引・項目は変えられません。締めの日を確認してください。' },
   account_unknown: { code: 'validation', message: '口座か科目が見つかりません。科目の設定を再読み込みしてください。' },
-  account_inactive: { code: 'validation', message: '使わない設定の口座・科目は選べません。科目の設定で「使う」に戻してください。' },
+  account_inactive: { code: 'validation', message: '無効の口座・科目は選べません。科目の設定で有効に戻してください。' },
   account_not_money: { code: 'validation', message: '口座には「口座（現金・預金）」の印がある科目を選んでください。' },
   category_kind: { code: 'validation', message: '科目には、収入か支出の科目を選んでください。' },
   reclass_kinds: { code: 'validation', message: '付け替えは、収入どうし・支出どうしの科目のあいだだけです。' },
