@@ -26,7 +26,7 @@ export async function completeBankReturn(input: ReturnType<typeof readBankReturn
   if (!input) return { text: '銀行から戻った値が足りません。設定の「銀行と接続する」からもう一度始めてください。', error: true };
   try {
     const status = await api<BankStatusResponse>('POST', '/api/bank/oauth/complete', input);
-    return { text: status.state === 'connected' ? '銀行と接続しました。「接続を確認」で口座が読めるか確認できます。' : '銀行から戻りましたが、接続済みになっていません。もう一度試してください。', error: status.state !== 'connected' };
+    return { text: status.state === 'connected' ? '銀行と接続しました。' : '銀行から戻りましたが、接続済みになっていません。もう一度試してください。', error: status.state !== 'connected' };
   } catch (err) {
     const failure = toFailure(err);
     if (failure.status === 401) return { text: 'ログインが切れていたので接続できませんでした。ログインしてから、設定の「銀行と接続する」でもう一度始めてください。', error: true };

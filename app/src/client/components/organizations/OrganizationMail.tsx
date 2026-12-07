@@ -286,7 +286,7 @@ export function OrganizationMail({
           </label>
         </div>
         <p className="hint">
-          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。団体の内容が空の差し込みがある団体は送信せず、プレビューに理由を出します。宛先は、団体の相手の担当者の連絡先のメールアドレスです。
+          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。宛先は相手の担当者の連絡先のメールアドレスで、差し込みが空の団体には送信しません。
         </p>
         <div className="actions">
           <button type="button" disabled={busy || missing !== null} onClick={() => void makeDraft()} data-testid="org-mail-draft">
@@ -296,7 +296,7 @@ export function OrganizationMail({
             キャンセル
           </button>
         </div>
-        {missing && <p className="hint">{missing}（入力すると「プレビューを作成」が押せます）</p>}
+        {missing && <p className="hint">{missing}</p>}
         <details>
           <summary>この文面をテンプレートとして保存する（一斉送信の画面だけで使えます）</summary>
           <div className="orgs-form">
@@ -366,7 +366,7 @@ export function OrganizationMail({
             />
           </label>
           <p className="hint">
-            1 通に付くのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。ファイルは送信するまでこのプレビューに保存され、送信中は変えられません。
+            1 通に添付できるのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。
           </p>
           {attachmentError && (
             <p className="status error" role="alert">
@@ -479,7 +479,7 @@ export function OrganizationMail({
           </button>
         </div>
         <p className="hint">
-          送信した内容は、各団体の履歴に「一斉送信」として残ります。再送は、送信できなかった宛先にだけ行い、届いたか分からない宛先は再送しません。途中で閉じても、一覧の「送りかけの一斉送信」から続きを送信できます。
+          送信した内容は、各団体の履歴に記録されます。届いたか分からない宛先には再送しません。
         </p>
       </div>
     );

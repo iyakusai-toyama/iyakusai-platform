@@ -47,7 +47,7 @@ export function RolloverPanel({ onAvailable }: { onAvailable?: (available: boole
   return (
     <section className="admin rollover" aria-labelledby="rollover-title" data-testid="rollover">
       <h3 id="rollover-title">年度の切り替え</h3>
-      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に写し、未完了のタスク・権限・引き継ぎの資料を確認します。どの手順も、プレビューで中身を確認してから確定します。</p>
+      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に引き継ぎ、未完了のタスク・権限・引き継ぎの資料を確認します。</p>
       <div id="rollover-body" className="rollover-body">
         <LoadStatus loader={meta} what="年度の切り替え" compact />
         {data && sourceYear !== null && (
@@ -68,7 +68,7 @@ export function RolloverPanel({ onAvailable }: { onAvailable?: (available: boole
                   </option>
                 ))}
               </select>
-              <p className="hint">年度は医薬祭の年です（{sourceYear}年度は{sourceYear}年の医薬祭）。カレンダーでは、その年の1月から12月をその年度として扱います。</p>
+              <p className="hint">年度は医薬祭の年です（{sourceYear}年度は{sourceYear}年の医薬祭）。</p>
             </div>
             <ol className="rollover-steps">
               {data.steps.map((state, i) => {

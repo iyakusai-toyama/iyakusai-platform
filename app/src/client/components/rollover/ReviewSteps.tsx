@@ -54,7 +54,7 @@ export function TasksStep({ sourceYear, onChanged }: { sourceYear: number; onCha
       {data && data.state === 'ok' && (
         <>
           <p className="hint">
-            あなたが閲覧できるタスクのうち、完了していないものを部局ごとに並べています（部局が二つあるタスクは両方に出ます）。持ち越すかどうかは、CSV の「持ち越す」の列に書き込んで決めてください。この画面からタスクは変えません。
+            あなたが閲覧できる未完了のタスクを、部局ごとに表示しています。持ち越すかどうかは、CSV の「持ち越す」の列に記入して決めてください。
           </p>
           <p className="rollover-counts">
             未完了 <strong>{data.total}</strong> 件・{data.groups.length} 部局
@@ -109,7 +109,7 @@ export function TasksStep({ sourceYear, onChanged }: { sourceYear: number; onCha
 }
 
 function holderNote(h: GrantHolderView): string | null {
-  if (h.kind === 'department') return h.members === 0 ? '今この部局の委員がいません（部局ごとの権限だけが残っています）' : `部局（今の委員 ${h.members ?? 0} 人）`;
+  if (h.kind === 'department') return h.members === 0 ? '今この部局の委員がいません' : `部局（今の委員 ${h.members ?? 0} 人）`;
   return h.status === 'active' ? null : HOLDER_STATUS_LABELS[h.status];
 }
 
@@ -184,7 +184,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
       {data && (
         <>
           <p className="hint">
-            このアプリが持つ権限（{data.sources.join('・')}）を、持っている人・部局ごとに並べています。保存されたアカウントの状態から、Discord のサーバーを抜けた人・しばらく在籍を確かめていない人・委員の名簿にない人・委員がいない部局を先に出します。解除した権限は、それぞれの権限の画面で設定し直せます。
+            このアプリの権限（{data.sources.join('・')}）を、人・部局ごとに表示しています。Discord のサーバーを抜けた人・しばらく在籍を確かめていない人・委員の名簿にない人・委員がいない部局を先に表示します。
           </p>
           {data.notes.length > 0 && (
             <ul className="rollover-notes">
@@ -328,7 +328,7 @@ export function HandoverStep({ sourceYear, onChanged }: { sourceYear: number; on
       {data && (
         <>
           <p className="hint">
-            {sourceYear}年度の決定事項・団体（最後の段階）・年間の予定・未完了のタスクの件数を、引き継ぎの資料の下書きにします。担当者・作った人・メモの欄と団体の連絡先は入れず、本文にあるメールアドレスと電話番号は伏せます。本文や題名に書かれた名前は残るので、共有する前に読んで確認してください。Markdown は人が読んで書き足す用、JSON はほかの道具に読ませる用です。
+            {sourceYear}年度の決定事項・団体・年間の予定・未完了のタスクの件数を、引き継ぎの資料の下書きにします。本文や題名に書かれた名前は残るため、共有する前に確認してください。
           </p>
           <p className="rollover-counts">
             決定事項 {data.counts.decisions} 件・団体 {data.counts.organizations} 件・予定 {data.counts.events} 件・未完了のタスク {data.counts.openTasks === null ? '読めず' : `${data.counts.openTasks} 件`}

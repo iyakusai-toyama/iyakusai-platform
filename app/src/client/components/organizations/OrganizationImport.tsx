@@ -126,9 +126,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
           <span className="pane-sub">協賛マスターなど。見出しの名前で列を合わせます</span>
         </div>
       </div>
-      <p className="hint">
-        Excel で「CSV（コンマ区切り）」として保存したファイルをそのまま選べます（Shift_JIS でも UTF-8 でも読めます）。同じ団体名と年度の行は更新になり、空欄の項目は今の内容を残します。
-      </p>
+      <p className="hint">Excel で「CSV（コンマ区切り）」として保存したファイルを選んでください。同じ団体名と年度の行は更新され、空欄の項目は今の内容のままです。</p>
 
       {error && (
         <p className="status error" role="alert">
