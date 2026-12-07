@@ -202,6 +202,24 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
   expect(fake.calls).toContain('POST /candidates/4/return');
 });
 
+// Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
+test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {
+  const fake = await start(page);
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('candidate')).toHaveCount(2);
+  await page.getByLabel('表示', { exact: true }).selectOption('unfiled');
+  await expect(page.getByTestId('candidate')).toHaveCount(1);
+  await expect(page.getByTestId('candidate')).toContainText('会場の備品を確認する');
+  await expect(page.getByTestId('candidate').filter({ hasText: '看板の掲示を依頼する' })).toHaveCount(0);
+  expect(fake.calls.filter((c) => c === 'GET /candidates?state=open').length).toBeGreaterThanOrEqual(2);
+  expect(fake.calls).not.toContain('GET /candidates?state=unfiled');
+  await page.getByTestId('candidate').getByRole('button', { name: '不要' }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('不要として閉じました。');
+  await expect(page.locator('.bot-candidates .empty')).toContainText('未起票の候補はありません。');
+  await page.getByLabel('表示', { exact: true }).selectOption('open');
+  await expect(page.getByTestId('candidate').filter({ hasText: '看板の掲示を依頼する' })).toHaveCount(1);
+});
+
 // Finding candidates is started by hand (2026-12-07): the button in the head, the last run below it, and the list
 // fills in when the Bot host's run is done (looked at again every 10 seconds while it is asked for or running).
 test('candidates: 今すぐ抽出する starts a run, waits while it runs, and the new candidate appears', async ({ page }) => {

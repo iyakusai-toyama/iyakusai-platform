@@ -37,8 +37,20 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
  * automatic task as a mistake, or return it with a comment. Each action is the Discord button's action,
  * so the Discord post changes the same way. The buttons are the ones the Bot says are possible.
  */
+/**
+ * What the list shows. unfiled (2026-12-07): only the candidates not made into a task yet (承認待ち), read from the
+ * same open list as `open` without the automatic tasks; the Bot host has no view of its own for it.
+ */
+type CandidateView = 'unfiled' | 'open' | 'recent';
+const VIEW_QUERY: Record<CandidateView, 'open' | 'recent'> = { unfiled: 'open', open: 'open', recent: 'recent' };
+const VIEW_EMPTY: Record<CandidateView, string> = {
+  unfiled: '未起票の候補はありません。',
+  open: '承認待ちの候補はありません。',
+  recent: '直近7日の候補はありません。',
+};
+
 export function CandidatesView({ meta }: { meta: AssistantMeta }) {
-  const [view, setView] = useState<'open' | 'recent'>('open');
+  const [view, setView] = useState<CandidateView>('open');
   const [version, setVersion] = useState(0);
   // A reload for the run's state (every few seconds while a run is asked for or running) does not show 読み込み中,
   // so the list does not jump; a reload the person asked for does.
@@ -50,7 +62,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
     (signal: AbortSignal) => {
       void version;
       void watchDone;
-      return api<AssistantCandidateList>('GET', `/api/assistant/candidates?state=${view}`, undefined, signal);
+      return api<AssistantCandidateList>('GET', `/api/assistant/candidates?state=${VIEW_QUERY[view]}`, undefined, signal);
     },
     [view, version, watchDone],
   );
@@ -141,7 +153,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
     void act(candidate, 'return', text);
   }
 
-  const candidates = list.data?.candidates ?? [];
+  const candidates = (list.data?.candidates ?? []).filter((c) => view !== 'unfiled' || c.state === 'posted');
   // The latest result whose row has left the list (approved, closed, returned) shows above the list.
   const away = last !== null && !candidates.some((c) => c.id === last) ? outcome(last) : undefined;
 
@@ -161,9 +173,10 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
             value={view}
             onChange={(e) => {
               setQuiet(false);
-              setView(e.target.value as 'open' | 'recent');
+              setView(e.target.value as CandidateView);
             }}
           >
+            <option value="unfiled">未起票のもの（承認待ち）</option>
             <option value="open">承認待ち・自動起票のもの</option>
             <option value="recent">直近7日の全状態</option>
           </select>
@@ -178,7 +191,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
         {away && <OutcomeLine outcome={away} testId="candidate-notice" what="タスク候補の操作" />}
         {list.data && candidates.length === 0 && (
           <p className="empty">
-            {view === 'open' ? '承認待ちの候補はありません。' : '直近7日の候補はありません。'}
+            {VIEW_EMPTY[view]}
             {screening?.canRun && ' 新着から候補を探すときは「今すぐ抽出する」を押してください。'}
           </p>
         )}
