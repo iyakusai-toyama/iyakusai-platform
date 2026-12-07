@@ -69,7 +69,7 @@ async function serve(page: Page, options: { absent?: boolean; conflictOnce?: boo
       if (conflict || body.expectedVersion !== version) {
         conflict = false;
         version += 1;
-        return route.fulfill({ status: 409, json: { error: 'conflict', message: '別の操作で名簿が変わりました。読み込み直してから、もう一度保存してください。' } });
+        return route.fulfill({ status: 409, json: { error: 'conflict', message: '別の操作で名簿が変わりました。再読み込みしてから、もう一度保存してください。' } });
       }
       const p = people.find((x) => x.discordUserId === body.discordUserId);
       history.push({ at: '2026-12-07T01:00:00.000Z', actorName: '合成 委員長', discordUserId: body.discordUserId, studentId: p?.studentId ?? '20000009', before: names.get(body.discordUserId) ?? null, after: body.name });
@@ -113,13 +113,13 @@ test('a master fills in the members without a name one after another, and each r
   await expect(hanako).toBeFocused();
   await page.keyboard.type('合成 花子');
   await page.keyboard.press('Enter');
-  await expect(panel.getByRole('heading', { name: '名前のない委員（全員に入れました）' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: '名前のない委員（全員の名前を保存しました）' })).toBeVisible();
   expect(sent.at(-1)).toEqual({ discordUserId: HANAKO, name: '合成 花子', expectedVersion: 1 });
   await expect(page.getByTestId('member-names-unnamed')).toHaveCount(0);
   await expect(page.getByTestId('member-names-source')).toContainText('この画面で保存したもの');
 
   // Read again: the named ones move down with the others.
-  await panel.getByRole('button', { name: '読み込み直す' }).click();
+  await panel.getByRole('button', { name: '再読み込み' }).click();
   await expect(page.getByTestId('member-names-first')).toHaveCount(0);
   await expect(page.getByTestId('member-names-second').locator('li')).toHaveCount(4);
   await page.getByTestId('member-names-history').locator('summary').click();
@@ -132,7 +132,7 @@ test('a name is found, put right, taken out and put back; a name of someone who 
   await page.goto('/#/settings/names');
   const panel = page.getByTestId('member-names');
   // Found by the name, then renamed to one the search no longer finds: the row stays while it is typed and once saved.
-  await panel.getByLabel('名前・学籍番号で探す').fill('総務');
+  await panel.getByLabel('名前・学籍番号で絞り込み').fill('総務');
   await expect(panel.locator('li[data-member]')).toHaveCount(1);
   const somu = row(page, SOMU).getByRole('textbox');
   await somu.fill('合成 庶務長');
@@ -143,8 +143,8 @@ test('a name is found, put right, taken out and put back; a name of someone who 
 
   // Emptied: the button says what it does, and the way back puts the name back.
   await somu.fill('');
-  await row(page, SOMU).getByRole('button', { name: '名前を消す' }).click();
-  await expect(row(page, SOMU)).toContainText('名前を消しました（合成 庶務長）。');
+  await row(page, SOMU).getByRole('button', { name: '名前を削除' }).click();
+  await expect(row(page, SOMU)).toContainText('名前を削除しました（合成 庶務長）。');
   await row(page, SOMU).getByRole('button', { name: '元に戻す' }).click();
   await expect(row(page, SOMU)).toContainText('元に戻しました。');
   await expect(somu).toHaveValue('合成 庶務長');
@@ -152,13 +152,13 @@ test('a name is found, put right, taken out and put back; a name of someone who 
   // The phone width keeps the page from scrolling sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-  await panel.getByLabel('名前・学籍番号で探す').fill('');
+  await panel.getByLabel('名前・学籍番号で絞り込み').fill('');
   const others = page.getByTestId('member-names-others');
   await others.locator('summary').click();
   await expect(others).toContainText('サーバーを抜けた人（アカウントは無効）・学籍番号 20000009');
-  await others.getByRole('button', { name: '合成 退会 の名前を消す' }).click();
-  await expect(others).toContainText('名前を消しました（合成 退会）。');
-  await expect(others.getByRole('button', { name: '合成 退会 の名前を消す' })).toHaveCount(0);
+  await others.getByRole('button', { name: '合成 退会 さんの名前を削除' }).click();
+  await expect(others).toContainText('名前を削除しました（合成 退会）。');
+  await expect(others.getByRole('button', { name: '合成 退会 さんの名前を削除' })).toHaveCount(0);
 });
 
 test('the Enter that ends a conversion of the IME does not save', async ({ page }) => {

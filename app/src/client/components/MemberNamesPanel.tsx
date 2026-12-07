@@ -33,7 +33,7 @@ const without = <T,>(record: Record<string, T>, key: string): Record<string, T> 
 
 function doneText(d: Done): string {
   if (d.undone) return '元に戻しました。';
-  if (d.after === null) return `名前を消しました（${nameText(d.before)}）。`;
+  if (d.after === null) return `名前を削除しました（${nameText(d.before)}）。`;
   if (d.before === null) return '保存しました。';
   return `保存しました（${d.before} → ${d.after}）。`;
 }
@@ -131,7 +131,7 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
     } catch (error) {
       const failure = toFailure(error);
       if (failure.status === 409) {
-        setRowErrors((e) => ({ ...e, [discordUserId]: `${failure.message}（画面は読み込み直しました。入れかけの名前は残っています。）` }));
+        setRowErrors((e) => ({ ...e, [discordUserId]: `${failure.message}（画面は再読み込みしました。入力した名前は残っています。）` }));
         reload();
       } else {
         setRowErrors((e) => ({ ...e, [discordUserId]: failure.message }));
@@ -174,14 +174,14 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
             </p>
           )}
           <label className="rental-access-search">
-            名前・学籍番号で探す
+            名前・学籍番号で絞り込み
             <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />
           </label>
           {data.members.length === 0 && <p className="empty">まだ委員のアカウントがありません。委員が利用登録すると、ここに出ます。</p>}
-          {data.members.length > 0 && visibleFirst.length + visibleSecond.length === 0 && <p className="empty">該当する委員がいません。探す言葉を変えてください。</p>}
+          {data.members.length > 0 && visibleFirst.length + visibleSecond.length === 0 && <p className="empty">該当する委員がいません。絞り込みを変えてください。</p>}
           {visibleFirst.length > 0 && (
             <>
-              <h4 className="member-names-group">{remaining > 0 ? `名前のない委員（あと ${remaining} 人）` : '名前のない委員（全員に入れました）'}</h4>
+              <h4 className="member-names-group">{remaining > 0 ? `名前のない委員（あと ${remaining} 人）` : '名前のない委員（全員の名前を保存しました）'}</h4>
               <ul className="rows member-name-list" aria-label="名前のない委員" data-testid="member-names-first">
                 {visibleFirst.map((m) => row(m, true))}
               </ul>
@@ -198,9 +198,9 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
           {data.members.length > 0 && (
             <p className="member-names-reload">
               <button type="button" className="secondary" disabled={busy !== null} onClick={reload}>
-                読み込み直す
+                再読み込み
               </button>
-              {firstGroup.some((m) => m.name !== null) && <span className="hint">名前を入れた人は、読み込み直すと下の一覧へ移ります。</span>}
+              {firstGroup.some((m) => m.name !== null) && <span className="hint">名前を保存した人は、再読み込みすると下の一覧へ移ります。</span>}
             </p>
           )}
           {(data.others.length > 0 || doneOther) && (
@@ -339,7 +339,7 @@ function NameRow({
           </label>
           {/* Out of sight (its place kept, so the box does not move) until the name is changed: a disabled save on every row is noise. */}
           <button type="button" className={removing ? 'secondary' : changed || busy ? undefined : 'member-name-save-idle'} disabled={!canSave} onClick={submit}>
-            {busy ? '保存中…' : removing ? '名前を消す' : '保存'}
+            {busy ? '保存中…' : removing ? '名前を削除' : '保存'}
           </button>
         </div>
         {problem && <p className="field-failed">{problem}</p>}
@@ -385,7 +385,7 @@ function OthersList({
     <details className="member-names-others" data-testid="member-names-others">
       <summary>委員の一覧にいない人の名前（{total} 件）</summary>
       <p className="hint">
-        まだ利用登録していない人か、Discord のサーバーを抜けた人の名前です。消しても、その人が登録すれば「名前のない委員」に出るので、そこで入れ直せます。抜けた人の名前を消すと、年度の切り替えの棚卸しなどでは学籍番号で出ます。
+        まだ利用登録していない人か、Discord のサーバーを抜けた人の名前です。削除しても、その人が利用登録すれば「名前のない委員」に出るので、そこで入力し直せます。抜けた人の名前を削除すると、年度の切り替えの棚卸しなどでは学籍番号で出ます。
       </p>
       {done && (
         <p className="status ok" role="status">
@@ -404,8 +404,8 @@ function OthersList({
                 </span>
                 <span className="member-name-id">Discord ID {o.discordUserId}</span>
               </div>
-              <button type="button" className="secondary" disabled={disabled} onClick={() => onRemove(o)} aria-label={`${o.name} の名前を消す`}>
-                {busy === o.discordUserId ? '消しています…' : '名前を消す'}
+              <button type="button" className="secondary" disabled={disabled} onClick={() => onRemove(o)} aria-label={`${o.name} さんの名前を削除`}>
+                {busy === o.discordUserId ? '削除中…' : '名前を削除'}
               </button>
               {errors[o.discordUserId] && (
                 <p className="field-failed" role="alert">
@@ -416,7 +416,7 @@ function OthersList({
           ))}
         </ul>
       ) : (
-        total > 0 && <p className="empty">該当する名前がありません。探す言葉を変えてください。</p>
+        total > 0 && <p className="empty">該当する名前がありません。絞り込みを変えてください。</p>
       )}
     </details>
   );

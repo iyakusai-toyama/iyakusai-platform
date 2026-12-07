@@ -89,19 +89,19 @@ export function registerMemberNameRoutes(app: FastifyInstance, deps: MemberNameR
     const name = body.name === null ? null : cleanMemberName(body.name);
     const problem = name === null ? null : memberNameProblem(name);
     if (problem) throw new DomainError('validation', problem);
-    const stale = () => new DomainError('conflict', '別の操作で名簿が変わりました。読み込み直してから、もう一度保存してください。');
+    const stale = () => new DomainError('conflict', '別の操作で名簿が変わりました。再読み込みしてから、もう一度保存してください。');
     const roster = deps.names.current();
     if (body.expectedVersion !== roster.version) throw stale();
     // A name is given to a member listed on the screen; one in the roster can always be taken out (someone who left, or
     // who has not registered).
     const listed = deps.service.committeeAccounts().some((a) => a.discordUserId === body.discordUserId && a.status !== 'retired');
-    if (name !== null ? !listed : !roster.names.has(body.discordUserId)) throw new DomainError('not_found', 'その委員が見つかりません。読み込み直してください。');
+    if (name !== null ? !listed : !roster.names.has(body.discordUserId)) throw new DomainError('not_found', 'その委員が見つかりません。再読み込みしてください。');
     try {
       deps.names.setName(body.discordUserId, name, actor, deps.clock(), body.expectedVersion, body.startEmpty === true);
     } catch (err) {
       if (!(err instanceof MemberNameConflict)) throw err;
       if (err.reason === 'version') throw stale();
-      throw new DomainError('conflict', 'サーバーの名簿ファイル（初めの値）を読めなくなりました。読み込み直して、画面の案内を確かめてください。');
+      throw new DomainError('conflict', 'サーバーの名簿ファイル（初めの値）を読めなくなりました。再読み込みして、画面の案内を確認してください。');
     }
     return view();
   });

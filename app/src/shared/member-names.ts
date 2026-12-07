@@ -22,7 +22,7 @@ export const cleanMemberName = (typed: string): string => typed.normalize('NFC')
 
 /** Why `name` (already cleaned) cannot be kept as a member's name, or null when it can. Never repeats the name. */
 export function memberNameProblem(name: string): string | null {
-  if (!name) return '名前を入れてください。';
+  if (!name) return '名前を入力してください。';
   if (name.length > MEMBER_NAME_LIMITS.name) return `名前は ${MEMBER_NAME_LIMITS.name} 文字までです。`;
   if (UNUSABLE.test(name)) return '名前に改行や使えない文字が入っています。';
   return null;
