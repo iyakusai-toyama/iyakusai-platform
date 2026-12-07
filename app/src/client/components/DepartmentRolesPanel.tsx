@@ -255,7 +255,7 @@ function Notices({ data }: { data: DepartmentRolesResponse }) {
       )}
       {data.candidates.length === 0 && (
         <p className="hint">
-          部署の候補がありません。先に「<a href="#/settings/assignments">部署の割り振り</a>」で部署を作るか、「ほかの名前を入れる…」で名前を入れてください。
+          部署の候補がありません。先に「<a href="#/settings/assignments">部署の割り振り</a>」で部署を作成するか、「ほかの名前を入力…」で名前を入力してください。
         </p>
       )}
       {data.unusableCandidates.length > 0 && (
@@ -311,7 +311,7 @@ function RoleRow({
                 {d}
               </option>
             ))}
-            <option value={OTHER}>ほかの名前を入れる…</option>
+            <option value={OTHER}>ほかの名前を入力…</option>
           </select>
         </label>
         {value === OTHER && (
@@ -356,7 +356,7 @@ function SaveBar({
 }) {
   const moved = preview?.result?.changes ?? [];
   let status: string;
-  if (incomplete) status = '「ほかの名前を入れる…」を選んだ行に、部署の名前を入れてください（使えない名前はその行に理由が出ます）。';
+  if (incomplete) status = '「ほかの名前を入力…」を選んだ行に、部署の名前を入力してください（使えない名前はその行に理由が出ます）。';
   else if (!changes.length && !unreadable) status = '変更はありません。';
   else if (preview?.error) status = preview.error;
   else if (!preview?.result) status = '部署が変わる委員を確かめています…';
