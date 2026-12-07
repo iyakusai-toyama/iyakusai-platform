@@ -59,6 +59,7 @@ PLAIN_GLOBS = [
     "discord/digest/*.md",
     "mail/digest/*.md",
     "line/digest/*.md",
+    "gchat/digest/*.md",                  # Discord 以前(2025-12〜2026-05)のチャットの要約。原文(gchat/raw)は載せない
     "カタログ/Google文書目録_*.md",
     "過去アーカイブ運営プレイブック.md",
     "fulltext/summaries/*.md",            # エリア別総まとめ(議事録_Sonnet.md 含む)
@@ -500,6 +501,7 @@ CLAUDE_MD = """\
 | メール要約(月次) | `mail/digest/月次_*.md` | メールの動き・往復の流れ |
 | メール原文(約1,500通) | `mail/raw/mail_YYYY-MM.txt` | 業者・学務との往復の原文。`=== 日付(JST) / From / To` 区切りの1通=1ブロック |
 | 三キャンパス LINE | `line/digest/*.md`, `line/raw/*.jsonl` | 見積書共有・企画方針転換・支援課の指示は**ここにしか無い**。時刻は `ts_jst` |
+| **Discord 以前のチャット**(Google Chat) | `gchat/digest/*.md`(話題から探すなら `gchat/digest/_話題別の索引.md`) | 2025-12〜2026-05 の委員会内の連絡の要約。**Discord の記録は 2026-05-10 から**なので、それより前の経緯はここを当てる。要約だけで原文は載せていない |
 | Google ドキュメントの中身 | `カタログ/Google文書目録_*.md` | gdoc/gsheet の**唯一の**検索源 |
 | **定例MTG/委員長会議の議事録** | `カタログ/Google文書目録_総務部_議事録.md` | **現行年度の意思決定の原典**(週1定例・約20回分の要約) |
 | 議事録・面談の要約 | `fulltext/summaries/議事録_Sonnet.md` | 会議の決定・論点・担当 |
@@ -528,6 +530,7 @@ CLAUDE_MD = """\
 - 過去年度資料の扱いは「基本情報」の掟のとおり(現行の質問の根拠にしない)
 - 質問の語で0件なら `aliases.tsv` で言い換えを引く(例: 発電機⇔電源、協賛⇔スポンサー)
 - 鮮度: raw は約30分毎更新。**LINE は手動スナップショット**で digest ヘッダの日付より新しい動きは無い。
+  `gchat/digest/` は 2026-05 までのチャットの書き出しで、もう増えない。
   `kiban/` は数分ごと(時点は各ファイル冒頭)
 - `kiban/` の使い方: タスクは `#番号`・件名・部局名・担当者名で Grep。物品は品目名・個体コード `IY-…`・団体名で Grep。
   メールの対応状況は、本文を `mail/raw/` で見つけたら**件名で `kiban/mailbox.md` を Grep** して状態・担当・メモを足す。

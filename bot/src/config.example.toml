@@ -82,10 +82,12 @@ agent_timeout_sec = 300
 strict_mcp_config = true
 
 [knowledge]
-# 省略時は knowledge_search.py の既定(discord/digest, mail/digest, line/digest, プレイブック, カタログ/Google文書目録_*.md)
+# 省略時は knowledge_search.py の既定(discord/digest, mail/digest, line/digest, gchat/digest, プレイブック, カタログ/Google文書目録_*.md, 議事録_Sonnet.md)
 # ※ Google文書目録_*.md は gdoc/gsheet 等(drive上に実体が無い)の唯一の検索源なので既定に含む
 # ※ line/digest は三キャンパス委員長間の LINE(他ソースに原文が無い一次連絡)。手動エクスポート由来
-# digest_roots = ["discord/digest", "mail/digest", "line/digest", "過去アーカイブ運営プレイブック.md", "カタログ/Google文書目録_*.md"]
+# ※ gchat/digest は Discord 以前(2025-12〜2026-05)の Google Chat の書き出しの要約。もう増えない。無い環境では空として扱う
+# ※ ここに書くと既定を丸ごと置き換える。既定に足された源(gchat/digest など)も自分で書き足すこと
+# digest_roots = ["discord/digest", "mail/digest", "line/digest", "gchat/digest", "過去アーカイブ運営プレイブック.md", "カタログ/Google文書目録_*.md", "fulltext/summaries/議事録_Sonnet.md"]
 # blocklist     = ["パスワード", "password", "ログイン", "認証情報", "credential", "秘密", "secret", ".env"]  # 既定。digest/raw/perdoc すべて遮断(秘密源)。実際のファイル名・チャンネル名を足す
 # raw_blocklist = ["非公開", "private"]  # 既定。raw だけ遮断(非公開CHだが人手で機微を除いた digest は検索可)。実際の非公開チャンネル名を書く
 discord_raw = true         # /ask で discord/raw の最新分も検索(digest 未反映の最新動向を補完)

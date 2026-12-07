@@ -4,7 +4,7 @@
 検索資産(_目録)の使い方は INDEX.md の検索動線に準拠:
   1. aliases.tsv     … 同義語・略語の展開(代表語 \t grep-Eパターン)
   2. keyword_index.tsv … 語 \t 種別 \t 元パス → perdoc 要約(summaries/perdoc/<元パス>.md)
-  3. digest 群       … discord/digest, mail/digest, line/digest, プレイブック,
+  3. digest 群       … discord/digest, mail/digest, line/digest, gchat/digest, プレイブック,
                        カタログ/Google文書目録_*.md をセクション単位で grep
                        (Google文書目録=gdoc/gsheet 等の唯一の検索源 / line=三キャン間の唯一の検索源)
   4. mail raw        … mail/raw/mail_*.jsonl のメール原文(from/件名/本文をgrep)
@@ -113,6 +113,9 @@ DEFAULT_DIGEST_ROOTS = [
     # 企画の方針転換・支援課からの指示の伝達は Discord/メール/ドライブに原文が無い。
     # 収集は手動エクスポート(LINE に Bot/API が無い)= スナップショットである点に注意。
     "line/digest",
+    # Discord に移る前(2025-12〜2026-05)の委員会内の連絡は Google Chat で行われていた。
+    # その書き出しの要約。もう増えない。Discord の記録より前の経緯はここにしか無い。
+    "gchat/digest",
     "過去アーカイブ運営プレイブック.md",
     # Google ドキュメント(gdoc/gsheet/gform/gslides)は drive 上に実体が無い(214byteの
     # ポインタ)。その中身は Google文書目録_*.md の要約だけが唯一の検索源なので必ず含める。

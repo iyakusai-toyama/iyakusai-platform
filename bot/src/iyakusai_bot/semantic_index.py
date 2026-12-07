@@ -23,9 +23,13 @@ SCHEMA = 1
 MODEL = 'bge-m3'
 DIMENSIONS = 1024
 EMBED_NUM_THREADS = 2  # Index requests only; persistent Ollama configuration is unchanged.
-DIGEST_ROOTS = ['discord/digest', 'mail/digest', 'line/digest',
+DIGEST_ROOTS = ['discord/digest', 'mail/digest', 'line/digest', 'gchat/digest',
                 '過去アーカイブ運営プレイブック.md', 'カタログ/Google文書目録_*.md',
                 'fulltext/summaries/議事録_Sonnet.md']
+# 無くても止めない digest のフォルダ。gchat/digest は Discord 以前のチャットの書き出し(もう増えない)で、
+# 取り込んでいない環境(試験・デモ)もある。必須のフォルダ(discord/mail/line)が先に見えている
+# ときだけここに来るので、マウントが外れた状態を「消えた」と取り違えることはない。
+OPTIONAL_DIGEST_ROOTS = ['gchat/digest']
 # knowledge_search.DEFAULT_BLOCKLIST と同じ一般的な語(この部品は単独でも動かすので写しを持つ)
 BLOCKED = ['パスワード', 'password', 'ログイン', '認証情報', 'credential', '秘密', 'secret', '.env']
 DERIVED = re.compile(r'(__part\d{2}|\.(?:gdoc|gsheet|gslides|gform)__\d{2}_)')
@@ -142,6 +146,8 @@ def source_paths(root, kind, roots=None, blocked=(), progress=None):
                 # Collection directories are required; a missing mount is not a deletion.
                 if Path(rel).as_posix().rstrip('/') in ['discord/digest', 'mail/digest', 'line/digest']:
                     raise IndexErrorBase('Required digest directory missing')
+                if Path(rel).as_posix().rstrip('/') in OPTIONAL_DIGEST_ROOTS:
+                    continue
                 if rel.endswith('/') or not p.suffix:
                     raise IndexErrorBase('Configured digest directory missing')
                 if not p.parent.is_dir():
