@@ -182,7 +182,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // the settings screen, else the configuration's departmentRoleIds (also while that file cannot be read; the screen says why).
     const departmentRoles = DepartmentRoleTable.besideAccounts(d.stateFile, d.departmentRoleIds);
     const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles });
-    discord = { service, store: accountStore, config: d, names: new NameRoster(d.namesFile), audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies };
+    // Real names (2026-12-07): member-names.json next to the account file once a master saved one on the settings screen,
+    // else the roster file namesFile (also while member-names.json cannot be read; the screen says why).
+    const names = NameRoster.besideAccounts(d.stateFile, d.namesFile);
+    discord = { service, store: accountStore, config: d, names, audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies };
   }
 
   // Task gateway: links and pending case->task operations live in their own file.

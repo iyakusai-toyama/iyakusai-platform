@@ -58,7 +58,8 @@ const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(
  * when the person last signed in or used the app (memberVerifiedAt): an account whose owner left the server and
  * never came back stays active, so an old confirmation is what marks it ("stale"). A retired account is someone the
  * Bot host saw leave; a pending one is someone registering or resetting the password now (not one to look at).
- * Without a roster file nobody has a roster name, so "unknown" is not given at all then (the screen says so once).
+ * Without a roster (no roster file, and no screen to save one) nobody has a roster name, so "unknown" is not given at
+ * all then (the screen says so once).
  */
 export function discordPeople(api: DiscordPeopleApi): GrantPeople {
   const standing = (userId: string): PersonStanding => {
@@ -83,7 +84,9 @@ export function discordPeople(api: DiscordPeopleApi): GrantPeople {
     nameOf: (userId) => api.storedAccount(userId)?.name ?? api.lookupUser(userId)?.displayName ?? null,
     notes: () => [
       `在籍は、その人がログインしたりアプリを使ったりしたときに Bot のホストで確かめた結果です（この画面からは問い合わせません）。最後に確かめてから ${MEMBER_STALE_DAYS} 日を過ぎた人は「しばらく在籍を確かめていない」として先に出します。`,
-      ...(api.rosterConfigured ? [] : ['委員の名簿のファイルが設定されていないため、名前は学籍番号で出し、「委員の名簿に名前がない」かどうかは確かめていません。']),
+      api.rosterConfigured
+        ? '「委員の名簿に名前がない」人の名前は、マスター管理者が 設定 › 委員の氏名 で入力できます。'
+        : '委員の名簿のファイルが設定されていないため、名前は学籍番号で出し、「委員の名簿に名前がない」かどうかは確かめていません。',
     ],
   };
 }

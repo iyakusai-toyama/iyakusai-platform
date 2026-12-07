@@ -796,7 +796,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       if (!a) return null;
       return { ...a, name: a.temporaryStaff ? temporaryStaffName(a.studentId) : rt.names.nameOf(a.discordUserId) };
     },
-    /** A name roster file is set (without one, no account has a roster name). */
+    /** Members can have a roster name: a roster file is set, or the settings screen can save one (fixed for the app's life). */
     rosterConfigured: rt.names.configured,
   };
 }
