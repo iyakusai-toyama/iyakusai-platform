@@ -234,6 +234,17 @@ describe('personal iCal subscription', () => {
     expect(feed.body).not.toContain('非公開');
   });
 
+  it('keeps the past year in the feed (30 days until 2026-12-08), and leaves out what is older', async () => {
+    // Today is 2026-11-03: 2026-01-10 is within the year back, 2025-10-01 is not.
+    await call('POST', '/api/calendar/events', { body: eventBody({ title: '（例）半年前の会議', kind: 'meeting', date: '2026-01-10', remindDays: [] }) });
+    await call('POST', '/api/calendar/events', { body: eventBody({ title: '（例）一年より前の行事', kind: 'event', date: '2025-10-01', remindDays: [] }) });
+    const issued = await call('POST', '/api/calendar/subscription', { body: {} });
+    const feed = await app.inject({ method: 'GET', url: (issued.json as { path: string }).path, headers: { host: TEST_HOST } });
+    expect(feed.statusCode).toBe(200);
+    expect(feed.body).toContain('SUMMARY:（例）半年前の会議');
+    expect(feed.body).not.toContain('一年より前の行事');
+  });
+
   it('answers the same 404 for an unknown token, a stopped feed and a feed whose owner has left', async () => {
     const unknown = await app.inject({ method: 'GET', url: `/api/calendar/ical/${newIcalToken()}.ics`, headers: { host: TEST_HOST } });
     const gone = newIcalToken();

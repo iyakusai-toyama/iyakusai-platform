@@ -302,13 +302,13 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
       const owner = current.get(c.userId);
       if (!owner || !audienceIncludes(c.audience, owner.id, { id: viewer.id, departments: viewerDepartments })) continue;
       const b = service.busyOf(owner.id);
-      // Only the asked days that were read: earlier days than today and later than the horizon are not known.
+      // Only the asked days that were read: days before the window (BACK_DAYS before today) and after the horizon are not known.
       const from = q.from > b.from ? q.from : b.from;
       const to = q.to < b.to ? q.to : b.to;
       const days = showsBusy(b.state) && from <= to ? availabilityDays(busyMinutesByDay(b.busy, from, to), c.detail) : [];
       people.push({ userId: owner.id, taskUserId: deps.taskUserFor(owner.id), displayName: owner.displayName, self: owner.id === viewer.id, detail: c.detail, state: b.state, fetchedAt: b.fetchedAt, days });
     }
     people.sort((a, b) => Number(b.self) - Number(a.self) || a.displayName.localeCompare(b.displayName, 'ja'));
-    return { enabled: true, from: q.from, to: q.to, coveredTo: window.to, people };
+    return { enabled: true, from: q.from, to: q.to, coveredFrom: window.from, coveredTo: window.to, people };
   });
 }
