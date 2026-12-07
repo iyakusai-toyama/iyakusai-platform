@@ -3,6 +3,7 @@ import { lineSignature, mailSignature, SIGNATURE_LIMITS, type SignatureView } fr
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
+import { SignaturePresets } from './SignaturePresets';
 
 const SIGNATURE_URL = '/api/signature';
 
@@ -32,8 +33,10 @@ export function SignaturePanel({ onAvailable }: { onAvailable?: (available: bool
   return (
     <section className="admin signature-settings" aria-labelledby="signature-title" data-testid="signature-settings">
       <h3 id="signature-title">署名</h3>
-      <p className="hint">メールと公式LINE の送信画面で、本文の最後に最初から入る署名です。送る前に本文の中で書き換えることもできます。</p>
+      <p className="hint">メールと公式LINE の送信画面で、本文の最後に最初から入る署名です。送信する前に本文の中で書き換えることもできます。</p>
       <LoadStatus loader={loader} what="署名" compact />
+      {/* The person's own mail signatures (2026-12-07); an older server sends none and the list is not shown. */}
+      {data?.presets && <SignaturePresets view={data} onSaved={setSaved} />}
       {data && <SignatureForms view={data} onSaved={setSaved} />}
     </section>
   );
@@ -84,7 +87,7 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
         </p>
       )}
       <form className="signature-form" onSubmit={(e) => void save('own', e)} aria-label="自分の署名">
-        <h4>自分の行</h4>
+        <h4>自分の行（委員会の標準の署名と公式LINE の署名に入ります）</h4>
         <label htmlFor={`${id}-title`}>肩書き</label>
         <input
           id={`${id}-title`}

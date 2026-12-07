@@ -60,7 +60,7 @@ export function OrganizationMail({
     api<OrgTemplateView[]>('GET', '/api/organizations/templates', undefined, controller.signal)
       .then(setTemplates)
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setNotice(`テンプレートを読めませんでした（${toFailure(err).message}）。文面は直接入れられます。`);
+        if (!controller.signal.aborted) setNotice(`テンプレートを読めませんでした（${toFailure(err).message}）。文面は直接入力できます。`);
       });
     return () => controller.abort();
   }, []);
@@ -166,7 +166,7 @@ export function OrganizationMail({
    */
   const send = async (retry: boolean) => {
     if (!batch || busy) return;
-    if (!retry && !window.confirm(`${batch.counts.pending} 件を ${batch.mailboxAddress} から送ります。送った後は取り消せません。${batch.attachments.length > 0 ? `添付 ${batch.attachments.length} 個も付きます。` : ''}送りますか？`)) return;
+    if (!retry && !window.confirm(`${batch.counts.pending} 件を ${batch.mailboxAddress} から送信します。送信した後は取り消せません。${batch.attachments.length > 0 ? `添付 ${batch.attachments.length} 個も付きます。` : ''}送信しますか？`)) return;
     const sentBefore = batch.counts.sent;
     setBusy(true);
     setError(null);
@@ -192,7 +192,7 @@ export function OrganizationMail({
         }
       }
     } catch (err) {
-      setError(`送信を続けられませんでした（${toFailure(err).message}）。届いたかは下の結果で確かめてください。`);
+      setError(`送信を続けられませんでした（${toFailure(err).message}）。届いたかは下の結果で確認してください。`);
     } finally {
       setBusy(false);
       setStep('result');
@@ -256,7 +256,7 @@ export function OrganizationMail({
         )}
         <div className="form-grid">
           <label>
-            送信元の受信箱（送れるのは権限のある受信箱だけ）
+            送信元の受信箱（送信できるのは権限のある受信箱だけ）
             <select value={mailboxId} onChange={(e) => setMailboxId(e.target.value)}>
               {meta.mail.from.map((m) => (
                 <option key={m.mailboxId} value={m.mailboxId}>
@@ -286,17 +286,17 @@ export function OrganizationMail({
           </label>
         </div>
         <p className="hint">
-          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。団体の内容が空の差し込みがある団体は送らず、下見に理由を出します。宛先は、団体の相手の担当者の連絡先のメールアドレスです。
+          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。団体の内容が空の差し込みがある団体は送信せず、下見に理由を出します。宛先は、団体の相手の担当者の連絡先のメールアドレスです。
         </p>
         <div className="actions">
           <button type="button" disabled={busy || missing !== null} onClick={() => void makeDraft()} data-testid="org-mail-draft">
-            {busy ? '下見を作成中…' : '下見を作成（まだ送りません）'}
+            {busy ? '下見を作成中…' : '下見を作成（まだ送信しません）'}
           </button>
           <button type="button" className="secondary" onClick={onClose}>
             キャンセル
           </button>
         </div>
-        {missing && <p className="hint">{missing}（入れると「下見を作成」が押せます）</p>}
+        {missing && <p className="hint">{missing}（入力すると「下見を作成」が押せます）</p>}
         <details>
           <summary>この文面をテンプレートとして保存する（一斉送信の画面だけで使えます）</summary>
           <div className="orgs-form">
@@ -309,7 +309,7 @@ export function OrganizationMail({
                 テンプレートに保存
               </button>
             </div>
-            {(!templateName.trim() || !subject.trim() || !body.trim()) && <p className="hint">テンプレート名と件名・本文を入れると保存できます。</p>}
+            {(!templateName.trim() || !subject.trim() || !body.trim()) && <p className="hint">テンプレート名と件名・本文を入力すると保存できます。</p>}
           </div>
         </details>
       </div>
@@ -326,7 +326,7 @@ export function OrganizationMail({
           </div>
         </div>
         <p className="status info" role="status">
-          {sendable} 件を {batch.mailboxAddress} から、1 通ずつ別々に送ります。送らないのは {batch.counts.skipped} 件です。
+          {sendable} 件を {batch.mailboxAddress} から、1 通ずつ別々に送信します。送信しないのは {batch.counts.skipped} 件です。
         </p>
         <p className="hint">件名（差し込み前）: {batch.subject}</p>
         {error && (
@@ -366,7 +366,7 @@ export function OrganizationMail({
             />
           </label>
           <p className="hint">
-            1 通に付くのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。ファイルは送るまでこの下見に保存され、送信中は変えられません。
+            1 通に付くのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。ファイルは送信するまでこの下見に保存され、送信中は変えられません。
           </p>
           {attachmentError && (
             <p className="status error" role="alert">
@@ -393,12 +393,12 @@ export function OrganizationMail({
         </ul>
         {sendable === 0 ? (
           <p className="status warning" role="status">
-            送れる宛先がありません。団体の相手の担当者のメールや、差し込みの内容を直してから、もう一度作ってください。
+            送信できる宛先がありません。団体の相手の担当者のメールや、差し込みの内容を修正してから、もう一度作成してください。
           </p>
         ) : (
           <div className="actions">
             <button type="button" onClick={() => void send(false)} disabled={busy} data-testid="org-mail-send">
-              {sendable} 件を送る
+              {sendable} 件を送信
             </button>
             <button type="button" className="secondary" onClick={() => setStep('compose')} disabled={busy}>
               文面を編集
@@ -415,12 +415,12 @@ export function OrganizationMail({
     return (
       <div className="orgs-form" aria-label="送信の進み具合">
         <p className="status loading" role="status">
-          送っています… {done} / {total} 件
+          送信中… {done} / {total} 件
         </p>
         <div className="orgs-progress" aria-hidden="true">
           <span style={{ width: `${total === 0 ? 100 : Math.round((done / total) * 100)}%` }} />
         </div>
-        <p className="hint">送っている間は、この画面を閉じないでください。</p>
+        <p className="hint">送信している間は、この画面を閉じないでください。</p>
       </div>
     );
   }
@@ -438,9 +438,9 @@ export function OrganizationMail({
           </div>
         </div>
         <p className={`status ${trouble ? 'warning' : 'ok'}`} role="status">
-          送った {c.sent} 件 · 送れなかった {c.failed} 件 · 届いたか未確認 {c.unknown} 件 · 残り {c.pending} 件 · 送らなかった {c.skipped} 件
+          送信済み {c.sent} 件 · 送信できなかった {c.failed} 件 · 届いたか未確認 {c.unknown} 件 · 残り {c.pending} 件 · 送信しなかった {c.skipped} 件
         </p>
-        {sentNames.length > 0 && <p className="hint">送った団体: {sentNames.join('、')}</p>}
+        {sentNames.length > 0 && <p className="hint">送信した団体: {sentNames.join('、')}</p>}
         {batch.notice && (
           <p className="status warning" role="status">
             {batch.notice}
@@ -452,7 +452,7 @@ export function OrganizationMail({
           </p>
         )}
         {failed.length > 0 && (
-          <ul className="orgs-mail-list" aria-label="送れなかった宛先">
+          <ul className="orgs-mail-list" aria-label="送信できなかった宛先">
             {failed.map((item) => (
               <li key={item.index} className="orgs-batch-item">
                 <span>
@@ -466,7 +466,7 @@ export function OrganizationMail({
         <div className="actions">
           {c.failed > 0 && (
             <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="org-mail-retry">
-              送れなかった {c.failed} 件を再送する
+              送信できなかった {c.failed} 件を再送する
             </button>
           )}
           {c.pending > 0 && (
@@ -479,7 +479,7 @@ export function OrganizationMail({
           </button>
         </div>
         <p className="hint">
-          送った内容は、各団体の履歴に「一斉送信」として残ります。再送は、送れなかった宛先にだけ行い、届いたか分からない宛先は再送しません。途中で閉じても、一覧の「送りかけの一斉送信」から続きを送れます。
+          送信した内容は、各団体の履歴に「一斉送信」として残ります。再送は、送信できなかった宛先にだけ行い、届いたか分からない宛先は再送しません。途中で閉じても、一覧の「送りかけの一斉送信」から続きを送信できます。
         </p>
       </div>
     );

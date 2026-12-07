@@ -6,9 +6,13 @@ import {
   committeeSignatureBody,
   defaultTitle,
   ownSignatureBody,
+  signaturePresetsBody,
   type CommitteeSignatureBody,
   type OwnSignatureBody,
+  type SignatureChoices,
   type SignatureParts,
+  type SignaturePreset,
+  type SignaturePresetsBody,
   type SignatureView,
 } from '../../shared/signature.js';
 import { writeFileDurable } from '../durable-file.js';
@@ -19,6 +23,9 @@ import { HttpError } from '../http/http-error.js';
 // and the committee's address line and contact address (access administrators). A single-process JSON file,
 // written durably and replaced in memory only after the write. A file that cannot be read turns the settings off
 // (503) and leaves the file as it is; the forms then sign with the name alone, so sending never depends on it.
+// 2026-12-07: each person's own mail signatures are kept under a key of their own ("presets"), not in "people", and
+// the version stays 1: the version before reads such a file (it checks only the keys it knows, and keeps the others
+// when it writes), so going back to it keeps them. Going back, the forms start with the standard signature again.
 
 export const SIGNATURE_FILE = 'signatures.json';
 const KIND = 'iyakusai-signatures' as const;
@@ -29,11 +36,20 @@ interface Own {
   updatedAt: string;
 }
 
+interface Presets {
+  items: SignaturePreset[];
+  /** The one to start with; null: the committee's standard. */
+  defaultId: string | null;
+  updatedAt: string;
+}
+
 interface SignatureState {
   kind: typeof KIND;
   version: 1;
   committee: { address: string; contactEmail: string; updatedAt: string | null; updatedBy: string | null };
   people: Record<string, Own>;
+  /** The person's own signatures by member (2026-12-07); absent in a file the version before wrote. */
+  presets?: Record<string, Presets>;
 }
 
 const empty = (): SignatureState => ({ kind: KIND, version: 1, committee: { address: '', contactEmail: '', updatedAt: null, updatedBy: null }, people: {} });
@@ -44,7 +60,17 @@ function valid(v: unknown): v is SignatureState {
   if (!s || s.kind !== KIND || s.version !== 1 || !s.committee || !s.people || typeof s.people !== 'object' || Array.isArray(s.people)) return false;
   const c = s.committee;
   if (!str(c.address) || !str(c.contactEmail) || !(c.updatedAt === null || str(c.updatedAt)) || !(c.updatedBy === null || str(c.updatedBy))) return false;
-  return Object.values(s.people).every((p) => !!p && str(p.title) && str(p.personalEmail) && str(p.updatedAt));
+  if (!Object.values(s.people).every((p) => !!p && str(p.title) && str(p.personalEmail) && str(p.updatedAt))) return false;
+  if (s.presets === undefined) return true;
+  if (!s.presets || typeof s.presets !== 'object' || Array.isArray(s.presets)) return false;
+  return Object.values(s.presets).every(
+    (p) =>
+      !!p &&
+      Array.isArray(p.items) &&
+      p.items.every((i) => !!i && str(i.id) && str(i.name) && str(i.text)) &&
+      (p.defaultId === null || (str(p.defaultId) && p.items.some((i) => i.id === p.defaultId))) &&
+      str(p.updatedAt),
+  );
 }
 
 export class SignatureStore {
@@ -102,8 +128,15 @@ export class SignatureStore {
     return owners.length === 1 ? owners[0]![0] : null;
   }
 
+  /** The person's own signatures and the one to start with (copies). */
+  choices(user: User): SignatureChoices {
+    const p = this.state.presets?.[user.id];
+    return { presets: (p?.items ?? []).map((i) => ({ ...i })), defaultId: p?.defaultId ?? null };
+  }
+
   view(user: User, organization: string): SignatureView {
     const own = this.state.people[user.id];
+    const choices = this.choices(user);
     return {
       ...this.parts(user, organization),
       defaultTitle: defaultTitle(user.roleLabel),
@@ -111,6 +144,9 @@ export class SignatureStore {
       canEditCommittee: user.canManageAccess,
       updatedAt: own?.updatedAt ?? null,
       committeeUpdatedAt: this.state.committee.updatedAt,
+      presets: choices.presets,
+      defaultPresetId: choices.defaultId,
+      presetsUpdatedAt: this.state.presets?.[user.id]?.updatedAt ?? null,
     };
   }
 
@@ -120,6 +156,16 @@ export class SignatureStore {
     if (!body.title && !body.personalEmail) delete people[user.id];
     else people[user.id] = { title: body.title, personalEmail: body.personalEmail, updatedAt: at };
     this.commit({ ...this.state, people });
+  }
+
+  /** All of the person's own signatures at once (none and the standard to start with: nothing is kept for them). */
+  setPresets(user: User, body: SignaturePresetsBody, at: string): void {
+    const presets = { ...(this.state.presets ?? {}) };
+    if (body.presets.length === 0) delete presets[user.id];
+    else presets[user.id] = { items: body.presets.map((p) => ({ id: p.id, name: p.name, text: p.text })), defaultId: body.defaultId, updatedAt: at };
+    const next: SignatureState = { ...this.state, presets };
+    if (Object.keys(presets).length === 0) delete next.presets;
+    this.commit(next);
   }
 
   setCommittee(user: User, body: CommitteeSignatureBody, at: string): void {
@@ -136,7 +182,10 @@ export interface SignatureRouteDeps {
   organization: string;
 }
 
-/** GET and PUT /api/signature (the person's own), PUT /api/signature/committee (access administrators). */
+/**
+ * GET and PUT /api/signature (the person's own), PUT /api/signature/presets (the person's own mail signatures,
+ * 2026-12-07), PUT /api/signature/committee (access administrators).
+ */
 export function registerSignatureRoutes(app: FastifyInstance, store: SignatureStore | null, deps: SignatureRouteDeps): void {
   const opened = (): SignatureStore => {
     if (!store) throw new HttpError(503, { error: 'signature_unavailable', message: '署名の設定ファイルを読み込めないため、署名の設定は使えません（送信はできます）。' });
@@ -153,6 +202,14 @@ export function registerSignatureRoutes(app: FastifyInstance, store: SignatureSt
     const body = deps.parse(ownSignatureBody, request.body);
     const s = opened();
     s.setOwn(user, body, deps.clock());
+    return s.view(user, deps.organization);
+  });
+
+  app.put('/api/signature/presets', async (request): Promise<SignatureView> => {
+    const user = deps.signedIn(request);
+    const body = deps.parse(signaturePresetsBody, request.body);
+    const s = opened();
+    s.setPresets(user, body, deps.clock());
     return s.view(user, deps.organization);
   });
 

@@ -116,8 +116,8 @@ function normalizeRules(text: string): string {
 }
 
 const REFUSED = {
-  conflict: 'ほかの人が先にこの連絡を変更しました。最新の内容を読み込み直してから、もう一度操作してください。',
-  not_allowed: 'この連絡は今の状態では、その操作ができません。最新の内容を読み込み直してください。',
+  conflict: 'ほかの人が先にこの連絡を変更しました。最新の内容を再読み込みしてから、もう一度操作してください。',
+  not_allowed: 'この連絡は今の状態では、その操作ができません。最新の内容を再読み込みしてください。',
 } as const;
 
 function settled(outcome: PostOutcome): DayOfPostRow {
@@ -330,7 +330,7 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     const { expectedVersion, ...rest } = deps.parse(updatePostBody, request.body);
     const current = store.get(postId);
     if (!current) throw notFound();
-    if (!canEdit(user, current)) throw new DomainError('forbidden', '連絡を直せるのは、書いた人と権限の管理者だけです。');
+    if (!canEdit(user, current)) throw new DomainError('forbidden', '連絡を編集できるのは、書いた人と権限の管理者だけです。');
     const row = settled(store.update(postId, expectedVersion, normalizePostInput(rest), user.id, now()));
     return { post: view(row, user, false), revision: store.revision() };
   });
@@ -402,7 +402,7 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
     const problem = periodProblem(startDate, endDate);
     if (problem) invalid(problem, 'period');
     const saved = store.saveSettings({ startDate, endDate, rules: normalizeRules(body.rules) }, body.expectedVersion, user.id, now());
-    if (saved === 'conflict') throw new DomainError('conflict', 'ほかの管理者が先に当日の設定を変えました。最新の設定を読み込み直してから保存してください。');
+    if (saved === 'conflict') throw new DomainError('conflict', 'ほかの管理者が先に当日の設定を変えました。最新の設定を再読み込みしてから保存してください。');
     return adminView();
   });
 

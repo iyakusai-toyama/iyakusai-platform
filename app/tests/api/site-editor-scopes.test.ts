@@ -129,7 +129,7 @@ describe('a data type of its own', () => {
     for (const who of [WRITER, PUBLISHER]) {
       const refused = await post(who, '/site-editor/api/pages/data-exhibitor-chorus/draft');
       expect(refused.status, who).toBe(403);
-      expect(refused.json).toEqual({ wge: 1, ok: false, reason: 'forbidden', message: 'この「合成の出展」の件は、合成甲部の人と権限管理者だけが直せます。必要なときは権限管理者に頼んでください。' });
+      expect(refused.json).toEqual({ wge: 1, ok: false, reason: 'forbidden', message: 'この「合成の出展」の件は、合成甲部の人と権限管理者だけが編集できます。必要なときは権限管理者に頼んでください。' });
     }
     // A type with no name kept is called by its id; one who writes it but may not publish it is told so.
     expect((await post(LIAISON, '/site-editor/api/pages/data-sponsor-a/draft')).status).toBe(200);
@@ -169,7 +169,7 @@ describe('the shared parts of their own', () => {
     expect((await post(PLANNER, '/site-editor/api/pages/part-header/draft')).status).toBe(200);
     expect((await post(PLANNER, '/site-editor/api/pages/part-footer-en/load')).status).toBe(200);
     expect((await post(PLANNER, '/site-editor/api/pages/part-header/publish')).json.message).toBe('この共通の部分（ヘッダー・フッター）の公開（非公開に戻すことも）ができるのは、権限管理者だけです。書いた内容は下書きとして保存されています。');
-    expect((await post(PUBLISHER, '/site-editor/api/pages/part-header/publish')).json.message).toContain('この共通の部分（ヘッダー・フッター）は、合成甲部の人と権限管理者だけが直せます。');
+    expect((await post(PUBLISHER, '/site-editor/api/pages/part-header/publish')).json.message).toContain('この共通の部分（ヘッダー・フッター）は、合成甲部の人と権限管理者だけが編集できます。');
     expect((await post(ADMIN, '/site-editor/api/pages/part-header/publish')).status).toBe(200);
     expect(lists()).toEqual([]);
   });
@@ -192,14 +192,14 @@ describe('posts and the site\'s pages', () => {
     expect((await post(PLANNER, '/site-editor/api/pages/about/draft')).status).toBe(200);
     expect(seen.map((s) => `${s.method} ${s.path} ${s.actor}`)).toEqual([`GET /api/pages ${PLANNER}`, `POST /api/pages/about/draft ${PLANNER}`]);
     seen = [];
-    expect((await post(WRITER, '/site-editor/api/pages/about/draft')).json.message).toBe('このページは、合成甲部の人と権限管理者だけが直せます。必要なときは権限管理者に頼んでください。');
+    expect((await post(WRITER, '/site-editor/api/pages/about/draft')).json.message).toBe('このページは、合成甲部の人と権限管理者だけが編集できます。必要なときは権限管理者に頼んでください。');
     expect(seen.map((s) => s.path)).toEqual(['/api/pages']);
     // A post: the whole site's rule.
     seen = [];
     expect((await post(WRITER, '/site-editor/api/pages/20261130-a1b2/draft')).status).toBe(200);
     expect((await post(PLANNER, '/site-editor/api/pages/20261130-a1b2/draft')).json.message).toBe('Webサイトを編集する権限がありません。権限管理者に依頼してください。');
     expect((await post(PUBLISHER, '/site-editor/api/pages/20261130-a1b2/publish')).status).toBe(200);
-    expect((await post(PUBLISHER, '/site-editor/api/pages/about/publish')).json.message).toContain('このページは、合成甲部の人と権限管理者だけが直せます。');
+    expect((await post(PUBLISHER, '/site-editor/api/pages/about/publish')).json.message).toContain('このページは、合成甲部の人と権限管理者だけが編集できます。');
     expect((await post(PLANNER, '/site-editor/api/pages/about/publish')).status).toBe(200);
     expect(lists()).toEqual(['/api/pages', '/api/pages', '/api/pages', '/api/pages', '/api/pages']);
   });

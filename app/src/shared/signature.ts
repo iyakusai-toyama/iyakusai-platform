@@ -18,11 +18,23 @@ import { z } from 'zod';
 // The committee's name is the From line's (mail config); the address line and the committee's address are set by an
 // access administrator in the settings, and each person sets their own title and address there. Nothing real is
 // written in this file: the repository is public.
+//
+// 2026-12-07: each person may also write mail signatures of their own (up to SIGNATURE_PRESET_LIMITS.count), choose
+// the one new mail and replies start with, and switch between them in the form. The committee's standard one stays.
 
 export const SIGNATURE_LIMITS = {
   title: 30,
   email: 254,
   address: 80,
+} as const;
+
+/** The person's own signatures (2026-12-07): how many, and how long each may be. */
+export const SIGNATURE_PRESET_LIMITS = {
+  count: 10,
+  name: 20,
+  /** The committee's standard one is about 200 characters in 10 lines. */
+  text: 1000,
+  lines: 20,
 } as const;
 
 /** The rule above and below the mail signature, as the committee writes it. */
@@ -49,6 +61,31 @@ export interface SignatureParts {
   personalEmail: string;
 }
 
+/**
+ * A mail signature the person wrote themselves (2026-12-07: the chair asked for signatures one can write freely, and
+ * several of one's own to choose from). Plain text, put in the body as it is: it does not follow the title or the
+ * committee's lines (the committee's standard one, made from the parts, still does).
+ */
+export interface SignaturePreset {
+  /** Made by the screen (lowercase letters and digits). */
+  id: string;
+  /** What the person calls it in the lists (「協賛向け」「学内向け」). */
+  name: string;
+  /** The signature as it goes into the body. */
+  text: string;
+}
+
+/** The person's own mail signatures, and the one new mail and replies start with (null: the committee's standard). */
+export interface SignatureChoices {
+  presets: SignaturePreset[];
+  defaultId: string | null;
+}
+
+/** The committee's standard signature among the choices (the screens' id for it; never a preset's id). */
+export const STANDARD_SIGNATURE_ID = 'standard';
+/** Its name in the lists. */
+export const STANDARD_SIGNATURE_NAME = '委員会の標準';
+
 /** GET /api/signature: the parts, and what the settings show and may change. */
 export interface SignatureView extends SignatureParts {
   /** The title used when the person sets none (from their departments). */
@@ -60,6 +97,12 @@ export interface SignatureView extends SignatureParts {
   /** When the person and the committee lines were last changed (ISO), or null. */
   updatedAt: string | null;
   committeeUpdatedAt: string | null;
+  /** The person's own mail signatures (2026-12-07); absent on an older server. */
+  presets?: SignaturePreset[];
+  /** The one new mail starts with; null: the committee's standard. */
+  defaultPresetId?: string | null;
+  /** When they were last changed (ISO), or null. */
+  presetsUpdatedAt?: string | null;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -91,6 +134,47 @@ export const committeeSignatureBody = z.strictObject({
   contactEmail: email('団体代表のメールアドレス'),
 });
 export type CommitteeSignatureBody = z.infer<typeof committeeSignatureBody>;
+
+/** A preset's id: made by the screen, never the standard's. */
+export const SIGNATURE_PRESET_ID = /^[a-z0-9]{8,32}$/;
+
+/** A signature as typed: line breaks as "\n", NFC, without blank lines above it or spaces after it. */
+export function cleanSignatureText(text: string): string {
+  return text
+    .normalize('NFC')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^(?:[ \t\u3000]*\n)+/, '')
+    .trimEnd();
+}
+
+// Line breaks and tabs are kept; other control characters (and the Unicode line separators) are not.
+// eslint-disable-next-line no-control-regex
+const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]/;
+
+const presetName = line('署名の名前', SIGNATURE_PRESET_LIMITS.name).refine((v) => v.length > 0, '署名の名前を入力してください。');
+const presetText = z
+  .string()
+  .transform(cleanSignatureText)
+  .refine((v) => v.length > 0, '署名を入力してください。')
+  .refine((v) => !TEXT_CONTROL.test(v), '署名に使えない文字が入っています。')
+  .refine((v) => Array.from(v).length <= SIGNATURE_PRESET_LIMITS.text, `署名は ${SIGNATURE_PRESET_LIMITS.text} 文字までです。`)
+  .refine((v) => v.split('\n').length <= SIGNATURE_PRESET_LIMITS.lines, `署名は ${SIGNATURE_PRESET_LIMITS.lines} 行までです。`);
+
+/** PUT /api/signature/presets: all of the person's own signatures and the one to start with (a whole replace). */
+export const signaturePresetsBody = z
+  .strictObject({
+    presets: z
+      .array(z.strictObject({ id: z.string().regex(SIGNATURE_PRESET_ID), name: presetName, text: presetText }))
+      .max(SIGNATURE_PRESET_LIMITS.count, `署名は ${SIGNATURE_PRESET_LIMITS.count} 件までです。`),
+    defaultId: z.string().regex(SIGNATURE_PRESET_ID).nullable(),
+  })
+  .superRefine((v, ctx) => {
+    const ids = v.presets.map((p) => p.id);
+    if (ids.includes(STANDARD_SIGNATURE_ID)) ctx.addIssue({ code: 'custom', message: '署名の ID が正しくありません。画面を再読み込みしてください。', path: ['presets'] });
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: '同じ署名が 2 回あります。画面を再読み込みしてください。', path: ['presets'] });
+    if (v.defaultId !== null && !ids.includes(v.defaultId)) ctx.addIssue({ code: 'custom', message: '最初に入る署名が一覧にありません。', path: ['defaultId'] });
+  });
+export type SignaturePresetsBody = z.infer<typeof signaturePresetsBody>;
 
 /**
  * The title for a person who set none: their departments without 役員会 (a meeting, not a title), the 課 when they
@@ -166,6 +250,34 @@ export function replaceDraftSignature(text: string, signature: string, organizat
   const last = rules.at(-1);
   if (last !== undefined && lines.length - last <= 8 && named(last + 1, lines.length)) return [...lines.slice(0, last), signature].join('\n').trimEnd();
   return null;
+}
+
+/**
+ * Where one of the person's signatures is in a body (2026-12-07): the longest one found, at its last place that starts a
+ * line outside the quoted mail ("> " lines). Null when none is there as it was put in (the person changed or removed it).
+ */
+export function locateSignature(body: string, signatures: readonly string[]): { text: string; at: number } | null {
+  const text = body.replace(/\r\n/g, '\n');
+  const known = [...new Set(signatures.map((s) => s.replace(/\r\n/g, '\n')).filter((s) => s.trim()))].sort((a, b) => b.length - a.length);
+  for (const sig of known) {
+    for (let at = text.lastIndexOf(sig); at >= 0; at = at === 0 ? -1 : text.lastIndexOf(sig, at - 1)) {
+      const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+      if (lineStart === at && !/^\s*>/.test(text.slice(at))) return { text: sig, at };
+    }
+  }
+  return null;
+}
+
+/**
+ * The body with "--" put above the person's signature when it has no rule of its own, so the checks that read only
+ * the text above the signature (the checks before sending, the Bot's proofreading) stop there too: a signature one
+ * writes freely need not start with a rule (2026-12-07). Unchanged when none of them is found.
+ */
+export function markSignature(body: string, signatures?: readonly string[]): string {
+  const text = body.replace(/\r\n/g, '\n');
+  const found = signatures?.length ? locateSignature(text, signatures) : null;
+  if (!found || isSignatureRule(found.text.split('\n')[0] ?? '')) return text;
+  return `${text.slice(0, found.at)}--\n${text.slice(found.at)}`;
 }
 
 /** A line that starts a signature (the mail checks look above it): "--", or a rule of ー (not a row of hyphens, which a body uses too). */

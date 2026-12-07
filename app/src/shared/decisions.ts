@@ -18,7 +18,7 @@ export const DECISION_ACTIONS = ['created', 'updated', 'replaced', 'revoked', 'r
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 export const DECISION_ACTION_LABELS: Record<DecisionAction, string> = {
   created: '登録',
-  updated: '内容を直した',
+  updated: '内容を編集した',
   replaced: '新しい決定に置き換えられた',
   revoked: '取り消した',
   restored: '取り消しを戻した',

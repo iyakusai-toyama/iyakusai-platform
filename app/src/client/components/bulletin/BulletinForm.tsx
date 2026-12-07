@@ -162,7 +162,7 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
       </label>
       {mode === 'edit' && (
         <label className="chip-check">
-          <input type="checkbox" checked={announce} onChange={(e) => setAnnounce(e.target.checked)} data-testid="bulletin-announce" /> 直したことを新着としてもう一度知らせる
+          <input type="checkbox" checked={announce} onChange={(e) => setAnnounce(e.target.checked)} data-testid="bulletin-announce" /> 編集したことを新着としてもう一度知らせる
         </label>
       )}
 

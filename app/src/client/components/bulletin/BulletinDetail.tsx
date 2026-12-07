@@ -138,7 +138,7 @@ export function BulletinDetail({ id, departments, today, onChanged }: Props) {
             <p className="facts-line">
               <span>{p.authorName}</span>
               <span>{fmtDate(p.createdAt)}</span>
-              {p.edited && <span>（{fmtDate(p.updatedAt)} に {p.updatedByName} が直した）</span>}
+              {p.edited && <span>（{fmtDate(p.updatedAt)} に {p.updatedByName} が編集した）</span>}
             </p>
           </header>
           {!p.targeted && <p className="hint">あなたの所属は表示対象に入っていません（書いた人・権限管理者として見えています）。</p>}

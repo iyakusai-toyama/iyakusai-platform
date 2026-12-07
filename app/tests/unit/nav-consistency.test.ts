@@ -17,6 +17,7 @@ const RENTAL_PAGES = ['src/rental-web/index.html', 'src/rental-web/supplies.html
 const RENTAL_HREF: Record<NavKey, string> = {
   home: '/#/home',
   tasks: '/#/tasks',
+  calendar: '/#/calendar',
   inbox: '/#/all',
   line: '/#/line',
   contacts: '/#/contacts',
@@ -58,7 +59,7 @@ function rentalShape(path: string): LinkShape[] {
 const markupOf = (item: NavLayoutItem) => (item.labelBreaks ? item.labelBreaks.join('<wbr>') : item.label);
 const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.label, href: RENTAL_HREF[item.key], markup: markupOf(item) }));
 
-const ALL = ['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定'];
 
 describe('module tabs on every screen', () => {
   it('every module is a tab of its own, the ways to reach people and the running of the committee each side by side (2026-12-05)', () => {
@@ -172,6 +173,7 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261130-v31-print-tab',
       'iyakusai-rental-shell-20261204-v32-one-worker',
       'iyakusai-rental-shell-20261205-v33-nav-flat',
+      'iyakusai-rental-shell-20261207-v34-wording',
     ]).not.toContain(cache);
   });
 });

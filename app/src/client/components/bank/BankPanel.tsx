@@ -78,13 +78,13 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
     }
   };
   const disconnect = async () => {
-    if (!window.confirm('銀行との接続を切ります。基盤に保存したトークンを消し、つなぎ直すには銀行の画面でもう一度許可が要ります。切りますか？')) return;
+    if (!window.confirm('銀行との接続を切ります。基盤に保存したトークンを削除し、つなぎ直すには銀行の画面でもう一度許可が要ります。切りますか？')) return;
     setBusy('disconnect');
     setResult(null);
     setChecked(null);
     try {
       await api<BankStatusResponse>('POST', '/api/bank/disconnect', {});
-      setResult({ text: '接続を切り、基盤に保存したトークンを消しました。銀行側の許可は期限まで残ります（銀行に取り消しの手段がありません）。', error: false });
+      setResult({ text: '接続を切り、基盤に保存したトークンを削除しました。銀行側の許可は期限まで残ります（銀行に取り消しの手段がありません）。', error: false });
     } catch (err) {
       setResult({ text: toFailure(err).message, error: true });
     } finally {
@@ -181,7 +181,7 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
               <button type="button" className="secondary" disabled={busy !== null} onClick={() => void disconnect()}>
                 {busy === 'disconnect' ? '切っています…' : '接続を切る'}
               </button>
-              <p className="hint">基盤に保存したトークンを消します。つなぎ直すには、銀行の画面でもう一度許可が要ります。</p>
+              <p className="hint">基盤に保存したトークンを削除します。つなぎ直すには、銀行の画面でもう一度許可が要ります。</p>
             </div>
           )}
         </>

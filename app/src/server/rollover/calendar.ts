@@ -111,7 +111,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
   for (const copy of plan.copies) {
     const original = store.get(copy.source.id);
     if (!original || !original.data.yearly) {
-      skipped.push({ name: copy.source.data.title, reason: '下見のあとに、元の予定が削除されたか「毎年」が外されました' });
+      skipped.push({ name: copy.source.data.title, reason: '下見のあとに、元の予定が削除されたか「毎年」が解除されました' });
       continue;
     }
     let madeId: string | null = null;
@@ -122,7 +122,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
     const flipped = store.update(original.id, original.version, { ...original.data, yearly: false }, actorId, now);
     const versionAfter = flipped !== null && flipped !== 'conflict' ? flipped.version : null;
     rollover.addItem(run.id, { kind: 'event', sourceId: original.id, madeId, name: original.data.title, data: { fromDate: original.data.date, toDate: copy.toDate, rule: copy.rule, flipOnly: copy.flipOnly, sourceVersionAfter: versionAfter } });
-    if (versionAfter === null) skipped.push({ name: original.data.title, reason: '元の予定の「毎年」を外せませんでした（ほかの人が同時に変更しました）。カレンダーで確かめてください' });
+    if (versionAfter === null) skipped.push({ name: original.data.title, reason: '元の予定の「毎年」を解除できませんでした（ほかの人が同時に変更しました）。カレンダーで確認してください' });
     else made.push(original.data.title);
   }
   const counts = { made: made.length, skipped: skipped.length, excluded: plan.counts.excluded };
@@ -154,7 +154,7 @@ export function undoCalendar(store: CalendarStore, rollover: RolloverStore, run:
     const markedAgain = original !== null && original.data.yearly;
     const restorable = original !== null && !original.data.yearly && versionAfter !== null && original.version === versionAfter;
     if (!markedAgain && !restorable) {
-      kept.push({ name: item.name, reason: `元の予定が写したあとに${original ? '変更' : '削除'}されていたため、写した予定を残しました（「毎年」は写した予定のままです）。カレンダーで確かめてください` });
+      kept.push({ name: item.name, reason: `元の予定が写したあとに${original ? '変更' : '削除'}されていたため、写した予定を残しました（「毎年」は写した予定のままです）。カレンダーで確認してください` });
       continue;
     }
     if (store.delete(copy.id, 1, actorId, now) !== 'deleted') {
@@ -164,7 +164,7 @@ export function undoCalendar(store: CalendarStore, rollover: RolloverStore, run:
     if (restorable) {
       const back = store.update(original.id, original.version, { ...original.data, yearly: true }, actorId, now);
       if (back === null || back === 'conflict') {
-        kept.push({ name: item.name, reason: '写した予定は消しましたが、元の予定の「毎年」を戻せませんでした。カレンダーで元の予定に「毎年」を付けてください' });
+        kept.push({ name: item.name, reason: '写した予定は削除しましたが、元の予定の「毎年」を戻せませんでした。カレンダーで元の予定に「毎年」を付けてください' });
         continue;
       }
     }

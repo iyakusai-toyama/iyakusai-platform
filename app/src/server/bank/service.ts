@@ -149,7 +149,7 @@ export class BankService {
     const tokens = this.#tokens();
     if (!this.#dueForRenewal(tokens)) return tokens.accessToken;
     if (!tokens.refreshToken) {
-      if (tokens.expiresAt !== null && tokens.expiresAt <= this.#deps.now()) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と接続する」からつなぎ直してください。');
+      if (tokens.expiresAt !== null && tokens.expiresAt <= this.#deps.now()) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と再接続」からつなぎ直してください。');
       return tokens.accessToken;
     }
     return (await this.#renew(tokens)).accessToken;
@@ -157,7 +157,7 @@ export class BankService {
 
   /** 接続を確かめる: the accounts and their balances, account numbers cut to the last four digits. */
   async check(userId: string): Promise<BankCheckResponse> {
-    if (this.#checking) throw new BankFlowError('busy', 'ほかの人が確かめているところです。少し待ってからもう一度押してください。');
+    if (this.#checking) throw new BankFlowError('busy', 'ほかの人が確認しているところです。少し待ってからもう一度押してください。');
     this.#checking = true;
     try {
       const rows = await this.#withToken(async (token) => {
@@ -285,7 +285,7 @@ export class BankService {
       if (!tokens.refreshToken) {
         this.#writeMeta({ version: 1, reconnectRequired: true, lastError: { at: this.#deps.clock(), message: '銀行がトークンを受け付けなくなりました。つなぎ直してください。' } });
         this.#vault.clear();
-        throw new BankFlowError('reconnect', '銀行がトークンを受け付けなくなりました。権限管理者が「銀行と接続する」からつなぎ直してください。');
+        throw new BankFlowError('reconnect', '銀行がトークンを受け付けなくなりました。権限管理者が「銀行と再接続」からつなぎ直してください。');
       }
       return use((await this.#renew(tokens, true)).accessToken);
     }
@@ -296,10 +296,10 @@ export class BankService {
     try {
       tokens = this.#vault.read();
     } catch (err) {
-      if (err instanceof VaultUnreadable) throw new BankFlowError('reconnect', '保存したトークンを開けません。権限管理者が「銀行と接続する」からつなぎ直してください。');
+      if (err instanceof VaultUnreadable) throw new BankFlowError('reconnect', '保存したトークンを開けません。権限管理者が「銀行と再接続」からつなぎ直してください。');
       throw err;
     }
-    if (!tokens) throw new BankFlowError(this.#meta.reconnectRequired ? 'reconnect' : 'not_connected', this.#meta.reconnectRequired ? '銀行との接続が切れています。権限管理者が「銀行と接続する」からつなぎ直してください。' : '銀行とまだ接続していません。');
+    if (!tokens) throw new BankFlowError(this.#meta.reconnectRequired ? 'reconnect' : 'not_connected', this.#meta.reconnectRequired ? '銀行との接続が切れています。権限管理者が「銀行と再接続」からつなぎ直してください。' : '銀行とまだ接続していません。');
     return tokens;
   }
 
@@ -318,7 +318,7 @@ export class BankService {
       // Another caller may have renewed while this one waited for the file.
       const latest = this.#tokens();
       if (!force && latest.accessToken !== current.accessToken && !this.#dueForRenewal(latest)) return latest;
-      if (!latest.refreshToken) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と接続する」からつなぎ直してください。');
+      if (!latest.refreshToken) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と再接続」からつなぎ直してください。');
       let grant: TokenGrant;
       try {
         grant = await requestToken(this.config, this.#deps.fetch, { grant_type: 'refresh_token', refresh_token: latest.refreshToken }, latest.scopes);
@@ -327,7 +327,7 @@ export class BankService {
           this.#vault.clear();
           this.#writeMeta({ version: 1, reconnectRequired: true, lastError: { at: this.#deps.clock(), message: err.kind === 'scope' ? err.message : '銀行がトークンの更新を断りました。つなぎ直してください。' } });
           this.#audit('refresh_rejected', null, err.kind);
-          throw new BankFlowError('reconnect', '銀行がトークンの更新を断りました。権限管理者が「銀行と接続する」からつなぎ直してください。', err.kind);
+          throw new BankFlowError('reconnect', '銀行がトークンの更新を断りました。権限管理者が「銀行と再接続」からつなぎ直してください。', err.kind);
         }
         if (err instanceof BankApiError) {
           this.#setError(`トークンを更新できませんでした: ${err.message}`);

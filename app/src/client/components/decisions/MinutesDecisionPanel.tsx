@@ -80,7 +80,7 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
         決定事項を台帳に登録
       </h3>
       <p className="hint">
-        選んだ項目を決定事項の台帳に登録します。項目の文は AI が拾ったもののまま登録されます。直すときは、登録のあとで決定の「内容を編集」を使ってください。同じ項目をもう一度登録しても一件のままで、既にある決定を示します。
+        選んだ項目を決定事項の台帳に登録します。項目の文は AI が拾ったもののまま登録されます。修正するときは、登録のあとで決定の「内容を編集」を使ってください。同じ項目をもう一度登録しても一件のままで、既にある決定を示します。
       </p>
       {!dayOk && (
         <p className="status error" role="alert">
@@ -91,7 +91,7 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
       <LoadStatus loader={context} what="部局の一覧" />
       <fieldset className="field decision-depts">
         <legend>関係する部局（一つ以上）</legend>
-        {context.data !== null && departments.length === 0 && <p className="hint">部局の一覧がまだありません。決定事項の画面で、部局の名前を入れて登録してください。</p>}
+        {context.data !== null && departments.length === 0 && <p className="hint">部局の一覧がまだありません。決定事項の画面で、部局の名前を入力して登録してください。</p>}
         <div className="chip-row">
           {departments.map((d) => (
             <label key={d.key} className="chip-check">

@@ -123,7 +123,7 @@ export function registerAssignmentsRoutes(app: FastifyInstance, store: Assignmen
     const { userId } = deps.parse(personParams, request.params);
     const body = deps.parse(personBody, request.body);
     const person = deps.members().find((m) => m.id === userId);
-    if (!person) throw new DomainError('not_found', '委員が見つかりません。読み込み直してください。');
+    if (!person) throw new DomainError('not_found', '委員が見つかりません。再読み込みしてください。');
     store.setPerson(userId, person.name, { unitIds: body.unitIds, positionIds: body.positionIds }, user.id, deps.clock(), body.expectedVersion);
     return snapshot();
   });

@@ -121,10 +121,10 @@ export function normalizeDecisionInput(raw: RawInput): DecisionInput {
 const terms = (q: string | undefined) => (q ? normalizeContactSearch(q).split(/\s+/).filter(Boolean).slice(0, 10) : []);
 
 const REFUSED: Record<'conflict' | 'not_active' | 'not_revoked' | 'chain_busy', string> = {
-  conflict: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。',
-  not_active: 'この決定はすでに変更されたか、取り消されています。最新の内容を読み込み直してください。',
-  not_revoked: 'この決定は取り消されていません。最新の内容を読み込み直してください。',
-  chain_busy: '変更元の決定が、ほかの変更を受けているため戻せません。変更の流れを確かめてください。',
+  conflict: 'ほかの人が先に変更しました。最新の内容を再読み込みしてから、もう一度操作してください。',
+  not_active: 'この決定はすでに変更されたか、取り消されています。最新の内容を再読み込みしてください。',
+  not_revoked: 'この決定は取り消されていません。最新の内容を再読み込みしてください。',
+  chain_busy: '変更元の決定が、ほかの変更を受けているため戻せません。変更の流れを確認してください。',
 };
 
 /** A write's answer as a record: not found, or a refusal, is thrown. */

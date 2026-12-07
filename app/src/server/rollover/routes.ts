@@ -79,7 +79,7 @@ const exportBody = z.strictObject({ sourceYear: year });
 const handoverExportBody = z.strictObject({ sourceYear: year, format: z.enum(['markdown', 'json']) });
 const runParams = z.strictObject({ runId: id('ro') });
 
-const PLAN_CHANGED = (what: string) => new HttpError(409, { error: 'plan_changed', message: `下見のあとに${what}が変わりました。下見を作り直して、内容を確かめてから確定してください。` });
+const PLAN_CHANGED = (what: string) => new HttpError(409, { error: 'plan_changed', message: `下見のあとに${what}が変わりました。下見を作り直して、内容を確認してから確定してください。` });
 
 export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime, deps: RolloverRouteDeps): void {
   const { store } = rt;
@@ -141,7 +141,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
       run.status === 'running' && run.undoneAt !== null
         ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。写し直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この写しを取り消す」で続けられます）。`
         : run.status === 'running'
-          ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${nameOf(run.actorId)}さんが実行中です（${when}に開始）。終わってから、記録を確かめてください。`
+          ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${nameOf(run.actorId)}さんが実行中です（${when}に開始）。終わってから、記録を確認してください。`
           : `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${when}に${nameOf(run.actorId)}さんが済ませています（${run.summary}）。やり直すときは、その記録を取り消してから確定してください。`;
     return new HttpError(409, { error: 'already_done', message, run: view(run) });
   }
@@ -323,14 +323,14 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     // The same confirm sent again (a double click, a resend) is answered with its run before the plan is looked at:
     // the grants it removed are gone, so the plan would no longer match.
     const grantsDone = (run: RunRow) =>
-      new HttpError(409, { error: 'already_done', message: `この確定は、${dateLabel(jstDate(new Date(run.startedAt)))}に済んでいます（${run.summary || '実行中'}）。続けて外すときは、下見を作り直してください。`, run: view(run) });
+      new HttpError(409, { error: 'already_done', message: `この確定は、${dateLabel(jstDate(new Date(run.startedAt)))}に済んでいます（${run.summary || '実行中'}）。続けて解除するときは、下見を作り直してください。`, run: view(run) });
     const token = `${body.planToken}:${body.requestId}`;
     return exclusive(() => {
       const earlier = store.byPlan('grants', token);
       if (earlier) throw grantsDone(earlier);
       const plan = planGrantRemoval(rt.grants, rt.people, body.keys);
       if (plan.planToken !== body.planToken) throw PLAN_CHANGED('権限');
-      if (plan.removals.length === 0) throw new DomainError('validation', '外す権限がありません。');
+      if (plan.removals.length === 0) throw new DomainError('validation', '解除する権限がありません。');
       const now = deps.clock();
       const begun = store.begin({ step: 'grants', sourceYear: body.sourceYear, targetYear: body.sourceYear + 1, planToken: token, actorId: user.id, now });
       if (begun.kind === 'exists') throw grantsDone(begun.run);

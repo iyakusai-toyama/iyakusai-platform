@@ -111,7 +111,7 @@ describe('rental grants', () => {
   it('names the screen and the switch of the everyone setting as the settings screen does', () => {
     const store = new RentalStore(dir, { demo: true });
     try {
-      expect(rentalPolicyNote(store, true)).toBe('物品は、設定の「物品の権限」の「全員設定」がオンのため、委員全員が物品管理者です。外すときは、設定の「物品の権限」の「全員設定」で切り替えます。');
+      expect(rentalPolicyNote(store, true)).toBe('物品は、設定の「物品の権限」の「全員設定」がオンのため、委員全員が物品管理者です。解除するときは、設定の「物品の権限」の「全員設定」で切り替えます。');
       expect(rentalPolicyNote(store, false)).toBeNull();
     } finally {
       store.close();

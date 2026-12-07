@@ -157,7 +157,7 @@ export function OrganizationsPanel() {
 
   const pick = (id: string, name: string, on: boolean) => {
     if (on && !checked.has(id) && checked.size >= batchLimit) {
-      setSelectNotice(`一斉送信は ${batchLimit} 団体までです。ほかの団体を選ぶには、選んだ団体の選択を外してください。`);
+      setSelectNotice(`一斉送信は ${batchLimit} 団体までです。ほかの団体を選ぶには、選んだ団体の選択を解除してください。`);
       return;
     }
     setSelectNotice(null);
@@ -278,7 +278,7 @@ export function OrganizationsPanel() {
 
           {openBatches.length > 0 && (
             <div className="status warning orgs-open-batches" role="region" aria-label="送りかけの一斉送信">
-              <p>送りかけの一斉送信が {openBatches.length} 件あります（残りの宛先は、まだ送っていません）。</p>
+              <p>送りかけの一斉送信が {openBatches.length} 件あります（残りの宛先は、まだ送信していません）。</p>
               <ul className="orgs-mail-list">
                 {openBatches.map((o) => (
                   <li key={o.id} className="orgs-open-item">

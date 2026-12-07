@@ -5,7 +5,7 @@ import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 // Where the modules sit (src/client/navLayout.ts, 2026-12-05): one tab for every module, on one line at every width.
 // Narrower screens close the gaps, then drop the icons, then (900px and narrower) put the label under its icon and
 // let the row scroll sideways. Every tab is a plain link; nothing opens or closes. The password book's and the
-// site's answers are stand-ins, so the row holds all thirteen.
+// site's answers are stand-ins, so the row holds all fourteen (カレンダー from 2026-12-07).
 
 async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await resetSample(page);
@@ -15,7 +15,7 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await loginAs(page, 'u-editor-a');
 }
 
-const ALL = ['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定'];
 
 /** The row's own scroll (none when every tab fits), and each tab's box and icon. */
 async function rowOf(page: Page) {
@@ -37,7 +37,7 @@ for (const [width, icons] of [[1440, true], [1280, true], [1024, false], [920, f
     await page.goto('/#/all');
     await expect.poll(() => tabRow(page)).toEqual(ALL);
     const nav = page.getByRole('navigation', { name: '機能', exact: true });
-    await expect(nav.getByRole('link')).toHaveCount(13);
+    await expect(nav.getByRole('link')).toHaveCount(14);
     // Nothing opens or closes, and there is no second row.
     await expect(nav.getByRole('button')).toHaveCount(0);
     await expect(page.locator('.global-subnav, [data-testid="nav-sub"], .nav-group')).toHaveCount(0);
@@ -143,7 +143,7 @@ test('rental stopped and no password book: their tabs go and the rest keep their
   await page.route('**/api/rental/me', (route) => route.fulfill({ json: { enabled: false, permissions: [] } }));
   await loginAs(page, 'u-editor-a');
   await page.goto('/#/home');
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '印刷', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '印刷', 'Bot', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
 });
@@ -183,12 +183,12 @@ test('the rental screen: the same row of tabs, its own marked, and on a phone it
   // With the two the server may add, still one line.
   await rental.evaluate(() => document.querySelectorAll('[data-vault-tab], [data-site-tab]').forEach((li) => li.removeAttribute('hidden')));
   row = await rowOf(rental);
-  expect(row.tabs).toHaveLength(13);
+  expect(row.tabs).toHaveLength(14);
   expect(row.overflow).toBeLessThanOrEqual(0);
   expect(new Set(row.tabs.map((t) => t.top)).size).toBe(1);
   expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
 
-  // A phone: the row scrolls sideways, and nav.js brings this screen's tab (9th of 13) into view.
+  // A phone: the row scrolls sideways, and nav.js brings this screen's tab (10th of 14) into view.
   await rental.setViewportSize({ width: 375, height: 760 });
   await rental.reload();
   await rental.evaluate(() => document.querySelectorAll('[data-vault-tab], [data-site-tab]').forEach((li) => li.removeAttribute('hidden')));

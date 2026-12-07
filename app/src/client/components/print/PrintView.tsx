@@ -57,7 +57,7 @@ export function PrintView() {
       <section className="print-tool print-poster" aria-labelledby="print-poster-title">
         <div className="print-poster-text">
           <h3 id="print-poster-title">大判ポスターを分けて印刷</h3>
-          <p className="hint">A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた印刷用 PDF を作ります（GATCHAN。新しいタブで開きます）。PDF はこの端末の中だけで扱います。</p>
+          <p className="hint">A0・A1 などのポスターを A4・A3 に分け、のりしろとカット線の付いた印刷用 PDF を作成します（GATCHAN。新しいタブで開きます）。PDF はこの端末の中だけで扱います。</p>
         </div>
         <a className="button secondary print-external" href={GATCHAN_URL} target="_blank" rel="noopener" data-testid="print-gatchan">
           GATCHAN を開く<span aria-hidden="true"> ↗</span>
@@ -67,7 +67,7 @@ export function PrintView() {
       <section className="print-tool print-poster" aria-labelledby="print-envelope-title">
         <div className="print-poster-text">
           <h3 id="print-envelope-title">封筒に宛名を印刷</h3>
-          <p className="hint">長3窓付・角2 の封筒に宛名を直接印刷する、実寸の PDF を作ります。CSV・Excel・スプレッドシートの一覧からまとめて作れます（封筒印刷ツール。新しいタブで開きます）。宛名はこの端末の中だけで扱います。</p>
+          <p className="hint">長3窓付・角2 の封筒に宛名を直接印刷する、実寸の PDF を作成します。CSV・Excel・スプレッドシートの一覧からまとめて作成できます（封筒印刷ツール。新しいタブで開きます）。宛名はこの端末の中だけで扱います。</p>
         </div>
         <a className="button secondary print-external" href={ENVELOPE_URL} target="_blank" rel="noopener" data-testid="print-envelope">
           封筒印刷ツールを開く<span aria-hidden="true"> ↗</span>
@@ -197,7 +197,7 @@ function SplitPrint() {
       const timer = window.setTimeout(() => {
         el.onload = null;
         setBusy(null);
-        setPrintError('印刷画面が出ませんでした。ブラウザが PDF を表示せずに保存する設定になっていないかを確かめるか、「保存」したPDFを開いて印刷してください。');
+        setPrintError('印刷画面が出ませんでした。ブラウザが PDF を表示せずに保存する設定になっていないかを確認するか、「保存」したPDFを開いて印刷してください。');
       }, LOAD_TIMEOUT_MS);
       el.onload = () => {
         window.clearTimeout(timer);
@@ -214,7 +214,7 @@ function SplitPrint() {
       };
       el.src = url;
     } catch (error) {
-      setPrintError(error instanceof SplitError ? error.message : `ジョブ ${job.number} のPDFを作れませんでした。`);
+      setPrintError(error instanceof SplitError ? error.message : `ジョブ ${job.number} のPDFを作成できませんでした。`);
       setBusy(null);
     }
   };
@@ -230,7 +230,7 @@ function SplitPrint() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
-      setPrintError(error instanceof SplitError ? error.message : `ジョブ ${job.number} のPDFを作れませんでした。`);
+      setPrintError(error instanceof SplitError ? error.message : `ジョブ ${job.number} のPDFを作成できませんでした。`);
     }
   };
 
@@ -253,7 +253,7 @@ function SplitPrint() {
     <section className="print-tool print-split" aria-labelledby="print-split-title">
       <h3 id="print-split-title">長いPDFを小分けに印刷</h3>
       <p className="hint">
-        長いPDFを 10 ページほどのジョブに分けて、1 つずつ印刷します。大きなジョブで止まったり紙が詰まったりするプリンター向けです。PDF はこの端末の中だけで扱い、サーバーには送りません。PC の Chrome か Edge で使ってください。
+        長いPDFを 10 ページほどのジョブに分けて、1 つずつ印刷します。大きなジョブで止まったり紙が詰まったりするプリンター向けです。PDF はこの端末の中だけで扱い、サーバーには送信しません。PC の Chrome か Edge で使ってください。
       </p>
       <p className="hint">
         プリンターへ自動で順に送りたいときは、Windows 版の
@@ -357,7 +357,7 @@ function SplitPrint() {
                   </>
                 ) : (
                   <p className="status ok" role="status" data-testid="print-all-shown">
-                    {formatCount(plan.jobs.length)} 件すべての印刷画面を出しました。出た紙を確かめてください。
+                    {formatCount(plan.jobs.length)} 件すべての印刷画面を出しました。出た紙を確認してください。
                   </p>
                 )}
                 {(shown.size > 0 || next > 1) && (
@@ -372,7 +372,7 @@ function SplitPrint() {
                 </p>
               )}
               <p className="hint">
-                アプリには、印刷画面で「印刷」を押したかどうかが分かりません。止まったり失敗したりしたら、出た紙を確かめてから、下の一覧でそのジョブの「印刷」を押してやり直してください。
+                アプリには、印刷画面で「印刷」を押したかどうかが分かりません。止まったり失敗したりしたら、出た紙を確認してから、下の一覧でそのジョブの「印刷」を押してやり直してください。
               </p>
               {printError && (
                 <p className="status error" role="alert" data-testid="print-error">

@@ -289,7 +289,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     if (body.parentId) {
       parent = all.find((t) => t.id === body.parentId) ?? null;
       if (!parent) throw new HttpError(400, { error: 'VALIDATION', message: '親タスクが見つかりません。' });
-      if (parent.parentId) throw new HttpError(400, { error: 'VALIDATION', message: '子タスクの下には作れません（親子は 1 段までです）。' });
+      if (parent.parentId) throw new HttpError(400, { error: 'VALIDATION', message: '子タスクの下には作成できません（親子は 1 段までです）。' });
     }
     const chosen = (body.tags ?? []).filter((k) => known.has(k));
     const hint = chosen.length > 0 ? chosen : (parent?.tags ?? []).filter((k) => known.has(k));

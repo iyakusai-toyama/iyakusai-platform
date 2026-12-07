@@ -40,7 +40,7 @@ export function UpcomingCard({ onItems }: { onItems?: (items: UpcomingItem[] | n
         <ul className="upcoming-list">
           {data.items.map((i) => (
             <li key={`${i.kind}-${i.id}-${i.date}`}>
-              <a className={`upcoming-item ${i.daysLeft <= 1 ? 'tone-warn' : ''}`} href={i.kind === 'task' ? `#/tasks?task=${encodeURIComponent(i.id)}` : `#/tasks?cal=${i.date}`}>
+              <a className={`upcoming-item ${i.daysLeft <= 1 ? 'tone-warn' : ''}`} href={i.kind === 'task' ? `#/tasks?task=${encodeURIComponent(i.id)}` : `#/calendar?date=${i.date}`}>
                 <span className="upcoming-when">{i.daysLeft === 0 ? '今日' : `あと ${i.daysLeft} 日`}</span>
                 <span className="upcoming-title">{i.title}</span>
                 <span className="upcoming-label">{i.label}</span>

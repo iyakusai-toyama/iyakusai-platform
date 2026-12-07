@@ -106,7 +106,7 @@ test('the way back keeps the address, and a server without it shows the student 
   });
   await page.getByRole('button', { name: 'コードを送信' }).click();
   // Within a minute no new mail would go out: sending again waits, and the code on its way stays usable.
-  await expect(page.getByRole('button', { name: /コードを送り直す（あと \d+ 秒）/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /コードを再送信（あと \d+ 秒）/ })).toBeDisabled();
   await page.getByRole('button', { name: 'アドレスを入力し直す' }).click();
   await expect(page.getByLabel('メールアドレス')).toHaveValue('member@example.invalid');
   await page.getByRole('button', { name: 'コードを送信' }).click();
@@ -165,7 +165,7 @@ test('access administrators register addresses from the roster: check, apply, re
   await expect(page.getByTestId('login-emails-apply')).toBeDisabled();
   await panel.getByRole('button', { name: '内容を確認' }).click();
   const results = page.getByTestId('login-emails-results');
-  await expect(results.getByRole('heading', { name: '確かめた結果（まだ反映していません）' })).toBeVisible();
+  await expect(results.getByRole('heading', { name: '確認した結果（まだ反映していません）' })).toBeVisible();
   await expect(results.getByRole('listitem')).toHaveText([/1 行目：合成 太郎 → member@example\.invalid\s*登録する/, /2 行目：29999999 → nobody@example\.invalid\s*⚠ このログインIDの委員が見つかりません/]);
 
   // Changing the text asks for a new check before applying.
@@ -227,7 +227,7 @@ test('a member changes their own address: password, then the code sent to the ne
 
   await own.getByLabel('パスワード（確認のため）').fill('synthetic-password-0001');
   await own.getByRole('button', { name: '確認コードを送信' }).click();
-  await expect(own.getByRole('status')).toContainText('member-new@example.invalid に確認コードを送りました');
+  await expect(own.getByRole('status')).toContainText('member-new@example.invalid に確認コードを送信しました');
   await own.getByLabel('確認コード（8 桁）').fill('24681357');
   await own.getByRole('button', { name: '変更する' }).click();
   await expect(page.getByTestId('own-login-email-message')).toContainText('member-new@example.invalid にしました');

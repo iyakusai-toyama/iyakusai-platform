@@ -43,14 +43,14 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
   };
   const issue = (e: FormEvent) => {
     e.preventDefault();
-    void run('issue', async () => { setIssued(await api('POST', '/api/auth/cards/issue', { account, label: cardLabel, ...proof() })); }, '書込み用の情報を作りました。10分以内に空の委員カードへ書き込み、読取確認後に有効化してください。');
+    void run('issue', async () => { setIssued(await api('POST', '/api/auth/cards/issue', { account, label: cardLabel, ...proof() })); }, '書込み用の情報を作成しました。10分以内に空の委員カードへ書き込み、読取確認後に有効化してください。');
   };
   return <section className="card-settings" aria-label="委員カード">
     <h3>委員カード</h3>
     <p>初回だけ本人確認して、このブラウザを登録します。以後はPCの読取機やスマホへのタッチでログインできます。</p>
     <LoadStatus loader={data} what="委員カードの設定" />
     <label>本人確認用パスワード<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} /></label>
-    <p className="hint">パスワードでログインしてから5分以内なら空欄で登録できます。共有PCでは、使う人ごとに一度登録してください。ブラウザのデータを消した場合は再登録が必要です。</p>
+    <p className="hint">パスワードでログインしてから5分以内なら空欄で登録できます。共有PCでは、使う人ごとに一度登録してください。ブラウザのデータを削除した場合は再登録が必要です。</p>
     <form onSubmit={enroll} className="account-form">
       <h4>このブラウザ</h4>
       <p>{data.data?.deviceRegistered ? '登録済みです（180日間有効）。' : '未登録です。'}</p>

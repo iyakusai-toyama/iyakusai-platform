@@ -52,7 +52,7 @@ export function AvailabilityPanel({ onAvailable }: { onAvailable?: (available: b
     <section className="admin avail-settings" aria-labelledby="avail-title" data-testid="availability-settings">
       <h3 id="avail-title">空き具合の共有</h3>
       <p className="hint">
-        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに出します。予定の題名・場所・メモは Google から送られてこないので、アプリにも入りません。見せる相手と見せ方は自分で選べ、いつでもやめられます。つなぐかどうかは自由です。
+        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに出します。予定の題名・場所・メモは Google から送られてこないので、アプリにも入りません。見せる相手と見せ方は自分で選べ、いつでも停止できます。つなぐかどうかは自由です。
       </p>
       <LoadStatus loader={loader} what="空き具合の設定" compact />
       {notice && (
@@ -106,7 +106,7 @@ function ShareStep({ account }: { account: string }) {
         パソコンのブラウザで Google カレンダーを開き、左の「マイカレンダー」で使うカレンダーの「︙」→「設定と共有」を開きます。
       </li>
       <li>
-        「特定のユーザーまたはグループと共有する」の「ユーザーやグループを追加」に、委員会のアカウントのアドレスを入れます。
+        「特定のユーザーまたはグループと共有する」の「ユーザーやグループを追加」に、委員会のアカウントのアドレスを入力します。
         <div className="avail-account">
           <code data-testid="availability-account">{account}</code>
           <button type="button" className="secondary" onClick={copy}>
@@ -118,7 +118,7 @@ function ShareStep({ account }: { account: string }) {
       <li>
         権限は<strong>「予定の表示（時間枠のみ、詳細は非表示）」</strong>を選んで送信します。ほかの権限にはしないでください。
       </li>
-      <li>同じ設定画面の「カレンダーの統合」にある「カレンダー ID」を、下の欄に入れます（ふだんのカレンダーなら Gmail のアドレスと同じです）。</li>
+      <li>同じ設定画面の「カレンダーの統合」にある「カレンダー ID」を、下の欄に入力します（ふだんのカレンダーなら Gmail のアドレスと同じです）。</li>
     </ol>
   );
 }
@@ -246,7 +246,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
     <div className="avail-form" data-testid="availability-connected">
       <p className={`status ${c.state === 'ok' ? 'ok' : c.state === 'pending' || c.state === 'stale' ? 'info' : 'warning'}`} data-testid="availability-state">
         つないでいるカレンダー：{c.calendarId}。{stateText}
-        {c.state === 'not_shared' && ` 委員会のアカウント（${me.serviceAccount}）への共有を、Google カレンダーで確かめてください。`}
+        {c.state === 'not_shared' && ` 委員会のアカウント（${me.serviceAccount}）への共有を、Google カレンダーで確認してください。`}
       </p>
       <p className="hint">
         {me.horizonDays} 日先までを、{me.refreshMinutes} 分ごとに読みます。終日の予定は、Google で「予定あり」にしたものだけが入ります（終日の予定は最初「予定なし」になっています）。

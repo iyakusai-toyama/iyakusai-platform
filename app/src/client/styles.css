@@ -440,11 +440,11 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .theme-dot-dark { background: #0e151d; }
 .theme-dot-system { background: linear-gradient(135deg, #f3f6fa 50%, #0e151d 50%); }
 .global-nav { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
-/* The row of tabs (2026-12-05): one tab for every module, on one line at every width. Thirteen tabs need about
-   1400px as drawn here, so narrower screens close the gaps (1499px and narrower), then drop the icons (1279px and
-   narrower: about 860px), then put the label under its icon and let the row scroll sideways (900px and narrower,
-   below). The row never wraps: a second line would slide under what sticks at --tabs-h. Should a font run wider than
-   measured, the row scrolls instead. */
+/* The row of tabs (2026-12-05): one tab for every module, on one line at every width. Fourteen tabs (カレンダー
+   from 2026-12-07) need about 1520px as drawn here, so narrower screens close the gaps (1559px and narrower: about
+   1240px with the icons), then drop the icons (1279px and narrower: about 890px), then put the label under its icon
+   and let the row scroll sideways (900px and narrower, below). The row never wraps: a second line would slide under
+   what sticks at --tabs-h. Should a font run wider than measured, the row scrolls instead. */
 .global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
 .global-nav > ul > li { flex: 0 0 auto; }
 .global-nav > ul > li > a {
@@ -456,8 +456,9 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 /* Inside the row's edge: the row scrolls, so it clips what is drawn outside it. */
 .global-nav > ul > li > a:focus-visible { outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--focus); }
 .nav-icon { flex: 0 0 auto; }
-@media (max-width: 1499px) {
-  .global-nav > ul > li > a { gap: 5px; padding: 0 8px; }
+@media (max-width: 1559px) {
+  /* At least 44px wide (§5), so the shortest label (Bot) keeps its target. */
+  .global-nav > ul > li > a { gap: 4px; padding: 0 6px; min-width: 44px; justify-content: center; }
 }
 @media (min-width: 901px) and (max-width: 1279px) {
   .global-nav .nav-icon { display: none; }
@@ -1748,6 +1749,31 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 @media (max-width: 600px) {
   .signature-form { padding: 10px; }
 }
+/* The person's own mail signatures (2026-12-07): a list of name + text, the one to start with marked in words. */
+.signature-presets { max-width: 40rem; margin: 4px 0 20px; }
+.signature-presets > h4 { margin: 0 0 4px; }
+.signature-default { display: grid; gap: 4px; margin: 8px 0; }
+.signature-default label { font-weight: 700; font-size: 14px; }
+.signature-default select { max-width: 24rem; }
+.signature-preset-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+.signature-preset-list > li { padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.signature-preset-list > li > .hint { margin: 2px 0 0; }
+.signature-preset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; }
+.signature-preset-head strong { overflow-wrap: anywhere; }
+.signature-preset-default { padding: 1px 8px; border: 1px solid var(--blue); border-radius: 999px; color: var(--navy); background: var(--progress-bg); font-size: 13px; font-weight: 700; }
+.signature-preset-actions { display: flex; gap: 4px; margin-left: auto; }
+.signature-preset-actions button { min-height: 44px; }
+button.quiet.signature-preset-delete { color: var(--red); }
+.signature-preset-copied { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 4px; }
+.signature-preset-copied .hint { margin: 0; flex: 1 1 16rem; }
+.signature-preset-list .signature-preview { margin: 4px 0 0; }
+.signature-preset-text { width: 100%; box-sizing: border-box; line-height: 1.5; font-size: 16px; resize: vertical; }
+.signature-preset-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
+/* The signature picker above 本文 in the mail form (2026-12-07). */
+.compose-form .compose-body-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 12px; margin-top: 6px; }
+.compose-form .compose-body-head > label { font-size: 14px; font-weight: 700; }
+.compose-form .compose-signature { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-width: 0; }
+.compose-form .compose-signature select { width: auto; max-width: 16rem; }
 
 /* Notice board (掲示板, 2026-11-11): the list beside the notice; one pane on a phone. A mark always carries its word (新着・重要), never the colour alone. */
 .bulletin-layout { grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1fr); align-items: start; }

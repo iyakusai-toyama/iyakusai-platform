@@ -228,8 +228,8 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
     const audience = sanitized(checkedInput(() => validateAudience(body.audience)), user.id);
     const detail = checkedInput(() => validateDetail(body.detail));
     const owner = store.ownerOfCalendar(calendarId);
-    if (owner !== null && owner !== user.id) throw new DomainError('conflict', 'このカレンダーは、ほかの委員がすでにつないでいます。自分のカレンダーの ID か確かめてください。');
-    if (!challenges.take(user.id, Date.parse(deps.clock()))) throw new HttpError(429, { error: 'rate_limited', message: '確かめる手続きを何度も始めています。1 時間ほど待ってから、もう一度始めてください。' });
+    if (owner !== null && owner !== user.id) throw new DomainError('conflict', 'このカレンダーは、ほかの委員がすでにつないでいます。自分のカレンダーの ID か確認してください。');
+    if (!challenges.take(user.id, Date.parse(deps.clock()))) throw new HttpError(429, { error: 'rate_limited', message: '確認の手続きを何度も始めています。1 時間ほど待ってから、もう一度始めてください。' });
     const first = addDays(jstDate(new Date(deps.clock())), SLOT_DAYS_AHEAD);
     const days = Array.from({ length: SLOT_DAYS_SEARCHED }, (_, i) => addDays(first, i));
     const answer = await service.busyBetween(calendarId, jstMidnight(first), jstMidnight(addDays(first, SLOT_DAYS_SEARCHED)));
@@ -241,7 +241,7 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
     if (!slot) {
       throw new HttpError(503, {
         error: 'no_free_slot',
-        message: '2 日後から 2 週間、早朝（3〜5 時台）がすべて「予定あり」になっていて、確かめに使える時間がありません。何日も続く予定や終日の予定が「予定あり」になっていないか、Google カレンダーで確かめてください。',
+        message: '2 日後から 2 週間、早朝（3〜5 時台）がすべて「予定あり」になっていて、確認に使える時間がありません。何日も続く予定や終日の予定が「予定あり」になっていないか、Google カレンダーで確認してください。',
       });
     }
     store.putChallenge({ userId: user.id, calendarId, slotStart: new Date(slot.start).toISOString(), slotEnd: new Date(slot.end).toISOString(), audience, detail, createdAt: deps.clock() });
@@ -252,10 +252,10 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
   app.post('/api/availability/me/verify', async (request): Promise<AvailabilityMeResponse> => {
     const user = member(request);
     const ch = liveChallenge(user.id);
-    if (!ch) throw new DomainError('not_found', '確かめる手続きがありません。最初からやり直してください。');
-    if (!verifies.take(user.id, Date.parse(deps.clock()))) throw new HttpError(429, { error: 'rate_limited', message: '何度も確かめています。少し待ってから、もう一度押してください。' });
+    if (!ch) throw new DomainError('not_found', '確認の手続きがありません。最初からやり直してください。');
+    if (!verifies.take(user.id, Date.parse(deps.clock()))) throw new HttpError(429, { error: 'rate_limited', message: '何度も確認しています。少し待ってから、もう一度押してください。' });
     const check = await service.checkSlot(ch.calendarId, ch.slotStart, ch.slotEnd);
-    if (check.kind === 'not_shared') throw new DomainError('validation', `このカレンダーが委員会のアカウント（${service.serviceAccount}）に共有されていません。共有を確かめてください。`);
+    if (check.kind === 'not_shared') throw new DomainError('validation', `このカレンダーが委員会のアカウント（${service.serviceAccount}）に共有されていません。共有を確認してください。`);
     if (check.kind === 'error') throw new HttpError(503, { error: 'google_unavailable', message: 'Google カレンダーを読めませんでした。少し待ってから、もう一度押してください。' });
     if (!check.covered) {
       throw new DomainError('validation', `まだ ${challengeView(ch).date} ${challengeView(ch).start}〜${challengeView(ch).end} に予定が見つかりません。その時間に予定を入れて（「予定あり」のまま）、1 分ほど待ってからもう一度押してください。`);

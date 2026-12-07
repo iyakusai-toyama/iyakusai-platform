@@ -125,7 +125,7 @@ export function EventForm({
       }
       onSaved(res.event);
     } catch (err) {
-      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。入力した内容は残しています。確かめて、もう一度保存してください。');
+      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。入力した内容は残しています。確認して、もう一度保存してください。');
     } finally {
       setBusy(false);
     }
@@ -140,7 +140,7 @@ export function EventForm({
       onDeleted();
     } catch (err) {
       setConfirming(false);
-      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。確かめてから、もう一度削除してください。');
+      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。確認してから、もう一度削除してください。');
     } finally {
       setBusy(false);
     }
@@ -171,7 +171,7 @@ export function EventForm({
           <label htmlFor="cal-date">日付</label>
           <input id="cal-date" type="date" value={day} onChange={(e) => setDay(e.target.value)} required />
           {base?.yearly && <p className="hint">毎年の予定です。日付（月日）を変えると、すべての年の表示が変わります。</p>}
-          {base && needsDateCheck(base) && <p className="hint">前の年から写した予定です。この日付で合っているか確かめて、メモの先頭の行を消してから保存してください。</p>}
+          {base && needsDateCheck(base) && <p className="hint">前の年から写した予定です。この日付で合っているか確認して、メモの先頭の行を削除してから保存してください。</p>}
         </div>
       </div>
       <div className="cal-field-row">
@@ -251,7 +251,7 @@ export function EventForm({
               <span className="cal-confirm">
                 <span>
                   {base.yearly ? 'この予定を削除します。毎年の予定なので、すべての年で表示されなくなります。' : 'この予定を削除します。'}
-                  削除は取り消せません。誤って消したときは、システム課に連絡してください。
+                  削除は取り消せません。誤って削除したときは、システム課に連絡してください。
                 </span>
                 <button type="button" className="danger" onClick={remove} disabled={busy}>
                   削除する

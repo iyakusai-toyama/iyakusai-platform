@@ -94,7 +94,7 @@ export function AccountingView({
     try {
       await api('POST', `/api/payments/imports/${encodeURIComponent(id)}/remove`, {});
       setRemoving(null);
-      setNotice('取り込みを取り消しました（その取り込みの入金を一覧から外しました）。');
+      setNotice('取り込みを取り消しました（その取り込みの入金を一覧から削除しました）。');
       reload();
     } catch (err) {
       setRemoveError(failureOf(err).message);
@@ -163,7 +163,7 @@ export function AccountingView({
               請求を作成
             </button>
           ) : (
-            <p className="hint">請求は「請求と入金の確定」の権限がある人が作ります。</p>
+            <p className="hint">請求は「請求と入金の確定」の権限がある人が作成します。</p>
           ),
         );
       }
@@ -239,7 +239,7 @@ export function AccountingView({
                 reload();
                 setPane({ kind: 'invoice', id: saved.invoice.id });
                 setTab('unpaid');
-                setNotice(`請求 ${saved.invoice.number}（${saved.invoice.orgName}）を作りました。${ORG_AFTER_CHANGE[saved.org ?? 'unchanged']}`);
+                setNotice(`請求 ${saved.invoice.number}（${saved.invoice.orgName}）を作成しました。${ORG_AFTER_CHANGE[saved.org ?? 'unchanged']}`);
               }}
               onCancel={() => setPane({ kind: 'none' })}
             />
@@ -308,7 +308,7 @@ export function AccountingView({
           )}
         </div>
       </div>
-      {!me.canConfirm && <p className="hint">見る権限だけがあります。請求を作る・入金を確定するのは「請求と入金の確定」の権限がある人です。</p>}
+      {!me.canConfirm && <p className="hint">見る権限だけがあります。請求を作成する・入金を確定するのは「請求と入金の確定」の権限がある人です。</p>}
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -380,7 +380,7 @@ export function AccountingView({
                           (removing === i.id ? (
                             <span className="actions">
                               <button type="button" className="danger" disabled={busy} onClick={() => void removeImport(i.id)}>
-                                {i.added} 件を一覧から外す
+                                {i.added} 件を一覧から削除
                               </button>
                               <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
                                 戻る

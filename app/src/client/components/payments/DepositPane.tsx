@@ -92,7 +92,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
       setShortFor(null);
       setShortNote('');
       const paid = res.invoice.invoice.state === 'paid';
-      const org = res.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : res.org === 'failed' ? '団体の状態は変えられませんでした。団体の画面で確かめてください。' : '';
+      const org = res.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : res.org === 'failed' ? '団体の状態は変えられませんでした。団体の画面で確認してください。' : '';
       const state = paid
         ? '入金済みになりました'
         : `残り ${yen(remainingOf(res.invoice.invoice))}。足りないまま入金が終わったときは、請求の画面で不足を認めて入金済みにできます`;
@@ -228,7 +228,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
               {d.invoiceLabel ?? '請求を開く'}
             </button>
           </p>
-          <p className="hint">確定を外すときは、請求の画面の「確定を解除」を使います。</p>
+          <p className="hint">確定を解除するときは、請求の画面の「確定を解除」を使います。</p>
         </section>
       ) : d.excluded ? (
         canConfirm && (
@@ -242,7 +242,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
         <>
           <section className="pay-section" aria-labelledby="pay-invoices-title">
             <h3 id="pay-invoices-title">この入金に合う請求</h3>
-            {good.length === 0 && <p className="hint">金額や振込名義が近い未入金の請求はありません。{rest.length === 0 ? '請求を作ってから、ここに戻ってきてください。' : ''}</p>}
+            {good.length === 0 && <p className="hint">金額や振込名義が近い未入金の請求はありません。{rest.length === 0 ? '請求を作成してから、ここに戻ってきてください。' : ''}</p>}
             {good.length > 0 && (
               <ul className="pay-picks" aria-label="この入金に合う請求">
                 {good.map(invoiceRow)}
