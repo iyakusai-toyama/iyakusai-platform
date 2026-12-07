@@ -415,7 +415,7 @@ export function registerDayOfRoutes(app: FastifyInstance, store: DayOfStore | nu
       store.setPosterGrant('user', body.userId, body.on, user.id, now());
     } else {
       const department = body.department.trim();
-      if (body.on && !departmentChoices().includes(department)) invalid('この部局には今、委員がいません（Discord のロールで部局が決まります）。', 'department');
+      if (body.on && !departmentChoices().includes(department)) invalid('この部局には今、委員がいません。', 'department');
       store.setPosterGrant('department', department, body.on, user.id, now());
     }
     return adminView();

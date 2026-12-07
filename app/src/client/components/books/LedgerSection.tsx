@@ -174,7 +174,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
           )}
         </div>
       </div>
-      {!me.canEdit && <p className="hint">見る権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
+      {!me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
       {summary && (
         <p className="books-totals" aria-label={`${summary.fiscalYear}年度の合計`}>
           <span>

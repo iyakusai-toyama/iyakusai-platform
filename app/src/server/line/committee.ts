@@ -113,7 +113,7 @@ export function setLineCommitteeGrant(state: LineState, list: User[], actor: Use
   let subject: string;
   if (change.department !== undefined) {
     const department = change.department;
-    if (change.on && !departments(list).includes(department)) throw new DomainError('validation', 'この部局には今、委員がいません（Discord のロールで部局が決まります）。');
+    if (change.on && !departments(list).includes(department)) throw new DomainError('validation', 'この部局には今、委員がいません。');
     const rest = (state.departmentGrants ?? []).filter((g) => !(g.department === department && g.accountId === account.id && g.kind === change.kind));
     state.departmentGrants = change.on ? [...rest, { department, accountId: account.id, kind: change.kind }] : rest;
     subject = `${department}（部局）`;

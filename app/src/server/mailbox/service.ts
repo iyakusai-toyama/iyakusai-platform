@@ -559,7 +559,7 @@ export class MailboxService {
   setDepartmentGrant(actor: User, department: string, mailboxId: string, kind: 'edit' | 'send' | 'review', on: boolean, now: string): MailAccessResponse {
     if (!this.mailbox(mailboxId)) throw new DomainError('validation', '存在しない受信箱です。');
     if (on) {
-      if (!this.departments(this.people.list()).includes(department)) throw new DomainError('validation', 'この部局には今、委員がいません（Discord のロールで部局が決まります）。');
+      if (!this.departments(this.people.list()).includes(department)) throw new DomainError('validation', 'この部局には今、委員がいません。');
       if (kind !== 'edit' && !this.sendable?.includes(mailboxId)) throw new DomainError('validation', 'この受信箱のアドレスからは送信できない設定です（サーバーの send.mailboxes にありません）。');
     }
     if (kind === 'review') setDepartmentReviewGrant(this.store, department, mailboxId, on, actor.id, now);
