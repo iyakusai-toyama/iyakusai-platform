@@ -43,7 +43,7 @@ export function VaultSectionTools(props: {
       : s.lastPrintedAt === null
         ? 'まだ印刷していません。'
         : s.changesSincePrint > 0
-          ? `紙の控えが古くなっています（${fmtDate(s.lastPrintedAt)} の印刷のあと ${s.changesSincePrint} 件の変更）。刷り直して、古い紙は細断してください。`
+          ? `紙の控えが古くなっています（印刷後に ${s.changesSincePrint} 件の変更）。再印刷して、古い紙は細断してください。`
           : `紙の控えは最新です（${fmtDate(s.lastPrintedAt)} に印刷）。`;
   return (
     <div className="vault-section" data-testid="vault-section-tools">
@@ -54,7 +54,7 @@ export function VaultSectionTools(props: {
         </h4>
         {s.note && <p className="hint">{s.note}</p>}
         {paper && <p className={`hint ${s.lastPrintedAt === null || s.changesSincePrint > 0 ? 'vault-stale' : ''}`}>{paper}</p>}
-        {!s.myRole && <p className="hint">権限管理者として、名前・閲覧できる人・記録だけを見ています。中身を見るには、自分を閲覧できる人に加えてください（記録に残ります）。</p>}
+        {!s.myRole && <p className="hint">中身を見るには、自分を閲覧できる人に追加してください（記録されます）。</p>}
       </div>
       <div className="admin-actions">
         {canPrint && (
@@ -103,7 +103,7 @@ function PrintConfirm({ count, onGo, onCancel }: { count: number; onGo: () => vo
   return (
     <div ref={ref} className="status warning vault-print-confirm" role="group" aria-label="印刷の確認" data-testid="vault-print-confirm">
       <p>
-        このグループのパスワードとメモを {count} 件すべて紙に出します（印刷したことは記録に残ります）。印刷の画面では「PDF に保存」を選ばず、プリンターで印刷してください。刷った紙は封筒に入れて封をし、決めてある金庫へ。
+        {count} 件を印刷します（記録されます）。PDF には保存せず紙に印刷し、封筒に封をして金庫に保管してください。
       </p>
       <div className="admin-actions">
         <button type="button" onClick={onGo} data-testid="vault-print-go">
@@ -162,10 +162,10 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
       </div>
       <div className="vault-danger">
         {section.entryCount > 0 ? (
-          <p className="hint">パスワードが残っているグループは消せません（{section.entryCount} 件）。</p>
+          <p className="hint">パスワードが残っているグループは削除できません（{section.entryCount} 件）。</p>
         ) : confirm ? (
           <span className="confirm">
-            グループと閲覧できる人の指定を消します。
+            グループと閲覧できる人の設定を削除します。
             <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
               削除
             </button>
@@ -223,7 +223,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
       <LoadStatus loader={members} what="閲覧できる人" compact />
       {data && (
         <>
-          <p className="hint">部局で付けると、その部局のロールを持つ人が全員見られます（Discord でロールを付けられる人が、閲覧できる人を増やせます）。部局の名前が変わると、その指定は外れます。大事なグループは人で付けるほうが安全です。</p>
+          <p className="hint">部局で追加すると、その部局のロールを持つ全員が閲覧できます。重要なグループは人で追加してください。</p>
           <table className="vault-table">
             <thead>
               <tr>
