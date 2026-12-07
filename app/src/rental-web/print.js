@@ -242,7 +242,7 @@ function render() {
   out.append(...pages);
   const fallback = items.filter((i) => i.location === FALLBACK).length;
   $('status').textContent = `${timeLabel(state.overview.generated_at)} 時点：貸出中 ${items.length} 点・${groups.length} 団体名義・返却場所 ${locations.length} か所。`
-    + (fallback ? `返却先が決まらない物品が ${fallback} 点あります（規則を確認）。` : '') + (items.length ? '' : '印刷する物品がありません。');
+    + (fallback ? `返却先が決まらない物品が ${fallback} 点あります。規則を確認してください。` : '') + (items.length ? '' : '印刷する物品がありません。');
   $('print').disabled = !pages.length;
   renderRuleCheck();
 }
@@ -280,7 +280,7 @@ async function load() {
     const response = await fetch('/api/rental/overview', { credentials: 'same-origin', cache: 'no-store' });
     let body = null; try { body = await response.json(); } catch { /* 下で扱う */ }
     if (response.status === 401) throw new Error('ログインが必要です。「物品の画面へ戻る」からログインしてから、この画面を開き直してください。');
-    if (response.status === 403) throw new Error(body?.error || 'この医薬祭アカウントには物品の情報を見る権限がありません。');
+    if (response.status === 403) throw new Error(body?.error || 'このアカウントには物品の情報を閲覧する権限がありません。権限管理者に依頼してください。');
     if (!response.ok || !Array.isArray(body?.items)) throw new Error(body?.error || '物品の情報を読み込めませんでした。もう一度「最新の情報を読み込む」を押してください。');
     state.overview = body; adoptDefaults(body.print_rules); fillFilters(); render();
   } catch (err) {

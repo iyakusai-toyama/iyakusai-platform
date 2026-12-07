@@ -41,7 +41,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
       const next = await api<RentalSwitchResponse>('PUT', SWITCH_URL, { enabled });
       setSaved(next);
       setConfirm(false);
-      setMessage({ text: enabled ? '物品貸出を再開しました。タブとホームの欄が戻ります。' : '物品貸出を停止しました。ほかの人の画面からは、開き直したときにタブとホームの欄が消えます。', error: false });
+      setMessage({ text: enabled ? '物品貸出を再開しました。' : '物品貸出を停止しました。', error: false });
       onChanged();
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });
@@ -53,7 +53,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
   return (
     <section className="admin features" aria-labelledby="features-title" data-testid="features">
       <h3 id="features-title">機能の有効・無効</h3>
-      <p className="hint">しばらく使わない機能は停止しておけます。停止した機能はタブとホームから消え、その画面と操作も使えなくなります。記録と権限は消えないので、再開すれば元どおりに使えます。</p>
+      <p className="hint">停止した機能はタブとホームから消えます。記録と権限は残り、再開すれば元どおりに使えます。</p>
       <LoadStatus loader={loader} what="機能の有効・無効" compact />
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'} data-testid="features-message">
@@ -79,7 +79,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
             ) : confirm ? (
               <div className="status warning" role="alert">
                 <p>
-                  停止すると、物品貸出のタブとホームの欄が消えます。スマホの貸出・返却の画面、QR ラベルとカードからの読み取り、団体の回収表、返却チェックシートも使えなくなります。台帳・権限・写真は消えません。
+                  停止すると、物品貸出の画面、QR ラベルとカードの読み取り、団体の回収表、返却チェックシートが使えなくなります。台帳・権限・写真は消えません。
                 </p>
                 {data.loaned + data.review > 0 && (
                   <p>

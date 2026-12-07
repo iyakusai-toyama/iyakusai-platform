@@ -92,7 +92,7 @@ export function RentalAccessPanel({ onChanged, onAvailable }: { onChanged: () =>
   return (
     <section className="admin rental-access" aria-labelledby="rental-access-title" data-testid="rental-access">
       <h3 id="rental-access-title">物品の権限</h3>
-      <p className="hint">物品管理者は、貸出・返却・発行・台帳変更とリセットを行えます。この画面で変えるのは物品の権限です。</p>
+      <p className="hint">物品管理者は、貸出・返却・発行・台帳変更とリセットを行えます。</p>
       <LoadStatus loader={access} what="物品の権限" compact />
       {message && <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'} data-testid="rental-access-message">{message.text}</p>}
       {data && <>
@@ -101,12 +101,12 @@ export function RentalAccessPanel({ onChanged, onAvailable }: { onChanged: () =>
           <h4>委員ごとの権限</h4>
           <p className="hint">登録済み {data.people.length} 人・現在の物品管理者 {data.people.filter((p) => p.effectiveAdmin).length} 人</p>
         </div>
-        {data.allMembersAdmin && <p className="hint">全員設定がオンの間は、個別設定に関わらず全員が物品管理者です。個別設定は、全員設定をオフにしたときに使います。</p>}
+        {data.allMembersAdmin && <p className="hint">全員設定がオンの間は、個別設定に関わらず全員が物品管理者です。</p>}
         <TermsHelp title="個別設定の意味" terms={termsOf(ROLES, RENTAL_ROLE_TEXT)} note={RENTAL_COMMON_NOTE} />
         <label className="rental-access-search">名前・所属で絞り込み<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
         {people.length ? <ul className="rows rental-access-people">{people.map((person) =>
           <PersonRow key={person.id} person={person} disabled={locked} saving={!!saving[person.id]} error={failed[person.id]} onSave={(role) => save(person.id, { kind: 'account', userId: person.id, permissions: permissionsFor(role) }, `${person.displayName} さんの個別設定を「${roleLabel(role)}」にしました。`)} />,
-        )}</ul> : <p className="empty">{data.people.length ? '該当する委員がいません。絞り込みを変えてください。' : '登録済みの委員がいません。利用登録後にここへ表示されます。'}</p>}
+        )}</ul> : <p className="empty">{data.people.length ? '該当する委員がいません。' : '登録済みの委員がいません。'}</p>}
         <details className="rental-access-history">
           <summary>最近の権限変更（{data.history.length} 件）</summary>
           {data.history.length ? <ol>{data.history.map((event) => <li key={event.id}>

@@ -182,7 +182,7 @@
   async function keyedFailure(error) {
     if (error.status === 401) return showLogin();
     if (error.status === 0 || error.status >= 500) {
-      say(`${error.message} 同じ内容のまま押し直すと、二重には記録されません。`, 'error');
+      say(`${error.message} 同じ内容のまま、もう一度押してください。`, 'error');
       return;
     }
     await failWrite(error);
@@ -319,17 +319,17 @@
     $('lend-recent').replaceChildren(...recent.map((g) => el('button', {
       type: 'button', class: 'chip', 'aria-pressed': String(state.group === g), onclick: () => selectGroup(g),
     }, g)));
-    if (!recent.length) $('lend-recent').replaceChildren(el('p', { class: 'small' }, 'まだ貸していません。団体名を選んでください。'));
+    if (!recent.length) $('lend-recent').replaceChildren(el('p', { class: 'small' }, 'まだ貸していません。'));
 
     const typed = state.group.trim();
     const unknown = !!typed && !isRegistered(typed);
     $('lend-register-note').hidden = !unknown;
-    $('lend-register-note').textContent = unknown ? `「${typed}」は貸出先に登録されていません。登録すると貸し出せます。` : '';
+    $('lend-register-note').textContent = unknown ? `「${typed}」は貸出先に登録されていません。` : '';
     $('lend-register').hidden = !unknown || !can(LOAN);
 
     const items = state.snap.items.filter((item) => item.kind === 'lend');
     const empty = can(ISSUE)
-      ? '貸し出す物品はまだ登録されていません。「数の物品」で登録できます。'
+      ? '貸し出す物品はまだ登録されていません。'
       : '貸し出す物品はまだ登録されていません。管理者に登録を依頼してください。';
     $('lend-items').replaceChildren(...(items.length ? items.map(pickTile) : [el('p', { class: 'small', text: empty })]));
     renderPickPanel();
@@ -490,7 +490,7 @@
       if (error.code === 'version_conflict' || error.code === 'stock_short') {
         await loadAll();
         const cut = trimBasket();
-        say(`${error.message}${error.code === 'version_conflict' ? ' 最新の数を再読み込みしました。' : ''}${cut.length ? ` 在庫が変わったため、${cut.join('、')}の数を直しました。` : ''}`, 'error');
+        say(`${error.message}${error.code === 'version_conflict' ? ' 最新の数を再読み込みしました。' : ''}${cut.length ? ` 在庫が変わったため、${cut.join('、')}の数を修正しました。` : ''}`, 'error');
       } else {
         await keyedFailure(error);
       }
@@ -640,7 +640,7 @@
       });
     } },
     el('label', {}, `増減数（${item.unit}）`, delta),
-    el('p', { class: 'small', text: '補充は＋、数え直して減るときは－。減らすときは理由をメモに書いてください。' }),
+    el('p', { class: 'small', text: '補充は＋、数え直して減るときは－。' }),
     el('label', {}, 'メモ（減らすときは必須）', memo),
     el('button', { type: 'submit', class: 'primary full' }, '在庫を補正する'));
   }
@@ -685,7 +685,7 @@
 
   function attachmentPanel(item, open) {
     if (open.error) return loadFailed(() => loadItemAttachments(item.id), '付属品を読み込めませんでした。もう一度読んでください。');
-    if (!open.data) return el('p', { class: 'sub-form small', text: '付属品を読み込んでいます…' });
+    if (!open.data) return el('p', { class: 'sub-form small', text: '付属品を読み込み中…' });
     const list = open.data.attachments;
     const archived = open.data.archived || [];
     const rows = list.length
@@ -719,7 +719,7 @@
 
   async function archiveAttachment(att, item) {
     const done = await act(() => request(`${API}/attachments/${encodeURIComponent(att.id)}`, { method: 'PATCH', body: { archived: true, expected_version: att.version ?? 0 } }),
-      () => `${att.name} をしまいました。「しまった付属品」から戻せます。`);
+      () => `${att.name} をしまいました。`);
     if (done) await loadItemAttachments(item.id);
   }
 
@@ -731,7 +731,7 @@
 
   function historyPanel(item, open) {
     if (open.error) return loadFailed(() => loadHistory(item.id), '履歴を読み込めませんでした。もう一度読んでください。');
-    if (!open.data) return el('p', { class: 'sub-form small', text: '履歴を読み込んでいます…' });
+    if (!open.data) return el('p', { class: 'sub-form small', text: '履歴を読み込み中…' });
     const rows = open.data.movements.map((m) => {
       const sign = (n) => (n > 0 ? `+${n}` : String(n));
       const parts = [];
@@ -799,7 +799,7 @@
     $('collect-groups').replaceChildren(...(groups.length ? groups.map((g) => el('div', { class: 'group-row' },
       el('div', {},
         el('strong', { text: g.name }),
-        el('p', { class: `small${g.collected ? '' : ' flag-text'}`, text: g.collected ? '回収済み（全部戻っています）' : `未回収：個体 ${g.cards_out} 件・数の物品 ${g.units_out} 個` })),
+        el('p', { class: `small${g.collected ? '' : ' flag-text'}`, text: g.collected ? '回収済み' : `未回収：個体 ${g.cards_out} 件・数の物品 ${g.units_out} 個` })),
       el('button', { type: 'button', class: 'quiet small-button', 'aria-label': `${g.name}の回収表を開く`, onclick: () => openBoard(g.name) }, '回収表を開く'))) : [el('p', { class: 'small', text: 'まだ貸し出した団体はありません。' })]));
   }
 
@@ -833,7 +833,7 @@
       return;
     }
     $('board-title').textContent = board.group;
-    const status = board.collected ? '回収済み（全部戻っています）' : `未回収：個体 ${board.cards_out} 件・数の物品 ${board.units_out} 個`;
+    const status = board.collected ? '回収済み' : `未回収：個体 ${board.cards_out} 件・数の物品 ${board.units_out} 個`;
     $('board-status').textContent = `${status}${board.attachment_shortage ? `。付属品の欠品 ${board.attachment_shortage} 件が残っています` : ''}`;
     $('board-status').className = `board-status ${board.collected ? 'done' : 'open'}`;
     $('board-cards').replaceChildren(...(board.cards.length ? board.cards.map(cardRow) : [el('p', { class: 'small', text: 'この団体が借りている個体はありません。' })]));
@@ -989,7 +989,7 @@
     const panel = state.cardPanel;
     const box = $('code-panel');
     if (!panel) return box.replaceChildren();
-    if (!panel.attachments) return box.replaceChildren(el('p', { class: 'small', text: '付属品を読み込んでいます…' }));
+    if (!panel.attachments) return box.replaceChildren(el('p', { class: 'small', text: '付属品を読み込み中…' }));
     const data = { attachments: panel.attachments, owner_key: panel.code };
     const rows = panel.attachments.length ? panel.attachments.map((a) => el('li', { class: a.missing > 0 ? 'short' : '', text: attachmentStatus(a) })) : [el('li', { class: 'small', text: '付属品は登録されていません。' })];
     const addForm = can(ISSUE) ? el('form', { class: 'stack', onsubmit: (event) => {
@@ -1087,7 +1087,7 @@
     try {
       const me = await request(`${RENTAL}/me`);
       if (me.enabled === false) {
-        say('物品貸出は停止中です。再開するときは、権限管理者が 設定 › 機能の有効・無効 で切り替えます。', 'info');
+        say('物品貸出は停止中です。再開は権限管理者に依頼してください。', 'info');
         return;
       }
       state.perms = me.permissions || [];
@@ -1098,7 +1098,7 @@
       return;
     }
     if (!can(LOAN) && !can(ISSUE)) {
-      say('物品の権限がありません。管理者に依頼してください。', 'error');
+      say('物品の権限がありません。権限管理者に依頼してください。', 'error');
       return;
     }
     $('login-panel').hidden = true;

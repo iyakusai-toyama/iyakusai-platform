@@ -177,6 +177,7 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261207-v35-calendar-tab',
       // The first push of the wording pass 2 (PR branch only).
       'iyakusai-rental-shell-20261207-v35-wording2',
+      'iyakusai-rental-shell-20261207-v36-wording',
     ]).not.toContain(cache);
   });
 });
