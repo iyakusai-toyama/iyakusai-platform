@@ -111,7 +111,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
   for (const copy of plan.copies) {
     const original = store.get(copy.source.id);
     if (!original || !original.data.yearly) {
-      skipped.push({ name: copy.source.data.title, reason: '下見のあとに、元の予定が削除されたか「毎年」が解除されました' });
+      skipped.push({ name: copy.source.data.title, reason: 'プレビューのあとに、元の予定が削除されたか「毎年」が解除されました' });
       continue;
     }
     let madeId: string | null = null;

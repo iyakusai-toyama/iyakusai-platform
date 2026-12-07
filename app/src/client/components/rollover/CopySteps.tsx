@@ -81,7 +81,7 @@ function NoticeBox({ notice, onRetry }: { notice: Notice; onRetry: () => void })
       <span>{notice.text}</span>
       {notice.stale && (
         <button type="button" className="secondary" onClick={onRetry}>
-          下見を作り直す
+          プレビューを作り直す
         </button>
       )}
     </div>
@@ -220,7 +220,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
           run={standing}
           targetLabel={`${targetYear}年度`}
           again="写し足すときは、この写しを取り消してから、写す種別・段階をまとめて選び直して写してください（写したあとに変えた団体とメールを送信した団体は、取り消しても残ります）。"
-          resume="続けて写すときは、下で種別と段階を選んで下見を作成し、確定してください（前回に写した団体は二重になりません）。"
+          resume="続けて写すときは、下で種別と段階を選んでプレビューを作成し、確定してください（前回に写した団体は二重になりません）。"
           onUndone={afterUndo}
           onClose={close}
           busy={busy}
@@ -252,7 +252,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
           </p>
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || chosen.length === 0}>
-              {preview ? '下見を作り直す' : '下見を作成'}
+              {preview ? 'プレビューを作り直す' : 'プレビューを作成'}
             </button>
             {chosen.length === 0 && <span className="hint">種別と段階を一つ以上選んでください。</span>}
           </div>

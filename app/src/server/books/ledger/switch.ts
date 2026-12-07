@@ -221,7 +221,7 @@ export function conversionPreview(books: BooksStore, steps: readonly SwitchStep[
   const blockers: ConversionBlocker[] = [];
   if (version !== '1') blockers.push({ key: 'switched', message: '帳簿はもう単式に切り替わっています。' });
   else if (ledgerRows > 0) blockers.push({ key: 'ledger_not_empty', message: `単式の帳簿にもう ${ledgerRows} 件の記録があります。切り替えは空の単式の帳簿にだけ流せます。` });
-  if (plan.mismatches.length > 0) blockers.push({ key: 'mismatches', message: `合わない仕訳が ${plan.mismatches.length} 件あります。下見で扱いを決めてください。` });
+  if (plan.mismatches.length > 0) blockers.push({ key: 'mismatches', message: `合わない仕訳が ${plan.mismatches.length} 件あります。プレビューで扱いを決めてください。` });
   if (daily.length > 0) blockers.push({ key: 'daily_balance', message: `口座の日ごとの残高が、古い帳簿と ${daily.length} 日ずれています。` });
   if (source.claimJournals.length > 0 && !has('claims')) {
     blockers.push({ key: 'claims', message: `立替精算の仕訳が ${source.claimJournals.length} 件あります。立替精算を単式へ移す手順（担当 A の A-3）がまだ入っていません。` });

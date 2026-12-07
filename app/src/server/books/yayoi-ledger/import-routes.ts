@@ -64,7 +64,7 @@ export function registerYayoiLedgerImportRoutes(app: FastifyInstance, ctx: Books
       const { data, name, choicesText } = await readUpload(request);
       const choices = ctx.checked(() => readImportChoices(choicesText));
       if (q.dryRun === '1') return importPreviewOf(planLedgerImport(store, data, choices), { dryRun: true, importId: null });
-      if (!q.planToken) throw new DomainError('validation', '下見を見てから取り込んでください。');
+      if (!q.planToken) throw new DomainError('validation', 'プレビューで確認してから取り込んでください。');
       const out = ctx.checked(() => recordLedgerImport(store, { data, label: name, choices, planToken: q.planToken! }, user.id, deps.clock()));
       ctx.changed();
       return importPreviewOf(out.plan, { dryRun: false, importId: out.importId });

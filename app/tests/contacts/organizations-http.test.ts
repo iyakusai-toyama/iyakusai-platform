@@ -548,7 +548,7 @@ describe('organizations: the fixes of the review (2026-11-03)', () => {
     expect((await call('POST', '/api/organizations', { cookie: member.cookie, body: organization({ name: '合成B' }) })).status).toBe(201);
     const stale = await call('POST', '/api/organizations/import', { cookie: member.cookie, body: { ...body, dryRun: false, planToken: dry.json.planToken } });
     expect(stale.status).toBe(409);
-    expect(stale.json.message).toContain('下見');
+    expect(stale.json.message).toContain('プレビュー');
     // The line numbers must match the rows.
     expect((await call('POST', '/api/organizations/import', { cookie: member.cookie, body: { ...body, lines: [2], dryRun: true } })).status).toBe(422);
   });

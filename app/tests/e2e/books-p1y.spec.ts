@@ -333,7 +333,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     };
     await page.route(isPreview, failOnce);
     await chooseFile(page, 'yayoi-import-file', NAME, file);
-    await expect(page.getByTestId('yayoi-import-error')).toContainText('下見を読めませんでした：サーバー内部でエラーが発生しました。');
+    await expect(page.getByTestId('yayoi-import-error')).toContainText('プレビューを読み込めませんでした：サーバー内部でエラーが発生しました。');
     await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
     await page.unroute(isPreview, failOnce);
     await page.getByTestId('yayoi-import-retry').click();
@@ -376,7 +376,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await pair.locator(`[data-ref="${ref3}"]`).check();
     await expect(pair.getByTestId('yayoi-import-sum')).toContainText('（一致）');
     await pair.getByTestId('yayoi-import-decide').click();
-    await expect(page.getByTestId('yayoi-import-notice')).toContainText('4 行目を「組む」にして、下見をし直しました');
+    await expect(page.getByTestId('yayoi-import-notice')).toContainText('4 行目を「組む」にして、プレビューを作り直しました');
     await expect(line(page, 4).getByTestId('yayoi-import-chosen')).toContainText('1 件の発生と組む');
     await expect(line(page, 4).getByTestId('yayoi-import-paired')).toContainText('3 行目の発生');
     await expect(line(page, 5).getByTestId('yayoi-import-paired')).toContainText('2 行目の発生');
@@ -445,7 +445,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     });
     expect(edit.ok(), await edit.text()).toBe(true);
     await run.click();
-    await expect(page.getByTestId('yayoi-import-error')).toContainText('下見のあとで帳簿が変わったため');
+    await expect(page.getByTestId('yayoi-import-error')).toContainText('プレビューのあとで帳簿が変わったため');
     await expect(run).toBeEnabled();
     await expect(line(page, 7)).toHaveAttribute('data-action', 'matched');
     await expect(line(page, 4).getByTestId('yayoi-import-chosen')).toContainText('1 件の発生と組む');

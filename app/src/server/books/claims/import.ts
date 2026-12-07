@@ -254,7 +254,7 @@ export function applyPastClaims(books: BooksStore, rows: unknown, opts: { planHa
   return books.tx(() => {
     const plan = planPastClaims(books, rows);
     if (plan.problems.length) throw new PastClaimsRefused(plan.problems);
-    if (plan.planHash !== opts.planHash) throw new PastClaimsRefused(['下見のあとに帳簿か取り込むファイルが変わりました。下見をし直してください。']);
+    if (plan.planHash !== opts.planHash) throw new PastClaimsRefused(['プレビューのあとに帳簿か取り込むファイルが変わりました。プレビューを作り直してください。']);
     const batch = `import_${opts.now.replace(/[^0-9]/g, '').slice(0, 14)}_${plan.planHash.slice(0, 8)}`;
     const numbers: string[] = [];
     const insert = books.db.prepare(

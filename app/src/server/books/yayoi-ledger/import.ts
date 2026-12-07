@@ -80,7 +80,7 @@ const choicesSchema = z.strictObject({
  */
 export function readImportChoices(text: string): YayoiImportChoices {
   if (!text) return {};
-  const unreadable = '選んだ扱いを読み取れませんでした。もう一度「下見を見る」から進めてください。';
+  const unreadable = '選んだ扱いを読み取れませんでした。もう一度「プレビューを表示」から進めてください。';
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -488,7 +488,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     if (m.reason === 'unknown_account') {
       const unknown = [...new Set(rowByRef.get(m.ref)!.j!.lines.filter((l) => !acct(l.account, l.sub)).map((l) => l.account))];
       if (unknown.length > 0) {
-        problem(m.ref, 'account_kind', `種類が分からない科目（${unknown.join('、')}）があります。科目の種類を選んでから、下見をし直してください。`);
+        problem(m.ref, 'account_kind', `種類が分からない科目（${unknown.join('、')}）があります。科目の種類を選んでから、プレビューを作り直してください。`);
         continue;
       }
     }
@@ -769,10 +769,10 @@ export function recordLedgerImport(
   return ledger.run(() => {
     ledger.assertWritable();
     const p = planLedgerImport(books, q.data, q.choices);
-    if (p.token !== q.planToken) throw new DomainError('conflict', '下見のあとで、帳簿か、ファイルか、選んだ扱いが変わりました。もう一度「下見を見る」から進めてください。');
+    if (p.token !== q.planToken) throw new DomainError('conflict', 'プレビューのあとで、帳簿か、ファイルか、選んだ扱いが変わりました。もう一度「プレビューを表示」から進めてください。');
     if (p.mismatches.length > 0) {
       const lines = [...new Set(p.mismatches.map((m) => m.line))];
-      throw new DomainError('validation', `扱いを決めていない仕訳が ${lines.length} 件あります（${lines.slice(0, 5).map((n) => `${n} 行目`).join('、')}${lines.length > 5 ? ' ほか' : ''}）。組む・科目を決める・あとで・基盤で記録済みのどれかを選んで、下見をし直してください。`);
+      throw new DomainError('validation', `扱いを決めていない仕訳が ${lines.length} 件あります（${lines.slice(0, 5).map((n) => `${n} 行目`).join('、')}${lines.length > 5 ? ' ほか' : ''}）。組む・科目を決める・あとで・基盤で記録済みのどれかを選んで、プレビューを作り直してください。`);
     }
     const w = p.writes;
     if (w.journals + w.matched + w.ours === 0) throw new DomainError('validation', '取り込む仕訳がありません（どれも取り込み済みか、基盤から書き出したものか、あとでにしたものです）。');

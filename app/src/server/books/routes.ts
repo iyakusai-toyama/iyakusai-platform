@@ -92,7 +92,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerFeatureRoutes, // 機能の切り替え (features.ts)
   registerClaimsRoutes, // 立替精算 (claims/)
   registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
-  registerConversionRoutes, // 単式の帳簿への切り替えの下見 (ledger/switch-routes.ts, 担当 P1)
+  registerConversionRoutes, // 単式の帳簿への切り替えのプレビュー (ledger/switch-routes.ts, 担当 P1)
   registerLedgerTxRoutes, // 版 '2' の帳簿と記帳 (ledger-screens/tx-routes.ts, 担当 P1-4)
   registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
@@ -852,10 +852,10 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     try {
       raw = JSON.parse(text);
     } catch {
-      throw new DomainError('validation', '科目の種類を読み取れませんでした。もう一度「下見を見る」から進めてください。');
+      throw new DomainError('validation', '科目の種類を読み取れませんでした。もう一度「プレビューを表示」から進めてください。');
     }
     const parsed = z.record(z.string().min(1).max(BOOKS_LIMITS.accountName * 2), z.enum(ACCOUNT_KINDS)).safeParse(raw);
-    if (!parsed.success || Object.keys(parsed.data).length > 500) throw new DomainError('validation', '科目の種類を読み取れませんでした。もう一度「下見を見る」から進めてください。');
+    if (!parsed.success || Object.keys(parsed.data).length > 500) throw new DomainError('validation', '科目の種類を読み取れませんでした。もう一度「プレビューを表示」から進めてください。');
     return new Map(Object.entries(parsed.data));
   }
 
@@ -899,7 +899,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       else if (pick) out.set(a.name, { kind: pick, group: KIND_GROUPS[pick], money: false });
       else missing.add(a.name);
     }
-    if (missing.size > 0) throw new DomainError('validation', `種類が分からない科目があります（${[...missing].join('、')}）。下見で種類を選んでから取り込んでください。`);
+    if (missing.size > 0) throw new DomainError('validation', `種類が分からない科目があります（${[...missing].join('、')}）。プレビューで種類を選んでから取り込んでください。`);
     return out;
   }
 
@@ -1018,7 +1018,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const plan = { counts, accounts: accountsOut, keys: work.map((w) => `${w.action}:${w.j.key}:${w.target ?? ''}`) };
     const tokenNow = planToken(data, plan);
     if (dryRun) return { dryRun: true, counts, rows, newAccounts: accountsOut, planToken: tokenNow, encoding: parsed.encoding };
-    if (token !== tokenNow) throw new DomainError('conflict', '下見のあとで帳簿かファイルが変わりました。もう一度「下見を見る」から進めてください。');
+    if (token !== tokenNow) throw new DomainError('conflict', 'プレビューのあとで帳簿かファイルが変わりました。もう一度「プレビューを表示」から進めてください。');
     const settled = settleKinds(accountsOut, chosen, usage);
     const now = deps.clock();
     let added = 0;
@@ -1103,7 +1103,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const plan = { counts, accounts: accountsOut, total, rows: parsed.rows.map((r) => [r.account, r.sub, r.amountYen]) };
     const tokenNow = planToken(data, plan);
     if (dryRun) return { dryRun: true, counts, rows, newAccounts: accountsOut, planToken: tokenNow, encoding: parsed.encoding };
-    if (token !== tokenNow) throw new DomainError('conflict', '下見のあとで帳簿かファイルが変わりました。もう一度「下見を見る」から進めてください。');
+    if (token !== tokenNow) throw new DomainError('conflict', 'プレビューのあとで帳簿かファイルが変わりました。もう一度「プレビューを表示」から進めてください。');
     if (parsed.rows.length === 0) throw new DomainError('validation', '期首残高の行がありません。');
     if (total !== 0) throw new DomainError('validation', `借方と貸方の期首残高が合いません（差 ${yen(Math.abs(total))}）。弥生から書き出し直してください。`);
     const settled = settleKinds(accountsOut, chosen);

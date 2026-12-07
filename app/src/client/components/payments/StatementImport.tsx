@@ -162,7 +162,7 @@ function CsvStatementImport({ onDone, onCancel }: { onDone: (added: number) => v
           </fieldset>
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="accounting-import-check">
-              {busy && !plan ? '下見を作成中…' : '下見を見る（まだ取り込みません）'}
+              {busy && !plan ? 'プレビューを作成中…' : 'プレビューを表示（まだ取り込みません）'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
               キャンセル
@@ -182,7 +182,7 @@ function PlanView({ plan, unit, busy, onCommit, onBack, backLabel }: { plan: Sta
   const folded = plan.rows.filter((r) => r.action === 'duplicate' || r.action === 'withdrawal');
   return (
     <section className="pay-section" aria-labelledby="pay-plan-title">
-      <h3 id="pay-plan-title">下見の結果</h3>
+      <h3 id="pay-plan-title">プレビューの結果</h3>
       <p className="status info" role="status">
         新しい入金 {plan.counts.new} 件 · 取り込み済み {plan.counts.duplicate} 件 · 出金 {plan.counts.withdrawal} 件 · 読めない行 {plan.counts.unreadable} 件
       </p>
@@ -296,7 +296,7 @@ function BankStatementImport({ onDone, onCancel }: { onDone: (added: number) => 
       {!plan && (
         <div className="actions">
           <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="accounting-bank-check">
-            {busy ? '銀行から読んでいます…' : '銀行から読んで下見を見る（まだ取り込みません）'}
+            {busy ? '銀行から読んでいます…' : '銀行から読んでプレビューを表示（まだ取り込みません）'}
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
             キャンセル

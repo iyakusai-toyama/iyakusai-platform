@@ -253,7 +253,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
           )}
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || selected.length === 0}>
-              {preview ? '下見を作り直す' : `選んだ ${selected.length} 件の下見を作成`}
+              {preview ? 'プレビューを作り直す' : `選んだ ${selected.length} 件のプレビューを作成`}
             </button>
             {selected.length === 0 && <span className="hint">解除する権限を選んでください。</span>}
           </div>
@@ -287,7 +287,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
               <span>{error.text}</span>
               {error.stale && (
                 <button type="button" className="secondary" onClick={() => void makePreview()}>
-                  下見を作り直す
+                  プレビューを作り直す
                 </button>
               )}
             </div>

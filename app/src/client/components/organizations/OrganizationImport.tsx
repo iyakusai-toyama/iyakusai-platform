@@ -216,13 +216,13 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
 
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="org-import-check">
-              {busy && !plan ? '下見を作成中…' : '下見を見る（まだ書き込みません）'}
+              {busy && !plan ? 'プレビューを作成中…' : 'プレビューを表示（まだ書き込みません）'}
             </button>
           </div>
 
           {plan && (
             <section aria-labelledby="org-import-plan">
-              <h3 id="org-import-plan">下見の結果</h3>
+              <h3 id="org-import-plan">プレビューの結果</h3>
               <p className="status info" role="status">
                 新規 {plan.create} 件 · 更新 {plan.update} 件 · 飛ばす {plan.skip} 件
               </p>

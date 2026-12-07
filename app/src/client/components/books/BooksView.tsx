@@ -139,7 +139,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       </>
     ),
   },
-  { key: 'conversion', label: '単式への切り替えの下見', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかを下見し、合わない仕訳の扱いを決めます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
+  { key: 'conversion', label: '単式への切り替えのプレビュー', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '帳簿を単式に切り替える前に、今の仕訳がどう移るかをプレビューし、合わない仕訳の扱いを決めます（切り替えまでの画面）。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
 ];
 
 export function parseBooksSection(value: string | undefined): BooksSection | null {

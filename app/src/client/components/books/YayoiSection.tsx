@@ -308,12 +308,12 @@ function ImportForm({ onImported }: { onImported: () => void }) {
       {!preview ? (
         <div className="actions">
           <button type="button" disabled={busy || !file} onClick={() => void send(true)} data-testid="yayoi-preview">
-            {busy ? '読んでいます…' : file ? '下見を見る' : 'ファイルを選んでください'}
+            {busy ? '読んでいます…' : file ? 'プレビューを表示' : 'ファイルを選んでください'}
           </button>
         </div>
       ) : (
         <div className="books-preview" data-testid="yayoi-preview-result">
-          <h4>下見</h4>
+          <h4>プレビュー</h4>
           <ul className="books-counts">
             {kind === 'journals' ? (
               <>
