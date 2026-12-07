@@ -207,7 +207,7 @@ export function validateTxInput(input: unknown): TxInput {
     sourceRef: ref(o.sourceRef, LEDGER_LIMITS.sourceRef, '元の番号', 'sourceRef'),
   };
   const absent = (field: 'accountId' | 'toAccountId' | 'categoryId' | 'toCategoryId', label: string) => {
-    if (!none(o[field])) fail(field, `${TX_KIND_LABELS[kind]}には${label}を入れません。`);
+    if (!none(o[field])) fail(field, `${TX_KIND_LABELS[kind]}には${label}を入力しません。`);
   };
   if (kind === 'income' || kind === 'expense') {
     out.accountId = accountRef(o.accountId, 'accountId', kind === 'income' ? '入金した口座を選んでください。' : '支払った口座を選んでください。');
@@ -235,7 +235,7 @@ export function validateItemInput(input: unknown): ItemInput {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '一覧の項目の形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const kind = oneOf(o.kind, ITEM_KINDS, 'kind', '未収・未払のどちらかを選んでください。');
-  if (kind !== 'receivable' && kind !== 'payable') return fail('kind', `${ITEM_KIND_LABELS[kind]}はまだ入れられません。`);
+  if (kind !== 'receivable' && kind !== 'payable') return fail('kind', `${ITEM_KIND_LABELS[kind]}はまだ登録できません。`);
   const ownerRef = ref(o.ownerRef, LEDGER_LIMITS.ownerRef, '持ち主の番号', 'ownerRef');
   if (ownerRef === null) return fail('ownerRef', '持ち主の番号を入力してください。');
   return {
@@ -255,7 +255,7 @@ export function validateItemInput(input: unknown): ItemInput {
 /** The reason of a change: required (細則草案 第10条: 訂正の内容・理由・訂正者・訂正日 を残す). */
 export function validateReason(value: unknown): string {
   const reason = oneLine(value, LEDGER_LIMITS.reason, '理由', 'reason');
-  if (!reason) return fail('reason', '直す・取り消す理由を書いてください。');
+  if (!reason) return fail('reason', '変更する・取り消す理由を書いてください。');
   return reason;
 }
 

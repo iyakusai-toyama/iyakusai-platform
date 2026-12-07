@@ -43,7 +43,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
       <label>
         2 人目の確認が要る金額（円以上）
         <input type="text" inputMode="numeric" autoComplete="off" value={checkYen} onChange={(e) => setCheckYen(e.target.value)} aria-invalid={error?.field === 'checkYen'} data-testid="cash-settings-check" />
-        <span className="hint">この金額以上の出し入れは、立ち会った人がアプリで確認するまで「確認待ち」になります。変えても、すでに入れた出し入れはそのときの金額のままです。</span>
+        <span className="hint">この金額以上の出し入れは、立ち会った人がアプリで確認するまで「確認待ち」になります。変えても、すでに登録した出し入れはそのときの金額のままです。</span>
       </label>
       {error?.field === 'checkYen' && (
         <p className="field-error" role="alert">
@@ -52,7 +52,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
       )}
       <fieldset className="cash-accounts">
         <legend>現金の口座</legend>
-        <p className="hint">金庫・釣り銭など、現金として出し入れを入れる口座。選ばないあいだは、科目名に「現金」が入る口座です。</p>
+        <p className="hint">金庫・釣り銭など、現金として出し入れを登録する口座。選ばないあいだは、科目名に「現金」が入る口座です。</p>
         {screen.moneyAccounts.map((a) => (
           <label key={a.accountId} className="checkbox">
             <input type="checkbox" checked={ids.includes(a.accountId)} onChange={(e) => setIds((now) => (e.target.checked ? [...now, a.accountId] : now.filter((x) => x !== a.accountId)))} data-testid={`cash-settings-account-${a.accountId}`} />

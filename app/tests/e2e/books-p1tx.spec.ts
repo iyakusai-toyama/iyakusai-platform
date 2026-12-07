@@ -128,7 +128,7 @@ test('a transaction the claims made: changed on their screen (the buttons say wh
   await pane.getByTestId('tx-recategorize-category').selectOption({ label: '事務用品費' });
   await pane.getByTestId('tx-reason-input').fill('文具だった');
   await pane.getByTestId('tx-confirm').click();
-  await expect(page.getByRole('status').filter({ hasText: '科目を直しました' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '科目を変更しました' })).toBeVisible();
   await expect(pane).toContainText('事務用品費');
   await pane.getByTestId('tx-revisions').locator('summary').click();
   await expect(pane.getByTestId('tx-revisions')).toContainText('科目: 消耗品費 → 事務用品費');

@@ -111,7 +111,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
             )}
             {p.unencodable.length > 0 && (
               <div className="status error" role="alert">
-                弥生が読めない文字があります。仕訳を直してから書き出してください。
+                弥生が読めない文字があります。仕訳を修正してから書き出してください。
                 <ul>
                   {p.unencodable.map((u, i) => (
                     <li key={i}>
@@ -140,7 +140,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
             {p.changed.length > 0 && (
               <div className="books-changed" data-testid="yayoi-changed">
                 <h4>弥生で手で直す仕訳（{p.changed.length} 件）</h4>
-                <p className="hint">書き出したあとで直したか取り消した仕訳です。二重にならないよう、もう一度は書き出しません。弥生の同じ仕訳（摘要に番号があります）を直したら「弥生で直した」を押してください。</p>
+                <p className="hint">書き出したあとで変更したか取り消した仕訳です。二重にならないよう、もう一度は書き出しません。弥生の同じ仕訳（摘要に番号があります）を直したら「弥生で直した」を押してください。</p>
                 <ul className="pay-plan">
                   {p.changed.map((c) => (
                     <li key={c.id}>
@@ -181,7 +181,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
       </section>
       <section className="books-report" aria-labelledby="yayoi-in">
         <h3 id="yayoi-in">弥生から取り込む</h3>
-        <p className="hint">弥生会計だけで記帳した仕訳を、帳簿にも入れます。弥生会計から「弥生インポート形式」で書き出したファイルを選んでください。もう帳簿にある仕訳（ここから書き出した仕訳を含む）は入りません。</p>
+        <p className="hint">弥生会計だけで記帳した仕訳を、帳簿にも登録します。弥生会計から「弥生インポート形式」で書き出したファイルを選んでください。もう帳簿にある仕訳（ここから書き出した仕訳を含む）は入りません。</p>
         <ImportForm
           onImported={() => {
             reload();
@@ -325,7 +325,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
                     そのうち、ここで記帳した仕訳と同じ取引 <strong>{preview.counts.replaces} 件</strong>（ここの仕訳を取り消して、弥生の仕訳に置き換えます）
                   </li>
                 )}
-                <li>もう帳簿にある仕訳 {preview.counts.duplicate} 件（入れません）</li>
+                <li>もう帳簿にある仕訳 {preview.counts.duplicate} 件（登録しません）</li>
                 <li>ここから書き出した仕訳 {preview.counts.ours} 件（弥生の伝票番号だけ控えます）</li>
               </>
             ) : (
@@ -333,7 +333,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
                 期首残高の行 <strong>{preview.counts.new} 行</strong>
               </li>
             )}
-            {problems.length > 0 && <li className="books-over">読めない行 {problems.length} 行（入れません）</li>}
+            {problems.length > 0 && <li className="books-over">読めない行 {problems.length} 行（登録しません）</li>}
             <li className="hint">文字コード: {preview.encoding === 'shift_jis' ? 'Shift_JIS（弥生の標準）' : 'UTF-8'}</li>
           </ul>
           {replaced.length > 0 && (
@@ -377,7 +377,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
             <fieldset className="books-forms books-kind-pick" data-testid="yayoi-kinds">
               <legend>種類を選んでほしい科目</legend>
               <p className="hint">
-                名前から種類が分からない科目と、名前と使われ方が食い違う科目（名前は「〜費用」なのに入金にだけ使われている、など）です。種類を選ぶと取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で直せます。
+                名前から種類が分からない科目と、名前と使われ方が食い違う科目（名前は「〜費用」なのに入金にだけ使われている、など）です。種類を選ぶと取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で変更できます。
               </p>
               {unknownNames.map((n) => (
                 <label key={n} className="books-kind-line">
@@ -401,7 +401,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
           )}
           {newAccounts.length > 0 && (
             <details className="books-more" data-testid="yayoi-new-accounts">
-              <summary>帳簿にまだない科目 {newAccounts.length} 件を足します</summary>
+              <summary>帳簿にまだない科目 {newAccounts.length} 件を追加します</summary>
               <ul className="pay-plan">
                 {listed.map((a) => {
                   const k = kindOf(a);

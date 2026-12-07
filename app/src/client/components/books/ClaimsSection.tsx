@@ -134,7 +134,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
       return (
         <div className="detail-placeholder">
           <h2>申請を選択</h2>
-          <p>{me.canView ? '一覧から選ぶと、ここで中身と領収書を確かめて承認できます。' : '一覧から選ぶと、ここで状況と領収書を見られます。'}</p>
+          <p>{me.canView ? '一覧から選ぶと、ここで中身と領収書を確認して承認できます。' : '一覧から選ぶと、ここで状況と領収書を見られます。'}</p>
         </div>
       );
     }
@@ -355,7 +355,7 @@ function ClaimForm({
 
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="claim-form">
-      <h2>{editing ? `${editing.number} を直して出し直す` : '立替精算を申請する'}</h2>
+      <h2>{editing ? `${editing.number} を修正して再提出` : '立替精算を申請する'}</h2>
       {editing?.state === 'rejected' && editing.note && (
         <p className="status warning" role="note">
           差し戻しの理由: {editing.note}
@@ -419,7 +419,7 @@ function ClaimForm({
         files={files}
         onFiles={setFiles}
         max={Math.max(0, BOOKS_LIMITS.receipts - (editing?.receipts.length ?? 0))}
-        hint={editing ? '付いている領収書はそのまま残ります。足すものだけ選んでください。' : undefined}
+        hint={editing ? '付いている領収書はそのまま残ります。追加するものだけ選んでください。' : undefined}
         testId="claim-files"
       />
       {error && error.field === null && (
@@ -481,7 +481,7 @@ function ClaimPane({
       setAsking(null);
       setNote('');
       // Approved or sent back: the next claim waiting opens, under a short line of what was done to this one.
-      if (path === 'approve') onDecided(done, `${c.number} を承認して帳簿に入れました。`);
+      if (path === 'approve') onDecided(done, `${c.number} を承認して帳簿に登録しました。`);
       else if (path === 'reject') onDecided(done, `${c.number} を差し戻しました。`);
       else onChanged(done);
     } catch (err) {
@@ -519,7 +519,7 @@ function ClaimPane({
       {c.state === 'rejected' && c.note && (
         <p className="status warning" role="note">
           差し戻しの理由: {c.note}
-          {c.mine && '（直して出し直してください）'}
+          {c.mine && '（修正して再提出してください）'}
         </p>
       )}
       <Facts
@@ -575,7 +575,7 @@ function ClaimPane({
             reasonForm('差し戻しの理由（申請した人に見えます）', '差し戻す', 'reject', `${c.number} を差し戻しました。`, true)
           ) : (
             <div className="actions">
-              <button type="button" disabled={busy || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に入れました。「返金待ち」から返金できます。`)} data-testid="claim-approve">
+              <button type="button" disabled={busy || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に登録しました。「返金待ち」から返金できます。`)} data-testid="claim-approve">
                 承認して帳簿に登録
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setAsking('reject')}>
@@ -603,7 +603,7 @@ function ClaimPane({
 
       {c.imported && (
         <p className="hint" data-testid="claim-imported-note">
-          アプリで申請する前の立替を、帳簿の仕訳（立替 {c.imported.accrualRef}・返金 {c.imported.paymentRef}）から記録したものです。ここでは取り消せません。直すときは帳簿の仕訳を直してください。
+          アプリで申請する前の立替を、帳簿の仕訳（立替 {c.imported.accrualRef}・返金 {c.imported.paymentRef}）から記録したものです。ここでは取り消せません。修正するときは帳簿の仕訳を修正してください。
         </p>
       )}
 
@@ -700,7 +700,7 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
     try {
       const res = await api<{ totalYen: number; claims: ClaimView[] }>('POST', '/api/books/claims/pay', { paidOn, moneyAccountId: moneyId, claims: chosen.map((c) => ({ id: c.id, expectedVersion: c.version })) });
       setPicked(new Set());
-      onPaid(`${res.claims.length} 件（${yen(res.totalYen)}）を返金済みにして、帳簿に入れました。`);
+      onPaid(`${res.claims.length} 件（${yen(res.totalYen)}）を返金済みにして、帳簿に登録しました。`);
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -779,13 +779,13 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
         {refunds && (
           <div className="books-transfer">
             {data.refundAvailable === false ? (
-              <span className="hint">返金先を保存する仕組みがサーバーで準備できていないため、総合振込のファイルは作れません。</span>
+              <span className="hint">返金先を保存する仕組みがサーバーで準備できていないため、総合振込のファイルは作成できません。</span>
             ) : transferable.length > 0 ? (
               <a className="button secondary" href={`/api/books/claims/transfer-file?claims=${transferable.map((c) => encodeURIComponent(c.id)).join(',')}`} download data-testid="claims-transfer-file">
                 総合振込のファイル（{new Set(transferable.map((c) => c.claimantId)).size} 人・{yen(transferable.reduce((s, c) => s + c.amountYen, 0))}）
               </a>
             ) : (
-              <span className="hint">振込で受け取る人の申請を選ぶと、総合振込のファイルを作れます。</span>
+              <span className="hint">振込で受け取る人の申請を選ぶと、総合振込のファイルを作成できます。</span>
             )}
             <span className="hint">
               GMO あおぞらネット銀行の「総合振込」に読み込む CSV です。振り込んだあとで「返金済みにする」を押してください。

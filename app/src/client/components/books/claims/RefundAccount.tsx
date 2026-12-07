@@ -71,7 +71,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
       if (res.account) onSaved(res.account);
     } catch (err) {
       const f = failureOf(err);
-      setError({ message: f.conflict ? `${f.message}（別の画面で直されています。開き直してください）` : f.message, field: f.field });
+      setError({ message: f.conflict ? `${f.message}（別の画面で変更されています。開き直してください）` : f.message, field: f.field });
     } finally {
       setBusy(false);
     }

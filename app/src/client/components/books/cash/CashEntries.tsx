@@ -43,7 +43,7 @@ export function CashEntries({ screen, onChanged }: { screen: CashScreen; onChang
       {screen.me.canEdit ? (
         <EntryForm screen={screen} onSaved={onChanged} />
       ) : (
-        <p className="hint">現金の出し入れを入れるには「会計の確定」の権限が要ります。立ち会った人として選ばれたら、上の「確認待ち」で確認できます。</p>
+        <p className="hint">現金の出し入れを登録するには「会計の確定」の権限が要ります。立ち会った人として選ばれたら、上の「確認待ち」で確認できます。</p>
       )}
       <section className="cash-block" aria-labelledby="cash-list-head">
         <h3 id="cash-list-head">{`${screen.fiscalYear}年度の出し入れ`}</h3>
@@ -105,7 +105,7 @@ function EntryRow({ entry: e, cashIds, onChanged }: { entry: CashEntryView; cash
             {`・${e.number}`}
           </span>
           <span className="cash-sub">
-            {`入れた人 ${e.enteredByName}`}
+            {`登録した人 ${e.enteredByName}`}
             {e.witnessName && `・立ち会った人 ${e.witnessName}`}
             {e.state === 'confirmed' && `（確認済み）`}
           </span>
@@ -120,7 +120,7 @@ function EntryRow({ entry: e, cashIds, onChanged }: { entry: CashEntryView; cash
               <button type="button" className="cash-confirm-button" onClick={() => void confirm()} disabled={busy} data-testid="cash-confirm">
                 {busy ? '確認中…' : `${yen(e.amountYen)}を確認する`}
               </button>
-              <ReasonAction label="差し戻す" doing="差し戻し中…" placeholderHint="例：金額が違う。差し戻すと帳簿から取り消され、入れた人が入れ直します。" run={withReason('return')} testId="cash-return" />
+              <ReasonAction label="差し戻す" doing="差し戻し中…" placeholderHint="例：金額が違う。差し戻すと帳簿から取り消され、登録した人が登録し直します。" run={withReason('return')} testId="cash-return" />
             </>
           )}
           {e.canVoid && <ReasonAction label="取り消す" doing="取り消し中…" placeholderHint="例：金額の打ち間違い。取引は消えずに「取り消し」として残ります。" run={withReason('void')} testId="cash-void" />}
@@ -156,7 +156,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
   const [saved, setSaved] = useState<CashEntryView | null>(null);
 
   if (usable.length === 0) {
-    return <p className="status warning">現金の口座がありません。「設定」で現金の口座を選ぶか、「科目と設定」で口座（現金・預金）の科目を足してください。</p>;
+    return <p className="status warning">現金の口座がありません。「設定」で現金の口座を選ぶか、「科目と設定」で口座（現金・預金）の科目を追加してください。</p>;
   }
 
   const amountYen = parseYen(amount);
@@ -210,7 +210,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
 
   return (
     <form className="pay-form cash-form" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="cash-form-head" data-testid="cash-form">
-      <h3 id="cash-form-head">出し入れを入れる</h3>
+      <h3 id="cash-form-head">出し入れを登録する</h3>
       <fieldset className="cash-kinds">
         <legend>区分</legend>
         {KINDS.map((k) => (
@@ -321,7 +321,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
       )}
       {saved && (
         <p className="status ok" role="status" data-testid="cash-saved">
-          {saved.state === 'pending' ? `${yen(saved.amountYen)}を入れました（${saved.number}）。${saved.witnessName}さんの確認を待っています。` : `${yen(saved.amountYen)}を入れました（${saved.number}）。`}
+          {saved.state === 'pending' ? `${yen(saved.amountYen)}を登録しました（${saved.number}）。${saved.witnessName}さんの確認を待っています。` : `${yen(saved.amountYen)}を登録しました（${saved.number}）。`}
         </p>
       )}
       <div className="actions">

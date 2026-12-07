@@ -232,10 +232,10 @@ export function validateCashEntry(input: unknown): CashEntryInput {
   if (k === 'move') {
     out.toAccountId = accountRef(o.toAccountId, 'toAccountId', '移す先の口座を選んでください。');
     if (out.toAccountId === out.accountId) fail('toAccountId', '移す元と先に同じ口座は選べません。');
-    if (!none(o.categoryId)) fail('categoryId', '移動には科目を入れません。');
+    if (!none(o.categoryId)) fail('categoryId', '移動には科目を入力しません。');
   } else {
     out.categoryId = accountRef(o.categoryId, 'categoryId', '科目を選んでください。');
-    if (!none(o.toAccountId)) fail('toAccountId', `${CASH_KIND_LABELS[k]}には移す先の口座を入れません。`);
+    if (!none(o.toAccountId)) fail('toAccountId', `${CASH_KIND_LABELS[k]}には移す先の口座を入力しません。`);
   }
   return out;
 }

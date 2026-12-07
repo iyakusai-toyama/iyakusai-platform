@@ -191,7 +191,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   await expect(view).toContainText('切り替えは委員長の承認のもとサーバーで行います（この画面では切り替えません）');
   // A mismatch the screen cannot fix says where to fix it, with its old journal's lines.
   const unbalanced = view.getByTestId('conv-mismatch-J-000905');
-  await expect(unbalanced).toContainText('帳簿でこの仕訳を直してください');
+  await expect(unbalanced).toContainText('帳簿でこの仕訳を修正してください');
   await expect(unbalanced.locator('tbody tr')).toHaveCount(2);
   await expect(unbalanced.getByRole('button')).toHaveCount(0);
   await expect(unbalanced.locator('.conv-card-head')).not.toContainText('決済');
@@ -232,7 +232,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
 
   // 3. A proposal: open it, read it, これでよい.
   const proposal = view.getByTestId('conv-pair-J-000910');
-  await expect(proposal.locator('.pay-badge')).toHaveText('案（まだ確かめていません）');
+  await expect(proposal.locator('.pay-badge')).toHaveText('案（まだ確認していません）');
   await proposal.locator('summary').click();
   await expect(proposal).toContainText('合成の茶菓');
   await proposal.getByTestId('conv-pair-ok').click();

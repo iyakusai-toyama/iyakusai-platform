@@ -103,7 +103,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
-  conflict: { code: 'conflict', message: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。' },
+  conflict: { code: 'conflict', message: 'ほかの人が先に変更しました。再読み込みしてから、もう一度操作してください。' },
   voided: { code: 'conflict', message: 'この仕訳は取り消されています。' },
   not_voided: { code: 'conflict', message: 'この仕訳は取り消されていません。再読み込みしてください。' },
   unbalanced: { code: 'validation', message: '借方と貸方の合計が合いません。' },
@@ -111,7 +111,7 @@ const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message:
   account_inactive: { code: 'validation', message: '使わない設定の科目は選べません。科目の設定で「使う」に戻してください。' },
   account_taken: { code: 'conflict', message: '同じ科目名・補助科目の科目がもうあります。' },
   claim_state: { code: 'conflict', message: 'この申請は、ほかの人が先に状態を変えました。再読み込みしてください。' },
-  not_editable: { code: 'conflict', message: 'この操作はここではできません（立替精算・入金確認・弥生から来た仕訳は、それぞれの画面で直します。使われている科目の名前は変えられません）。' },
+  not_editable: { code: 'conflict', message: 'この操作はここではできません（立替精算・入金確認・弥生から来た仕訳は、それぞれの画面で修正します。使われている科目の名前は変えられません）。' },
   receipts_full: { code: 'validation', message: `領収書は ${BOOKS_LIMITS.receipts} 枚までです。` },
   claim_account_unset: { code: 'validation', message: '設定で「立替精算で使う科目」を選んでから承認してください。' },
   deposit_booked: { code: 'conflict', message: 'この入金はもう帳簿に入っています。再読み込みしてください。' },
@@ -244,7 +244,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       case 'receipt_added':
         return `領収書を付けました（${s('name')}）`;
       case 'receipt_removed':
-        return `領収書を外しました（${s('name')}）`;
+        return `領収書を削除しました（${s('name')}）`;
       case 'receipt_moved':
         return `領収書を ${s('from')} から移しました`;
       default:
@@ -820,7 +820,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const plan = exportPlan(body.fiscalYear, body.to ?? null);
     if (plan.count === 0) throw new DomainError('validation', '弥生へ書き出す仕訳がありません（すべて書き出し済みです）。');
     if (plan.count !== body.expectedCount) throw new DomainError('conflict', '書き出す仕訳の数が変わりました（ほかの人が記帳しました）。再読み込みしてから、もう一度書き出してください。');
-    if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。仕訳を直してから書き出してください。`);
+    if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。仕訳を修正してから書き出してください。`);
     if (plan.rows > BOOKS_LIMITS.yayoiRows) throw new DomainError('validation', `一度に書き出せるのは ${BOOKS_LIMITS.yayoiRows} 行までです。日付で区切って書き出してください。`);
     const b = books();
     const lines = store.linesOf(plan.journals.map((j) => j.id));
@@ -1091,7 +1091,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const rows: YayoiImportRow[] = parsed.problems.map((p) => ({ line: p.line, action: 'unreadable', date: null, amountYen: null, memo: '', reason: p.reason }));
     const newAccounts = new Map<string, { name: string; sub: string; kind: ReturnType<typeof guessAccount> }>();
     for (const r of parsed.rows) {
-      rows.push({ line: r.line, action: 'new', date: r.date, amountYen: r.amountYen, memo: `${r.account}${r.sub ? `（${r.sub}）` : ''}`, reason: r.amountYen === 0 ? '残高 0（入れません）' : '' });
+      rows.push({ line: r.line, action: 'new', date: r.date, amountYen: r.amountYen, memo: `${r.account}${r.sub ? `（${r.sub}）` : ''}`, reason: r.amountYen === 0 ? '残高 0（登録しません）' : '' });
       // 弥生 lists every 科目 of its template, most of them at 0 (土地, 自己株式…): those add no account here.
       if (r.amountYen !== 0 && !store.accountByName(r.account, r.sub)) newAccounts.set(`${r.account}\u001f${r.sub}`, { name: r.account, sub: r.sub, kind: kindOfNew(r.account) });
     }

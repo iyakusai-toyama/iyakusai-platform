@@ -46,7 +46,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
               <ReportDayField label="この日の終わり" value={r.asOf} onChange={setAsOf} testId="ledger-rep-asof" />
             </div>
             {r.balances.length === 0 ? (
-              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を足してください。</p>
+              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>
             ) : (
               <table className="books-table" data-testid="ledger-rep-balances">
                 <caption className="sr-only">{`${r.asOf} の終わりの口座ごとの残高`}</caption>
@@ -63,7 +63,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                     <tr key={b.accountId}>
                       <th scope="row">
                         {b.title}
-                        {b.balanceYen < 0 && <span className="ledger-rep-sub ledger-rep-warn">マイナスです。入れ忘れの取引か借越がないか確かめてください。</span>}
+                        {b.balanceYen < 0 && <span className="ledger-rep-sub ledger-rep-warn">マイナスです。入れ忘れの取引か借越がないか確認してください。</span>}
                       </th>
                       <Num label="残高">
                         <strong>{money(b.balanceYen)}</strong>
@@ -324,7 +324,7 @@ function ReportBudgetEditor({ report, onCancel, onSaved }: { report: LedgerRepor
       }}
       data-testid="ledger-rep-budget-form"
     >
-      <p className="hint">{`${report.fiscalYear}年度の予算を科目ごとに入れます。空の科目は予算なしになります。`}</p>
+      <p className="hint">{`${report.fiscalYear}年度の予算を科目ごとに入力します。空の科目は予算なしになります。`}</p>
       {group('income')}
       {group('expense')}
       {error && (

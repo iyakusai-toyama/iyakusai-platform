@@ -282,7 +282,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
             ) : (
               <div className="list-empty">
                 <p>{year}年度の仕訳はまだありません。</p>
-                {me.canEdit && <p className="hint">「記帳する」から入れるか、「弥生会計連携」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
+                {me.canEdit && <p className="hint">「記帳する」から入力するか、「弥生会計連携」の画面で弥生の仕訳と期首残高を取り込めます。</p>}
               </div>
             )}
           </div>
@@ -352,8 +352,8 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
       {/* 直す・取り消す at the head: the facts, the lines and the receipts run longer than a screen. */}
       {canEdit && (
         <section className="pay-section books-pane-actions" aria-label="仕訳の操作">
-          {j.source === 'claim' && <p className="hint">立替精算から入った仕訳です。直すときは立替精算の画面で承認や返金を取り消してください。</p>}
-          {!j.voided && j.entry === null && j.source !== 'claim' && <p className="hint">この仕訳はここでは直せません（複合仕訳・弥生や入金確認から来た仕訳）。取り消して記帳し直すか、弥生で直して取り込み直してください。</p>}
+          {j.source === 'claim' && <p className="hint">立替精算から入った仕訳です。修正するときは立替精算の画面で承認や返金を取り消してください。</p>}
+          {!j.voided && j.entry === null && j.source !== 'claim' && <p className="hint">この仕訳はここでは編集できません（複合仕訳・弥生や入金確認から来た仕訳）。取り消して記帳し直すか、弥生で直して取り込み直してください。</p>}
           {j.voided ? (
             (j.source === 'manual' || j.source === 'yayoi') && (
               <div className="actions">

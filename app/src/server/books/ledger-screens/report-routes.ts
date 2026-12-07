@@ -82,7 +82,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
 
   const openingText = (r: RevisionRow): string => {
     const at = (v: Record<string, unknown> | null) => (v && typeof v.onDate === 'string' && typeof v.amountYen === 'number' ? `${v.onDate} の始まり ${yen(v.amountYen)}` : '');
-    return r.action === 'created' ? `期首を入れました（${at(r.after)}）` : `期首を直しました（${at(r.before)} → ${at(r.after)}）`;
+    return r.action === 'created' ? `期首を入力しました（${at(r.after)}）` : `期首を変更しました（${at(r.before)} → ${at(r.after)}）`;
   };
 
   const closedText = (r: RevisionRow): string => {

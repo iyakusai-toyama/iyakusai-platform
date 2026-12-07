@@ -36,16 +36,16 @@ import './conversion.css';
 const REASONS: Record<MismatchReason, { title: string; how: string }> = {
   unpaired_settlement: { title: '組めない決済', how: '組む発生を選ぶか、組まずに収入・支出の科目を選んでください。' },
   opening_category: { title: '期首の項目の科目', how: '期首の残高を未収・未払の項目にするための、収入・支出の科目を選んでください。' },
-  decision_invalid: { title: '決めた扱いが合わない', how: '扱いを選び直すか、決定を外してください。' },
-  unknown_account: { title: '一覧に無い科目', how: 'この画面では直せません。科目と設定で科目を確かめるか、帳簿でこの仕訳を直してください。' },
-  bad_line: { title: '行の形が正しくない', how: 'この画面では直せません。帳簿でこの仕訳を直してください。' },
-  unbalanced: { title: '借方と貸方の合計が合わない', how: 'この画面では直せません。帳簿でこの仕訳を直してください。' },
-  mixed_reclass: { title: '収入と支出が混ざった振替', how: 'この画面では直せません。帳簿で、収入どうし・支出どうしの振替に分けてください。' },
-  same_account: { title: '同じ口座・同じ科目どうし', how: 'この画面では直せません。帳簿でこの仕訳を直すか、取り消してください。' },
-  split_ambiguous: { title: '分け方が決まらない', how: 'この画面では直せません。帳簿で、口座の行（科目の行）ごとの仕訳に分けてください。' },
-  list_shape: { title: '立替金などを含む形が決まらない', how: 'この画面では直せません。帳簿で、発生（費用と立替金など）と決済（立替金などと口座）の仕訳に分けてください。' },
-  opening_shape: { title: '収入・支出の科目の期首残高', how: 'この画面では直せません。科目と設定の期首残高で直してください。' },
-  before_opening: { title: '期首より前の日付', how: 'この画面では直せません。帳簿でこの仕訳の日付を確かめてください。' },
+  decision_invalid: { title: '決めた扱いが合わない', how: '扱いを選び直すか、決定を解除してください。' },
+  unknown_account: { title: '一覧に無い科目', how: 'この画面では修正できません。科目と設定で科目を確認するか、帳簿でこの仕訳を修正してください。' },
+  bad_line: { title: '行の形が正しくない', how: 'この画面では修正できません。帳簿でこの仕訳を修正してください。' },
+  unbalanced: { title: '借方と貸方の合計が合わない', how: 'この画面では修正できません。帳簿でこの仕訳を修正してください。' },
+  mixed_reclass: { title: '収入と支出が混ざった振替', how: 'この画面では修正できません。帳簿で、収入どうし・支出どうしの振替に分けてください。' },
+  same_account: { title: '同じ口座・同じ科目どうし', how: 'この画面では修正できません。帳簿でこの仕訳を修正するか、取り消してください。' },
+  split_ambiguous: { title: '分け方が決まらない', how: 'この画面では修正できません。帳簿で、口座の行（科目の行）ごとの仕訳に分けてください。' },
+  list_shape: { title: '立替金などを含む形が決まらない', how: 'この画面では修正できません。帳簿で、発生（費用と立替金など）と決済（立替金などと口座）の仕訳に分けてください。' },
+  opening_shape: { title: '収入・支出の科目の期首残高', how: 'この画面では修正できません。科目と設定の期首残高で修正してください。' },
+  before_opening: { title: '期首より前の日付', how: 'この画面では修正できません。帳簿でこの仕訳の日付を確認してください。' },
 };
 
 /** The reasons a person can settle here first, then the ones the books have to fix. */
@@ -186,7 +186,7 @@ export function ConversionSection() {
     if (sameDecision(d, sd)) return null;
     return (
       <p className="conv-decided" data-testid="conv-pending">
-        {d ? <>決めた扱い（保存していません）：{decisionText(d, p.plan, names, days)}</> : <>保存した扱いを外します（保存していません）：{decisionText(sd!, p.plan, names, days)}</>}
+        {d ? <>決めた扱い（保存していません）：{decisionText(d, p.plan, names, days)}</> : <>保存した扱いを解除します（保存していません）：{decisionText(sd!, p.plan, names, days)}</>}
       </p>
     );
   };
@@ -206,7 +206,7 @@ export function ConversionSection() {
     const settlement = account ? null : settlementFor(m.ref);
     const choosable = CHOOSABLE.has(m.reason) && (account !== null || settlement !== null);
     const [label, tone]: [string, Tone] = changed
-      ? [d ? '決めた（未保存）' : '外す（未保存）', 'partial']
+      ? [d ? '決めた（未保存）' : '解除する（未保存）', 'partial']
       : m.reason === 'decision_invalid'
         ? ['保存した扱いが合いません', 'short']
         : CHOOSABLE.has(m.reason)
@@ -271,7 +271,7 @@ export function ConversionSection() {
     const [label, tone]: [string, Tone] =
       pair.pairedBy === 'sum'
         ? !d
-          ? ['案（まだ確かめていません）', '']
+          ? ['案（まだ確認していません）', '']
           : asProposed
             ? ['これでよい（未保存）', 'partial']
             : d.kind === 'pair'
@@ -350,7 +350,7 @@ export function ConversionSection() {
     const item = items.get(ref) ?? null;
     const settlement = account ? null : settlementFor(ref);
     const shown = d ?? sd!;
-    const [label, tone]: [string, Tone] = !changed ? ['保存済み', 'paid'] : !d ? ['外す（未保存）', 'partial'] : !sd ? ['決めた（未保存）', 'partial'] : ['変えた（未保存）', 'partial'];
+    const [label, tone]: [string, Tone] = !changed ? ['保存済み', 'paid'] : !d ? ['解除する（未保存）', 'partial'] : !sd ? ['決めた（未保存）', 'partial'] : ['変えた（未保存）', 'partial'];
     return (
       <li key={key} className="conv-card" data-testid={`conv-decided-${ref}`}>
         <p className="conv-card-head">
@@ -480,7 +480,7 @@ export function ConversionSection() {
           {mismatchCount === 0 ? (
             <p className="status ok">合わない仕訳はありません。</p>
           ) : (
-            <p className="hint">変換で単式の取引に直せなかった仕訳です。選べるものはここで扱いを決め、下の「保存する」で保存します。科目を勝手に決めることはありません。</p>
+            <p className="hint">変換で単式の取引に直せなかった仕訳です。選べるものはここで扱いを決め、下の「決めた内容を保存する」で保存します。科目を勝手に決めることはありません。</p>
           )}
           {groups.map((g) => (
             <div key={g.reason} className="conv-group" data-testid={`conv-reason-${g.reason}`}>
@@ -500,8 +500,8 @@ export function ConversionSection() {
           ) : (
             <>
               <p className="hint">
-                決済（立替の返金など）に、合計が同じになる発生を組んだ案です。金額が偶然一致しただけの組もありうるので、開いて中身を確かめ、「これでよい」か「選び直す」を選んでください。
-                {proposals.length > 0 && ` まだ確かめていない案 ${unchecked} 件。`}
+                決済（立替の返金など）に、合計が同じになる発生を組んだ案です。金額が偶然一致しただけの組もありうるので、開いて中身を確認し、「これでよい」か「選び直す」を選んでください。
+                {proposals.length > 0 && ` まだ確認していない案 ${unchecked} 件。`}
               </p>
               <ul className="conv-cards">{p.plan.pairs.map(pairCard)}</ul>
             </>
@@ -539,7 +539,7 @@ export function ConversionSection() {
             </>
           )}
           <h4>科目の年度の合計の差</h4>
-          <p className="hint">未収・未払の一覧へ移った分や合わない仕訳の分だけ、古い帳簿と違います。違いを作った元の仕訳で内訳を確かめてください（収入は入った額、支出は出た額）。</p>
+          <p className="hint">未収・未払の一覧へ移った分や合わない仕訳の分だけ、古い帳簿と違います。違いを作った元の仕訳で内訳を確認してください（収入は入った額、支出は出た額）。</p>
           {p.categoryDiffs.length === 0 ? (
             <p className="hint">差はありません。</p>
           ) : (

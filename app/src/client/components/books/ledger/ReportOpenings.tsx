@@ -78,9 +78,9 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
         <>
           <section className="books-report" aria-labelledby="rep-openings-head">
             <h3 id="rep-openings-head">期首（口座の起点の残高）</h3>
-            <p className="ledger-rep-note">口座ごとに、ある日の始まりの残高を 1 つ入れます。その口座の取引は、この日より前の日付では入れられません。現金・預金の口座ごとに、通帳や金庫の残高と合わせてください。</p>
+            <p className="ledger-rep-note">口座ごとに、ある日の始まりの残高を 1 つ入力します。その口座の取引は、この日より前の日付では登録できません。現金・預金の口座ごとに、通帳や金庫の残高と合わせてください。</p>
             {o.accounts.length === 0 ? (
-              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を足してください。</p>
+              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>
             ) : (
               <ul className="ledger-rep-openings">
                 {o.accounts.map((a) => (
@@ -98,7 +98,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
                         )}
                         <span className="ledger-rep-sub">
                           {a.firstTxDate ? `最初の取引：${a.firstTxDate}` : 'まだ取引はありません'}
-                          {a.updatedAt && a.updatedByName && `・最後に直した人：${a.updatedByName}（${fmtDate(a.updatedAt)}）`}
+                          {a.updatedAt && a.updatedByName && `・最後に変更した人：${a.updatedByName}（${fmtDate(a.updatedAt)}）`}
                         </span>
                       </div>
                       {me.canEdit && editing !== a.accountId && (
@@ -139,7 +139,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
               {o.closedThrough ? (
                 <p>
                   <strong data-testid="ledger-rep-closed-through">{`${o.closedThrough} まで締めています。`}</strong>
-                  この日までの日付か発生日を持つ取引・未収・未払と期首は、作る・直す・取り消すができません。直すときは締めを外してから直し、もう一度締めます。
+                  この日までの日付か発生日を持つ取引・未収・未払と期首は、作成・修正・取り消しができません。修正するときは締めを解除してから修正し、もう一度締めます。
                 </p>
               ) : (
                 <p data-testid="ledger-rep-closed-through">締めていません。年度の決算が終わったら、その年度の最後の日まで締めると、数字があとで変わらなくなります。</p>
@@ -186,7 +186,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       return;
     }
     if (changing && reason.trim() === '') {
-      setError({ message: '直す理由を書いてください（あとで変更の記録に残ります）。', field: 'reason', conflict: false });
+      setError({ message: '変更する理由を書いてください（あとで変更の記録に残ります）。', field: 'reason', conflict: false });
       return;
     }
     setBusy(true);
@@ -228,7 +228,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       </label>
       {fieldError('amountYen')}
       <label>
-        {changing ? '直す理由（必須）' : '理由（はじめて入れるときは空でよい）'}
+        {changing ? '変更する理由（必須）' : '理由（はじめて入力するときは空でよい）'}
         <input type="text" autoComplete="off" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="ledger-rep-opening-reason" />
       </label>
       {fieldError('reason')}

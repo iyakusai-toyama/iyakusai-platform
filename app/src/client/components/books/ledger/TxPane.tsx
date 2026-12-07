@@ -79,14 +79,14 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
   /** 科目を直す: checked here first (an empty 先 or nothing changed would only be a bare refusal of the server). */
   const recategorize = () => {
     if (categoryId === (t.categoryId ?? '') && (t.kind !== 'reclass' || toCategoryId === (t.toCategoryId ?? ''))) {
-      setError({ message: '科目が今と同じです。直す先の科目を選んでください。', field: 'categoryId' });
+      setError({ message: '科目が今と同じです。変更先の科目を選んでください。', field: 'categoryId' });
       return;
     }
     if (t.kind === 'reclass' && !toCategoryId) {
       setError({ message: '付け替える先の科目を選んでください。', field: 'toCategoryId' });
       return;
     }
-    void act('recategorize', t.kind === 'reclass' ? { categoryId, toCategoryId } : { categoryId }, `${t.number} の科目を直しました。`);
+    void act('recategorize', t.kind === 'reclass' ? { categoryId, toCategoryId } : { categoryId }, `${t.number} の科目を変更しました。`);
   };
   const shownFields = ['reason', 'categoryId', 'toCategoryId'];
 
@@ -112,7 +112,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
       戻る
     </button>
   );
-  const linkedNote = data.link ? '明細の行と結び付いているので、取り消せません（先に明細との結び付けを外します）。' : null;
+  const linkedNote = data.link ? '明細の行と結び付いているので、取り消せません（先に明細との結び付けを解除します）。' : null;
   const blockedNote = t.editableHere ? null : t.editElsewhere;
   const closed = data.closedThrough && (t.date <= data.closedThrough || t.accrualDate <= data.closedThrough) ? data.closedThrough : null;
 
@@ -249,7 +249,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
               {linkedNote}
             </p>
           )}
-          {closed && <p className="hint">{closed} までは締めてあります。その日までの日付・発生日の取引は、締めを外すまで変えられません。</p>}
+          {closed && <p className="hint">{closed} までは締めてあります。その日までの日付・発生日の取引は、締めを解除するまで変えられません。</p>}
           {actions()}
         </section>
       )}
@@ -314,7 +314,7 @@ function Revisions({ items }: { items: TxRevisionView[] }) {
   if (items.length === 0) return null;
   return (
     <details className="books-history" data-testid="tx-revisions">
-      <summary>直した記録（{items.length} 件）</summary>
+      <summary>変更した記録（{items.length} 件）</summary>
       <ul className="ledger-tx-revisions">
         {items.map((r) => (
           <li key={r.id}>
