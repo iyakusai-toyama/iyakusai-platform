@@ -189,7 +189,7 @@ export function VoidItemForm({ line, id, onDone, onCancel, onReload }: FormProps
         {partly ? `「${lineName(line)}」の${line.kindLabel}の残り ${yen(now.openYen)} を取り消します。` : `「${lineName(line)}」の${line.kindLabel} ${yen(now.openYen)} を取り消します。`}
       </p>
       <p className="hint">
-        {`${payable ? '払う' : '受け取る'}必要がなくなったときに使います。取引は作りません。`}
+        {`${payable ? '払う' : '受け取る'}必要がなくなったときに使います（お金が動いたときは「清算済にする」）。取引は作りません。`}
         {partly
           ? `${paid} ${yen(now.settledYen)} はそのままで、この${line.kindLabel}の金額を ${yen(now.settledYen)} にします。`
           : `この${line.kindLabel}を一覧と科目（${line.categoryTitle}）の実績から外します。`}

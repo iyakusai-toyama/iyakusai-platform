@@ -130,7 +130,7 @@ export function DepositsPane({
       )
     ) : null;
 
-  if (!data.paymentsAvailable) return <p className="status error">入金確認を開けません。システム課に連絡してください。</p>;
+  if (!data.paymentsAvailable) return <p className="status error">入金確認を読み込めませんでした。システム課に連絡してください。</p>;
 
   return (
     <div className="books-pane" data-testid="deposits-pane">

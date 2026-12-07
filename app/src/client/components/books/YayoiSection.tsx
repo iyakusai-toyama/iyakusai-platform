@@ -181,7 +181,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
       </section>
       <section className="books-report" aria-labelledby="yayoi-in">
         <h3 id="yayoi-in">弥生から取り込む</h3>
-        <p className="hint">弥生会計から「弥生インポート形式」で書き出したファイルを選ぶと、弥生会計だけで記帳した仕訳を帳簿に登録します。帳簿にもうある仕訳は登録しません。</p>
+        <p className="hint">弥生会計から「弥生インポート形式」で書き出したファイルから、弥生会計だけで記帳した仕訳を帳簿に登録します。帳簿にもうある仕訳は登録しません。</p>
         <ImportForm
           onImported={() => {
             reload();

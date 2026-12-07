@@ -186,7 +186,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       return;
     }
     if (changing && reason.trim() === '') {
-      setError({ message: '変更する理由を入力してください（記録されます）。', field: 'reason', conflict: false });
+      setError({ message: '変更する理由を書いてください（あとで変更の記録に残ります）。', field: 'reason', conflict: false });
       return;
     }
     setBusy(true);
@@ -262,7 +262,7 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
   const send = async (closedThrough: string | null) => {
     if (busy) return;
     if (reason.trim() === '') {
-      setError({ message: '理由を入力してください（記録されます）。', conflict: false });
+      setError({ message: '理由を書いてください（あとで変更の記録に残ります）。', conflict: false });
       return;
     }
     setBusy(true);

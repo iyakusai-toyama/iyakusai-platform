@@ -111,7 +111,7 @@ test('版 2 の期首: changed with a reason (refused without one), recorded, an
   await amount.fill(String(before + 1));
   // Without a reason: said next to the field, nothing sent.
   await cash.getByTestId('ledger-rep-opening-save').click();
-  await expect(cash.getByRole('alert')).toContainText('変更する理由を入力してください');
+  await expect(cash.getByRole('alert')).toContainText('変更する理由を書いてください');
   await cash.getByTestId('ledger-rep-opening-reason').fill('e2e：金庫と照らして直した（合成）');
   await cash.getByTestId('ledger-rep-opening-save').click();
   await expect(page.getByRole('status').filter({ hasText: '現金 の期首を保存しました。' })).toBeVisible();

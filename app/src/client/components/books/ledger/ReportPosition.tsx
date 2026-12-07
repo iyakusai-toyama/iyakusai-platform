@@ -331,7 +331,7 @@ export function ReportBalanceSheet({ year }: { year: number }) {
               </tbody>
             </table>
             <Words kinds={['receivable', 'payable', 'prepaid', 'deferred', 'net']} />
-            <p className="ledger-rep-note">仮払・預りはまだ扱えません。</p>
+            <p className="ledger-rep-note">仮払・預りは、ここには出ません。</p>
           </section>
           <section className="books-report" aria-labelledby="rep-check-head" data-testid="ledger-rep-check">
             <h3 id="rep-check-head">{`${s.check.fiscalYear}年度の検算`}</h3>
