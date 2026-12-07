@@ -156,7 +156,7 @@ test('an editor’s server before the ways of managing: no way in, only why; the
 test('an editor’s server that keeps no years’ sites yet: who makes the first one is said, and nothing to open', async ({ page }) => {
   const w = world({ none: true });
   await open(page, w);
-  await expect(page.getByTestId('site-manage-none')).toHaveText('まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作ります（画面からは作れません）。');
+  await expect(page.getByTestId('site-manage-none')).toHaveText('まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作成します（画面からは作成できません）。');
   await expect(page.getByTestId('site-manage-open')).toHaveCount(0);
   await expect(page.getByTestId('site-manage-hint')).toHaveCount(0);
   await expect(page.getByTestId('site-editions')).toHaveCount(0);

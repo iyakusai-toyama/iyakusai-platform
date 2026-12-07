@@ -138,7 +138,7 @@ export function CardReaderLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
       <div className="actions">
         <button type="button" onClick={() => void start()} disabled={active}>PCの読取機に接続</button>
         {'NDEFReader' in window && <button type="button" className="secondary" disabled={active} onClick={() => void mobileScan()}>スマホで読み取る</button>}
-        {active && <button type="button" className="secondary" onClick={() => { aborter.current?.abort(); device.current?.abort(); setActive(false); setState('読取りを終了しました'); }}>読取りを止める</button>}
+        {active && <button type="button" className="secondary" onClick={() => { aborter.current?.abort(); device.current?.abort(); setActive(false); setState('読取りを終了しました'); }}>読取りを停止</button>}
       </div>
       <p className="hint">iPhoneなどでは、スマホ本体にカードをタッチし、表示された通知を開いてください。初回は下からログインし、設定で端末を登録します。</p>
       {error && <p className="status error" role="alert">{error}</p>}

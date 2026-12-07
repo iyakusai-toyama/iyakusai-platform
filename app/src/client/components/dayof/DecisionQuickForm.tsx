@@ -77,7 +77,7 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
           </>
         )}
       </fieldset>
-      <p className="hint">決定事項の台帳に、決めた日「今日」・決めた場「{DAYOF_VENUE_NAME}」で入ります。直す・取り消すときは台帳の画面で行います。</p>
+      <p className="hint">決定事項の台帳に、決めた日「今日」・決めた場「{DAYOF_VENUE_NAME}」で入ります。編集する・取り消すときは台帳の画面で行います。</p>
       {error && (
         <p className="status error" role="alert">
           {error}

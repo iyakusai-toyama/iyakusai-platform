@@ -99,7 +99,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
     act(async () => {
       onChanged(await subscribeThisDevice(meta.publicKey ?? ''));
       setOn(true);
-      setMessage({ text: 'この端末で通知を受け取ります。「テスト通知を送信」で届くか確かめられます。', error: false });
+      setMessage({ text: 'この端末で通知を受け取ります。「テスト通知を送信」で届くか確認できます。', error: false });
     });
   const turnOff = () =>
     act(async () => {
@@ -113,8 +113,8 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
       const result = await api<PushTestResponse>('POST', '/api/push/test', {});
       setMessage(
         result.sent > 0
-          ? { text: `テスト通知を ${result.sent} 台に送りました${result.failed > 0 ? `（${result.failed} 台には届きませんでした。下の一覧で理由を確かめてください）` : ''}。届かないときは、端末の通知の設定を確かめてください。`, error: false }
-          : { text: 'テスト通知を届けられませんでした。下の一覧で理由を確かめてください。', error: true },
+          ? { text: `テスト通知を ${result.sent} 台に送信しました${result.failed > 0 ? `（${result.failed} 台には届きませんでした。下の一覧で理由を確認してください）` : ''}。届かないときは、端末の通知の設定を確認してください。`, error: false }
+          : { text: 'テスト通知を届けられませんでした。下の一覧で理由を確認してください。', error: true },
       );
       onChanged(await api<PushMetaResponse>('GET', META));
     });

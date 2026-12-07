@@ -71,7 +71,7 @@ function firstProblem(f: {
   if (!isDecisionDate(f.decidedOn)) return '決めた日を入力してください。';
   if (f.venue === 'other' && !f.venueOther.trim()) return '決めた場が「その他」のときは、場を書いてください。';
   const bad = f.sources.findIndex((s) => (s.label.trim() === '' && (s.refId.trim() !== '' || s.link.trim() !== '')) || (s.link.trim() !== '' && !s.link.trim().startsWith('#/')));
-  if (bad >= 0) return `出典 ${bad + 1} に名前を入れるか、リンクをこのアプリの中の場所（#/ で始まる）にしてください。`;
+  if (bad >= 0) return `出典 ${bad + 1} に名前を入力するか、リンクをこのアプリの中の場所（#/ で始まる）にしてください。`;
   if (f.mode === 'change' && !f.changeNote.trim()) return '何を変えたかを一言書いてください。';
   return null;
 }
@@ -146,8 +146,8 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
       {base && mode !== 'new' && (
         <p className="hint">
           {mode === 'change'
-            ? '今の決定は「変更された」になり、この内容が新しい決定になります。決めた日は今日、決めた場は元の決定のままです。違うときは直してください。'
-            : '直した内容は履歴に残ります。'}
+            ? '今の決定は「変更された」になり、この内容が新しい決定になります。決めた日は今日、決めた場は元の決定のままです。違うときは修正してください。'
+            : '編集した内容は履歴に残ります。'}
         </p>
       )}
       {error && (
