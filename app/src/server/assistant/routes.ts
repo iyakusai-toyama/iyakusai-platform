@@ -176,7 +176,14 @@ const screeningStatus = z.object({
   canRun: z.boolean(),
   state: z.enum(SCREENING_RUN_STATES),
   requestedAt: screeningTime.nullable(),
-  requestedBy: z.string().max(40).nullable(),
+  // The Bot cuts the display name at 40 characters; decorated letters (𝕋) are two UTF-16 units each, so the length is
+  // counted by characters here, and an odd name only drops the name, never the whole section.
+  requestedBy: z
+    .string()
+    .max(400)
+    .transform((name) => Array.from(name).slice(0, 40).join(''))
+    .nullable()
+    .catch(null),
   lastRun: z
     .object({
       startedAt: screeningTime,

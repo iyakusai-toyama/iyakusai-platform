@@ -404,6 +404,20 @@ describe('finding task candidates by hand', () => {
     });
   });
 
+  it('keeps the run state for a display name of decorated letters (two UTF-16 units each), and drops only an odd name', async () => {
+    const fancy = '𝕋'.repeat(20) + '🎪'.repeat(12);
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: fancy, lastRun: null, backlog: 0 };
+    const res = await call(EDITOR_A, 'GET', '/api/assistant/candidates');
+    expect(res.json.screening.state).toBe('requested');
+    expect(res.json.screening.requestedBy).toBe(fancy);
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: '𝕋'.repeat(50), lastRun: null, backlog: 0 };
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening.requestedBy).toBe('𝕋'.repeat(40));
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: 7, lastRun: null, backlog: 0 };
+    const odd = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening;
+    expect(odd.state).toBe('requested');
+    expect(odd.requestedBy).toBeNull();
+  });
+
   it('hides the run state when the Bot host says something unknown or nothing (an older Bot)', async () => {
     fake.screening = { canRun: true, state: 'paused', requestedAt: null, requestedBy: null, lastRun: null, backlog: 0 };
     expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening).toBeNull();
