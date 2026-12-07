@@ -114,7 +114,7 @@ function CountForm({
     e.preventDefault();
     if (busy) return;
     if (bad) {
-      setError({ message: `枚数は 0 から ${CASH_LIMITS.pieces.toLocaleString('ja-JP')} までの数字で入れてください（無い金種は空のままで構いません）。`, field: 'denominations', conflict: false, status: 0, details: null });
+      setError({ message: `枚数は 0 から ${CASH_LIMITS.pieces.toLocaleString('ja-JP')} までの数字で入力してください（無い金種は空のままで構いません）。`, field: 'denominations', conflict: false, status: 0, details: null });
       return;
     }
     setBusy(true);
@@ -212,7 +212,7 @@ function CountForm({
       <p className="hint">数えた人（あなた）と記録の日時は自動で残ります。記録は直したり消したりできません（間違えたら数え直して記録します）。</p>
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="cash-count-submit">
-          {busy ? '記録しています…' : '実査を記録する'}
+          {busy ? '記録中…' : '実査を記録する'}
         </button>
       </div>
     </form>

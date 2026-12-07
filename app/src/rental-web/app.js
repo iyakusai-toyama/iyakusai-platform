@@ -250,7 +250,7 @@ async function openItem(raw, refresh = false, selectedMode = null) {
     const held = itemLabel(state.draft.item);
     // Explain beside the step that has to be finished or closed; the top of the screen scrolls away below.
     const anchor = state.view === 'work' && registrationMode() && !$('workflow').hidden ? $('workflow-navigation') : undefined;
-    message(sameItem ? `${held} は入力中です。続きを登録するか「この物品を閉じる」を押してから、カードを読み直してください。` : `${held} の入力（状態・写真・メモ）が残っています。登録するか「この物品を閉じる」を押してから、次の物品を読んでください。`, true, anchor);
+    message(sameItem ? `${held} は入力中です。続きを登録するか「この物品を閉じる」を押してから、カードを読み取り直してください。` : `${held} の入力（状態・写真・メモ）が残っています。登録するか「この物品を閉じる」を押してから、次の物品を読んでください。`, true, anchor);
     if (state.view === 'work' && registrationMode()) { $('workflow').scrollIntoView({ block: 'start' }); $('workflow-title').focus({ preventScroll: true }); }
     return;
   }
@@ -361,7 +361,7 @@ function renderQueue() {
   $('queue-list').replaceChildren(...[...state.queue].sort((a, b) => { const pendingA = receiptNeedsPoll(a) || !['complete', 'local_saved', 'archived_conflict'].includes(a.status); const pendingB = receiptNeedsPoll(b) || !['complete', 'local_saved', 'archived_conflict'].includes(b.status); return Number(pendingB) - Number(pendingA) || b.createdAt.localeCompare(a.createdAt); }).slice(0, 40).map((op) => {
     const li = document.createElement('li'), left = document.createElement('div'), title = document.createElement('div'), details = document.createElement('div'), status = document.createElement('span'); title.className = 'item-name'; title.textContent = op.itemName || op.meta.item_code; details.className = 'details'; details.textContent = `${op.meta.item_code} ／ ${op.meta.action === 'borrow' ? `${op.meta.borrower}${op.meta.condition === 'damage' ? '・損傷あり' : ''}` : CONDITION_LABELS[op.meta.condition]} ／ ${op.meta.photo_skip && !op.expectedPhotos ? '写真省略' : `${op.expectedPhotos}枚`}${op.error || op.mirrorError ? ` ／ ${op.error || op.mirrorError}` : ''}`; status.className = `status ${op.status}${op.mirrorStatus ? ' mirror' : ''}`; status.textContent = receiptLabel(op); left.append(title, details);
     details.textContent = `${ACTION_TEXT[op.meta.action] || op.meta.action}：${details.textContent}`;
-    if (op.status === 'conflict') { const button = document.createElement('button'); button.textContent = '最新状態を確認'; button.onclick = () => inspectConflict(op); const archive = document.createElement('button'); archive.textContent = '未受付記録を保管して読み直す'; archive.onclick = () => archiveConflict(op); left.append(button, archive); }
+    if (op.status === 'conflict') { const button = document.createElement('button'); button.textContent = '最新状態を確認'; button.onclick = () => inspectConflict(op); const archive = document.createElement('button'); archive.textContent = '未受付記録を保管して再読み込み'; archive.onclick = () => archiveConflict(op); left.append(button, archive); }
     li.append(left, status); return li;
   }));
 }
@@ -406,7 +406,7 @@ async function inspectConflict(op) { try { const result = await request(`/api/it
 async function archiveConflict(op) {
   if (op.status !== 'conflict' || op.acknowledged || lockedDraft()) return;
   try { const preserved = { ...op, status: 'archived_conflict', archivedAt: new Date().toISOString() }; await dbPut('operations', preserved); Object.assign(op, preserved); renderQueue();
-    if (state.draft) { message(`${op.meta.item_code} の未受付記録と写真を保管しました。入力中の物品を終えてから、読み直してください。`); return; }
+    if (state.draft) { message(`${op.meta.item_code} の未受付記録と写真を保管しました。入力中の物品を終えてから、もう一度開いてください。`); return; }
     await openItem(op.meta.item_code); if (state.draft) message('前の未受付記録と写真は保管しています。現在の状態を確認し、新しい写真で改めて登録してください。');
   } catch (e) { message(e.message || '未受付記録を保管できませんでした。', true); }
 }
@@ -575,7 +575,7 @@ async function scanLoop() {
 function stopNFC() { state.nfcAbort?.abort(); state.nfcAbort = null; $('scan-nfc').textContent = 'NFCを連続で読む'; }
 async function startNFC() {
   if (state.nfcAbort) { stopNFC(); return; } stopCamera();
-  try { const reader = new NDEFReader(); state.nfcAbort = new AbortController(); await reader.scan({ signal: state.nfcAbort.signal }); $('scan-nfc').textContent = 'NFC読取を止める'; reader.onreading = (event) => { for (const record of event.message.records) { if (record.recordType === 'url') { const value = new TextDecoder(record.encoding || 'utf-8').decode(record.data); void openItem(value); break; } } }; reader.onreadingerror = () => message('NFCを読み取れませんでした。QRまたは個体コードを使ってください。', true); } catch (e) { stopNFC(); message(e.message || 'この端末ではNFC読取を開始できません。QRを使ってください。', true); }
+  try { const reader = new NDEFReader(); state.nfcAbort = new AbortController(); await reader.scan({ signal: state.nfcAbort.signal }); $('scan-nfc').textContent = 'NFC読取を停止'; reader.onreading = (event) => { for (const record of event.message.records) { if (record.recordType === 'url') { const value = new TextDecoder(record.encoding || 'utf-8').decode(record.data); void openItem(value); break; } } }; reader.onreadingerror = () => message('NFCを読み取れませんでした。QRまたは個体コードを使ってください。', true); } catch (e) { stopNFC(); message(e.message || 'この端末ではNFC読取を開始できません。QRを使ってください。', true); }
 }
 // Windows desk: 物品読取 (the issuer software) reads cards on the RC-S370 and offers them on this PC only.
 const PC_READER = 'http://127.0.0.1:48731';
@@ -584,7 +584,7 @@ const PC_READER_HELP = 'ブラウザが「ローカル ネットワーク」（�
 function pcReaderWanted() { try { return localStorage.getItem(PC_READER_KEY) === '1'; } catch { return false; } }
 function setPCReaderWanted(value) { try { if (value) localStorage.setItem(PC_READER_KEY, '1'); else localStorage.removeItem(PC_READER_KEY); } catch { /* private mode: press the button each time */ } }
 function readerStatus(text, kind = '') { $('reader-status').hidden = !text; $('reader-status').textContent = text; $('reader-status').dataset.kind = kind; }
-function renderPCReader() { const on = !!state.reader; $('scan-pc').textContent = on ? 'PCの読取機を止める' : 'PCの読取機を使う'; $('scan-pc').setAttribute('aria-pressed', String(on)); $('scan-pc').classList.toggle('selected', on); }
+function renderPCReader() { const on = !!state.reader; $('scan-pc').textContent = on ? 'PCの読取機を停止' : 'PCの読取機を使う'; $('scan-pc').setAttribute('aria-pressed', String(on)); $('scan-pc').classList.toggle('selected', on); }
 function stopPCReader(text = '') { if (state.reader) { state.reader.abort?.abort(); state.reader = null; } renderPCReader(); readerStatus(text, 'paused'); }
 function startPCReader() {
   if (state.reader) { setPCReaderWanted(false); stopPCReader(); return; }
@@ -860,7 +860,7 @@ async function init() {
   let noteSequence = 0; $('note').oninput = () => {
     if (!state.draft || state.commitBusy) return;
     state.draft.note = $('note').value; const seq = ++noteSequence, draft = clone(state.draft);
-    $('note-save-status').textContent = '端末に保存しています…';
+    $('note-save-status').textContent = '端末に保存中…';
     void dbPut('settings', draft, staffKey('draft')).then(() => { if (seq === noteSequence) $('note-save-status').textContent = 'メモを端末に保存しました。'; }).catch(() => { if (seq === noteSequence) $('note-save-status').textContent = '保存できませんでした。メモを保持したまま再入力してください。'; });
   };
   $('resend').onclick = async () => {
@@ -952,7 +952,7 @@ async function saveItemEditor(event) {
   // Reuse the exact request after a lost acknowledgement. Changing any input creates a new request.
   const signature = JSON.stringify(body);
   if (edit.pending?.signature !== signature) edit.pending = {signature, body:{...body, operation_id:uuid()}};
-  state.itemEditBusy = true; $('item-edit-save').disabled = true; itemEditorStatus('保存しています…');
+  state.itemEditBusy = true; $('item-edit-save').disabled = true; itemEditorStatus('保存中…');
   try {
     const result = await request(`/api/items/${encodeURIComponent(edit.item.code)}/metadata`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(edit.pending.body)});
     edit.item = result.item; edit.original = current; edit.pending = null;
@@ -1062,7 +1062,7 @@ async function reloadCorrection() {
   state.correctionBusy = true; renderCorrection();
   try {
     c.data = await request(`/api/items/${encodeURIComponent(c.code)}/corrections`); c.blocked = false; c.pending = null;
-    $('correction-reload').hidden = true; correctionStatus('最新の情報を読み直しました。内容を確認してから操作してください。');
+    $('correction-reload').hidden = true; correctionStatus('最新の情報を再読み込みしました。内容を確認してから操作してください。');
   } catch (error) { correctionStatus(error.message, true); }
   finally { state.correctionBusy = false; renderCorrection(); }
 }
@@ -1089,7 +1089,7 @@ async function submitCorrection(kind) {
   // A lost answer is resent with the same correction number; changing any input makes a new one.
   const signature = JSON.stringify(body);
   if (c.pending?.signature !== signature) c.pending = { signature, body: { ...body, correction_id: uuid() } };
-  state.correctionBusy = true; correctionStatus('保存しています…'); renderCorrection();
+  state.correctionBusy = true; correctionStatus('保存中…'); renderCorrection();
   try {
     const result = await request(`/api/items/${encodeURIComponent(c.code)}/corrections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c.pending.body) });
     c.data = result; c.pending = null; c.changed = true;

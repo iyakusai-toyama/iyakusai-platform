@@ -245,7 +245,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" required maxLength={254} />
           </label>
           <button type="submit" disabled={busy}>
-            {busy ? '送っています…' : 'コードを送る'}
+            {busy ? '送信中…' : 'コードを送信'}
           </button>
           {error && (
             <p className="status error" role="alert">
@@ -261,7 +261,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
         <form className="account-form" onSubmit={verify} data-testid="email-login-code">
           <h2>コードの入力</h2>
           <p className="status" role="status">
-            {challenge.email} が登録済みのアドレスなら、ログインコードを送りました。メールに書かれた 8 桁を、{until} までにこの画面で入れてください。
+            {challenge.email} が登録済みのアドレスなら、ログインコードを送りました。メールに書かれた 8 桁を、{until} までにこの画面で入力してください。
           </p>
           <label>
             ログインコード（8 桁）
@@ -277,7 +277,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
           )}
           <p className="hint">届かないときは、迷惑メールのフォルダも見てください。送り直せるのは 1 分ごと、1 時間に 5 回までです。送り直すと、前のコードは使えなくなります。</p>
           <button type="button" className="secondary" disabled={busy || wait > 0} onClick={() => send()}>
-            {wait > 0 ? `コードを送り直す（あと ${wait} 秒）` : 'コードを送り直す'}
+            {wait > 0 ? `コードを送り直す（あと ${wait} 秒）` : 'コードを再送信'}
           </button>
           <button
             type="button"
@@ -287,7 +287,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               setError(null);
             }}
           >
-            アドレスを入れ直す
+            アドレスを入力し直す
           </button>
         </form>
       )}

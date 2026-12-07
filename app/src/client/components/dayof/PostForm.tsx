@@ -66,7 +66,7 @@ export function PostForm({
     if (busy) return;
     const input: DayOfPostInput = { body: body.trim(), priority, place: place.trim(), departments: picked, staffVisible };
     if (!input.body) {
-      setError('連絡の本文を入れてください。');
+      setError('連絡の本文を入力してください。');
       return;
     }
     if (length > DAYOF_LIMITS.body) {
@@ -101,7 +101,7 @@ export function PostForm({
   const toggle = (d: string) => setPicked((list) => (list.includes(d) ? list.filter((x) => x !== d) : [...list, d]));
 
   return (
-    <form className="dayof-form" onSubmit={(e) => void submit(e)} aria-label={editing ? '連絡を直す' : '連絡を書く'} data-testid="dayof-post-form">
+    <form className="dayof-form" onSubmit={(e) => void submit(e)} aria-label={editing ? '連絡を編集' : '連絡を作成'} data-testid="dayof-post-form">
       {drift.kind === 'changed' && (
         <div className="dayof-drift" role="status" data-testid="dayof-edit-drift">
           <p>
@@ -128,7 +128,7 @@ export function PostForm({
             <strong>
               {drift.status === 'resolved' ? '直しているあいだに、ほかの人がこの連絡を済にしました。' : drift.status === 'withdrawn' ? '直しているあいだに、この連絡は取り下げられました。' : 'この連絡は当日の欄から外れました。'}
             </strong>
-            この連絡はもう直せません。あなたが書いた文は下に残っています。必要なら写してから「やめる」を押してください。
+            この連絡はもう直せません。あなたが書いた文は下に残っています。必要なら写してから「キャンセル」を押してください。
           </p>
         </div>
       )}
@@ -173,10 +173,10 @@ export function PostForm({
       )}
       <div className="dayof-form-actions">
         <button type="submit" disabled={busy || drift.kind !== 'none'} data-testid="dayof-post-submit">
-          {busy ? '送っています…' : editing ? '直して保存' : '本部から流す'}
+          {busy ? '送信中…' : editing ? '変更を保存' : '本部から流す'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

@@ -123,7 +123,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
   const lineOf = (depositId: string) => {
     const p = payments();
     const d = p.deposit(depositId);
-    if (!d) throw new DomainError('conflict', '入金確認にこの入金がありません。読み直してください。');
+    if (!d) throw new DomainError('conflict', '入金確認にこの入金がありません。再読み込みしてください。');
     return depositLineRef(p, d);
   };
   const w = (actor: string) => ({ actor, now: deps.clock() });
@@ -158,7 +158,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
       ledger.run(() => {
         for (const item of body.items) {
           const d = toBook.get(item.depositId);
-          if (!d) throw new DomainError('conflict', '記帳できない入金があります（確定されていない・もう帳簿にある）。読み直してください。');
+          if (!d) throw new DomainError('conflict', '記帳できない入金があります（確定されていない・もう帳簿にある）。再読み込みしてください。');
           createTx(
             ledger,
             {
@@ -190,7 +190,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
     const user = ctx.editor(request);
     inLedger();
     const body = deps.parse(z.strictObject({ depositId: z.string().regex(DEPOSIT_ID), note: z.string().max(400) }), request.body);
-    if (!state().toBook.some((d) => d.depositId === body.depositId)) throw new DomainError('conflict', '印を付けられない入金です（確定されていない・もう帳簿にある）。読み直してください。');
+    if (!state().toBook.some((d) => d.depositId === body.depositId)) throw new DomainError('conflict', '印を付けられない入金です（確定されていない・もう帳簿にある）。再読み込みしてください。');
     ctx.checked(() => linkLine(LedgerStore.of(store), lineOf(body.depositId), [], body.note.trim() || MARK_NOTE, w(user.id)));
     ctx.changed();
     return { marked: true };
@@ -204,7 +204,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
     const line = lineOf(body.depositId);
     const links = ledger.liveLinksOfKey(line.key);
     if (links.length === 0 || links.some((l) => l.txId !== null) || links.some((l) => l.lineKind !== 'payments_deposit')) {
-      throw new DomainError('conflict', 'この入金に、入金確認で付けた「別に記帳済み」の印はありません。読み直してください。');
+      throw new DomainError('conflict', 'この入金に、入金確認で付けた「別に記帳済み」の印はありません。再読み込みしてください。');
     }
     ctx.checked(() => unlinkLine(ledger, line.key, '「別に記帳済み」の印を外した', w(user.id)));
     ctx.changed();
@@ -219,7 +219,7 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
     const reason = ctx.checked(() => validateReason(body.reason));
     const ledger = LedgerStore.of(store);
     const txs = ledger.txs("voided=0 AND source='payments' AND (source_ref=? OR substr(source_ref,1,?)=?)", body.depositId, body.depositId.length + 1, `${body.depositId}#`);
-    if (txs.length === 0) throw new DomainError('conflict', 'この入金から記帳した取引はありません。読み直してください。');
+    if (txs.length === 0) throw new DomainError('conflict', 'この入金から記帳した取引はありません。再読み込みしてください。');
     ctx.checked(() =>
       ledger.run(() => {
         const keys = new Set(txs.map((t) => ledger.liveLinkOfTx(t.id)).filter((l): l is LinkRow => l !== null).map((l) => l.lineKey));

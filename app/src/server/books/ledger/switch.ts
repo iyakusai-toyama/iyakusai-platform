@@ -65,7 +65,7 @@ function accountId(value: unknown, field: string): string {
 
 function optionalDay(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  if (typeof value !== 'string' || !isCalendarDate(value)) throw new BooksValidationError(field, '発生日は 2026-11-30 の形（年-月-日）で入れてください。');
+  if (typeof value !== 'string' || !isCalendarDate(value)) throw new BooksValidationError(field, '発生日は 2026-11-30 の形（年-月-日）で入力してください。');
   return value;
 }
 
@@ -88,12 +88,12 @@ export function validateDecisions(input: unknown): ConversionDecision[] {
       const day = optionalDay(o.accrualDate, `decisions.${i}`);
       out = { kind: 'openingItem', accountId: accountId(o.accountId, `decisions.${i}`), categoryId: accountId(o.categoryId, `decisions.${i}`), ...(day ? { accrualDate: day } : {}) };
     } else if (o.kind === 'openingSplit') {
-      if (!Array.isArray(o.parts) || o.parts.length === 0 || o.parts.length > SPLIT_PARTS_MAX) throw new BooksValidationError(`decisions.${i}`, `分ける科目と金額を 1〜${SPLIT_PARTS_MAX} 件で入れてください。`);
+      if (!Array.isArray(o.parts) || o.parts.length === 0 || o.parts.length > SPLIT_PARTS_MAX) throw new BooksValidationError(`decisions.${i}`, `分ける科目と金額を 1〜${SPLIT_PARTS_MAX} 件で入力してください。`);
       const parts = o.parts.map((raw2, j) => {
         if (typeof raw2 !== 'object' || raw2 === null || Array.isArray(raw2)) throw new BooksValidationError(`decisions.${i}.parts.${j}`, '分けた項目の形式が正しくありません。');
         const q = raw2 as Record<string, unknown>;
-        if (typeof q.amountYen !== 'number' || !Number.isInteger(q.amountYen) || q.amountYen < 1 || q.amountYen > BOOKS_LIMITS.amountMax) throw new BooksValidationError(`decisions.${i}.parts.${j}`, '金額は 1 円以上の整数で入れてください。');
-        if (q.memo !== undefined && (typeof q.memo !== 'string' || q.memo.length > LEDGER_LIMITS.note || /[\r\n]/.test(q.memo))) throw new BooksValidationError(`decisions.${i}.parts.${j}`, `摘要は ${LEDGER_LIMITS.note} 字までの 1 行で入れてください。`);
+        if (typeof q.amountYen !== 'number' || !Number.isInteger(q.amountYen) || q.amountYen < 1 || q.amountYen > BOOKS_LIMITS.amountMax) throw new BooksValidationError(`decisions.${i}.parts.${j}`, '金額は 1 円以上の整数で入力してください。');
+        if (q.memo !== undefined && (typeof q.memo !== 'string' || q.memo.length > LEDGER_LIMITS.note || /[\r\n]/.test(q.memo))) throw new BooksValidationError(`decisions.${i}.parts.${j}`, `摘要は ${LEDGER_LIMITS.note} 字までの 1 行で入力してください。`);
         const day = optionalDay(q.accrualDate, `decisions.${i}.parts.${j}`);
         return { categoryId: accountId(q.categoryId, `decisions.${i}.parts.${j}`), amountYen: q.amountYen, ...(typeof q.memo === 'string' && q.memo.trim() ? { memo: q.memo.trim() } : {}), ...(day ? { accrualDate: day } : {}) };
       });

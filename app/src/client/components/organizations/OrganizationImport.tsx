@@ -216,7 +216,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
 
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="org-import-check">
-              {busy && !plan ? '下見を作っています…' : '下見を見る（まだ書き込みません）'}
+              {busy && !plan ? '下見を作成中…' : '下見を見る（まだ書き込みません）'}
             </button>
           </div>
 
@@ -258,7 +258,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
                   {busy ? '取り込んでいます…' : `この内容で取り込む（新規 ${plan.create}・更新 ${plan.update}）`}
                 </button>
                 <button type="button" className="secondary" onClick={() => setPlan(null)} disabled={busy}>
-                  列の対応を直す
+                  列の対応を修正
                 </button>
               </div>
               {plan.create + plan.update === 0 && <p className="hint">新規も更新もないため、取り込むものがありません。列の対応や行を確かめてください。</p>}

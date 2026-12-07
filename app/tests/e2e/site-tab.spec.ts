@@ -290,7 +290,7 @@ test('its first address under the settings opens the tab', async ({ page }) => {
 test('no posts yet says how to begin', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { pages: { ok: true, pages: [] } });
-  await expect(page.getByText('まだ記事はありません。「新しい記事を書く」から始めます。')).toBeVisible();
+  await expect(page.getByText('まだ記事はありません。「新しい記事を作成」から始めます。')).toBeVisible();
   await expect(page.getByTestId('site-new')).toBeVisible();
 });
 
@@ -298,7 +298,7 @@ test('the editor server down says so next to the list, with a way to try again',
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { pages: 'down' });
   await expect(page.getByRole('alert')).toContainText('Webサイトの編集サーバーにつながりません。');
-  await expect(page.getByRole('button', { name: 'もう一度読み込む' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '再読み込み' })).toBeVisible();
   // The way to write stays.
   await expect(page.getByTestId('site-new')).toBeVisible();
 });

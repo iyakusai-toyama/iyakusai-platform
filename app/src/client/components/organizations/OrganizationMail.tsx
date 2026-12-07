@@ -17,7 +17,7 @@ function newToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const STATUS_TEXT: Record<string, string> = { pending: '送る', sending: '送っています', sent: '送った', failed: '送れなかった', unknown: '届いたか未確認（再送しない）', skipped: '送らない' };
+const STATUS_TEXT: Record<string, string> = { pending: '未送信', sending: '送信中', sent: '送信済み', failed: '送信失敗', unknown: '届いたか未確認（再送しない）', skipped: '送信しない' };
 
 function sizeText(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -232,7 +232,7 @@ export function OrganizationMail({
         </div>
       );
     }
-    const missing = !mailboxId ? '送信元の受信箱を選んでください。' : !subject.trim() ? '件名を入れてください。' : !body.trim() ? '本文を入れてください。' : null;
+    const missing = !mailboxId ? '送信元の受信箱を選んでください。' : !subject.trim() ? '件名を入力してください。' : !body.trim() ? '本文を入力してください。' : null;
     return (
       <div className="orgs-form" aria-label="一斉送信の作成">
         <div className="pane-head">
@@ -290,13 +290,13 @@ export function OrganizationMail({
         </p>
         <div className="actions">
           <button type="button" disabled={busy || missing !== null} onClick={() => void makeDraft()} data-testid="org-mail-draft">
-            {busy ? '下見を作っています…' : '下見を作る（まだ送りません）'}
+            {busy ? '下見を作成中…' : '下見を作成（まだ送りません）'}
           </button>
           <button type="button" className="secondary" onClick={onClose}>
-            やめる
+            キャンセル
           </button>
         </div>
-        {missing && <p className="hint">{missing}（入れると「下見を作る」が押せます）</p>}
+        {missing && <p className="hint">{missing}（入れると「下見を作成」が押せます）</p>}
         <details>
           <summary>この文面をテンプレートとして保存する（一斉送信の画面だけで使えます）</summary>
           <div className="orgs-form">
@@ -346,7 +346,7 @@ export function OrganizationMail({
                     {a.filename}（{sizeText(a.size)}）
                   </span>
                   <button type="button" className="secondary" disabled={busy} onClick={() => void removeFile(a.index)}>
-                    外す
+                    削除
                     <span className="sr-only">（{a.filename}）</span>
                   </button>
                 </li>
@@ -401,7 +401,7 @@ export function OrganizationMail({
               {sendable} 件を送る
             </button>
             <button type="button" className="secondary" onClick={() => setStep('compose')} disabled={busy}>
-              文面を直す
+              文面を編集
             </button>
           </div>
         )}

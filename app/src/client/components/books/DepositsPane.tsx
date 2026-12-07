@@ -119,7 +119,7 @@ export function DepositsPane({
               記帳を取り消す
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(null)}>
-              やめる
+              キャンセル
             </button>
           </div>
         </div>
@@ -218,7 +218,7 @@ export function DepositsPane({
                           記帳済みにする
                         </button>
                         <button type="button" className="secondary" disabled={busy} onClick={() => setMarking(null)}>
-                          やめる
+                          キャンセル
                         </button>
                       </div>
                     </div>
@@ -263,7 +263,7 @@ export function DepositsPane({
                   </span>
                   {canEdit && (
                     <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => { await api('POST', `${base}/unmark`, { depositId: d.depositId }); return `${d.orgName} の入金を「記帳する入金」に戻しました。`; })}>
-                      印を外す
+                      印を解除
                     </button>
                   )}
                 </span>

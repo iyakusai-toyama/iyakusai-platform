@@ -176,14 +176,14 @@ export class OperationCorrections {
         return { ...this.snapshot(code), changed: false, replayed: true };
       }
       const p = this.plan(code);
-      if (Number(p.row.version) !== expectedVersion) throw new RentalError(409, '物品が先に更新されました。最新の情報を読み直してから操作してください。', 'version_conflict');
+      if (Number(p.row.version) !== expectedVersion) throw new RentalError(409, '物品が先に更新されました。再読み込みしてから操作してください。', 'version_conflict');
       const before: Row = { item: itemState(p.row) };
       const after: Row = {};
       if (kind === 'release') {
         if (p.row.status !== 'review') throw new RentalError(409, 'この物品は要確認になっていません。', 'state_conflict');
         store.run("UPDATE items SET status='ready',version=version+1 WHERE code=? AND version=?", code, expectedVersion);
       } else if (kind === 'void') {
-        if (!p.latest || p.latest.id !== target) throw new RentalError(409, '取り消せるのは、この物品の最新の登録だけです。最新の情報を読み直してください。', 'not_latest');
+        if (!p.latest || p.latest.id !== target) throw new RentalError(409, '取り消せるのは、この物品の最新の登録だけです。再読み込みしてください。', 'not_latest');
         if (p.voidBlocked) throw new RentalError(409, p.voidBlocked, 'state_conflict');
         after.action = String(p.latest.action);
         if (p.voidEffect === 'ready') {
@@ -195,7 +195,7 @@ export class OperationCorrections {
         }
         // A check changes no state: the record is only marked as cancelled.
       } else {
-        if (!p.latestBorrow || p.latestBorrow.id !== target) throw new RentalError(409, '訂正できるのは、この物品の最新の貸出だけです。最新の情報を読み直してください。', 'not_latest');
+        if (!p.latestBorrow || p.latestBorrow.id !== target) throw new RentalError(409, '訂正できるのは、この物品の最新の貸出だけです。再読み込みしてください。', 'not_latest');
         if (p.borrowerBlocked) throw new RentalError(409, p.borrowerBlocked, 'state_conflict');
         const group = store.get('SELECT id,name FROM borrowers WHERE name=?', borrower);
         if (!group) throw new RentalError(400, '登録済みの貸出先から選んでください。');

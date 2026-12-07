@@ -493,7 +493,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   });
   app.post('/api/auth/cards/login', async (request, reply) => {
     const body = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), switchAccount: z.boolean().optional() }).safeParse(request.body ?? {});
-    if (!body.success) return reply.code(400).send(fail('invalid_request', '委員カードを読み直してください。'));
+    if (!body.success) return reply.code(400).send(fail('invalid_request', '委員カードをもう一度読み取ってください。'));
     const client = clientKey(request);
     if (!limiter.allow(client) || loginFailures.blocked(client)) return reply.code(429).send(RATE_LIMITED);
     try {
@@ -734,7 +734,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     if (!current) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
     if (!current.identity.admin) return reply.code(403).send(fail('forbidden', 'ログイン用のメールアドレスは権限管理者だけが扱えます。'));
     const body = loginEmailsBody.safeParse(request.body ?? {});
-    if (!body.success) return reply.code(400).send(fail('validation', '1 行に 1 人、ログインID（学籍番号）とメールアドレスを入れてください（500 行まで）。'));
+    if (!body.success) return reply.code(400).send(fail('validation', '1 行に 1 人、ログインID（学籍番号）とメールアドレスを入力してください（500 行まで）。'));
     let changes;
     try {
       changes = rt.service.setLoginEmails(current.identity.discordUserId, body.data.entries, body.data.apply);

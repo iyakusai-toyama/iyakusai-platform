@@ -147,7 +147,7 @@
     return el('button', { type: 'button', class: 'secondary', onclick: () => fn() }, label);
   }
 
-  function loadFailed(retry, text = '読み込めませんでした。通信を確かめて、もう一度読んでください。') {
+  function loadFailed(retry, text = '読み込めませんでした。通信を確認して、再読み込みしてください。') {
     return el('div', { class: 'sub-form' }, el('p', { class: 'small', text }), retryButton(retry));
   }
 
@@ -166,12 +166,12 @@
   async function failWrite(error) {
     if (error.status === 401) return showLogin();
     if (error.code === 'version_conflict') {
-      say(`${error.message} 最新の数を読み直しました。もう一度操作してください。`, 'error');
+      say(`${error.message} 最新の数を再読み込みしました。もう一度操作してください。`, 'error');
       await loadAll();
       return;
     }
     if (error.code === 'attachments_changed') {
-      say(`${error.message} 付属品を読み直しました。`, 'error');
+      say(`${error.message} 付属品を再読み込みしました。`, 'error');
       await loadAll();
       return;
     }
@@ -229,8 +229,8 @@
     } catch (error) {
       if (error.status === 401) return showLogin();
       say(error.message, 'error');
-      $('lend-items').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確かめて、もう一度読んでください。'));
-      $('stock-list').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確かめて、もう一度読んでください。'));
+      $('lend-items').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確認して、再読み込みしてください。'));
+      $('stock-list').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確認して、再読み込みしてください。'));
     }
   }
 
@@ -390,7 +390,7 @@
       el('button', { type: 'button', class: 'quiet', 'aria-label': '1つ減らす', onclick: () => step(-1) }, '−1'),
       el('button', { type: 'button', class: 'quiet', 'aria-label': '1つ増やす', onclick: () => step(1) }, '＋1'),
       el('button', { type: 'submit', class: 'primary' }, '今回に入れる'),
-      el('button', { type: 'button', class: 'quiet', onclick: () => { state.picking = null; renderLend(); } }, 'やめる'))));
+      el('button', { type: 'button', class: 'quiet', onclick: () => { state.picking = null; renderLend(); } }, 'キャンセル'))));
   }
 
   function addToBasket(id, n) {
@@ -467,7 +467,7 @@
     const lines = [];
     for (const [id, qty] of state.basket.entries()) {
       const item = findItem(id);
-      if (!item) return say('物品の数を読み直してから、もう一度選んでください。', 'error');
+      if (!item) return say('物品の数を再読み込みしてから、もう一度選んでください。', 'error');
       const attachments = item.attachments.map((a) => ({
         attachment_id: a.id,
         found: parseCount(state.lendFound.get(`${id}|${a.id}`) ?? String(a.expected_per_unit * qty)),
@@ -490,7 +490,7 @@
       if (error.code === 'version_conflict' || error.code === 'stock_short') {
         await loadAll();
         const cut = trimBasket();
-        say(`${error.message}${error.code === 'version_conflict' ? ' 最新の数を読み直しました。' : ''}${cut.length ? ` 在庫が変わったため、${cut.join('、')}の数を直しました。` : ''}`, 'error');
+        say(`${error.message}${error.code === 'version_conflict' ? ' 最新の数を再読み込みしました。' : ''}${cut.length ? ` 在庫が変わったため、${cut.join('、')}の数を直しました。` : ''}`, 'error');
       } else {
         await keyedFailure(error);
       }

@@ -80,7 +80,7 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
         決定事項を台帳に登録
       </h3>
       <p className="hint">
-        選んだ項目を決定事項の台帳に登録します。項目の文は AI が拾ったもののまま登録されます。直すときは、登録のあとで決定の「内容を直す」を使ってください。同じ項目をもう一度登録しても一件のままで、既にある決定を示します。
+        選んだ項目を決定事項の台帳に登録します。項目の文は AI が拾ったもののまま登録されます。直すときは、登録のあとで決定の「内容を編集」を使ってください。同じ項目をもう一度登録しても一件のままで、既にある決定を示します。
       </p>
       {!dayOk && (
         <p className="status error" role="alert">
@@ -160,7 +160,7 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
       )}
       <div className="actions">
         <button type="button" disabled={busy || !dayOk || picked.size === 0 || depts.length === 0} onClick={() => void register()} data-testid="minutes-decisions-register">
-          {busy ? '登録しています…' : '選んだ項目を登録'}
+          {busy ? '登録中…' : '選んだ項目を登録'}
         </button>
         {depts.length > 0 && <span className="hint">部局：{depts.map((k) => departmentLabel(k, departments)).join('・')}</span>}
       </div>

@@ -625,7 +625,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const b = renderMail(text, values);
     const empty = [...new Set([...s.empty, ...b.empty])];
     const reasons: string[] = [];
-    if (!toAddress) reasons.push('宛先がありません（相手の担当者の連絡先にメールアドレスを入れてください）');
+    if (!toAddress) reasons.push('宛先がありません（相手の担当者の連絡先にメールアドレスを入力してください）');
     if (empty.length > 0) reasons.push(`差し込みが空です（${empty.map((e) => `{${e}}`).join('、')}）。団体の内容を入れてから作り直してください`);
     if (s.text.length > MAIL_SUBJECT_MAX) reasons.push(`件名が ${MAIL_SUBJECT_MAX} 字を超えています（差し込んだあとの長さ）。件名を短くするか、団体の内容を短くしてください`);
     if (b.text.length > MAIL_BODY_MAX) reasons.push(`本文が ${MAIL_BODY_MAX.toLocaleString('ja-JP')} 字を超えています（差し込んだあとの長さ）`);
@@ -741,7 +741,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const orgs: OrgRow[] = [];
     for (const id of body.organizationIds) {
       const row = store.get(id);
-      if (!row) throw new DomainError('validation', '選んだ団体の一部が見つかりません（削除された可能性があります）。一覧を読み直してください。');
+      if (!row) throw new DomainError('validation', '選んだ団体の一部が見つかりません（削除された可能性があります）。一覧を再読み込みしてください。');
       orgs.push(row);
     }
     const nowIso = new Date(deps.now()).toISOString();

@@ -169,7 +169,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required />
           </label>
           <button type="submit" disabled={busy}>
-            {busy ? '送っています…' : '確認コードを送る'}
+            {busy ? '送信中…' : '確認コードを送信'}
           </button>
         </form>
       ) : (
@@ -194,7 +194,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
               setMessage(null);
             }}
           >
-            やめる
+            キャンセル
           </button>
         </form>
       )}

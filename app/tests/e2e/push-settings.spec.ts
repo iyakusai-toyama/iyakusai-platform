@@ -93,7 +93,7 @@ test('a box saves at once for every device, and a device leaves the list', async
   await expect(panel.getByRole('checkbox', { name: /公式LINE の新着/ })).not.toBeChecked();
   expect(writes).toContainEqual({ method: 'PUT', path: '/api/push/prefs', body: { prefs: { mail_approval: true, line: false, bulletin: true } } });
 
-  await panel.getByRole('button', { name: /Windows・Edge.*を外す/ }).click();
+  await panel.getByRole('button', { name: /Windows・Edge.*を削除/ }).click();
   await expect(panel.getByTestId('push-device-row')).toHaveCount(1);
   expect(writes.map((w) => `${w.method} ${w.path}`)).toContain('DELETE /api/push/subscriptions/ps_0000000000000002');
 });

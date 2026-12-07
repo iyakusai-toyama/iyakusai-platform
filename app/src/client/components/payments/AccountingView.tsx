@@ -160,7 +160,7 @@ export function AccountingView({
           `${data.fiscalYear}年度の請求はまだありません。`,
           me.canConfirm ? (
             <button type="button" onClick={() => open({ kind: 'new' })}>
-              請求を作る
+              請求を作成
             </button>
           ) : (
             <p className="hint">請求は「請求と入金の確定」の権限がある人が作ります。</p>
@@ -299,7 +299,7 @@ export function AccountingView({
           {me.canConfirm && (
             <>
               <button type="button" onClick={() => open({ kind: 'new' })} data-testid="accounting-new-invoice">
-                請求を作る
+                請求を作成
               </button>
               <button type="button" className="secondary" onClick={() => open({ kind: 'import' })} data-testid="accounting-import">
                 明細を取り込む
@@ -383,7 +383,7 @@ export function AccountingView({
                                 {i.added} 件を一覧から外す
                               </button>
                               <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
-                                やめる
+                                キャンセル
                               </button>
                             </span>
                           ) : (

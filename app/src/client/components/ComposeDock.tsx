@@ -604,7 +604,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const onSent = useCallback(
     (result: MailSendResponse) => {
       const text = sentNoteText(result);
-      void finish(text, result.threadId ? { label: '送ったメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
+      void finish(text, result.threadId ? { label: '送信したメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
     },
     [finish],
   );
@@ -643,10 +643,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
   const options = host ? knownOptions : null;
-  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを直す' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
+  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを修正' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
   const stateText =
     save.kind === 'saving'
-      ? '保存しています…'
+      ? '保存中…'
       : save.kind === 'saved'
         ? `下書き保存 ${hhmm(save.at)}`
         : save.kind === 'error'
@@ -744,7 +744,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               onSent={onSent}
               onSubmitted={onSubmitted}
               onCancel={() => void discard()}
-              cancelLabel={session.resubmit ? 'やめる' : '破棄'}
+              cancelLabel={session.resubmit ? 'キャンセル' : '破棄'}
             />
           </div>
         </section>

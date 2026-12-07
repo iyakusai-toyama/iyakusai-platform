@@ -115,7 +115,7 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
         </p>
         <div className="actions">
           <button type="submit" disabled={busy !== null} data-testid="signature-save">
-            {busy === 'own' ? '保存しています…' : '保存'}
+            {busy === 'own' ? '保存中…' : '保存'}
           </button>
           {view.updatedAt && <span className="hint">最後に保存：{fmtDate(view.updatedAt)}</span>}
         </div>
@@ -149,7 +149,7 @@ function SignatureForms({ view, onSaved }: { view: SignatureView; onSaved: (view
           </p>
           <div className="actions">
             <button type="submit" disabled={busy !== null} data-testid="signature-committee-save">
-              {busy === 'committee' ? '保存しています…' : '委員会の行を保存'}
+              {busy === 'committee' ? '保存中…' : '委員会の行を保存'}
             </button>
             {view.committeeUpdatedAt && <span className="hint">最後に保存：{fmtDate(view.committeeUpdatedAt)}</span>}
           </div>

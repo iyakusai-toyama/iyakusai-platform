@@ -150,11 +150,11 @@ export function TxForm({
     if (busy) return;
     const amountYen = parseYen(amount);
     if (amountYen === null) {
-      setError({ message: '金額を数字で入れてください（例: 3300）。', field: 'amountYen' });
+      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
       return;
     }
     if (flows && ownAccrual && !accrualDate) {
-      setError({ message: '発生日を入れてください（日付と同じなら「発生日が日付と違う」を外します）。', field: 'accrualDate' });
+      setError({ message: '発生日を入力してください（日付と同じなら「発生日が日付と違う」を外します）。', field: 'accrualDate' });
       return;
     }
     const tx: TxDraft = {
@@ -233,7 +233,7 @@ export function TxForm({
 
   return (
     <form className="pay-form ledger-tx-form" onSubmit={(e) => void submit(e)} noValidate data-testid="tx-form">
-      <h2>{editing ? `${editing.number} を直す` : (heading ?? '記帳する')}</h2>
+      <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
       {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日は変えられません（変えるときは取り消して、もう一度返金・入金します）。</p>}
       {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座は変えられません（先に明細との結び付けを外します）。</p>}
       <fieldset className="books-forms" disabled={itemLocked || moneyLocked}>
@@ -364,11 +364,11 @@ export function TxForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="tx-submit">
-          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を付けています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
+          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を添付中…' : '保存中…') : editing ? '編集' : (submitLabel ?? '記帳する')}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-            やめる
+            キャンセル
           </button>
         )}
       </div>

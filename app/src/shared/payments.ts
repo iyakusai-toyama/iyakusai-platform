@@ -102,7 +102,7 @@ export interface InvoiceInput {
 
 function optionalDate(value: unknown, field: string, label: string): string | null {
   if (value === undefined || value === null || value === '') return null;
-  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入れてください。`);
+  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入力してください。`);
   return value;
 }
 
@@ -114,7 +114,7 @@ export function validateInvoice(input: unknown): InvoiceInput {
   const number = text(o.number, PAYMENT_LIMITS.number, '請求番号');
   if (number && !INVOICE_NUMBER.test(number)) return fail('number', '請求番号は英数字・ハイフン・下線で 30 文字までです（例: 2026-001）。');
   if (typeof o.amountYen !== 'number' || !Number.isInteger(o.amountYen) || o.amountYen < 1 || o.amountYen > PAYMENT_LIMITS.amountMax) {
-    return fail('amountYen', `請求額は 1 から ${PAYMENT_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入れてください。`);
+    return fail('amountYen', `請求額は 1 から ${PAYMENT_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入力してください。`);
   }
   const issuedOn = optionalDate(o.issuedOn, 'issuedOn', '請求日');
   const dueOn = optionalDate(o.dueOn, 'dueOn', '支払の期限');

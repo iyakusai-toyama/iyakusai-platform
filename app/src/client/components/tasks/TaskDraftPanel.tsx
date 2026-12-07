@@ -258,7 +258,7 @@ export function TaskDraftPanel({
           )}
           {!isActive(job) && (
             <button type="button" onClick={restart}>
-              概略を直して頼み直す
+              概略を修正して再依頼
             </button>
           )}
         </div>
@@ -336,7 +336,7 @@ export function TaskDraftPanel({
       )}
       <div className="actions form-actions">
         <button type="submit" disabled={sending} data-testid="task-draft-submit">
-          {sending ? '依頼しています…' : 'Bot に下書きしてもらう'}
+          {sending ? '依頼中…' : 'Bot に下書きしてもらう'}
         </button>
       </div>
     </form>
@@ -577,10 +577,10 @@ function DraftReview({
       )}
       <div className="actions form-actions task-draft-actions">
         <button type="button" disabled={busy} onClick={() => void createAll()} data-testid="task-draft-create">
-          {busy ? '起票しています…' : `選んだ ${pending} 件を起票する`}
+          {busy ? '起票中…' : `選んだ ${pending} 件を起票する`}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onRestart}>
-          概略を直して頼み直す
+          概略を修正して再依頼
         </button>
       </div>
     </section>

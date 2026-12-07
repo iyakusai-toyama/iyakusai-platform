@@ -151,7 +151,7 @@ function BulletinListPane({
         <h2 id="board-title">掲示板</h2>
         {canPost && (
           <a className="button" href={BOARD_NEW_HREF} aria-current={creating ? 'page' : undefined} data-testid="bulletin-new">
-            お知らせを書く
+            お知らせを作成
           </a>
         )}
       </div>
@@ -187,7 +187,7 @@ function BulletinListPane({
           <p>{EMPTY[list]}</p>
           {list === 'current' && canPost && (
             <a className="button secondary" href={BOARD_NEW_HREF}>
-              お知らせを書く
+              お知らせを作成
             </a>
           )}
         </div>

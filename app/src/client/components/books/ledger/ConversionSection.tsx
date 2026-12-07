@@ -211,7 +211,7 @@ export function ConversionSection() {
         ? ['保存した扱いが合いません', 'short']
         : CHOOSABLE.has(m.reason)
           ? ['未決定', 'partial']
-          : ['帳簿で直す', 'partial'];
+          : ['帳簿で修正', 'partial'];
     return (
       <li key={cardKey} className="conv-card" data-testid={`conv-mismatch-${m.ref}`}>
         <p className="conv-card-head">
@@ -249,7 +249,7 @@ export function ConversionSection() {
             )}
             {!changed && sd && m.reason === 'decision_invalid' && (
               <button type="button" className="secondary" onClick={() => drop(key)} data-testid="conv-drop">
-                決定を外す
+                決定を解除
               </button>
             )}
           </div>
@@ -325,7 +325,7 @@ export function ConversionSection() {
                 )}
                 {pair.pairedBy === 'decision' && !changed && (
                   <button type="button" className="secondary" onClick={() => drop(key)}>
-                    決定を外す（案に戻す）
+                    決定を解除（案に戻す）
                   </button>
                 )}
               </div>
@@ -383,7 +383,7 @@ export function ConversionSection() {
               </button>
             ) : (
               <button type="button" className="secondary" onClick={() => drop(key)}>
-                決定を外す
+                決定を解除
               </button>
             )}
           </div>
@@ -621,7 +621,7 @@ export function ConversionSection() {
               ) : (
                 <div className="actions">
                   <button type="button" onClick={() => void save()} disabled={busy || stale} data-testid="conv-save-button">
-                    {busy ? '保存しています…' : '決めた内容を保存する'}
+                    {busy ? '保存中…' : '決めた内容を保存する'}
                   </button>
                   <button type="button" className="secondary" onClick={() => setDiscarding(true)} disabled={busy}>
                     変更をやめる…

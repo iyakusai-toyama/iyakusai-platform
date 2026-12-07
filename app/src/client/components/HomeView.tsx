@@ -187,7 +187,7 @@ export function HomeView({
           <span className="hint">いま対応が必要なもの</span>
         </div>
         <button type="button" className="secondary" onClick={onRefresh}>
-          最新の状態にする
+          再読み込み
         </button>
       </div>
       <DayOfPanel refresh={refresh} tasks={tasks} />
@@ -268,10 +268,10 @@ function ContactsCard({ onOpen }: { onOpen: (query: string) => void }) {
     >
       <form className="search-row" role="search" onSubmit={submit}>
         <label htmlFor="home-contact-search" className="sr-only">
-          連絡先を探す
+          連絡先を検索
         </label>
         <input id="home-contact-search" type="search" value={query} placeholder="名前・会社・電話・メール" onChange={(e) => setQuery(e.target.value)} maxLength={200} data-testid="home-contact-search" />
-        <button type="submit">探す</button>
+        <button type="submit">検索</button>
       </form>
       <p className="hint">相手先・出展団体・委員会の窓口・委員の電話とメール</p>
     </Card>

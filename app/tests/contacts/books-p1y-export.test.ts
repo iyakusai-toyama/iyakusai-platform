@@ -232,7 +232,7 @@ describe('the old books’ marks through the switch', () => {
     // Put back: 弥生 is to have it again (it is not written again: the half was sent once).
     const voided = ledger.tx(sent.id)!;
     restoreTx(ledger, sent.id, voided.version, '戻す（試験）', { ...w, by: 'manual' });
-    expect(fixList(books).filter((f) => f.subject === 'half').map((f) => f.why)).toEqual(['弥生へ書き出したあとで取り消した取引を、戻しました（弥生に入れ直してください）']);
+    expect(fixList(books).filter((f) => f.subject === 'half').map((f) => f.why)).toEqual(['弥生へ書き出したあとで取り消した取引を、戻しました（弥生に入力し直してください）']);
     expect(pieces(2026)).toEqual([]);
     // The others, marked fixed, are off the list until they change again.
     for (const f of fixList(books)) markFixed(books, f.subject, f.subjectId, f.digest, ACTOR, LATER);

@@ -56,7 +56,7 @@ export function WitnessSelect({
     <label>
       <FieldName name={label} required={required} />
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={invalid} aria-required={required} data-testid={testId}>
-        <option value="">{required ? '選んでください' : 'いない・あとで書く'}</option>
+        <option value="">{required ? '選んでください' : 'いない・あとで入力'}</option>
         {others.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -121,7 +121,7 @@ export function ReasonAction({
           {busy ? doing : label}
         </button>
         <button type="button" className="secondary" onClick={() => setOpen(false)} disabled={busy}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

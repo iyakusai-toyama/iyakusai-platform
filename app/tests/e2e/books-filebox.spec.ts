@@ -64,7 +64,7 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   await expect(page.getByTestId('entry-amount')).toHaveValue(String(AMOUNT));
   await expect(page.getByTestId('entry-memo')).toHaveValue(`e2e ${RUN} 文具`);
   // One of the two ways on this screen: no やめる that would do nothing.
-  await expect(form.getByRole('button', { name: 'やめる' })).toHaveCount(0);
+  await expect(form.getByRole('button', { name: 'キャンセル' })).toHaveCount(0);
   await page.getByTestId('entry-money').selectOption({ label: '普通預金' });
   await page.getByTestId('entry-account').selectOption({ label: '消耗品費' });
   await form.getByTestId('entry-submit').click();

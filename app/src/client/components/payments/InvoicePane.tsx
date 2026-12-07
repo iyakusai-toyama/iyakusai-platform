@@ -61,7 +61,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
       <div className="status error" role="alert">
         請求を読めませんでした（{loadError}）。
         <button type="button" className="secondary" onClick={() => setReloadKey((n) => n + 1)}>
-          読み直す
+          再読み込み
         </button>
       </div>
     );
@@ -116,7 +116,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
       return picked.size > 0 ? '最新の内容を読み込みました。選んだ入金はそのままです' : '最新の内容を読み込みました';
     } catch {
       setReloadKey((n) => n + 1);
-      return '読み直しています';
+      return '再読み込み中';
     }
   };
 
@@ -157,7 +157,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
   const unconfirm = (depositIds: string[]) =>
     write('top', async () => {
       const res = await api<ConfirmResponse>('POST', `/api/payments/invoices/${encodeURIComponent(inv.id)}/unconfirm`, { expectedVersion: inv.version, depositIds });
-      const text = `${depositIds.length > 0 ? '入金の確定を外しました。' : '不足の承認を取り消しました。'}${ORG_RESULT[res.org]}`;
+      const text = `${depositIds.length > 0 ? '入金の確定を解除しました。' : '不足の承認を取り消しました。'}${ORG_RESULT[res.org]}`;
       return { detail: res.invoice, message: { text, tone: res.org === 'failed' ? 'warning' : 'ok' } };
     });
 
@@ -288,7 +288,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
                 </span>
                 {canConfirm && (
                   <button type="button" className="secondary" disabled={busy} aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を外す`} onClick={() => void unconfirm([a.transactionId])}>
-                    確定を外す
+                    確定を解除
                   </button>
                 )}
               </li>
@@ -369,7 +369,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
               {messageAtSum && statusLine(message)}
               <div className="actions">
                 <button type="button" disabled={!ready || busy} onClick={() => void confirm()} data-testid="accounting-confirm">
-                  {busy ? '確定しています…' : shortOn ? '不足を認めて入金済みにする' : '選んだ入金で確定'}
+                  {busy ? '確定中…' : shortOn ? '不足を認めて入金済みにする' : '選んだ入金で確定'}
                 </button>
               </div>
               {!ready && !busy && (
@@ -419,7 +419,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
               </button>
             </div>
           ) : detail.allocations.length > 0 ? (
-            <p className="hint">確定した入金がある請求は取り消せません（先に「確定を外す」で入金の確定を外してください）。</p>
+            <p className="hint">確定した入金がある請求は取り消せません（先に「確定を解除」で入金の確定を外してください）。</p>
           ) : voiding ? (
             <div className="status warning" role="group" aria-label="請求の取り消し">
               <label style={{ display: 'grid', gap: 4, width: '100%' }}>
@@ -430,7 +430,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
                 請求を取り消す
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setVoiding(false)}>
-                やめる
+                キャンセル
               </button>
             </div>
           ) : (

@@ -107,7 +107,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
       )}
       {paired && paired.items.length > 0 && row.action === 'new' && (
         <span className="yl-row-paired" data-testid="yayoi-import-paired">
-          <span className="hint">{paired.by === 'sum' ? '組む発生（金額の合計から選んだ案。違えば「扱いを変える」から組み直す）' : '組む発生（選んだ組）'}</span>
+          <span className="hint">{paired.by === 'sum' ? '組む発生（金額の合計から選んだ案。違えば「扱いを変更」から組み直す）' : '組む発生（選んだ組）'}</span>
           <ul className="yl-items">
             {paired.items.map((it) => (
               <li key={it.ref}>
@@ -151,12 +151,12 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
             ))
           ) : (
             <button type="button" className="link-button pay-link" disabled={busy} onClick={() => setChanging(true)} data-testid="yayoi-import-change">
-              扱いを変える
+              扱いを変更
             </button>
           )}
           {pending && (
             <button type="button" className="link-button pay-link" disabled={busy} onClick={() => onRemove(ref)} data-testid="yayoi-import-unchoose">
-              選んだ扱いを外す
+              選んだ扱いを解除
             </button>
           )}
           {changing && row.action !== 'mismatch' && (

@@ -236,7 +236,7 @@ export function EventForm({
       )}
       <div className="cal-actions">
         <button type="submit" disabled={busy}>
-          {busy ? '保存しています…' : '保存する'}
+          {busy ? '保存中…' : '保存する'}
         </button>
         <button type="button" className="secondary" onClick={onClose} disabled={busy}>
           閉じる
@@ -257,7 +257,7 @@ export function EventForm({
                   削除する
                 </button>
                 <button type="button" className="secondary" onClick={() => setConfirming(false)} disabled={busy}>
-                  やめる
+                  キャンセル
                 </button>
               </span>
             )}

@@ -132,7 +132,7 @@ export function recordLedgerExport(books: BooksStore, q: { fiscalYear: number; t
     ledger.assertWritable();
     const plan = planLedgerExport(books, q);
     if (plan.pieces.length === 0) throw new DomainError('validation', '弥生へ書き出す取引がありません（すべて書き出し済みです）。');
-    if (plan.hash !== q.planHash) throw new DomainError('conflict', '書き出す中身が変わりました（ほかの人が記帳したか、科目の設定が変わりました）。読み直してから、もう一度書き出してください。');
+    if (plan.hash !== q.planHash) throw new DomainError('conflict', '書き出す中身が変わりました（ほかの人が記帳したか、科目の設定が変わりました）。再読み込みしてから、もう一度書き出してください。');
     if (plan.missing.length > 0) {
       const list = plan.missing.map((p) => `${p.journal.number}（${ROLE_WORDS[p.role!]}）`).join('、');
       throw new DomainError('validation', `つなぎの科目が決まらない取引があります（${list}）。「弥生への書き出しで使う科目」で選んでから書き出してください。`);
@@ -240,7 +240,7 @@ export function fixList(books: BooksStore, r: YayoiReading = readForYayoi(books)
       const mark = fixed.get(`half\u0000${subjectId}`);
       if (now === (mark ?? h.digest)) continue;
       const half = piece === 'accrual' || piece === 'payment' ? `（${YAYOI_PIECE_LABELS[piece]}）` : '';
-      const why = mark === 'voided' && !t.voided ? '弥生へ書き出したあとで取り消した取引を、戻しました（弥生に入れ直してください）' : done(t.voided, '弥生へ書き出したあとで取引');
+      const why = mark === 'voided' && !t.voided ? '弥生へ書き出したあとで取り消した取引を、戻しました（弥生に入力し直してください）' : done(t.voided, '弥生へ書き出したあとで取引');
       push({ subject: 'half', subjectId, label: `${t.number}${half}`, date: pieceDate(s, piece), amountYen: t.amountYen, why, digest: now });
     }
     const own = t.source === 'yayoi' || (s.own !== null && LEGACY_IN_YAYOI.has(s.own.mark));
@@ -302,8 +302,8 @@ export function markFixed(books: BooksStore, subject: YayoiFixSubject, subjectId
   return ledger.run(() => {
     ledger.assertWritable();
     const row = fixList(books).find((f) => f.subject === subject && f.subjectId === subjectId);
-    if (!row) throw new DomainError('conflict', 'この行はもう「弥生で手で直す」にありません。読み直してください。');
-    if (row.digest !== digest) throw new DomainError('conflict', '画面を開いたあとで、また直されました。読み直して、弥生の中身を確かめてから押してください。');
+    if (!row) throw new DomainError('conflict', 'この行はもう「弥生で手で直す」にありません。再読み込みしてください。');
+    if (row.digest !== digest) throw new DomainError('conflict', '画面を開いたあとで、また直されました。再読み込みして、弥生の中身を確かめてから押してください。');
     books.db
       .prepare('INSERT INTO yayoi_ledger_fixes(subject,subject_id,digest,at,actor_id) VALUES(?,?,?,?,?) ON CONFLICT(subject,subject_id) DO UPDATE SET digest=excluded.digest, at=excluded.at, actor_id=excluded.actor_id')
       .run(subject, subjectId, digest, now, actor);

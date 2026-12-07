@@ -125,14 +125,14 @@ const LABEL_CONTROL = /[\u0000-\u001f\u007f]/g;
 const REFUSALS: Record<WriteRefusal, { code: 'conflict' | 'validation'; message: string }> = {
   conflict: { code: 'conflict', message: 'ほかの人が先にこの請求を変更しました。最新の内容を読み込み直してから、もう一度操作してください。' },
   void: { code: 'conflict', message: 'この請求は取り消されています。先に「取り消しを戻す」を押してください。' },
-  not_void: { code: 'conflict', message: 'この請求は取り消されていません。読み直してください。' },
+  not_void: { code: 'conflict', message: 'この請求は取り消されていません。再読み込みしてください。' },
   has_payments: { code: 'conflict', message: '確定した入金がある請求は取り消せません。先に入金の確定を外してください。' },
   number_taken: { code: 'conflict', message: 'この請求番号は同じ年度にもうあります。別の番号にするか、空にして自動の番号にしてください。' },
   deposit_taken: { code: 'conflict', message: '選んだ入金は、ほかの請求に充てられています（1 つの入金は 1 つの請求にだけ充てられます）。' },
   // A conflict (409): someone set the deposit aside or took its import back since the screen was read; it reloads.
   deposit_unusable: { code: 'conflict', message: '選んだ入金が見つからないか、ほかの人が照合の対象外にしたか取り込みを取り消しました。' },
   nothing_to_confirm: { code: 'validation', message: '確定する入金を選んでください。' },
-  not_allocated: { code: 'conflict', message: 'その入金はこの請求に充てられていません。読み直してください。' },
+  not_allocated: { code: 'conflict', message: 'その入金はこの請求に充てられていません。再読み込みしてください。' },
 };
 
 const FIELD_LABELS: Record<string, string> = { number: '請求番号', amountYen: '請求額', issuedOn: '請求日', dueOn: '支払の期限', payerKana: '振込名義', memo: 'メモ' };

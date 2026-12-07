@@ -128,7 +128,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
               </p>
               <div className="actions">
                 <button type="button" disabled={busy || p.count === 0 || p.unencodable.length > 0} onClick={() => void exportNow()} data-testid="yayoi-export">
-                  {busy ? '書き出しています…' : p.count === 0 ? '書き出す仕訳はありません' : `${p.count} 件を書き出す`}
+                  {busy ? '書き出し中…' : p.count === 0 ? '書き出す仕訳はありません' : `${p.count} 件を書き出す`}
                 </button>
               </div>
             </div>
@@ -421,7 +421,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
               {busy ? '取り込んでいます…' : kind === 'openings' ? '期首残高を取り込む' : toImport === 0 ? '弥生の伝票番号を控える' : `${toImport} 件を取り込む`}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
-              やめる
+              キャンセル
             </button>
           </div>
         </div>

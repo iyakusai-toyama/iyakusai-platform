@@ -302,11 +302,11 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
             <h4 id={tid('grant-people-title')}>委員ごと</h4>
             {bulkOn && data.people.length > 0 && !bulkOpen && (
               <button type="button" className="secondary grant-bulk-open" onClick={() => setBulkOpen(true)}>
-                承認必須をまとめて付ける・外す
+                承認必須をまとめて設定・解除
               </button>
             )}
             {bulkOn && bulkOpen && selected && (
-              <div className="grant-bulk" role="group" aria-label="承認必須をまとめて付ける・外す" data-testid="approval-bulk">
+              <div className="grant-bulk" role="group" aria-label="承認必須をまとめて設定・解除" data-testid="approval-bulk">
                 <p className="hint">委員の行の左で人を選び、承認必須をまとめて付けたり外したりします。送信権限の無い人と、校閲者のいない受信箱には付けません。</p>
                 <label className="grant-bulk-check">
                   <input type="checkbox" checked={allShownPicked} disabled={people.length === 0} onChange={(e) => pick(people.map((p) => p.id), e.target.checked)} />
@@ -328,10 +328,10 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
                 </p>
                 <div className="actions">
                   <button type="button" disabled={picked.size === 0 || bulkBusy} onClick={() => applyBulk(true)}>
-                    承認必須を付ける
+                    承認必須を設定
                   </button>
                   <button type="button" className="secondary" disabled={picked.size === 0 || bulkBusy} onClick={() => applyBulk(false)}>
-                    承認必須を外す
+                    承認必須を解除
                   </button>
                   <button type="button" className="secondary" disabled={bulkBusy} onClick={closeBulk}>
                     閉じる
@@ -339,7 +339,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
                 </div>
                 {bulkBusy && (
                   <p className="status loading" role="status">
-                    保存しています…
+                    保存中…
                   </p>
                 )}
                 {bulkResult && !bulkBusy && (

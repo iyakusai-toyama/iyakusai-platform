@@ -126,7 +126,7 @@ export class IssuerManagement {
 
   apply(raw: Row, actor: Actor, resetAllowed: boolean) {
     const p = typeof raw.token === 'string' ? this.previews.get(raw.token) : undefined;
-    if (!p || p.actor !== actor.id || p.expires < Date.now()) throw new RentalError(409, '確認画面の有効期限が切れました。差分を読み直してください。', 'preview_expired');
+    if (!p || p.actor !== actor.id || p.expires < Date.now()) throw new RentalError(409, '確認画面の有効期限が切れました。再読み込みしてください。', 'preview_expired');
     const resetting = p.mode === 'reset' || p.mode === 'force_reset' || p.mode==='force_reset_all';
     if (resetting && !resetAllowed) throw new RentalError(403, 'サーバーのリセットは物品管理者だけが実行できます。', 'forbidden');
     const required = p.confirmation ?? (p.mode==='force_reset_all'?'連番と重複防止を含めて初期化':p.mode === 'force_reset' ? '物品台帳を強制リセット' : p.mode === 'reset' ? '物品台帳をリセット' : p.mode === 'overwrite' ? '上書きを実行' : '変更を反映');
@@ -143,7 +143,7 @@ export class IssuerManagement {
             throw new RentalError(409, `${c.code}はカード発行中です。発行が完了してから変更してください。`, 'card_busy');
         }
       }
-      if ((p.mode==='force_reset_all'?numberingRevision(this.store):this.snapshot().revision) !== p.revision) throw new RentalError(409, '確認後に台帳・発行履歴が更新されました。差分を読み直してください。', 'stale_preview');
+      if ((p.mode==='force_reset_all'?numberingRevision(this.store):this.snapshot().revision) !== p.revision) throw new RentalError(409, '確認後に台帳・発行履歴が更新されました。再読み込みしてください。', 'stale_preview');
       const changes = this.changes(p.mode, p.items);
       if (changes.some(c => c.blocked)) throw new RentalError(409, '変更できない物品が含まれています。台帳は変更していません。', 'blocked_changes');
       const now = utcNow();

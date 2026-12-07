@@ -53,7 +53,7 @@ export function ConversationName({ detail, onChanged }: { detail: LineConversati
             setEditing(true);
           }}
         >
-          名前を変える
+          名前を変更
         </button>
       )}
       {naming?.canRename && editing && (
@@ -81,7 +81,7 @@ export function ConversationName({ detail, onChanged }: { detail: LineConversati
               </button>
             )}
             <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>
-              やめる
+              キャンセル
             </button>
           </div>
         </form>
@@ -196,7 +196,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
       ) : (
         <div className="line-merge-picker">
           <label>
-            まとめ先の会話を探す
+            まとめ先の会話を検索
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="名前で絞り込む" data-testid="line-merge-search" />
           </label>
           {shown.length === 0 ? (
@@ -235,7 +235,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
             </div>
           )}
           <button type="button" className="secondary" disabled={busy} onClick={() => { setTargets(null); setPicked(null); }}>
-            やめる
+            キャンセル
           </button>
         </div>
       )}

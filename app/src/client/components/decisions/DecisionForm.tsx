@@ -49,7 +49,7 @@ interface DraftSource {
   link: string;
 }
 
-const TITLES: Record<DecisionFormMode, string> = { new: '決定を登録', edit: '決定を直す', change: '変更として登録' };
+const TITLES: Record<DecisionFormMode, string> = { new: '決定を登録', edit: '決定を編集', change: '変更として登録' };
 const SUBMIT: Record<DecisionFormMode, string> = { new: '登録する', edit: '保存する', change: '変更として登録する' };
 
 const toDraft = (sources: DecisionSource[]): DraftSource[] => sources.map((s) => ({ kind: s.kind, label: s.label, refId: s.refId ?? '', link: s.link ?? '' }));
@@ -67,8 +67,8 @@ function firstProblem(f: {
 }): string | null {
   if (!f.title.trim()) return '決定の内容を入力してください。';
   if (f.departments.length === 0) return '関係する部局を一つ以上選んでください。';
-  if (f.departments.some((k) => !DECISION_DEPARTMENT_KEY.test(k))) return '一覧にない部局は、英小文字 2〜16 文字の名前で入れてください。';
-  if (!isDecisionDate(f.decidedOn)) return '決めた日を入れてください。';
+  if (f.departments.some((k) => !DECISION_DEPARTMENT_KEY.test(k))) return '一覧にない部局は、英小文字 2〜16 文字の名前で入力してください。';
+  if (!isDecisionDate(f.decidedOn)) return '決めた日を入力してください。';
   if (f.venue === 'other' && !f.venueOther.trim()) return '決めた場が「その他」のときは、場を書いてください。';
   const bad = f.sources.findIndex((s) => (s.label.trim() === '' && (s.refId.trim() !== '' || s.link.trim() !== '')) || (s.link.trim() !== '' && !s.link.trim().startsWith('#/')));
   if (bad >= 0) return `出典 ${bad + 1} に名前を入れるか、リンクをこのアプリの中の場所（#/ で始まる）にしてください。`;
@@ -155,7 +155,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
           <p>{error}</p>
           {conflict && onReload && (
             <button type="button" className="secondary" onClick={onReload} data-testid="decision-reload">
-              最新の内容を読み込む（入力は消えます）
+              再読み込み（入力は消えます）
             </button>
           )}
         </div>
@@ -173,7 +173,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
 
       <fieldset className="field decision-depts">
         <legend>関係する部局（一つ以上）</legend>
-        {options.length === 0 && <p className="hint">部局の一覧がまだありません。下の欄に部局の名前を入れてください。</p>}
+        {options.length === 0 && <p className="hint">部局の一覧がまだありません。下の欄に部局の名前を入力してください。</p>}
         <div className="chip-row">
           {options.map((d) => (
             <label key={d.key} className="chip-check">
@@ -237,7 +237,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
               <input id={`${id}-link-${i}`} type="text" value={s.link} maxLength={DECISION_LIMITS.sourceLink} onChange={(e) => updateSource(i, { link: e.target.value })} />
             </div>
             <button type="button" className="secondary" onClick={() => setSources((list) => list.filter((_, j) => j !== i))}>
-              この出典を外す
+              この出典を削除
             </button>
           </div>
         ))}
@@ -263,11 +263,11 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
 
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="decision-submit">
-          {busy ? '保存しています…' : SUBMIT[mode]}
+          {busy ? '保存中…' : SUBMIT[mode]}
         </button>
         {onCancel && (
           <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
-            やめる
+            キャンセル
           </button>
         )}
       </div>

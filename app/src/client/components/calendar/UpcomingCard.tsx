@@ -26,7 +26,7 @@ export function UpcomingCard({ onItems }: { onItems?: (items: UpcomingItem[] | n
         <h2 id="upcoming-title">近づいている予定と期限</h2>
         <span className="hint">予定は前もって知らせる日から、タスクは 7 日以内の期限</span>
       </div>
-      {upcoming.loading && !data && <p className="hint">確認しています…</p>}
+      {upcoming.loading && !data && <p className="hint">確認中…</p>}
       {upcoming.error && (
         <p className="status error" role="alert">
           予定と期限を取得できませんでした。

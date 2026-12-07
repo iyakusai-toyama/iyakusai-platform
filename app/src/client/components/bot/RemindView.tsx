@@ -211,7 +211,7 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
                         {busy[r.id] ? '処理中…' : '削除する'}
                       </button>
                       <button type="button" className="secondary" onClick={() => setConfirming(null)}>
-                        やめる
+                        キャンセル
                       </button>
                     </div>
                   ) : (
@@ -279,7 +279,7 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
                 </p>
               )}
               <button type="submit" className="primary" data-testid="remind-submit">
-                {submitting ? '登録しています…' : 'リマインドを登録'}
+                {submitting ? '登録中…' : 'リマインドを登録'}
               </button>
             </fieldset>
           </form>

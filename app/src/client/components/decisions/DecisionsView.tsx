@@ -164,7 +164,7 @@ function DecisionList({ departments, selectedId, canRegister, refresh }: { depar
       </div>
       <p className="hint">議論の場とは別に、決まったことをここに残します。変更は古い決定を残し、新しい決定で置き換えます。</p>
 
-      <form className="decision-filters" role="search" aria-label="決定事項を探す" onSubmit={(e) => e.preventDefault()}>
+      <form className="decision-filters" role="search" aria-label="決定事項を検索" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
           <label htmlFor="decision-search">探す（内容・詳しい内容・出典・タスク）</label>
           <input id="decision-search" type="search" value={search} maxLength={200} onChange={(e) => setSearch(e.target.value)} data-testid="decision-search" />

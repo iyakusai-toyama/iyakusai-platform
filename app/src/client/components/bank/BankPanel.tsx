@@ -124,12 +124,12 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
           <div className="admin-actions">
             {s.canConnect && !connected && (
               <button type="button" disabled={busy !== null} onClick={() => void connect()}>
-                {busy === 'connect' ? '銀行の画面へ移動中…' : s.state === 'disconnected' ? '銀行と接続する' : '銀行とつなぎ直す'}
+                {busy === 'connect' ? '銀行の画面へ移動中…' : s.state === 'disconnected' ? '銀行と接続する' : '銀行と再接続'}
               </button>
             )}
             {s.canCheck && connected && (
               <button type="button" disabled={busy !== null} onClick={() => void check()}>
-                {busy === 'check' ? '確かめています…' : '接続を確かめる'}
+                {busy === 'check' ? '確認中…' : '接続を確認'}
               </button>
             )}
           </div>

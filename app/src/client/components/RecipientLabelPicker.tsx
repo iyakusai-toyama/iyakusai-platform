@@ -170,7 +170,7 @@ export function RecipientLabelPicker({
                     すべて選ぶ
                   </button>
                   <button type="button" className="quiet" onClick={() => tickOnly([])} disabled={disabled || picked.length === 0}>
-                    すべて外す
+                    すべて解除
                   </button>
                   {room !== undefined && room > 0 && selectable.length > room && (
                     <button type="button" className="quiet" onClick={() => tickOnly(selectable.slice(0, room).map((i) => i.key))} disabled={disabled} data-testid="label-pick-fit">

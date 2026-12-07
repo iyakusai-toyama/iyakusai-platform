@@ -75,7 +75,7 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
       <h4>委員カードを発行</h4>
       <label htmlFor="committee-card-person">委員</label><select id="committee-card-person" value={account} onChange={e => setAccount(e.target.value)} required><option value="">委員を選択</option>{data.data?.people.map(p => <option key={p.account} value={p.account}>{p.name}</option>)}</select>
       <label>カードの呼び名<input value={cardLabel} onChange={e => setCardLabel(e.target.value)} maxLength={80} required /></label>
-      <button disabled={!!busy.issue || !!issued}>{busy.issue ? '作成中…' : '書込み用の情報を作る'}</button>
+      <button disabled={!!busy.issue || !!issued}>{busy.issue ? '作成中…' : '書込み用の情報を作成'}</button>
       {!issued && (resultAt('issue') || resultAt('issued'))}
     </form>}
     {issued && <div className="status card-issuance">

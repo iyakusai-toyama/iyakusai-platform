@@ -73,7 +73,7 @@ test('a code sent to the registered address signs in from the sign-in screen', a
 
   await form.getByRole('button', { name: 'メールでログイン' }).click();
   await page.getByLabel('メールアドレス').fill('member@example.invalid');
-  await page.getByRole('button', { name: 'コードを送る' }).click();
+  await page.getByRole('button', { name: 'コードを送信' }).click();
   await expect(page.getByRole('status')).toContainText('member@example.invalid が登録済みのアドレスなら');
 
   await page.getByLabel('ログインコード（8 桁）').fill('00000000');
@@ -104,15 +104,15 @@ test('the way back keeps the address, and a server without it shows the student 
   page.on('request', (r) => {
     if (r.url().endsWith('/api/auth/email/code')) asked += 1;
   });
-  await page.getByRole('button', { name: 'コードを送る' }).click();
+  await page.getByRole('button', { name: 'コードを送信' }).click();
   // Within a minute no new mail would go out: sending again waits, and the code on its way stays usable.
   await expect(page.getByRole('button', { name: /コードを送り直す（あと \d+ 秒）/ })).toBeDisabled();
-  await page.getByRole('button', { name: 'アドレスを入れ直す' }).click();
+  await page.getByRole('button', { name: 'アドレスを入力し直す' }).click();
   await expect(page.getByLabel('メールアドレス')).toHaveValue('member@example.invalid');
-  await page.getByRole('button', { name: 'コードを送る' }).click();
+  await page.getByRole('button', { name: 'コードを送信' }).click();
   await expect(page.getByLabel('ログインコード（8 桁）')).toBeVisible();
   expect(asked).toBe(1);
-  await page.getByRole('button', { name: 'アドレスを入れ直す' }).click();
+  await page.getByRole('button', { name: 'アドレスを入力し直す' }).click();
   await page.getByRole('button', { name: 'ログインへ戻る' }).click();
   await expect(page.getByLabel('学籍番号またはメールアドレス')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -157,13 +157,13 @@ test('access administrators register addresses from the roster: check, apply, re
   await expect(page.getByRole('navigation', { name: '設定の項目' }).getByRole('link', { name: 'ログイン用メール' })).toHaveAttribute('aria-current', 'page');
   await expect(panel.getByText('登録済み 1 人')).toBeVisible();
   // Another access administrator's address: only a master changes it, so this viewer has no 外す for it.
-  await expect(panel.getByRole('button', { name: '合成 委員長 さんのアドレスを外す' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: '合成 委員長 さんのアドレスを削除' })).toHaveCount(0);
   await expect(panel.getByRole('listitem').filter({ hasText: '合成 委員長' })).toContainText('マスター管理者だけが変えられます');
 
   await page.getByTestId('login-emails-text').fill('学籍番号\t名前\tメール\n21110002\t合成 太郎\tmember@example.invalid\n29999999 nobody@example.invalid\n');
   await expect(panel.getByText('いま 2 行（読み飛ばし 1 行）')).toBeVisible();
   await expect(page.getByTestId('login-emails-apply')).toBeDisabled();
-  await panel.getByRole('button', { name: '内容を確かめる' }).click();
+  await panel.getByRole('button', { name: '内容を確認' }).click();
   const results = page.getByTestId('login-emails-results');
   await expect(results.getByRole('heading', { name: '確かめた結果（まだ反映していません）' })).toBeVisible();
   await expect(results.getByRole('listitem')).toHaveText([/1 行目：合成 太郎 → member@example\.invalid\s*登録する/, /2 行目：29999999 → nobody@example\.invalid\s*⚠ このログインIDの委員が見つかりません/]);
@@ -172,14 +172,14 @@ test('access administrators register addresses from the roster: check, apply, re
   await page.getByTestId('login-emails-text').press('End');
   await page.getByTestId('login-emails-text').type(' ');
   await expect(page.getByTestId('login-emails-apply')).toBeDisabled();
-  await panel.getByRole('button', { name: '内容を確かめる' }).click();
+  await panel.getByRole('button', { name: '内容を確認' }).click();
   await page.getByTestId('login-emails-apply').click();
   await expect(page.getByTestId('login-emails-message')).toContainText('1 人のアドレスを反映しました。登録できなかった行が 1 行あります');
   await expect(panel.getByText('登録済み 2 人')).toBeVisible();
   await expect(panel.getByRole('listitem').filter({ hasText: '合成 太郎' }).filter({ hasText: 'member@example.invalid' }).first()).toBeVisible();
   expect(bodies.map((b) => b.apply)).toEqual([false, false, true]);
 
-  await panel.getByRole('button', { name: '合成 太郎 さんのアドレスを外す' }).click();
+  await panel.getByRole('button', { name: '合成 太郎 さんのアドレスを削除' }).click();
   await expect(page.getByTestId('login-emails-message')).toContainText('合成 太郎 さんのアドレスを外しました');
   expect(bodies.at(-1)).toEqual({ entries: [{ loginId: 'iy-00000002', email: '' }], apply: true });
   await expect(panel.getByText('登録済み 1 人')).toBeVisible();
@@ -220,13 +220,13 @@ test('a member changes their own address: password, then the code sent to the ne
 
   await own.getByLabel('新しいメールアドレス').fill('member-new@example.invalid');
   await own.getByLabel('パスワード（確認のため）').fill('wrong-password');
-  await own.getByRole('button', { name: '確認コードを送る' }).click();
+  await own.getByRole('button', { name: '確認コードを送信' }).click();
   await expect(own.getByRole('alert')).toContainText('パスワードが正しくありません');
   // The address stays for the next try.
   await expect(own.getByLabel('新しいメールアドレス')).toHaveValue('member-new@example.invalid');
 
   await own.getByLabel('パスワード（確認のため）').fill('synthetic-password-0001');
-  await own.getByRole('button', { name: '確認コードを送る' }).click();
+  await own.getByRole('button', { name: '確認コードを送信' }).click();
   await expect(own.getByRole('status')).toContainText('member-new@example.invalid に確認コードを送りました');
   await own.getByLabel('確認コード（8 桁）').fill('24681357');
   await own.getByRole('button', { name: '変更する' }).click();

@@ -73,7 +73,7 @@ function DoneConfirm({ disabled, openChildren, onConfirm, onCancel }: { disabled
           完了にする
         </button>
         <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </div>

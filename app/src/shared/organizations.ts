@@ -144,7 +144,7 @@ export function statusFor(kind: OrgKind, value: unknown): string {
     return value;
   }
   const free = cleanText(value, ORG_LIMITS.status, '状態');
-  if (!free) return fail('status', '状態を入れてください。');
+  if (!free) return fail('status', '状態を入力してください。');
   return free;
 }
 
@@ -158,10 +158,10 @@ export function validateOrg(input: unknown): OrgInput {
   if (typeof o.kind !== 'string' || !(ORG_KINDS as readonly string[]).includes(o.kind)) return fail('kind', '種別を選んでください。');
   const kind = o.kind as OrgKind;
   if (typeof o.fiscalYear !== 'number' || !Number.isInteger(o.fiscalYear) || o.fiscalYear < ORG_LIMITS.fiscalYearMin || o.fiscalYear > ORG_LIMITS.fiscalYearMax) {
-    return fail('fiscalYear', '年度は西暦の数字で入れてください（例: 2026）。');
+    return fail('fiscalYear', '年度は西暦の数字で入力してください（例: 2026）。');
   }
   const name = cleanText(o.name, ORG_LIMITS.name, '団体名');
-  if (!name) return fail('name', '団体名を入れてください。');
+  if (!name) return fail('name', '団体名を入力してください。');
   const department = cleanText(o.department, ORG_LIMITS.department, '委員会側の部局');
   let ownerId: string | null = null;
   if (o.ownerId !== undefined && o.ownerId !== null && o.ownerId !== '') {
@@ -177,7 +177,7 @@ export function validateOrg(input: unknown): OrgInput {
   let amountYen: number | null = null;
   if (o.amountYen !== undefined && o.amountYen !== null && o.amountYen !== '') {
     if (typeof o.amountYen !== 'number' || !Number.isInteger(o.amountYen) || o.amountYen < 0 || o.amountYen > ORG_LIMITS.amountMax) {
-      return fail('amountYen', `金額は 0 から ${ORG_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入れてください。`);
+      return fail('amountYen', `金額は 0 から ${ORG_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入力してください。`);
     }
     amountYen = o.amountYen;
   }
@@ -185,7 +185,7 @@ export function validateOrg(input: unknown): OrgInput {
   const nextAction = cleanText(o.nextAction, ORG_LIMITS.nextAction, '次の対応');
   let nextDue: string | null = null;
   if (o.nextDue !== undefined && o.nextDue !== null && o.nextDue !== '') {
-    if (typeof o.nextDue !== 'string' || !validDate(o.nextDue)) return fail('nextDue', '期限は 2026-11-30 の形（年-月-日）で入れてください。');
+    if (typeof o.nextDue !== 'string' || !validDate(o.nextDue)) return fail('nextDue', '期限は 2026-11-30 の形（年-月-日）で入力してください。');
     nextDue = o.nextDue;
   }
   const notes = cleanText(o.notes, ORG_LIMITS.notes, 'メモ', true);
@@ -219,11 +219,11 @@ export function validateTemplate(input: unknown): MailTemplateInput {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new OrgValidationError(null, 'テンプレートの形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const name = cleanText(o.name, ORG_LIMITS.templateName, 'テンプレート名');
-  if (!name) throw new OrgValidationError(null, 'テンプレート名を入れてください。');
+  if (!name) throw new OrgValidationError(null, 'テンプレート名を入力してください。');
   const subject = cleanText(o.subject, ORG_LIMITS.templateSubject, '件名');
-  if (!subject) throw new OrgValidationError(null, '件名を入れてください。');
+  if (!subject) throw new OrgValidationError(null, '件名を入力してください。');
   const body = cleanText(o.body, ORG_LIMITS.templateBody, '本文', true);
-  if (!body) throw new OrgValidationError(null, '本文を入れてください。');
+  if (!body) throw new OrgValidationError(null, '本文を入力してください。');
   const unknown = [...placeholdersIn(subject), ...placeholdersIn(body)].filter((p) => !(MAIL_PLACEHOLDERS as readonly string[]).includes(p));
   if (unknown.length > 0) {
     throw new OrgValidationError(null, `差し込みの「{${[...new Set(unknown)].join('}・{')}}」は使えません。使えるのは ${MAIL_PLACEHOLDERS.map((p) => `{${p}}`).join(' ')} です。`);

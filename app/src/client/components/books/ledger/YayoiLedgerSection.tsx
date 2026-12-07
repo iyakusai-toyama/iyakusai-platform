@@ -213,7 +213,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
               )}
               <div className="actions">
                 <button type="button" disabled={!canExport} aria-describedby={blocked ? 'yl-blocked' : undefined} onClick={() => void exportNow()} data-testid="yayoi-ledger-export">
-                  {busy ? '書き出しています…' : p.count === 0 ? '書き出す仕訳はありません' : `${p.count} 本を書き出す`}
+                  {busy ? '書き出し中…' : p.count === 0 ? '書き出す仕訳はありません' : `${p.count} 本を書き出す`}
                 </button>
               </div>
               {blocked && p.count > 0 && (

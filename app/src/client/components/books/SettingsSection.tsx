@@ -86,7 +86,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               <h3 id="settings-head">記帳の決まり</h3>
               {me.canEdit && pane !== 'settings' && (
                 <button type="button" className="secondary" onClick={() => open('settings')} data-testid="settings-edit">
-                  直す
+                  編集
                 </button>
               )}
             </div>
@@ -127,7 +127,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                   <YearSelect year={year} onChange={onYear} />
                   {me.canEdit && pane !== 'openings' && (
                     <button type="button" className="secondary" onClick={() => open('openings')} data-testid="openings-edit">
-                      直す
+                      編集
                     </button>
                   )}
                 </div>
@@ -141,10 +141,10 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               {me.canEdit && (
                 <div className="actions">
                   <button type="button" className="secondary" onClick={() => open('new-account')} data-testid="account-new">
-                    科目を足す
+                    科目を追加
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={() => void addDefaults()}>
-                    弥生の一般的な科目をまとめて足す
+                    弥生の一般的な科目をまとめて追加
                   </button>
                 </div>
               )}
@@ -154,7 +154,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
             {data.accounts.length === 0 ? (
               <div className="list-empty">
                 <p>科目がまだありません。</p>
-                {me.canEdit && <p className="hint">「弥生の一般的な科目をまとめて足す」か、「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま入ります。</p>}
+                {me.canEdit && <p className="hint">「弥生の一般的な科目をまとめて追加」か、「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま入ります。</p>}
               </div>
             ) : (
               ACCOUNT_KINDS.map((kind) => {
@@ -189,8 +189,8 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                               <td>{a.taxClass}</td>
                               <td>
                                 {me.canEdit && !editing && (
-                                  <button type="button" className="link-button pay-link" onClick={() => open({ account: a })} aria-label={`${a.title}を直す`}>
-                                    直す
+                                  <button type="button" className="link-button pay-link" onClick={() => open({ account: a })} aria-label={`${a.title}を編集`}>
+                                    編集
                                   </button>
                                 )}
                               </td>
@@ -355,10 +355,10 @@ function SettingsForm({ data, onCancel, onSaved }: { data: SettingsData; onCance
       )}
       <div className="actions">
         <button type="submit" disabled={busy}>
-          {busy ? '保存しています…' : '保存する'}
+          {busy ? '保存中…' : '保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -399,7 +399,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
   const locked = editing?.used === true;
   return (
     <form className="pay-form books-account-form" onSubmit={(e) => void submit(e)} noValidate data-testid="account-form">
-      <h4>{editing ? `${editing.title} を直す` : '科目を足す'}</h4>
+      <h4>{editing ? `${editing.title} を編集` : '科目を追加'}</h4>
       {locked && <p className="hint">仕訳で使っている科目です。名前と種類は変えられません（使わなくなったら「使っていない」にします）。</p>}
       <label>
         科目名（弥生の勘定科目）
@@ -452,10 +452,10 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="account-save">
-          {busy ? '保存しています…' : editing ? '直す' : '足す'}
+          {busy ? '保存中…' : editing ? '編集' : '追加'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -475,7 +475,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
   if (!rows) return <LoadStatus loader={loader} what="期首残高" />;
 
   if (!editing) {
-    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。「弥生会計連携」の画面で弥生の期首残高を取り込むか、「直す」から入れてください。</p>;
+    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。「弥生会計連携」の画面で弥生の期首残高を取り込むか、「編集」から入力してください。</p>;
     return (
       <table className="books-table" data-testid="openings">
         <caption className="sr-only">{year}年度の期首残高</caption>
@@ -548,7 +548,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
         </fieldset>
       ))}
       <p className={total === 0 ? 'hint' : 'status warning'} role="status">
-        {bad ? `「${bad.a.title}」は数字で入れてください。` : total === 0 ? '借方と貸方の合計が合っています。' : `借方と貸方の合計が ${yen(Math.abs(total))} 合いません（${total > 0 ? '借方' : '貸方'}が多い）。`}
+        {bad ? `「${bad.a.title}」は数字で入力してください。` : total === 0 ? '借方と貸方の合計が合っています。' : `借方と貸方の合計が ${yen(Math.abs(total))} 合いません（${total > 0 ? '借方' : '貸方'}が多い）。`}
       </p>
       {error && (
         <p className="status error" role="alert">
@@ -557,10 +557,10 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
       )}
       <div className="actions">
         <button type="submit" disabled={busy || bad !== undefined || total !== 0} data-testid="openings-save">
-          {busy ? '保存しています…' : '期首残高を保存する'}
+          {busy ? '保存中…' : '期首残高を保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

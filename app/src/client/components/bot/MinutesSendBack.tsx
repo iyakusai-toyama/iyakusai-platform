@@ -125,7 +125,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
       )}
       <div className="actions">
         <button type="button" onClick={() => void send()} disabled={sending || dirty || !comment.trim()} data-testid="minutes-review-send">
-          {sending ? '送っています…' : 'コメントを付けて AI に差し戻す'}
+          {sending ? '送信中…' : 'コメントを付けて AI に差し戻す'}
         </button>
       </div>
     </div>

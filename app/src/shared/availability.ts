@@ -137,10 +137,10 @@ const PERSON_ID = /^[A-Za-z0-9_:.-]{1,80}$/;
 
 /** The calendar's ID as typed: trimmed and in lower case. */
 export function normalizeCalendarId(value: unknown): string {
-  if (typeof value !== 'string') throw new AvailabilityValidationError('calendarId', 'Google カレンダーの ID（Gmail のアドレスなど）を入れてください。');
+  if (typeof value !== 'string') throw new AvailabilityValidationError('calendarId', 'Google カレンダーの ID（Gmail のアドレスなど）を入力してください。');
   const id = value.normalize('NFKC').trim().toLowerCase();
   if (!id || id.length > AVAILABILITY_LIMITS.calendarIdMax || !CALENDAR_ID.test(id)) {
-    throw new AvailabilityValidationError('calendarId', 'Google カレンダーの ID は、Gmail のアドレス（○○@gmail.com）か、カレンダーの設定の「カレンダー ID」を入れてください。');
+    throw new AvailabilityValidationError('calendarId', 'Google カレンダーの ID は、Gmail のアドレス（○○@gmail.com）か、カレンダーの設定の「カレンダー ID」を入力してください。');
   }
   return id;
 }

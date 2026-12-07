@@ -110,7 +110,7 @@ function PrintConfirm({ count, onGo, onCancel }: { count: number; onGo: () => vo
           印刷する
         </button>
         <button type="button" className="secondary" onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </div>
@@ -167,15 +167,15 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
           <span className="confirm">
             グループと見られる人の指定を消します。
             <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-              消す
+              削除
             </button>
             <button type="button" className="secondary" onClick={() => setConfirm(false)}>
-              やめる
+              キャンセル
             </button>
           </span>
         ) : (
           <button type="button" className="secondary" onClick={() => setConfirm(true)}>
-            このグループを消す
+            このグループを削除
           </button>
         )}
       </div>
@@ -232,7 +232,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
                 <th>付けた人</th>
                 {canManage && (
                   <th>
-                    <span className="sr-only">外す</span>
+                    <span className="sr-only">削除</span>
                   </th>
                 )}
               </tr>
@@ -263,7 +263,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
                   {canManage && (
                     <td>
                       <button type="button" className="secondary" disabled={busy} onClick={() => void set(m.kind, m.target, null)}>
-                        外す
+                        削除
                       </button>
                     </td>
                   )}
@@ -311,7 +311,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
                 </select>
               </label>
               <button type="submit" disabled={busy || target === ''} data-testid="vault-member-add">
-                付ける
+                追加
               </button>
             </form>
           )}

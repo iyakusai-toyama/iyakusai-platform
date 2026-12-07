@@ -210,7 +210,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
       )}
       <div className="list-tools books-tools">
         <label htmlFor="ledger-search" className="sr-only">
-          帳簿を探す
+          帳簿を検索
         </label>
         <input id="ledger-search" className="list-search" type="search" value={typed} placeholder="摘要・取引先・科目・金額・番号" maxLength={100} onChange={(e) => setTyped(e.target.value)} data-testid="ledger-search" />
         <label className="books-inline-field">
@@ -276,7 +276,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
                     setVoided(false);
                   }}
                 >
-                  条件を外す
+                  条件を解除
                 </button>
               </div>
             ) : (
@@ -373,7 +373,7 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
                   取り消す
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(false)}>
-                  やめる
+                  キャンセル
                 </button>
               </div>
             </div>
@@ -381,7 +381,7 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
             <div className="actions">
               {j.entry && j.source === 'manual' && (
                 <button type="button" onClick={() => onEdit(j)} data-testid="journal-edit">
-                  直す
+                  編集
                 </button>
               )}
               {voidable && (

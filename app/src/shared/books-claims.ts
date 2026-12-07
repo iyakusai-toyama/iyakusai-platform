@@ -133,14 +133,14 @@ export function validateRefundAccount(input: unknown): RefundAccountInput {
   const empty = !bankCode && !branchCode && !number && !holder;
   // Cash only: the account may be left out. Once any part of it is given, all of it is checked.
   if (method === 'cash' && empty) return { method, ...EMPTY_REFUND_FIELDS };
-  if (!/^\d{4}$/.test(bankCode)) return fail('bankCode', '金融機関コードを 4 桁の数字で入れてください（ゆうちょ銀行は 9900）。');
-  if (!/^\d{3}$/.test(branchCode)) return fail('branchCode', '支店コードを 3 桁の数字で入れてください（ゆうちょ銀行は「振込用」の店番）。');
+  if (!/^\d{4}$/.test(bankCode)) return fail('bankCode', '金融機関コードを 4 桁の数字で入力してください（ゆうちょ銀行は 9900）。');
+  if (!/^\d{3}$/.test(branchCode)) return fail('branchCode', '支店コードを 3 桁の数字で入力してください（ゆうちょ銀行は「振込用」の店番）。');
   const accountType = Number(o.accountType);
   if (!REFUND_ACCOUNT_TYPES.includes(accountType as RefundAccountType)) return fail('accountType', '預金の種類を選んでください。');
-  if (!/^\d{6,7}$/.test(number)) return fail('accountNumber', '口座番号を 7 桁の数字で入れてください（ゆうちょ銀行は「振込用」の口座番号）。');
-  if (!holder) return fail('holder', '口座の名義をカナで入れてください。');
+  if (!/^\d{6,7}$/.test(number)) return fail('accountNumber', '口座番号を 7 桁の数字で入力してください（ゆうちょ銀行は「振込用」の口座番号）。');
+  if (!holder) return fail('holder', '口座の名義をカナで入力してください。');
   if (holder.length > REFUND_LIMITS.holder) return fail('holder', `口座の名義は ${REFUND_LIMITS.holder} 文字まで（半角に直した数）です。`);
-  if (!ZENGIN_NAME.test(holder)) return fail('holder', '口座の名義に、振込で使えない文字があります。カナ・英数字・( ) / - . とスペースで入れてください。');
+  if (!ZENGIN_NAME.test(holder)) return fail('holder', '口座の名義に、振込で使えない文字があります。カナ・英数字・( ) / - . とスペースで入力してください。');
   return {
     method,
     bankCode,

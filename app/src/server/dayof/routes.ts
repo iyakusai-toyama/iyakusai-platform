@@ -100,7 +100,7 @@ const invalid = (message: string, field: string): never => {
 /** A notice as sent, trimmed and checked for what zod cannot state (lengths after trimming, lines, duplicates). */
 export function normalizePostInput(raw: z.infer<z.ZodObject<typeof postShape>>): DayOfPostInput {
   const body = raw.body.replace(/\r\n?/g, '\n').trim();
-  if (!body) invalid('連絡の本文を入れてください。', 'body');
+  if (!body) invalid('連絡の本文を入力してください。', 'body');
   if ([...body].length > DAYOF_LIMITS.body) invalid(`本文は ${DAYOF_LIMITS.body} 字までにしてください。`, 'body');
   if (body.split('\n').length > DAYOF_LIMITS.bodyLines) invalid(`本文は ${DAYOF_LIMITS.bodyLines} 行までにしてください。`, 'body');
   const departments = [...new Set(raw.departments.map((d) => d.trim()).filter(Boolean))];

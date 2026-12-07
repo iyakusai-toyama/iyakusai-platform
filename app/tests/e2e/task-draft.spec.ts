@@ -195,7 +195,7 @@ test('a failed draft says why and keeps the outline for another try', async ({ p
   await form.getByRole('button', { name: 'Bot に下書きしてもらう' }).click();
   const wait = page.getByTestId('task-draft-wait');
   await expect(wait.getByRole('alert')).toHaveText('下書きを作れませんでした。概略をもう少し具体的にして、もう一度依頼してください。');
-  await wait.getByRole('button', { name: '概略を直して頼み直す' }).click();
+  await wait.getByRole('button', { name: '概略を修正して再依頼' }).click();
   await expect(page.getByRole('form', { name: 'Bot に下書きを頼む' }).getByLabel(/^概略/)).toHaveValue('片付け');
 });
 
