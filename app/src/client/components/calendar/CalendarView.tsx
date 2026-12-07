@@ -21,9 +21,9 @@ import { SubscribePanel } from './SubscribePanel';
 import './calendar.css';
 import '../availability/availability.css';
 
-// The calendar inside the tasks tab (one of its views, so no tab is added). A month table on a PC, a week of days
-// as a vertical list on a phone (CSS picks one). Events come from the calendar API; the task deadlines are the
-// tasks the tasks tab already loaded, so the screen makes no extra request for them.
+// The committee calendar, the カレンダー tab's content (CalendarTab.tsx; until 2026-12-07 a view of the tasks tab). A
+// month table on a PC, a week of days as a vertical list on a phone (CSS picks one). Events come from the calendar
+// API; the task deadlines are the tasks the tab loaded.
 
 const WEEK_NAMES = ['日', '月', '火', '水', '木', '金', '土'];
 const CHIPS_PER_DAY = 3;
@@ -53,7 +53,7 @@ interface Item {
 }
 
 interface Props {
-  /** The tasks the calendar shows (the departments chosen in the tasks tab already applied). */
+  /** The tasks whose deadlines the calendar shows (every department's; the 部局 choice below narrows them). */
   tasks: TaskView[];
   tasksLoading: boolean;
   /** Why task deadlines are not shown, or what narrows them, when there is something to say. */

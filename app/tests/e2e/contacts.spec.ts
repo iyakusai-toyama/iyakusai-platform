@@ -165,7 +165,7 @@ test('contacts are a tab on every width, and the rows per page can be chosen and
     await app(page);
     await page.goto('/#/home');
     const tabs = page.getByRole('navigation', { name: '機能' });
-    await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
+    await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
     await openTab(page, 'contacts');
     await expect(page).toHaveURL(/#\/contacts$/);
     await expect(page).toHaveTitle('連絡先｜医薬祭 委員会アプリ');
@@ -210,7 +210,7 @@ test('contacts are a tab on every width, and the rows per page can be chosen and
     .replace('<script src="/rental/app.js" defer></script>', '');
   await rental.setContent(rentalHtml);
   const rentalTabs = rental.getByRole('navigation', { name: '機能' });
-  expect(await tabRow(rental)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
+  expect(await tabRow(rental)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', '設定']);
   await expect(rental.locator('.global-nav a[href="/#/contacts"]')).toHaveCount(1);
   const rentalLines = await rentalTabs.locator('.global-nav > ul > li > a > span').evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))] as const));
   for (const [label, count] of rentalLines) expect(count, `rental ${label}`).toBeLessThanOrEqual(['公式LINE', '物品貸出'].includes(label ?? '') ? 2 : 1);
