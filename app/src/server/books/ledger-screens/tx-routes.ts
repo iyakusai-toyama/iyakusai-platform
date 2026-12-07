@@ -36,11 +36,11 @@ const CHANGED_ELSEWHERE: Record<TxSource, string | null> = {
   manual: null,
   migration: null,
   yayoi: null,
-  statement: '明細から作った取引です。直す・取り消すのは明細の画面です（科目はここで直せます）。',
-  payments: '入金確認から記帳した取引です。直す・取り消すのは入金確認の画面です（科目はここで直せます）。',
-  claim: '立替精算の返金でできた取引です。直す・取り消すのは立替精算の画面です（科目はここで直せます）。',
-  cash: '現金出納帳で入れた取引です。直す・取り消すのは現金出納帳の画面です（科目はここで直せます）。',
-  purchase: '購入申請から来た取引です。直す・取り消すのは購入申請の画面です（科目はここで直せます）。',
+  statement: '明細から作った取引です。修正する・取り消すのは明細の画面です（科目はここで変更できます）。',
+  payments: '入金確認から記帳した取引です。修正する・取り消すのは入金確認の画面です（科目はここで変更できます）。',
+  claim: '立替精算の返金でできた取引です。修正する・取り消すのは立替精算の画面です（科目はここで変更できます）。',
+  cash: '現金出納帳で登録した取引です。修正する・取り消すのは現金出納帳の画面です（科目はここで変更できます）。',
+  purchase: '購入申請から来た取引です。修正する・取り消すのは購入申請の画面です（科目はここで変更できます）。',
 };
 
 const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '口座の明細', payments_deposit: '入金確認の入金' };
@@ -48,7 +48,7 @@ const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '�
 const ACTION_LABELS: Record<string, string> = {
   created: '記帳しました',
   updated: '変更しました',
-  recategorized: '科目を直しました',
+  recategorized: '科目を変更しました',
   voided: '取り消しました',
   restored: '取り消しを戻しました',
 };

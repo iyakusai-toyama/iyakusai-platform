@@ -41,7 +41,7 @@ export function DepositsFlow({ current, sections, summary, onSection }: { curren
         <li className="books-flow-arrow" aria-hidden="true">
           →
         </li>
-        {step('deposits', '2', '入金から記帳', '確定した入金を帳簿に入れる', waiting > 0 ? `記帳待ち ${waiting}` : undefined)}
+        {step('deposits', '2', '入金から記帳', '確定した入金を帳簿に登録する', waiting > 0 ? `記帳待ち ${waiting}` : undefined)}
       </ol>
     </nav>
   );

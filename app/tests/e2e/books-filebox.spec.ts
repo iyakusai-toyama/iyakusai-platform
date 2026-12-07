@@ -43,7 +43,7 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
 
   // Put a photo in: it is 未処理 and first in the list.
   await page.getByTestId('filebox-input').setInputFiles({ name: `IMG_${RUN}_1.png`, mimeType: 'image/png', buffer: PNG });
-  await expect(page.getByRole('status').filter({ hasText: '1 件を入れました。' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '1 件をアップロードしました。' })).toBeVisible();
   await expect(page.getByTestId('filebox-filter-open')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('filebox-card').first().click();
 
@@ -174,7 +174,7 @@ test('証憑: a PDF shows its first page in the list — drawn when put in, and 
 
   // Put in through the screen: the picture goes with the file.
   await page.getByTestId('filebox-input').setInputFiles({ name: `new_${RUN}.pdf`, mimeType: 'application/pdf', buffer: textPdf(['RECEIPT', `NEW ${RUN}`]) });
-  await expect(page.getByRole('status').filter({ hasText: '1 件を入れました。' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '1 件をアップロードしました。' })).toBeVisible();
   const fresh = (await (await api.get('/api/books/filebox?state=open')).json()).items.find((i: { file: { name: string } }) => i.file.name === `new_${RUN}.pdf`);
   expect(fresh.thumbUrl).toBe(`/api/books/filebox/${fresh.id}/thumb`);
   const thumb = await api.get(fresh.thumbUrl);

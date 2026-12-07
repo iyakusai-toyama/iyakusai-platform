@@ -298,7 +298,7 @@ describe('a transaction of the single-entry book', () => {
     const halves = () => fixList(books).filter((f) => f.subject === 'half');
     expect(halves()).toEqual([]);
     updateTx(ledger, same.id, same.version, { ...same, accrualDate: '2026-12-08' }, '発生日を直す（試験）', { ...w, by: 'manual' });
-    expect(halves().map((f) => [f.subjectId, f.why])).toEqual([[`${same.id}:both`, '弥生へ書き出したあとで取引を直しました']]);
+    expect(halves().map((f) => [f.subjectId, f.why])).toEqual([[`${same.id}:both`, '弥生へ書き出したあとで取引を変更しました']]);
     expect(pieces(2026)).toEqual([]);
   });
 

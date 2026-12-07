@@ -188,7 +188,7 @@ function txReceipts(books: BooksStore, ledger: LedgerStore): { receiptId: string
 export function receiptsRevertBlockers(books: BooksStore, ledger: LedgerStore): string[] {
   const lost = txReceipts(books, ledger).filter((r) => r.journalId === null);
   if (lost.length === 0) return [];
-  return [`取引の領収書 ${lost.length} 枚に、戻す先の仕訳がありません（${listed(lost.map((r) => r.tx.number))}）。取引の「領収書」で外してから戻してください。`];
+  return [`取引の領収書 ${lost.length} 枚に、戻す先の仕訳がありません（${listed(lost.map((r) => r.tx.number))}）。取引の「領収書」で削除してから戻してください。`];
 }
 
 /** The way back on the day, before the transactions are removed: every transaction's receipts back to their journals. */

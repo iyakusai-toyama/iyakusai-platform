@@ -35,7 +35,7 @@ const FILTER_LABELS: Record<FileboxFilter, string> = { ...FILEBOX_STATE_LABELS, 
 const STATE_CLASS: Record<FileboxState, string> = { open: 'partial', attached: 'paid', ignored: '' };
 
 function StateBadge({ item }: { item: FileboxItemView }) {
-  const label = item.removedFromBooks ? '帳簿から外された' : FILEBOX_STATE_LABELS[item.state];
+  const label = item.removedFromBooks ? '帳簿から削除された' : FILEBOX_STATE_LABELS[item.state];
   return <span className={`pay-badge ${STATE_CLASS[item.state]}`}>{label}</span>;
 }
 
@@ -269,24 +269,24 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
       <div className="filebox-head">
         <div>
           <h2 id="filebox-title">証憑</h2>
-          <p className="hint">領収書・請求書の写真や PDF を先に入れておき、あとで帳簿に添付します。スマホならその場で撮って入れられます。</p>
-          {data?.onlyOwn && <p className="hint">ご自身が入れた証憑だけが出ます。</p>}
+          <p className="hint">領収書・請求書の写真や PDF を先にアップロードしておき、あとで帳簿に添付します。スマホならその場で撮ってアップロードできます。</p>
+          {data?.onlyOwn && <p className="hint">ご自身がアップロードした証憑だけが出ます。</p>}
         </div>
         {canUpload ? (
           <div className="filebox-head-actions">
             {uploadButton}
-            <span className="hint filebox-drop-hint">ここにドロップしても入れられます</span>
+            <span className="hint filebox-drop-hint">ここにドロップしてもアップロードできます</span>
           </div>
         ) : (
-          <p className="hint filebox-no-upload">証憑を入れるには「証憑を入れる」の権限が要ります（権限管理者に依頼してください）。</p>
+          <p className="hint filebox-no-upload">証憑をアップロードするには「証憑を入れる」の権限が要ります（権限管理者に依頼してください）。</p>
         )}
       </div>
       {upload.result && (
         <div className={`status ${upload.result.failed.length > 0 ? 'warning' : 'ok'}`} role="status">
-          {upload.result.added > 0 && <p>{upload.result.added} 件を入れました。</p>}
+          {upload.result.added > 0 && <p>{upload.result.added} 件をアップロードしました。</p>}
           {upload.result.failed.length > 0 && (
             <>
-              <p>入れられなかったファイル：</p>
+              <p>アップロードできなかったファイル：</p>
               <ul>
                 {upload.result.failed.map((f, i) => (
                   <li key={`${f.name}:${i}`}>
@@ -318,7 +318,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           {data.counts.all === 0 ? (
             <>
               <p>まだ証憑がありません。</p>
-              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF をアップロード」からアップロードしてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人が入れると、ここに並びます。'}</p>
+              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF をアップロード」からアップロードしてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人がアップロードすると、ここに並びます。'}</p>
             </>
           ) : (
             <>
@@ -522,7 +522,7 @@ function FileboxDetail({
             </a>
           )}
           <p className="hint">
-            {item.uploadedByName}さんが {item.uploadedAt.slice(0, 16).replace('T', ' ')} に入れました
+            {item.uploadedByName}さんが {item.uploadedAt.slice(0, 16).replace('T', ' ')} にアップロードしました
           </p>
         </div>
         <div className="filebox-panel">
@@ -555,7 +555,7 @@ function FileboxDetail({
           )}
           {item.state === 'ignored' && (
             <div className="filebox-attached">
-              <p>{item.removedFromBooks ? '帳簿の画面で外されたため、対象外になっています。' : `${item.ignoredByName ?? ''}さんが対象外にしました。`}</p>
+              <p>{item.removedFromBooks ? '帳簿の画面で削除されたため、対象外になっています。' : `${item.ignoredByName ?? ''}さんが対象外にしました。`}</p>
               {item.canIgnore && (
                 <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/restore`, { expectedVersion: item.version }))} data-testid="filebox-restore">
                   未処理に戻す
@@ -711,14 +711,14 @@ function Candidates({ item, busy, onAttach, thing }: { item: FileboxItemView; bu
         }}
       >
         <label>
-          {thing}を探す
+          {thing}を検索
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="" data-testid="filebox-candidate-query" />
         </label>
         <button type="submit" className="secondary">
           検索
         </button>
       </form>
-      <p className="hint">{basis === 'amount' ? `同じ金額（${yen(item.amountYen ?? 0)}）の${thing}を、日付の近い順に出しています。` : basis === 'query' ? `「${sent}」を含む${thing}です。番号・取引先・摘要・科目・金額で探します。` : `この証憑の日付に近い${thing}です。番号・取引先・摘要・金額で探せます。`}</p>
+      <p className="hint">{basis === 'amount' ? `同じ金額（${yen(item.amountYen ?? 0)}）の${thing}を、日付の近い順に出しています。` : basis === 'query' ? `「${sent}」を含む${thing}です。番号・取引先・摘要・科目・金額で検索します。` : `この証憑の日付に近い${thing}です。番号・取引先・摘要・金額で検索できます。`}</p>
       {!found.data ? (
         <LoadStatus loader={found} what={thing} />
       ) : found.data.candidates.length === 0 ? (

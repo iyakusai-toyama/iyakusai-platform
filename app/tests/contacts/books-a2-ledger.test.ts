@@ -192,7 +192,7 @@ describe('books a-2: 立替精算 in the single-entry book', () => {
     expect(a1.status).toBe(200);
     expect(countsOf(one.books, OLD).journals).toBe(before.journals! + 1);
     expect(claimsStore(one.books).owedItem(c1.id)).toBeNull();
-    expect((await one.claimOf(c1.id)).history[0]!.text).toMatch(/^承認して帳簿に入れました（J-\d{6}）$/);
+    expect((await one.claimOf(c1.id)).history[0]!.text).toMatch(/^承認して帳簿に登録しました（J-\d{6}）$/);
     // Taking back in version '1' keeps its default reason.
     expect((await one.call(EDITOR, 'POST', `/api/books/claims/${c1.id}/unapprove`, { expectedVersion: a1.json.claim.version, note: '' })).status).toBe(200);
     await app?.close();

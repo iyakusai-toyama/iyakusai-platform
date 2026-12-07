@@ -291,7 +291,7 @@ describe('after the switch (版 2)', () => {
     const done = await recat(claimTx.id, { expectedVersion: 1, reason: '文具だった', categoryId: d.id('事務用品費') });
     expect(done.status).toBe(200);
     expect(done.json.tx).toMatchObject({ categoryTitle: '事務用品費', version: 2 });
-    expect(done.json.revisions[0]).toMatchObject({ action: 'recategorized', actionLabel: '科目を直しました', reason: '文具だった', changes: [{ field: 'categoryId', label: '科目', before: '消耗品費', after: '事務用品費' }] });
+    expect(done.json.revisions[0]).toMatchObject({ action: 'recategorized', actionLabel: '科目を変更しました', reason: '文具だった', changes: [{ field: 'categoryId', label: '科目', before: '消耗品費', after: '事務用品費' }] });
     // Not to an account of money, nor across income and spending on a 付け替え.
     expect((await recat(claimTx.id, { expectedVersion: 2, reason: '口座', categoryId: d.id('現金') })).status).toBe(422);
     expect((await recat(reclass.id, { expectedVersion: reclass.version, reason: '種類', toCategoryId: d.id('協賛金') })).json.message).toBe(LEDGER_REFUSALS.reclass_kinds.message);

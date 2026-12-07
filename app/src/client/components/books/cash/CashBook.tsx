@@ -39,7 +39,7 @@ export function CashBook({ screen }: { screen: CashScreen }) {
           </label>
         )}
         <p className="hint">
-          日付の順・入れた順に、出し入れのあとの残高を出します。印刷は <a href="#/books/reports">残高と予算</a> の「出納帳」から（期間も選べます）。
+          日付の順・登録した順に、出し入れのあとの残高を出します。印刷は <a href="#/books/reports">残高と予算</a> の「出納帳」から（期間も選べます）。
         </p>
       </div>
       <LoadStatus loader={loader} what="出納帳" />

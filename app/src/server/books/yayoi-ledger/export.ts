@@ -137,7 +137,7 @@ export function recordLedgerExport(books: BooksStore, q: { fiscalYear: number; t
       const list = plan.missing.map((p) => `${p.journal.number}（${ROLE_WORDS[p.role!]}）`).join('、');
       throw new DomainError('validation', `つなぎの科目が決まらない取引があります（${list}）。「弥生への書き出しで使う科目」で選んでから書き出してください。`);
     }
-    if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。取引を直してから書き出してください。`);
+    if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。取引を修正してから書き出してください。`);
     if (plan.pieces.length > limits.rows) throw new DomainError('validation', `一度に書き出せるのは ${limits.rows} 行までです。日付で区切って書き出してください。`);
     const csv = encodeShiftJis(yayoiCsv(plan.pieces.map((p) => p.journal)));
     const dates = plan.pieces.map((p) => p.entry.date).sort();
@@ -226,7 +226,7 @@ export function fixList(books: BooksStore, r: YayoiReading = readForYayoi(books)
     if (fixed.get(`${row.subject}\u0000${row.subjectId}`) !== row.digest) out.push(row);
   };
   const changesOf = (subject: 'tx' | 'item', id: string, kinds: Set<string>) => ledger.revisions(subject, id).filter((x) => kinds.has(x.action) && x.at > since);
-  const done = (voided: boolean, what: string) => (voided ? `${what}を取り消しました` : `${what}を直しました`);
+  const done = (voided: boolean, what: string) => (voided ? `${what}を取り消しました` : `${what}を変更しました`);
 
   for (const s of r.states) {
     const t = s.tx;
@@ -255,7 +255,7 @@ export function fixList(books: BooksStore, r: YayoiReading = readForYayoi(books)
       // It paid an item whose 発生 弥生 has: a 科目 changed here is not in 弥生's 発生 (費用／立替金 keeps the old one).
       const changes = ledger.revisions('tx', t.id).filter((x) => x.at > since && (x.action === 'recategorized' || x.action === 'updated') && x.before?.categoryId !== x.after?.categoryId);
       if (changes.length > 0) {
-        push({ subject: 'tx', subjectId: t.id, label: t.number, date: t.accrualDate, amountYen: t.amountYen, why: '発生が弥生にある取引の科目を、切り替えのあとで直しました（弥生の発生の仕訳の科目を直してください）', digest: `rev:${changes[0]!.id}` });
+        push({ subject: 'tx', subjectId: t.id, label: t.number, date: t.accrualDate, amountYen: t.amountYen, why: '発生が弥生にある取引の科目を、切り替えのあとで変更しました（弥生の発生の仕訳の科目を直してください）', digest: `rev:${changes[0]!.id}` });
       }
     }
   }
@@ -303,7 +303,7 @@ export function markFixed(books: BooksStore, subject: YayoiFixSubject, subjectId
     ledger.assertWritable();
     const row = fixList(books).find((f) => f.subject === subject && f.subjectId === subjectId);
     if (!row) throw new DomainError('conflict', 'この行はもう「弥生で手で直す」にありません。再読み込みしてください。');
-    if (row.digest !== digest) throw new DomainError('conflict', '画面を開いたあとで、また直されました。再読み込みして、弥生の中身を確かめてから押してください。');
+    if (row.digest !== digest) throw new DomainError('conflict', '画面を開いたあとで、また変更されました。再読み込みして、弥生の中身を確認してから押してください。');
     books.db
       .prepare('INSERT INTO yayoi_ledger_fixes(subject,subject_id,digest,at,actor_id) VALUES(?,?,?,?,?) ON CONFLICT(subject,subject_id) DO UPDATE SET digest=excluded.digest, at=excluded.at, actor_id=excluded.actor_id')
       .run(subject, subjectId, digest, now, actor);
@@ -320,7 +320,7 @@ export function saveBridges(books: BooksStore, chosen: Partial<Record<BridgeRole
   return ledger.run(() => {
     ledger.assertWritable();
     const before = storedBridges(books);
-    if (before.version !== expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。');
+    if (before.version !== expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。再読み込みしてから、もう一度操作してください。');
     const accounts: Partial<Record<BridgeRole, string | null>> = { ...before.accounts };
     for (const role of BRIDGE_ROLES) {
       if (!(role in chosen)) continue;

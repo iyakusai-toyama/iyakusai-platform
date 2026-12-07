@@ -24,12 +24,12 @@ const PAGE = 50;
 
 const COUNT_NOTES: Partial<Record<YayoiImportAction, string>> = {
   mismatch: '（扱いを決めると取り込めます）',
-  changed: '（入れません。基盤で直してください）',
-  ours: '（入れません）',
-  duplicate: '（入れません）',
-  later: '（今回は入れません）',
-  matched: '（入れません）',
-  unreadable: '（入れません）',
+  changed: '（登録しません。基盤で修正してください）',
+  ours: '（登録しません）',
+  duplicate: '（登録しません）',
+  later: '（今回は登録しません）',
+  matched: '（登録しません）',
+  unreadable: '（登録しません）',
 };
 
 interface Shown {
@@ -113,7 +113,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
   const refOfField = (field: string | null) => (field?.startsWith('decisions.') ? field.slice('decisions.'.length) : null);
   const rowPointer = (ref: string) => `${rowOf(ref)?.line ?? '？'} 行目の選んだ扱いを受け付けられませんでした。その行のそばの説明を見て、選び直してください。`;
   const choose = (d: YayoiImportDecision) => change(withDecision(draft, d), `${rowOf(d.ref)?.line ?? ''} 行目を「${YAYOI_IMPORT_CHOICE_LABELS[d.kind]}」にして、下見をし直しました。`);
-  const unchoose = (ref: string) => change(withoutDecision(draft, ref), `${rowOf(ref)?.line ?? ''} 行目の選んだ扱いを外して、下見をし直しました。`);
+  const unchoose = (ref: string) => change(withoutDecision(draft, ref), `${rowOf(ref)?.line ?? ''} 行目の選んだ扱いを解除して、下見をし直しました。`);
   const setKind = (name: string, kind: AccountKind | null) => change(withKind(draft, name, kind), `「${name}」の種類を${kind ? `「${ACCOUNT_KIND_LABELS[kind]}」に` : '未選択に'}して、下見をし直しました。`);
 
   const cancel = () => {
@@ -148,7 +148,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
       const ref = refOfField(failure.field);
       if (failure.conflict) {
         // The book (or another import of the same file) changed since the preview: read it again, choices kept.
-        setError({ message: '下見のあとで帳簿が変わったため（ほかの人の記帳や取り込みなど）、取り込みませんでした。今の帳簿で下見をし直したので、確かめてから、もう一度押してください。', field: null });
+        setError({ message: '下見のあとで帳簿が変わったため（ほかの人の記帳や取り込みなど）、取り込みませんでした。今の帳簿で下見をし直したので、確認してから、もう一度押してください。', field: null });
         void read(file, draft, { keepError: true });
       } else if (ref) {
         setRowErrors({ [ref]: failure.message });
@@ -166,7 +166,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
   return (
     <section className="books-report yl-import" aria-labelledby="yl-in" data-testid="yayoi-import">
       <h3 id="yl-in">弥生から取り込む</h3>
-      <p className="hint">弥生会計だけで記帳した仕訳を、帳簿に入れます。弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、下見を出します。帳簿にもうある仕訳（ここから書き出したもの・取り込み済みのもの）は入りません。</p>
+      <p className="hint">弥生会計だけで記帳した仕訳を、帳簿に登録します。弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、下見を出します。帳簿にもうある仕訳（ここから書き出したもの・取り込み済みのもの）は入りません。</p>
       <label className="yl-file">
         弥生の仕訳のファイル（CSV・5 MB まで）
         <input key={inputKey} type="file" accept=".csv,.txt,text/csv" aria-invalid={fileError ? true : undefined} onChange={(e) => pick(e.target.files?.[0] ?? null)} data-testid="yayoi-import-file" />
@@ -233,7 +233,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="扱いを決める"
             testId="yayoi-import-mismatches"
             attention
-            hint="このままでは帳簿に入れられない仕訳です。1 件ずつ扱いを選ぶと、下見をし直します。決済（立替金／口座など）は、組む発生を選ぶか、科目を決めて収入・支出にできます。どれも、あとでにするか、基盤にもう同じ取引があれば基盤で記録済みにできます。"
+            hint="このままでは帳簿に登録できない仕訳です。1 件ずつ扱いを選ぶと、下見をし直します。決済（立替金／口座など）は、組む発生を選ぶか、科目を決めて収入・支出にできます。どれも、あとでにするか、基盤にもう同じ取引があれば基盤で記録済みにできます。"
             rows={rowsIn(p, ['mismatch'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -242,7 +242,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="弥生で変わった仕訳"
             testId="yayoi-import-changed"
             attention
-            hint="取り込んだあとで、弥生で直された仕訳です（日付を直したものも、ここに出ます）。自動では直しません。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて直してください。"
+            hint="取り込んだあとで、弥生で直された仕訳です（日付を直したものも、ここに出ます）。自動では修正しません。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて修正してください。"
             rows={rowsIn(p, ['changed'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -257,16 +257,16 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           <RowGroup
             title="あとで・基盤で記録済みにした仕訳"
             testId="yayoi-import-decided"
-            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変更」→「新しく取り込む」。"
+            hint="今回は帳簿に登録しません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変更」→「新しく取り込む」。"
             rows={rowsIn(p, ['later', 'matched'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
           />
-          <RowGroup title="読めない行" testId="yayoi-import-unreadable" hint="帳簿に入れません。弥生から書き出し直すか、ファイルを確かめてください。" rows={rowsIn(p, ['unreadable'])} open {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }} />
+          <RowGroup title="読めない行" testId="yayoi-import-unreadable" hint="帳簿に登録しません。弥生から書き出し直すか、ファイルを確認してください。" rows={rowsIn(p, ['unreadable'])} open {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }} />
           <RowGroup
             title="入れない仕訳（基盤から書き出したもの・取り込み済み）"
             testId="yayoi-import-skipped"
-            hint="帳簿にもうあるので入れません。基盤から書き出した仕訳は、取り込むと弥生での番号だけを控えます。"
+            hint="帳簿にもうあるので登録しません。基盤から書き出した仕訳は、取り込むと弥生での番号だけを控えます。"
             rows={rowsIn(p, ['ours', 'duplicate'])}
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
           />
@@ -317,7 +317,7 @@ function DoneMessage({ done }: { done: { result: YayoiLedgerImportPreview; fileN
     const kept = [w.ours > 0 ? `基盤から書き出したもの ${w.ours} 件` : '', w.matched > 0 ? `基盤で記録済みにしたもの ${w.matched} 件` : ''].filter(Boolean).join('・');
     return (
       <p className="status ok yl-done" role="status" data-testid="yayoi-import-done">
-        {done.fileName} の、{kept}の弥生での番号を控えました（帳簿に入れた仕訳はありません）。
+        {done.fileName} の、{kept}の弥生での番号を控えました（帳簿に登録した仕訳はありません）。
       </p>
     );
   }
@@ -349,7 +349,7 @@ function KindsPick({ preview, draft, busy, onKind }: { preview: YayoiLedgerImpor
     <fieldset className="books-forms yl-kinds" data-testid="yayoi-import-kinds">
       <legend>名前から種類が分からない科目</legend>
       <p className="hint">
-        種類を選ぶと、その科目の仕訳を取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で直せます。
+        種類を選ぶと、その科目の仕訳を取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で変更できます。
         {missing > 0 ? `あと ${missing} つです。` : ''}
       </p>
       {names.map((n) => (
@@ -377,7 +377,7 @@ function NewAccounts({ preview, draft }: { preview: YayoiLedgerImportPreview; dr
   if (preview.newAccounts.length === 0) return null;
   return (
     <details className="books-more" data-testid="yayoi-import-new-accounts">
-      <summary>帳簿にまだ無い科目 {preview.newAccounts.length} 件を足します</summary>
+      <summary>帳簿にまだ無い科目 {preview.newAccounts.length} 件を追加します</summary>
       <ul className="pay-plan">
         {preview.newAccounts.map((a) => {
           const kind = a.kind ?? draft.kinds[a.name] ?? null;
