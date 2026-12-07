@@ -188,7 +188,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   // What stops the switch, the plan's mark, and that the switch is not done here.
   await expect(view.getByTestId('conv-blockers').locator('li')).toHaveText(['合わない仕訳が 3 件あります。プレビューで扱いを決めてください。', '口座の日ごとの残高が、古い帳簿と 1 日ずれています。']);
   await expect(view.getByTestId('conv-plan-hash')).toHaveText('0123456789abcdef');
-  await expect(view).toContainText('切り替えは委員長の承認のもとサーバーで行います（この画面では切り替えません）');
+  await expect(view).toContainText('この画面では切り替えません。切り替えは委員長の承認のもとで行い');
   // A mismatch the screen cannot fix says where to fix it, with its old journal's lines.
   const unbalanced = view.getByTestId('conv-mismatch-J-000905');
   await expect(unbalanced).toContainText('帳簿でこの仕訳を修正してください');

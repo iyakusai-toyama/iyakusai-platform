@@ -404,7 +404,7 @@ export function ConversionSection() {
   return (
     <div className="pay-view conv-view" data-testid="books-conversion">
       {head}
-      <p className="status info conv-statement">切り替えは委員長の承認のもとサーバーで行います（この画面では切り替えません）。切り替えでは、下の計画の印の計画が書かれます。</p>
+      <p className="status info conv-statement">この画面では切り替えません。切り替えは委員長の承認のもとで行い、下の計画の印の計画が書かれます。</p>
       <LoadStatus loader={preview} what="切り替えのプレビュー" />
 
       <fieldset className={`conv-body ${stale ? 'conv-stale' : ''}`} disabled={stale || busy} aria-busy={stale}>
@@ -480,7 +480,7 @@ export function ConversionSection() {
           {mismatchCount === 0 ? (
             <p className="status ok">合わない仕訳はありません。</p>
           ) : (
-            <p className="hint">変換で単式の取引に直せなかった仕訳です。選べるものはここで扱いを決め、下の「決めた内容を保存する」で保存します。科目を勝手に決めることはありません。</p>
+            <p className="hint">単式の取引に変換できなかった仕訳です。選べるものは、ここで扱いを決めて保存してください。</p>
           )}
           {groups.map((g) => (
             <div key={g.reason} className="conv-group" data-testid={`conv-reason-${g.reason}`}>
@@ -522,7 +522,7 @@ export function ConversionSection() {
           </summary>
           <h4>口座の日ごとの残高のずれ</h4>
           {p.dailyDiffCount === 0 ? (
-            <p className="hint">ずれはありません（どの口座も、毎日の終わりの残高が古い帳簿と同じです）。</p>
+            <p className="hint">ずれはありません。</p>
           ) : (
             <>
               <p className="hint">合わない仕訳が残っていると、その日からずれが出ます。ずれが 1 日でもあると切り替えられません。</p>

@@ -256,7 +256,7 @@ export function ReportOpenItems({ year, canEdit = false, onChanged }: { year: nu
             </section>
           )}
           <p className="ledger-rep-note">立替・請求などを入金・返金すると、その分は一覧から外れて取引になります。修正するときは、それぞれの画面（立替精算・入金確認）で行います。</p>
-          {canEdit && <p className="ledger-rep-note">前の帳簿から移したもの・弥生から取り込んだものは、行の「清算済にする」（お金を払った・受け取った）か「取り消す」（払う・受け取る必要がなくなった）で片付けます。清算済にした取引は帳簿に入り、そこで取り消すと一覧に戻ります。</p>}
+          {canEdit && <p className="ledger-rep-note">前の帳簿・弥生から来たものは、お金が動いたら「清算済にする」、不要になったら「取り消す」で片付けます。清算済にした取引を帳簿で取り消すと、一覧に戻ります。</p>}
           <ClosedItems rows={o.closed} />
         </>
       )}
@@ -331,7 +331,7 @@ export function ReportBalanceSheet({ year }: { year: number }) {
               </tbody>
             </table>
             <Words kinds={['receivable', 'payable', 'prepaid', 'deferred', 'net']} />
-            <p className="ledger-rep-note">仮払・預りはまだ帳簿に登録できないので、ここにも出ません。</p>
+            <p className="ledger-rep-note">仮払・預りは、ここには出ません。</p>
           </section>
           <section className="books-report" aria-labelledby="rep-check-head" data-testid="ledger-rep-check">
             <h3 id="rep-check-head">{`${s.check.fiscalYear}年度の検算`}</h3>

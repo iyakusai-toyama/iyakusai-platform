@@ -32,7 +32,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
   return (
     <>
       <LoadStatus loader={loader} what="残高と予算" />
-      {r && r.closedThrough && <p className="status info ledger-rep-closed">{`${r.closedThrough} まで締めてあります（その日までの取引は変えられません）。`}</p>}
+      {r && r.closedThrough && <p className="status info ledger-rep-closed">{`${r.closedThrough} まで締めてあります。その日までの取引は変更できません。`}</p>}
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -81,7 +81,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                 )}
               </table>
             )}
-            <p className="ledger-rep-note">取引の「日付」（お金が動いた日）で数えています。口座ごとの日ごとの動きは「出納帳」で見られます。</p>
+            <p className="ledger-rep-note">取引の「日付」（お金が動いた日）で数えています。</p>
           </section>
 
           <section className="books-report" aria-labelledby="rep-surplus-head">
@@ -129,14 +129,14 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
               />
             ) : (
               <>
-                {r.budgetLines.length === 0 && <p className="hint">{`${r.fiscalYear}年度の予算はまだありません。${me.canEdit ? '「予算を編集」から入力できます。' : ''}実績だけを出しています。`}</p>}
+                {r.budgetLines.length === 0 && <p className="hint">{`${r.fiscalYear}年度の予算はまだありません。実績だけを出しています。`}</p>}
                 {r.budget.length === 0 ? (
                   <p className="hint">収入・支出の取引も予算もまだありません。</p>
                 ) : (
                   <>
                     <BudgetTable kind="income" rows={r.budget.filter((b) => b.kind === 'income')} />
                     <BudgetTable kind="expense" rows={r.budget.filter((b) => b.kind === 'expense')} />
-                    <p className="ledger-rep-note">残りは「予算 − 実績」です。支出の残りがマイナスなら予算を超えています。収入の残りは、予算に届くまでの額です。補助科目は科目ごとにまとめています。</p>
+                    <p className="ledger-rep-note">残りは「予算 − 実績」で、支出がマイナスなら予算超過です。補助科目は科目ごとにまとめています。</p>
                   </>
                 )}
               </>
@@ -177,7 +177,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                   ))}
                 </tbody>
               </table>
-              <p className="ledger-rep-note">「取引から」は発生日がこの年度の取引、「未収・未払から」は発生日がこの年度で、まだ入金・返金されていない分です。入金・返金の取引ができると、その分は「取引から」へ移ります（二重には数えません）。</p>
+              <p className="ledger-rep-note">「取引から」は発生日がこの年度の取引、「未収・未払から」は発生日がこの年度で、まだ入金・返金されていない分です。入金・返金されると、その分は「取引から」へ移ります。</p>
             </details>
             </section>
           )}
@@ -217,7 +217,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                 </tbody>
               </table>
             )}
-            <p className="ledger-rep-note">{`年度の初めは ${r.from} の前の日の終わり、年度の終わりは ${r.to} の終わりの残高です（${r.to} までの日付の取引を含みます）。`}</p>
+            <p className="ledger-rep-note">{`年度の初めは ${r.from} の前の日の終わり、年度の終わりは ${r.to} の終わりの残高です。`}</p>
           </section>
         </>
       )}

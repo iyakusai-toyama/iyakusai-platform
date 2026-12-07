@@ -148,7 +148,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
       const ref = refOfField(failure.field);
       if (failure.conflict) {
         // The book (or another import of the same file) changed since the preview: read it again, choices kept.
-        setError({ message: 'プレビューのあとで帳簿が変わったため（ほかの人の記帳や取り込みなど）、取り込みませんでした。今の帳簿でプレビューを作り直したので、確認してから、もう一度押してください。', field: null });
+        setError({ message: 'プレビューのあとで帳簿が変わったため、取り込みませんでした。作り直したプレビューを確認して、もう一度押してください。', field: null });
         void read(file, draft, { keepError: true });
       } else if (ref) {
         setRowErrors({ [ref]: failure.message });
@@ -166,7 +166,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
   return (
     <section className="books-report yl-import" aria-labelledby="yl-in" data-testid="yayoi-import">
       <h3 id="yl-in">弥生から取り込む</h3>
-      <p className="hint">弥生会計だけで記帳した仕訳を、帳簿に登録します。弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、プレビューを表示します。帳簿にもうある仕訳（ここから書き出したもの・取り込み済みのもの）は入りません。</p>
+      <p className="hint">弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、弥生会計だけで記帳した仕訳のプレビューを表示します。帳簿にもうある仕訳は登録しません。</p>
       <label className="yl-file">
         弥生の仕訳のファイル（CSV・5 MB まで）
         <input key={inputKey} type="file" accept=".csv,.txt,text/csv" aria-invalid={fileError ? true : undefined} onChange={(e) => pick(e.target.files?.[0] ?? null)} data-testid="yayoi-import-file" />
@@ -233,7 +233,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="扱いを決める"
             testId="yayoi-import-mismatches"
             attention
-            hint="このままでは帳簿に登録できない仕訳です。1 件ずつ扱いを選ぶと、プレビューを作り直します。決済（立替金／口座など）は、組む発生を選ぶか、科目を決めて収入・支出にできます。どれも、あとでにするか、基盤にもう同じ取引があれば基盤で記録済みにできます。"
+            hint="このままでは帳簿に登録できない仕訳です。1 件ずつ扱いを選ぶと、プレビューを作り直します。"
             rows={rowsIn(p, ['mismatch'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -242,7 +242,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="弥生で変わった仕訳"
             testId="yayoi-import-changed"
             attention
-            hint="取り込んだあとで、弥生で直された仕訳です（日付を直したものも、ここに出ます）。自動では修正しません。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて修正してください。"
+            hint="取り込んだあとで弥生で修正された仕訳です。「基盤では」にある取引・項目を、帳簿の画面で弥生に合わせて修正してください。"
             rows={rowsIn(p, ['changed'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -250,14 +250,14 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           <RowGroup
             title="取り込む仕訳"
             testId="yayoi-import-new"
-            hint="「帳簿では」が、取り込んだあとの形です。決済は、金額の合計が合う発生と組む案を出しています。違うときや、基盤にもう同じ取引があるときは「扱いを変更」から選び直してください。"
+            hint="「帳簿では」が、取り込んだあとの形です。決済の組み方が違うときや、基盤にもう同じ取引があるときは「扱いを変更」から選び直してください。"
             rows={rowsIn(p, ['new'])}
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
           />
           <RowGroup
             title="あとで・基盤で記録済みにした仕訳"
             testId="yayoi-import-decided"
-            hint="今回は帳簿に登録しません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変更」→「新しく取り込む」。"
+            hint="今回は帳簿に登録しません。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は自動で「基盤で記録済み」にしたので、別のお金なら「扱いを変更」から「新しく取り込む」を選んでください。"
             rows={rowsIn(p, ['later', 'matched'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -349,7 +349,7 @@ function KindsPick({ preview, draft, busy, onKind }: { preview: YayoiLedgerImpor
     <fieldset className="books-forms yl-kinds" data-testid="yayoi-import-kinds">
       <legend>名前から種類が分からない科目</legend>
       <p className="hint">
-        種類を選ぶと、その科目の仕訳を取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で変更できます。
+        種類を選ぶと、その科目の仕訳を取り込めます。補助科目も同じ種類になります。
         {missing > 0 ? `あと ${missing} つです。` : ''}
       </p>
       {names.map((n) => (

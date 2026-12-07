@@ -194,7 +194,7 @@ export function SettlementChooser({
 
       {mode === 'pair' &&
         (choices.length === 0 ? (
-          <p className="hint">組める発生がありません（同じ科目で、決済の日 {settlement.date} 以前の発生）。{out ? '支出' : '収入'}の取引にしてください。</p>
+          <p className="hint">組める発生がありません。{out ? '支出' : '収入'}の取引にしてください。</p>
         ) : (
           <fieldset className="conv-picks">
             <legend>

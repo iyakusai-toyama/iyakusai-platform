@@ -237,7 +237,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     checkWitness(user, input.witnessId);
     const checkYen = cash.checkYen();
     const needsCheck = input.amountYen >= checkYen;
-    if (needsCheck && input.witnessId === null) invalid('witnessId', `${yen(checkYen)}以上の出し入れは、立ち会った人を選んでください（その人がアプリで確認します）。`);
+    if (needsCheck && input.witnessId === null) invalid('witnessId', `${yen(checkYen)}以上の出し入れは、立ち会った人を選んでください。`);
     const now = deps.clock();
     const row = ctx.checked(() =>
       ctx.store.tx(() => {
