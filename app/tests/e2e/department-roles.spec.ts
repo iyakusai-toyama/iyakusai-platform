@@ -132,7 +132,10 @@ test('a name the app cannot use is pointed out at the row, and nothing can be sa
 test('is not listed for anyone the server answers 404', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await serve(page, { roles: 'absent' });
+  // Asked first, then left out once the server has answered 404 (before that the part is not listed either).
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/department-roles' && r.status() === 404);
   await page.goto('/#/settings/account');
+  await answered;
   await expect(page.getByTestId('settings-section-account')).toBeVisible();
   await expect(page.getByTestId('settings-section-roles')).toHaveCount(0);
 });
