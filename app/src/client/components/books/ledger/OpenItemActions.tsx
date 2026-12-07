@@ -53,7 +53,7 @@ function FormFailure({ error, fields, onReload }: { error: FormError | null; fie
       {error.message}
       {error.conflict && (
         <button type="button" className="secondary" onClick={onReload}>
-          読み込み直す
+          再読み込み
         </button>
       )}
     </div>
@@ -74,7 +74,7 @@ export function SettleItemForm({ line, id, accounts, onDone, onCancel, onReload 
   const send = async () => {
     if (busy) return;
     if (!date) {
-      setError({ message: '日付を入れてください。', field: 'date', conflict: false });
+      setError({ message: '日付を入力してください。', field: 'date', conflict: false });
       return;
     }
     if (!accountId) {
@@ -139,7 +139,7 @@ export function SettleItemForm({ line, id, accounts, onDone, onCancel, onReload 
           {busy ? '記帳しています…' : '清算済にする'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -203,10 +203,10 @@ export function VoidItemForm({ line, id, onDone, onCancel, onReload }: FormProps
       <FormFailure error={error} fields={['reason']} onReload={onReload} />
       <div className="actions">
         <button type="submit" className="danger" disabled={busy} data-testid="ledger-rep-void-confirm">
-          {busy ? '取り消しています…' : '取り消す'}
+          {busy ? '取り消し中…' : '取り消す'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
