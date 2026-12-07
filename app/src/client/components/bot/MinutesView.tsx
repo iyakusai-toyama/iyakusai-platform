@@ -870,12 +870,12 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
               className="secondary"
               disabled={busy}
               onClick={() => {
-                if (!window.confirm(`訂正をやめて、本文と AI の項目を第${lastVersion.no}版に戻します（今の本文は記録に残ります。文字起こしの修正はそのままです）。戻しますか？`)) return;
-                void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/discard`, { expectedVersion: m.version }), `訂正をやめて第${lastVersion.no}版に戻しました。`);
+                if (!window.confirm(`訂正を中止して、本文と AI の項目を第${lastVersion.no}版に戻します（今の本文は記録に残ります。文字起こしの修正はそのままです）。戻しますか？`)) return;
+                void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/discard`, { expectedVersion: m.version }), `訂正を中止して第${lastVersion.no}版に戻しました。`);
               }}
               data-testid="minutes-discard"
             >
-              訂正をやめて第{lastVersion.no}版に戻す
+              訂正を中止して第{lastVersion.no}版に戻す
             </button>
           )}
         </div>
