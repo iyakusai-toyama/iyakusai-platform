@@ -164,7 +164,7 @@ function ReceiptCard({
           {onAskBot && (
             <button type="button" className="secondary" onClick={onAskBot} data-testid="reply-bot">
               <MailIcon name="bot" />
-              Bot に返信の草案を頼む
+              Bot に返信の草案を依頼
             </button>
           )}
         </div>

@@ -410,7 +410,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   const fake = await installBotFake(page);
   const jobsBefore = fake.jobs.size;
   await page.goto('/#/all?thread=th_0000000000000001');
-  await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
+  await page.getByRole('button', { name: 'Bot に返信の草案を依頼' }).click();
 
   // The reply opens in the compose window beside the thread (no trip to the Bot tab) with the draft form open at
   // 要件; 相手 and これまでのやりとり are filled already (2026-12-07).
@@ -523,7 +523,7 @@ test('a reply is written in the compose window beside its thread, kept as a draf
   await page.getByTestId('draft-list').getByText('Re: 合成メールの問い合わせ').click();
   const again = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   await expect(again.getByLabel('本文', { exact: true })).toHaveValue(/^取引先 様\n/);
-  await again.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  await again.getByRole('button', { name: '＋ Bot に草案を依頼' }).click();
   await expect(again.getByTestId('compose-bot').getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
   await expect(again.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
   await expect(again.getByLabel('送信したら、このスレッドを「完了」にする')).not.toBeChecked();
@@ -543,7 +543,7 @@ test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛�
   const compose = page.getByRole('region', { name: '新しいメール' });
   await expect(compose.getByTestId('compose-bot')).toHaveCount(0);
   await compose.getByLabel('宛先', { exact: true }).fill('株式会社サンプル 営業部 <sales@partner.example>');
-  await compose.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  await compose.getByRole('button', { name: '＋ Bot に草案を依頼' }).click();
   const ask = compose.getByTestId('compose-bot');
   await expect(ask.getByLabel('相手', { exact: true })).toHaveValue('株式会社サンプル 営業部 様');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
@@ -570,7 +570,7 @@ test('the Bot tab keeps the record of the drafts; those who can send are sent to
   const fake = await installBotFake(page);
   await page.goto('/#/all?compose=1');
   const compose = page.getByRole('region', { name: '新しいメール' });
-  await compose.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
+  await compose.getByRole('button', { name: '＋ Bot に草案を依頼' }).click();
   const ask = compose.getByTestId('compose-bot');
   await ask.getByLabel('相手', { exact: true }).fill('株式会社サンプル ご担当者様');
   await ask.getByTestId('compose-bot-purpose').fill('お礼');
@@ -581,7 +581,7 @@ test('the Bot tab keeps the record of the drafts; those who can send are sent to
   expect([...fake.jobs.values()].filter((j) => j.input.docType === 'mail')).toHaveLength(1);
 
   await page.goto('/#/bot/mail');
-  await expect(page.getByTestId('mail-moved')).toContainText('メールの草案は「メール」で頼めます');
+  await expect(page.getByTestId('mail-moved')).toContainText('メールの草案は「メール」で依頼できます');
   await expect(page.getByTestId('mail-submit')).toHaveCount(0);
   const recent = page.getByTestId('recent-mail');
   await expect(recent).toContainText('メールの草案の記録（全員）');
@@ -627,7 +627,7 @@ test('the reply form says the Bot cannot draft now when its documents are off', 
   await mailbox(page);
   await installBotFake(page, { features: { doc: false } });
   await page.goto('/#/all?thread=th_0000000000000001');
-  await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
+  await page.getByRole('button', { name: 'Bot に返信の草案を依頼' }).click();
   const compose = page.getByRole('region', { name: '返信' });
   await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は依頼できません');
   await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
@@ -636,7 +636,7 @@ test('the reply form says the Bot cannot draft now when its documents are off', 
   await page.getByRole('button', { name: '返信', exact: true }).click();
   await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
   await expect(compose.getByTestId('compose-bot-off')).toHaveCount(0);
-  await expect(compose.getByRole('button', { name: '＋ Bot に草案を頼む' })).toHaveCount(0);
+  await expect(compose.getByRole('button', { name: '＋ Bot に草案を依頼' })).toHaveCount(0);
 });
 
 test('the checks before sending list a wrong weekday, a missing signature and an attachment not attached', async ({ page }) => {

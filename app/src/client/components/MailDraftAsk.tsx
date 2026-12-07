@@ -110,7 +110,7 @@ export function MailDraftAsk({
         }}
         data-testid="compose-bot-open"
       >
-        ＋ Bot に草案を頼む
+        ＋ Bot に草案を依頼
       </button>
     );
   }
@@ -139,7 +139,7 @@ export function MailDraftAsk({
     const answering = !!reply && !!receivedText;
     if (!toText && !answering) return refuse('to', reply ? '相手を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '相手を入力してください。');
     if (!purposeText && !answering) return refuse('purpose', reply ? '要件を入力してください（返信先のメール本文を空にしたときは、相手と要件が要ります）。' : '要件を入力してください。');
-    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから頼んでください。`);
+    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから依頼してください。`);
     if (receivedText.length > MAIL_LIMITS.receivedMax) return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
     setFormMessage(null);
     setError(null);
@@ -178,7 +178,7 @@ export function MailDraftAsk({
   return (
     <section className="compose-bot" aria-labelledby={titleId} data-testid="compose-bot">
       <div className="compose-bot-head">
-        <h4 id={titleId}>Bot に草案を頼む</h4>
+        <h4 id={titleId}>Bot に草案を依頼</h4>
         <button type="button" className="quiet" onClick={() => setOpen(false)} aria-expanded={true}>
           たたむ
         </button>

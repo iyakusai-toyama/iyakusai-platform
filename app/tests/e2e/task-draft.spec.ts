@@ -87,8 +87,8 @@ const taskList = (page: Page) => page.getByRole('region', { name: 'タスク一�
 
 async function openDraftForm(page: Page) {
   await taskList(page).getByRole('button', { name: '＋ 新しいタスク' }).click();
-  await page.getByRole('group', { name: '作り方' }).getByRole('button', { name: 'Bot に下書きを頼む' }).click();
-  return page.getByRole('form', { name: 'Bot に下書きを頼む' });
+  await page.getByRole('group', { name: '作り方' }).getByRole('button', { name: 'Bot に下書きを依頼' }).click();
+  return page.getByRole('form', { name: 'Bot に下書きを依頼' });
 }
 
 async function shot(page: Page, name: string) {
@@ -170,8 +170,8 @@ test('drafting from a project puts the tasks under it and proposes no new parent
   const fake = await installDraftFake(page, { draft: { ...DRAFT, parent: null, parentTask: { id: 'T-101', title: '協賛企業へのお礼状' }, items: DRAFT.items.slice(0, 1) } });
   await page.goto('/#/tasks?ws=dept-shogai&task=T-101');
   await page.getByRole('button', { name: '＋ 子タスクを追加' }).click();
-  await page.getByRole('group', { name: '作り方' }).getByRole('button', { name: 'Bot に下書きを頼む' }).click();
-  const form = page.getByRole('form', { name: 'Bot に下書きを頼む' });
+  await page.getByRole('group', { name: '作り方' }).getByRole('button', { name: 'Bot に下書きを依頼' }).click();
+  const form = page.getByRole('form', { name: 'Bot に下書きを依頼' });
   await expect(form.getByTestId('task-draft-parent')).toContainText('の子タスクとして下書きします。');
   await form.getByLabel(/^概略/).fill('お礼状の発送の残り');
   await form.getByRole('button', { name: 'Bot に下書きしてもらう' }).click();
@@ -196,7 +196,7 @@ test('a failed draft says why and keeps the outline for another try', async ({ p
   const wait = page.getByTestId('task-draft-wait');
   await expect(wait.getByRole('alert')).toHaveText('下書きを作れませんでした。概略をもう少し具体的にして、もう一度依頼してください。');
   await wait.getByRole('button', { name: '概略を修正して再依頼' }).click();
-  await expect(page.getByRole('form', { name: 'Bot に下書きを頼む' }).getByLabel(/^概略/)).toHaveValue('片付け');
+  await expect(page.getByRole('form', { name: 'Bot に下書きを依頼' }).getByLabel(/^概略/)).toHaveValue('片付け');
 });
 
 test('the way of creating is remembered, and the switch is absent when the Bot cannot draft', async ({ page }) => {
@@ -226,5 +226,5 @@ test('the proposal fits a phone: no sideways scrolling, every control reachable'
   // Back to the list and in again: the way of creating is kept.
   await page.getByRole('button', { name: '← 一覧に戻る' }).click();
   await taskList(page).getByRole('button', { name: '＋ 新しいタスク' }).click();
-  await expect(page.getByRole('form', { name: 'Bot に下書きを頼む' })).toBeVisible();
+  await expect(page.getByRole('form', { name: 'Bot に下書きを依頼' })).toBeVisible();
 });
