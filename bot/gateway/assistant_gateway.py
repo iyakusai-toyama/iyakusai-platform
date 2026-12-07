@@ -88,6 +88,7 @@ ROUTES = (
     ("POST", r"/notices", "create_notice"),
     ("GET", r"/candidates", "candidates"),
     ("POST", r"/candidates/([^/]*)/([^/]*)", "candidate_action"),
+    ("POST", r"/screening/run", "screening_run"),
     ("POST", r"/ai-model", "ai_model"),
 )
 
@@ -401,11 +402,14 @@ class AssistantGateway:
         uri = self.ledger_path.resolve().as_uri() + "?mode=ro"
         return sqlite3.connect(uri, uri=True, timeout=LEDGER_TIMEOUT_SEC, isolation_level=None)
 
-    def _ledger_rows(self, state: str) -> list:
+    def _ledger_rows(self, state: str, *, run_parts: list | None = None) -> list:
+        """候補の行。run_parts を渡すと、抽出の前回の記録と依頼(2026-12-07)も同じ接続で読んで足す。"""
         columns = self.screening.COLUMNS
         try:
             con = self._ledger()
             try:
+                if run_parts is not None:
+                    run_parts.append(self._run_parts(con))
                 if state == "open":
                     # Discord に投稿しない設定(task_screening.post_to_discord = false・2026-11-20)の候補は
                     # message_id が無いまま posted / created になるので、投稿の有無では絞らない
@@ -883,8 +887,58 @@ class AssistantGateway:
         state = params.get("state", "open")
         if state not in ("open", "recent"):
             _invalid("状態の指定が正しくありません。")
-        rows = self._ledger_rows(state)
-        return 200, {"candidates": [self._candidate_out(row) for row in rows]}
+        parts: list = []
+        rows = self._ledger_rows(state, run_parts=parts)
+        return 200, {"candidates": [self._candidate_out(row) for row in rows],
+                     "screening": self._screening_status(self._capabilities(), parts[0] if parts else None)}
+
+    def _run_parts(self, con):
+        """抽出の前回の記録(runs の最新の行)と、依頼・続きの meta。古い screening_store・読めないときは None。"""
+        if getattr(self.screening, "run_status", None) is None:
+            return None
+        try:
+            latest = con.execute(f"SELECT {self.screening.RUN_COLUMNS} FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+            meta = dict(con.execute("SELECT key, value FROM meta WHERE key IN (?, ?)",
+                                    (self.screening.RUN_REQUEST_META, self.screening.BACKLOG_META)).fetchall())
+        except sqlite3.Error:
+            return None   # 候補の一覧は返す(抽出の欄だけ出さない)
+        return latest, meta
+
+    def _screening_status(self, caps: dict, parts) -> dict | None:
+        """抽出の今の状態と前回の結果(2026-12-07)。規則は Bot と同じ screening_store.run_status。
+
+        古い screening_store(run_status が無い)・台帳のその部分を読めないときは None(アプリは抽出の欄を出さない)。
+        """
+        if parts is None:
+            return None
+        latest, meta = parts
+
+        def loaded(key):
+            try:
+                return json.loads(meta[key]) if key in meta else None
+            except ValueError:
+                return None
+
+        status = self.screening.run_status(self.screening.run_dict(latest), loaded(self.screening.RUN_REQUEST_META),
+                                           loaded(self.screening.BACKLOG_META), self._now().astimezone(timezone.utc))
+        status["canRun"] = self._features(caps)["screening"] and caps.get("screeningRun") is True
+        return status
+
+    def _route_screening_run(self, context, raw, payload):
+        """タスク候補の抽出を手で始める(2026-12-07)。ジョブは screening の op=run(表の kind は増やさない)。
+
+        受け付けるのは capabilities.screeningRun が true の Bot だけ(古い Bot に積むと「候補の操作が正しくありません」
+        で失敗するだけ)。抽出中・依頼済みの判定は Bot が行う(書くのは Bot だけ)。
+        """
+        self._params(raw, set())
+        body = self._body(payload, {"clientOperationId"})
+        client_op = self._client_op(body.get("clientOperationId"))
+        caps = self._capabilities()
+        self._require_feature(caps, "screening")
+        if caps.get("screeningRun") is not True:
+            raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
+        job = self._enqueue(context, client_op, "screening", "run", {})
+        return self._settle(job)
 
     def _route_candidate_action(self, context, raw, payload, number_raw: str, action: str):
         self._params(raw, set())

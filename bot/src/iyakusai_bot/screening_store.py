@@ -187,6 +187,69 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# ---- 抽出を手で始める(2026-12-07 委員長「トリガーを自動ではなく手動に」) ----
+# アプリの［今すぐ抽出する］→ Bot が run.request に 1 行書き、meta の run_request に依頼を残す →
+# ホストの path ユニットが抽出(screening_run)を起動する。Bot(受け付けるか)と連携口(アプリへの表示)は
+# run_status の同じ規則で今の状態を読む。
+RUN_REQUEST_META = "run_request"   # {"at": UTC の ISO, "byName": 押した人の表示名}。Bot が書く
+BACKLOG_META = "backlog"           # {"messages": 次の回に回った新着の数, "at": UTC の ISO}。抽出が書く
+RUN_COLUMNS = "id, started_at, finished_at, status, messages, candidates, auto, review"
+RUN_KEYS = ("id", "startedAt", "finishedAt", "status", "messages", "candidates", "auto", "review")
+REQUEST_START_MIN = 15   # 依頼から実行の記録が出るまでの待ちの上限(前の処理のロック待ち 5 分＋余裕)
+RUNNING_STALE_MIN = 30   # これより古い running は途中で止まったとみなす(service の上限 20 分＋ロック待ち 5 分)
+
+
+def run_dict(row) -> dict | None:
+    """runs の 1 行(RUN_COLUMNS の順)を辞書にする。"""
+    return None if row is None else dict(zip(RUN_KEYS, row))
+
+
+def _parse_ts(value) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _count(value) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
+def run_status(latest: dict | None, request, backlog, now: datetime) -> dict:
+    """抽出の今の状態。state は idle(押せる)・requested(依頼済みで始まり待ち)・running(抽出中)・
+    stalled(依頼から REQUEST_START_MIN 分たっても始まらない。押し直せる)。
+
+    lastRun.status は runs の値(ok・error・skipped・running)に加えて、古いまま残った running を abandoned にする。
+    """
+    started = _parse_ts(latest.get("startedAt")) if latest else None
+    last = None
+    if latest:
+        status = str(latest.get("status") or "")
+        if status == "running" and (started is None or now - started > timedelta(minutes=RUNNING_STALE_MIN)):
+            status = "abandoned"
+        last = {"startedAt": latest.get("startedAt"), "finishedAt": latest.get("finishedAt"), "status": status,
+                "messages": _count(latest.get("messages")), "candidates": _count(latest.get("candidates")),
+                "auto": _count(latest.get("auto")), "review": _count(latest.get("review"))}
+    request = request if isinstance(request, dict) else {}
+    requested_at = _parse_ts(request.get("at"))
+    state = "idle"
+    if last is not None and last["status"] == "running":
+        state = "running"
+    elif requested_at is not None and (started is None or requested_at > started):
+        state = "requested" if now - requested_at <= timedelta(minutes=REQUEST_START_MIN) else "stalled"
+    by = request.get("byName")
+    return {
+        "state": state,
+        "requestedAt": request.get("at") if requested_at is not None else None,
+        "requestedBy": by[:40] if isinstance(by, str) and by else None,
+        "lastRun": last,
+        "backlog": _count(backlog.get("messages")) if isinstance(backlog, dict) else 0,
+    }
+
+
 class ScreeningStore:
     def __init__(self, path: Path):
         self.path = path
@@ -300,6 +363,28 @@ class ScreeningStore:
                         "WHERE id=?", (_now(), status, messages, candidates, auto, review, note[:2000], run_id))
         finally:
             con.close()
+
+    def skip_run(self, note: str) -> int:
+        """前の処理が続いていて見送った回を残す。手で始めた抽出が黙って消えないように(2026-12-07)。"""
+        now = _now()
+        con = self._connect()
+        try:
+            return con.execute("INSERT INTO runs(started_at, finished_at, status, note) VALUES (?, ?, 'skipped', ?)",
+                               (now, now, note[:2000])).lastrowid
+        finally:
+            con.close()
+
+    def latest_run(self) -> dict | None:
+        con = self._connect()
+        try:
+            row = con.execute(f"SELECT {RUN_COLUMNS} FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            con.close()
+        return run_dict(row)
+
+    def run_status(self, now: datetime | None = None) -> dict:
+        return run_status(self.latest_run(), self.get_meta(RUN_REQUEST_META), self.get_meta(BACKLOG_META),
+                          now or datetime.now(timezone.utc))
 
     def recent(self, days: int) -> list[CandidateRow]:
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")

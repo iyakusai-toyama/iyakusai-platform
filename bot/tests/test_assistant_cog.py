@@ -628,6 +628,79 @@ class ScreeningTests(AssistantCase):
         asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
         self.assertEqual(self.store.get(job.id).error_code, "NOT_FOUND")
 
+    # ---- 抽出を手で始める(op=run・2026-12-07)
+
+    def run_job(self, actor=ACTOR):
+        job = self.job("screening", {}, op="run", actor=actor)
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        return self.store.get(job.id)
+
+    def test_run_writes_the_request_and_records_who_asked(self):
+        trigger = self.dir / "run.request"
+        self.screening.run_trigger_path = trigger
+        done = self.run_job()
+        self.assertEqual(done.state, "done", done.error_message)
+        self.assertIn("依頼しました", done.result["message"])
+        lines = trigger.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith("\tmanual"))
+        self.assertNotIn("テスト委員", lines[0])   # 名前は台帳の meta だけに残す
+        self.assertEqual(self.ledger.get_meta("run_request")["byName"], "テスト委員")
+        self.assertEqual(self.ledger.run_status()["state"], "requested")
+        # 始まるまでのあいだ、2 回目は受け付けない(依頼のファイルも増えない)
+        again = self.run_job(actor=ADMIN)
+        self.assertEqual((again.state, again.error_code), ("failed", "REJECTED"))
+        self.assertIn("もう依頼されています", again.error_message)
+        self.assertEqual(len(trigger.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_run_is_refused_while_a_run_is_going(self):
+        trigger = self.dir / "run.request"
+        self.screening.run_trigger_path = trigger
+        self.ledger.start_run()   # 抽出中(running)
+        failed = self.run_job()
+        self.assertEqual((failed.state, failed.error_code), ("failed", "REJECTED"))
+        self.assertIn("途中", failed.error_message)
+        self.assertFalse(trigger.exists())
+
+    def test_run_can_be_asked_again_once_the_last_one_ran(self):
+        trigger = self.dir / "run.request"
+        self.screening.run_trigger_path = trigger
+        self.assertEqual(self.run_job().state, "done")
+        run = self.ledger.start_run()   # ホストの抽出が始まって終わった
+        self.ledger.finish_run(run, "ok", note="新着なし")
+        self.assertEqual(self.run_job().state, "done")
+        self.assertEqual(len(trigger.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_run_is_unavailable_without_manual_run(self):
+        self.assertIsNone(self.screening.run_trigger_path)
+        failed = self.run_job()
+        self.assertEqual((failed.state, failed.error_code), ("failed", "UNAVAILABLE"))
+
+    def test_run_needs_a_member_of_the_server(self):
+        self.screening.run_trigger_path = self.dir / "run.request"
+        failed = self.run_job(actor=1000000000000000099)
+        self.assertEqual((failed.state, failed.error_code), ("failed", "FORBIDDEN"))
+        self.assertFalse((self.dir / "run.request").exists())
+
+    def test_capabilities_tell_whether_a_run_can_be_started(self):
+        cog = self.cog()
+        asyncio.run(cog.publish_state())
+        self.assertIs(json.loads(self.store.get_meta("capabilities"))["screeningRun"], False)
+        self.screening.run_trigger_path = self.dir / "run.request"
+        asyncio.run(cog.publish_state())
+        self.assertIs(json.loads(self.store.get_meta("capabilities"))["screeningRun"], True)
+
+    def test_make_cog_turns_manual_run_on_only_for_true(self):
+        settings = TaskSettings(enabled=True, guild_ids=(GUILD,), channel_ids=(), store_dir=self.dir / "todo" / "tasks")
+        path = self.dir / "state" / "candidates.sqlite3"
+        path.parent.mkdir()
+        base = {"enabled": True, "store_path": str(path)}
+        self.assertIsNone(SC.make_cog(self.bot, base, settings, self.tasks).run_trigger_path)
+        on = SC.make_cog(self.bot, dict(base, manual_run=True), settings, self.tasks)
+        self.assertEqual(on.run_trigger_path, path.parent / "run.request")
+        # 文字列の "true" は受け付けない(候補の操作は止めず、手で始める機能だけ切る)
+        self.assertIsNone(SC.make_cog(self.bot, dict(base, manual_run="true"), settings, self.tasks).run_trigger_path)
+
 
 class ImageDisabledTests(AssistantCase):
     """画像が使えない構成(image_enabled=false、または Images が無い・点検前)。依頼は受けて即 IMAGE_DISABLED。

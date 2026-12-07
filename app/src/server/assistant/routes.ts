@@ -11,8 +11,11 @@ import {
   DOC_TYPES,
   IMAGE_ASPECTS,
   REMINDER_REPEATS,
+  SCREENING_RUN_RESULTS,
+  SCREENING_RUN_STATES,
   TASK_DRAFT_LIMITS,
   type AssistantCandidate,
+  type AssistantScreeningStatus,
   type AssistantJob,
   type AssistantJobResult,
 } from '../../shared/assistant.js';
@@ -165,6 +168,33 @@ export function browserJob(job: AssistantJob): AssistantJob {
 
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
   return { ...candidate, discordUrl: safeDiscordUrl(candidate.discordUrl) };
+}
+
+const screeningCount = z.number().int().min(0).max(1_000_000);
+const screeningTime = z.string().max(40);
+const screeningStatus = z.object({
+  canRun: z.boolean(),
+  state: z.enum(SCREENING_RUN_STATES),
+  requestedAt: screeningTime.nullable(),
+  requestedBy: z.string().max(40).nullable(),
+  lastRun: z
+    .object({
+      startedAt: screeningTime,
+      finishedAt: screeningTime.nullable(),
+      status: z.enum(SCREENING_RUN_RESULTS),
+      messages: screeningCount,
+      candidates: screeningCount,
+      auto: screeningCount,
+      review: screeningCount,
+    })
+    .nullable(),
+  backlog: screeningCount,
+});
+
+/** The Bot's word on finding candidates (2026-12-07), passed only in the known shape; anything else hides the section. */
+export function browserScreening(value: unknown): AssistantScreeningStatus | null {
+  const parsed = screeningStatus.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 /** Content-Disposition for a download (the shared helper, kept here for the existing imports). */
@@ -347,7 +377,16 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const { actor, rt } = actorOf(request);
     const query = parse(candidatesQuery, request.query);
     const found = await rt.client.candidates(actor, query.state ?? 'open').catch(toHttp);
-    return { candidates: found.candidates.map(browserCandidate) };
+    return { candidates: found.candidates.map(browserCandidate), screening: browserScreening(found.screening) };
+  });
+
+  // Finding task candidates now (2026-12-07: started by hand instead of at 0, 9 and 18 o'clock). Any committee member
+  // who may use the Bot tab may start it; the Bot refuses while a run is asked for or running.
+  app.post('/api/assistant/screening/run', async (request, reply) => {
+    const { actor, rt } = actorOf(request);
+    const body = parse(operationOnly, request.body);
+    const answer = await rt.client.screeningRun(actor, { clientOperationId: `ui-${body.clientOperationId}` }).catch(toHttp);
+    return sendJob(reply, answer);
   });
 
   app.post('/api/assistant/candidates/:candidateId/:action', async (request, reply) => {

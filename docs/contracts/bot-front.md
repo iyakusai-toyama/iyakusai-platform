@@ -124,8 +124,9 @@ interface JobResult {
 | POST `/assistant/reminders/<id>/done` | `{clientOperationId}`。同上 |
 | POST `/assistant/reminders/<id>/delete` | `{clientOperationId}`。同上 |
 | POST `/assistant/notices` | 個人あての知らせ（2026-11-11）。`{clientOperationId, targetIds:["discord-<ID>", …], text}` → Bot が `text` を各対象に DM で送る。対象は 1〜30 人で、委員でない人は外して残りに送る（全員が委員でなければ 400）。`text` は 1〜500 字（改行可）。ジョブは `remind` の `op:"notice"`（リマインドは作らない）。最大 8 秒待つ（同上）。Bot が知らせを扱えない版なら 400 `FEATURE_UNAVAILABLE` |
-| GET `/assistant/candidates?state=open\|recent` | `{candidates:[Candidate]}`。open は承認待ち（posted）と、自動で起票したもの（created・auto）のうち差し戻せるもの。recent は直近 7 日のすべての状態 |
+| GET `/assistant/candidates?state=open\|recent` | `{candidates:[Candidate], screening:ScreeningStatus\|null}`。open は承認待ち（posted）と、自動で起票したもの（created・auto）のうち差し戻せるもの。recent は直近 7 日のすべての状態。`screening` は抽出の今の状態と前回の結果（2026-12-07・§11）。古い Bot・台帳のその部分を読めないときは null |
 | POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・1000 字まで）。最大 8 秒待つ（同上） |
+| POST `/assistant/screening/run` | タスク候補の抽出を手で始める（2026-12-07・§11）。`{clientOperationId}` だけ。ジョブは `screening` の `op:"run"`（input は `{}`）。最大 8 秒待つ（同上）。手で始められない Bot なら 400 `FEATURE_UNAVAILABLE` |
 | POST `/assistant/ai-model` | AI のモデルの切り替え（2026-11-21・§10）。`{clientOperationId, model}` → 200 `{change:{id, state:'done', model, previous}}`、Bot がまだなら 202 `{change:{id, state:'pending', model}}`。役員だけ |
 
 ```ts
@@ -205,7 +206,7 @@ interface Candidate {
 - 文書：種類・内容・形式・資料の参照・モデル → 結果の本文とダウンロード。メールは、文書の種類 `mail` を使う。
 - メール（2026-12-03 から）：草案は「メール」の送信欄で頼む（新しいメールは「＋ Bot に草案を頼む」、返信はスレッドの「Bot に返信の草案を頼む」）。相手・要件・本人の名前（返信なら引用を除いた届いた本文）を、`/mail` と同じ文書の種類 `mail` のジョブで送り、できた草案は「件名と本文に入れる」で送信欄に入る（委員会の署名と引用を付け、「元に戻す」で戻せる）。Bot タブの「メール」は草案の記録（全員）と、記録から新しいメールを作る入口。メールから送れない人には、今までの入力欄（コピーして各自のアドレスで送る）を残す。
 - リマインド：自分の一覧（期限超過は赤・今日は黄）、追加（期限・内容・対象・繰り返し・通知先）、完了・削除。
-- タスク候補：承認待ちの一覧（部局・期限・担当の候補・根拠の抜粋）→［起票する］［コメントして差し戻す］［不要］。自動で起票したものには［差し戻す］［誤起票として閉じる］。
+- タスク候補：承認待ちの一覧（部局・期限・担当の候補・根拠の抜粋）→［起票する］［コメントして差し戻す］［不要］。自動で起票したものには［差し戻す］［誤起票として閉じる］。見出しの右に［今すぐ抽出する］、その下に前回の抽出の結果と続きの数（2026-12-07・§11）。
 - ホームの「Bot」のカード：承認待ちの候補の数と、自分のリマインド（超過・今日）。0 件なら色を付けない。
 - アプリから出したものには、Discord で何が起きるかを書く（例「回答は共有用のチャンネルにも投稿されます」「通知は Discord の #◯◯ に届きます」）。
 
@@ -342,3 +343,57 @@ interface TaskDraftItem {
 - Discord の `モデル:` の選択肢は起動時に決まる（コマンドの登録のため）：Go なら「既定(役員が決めたモデル)」と Go のモデル。
 - モデルによって Go の枠の減り方が違う（月の枠の API 換算額がモデルごとに違う）。
 - 試験：`bot/tests/test_ai_model.py` の `RequestChoicesTest`、`test_assistant_gateway.py` の `AiModelTests`（meta の models・Go のモデルで頼める・一覧に無いモデルは 400）、`app/tests/api/assistant.test.ts`。
+
+## 11. タスク候補の抽出を手で始める（2026-12-07）
+
+委員長「自動タスク起票のトリガーを自動ではなく手動に」。それまでの定時（0・9・18 時のタイマー）をやめ、アプリの Bot タブ「タスク候補」の［今すぐ抽出する］で始める。抽出の中身（新着を読む → AI で候補を拾う → 確度の高いものは自動で起票・ほかは承認待ち）は変えない。
+
+### 11-1. 流れ
+
+```text
+アプリ［今すぐ抽出する］→ POST /api/assistant/screening/run → 連携口 POST /assistant/screening/run
+  → ジョブ screening・op=run → Bot（assistant_cog._do_screening_run → TaskScreening.request_run）
+     抽出中・依頼済みなら断る（REJECTED）。受け付けたら run.request に 1 行足し、台帳の meta.run_request に {at, byName}
+  → ホストの path ユニット（iyakusai-task-screening-run.path）が run.request の変化で
+     iyakusai-task-screening.service（screening_run。前と同じ）を起動
+  → 抽出の記録（台帳の runs）と、次の回に回った新着の数（meta.backlog）
+アプリは一覧を読むたびに screening（今の状態）を受け取り、依頼済み・抽出中のあいだは 10 秒ごとに一覧を読み直す
+```
+
+- 依頼のファイル（`run.request`）には時刻と `manual` だけを書く（名前は書かない）。誰が押したかは台帳の meta に残る。
+- 抽出が差し戻しの後続処理（followup）とぶつかったときは、ロックが空くのを 5 分まで待つ。それでも空かなければ runs に `skipped`（見送り）を残す（前は黙って終わっていた）。
+
+### 11-2. 状態（`ScreeningStatus`・規則は `screening_store.run_status` の 1 か所）
+
+```ts
+interface ScreeningStatus {
+  canRun: boolean;            // features.screening かつ Bot の能力の写しの screeningRun
+  state: 'idle' | 'requested' | 'running' | 'stalled';
+  requestedAt: string | null; // UTC の ISO
+  requestedBy: string | null; // 押した人の表示名（40 字まで）
+  lastRun: { startedAt: string; finishedAt: string | null;
+             status: 'ok' | 'error' | 'skipped' | 'running' | 'abandoned';
+             messages: number; candidates: number; auto: number; review: number } | null;
+  backlog: number;            // 1 回の上限（文字数）で次の回に回った新着の数
+}
+```
+
+- requested：依頼が最新の抽出の記録より新しく、15 分以内。stalled：15 分を過ぎても始まらない（押し直せる）。
+- running：最新の記録が running で 30 分以内。30 分を超えた running は abandoned（途中で止まった）として idle に戻す。
+- runs の note（失敗の中身など）はアプリに出さない。アプリのサーバーは形を確かめ、知らない値なら null（欄を出さない）。
+
+### 11-3. 設定と反映の順
+
+- Bot：`[task_screening] manual_run = true`（真偽値だけ。文字列などは「使えない」に倒し、候補の操作は止めない）。依頼のファイルは既定で台帳と同じフォルダの `run.request`（`run_trigger_path` で変えられる）。
+- ホスト：`iyakusai-task-screening-run.path`（`PathChanged=%h/.iyakusai/task-screening/state/run.request` → `Unit=iyakusai-task-screening.service`）を置いて有効にし、定時の `iyakusai-task-screening.timer` を止める。差し戻しの `-followup.path` は残す。
+- 順：ホストの path ユニット → Bot（core の bot と task-api）→ アプリ。path ユニットより先に `manual_run = true` にすると、依頼は書けても始まらない（アプリには stalled と出る）。アプリが先でも、Bot が `screening` を返すまで欄は出ない。
+
+### 11-4. AI が決めたこと（委員長の決定ではない）
+
+- 押せるのは委員（Bot タブを使える人）なら誰でも。抽出は新着だけを読むので、続けて押しても同じものを二度は読まない。抽出中・依頼済みのあいだは押せない。
+- 1 回で読むのは今までと同じ上限まで。残りがあれば「まだ読んでいない新着が N 件あります。もう一度押すと続きを読みます」と出す（自動で続けて回さない＝AI の使用量を押した人が決める）。
+
+### 11-5. 試験
+
+- Bot：`bot/tests/test_screening_manual_run.py`（状態の規則・見送りの記録・続きの数。抽出の部分は fcntl のため Linux だけ）、`test_assistant_cog.py` の `ScreeningTests`（依頼の書き込み・名前を書かない・二重の依頼と抽出中を断る・委員でない人・能力の写し・`manual_run` の読み方）、`test_assistant_gateway.py` の `ScreeningRunTests`。
+- アプリ：`app/tests/api/assistant.test.ts`（知らない形は null・`ui-` を付けて渡す・ほかの項目は 400・Bot に結び付いていない人は 403）、`app/tests/e2e/bot.spec.ts`（押す → 抽出中 → 新しい候補が出る・依頼済み・始まらない・古い Bot・手で始められない Bot）。

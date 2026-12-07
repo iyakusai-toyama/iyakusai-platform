@@ -248,6 +248,39 @@ export interface AssistantCandidate {
   actions: CandidateAction[];
 }
 
+export const SCREENING_RUN_STATES = ['idle', 'requested', 'running', 'stalled'] as const;
+export const SCREENING_RUN_RESULTS = ['ok', 'error', 'skipped', 'running', 'abandoned'] as const;
+export type ScreeningRunState = (typeof SCREENING_RUN_STATES)[number];
+export type ScreeningRunResult = (typeof SCREENING_RUN_RESULTS)[number];
+
+/**
+ * Finding task candidates is started by hand (2026-12-07; it used to run at 0, 9 and 18 o'clock). `state`: idle (can
+ * start), requested (asked, not started yet), running, stalled (asked long ago and never started; can ask again).
+ * `backlog` is the new messages that did not fit in the last run and wait for the next one (contract §11).
+ */
+export interface AssistantScreeningStatus {
+  canRun: boolean;
+  state: ScreeningRunState;
+  requestedAt: string | null;
+  requestedBy: string | null;
+  lastRun: {
+    startedAt: string;
+    finishedAt: string | null;
+    status: ScreeningRunResult;
+    messages: number;
+    candidates: number;
+    auto: number;
+    review: number;
+  } | null;
+  backlog: number;
+}
+
+/** Answer of GET /api/assistant/candidates. `screening` is null when the Bot host does not tell it (an older Bot). */
+export interface AssistantCandidateList {
+  candidates: AssistantCandidate[];
+  screening: AssistantScreeningStatus | null;
+}
+
 /** Trims the text and removes control characters except tab, CR and LF (contract §3-4). */
 export function cleanText(value: string): string {
   // eslint-disable-next-line no-control-regex
