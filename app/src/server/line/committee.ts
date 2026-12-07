@@ -120,7 +120,7 @@ export function setLineCommitteeGrant(state: LineState, list: User[], actor: Use
   } else {
     const person = list.find((p) => p.id === change.userId);
     if (change.on && (!person || person.disabled || departmentsOfLabel(person.roleLabel).includes(TEMPORARY_STAFF_DEPARTMENT))) {
-      throw new DomainError('validation', 'このアカウントは見つからないか、権限を付けられない状態です。');
+      throw new DomainError('validation', 'このアカウントは見つからないか、権限を付与できない状態です。');
     }
     const userId = change.userId!;
     const before = state.grants.find((g) => g.userId === userId && g.accountId === account.id);

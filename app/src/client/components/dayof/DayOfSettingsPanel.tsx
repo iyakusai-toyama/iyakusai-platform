@@ -165,7 +165,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
     setMessage(null);
     try {
       onSaved(await dayofApi.setPoster({ ...target, on } as { userId: string; on: boolean } | { department: string; on: boolean }));
-      setMessage({ text: `${name}を当日の発信者${on ? 'にしました' : 'から外しました'}。`, error: false });
+      setMessage({ text: `${name}を当日の発信者${on ? 'にしました' : 'から解除しました'}。`, error: false });
     } catch (err) {
       setMessage({ text: `${name}：${toFailure(err).message}`, error: true });
     } finally {
@@ -238,7 +238,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
                   <span className="row-main">{p.displayName}</span>
                   <span className="row-sub">{p.roleLabel}</span>
                 </span>
-                <label className="checkbox" title={viaDept && !own ? '部局に付けた権限で書けます（解除するときは部局ごとの欄で）' : undefined}>
+                <label className="checkbox" title={viaDept && !own ? '部局に付与した権限で投稿できます（解除するときは部局ごとの欄で）' : undefined}>
                   <input
                     type="checkbox"
                     checked={shown(t, own) || viaDept}

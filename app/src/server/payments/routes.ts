@@ -804,7 +804,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     if (body.userId !== undefined) {
       const person = deps.people.lookup(body.userId);
       // Taking a permission away needs no current account (someone who left can still lose it).
-      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか、会計の権限を付けられません（臨時スタッフには付けられません）。');
+      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか、会計の権限を付与できません（臨時スタッフには付けられません）。');
       target = { kind: 'user', id: body.userId };
     } else {
       const name = body.department!;

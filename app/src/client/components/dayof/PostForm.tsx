@@ -126,7 +126,7 @@ export function PostForm({
         <div className="dayof-drift" role="status" data-testid="dayof-edit-closed">
           <p>
             <strong>
-              {drift.status === 'resolved' ? '編集しているあいだに、ほかの人がこの連絡を済にしました。' : drift.status === 'withdrawn' ? '編集しているあいだに、この連絡は取り下げられました。' : 'この連絡は当日の欄から外れました。'}
+              {drift.status === 'resolved' ? '編集しているあいだに、ほかの人がこの連絡を対応済みにしました。' : drift.status === 'withdrawn' ? '編集しているあいだに、この連絡は取り下げられました。' : 'この連絡は当日の欄から外れました。'}
             </strong>
             この連絡はもう編集できません。あなたが書いた文は下に残っています。必要ならコピーしてから「キャンセル」を押してください。
           </p>

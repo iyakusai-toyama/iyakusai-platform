@@ -138,7 +138,7 @@ function ActivePanel({ board, data, tasks }: { board: DayOfBoardState; data: Day
       board.noteOwn(saved.post);
       const short = post.body.length > 20 ? `${post.body.slice(0, 20)}…` : post.body;
       const undoKind = kind === 'resolve' ? 'reopen' : kind === 'withdraw' ? 'restore' : null;
-      const words = { resolve: '済にしました', reopen: '未解決に戻しました', withdraw: '取り下げました', restore: '戻しました' }[kind];
+      const words = { resolve: '対応済みにしました', reopen: '未解決に戻しました', withdraw: '取り下げました', restore: '戻しました' }[kind];
       setNotice({
         text: `「${short}」を${words}。`,
         ...(undoKind
@@ -279,7 +279,7 @@ function ActivePanel({ board, data, tasks }: { board: DayOfBoardState; data: Day
         )}
         {resolved.length > 0 && (
           <details className="dayof-closed">
-            <summary>今日済んだ連絡（{resolved.length} 件）</summary>
+            <summary>今日対応済みになった連絡（{resolved.length} 件）</summary>
             <ul className="dayof-posts">
               {resolved.map((post) => (
                 <PostRow key={post.id} post={post} today={data.today} fresh={false} canPost={data.canPost} busy={busy === post.id} onChange={change} onEdit={() => undefined} />
@@ -420,7 +420,7 @@ function PostRow({
     <li className={`dayof-post dayof-post-${post.priority} dayof-post-${post.status} ${fresh ? 'dayof-fresh' : ''}`} data-testid="dayof-post">
       <div className="dayof-post-line">
         {post.status === 'open' && post.priority !== 'normal' && <span className={`dayof-tag dayof-tag-${post.priority}`}>{DAYOF_PRIORITY_LABELS[post.priority]}</span>}
-        {post.status === 'resolved' && <span className="dayof-tag dayof-tag-resolved">済</span>}
+        {post.status === 'resolved' && <span className="dayof-tag dayof-tag-resolved">対応済み</span>}
         {fresh && <span className="dayof-tag dayof-tag-new">新着</span>}
         <span className="row-sub">
           {meta}
@@ -431,14 +431,14 @@ function PostRow({
       <p className="dayof-body">{post.body}</p>
       {post.status === 'resolved' && post.resolvedAt && (
         <span className="row-sub">
-          {stampOf(post.resolvedAt, today)} に{post.resolvedByName ?? ''}が済にしました
+          {stampOf(post.resolvedAt, today)} に{post.resolvedByName ?? ''}が対応済みにしました
         </span>
       )}
       {canPost && (
         <div className="dayof-post-actions">
           {post.status === 'open' && (
             <button type="button" className="secondary small" disabled={busy} onClick={() => onChange(post, 'resolve')}>
-              済にする
+              対応済みにする
             </button>
           )}
           {post.status === 'resolved' && (
