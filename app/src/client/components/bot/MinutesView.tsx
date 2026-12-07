@@ -164,14 +164,14 @@ function MinutesList({ version, onOpen, onNew }: { version: number; onOpen: (id:
   return (
     <div className="bot-minutes" data-testid="minutes-list">
       <div className="minutes-head">
-        <p className="hint">会議を録音すると、サーバーで文字起こしと要約をして議事録の下書きを作ります。下書きは人が直してから確定してください（α版）。</p>
+        <p className="hint">会議を録音すると、サーバーで文字起こしと要約をして議事録の下書きを作ります。下書きは人が修正してから確定してください（α版）。</p>
         <button type="button" onClick={onNew} data-testid="minutes-new">
           新しい議事録
         </button>
       </div>
       {recording && (
         <p className="banner banner-error" role="status" data-testid="minutes-unsent">
-          録音中か、まだ送っていない録音があります。
+          録音中か、まだ送信していない録音があります。
           <button type="button" className="secondary" onClick={onNew}>
             録音の画面に戻る
           </button>
@@ -469,11 +469,11 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
       <label htmlFor="minutes-date">日付</label>
       <input id="minutes-date" type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} required />
 
-      <ViewerFields idPrefix="minutes" people={meta.people} visibility={visibility} viewers={viewers} onVisibility={setVisibility} onViewers={setViewers} hint="作ったあとでも、録音した人と権限管理者が変えられます。" />
+      <ViewerFields idPrefix="minutes" people={meta.people} visibility={visibility} viewers={viewers} onVisibility={setVisibility} onViewers={setViewers} hint="作成したあとでも、録音した人と権限管理者が変えられます。" />
 
       {pending.length > 0 && !sending && (
         <div className="banner banner-warning" role="status" data-testid="minutes-pending">
-          <p>送りかけの録音があります。同じファイルを選んで「取り込む」を押すと、続きから送ります。</p>
+          <p>送りかけの録音があります。同じファイルを選んで「取り込む」を押すと、続きから送信します。</p>
           <ul className="minutes-pending">
             {pending.map((p) => (
               <li key={p.uploadId}>
@@ -541,11 +541,11 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
           {recorder.rec.state === 'done' && (
             <div className="minutes-done">
               <p>
-                録音しました（{fmtOffset(recorder.rec.seconds)}・{mb(recorder.rec.file.size)}）。下の「取り込む」でサーバーに送ります。
+                録音しました（{fmtOffset(recorder.rec.seconds)}・{mb(recorder.rec.file.size)}）。下の「取り込む」でサーバーに送信します。
               </p>
               <audio controls src={recorder.rec.url} preload="metadata" />
               <p className="field-hint">
-                送れなかったときのために、
+                送信できなかったときのために、
                 <a href={recorder.rec.url} download={`議事録の録音_${heldOn}.${recorder.rec.file.name.split('.').pop()}`}>
                   この端末に保存
                 </a>
@@ -567,7 +567,7 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
       {sending && (
         <p className={`status ${sending.waitingUntil ? 'warning' : 'loading'}`} role="status" data-testid="minutes-sending">
           {sending.waitingUntil
-            ? `通信が切れています。つながれば続きから送ります（${clockOf(sending.waitingUntil)} まで待ちます）。送った分: ${mb(sending.sent)} / ${mb(sending.total)}`
+            ? `通信が切れています。つながれば続きから送信します（${clockOf(sending.waitingUntil)} まで待ちます）。送信した分: ${mb(sending.sent)} / ${mb(sending.total)}`
             : `送信中… ${mb(sending.sent)} / ${mb(sending.total)}`}
         </p>
       )}
@@ -649,7 +649,7 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
       <input id="minutes-set-title" type="text" value={title} maxLength={MINUTES_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required />
       <label htmlFor="minutes-set-date">日付</label>
       <input id="minutes-set-date" type="date" value={heldOn} onChange={(e) => setHeldOn(e.target.value)} required />
-      {renamed && <p className="field-hint">本文の中の会議名・日付は変わりません。{m.stage === 'draft' ? '必要なら本文で直してください。' : ''}</p>}
+      {renamed && <p className="field-hint">本文の中の会議名・日付は変わりません。{m.stage === 'draft' ? '必要なら本文で修正してください。' : ''}</p>}
       <ViewerFields idPrefix="minutes-set" people={listed} visibility={visibility} viewers={viewers} onVisibility={setVisibility} onViewers={setViewers} />
       {narrowed && m.registeredDecisions > 0 && (
         <p className="status warning" role="status" data-testid="minutes-settings-registered">
@@ -862,7 +862,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
         <div className="banner banner-warning minutes-reopened" role="status" data-testid="minutes-reopened">
           <p>
             確定した第{lastVersion.no}版を訂正しています。訂正を確定すると第{lastVersion.no + 1}版になり、第{lastVersion.no}版は履歴に残ります。それまでは第{lastVersion.no}版が正式な議事録です。
-            {m.registeredDecisions > 0 ? ` この議事録から決定事項の台帳に ${m.registeredDecisions} 件登録しています。訂正しても台帳の項目は変わらないので、必要なら台帳で直してください。` : ''}
+            {m.registeredDecisions > 0 ? ` この議事録から決定事項の台帳に ${m.registeredDecisions} 件登録しています。訂正しても台帳の項目は変わらないので、必要なら台帳で修正してください。` : ''}
           </p>
           {m.can.discard && (
             <button
@@ -870,12 +870,12 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
               className="secondary"
               disabled={busy}
               onClick={() => {
-                if (!window.confirm(`訂正をやめて、本文と AI の項目を第${lastVersion.no}版に戻します（今の本文は記録に残ります。文字起こしの直しはそのままです）。戻しますか？`)) return;
-                void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/discard`, { expectedVersion: m.version }), `訂正をやめて第${lastVersion.no}版に戻しました。`);
+                if (!window.confirm(`訂正を中止して、本文と AI の項目を第${lastVersion.no}版に戻します（今の本文は記録に残ります。文字起こしの修正はそのままです）。戻しますか？`)) return;
+                void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/discard`, { expectedVersion: m.version }), `訂正を中止して第${lastVersion.no}版に戻しました。`);
               }}
               data-testid="minutes-discard"
             >
-              訂正をやめて第{lastVersion.no}版に戻す
+              訂正を中止して第{lastVersion.no}版に戻す
             </button>
           )}
         </div>
@@ -900,7 +900,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
       )}
       {m.stage === 'draft' && lastReview?.status === 'failed' && (
         <p className="status error" role="alert" data-testid="minutes-review-failed">
-          最後の差し戻しは AI が直せませんでした（{lastReview.error ?? '理由は不明'}）。下書きは差し戻す前のままです。もう一度差し戻すか、本文を直接直してください。
+          最後の差し戻しは AI が直せませんでした（{lastReview.error ?? '理由は不明'}）。下書きは差し戻す前のままです。もう一度差し戻すか、本文を直接修正してください。
         </p>
       )}
       {message && (
@@ -955,8 +955,8 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
                 : m.stage === 'confirmed'
                   ? `議事録（確定${lastVersion ? `・第${lastVersion.no}版` : ''}）`
                   : m.reopened
-                    ? '議事録（訂正中。直してから訂正を確定してください）'
-                    : '議事録（AI の下書き。直してから確定してください）'}
+                    ? '議事録（訂正中。修正してから訂正を確定してください）'
+                    : '議事録（AI の下書き。修正してから確定してください）'}
             </h3>
             {m.can.edit ? (
               <>
@@ -999,7 +999,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
                     onClick={() => {
                       const ask = m.reopened
                         ? `この内容を第${(lastVersion?.no ?? 0) + 1}版として確定します。第${lastVersion?.no ?? 1}版は履歴に残ります。確定しますか？`
-                        : 'この内容で確定します。確定したあとも「訂正する」で直せます（確定した版は履歴に残ります）。音声は確定から決まった日数のあとに消去されます。確定しますか？';
+                        : 'この内容で確定します。確定したあとも「訂正する」で修正できます（確定した版は履歴に残ります）。音声は確定から決まった日数のあとに消去されます。確定しますか？';
                       if (!window.confirm(ask)) return;
                       void run(async () => {
                         const next = await api<MinutesDetail>('POST', `/api/minutes/${m.id}/confirm`, { expectedVersion: m.version, ...(m.reopened ? { note } : {}) });
@@ -1026,7 +1026,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
                       type="button"
                       className="secondary"
                       disabled={busy}
-                      onClick={() => void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/reopen`, { expectedVersion: m.version }), '訂正を始めました。直したら「訂正を確定する」を押してください。')}
+                      onClick={() => void run(() => api<MinutesDetail>('POST', `/api/minutes/${m.id}/reopen`, { expectedVersion: m.version }), '訂正を始めました。修正したら「訂正を確定する」を押してください。')}
                       data-testid="minutes-reopen"
                     >
                       訂正する
@@ -1108,12 +1108,12 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
             className="danger"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm('この議事録（音声・文字起こし・本文・確定の履歴）を消します。元に戻せません。消しますか？')) return;
+              if (!window.confirm('この議事録（音声・文字起こし・本文・確定の履歴）を削除します。元に戻せません。削除しますか？')) return;
               void run(async () => {
                 await api<null>('DELETE', `/api/minutes/${m.id}?expectedVersion=${m.version}`);
                 onBack();
                 return null;
-              }, '消しました。');
+              }, '削除しました。');
             }}
           >
             この議事録を削除

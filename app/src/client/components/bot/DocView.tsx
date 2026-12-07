@@ -39,7 +39,7 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       return;
     }
     if (text.length > ASSISTANT_LIMITS.docContentMax) {
-      setFormMessage(`内容は ${ASSISTANT_LIMITS.docContentMax} 字までです。短くしてから送ってください。`);
+      setFormMessage(`内容は ${ASSISTANT_LIMITS.docContentMax} 字までです。短くしてから送信してください。`);
       return;
     }
     setFormMessage(null);

@@ -302,9 +302,9 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
             {measured
               ? '音声認識の自信が低い文と、AI が要確認とした所だけを並べています。'
               : 'この文字起こしは確からしさを記録する前に作られたため、AI が要確認とした所だけを並べています。'}
-            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '（音声を聞けるのは、録音した人と権限管理者だけです。文字は読んで直せます）' : '（音声は消去済みです。文字は読んで直せます）'}
+            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '（音声を聞けるのは、録音した人と権限管理者だけです。文字は読んで修正できます）' : '（音声は消去済みです。文字は読んで修正できます）'}
             {m.can.check
-              ? '欄の文で確定するときは Enter。AI の案が入っている行は案のまま確定するので、聞いたままが正しいときは Esc で戻してから Enter を押してください。AI の案は前後の発言と用語集からの推測で、AI は音声を聞いていません。聞いて確かめてから確定してください。'
+              ? '欄の文で確定するときは Enter。AI の案が入っている行は案のまま確定するので、聞いたままが正しいときは Esc で戻してから Enter を押してください。AI の案は前後の発言と用語集からの推測で、AI は音声を聞いていません。聞いて確認してから確定してください。'
               : ''}
           </p>
           {(m.can.check || m.suggest) && <GuessStatus m={m} onSaved={onSaved} />}
@@ -319,11 +319,11 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
             </label>
             <label className="bot-check">
               <input type="checkbox" checked={showChecked} onChange={(e) => setShowChecked(e.target.checked)} />
-              確かめた文も出す（{doubtful.length - open.length}）
+              確認した文も出す（{doubtful.length - open.length}）
             </label>
           </div>
           {doubtful.length === 0 && <p className="list-empty">聞き直す所はありません。</p>}
-          {doubtful.length > 0 && shown.length === 0 && <p className="list-empty">聞き直す所はすべて確かめました。</p>}
+          {doubtful.length > 0 && shown.length === 0 && <p className="list-empty">聞き直す所はすべて確認しました。</p>}
           <ol ref={list} className="minutes-check-list">
             {shown.map((r, i) => (
               <li key={r.index} className={`minutes-check-row${r.s.checked ? ' is-checked' : ''}`} data-testid="minutes-doubt-row">
@@ -366,7 +366,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
                 <>
                   <MarkedText segment={s} />
                   {s.checked && (
-                    <span className="minutes-checked-mark" title={s.checked.original !== s.text ? `${s.checked.ai ? 'AI の案で直した。' : ''}直す前: ${s.checked.original}` : '確かめた文'}>
+                    <span className="minutes-checked-mark" title={s.checked.original !== s.text ? `${s.checked.ai ? 'AI の案で修正した。' : ''}修正前: ${s.checked.original}` : '確認した文'}>
                       {' '}
                       ✓
                     </span>

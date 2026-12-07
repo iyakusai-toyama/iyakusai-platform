@@ -51,7 +51,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
 
   const enabled = meta.features.doc;
   const docModels = meta.models.filter((m) => m.doc);
-  const share = meta.shareChannel ? `作った草案は Discord の #${meta.shareChannel.name} にも投稿されます。` : null;
+  const share = meta.shareChannel ? `作成した草案は Discord の #${meta.shareChannel.name} にも投稿されます。` : null;
 
   // The answer appears above the form: move there (on a phone it would be out of sight).
   useEffect(() => {
@@ -79,7 +79,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
     const receivedText = cleanText(received);
     if (!toText) return refuse('to', '相手を入力してください。');
     if (!purposeText) return refuse('purpose', '要件を入力してください。');
-    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから送ってください。`);
+    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから送信してください。`);
     if (receivedText.length > MAIL_LIMITS.receivedMax) {
       return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
     }
@@ -150,7 +150,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
           <h2 id="mail-moved-title">メールの草案は「メール」で頼めます</h2>
           {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください（「メール」の送信欄にも出ません）。" />}
           <p className="hint">
-            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に入れられます。この画面には、頼んだ草案の記録が残ります。
+            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に挿入できます。この画面には、頼んだ草案の記録が残ります。
           </p>
           <button type="button" className="primary" onClick={mail?.onCompose} data-testid="mail-compose-open">
             新しいメールを作成
@@ -159,7 +159,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       )}
       {canSend === false && (
       <section className="panel" aria-labelledby="mail-form-title">
-        <h2 id="mail-form-title">メールの草案を作る</h2>
+        <h2 id="mail-form-title">メールの草案を作成</h2>
         <p className="hint">
           相手と要件を書くと、Bot が件名と本文の草案を作ります。メールの送信はしません。
         </p>
@@ -220,7 +220,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
               </summary>
               <label htmlFor="mail-received">返信先のメール本文</label>
               <p className="field-hint" id="mail-received-hint">
-                相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送るメールなら空のままにします。
+                相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送信するメールなら空のままにします。
               </p>
               <textarea
                 id="mail-received"
@@ -259,7 +259,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
               </select>
             </details>
 
-            {jobId && <p className="hint">入力はそのまま残っています。要件などを直して、もう一度作れます。</p>}
+            {jobId && <p className="hint">入力はそのまま残っています。要件などを修正して、もう一度作成できます。</p>}
             {submitError && <ErrorLine error={submitError} what="草案を依頼" />}
             <button type="submit" className="primary" data-testid="mail-submit">
               {submitting ? '送信中…' : '草案を作成'}
@@ -327,13 +327,13 @@ function MailDraftView({ text, bcc, onUse }: { text: string; bcc: string | null;
           </button>
           <p className="hint">
             「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を頼む」から頼み直します）。
-            宛先・【 】の箇所を確かめてから、委員会のアドレスで送れます（送る前に確認の画面が出ます）。
+            宛先・【 】の箇所を確認してから、委員会のアドレスで送信できます（送信する前に確認の画面が出ます）。
           </p>
         </div>
       )}
       <p className="hint">
-        【 】の箇所を埋め、宛先・日時・金額などを確かめてから、各自の委員会のメールアドレスで送ってください。
-        {bcc && <>委員会の受信箱にも残すときは、BCC に {bcc} を入れます。</>}
+        【 】の箇所を埋め、宛先・日時・金額などを確認してから、各自の委員会のメールアドレスで送信してください。
+        {bcc && <>委員会の受信箱にも残すときは、BCC に {bcc} を入力します。</>}
       </p>
     </div>
   );

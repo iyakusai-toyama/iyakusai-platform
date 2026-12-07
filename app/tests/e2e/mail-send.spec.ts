@@ -666,7 +666,7 @@ test('the Bot proofreads and fact-checks the mail being written, without the add
   const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\n10月30日（金）に伺います。\n\n--\n合成 医学薬学祭実行委員会\n\n> 合成テストの本文です。');
   const review = compose.getByTestId('mail-review');
-  await review.getByRole('button', { name: '校閲・ファクトチェックを頼む' }).click();
+  await review.getByRole('button', { name: '校閲・ファクトチェックを依頼' }).click();
   await expect(review.getByTestId('job-panel')).toHaveAttribute('data-state', 'done', { timeout: 15_000 });
   await expect(review).toContainText('文書の本文です。');
   const job = [...fake.jobs.values()].find((j) => j.input.docType === 'free');
