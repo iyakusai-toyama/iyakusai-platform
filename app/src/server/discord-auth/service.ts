@@ -5,8 +5,10 @@ import type { DiscordAuthConfig } from './config.js';
 import { ACCESS_MANAGER_HISTORY, type AccessManagerChange, type AccessManagerRole, type AccessManagers, type Account, type AccountState, type AccountStore, type SessionVia } from './store.js';
 import { isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId } from './temporary-staff.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
+import { DepartmentRoleConflict, DepartmentRoleTable, type DepartmentRoleTableState } from './department-roles.js';
 import type { CardSettings } from '../../shared/card-login.js';
 import { compareDepartments } from '../../shared/departments.js';
+import { TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import type { LoginEmailOutcome } from '../../shared/api.js';
 import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email.js';
 
@@ -123,6 +125,11 @@ export interface AccountServiceOptions {
   audit?: LoginAudit;
   /** Sends a login code by e-mail; none turns login by e-mail off (the addresses can still be registered). */
   emailCode?: EmailCodeSender | null;
+  /**
+   * The table of Discord roles and departments saved on the settings screen (2026-12-07); none: the configuration's
+   * `departmentRoleIds` only, and the screen is not offered.
+   */
+  departmentRoles?: DepartmentRoleTable;
 }
 
 /**
@@ -208,6 +215,25 @@ export interface AccountActivity {
   sessions: number;
 }
 
+/**
+ * Why a save of the table of Discord roles and departments was refused. `locks_out`: it would put the master who saves
+ * in 臨時スタッフ, which closes the screen to them at once.
+ */
+export class DepartmentRoleError extends Error {
+  constructor(readonly code: 'forbidden' | 'conflict' | 'locks_out') {
+    super(code);
+  }
+}
+
+/** A committee member who can sign in, with their Discord roles as last seen and the departments those give now. */
+export interface DepartmentRoleHolder {
+  initialLoginId: string;
+  discordUserId: string;
+  studentId: string | null;
+  roleIds: string[];
+  departments: string[];
+}
+
 /** Why a change of masters or setters was refused. */
 export class AccessManagerError extends Error {
   constructor(readonly code: 'forbidden' | 'conflict' | 'not_found' | 'inactive' | 'last_master') {
@@ -291,9 +317,12 @@ export class DiscordAccountService {
   private readonly emailDeliveries = new Set<Promise<void>>();
   /** challenge ID -> a member's own address waiting for its code. */
   private readonly ownEmailChallenges = new Map<string, OwnEmailChallenge>();
+  /** Discord role -> department: saved on the settings screen, else the configuration's (2026-12-07). */
+  private readonly departmentRoles: DepartmentRoleTable;
 
   constructor(private readonly o: AccountServiceOptions) {
     this.config = o.config;
+    this.departmentRoles = o.departmentRoles ?? new DepartmentRoleTable(null, o.config.departmentRoleIds);
     // Two derivations at a time (2 x 144 MiB) and a queue of 16: a sign-in burst on the festival days answers
     // 503 less often (2026-11-03, review L4).
     this.hasher = o.hasher ?? new PasswordHasher({ maxConcurrent: 2, maxQueue: 16 });
@@ -398,8 +427,9 @@ export class DiscordAccountService {
     return m.masters.includes(uid) || m.setters.includes(uid) || this.adminByConfig(uid, roleIds);
   }
 
-  private departments(roleIds: string[]): string[] {
-    return [...new Set(roleIds.filter((r) => Object.hasOwn(this.config.departmentRoleIds, r)).map((r) => this.config.departmentRoleIds[r]!))].sort(compareDepartments);
+  /** The departments of these roles by `table` (the table in use unless another is being tried). */
+  private departments(roleIds: string[], table: Readonly<Record<string, string>> = this.departmentRoles.current().map): string[] {
+    return [...new Set(roleIds.filter((r) => Object.hasOwn(table, r)).map((r) => table[r]!))].sort(compareDepartments);
   }
 
   private retire(s: AccountState, a: Account): void {
@@ -1017,6 +1047,52 @@ export class DiscordAccountService {
   /** Whether this Discord user is a master now (stored data). */
   isMasterAccount(discordUserId: string): boolean {
     return this.o.store.read((s) => this.isMaster(s, discordUserId) && s.accounts[discordUserId]?.status === 'active');
+  }
+
+  /** The table of Discord roles and departments in use (2026-12-07). */
+  departmentRoleTable(): DepartmentRoleTableState {
+    return this.departmentRoles.current();
+  }
+
+  /** The table can be saved here (its file is set); without it the settings screen is not offered. */
+  get departmentRolesSavable(): boolean {
+    return this.departmentRoles.savable;
+  }
+
+  /**
+   * Committee members who can sign in (no temporary staff accounts), with their roles as last seen at their last use of
+   * the app: for the screen of the table, never for authorization.
+   */
+  departmentRoleHolders(): DepartmentRoleHolder[] {
+    return this.o.store.read((s) =>
+      Object.values(s.accounts)
+        .filter((a) => a.status === 'active' && !isTemporaryStaffAccount(a))
+        .map((a) => ({ initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId: this.studentIdOf(s, a), roleIds: [...a.existingRoleIds], departments: this.departments(a.existingRoleIds) })),
+    );
+  }
+
+  /** The members whose departments `next` would change: their departments now and with `next` (compared as the app shows them). */
+  previewDepartmentRoles(next: Readonly<Record<string, string>>): (DepartmentRoleHolder & { after: string[] })[] {
+    return this.departmentRoleHolders()
+      .map((h) => ({ ...h, after: this.departments(h.roleIds, next) }))
+      .filter((h) => h.after.join('・') !== h.departments.join('・'));
+  }
+
+  /**
+   * A master replaces the whole table of Discord roles and departments (2026-12-07); it applies at once. Refused when
+   * it would put the master who saves in 臨時スタッフ: the screen would close to them, and only the server's files
+   * could undo it.
+   */
+  setDepartmentRoles(actor: string, next: Readonly<Record<string, string>>, expectedVersion: number): DepartmentRoleTableState {
+    const roleIds = this.o.store.read((s) => (this.isMaster(s, actor) && s.accounts[actor]?.status === 'active' ? [...s.accounts[actor]!.existingRoleIds] : null));
+    if (!roleIds || !this.departmentRoles.savable) throw new DepartmentRoleError('forbidden');
+    if (this.departments(roleIds, next).includes(TEMPORARY_STAFF_DEPARTMENT)) throw new DepartmentRoleError('locks_out');
+    try {
+      return this.departmentRoles.replace(next, actor, new Date(this.now()).toISOString(), expectedVersion);
+    } catch (err) {
+      if (err instanceof DepartmentRoleConflict) throw new DepartmentRoleError('conflict');
+      throw err;
+    }
   }
 
   /**

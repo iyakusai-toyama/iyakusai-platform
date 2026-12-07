@@ -38,6 +38,7 @@ import { LoginAudit } from './discord-auth/audit.js';
 import { createBotHostClients } from './discord-auth/bot-host.js';
 import { emailCodeSender } from './discord-auth/email-code.js';
 import type { DiscordAuthRuntime } from './discord-auth/http.js';
+import { DepartmentRoleTable } from './discord-auth/department-roles.js';
 import { NameRoster, StudentIdRoster } from './discord-auth/names.js';
 import { DiscordAccountService, normalizeStudentId } from './discord-auth/service.js';
 import { AccountStore } from './discord-auth/store.js';
@@ -177,7 +178,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       send && fromMailbox
         ? emailCodeSender({ transport: smtpTransport({ ...send.smtp, ehloHost: config.auth.publicHost }), from: { name: send.fromName, address: fromMailbox.address } })
         : null;
-    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode });
+    // Discord role -> department (2026-12-07): department-roles.json next to the account file once a master saved it on
+    // the settings screen, else the configuration's departmentRoleIds (also while that file cannot be read; the screen says why).
+    const departmentRoles = DepartmentRoleTable.besideAccounts(d.stateFile, d.departmentRoleIds);
+    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles });
     discord = { service, store: accountStore, config: d, names: new NameRoster(d.namesFile), audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies };
   }
 

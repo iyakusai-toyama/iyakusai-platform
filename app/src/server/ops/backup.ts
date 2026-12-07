@@ -35,7 +35,8 @@ async function main(): Promise<void> {
   };
 
   // mailbox/line-state.json: the committee's official LINE account (2026-10-28). mailbox/signatures.json: the signature's settings (2026-11-10).
-  for (const relative of ['accounts/accounts.json', 'mail/state.json', 'mail/task-links.json', 'mail/state.line.json', 'mailbox/line-state.json', 'mailbox/signatures.json']) {
+  // accounts/department-roles.json: the table of Discord roles and departments saved on the settings screen (2026-12-07).
+  for (const relative of ['accounts/accounts.json', 'accounts/department-roles.json', 'mail/state.json', 'mail/task-links.json', 'mail/state.line.json', 'mailbox/line-state.json', 'mailbox/signatures.json']) {
     const file = path.join(data, relative);
     if (!existsSync(file)) continue;
     const buf = readFileSync(file);
