@@ -44,7 +44,7 @@
         <h1>数の物品・団体の回収</h1>
         <a href="/rental" data-leave>物品貸出へ戻る</a>
       </div>
-      <p class="small intro">貸出品の数・消耗品・付属品・団体ごとの回収を記録します。カード付きの個体の貸出と返却は、従来どおり個体の画面で行います。</p>
+      <p class="small intro">カード付きの個体の貸出・返却は、個体の画面で行います。</p>
 
       <div class="view-tabs" role="tablist" aria-label="画面の切替">
         <button id="tab-lend" type="button" role="tab" aria-controls="view-lend" aria-selected="true" class="selected">その場で貸す</button>
@@ -64,7 +64,6 @@
         <p id="lend-register-note" class="small" hidden></p>
         <button id="lend-register" type="button" class="secondary full" hidden>団体を登録する</button>
         <h3>貸す物品を押す</h3>
-        <p class="small">物品を押すと、何個入れるかを入力する欄が開きます。</p>
         <div id="lend-items" class="pick-grid" aria-live="polite"><p class="small">読み込み中…</p></div>
         <div id="lend-pick" class="pick-panel" hidden></div>
         <div class="basket" aria-labelledby="basket-title">
@@ -101,7 +100,7 @@
       <!-- 3. 団体の回収: 団体一覧 → 回収表（その場でチェック・印刷）、個体の付属品の点検 -->
       <section id="view-collect" class="panel" role="tabpanel" aria-labelledby="tab-collect" hidden>
         <div class="section-line"><h2>団体ごとの回収</h2><button id="collect-refresh" type="button" class="quiet">一覧を更新</button></div>
-        <p class="small">団体に貸している個体・数の物品・付属品をまとめます。全部戻ると「回収済み」になります。未回収の団体を先に並べます。</p>
+        <p class="small">全部戻ると「回収済み」になります。</p>
         <div id="collect-groups" class="group-list" aria-live="polite"><p class="small">読み込み中…</p></div>
         <details id="shortage-box" class="shortage">
           <summary id="shortage-summary">付属品の欠品（読み込み中）</summary>
@@ -113,7 +112,7 @@
           <p id="board-status" class="board-status" role="status"></p>
           <div id="pending-checks" class="pending" hidden></div>
           <h4>個体（カード）</h4>
-          <p class="small">個体の返却は個体の画面で行います。ここでは付属品の点検を記録できます。</p>
+          <p class="small">個体の返却は個体の画面で行います。</p>
           <div id="board-cards" class="item-list"></div>
           <h4>数の物品</h4>
           <div id="board-supplies" class="item-list"></div>

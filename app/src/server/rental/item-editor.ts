@@ -63,7 +63,7 @@ export class ItemEditor {
       this.store.item(code); // Reject missing or archived items before writing anything.
       const row = this.store.get('SELECT * FROM items WHERE code=?', code)!;
       if (row.card_kind === 'irregular') throw new RentalError(400, 'イレギュラーカードの品名・数量は貸出時の入力画面で設定してください。');
-      if (Number(row.version) !== expectedVersion) throw new RentalError(409, '物品が先に更新されました。入力を残しています。「最新の情報を確認」で照合してください。', 'version_conflict');
+      if (Number(row.version) !== expectedVersion) throw new RentalError(409, '物品が先に更新されました。「最新の情報を確認」で照合してください。', 'version_conflict');
       const before = values(row);
       const after = {
         name,
