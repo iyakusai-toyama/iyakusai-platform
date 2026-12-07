@@ -1748,6 +1748,30 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 @media (max-width: 600px) {
   .signature-form { padding: 10px; }
 }
+/* The person's own mail signatures (2026-12-07): a list of name + text, the one to start with marked in words. */
+.signature-presets { max-width: 40rem; margin: 4px 0 20px; }
+.signature-presets > h4 { margin: 0 0 4px; }
+.signature-default { display: grid; gap: 4px; margin: 8px 0; }
+.signature-default label { font-weight: 700; font-size: 14px; }
+.signature-default select { max-width: 24rem; }
+.signature-preset-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+.signature-preset-list > li { padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.signature-preset-list > li > .hint { margin: 2px 0 0; }
+.signature-preset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; }
+.signature-preset-head strong { overflow-wrap: anywhere; }
+.signature-preset-default { padding: 1px 8px; border: 1px solid var(--blue); border-radius: 999px; color: var(--navy); background: var(--progress-bg); font-size: 13px; font-weight: 700; }
+.signature-preset-actions { display: flex; gap: 4px; margin-left: auto; }
+.signature-preset-actions button { min-height: 44px; }
+button.quiet.signature-preset-delete { color: var(--red); }
+button.quiet.signature-preset-clear { padding: 0 2px; min-height: 0; font-size: inherit; color: var(--blue); }
+.signature-preset-list .signature-preview { margin: 4px 0 0; }
+.signature-preset-text { width: 100%; box-sizing: border-box; line-height: 1.5; font-size: 16px; resize: vertical; }
+.signature-preset-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
+/* The signature picker above 本文 in the mail form (2026-12-07). */
+.compose-form .compose-body-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 12px; margin-top: 6px; }
+.compose-form .compose-body-head > label { font-size: 14px; font-weight: 700; }
+.compose-form .compose-signature { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-width: 0; }
+.compose-form .compose-signature select { width: auto; max-width: 16rem; font-size: 14px; min-height: 36px; }
 
 /* Notice board (掲示板, 2026-11-11): the list beside the notice; one pane on a phone. A mark always carries its word (新着・重要), never the colour alone. */
 .bulletin-layout { grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1fr); align-items: start; }
