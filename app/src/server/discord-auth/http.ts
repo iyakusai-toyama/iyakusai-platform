@@ -73,7 +73,7 @@ const RATE_LIMITED = fail('rate_limited', '試行が続いたため、しばら�
 const UNAVAILABLE = fail('unavailable', 'Discord との確認ができませんでした。しばらくしてから再試行してください。');
 const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確認するか、委員会のシステム担当に連絡してください。');
 const STUDENT_ID_REQUIRED = fail('validation', '学籍番号を入力してください（委員会の名簿にあなたの学籍番号が見つかりませんでした）。');
-const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。コードを再送信してください。');
+const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。');
 const EMAIL_LOGIN_OFF = fail('not_found', 'メールでのログインは使えません。');
 
 function rawHeaderValues(request: FastifyRequest, name: string): string[] {
@@ -542,7 +542,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       unchanged: [409, 'conflict', 'いま登録されているアドレスと同じです。'],
       taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
       send_failed: [503, 'unavailable', '確認コードのメールを送信できませんでした。アドレスを確認して、しばらくしてからやり直してください。'],
-      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。コードを再送信してください。'],
+      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。'],
     } as const;
     const [status, code, message] = answers[err.code];
     return reply.code(status).send(fail(code, message));

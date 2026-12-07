@@ -270,7 +270,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
       <h4>共有の停止</h4>
       {confirming ? (
         <div className="actions">
-          <p className="hint">アプリから空き具合が消えます。Google カレンダーの共有も解除してください。</p>
+          <p className="hint">アプリから空き具合が消えます。もう一度つなぐときは、確認の手順からやり直しです。Google カレンダーの共有も解除してください。</p>
           <button type="button" className="danger" disabled={busy} onClick={() => void run('DELETE', ME, undefined, '共有を停止しました。Google カレンダーの共有も解除してください。')} data-testid="availability-disconnect">
             空き具合の共有を停止
           </button>

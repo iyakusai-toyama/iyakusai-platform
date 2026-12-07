@@ -77,7 +77,7 @@ export function DecisionsView({ decisionId, creating, prefill }: Props) {
       <main className="main decisions-page" aria-labelledby="decisions-title">
         <h2 id="decisions-title">決定事項</h2>
         <p className="status error" role="alert">
-          決定事項は委員だけが使えます。
+          決定事項は使えません。
         </p>
       </main>
     );

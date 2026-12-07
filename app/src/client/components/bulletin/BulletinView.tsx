@@ -51,7 +51,7 @@ export function BulletinView({ postId, creating }: Props) {
             </p>
           ) : (
             <p className="status error" role="alert" data-testid="board-unavailable">
-              掲示板は委員だけが使えます。
+              掲示板は使えません。
             </p>
           )}
         </main>
