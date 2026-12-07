@@ -46,6 +46,74 @@ API = "https://discord.com/api/v10"
 _KNOWLEDGE_DIR = os.environ.get("IYAKUSAI_KNOWLEDGE_DIR")
 RAW_DIR = (Path(_KNOWLEDGE_DIR) / "discord" / "raw") if _KNOWLEDGE_DIR else Path(__file__).resolve().parent.parent / "raw"
 STATE_FILE = RAW_DIR / "_state.json"
+RAW_NAME = re.compile(r"__(\d+)\.jsonl$")   # <チャンネル名>__<ID>.jsonl・<親>__スレッド_<名前>__<ID>.jsonl
+TAIL_BYTES = 65536
+
+
+def _last_id_in(path: Path) -> str | None:
+    """raw の 1 ファイルの最後の発言 ID(追記の順＝ID の順なので、末尾の行を読めば足りる)。"""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(max(0, size - TAIL_BYTES))
+        tail = f.read().decode("utf-8", errors="replace")
+    best = None
+    for line in tail.splitlines():
+        try:
+            mid = str(json.loads(line).get("id") or "")
+        except (ValueError, AttributeError):
+            continue   # 先頭の切れた行・壊れた行は飛ばす
+        if mid.isdigit() and (best is None or int(mid) > int(best)):
+            best = mid
+    return best
+
+
+def state_from_raw(raw_dir: Path) -> dict:
+    """raw の各ファイルの最後の発言 ID から、_state.json と同じ形(チャンネル・スレッドの ID → 最後の ID)を作る。"""
+    state: dict = {}
+    for path in raw_dir.glob("*.jsonl"):
+        m = RAW_NAME.search(path.name)
+        if path.name.startswith("_") or not m:
+            continue
+        last = _last_id_in(path)
+        cid = m.group(1)
+        if last and int(last) > int(state.get(cid, "0")):
+            state[cid] = last   # 改名で同じ ID のファイルが 2 つあれば新しいほう
+    return state
+
+
+def load_state(state_file: Path | None = None, raw_dir: Path | None = None) -> dict:
+    """_state.json を読む。無い・空・壊れているときは raw から作り直す(2026-12-07)。
+
+    12/4 03:34 に _state.json が 0 バイトになり、読めずに 3 日余り収集が止まった。作り直さずに {} から
+    始めると全チャンネルを最初から取り直して raw に重複行が積まれるので、raw の最後の発言から続ける。
+    """
+    state_file = state_file or STATE_FILE
+    raw_dir = raw_dir or RAW_DIR
+    try:
+        text = state_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = None
+    if text is not None:
+        try:
+            state = json.loads(text)
+            if isinstance(state, dict):
+                return state
+        except ValueError:
+            pass
+    rebuilt = state_from_raw(raw_dir)
+    if text is not None or rebuilt:
+        why = "無い" if text is None else ("空" if not text.strip() else "壊れている")
+        print(f"_state.json が{why}ため、raw の {len(rebuilt)} 件のファイルの最後の発言から作り直した", file=sys.stderr)
+    return rebuilt
+
+
+def save_state(state: dict, state_file: Path | None = None) -> None:
+    """一時ファイルに書いてから置き換える(書いている途中で止まっても、空の _state.json を残さない)。"""
+    state_file = state_file or STATE_FILE
+    tmp = state_file.with_name(state_file.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    os.replace(tmp, state_file)
 
 
 def load_token() -> str:
@@ -210,7 +278,7 @@ def list_threads(gid: str, text_channels: list, token: str) -> list:
 def main():
     token = load_token()
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    state = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else {}
+    state = load_state()
 
     guilds = api_get("/users/@me/guilds", token)
     if not guilds:
@@ -234,7 +302,7 @@ def main():
             fname = RAW_DIR / f"{parent}__スレッド_{sanitize(th['name'])}__{th['id']}.jsonl"
             total_new += pull_channel(th["id"], f"#{parent} > {th['name']}", fname, state, token)
 
-    STATE_FILE.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    save_state(state)
     print(f"完了: 新規 {total_new} 件")
 
 

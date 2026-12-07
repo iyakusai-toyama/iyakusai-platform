@@ -155,6 +155,9 @@ jobs:
         run: |
           python -B oa_selftest.py
           python -B oa_server/oa_server_selftest.py
+      - name: Discord の収集（状態ファイル）
+        working-directory: collectors/discord
+        run: python -B -m unittest test_collect_state.py
       - name: 議事録の処理役
         working-directory: app/deploy/minutes-worker
         run: python -B -m unittest test_minutes_worker.py
