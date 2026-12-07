@@ -787,7 +787,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
         id: e.id,
         at: e.at,
         actorName: nameOf(e.actor_id),
-        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${ACCOUNTING_PERMISSION_LABELS[e.permission] ?? e.permission}」を${e.granted ? '設定しました' : '解除しました'}`,
+        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${ACCOUNTING_PERMISSION_LABELS[e.permission] ?? e.permission}」を${e.granted ? '付与しました' : '解除しました'}`,
       })),
     };
   };

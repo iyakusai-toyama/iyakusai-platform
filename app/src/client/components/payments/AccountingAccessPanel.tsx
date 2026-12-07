@@ -100,7 +100,7 @@ export function AccountingAccessPanel({ onAvailable }: { onAvailable?: (availabl
             checked={pending[`${row}:${p}`] ?? has(p)}
             disabled={locked || !!saving[row]}
             aria-label={`${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」`}
-            onChange={(e) => save(row, target, p, e.target.checked, `${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」を${e.target.checked ? '設定しました' : '解除しました'}。`)}
+            onChange={(e) => save(row, target, p, e.target.checked, `${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」を${e.target.checked ? '付与しました' : '解除しました'}。`)}
           />
           {ACCOUNTING_PERMISSION_LABELS[p]}
         </label>
