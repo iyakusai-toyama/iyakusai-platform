@@ -207,7 +207,7 @@ export function MailSentList(props: {
           <span className="pane-sub">委員会のアドレスと委員の個人アドレスから送ったメール</span>
         </div>
       </header>
-      <form className="list-tools filters" onSubmit={submit} role="search" aria-label="送ったメールの検索">
+      <form className="list-tools filters" onSubmit={submit} role="search" aria-label="送信済みメールの検索">
         <div className="search-row">
           <input type="search" className="list-search" aria-label="検索語" placeholder="件名・宛先・本文で検索" value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
           <button type="submit" className="secondary">
@@ -228,8 +228,8 @@ export function MailSentList(props: {
             </select>
           </label>
           <label>
-            送った人
-            <select aria-label="送った人" value={draft.mine} onChange={(e) => choose('mine', e.target.value)}>
+            送信者
+            <select aria-label="送信者" value={draft.mine} onChange={(e) => choose('mine', e.target.value)}>
               <option value="">すべて</option>
               <option value="1">自分が送った</option>
             </select>
@@ -248,7 +248,7 @@ export function MailSentList(props: {
           {formError}
         </p>
       )}
-      <LoadStatus loader={list} what="送ったメールの一覧" />
+      <LoadStatus loader={list} what="送信済みメールの一覧" />
       {data && (
         <>
           <div className="list-bar">
@@ -281,7 +281,7 @@ export function MailSentList(props: {
                   </button>
                 </>
               ) : (
-                <p>まだ送ったメールはありません。{props.canSend ? '「メールを送信」から送ると、ここに出ます。' : ''}</p>
+                <p>まだ送ったメールはありません。{props.canSend ? '「メールを送信」から送信すると、ここに出ます。' : ''}</p>
               )}
             </div>
           )}

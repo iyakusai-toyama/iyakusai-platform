@@ -74,7 +74,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
             </p>
             {!data.enabled ? (
               <button type="button" disabled={saving} onClick={() => void change(true)}>
-                {saving ? '再開しています…' : '物品貸出を再開する'}
+                {saving ? '再開中…' : '物品貸出を再開する'}
               </button>
             ) : confirm ? (
               <div className="status warning" role="alert">
@@ -90,15 +90,15 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
                   </p>
                 )}
                 <button type="button" className="danger" disabled={saving} onClick={() => void change(false)}>
-                  {saving ? '止めています…' : '止める'}
+                  {saving ? '停止中…' : '停止'}
                 </button>{' '}
                 <button type="button" className="secondary" disabled={saving} onClick={() => setConfirm(false)}>
-                  やめる
+                  キャンセル
                 </button>
               </div>
             ) : (
               <button type="button" className="secondary" onClick={() => setConfirm(true)}>
-                物品貸出を止める
+                物品貸出を停止
               </button>
             )}
           </div>

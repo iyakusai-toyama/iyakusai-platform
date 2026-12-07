@@ -417,7 +417,7 @@ export function settleItems(ledger: LedgerStore, entries: SettleEntry[], payment
     }
     if (!Array.isArray(entries) || entries.length === 0) return invalid('entries', '返金・入金する項目を選んでください。');
     if (entries.length > LEDGER_LIMITS.settleMax) refuse('too_many');
-    if (typeof payment.date !== 'string' || !isCalendarDate(payment.date)) return invalid('date', '日付は 2026-11-30 の形（年-月-日）で入れてください。');
+    if (typeof payment.date !== 'string' || !isCalendarDate(payment.date)) return invalid('date', '日付は 2026-11-30 の形（年-月-日）で入力してください。');
     moneyAccount(ledger, payment.accountId, opts.migrating === true);
     const memo = oneLine(payment.memo, BOOKS_LIMITS.memo, '摘要', 'memo');
     const line = payment.line ? validateLineRef(payment.line) : null;
@@ -431,7 +431,7 @@ export function settleItems(ledger: LedgerStore, entries: SettleEntry[], payment
       const item = checkVersion(ledger.item(entry.itemId), entry.expectedVersion);
       if (item.voided) refuse('voided');
       const amount = entry.amountYen ?? item.openYen;
-      if (!Number.isInteger(amount) || amount < 1) invalid('amountYen', '金額は 1 円以上の整数で入れてください。');
+      if (!Number.isInteger(amount) || amount < 1) invalid('amountYen', '金額は 1 円以上の整数で入力してください。');
       if (amount > item.openYen) refuse('item_overpaid');
       const v = validateTxInput({
         kind: item.kind === 'receivable' ? 'income' : 'expense',
@@ -618,8 +618,8 @@ export function setOpening(ledger: LedgerStore, accountId: string, onDate: strin
   return ledger.run(() => {
     ledger.assertWritable();
     moneyAccount(ledger, accountId, true);
-    if (typeof onDate !== 'string' || !isCalendarDate(onDate)) invalid('onDate', '期首の日は 2026-01-01 の形（年-月-日）で入れてください。');
-    if (!Number.isSafeInteger(amountYen) || Math.abs(amountYen) > BOOKS_LIMITS.amountMax) invalid('amountYen', '期首の残高は円の整数で入れてください。');
+    if (typeof onDate !== 'string' || !isCalendarDate(onDate)) invalid('onDate', '期首の日は 2026-01-01 の形（年-月-日）で入力してください。');
+    if (!Number.isSafeInteger(amountYen) || Math.abs(amountYen) > BOOKS_LIMITS.amountMax) invalid('amountYen', '期首の残高は円の整数で入力してください。');
     const before = ledger.opening(accountId);
     if ((before?.version ?? 0) !== expectedVersion) refuse('conflict');
     const why = before ? validateReason(reason) : oneLine(reason, LEDGER_LIMITS.reason, '理由', 'reason');
@@ -643,7 +643,7 @@ export function setClosedThrough(ledger: LedgerStore, through: string | null, re
   ledger.run(() => {
     ledger.assertWritable();
     const why = validateReason(reason);
-    if (through !== null && (typeof through !== 'string' || !isCalendarDate(through))) invalid('closedThrough', '締めの日は 2026-12-31 の形（年-月-日）で入れてください。');
+    if (through !== null && (typeof through !== 'string' || !isCalendarDate(through))) invalid('closedThrough', '締めの日は 2026-12-31 の形（年-月-日）で入力してください。');
     const before = ledger.closedThrough();
     ledger.books.setSetting('ledger.closedThrough', through);
     ledger.addRevision('closed', 'ledger', opts.actor, opts.now, through === null ? 'opened' : 'closed', why, { closedThrough: before }, { closedThrough: through });

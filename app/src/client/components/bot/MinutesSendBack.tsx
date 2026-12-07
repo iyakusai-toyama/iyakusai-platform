@@ -74,7 +74,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
   if (!m.can.review) {
     return (
       <p className="hint" data-testid="minutes-review-limit">
-        差し戻しは 1 件の議事録につき {MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接直してください。
+        差し戻しは 1 件の議事録につき {MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接修正してください。
       </p>
     );
   }
@@ -82,7 +82,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
   const send = async () => {
     if (
       m.bodyEdited &&
-      !window.confirm('本文に人が直した所があります。今の本文も AI に渡して直した所を生かすよう伝えますが、AI が本文を書き直すので、書式や書き足しが消えることがあります（差し戻す前の本文は履歴から見られます）。差し戻しますか？')
+      !window.confirm('本文に人が修正した所があります。今の本文も AI に渡して修正した所を生かすよう伝えますが、AI が本文を書き直すので、書式や書き足しが消えることがあります（差し戻す前の本文は履歴から見られます）。差し戻しますか？')
     ) {
       return;
     }
@@ -115,7 +115,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
         data-testid="minutes-comment"
       />
       <p className="field-hint">
-        項目の「コメント」を押すと、その項目を引用します。AI は文字起こし（人が直した所を含む）と今の本文を見て下書きを直し、本文を書き直します（出席者の行は引き継ぎます）。あと {MINUTES_LIMITS.reviews - used} 回。
+        項目の「コメント」を押すと、その項目を引用します。AI は文字起こし（人が修正した所を含む）と今の本文を見て下書きを直し、本文を書き直します（出席者の行は引き継ぎます）。あと {MINUTES_LIMITS.reviews - used} 回。
       </p>
       {reason && <p className="status warning">{reason}</p>}
       {failure && (
@@ -125,7 +125,7 @@ export function MinutesSendBack({ m, comment, onComment, box, dirty, onSent }: P
       )}
       <div className="actions">
         <button type="button" onClick={() => void send()} disabled={sending || dirty || !comment.trim()} data-testid="minutes-review-send">
-          {sending ? '送っています…' : 'コメントを付けて AI に差し戻す'}
+          {sending ? '送信中…' : 'コメントを付けて AI に差し戻す'}
         </button>
       </div>
     </div>

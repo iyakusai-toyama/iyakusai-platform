@@ -138,7 +138,7 @@ export function AccountLogin({ session, onLoggedIn }: { session: AccountSessionR
       {step.kind === 'request' && (
         <form onSubmit={submitRequest} aria-label="確認コードの申請" className="account-form">
           <p className="hint">
-            登録済みのメールアドレスを入力すると、連携済みの Discord アカウントへ Bot から DM で短時間だけ有効な確認コードを送ります。DM の宛先は入力では変えられません。パスワードは DM では送りません。
+            登録済みのメールアドレスを入力すると、連携済みの Discord アカウントへ Bot から DM で短時間だけ有効な確認コードを送信します。DM の宛先は入力では変えられません。パスワードは DM では送信しません。
           </p>
           <label>
             メールアドレス

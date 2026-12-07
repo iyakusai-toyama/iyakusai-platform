@@ -114,8 +114,8 @@ export function LineAttachPicker({
                 {images.map((img, i) => (
                   <li key={img.id}>
                     <img className="line-image-thumb" src={img.previewUrl} alt={`添える画像 ${i + 1}`} />
-                    <button type="button" className="quiet" onClick={() => onImages(images.filter((x) => x.id !== img.id))} disabled={off} aria-label={`画像 ${i + 1} を外す`}>
-                      外す
+                    <button type="button" className="quiet" onClick={() => onImages(images.filter((x) => x.id !== img.id))} disabled={off} aria-label={`画像 ${i + 1} を削除`}>
+                      削除
                     </button>
                   </li>
                 ))}
@@ -123,7 +123,7 @@ export function LineAttachPicker({
             )}
             {images.length < imagesMax && (
               <label className={`button secondary compose-file-button ${off ? 'disabled' : ''}`}>
-                {busy === 'image' ? '画像を縮めて送っています…' : '画像を選ぶ'}
+                {busy === 'image' ? '画像を縮小して送信中…' : '画像を選ぶ'}
                 <input ref={imageInput} type="file" accept="image/jpeg,image/png" multiple className="sr-only" onChange={(e) => void addImages(e.target.files)} disabled={off} data-testid="line-image-input" />
               </label>
             )}
@@ -141,8 +141,8 @@ export function LineAttachPicker({
               {files.map((f) => (
                 <li key={f.id}>
                   <span className="compose-file-name">{f.name}</span> <span className="hint">{f.kindLabel}・{fmtSize(f.bytes)}</span>
-                  <button type="button" className="quiet" onClick={() => onFiles(files.filter((x) => x.id !== f.id))} disabled={off} aria-label={`${f.name} を外す`}>
-                    外す
+                  <button type="button" className="quiet" onClick={() => onFiles(files.filter((x) => x.id !== f.id))} disabled={off} aria-label={`${f.name} を削除`}>
+                    削除
                   </button>
                 </li>
               ))}
@@ -150,7 +150,7 @@ export function LineAttachPicker({
           )}
           {files.length < filesMax && (
             <label className={`button secondary compose-file-button ${off ? 'disabled' : ''}`}>
-              {busy === 'file' ? 'ファイルを送っています…' : 'ファイルを選ぶ'}
+              {busy === 'file' ? 'ファイルを送信中…' : 'ファイルを選ぶ'}
               <input ref={fileInput} type="file" accept={FILE_ACCEPT} multiple className="sr-only" onChange={(e) => void addFiles(e.target.files)} disabled={off} data-testid="line-file-input" />
             </label>
           )}

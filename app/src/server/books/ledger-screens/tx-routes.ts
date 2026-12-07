@@ -47,7 +47,7 @@ const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '�
 
 const ACTION_LABELS: Record<string, string> = {
   created: '記帳しました',
-  updated: '直しました',
+  updated: '変更しました',
   recategorized: '科目を直しました',
   voided: '取り消しました',
   restored: '取り消しを戻しました',

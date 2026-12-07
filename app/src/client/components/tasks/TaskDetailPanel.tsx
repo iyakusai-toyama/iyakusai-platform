@@ -266,7 +266,7 @@ export function TaskDetailPanel({
               {message.text}
               {message.kind === 'conflict' && (
                 <button type="button" onClick={reload}>
-                  最新の内容を読み込む
+                  再読み込み
                 </button>
               )}
             </div>

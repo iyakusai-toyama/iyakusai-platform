@@ -99,22 +99,22 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
     act(async () => {
       onChanged(await subscribeThisDevice(meta.publicKey ?? ''));
       setOn(true);
-      setMessage({ text: 'この端末で通知を受け取ります。「テスト通知を送る」で届くか確かめられます。', error: false });
+      setMessage({ text: 'この端末で通知を受け取ります。「テスト通知を送信」で届くか確認できます。', error: false });
     });
   const turnOff = () =>
     act(async () => {
       const next = await unsubscribeThisDevice();
       if (next) onChanged(next);
       setOn(false);
-      setMessage({ text: 'この端末の通知を止めました。', error: false });
+      setMessage({ text: 'この端末の通知を停止しました。', error: false });
     });
   const test = () =>
     act(async () => {
       const result = await api<PushTestResponse>('POST', '/api/push/test', {});
       setMessage(
         result.sent > 0
-          ? { text: `テスト通知を ${result.sent} 台に送りました${result.failed > 0 ? `（${result.failed} 台には届きませんでした。下の一覧で理由を確かめてください）` : ''}。届かないときは、端末の通知の設定を確かめてください。`, error: false }
-          : { text: 'テスト通知を届けられませんでした。下の一覧で理由を確かめてください。', error: true },
+          ? { text: `テスト通知を ${result.sent} 台に送信しました${result.failed > 0 ? `（${result.failed} 台には届きませんでした。下の一覧で理由を確認してください）` : ''}。届かないときは、端末の通知の設定を確認してください。`, error: false }
+          : { text: 'テスト通知を届けられませんでした。下の一覧で理由を確認してください。', error: true },
       );
       onChanged(await api<PushMetaResponse>('GET', META));
     });
@@ -135,7 +135,7 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
           このブラウザでは、このアプリの通知が「ブロック」になっています。ブラウザのサイトの設定で「許可」に変えてから、この画面を開き直してください。
         </p>
       ) : on === null ? (
-        <p className="hint">確かめています…</p>
+        <p className="hint">確認中…</p>
       ) : (
         <>
           <p className={`status ${on ? 'ok' : 'info'}`} data-testid="push-device-state">
@@ -145,15 +145,15 @@ function ThisDevice({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (n
             {on ? (
               <>
                 <button type="button" disabled={busy} onClick={() => void test()} data-testid="push-test">
-                  {busy ? '送っています…' : 'テスト通知を送る'}
+                  {busy ? '送信中…' : 'テスト通知を送信'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => void turnOff()} data-testid="push-off">
-                  この端末の通知を止める
+                  この端末の通知を停止
                 </button>
               </>
             ) : (
               <button type="button" disabled={busy} onClick={() => void turnOn()} data-testid="push-on">
-                {busy ? '設定しています…' : 'この端末で通知を受け取る'}
+                {busy ? '設定中…' : 'この端末で通知を受け取る'}
               </button>
             )}
           </div>
@@ -255,8 +255,8 @@ function Devices({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (next
                   )}
                 </small>
               </span>
-              <button type="button" className="secondary" disabled={busy !== null} onClick={() => void remove(device.id)} aria-label={`${device.label}（${fmtDate(device.createdAt)} に追加）を外す`}>
-                {busy === device.id ? '外しています…' : '外す'}
+              <button type="button" className="secondary" disabled={busy !== null} onClick={() => void remove(device.id)} aria-label={`${device.label}（${fmtDate(device.createdAt)} に追加）を削除`}>
+                {busy === device.id ? '削除中…' : '削除'}
               </button>
             </li>
           ))}

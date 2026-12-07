@@ -255,7 +255,7 @@ function Notices({ data }: { data: DepartmentRolesResponse }) {
       )}
       {data.candidates.length === 0 && (
         <p className="hint">
-          部署の候補がありません。先に「<a href="#/settings/assignments">部署の割り振り</a>」で部署を作るか、「ほかの名前を入れる…」で名前を入れてください。
+          部署の候補がありません。先に「<a href="#/settings/assignments">部署の割り振り</a>」で部署を作成するか、「ほかの名前を入力…」で名前を入力してください。
         </p>
       )}
       {data.unusableCandidates.length > 0 && (
@@ -311,7 +311,7 @@ function RoleRow({
                 {d}
               </option>
             ))}
-            <option value={OTHER}>ほかの名前を入れる…</option>
+            <option value={OTHER}>ほかの名前を入力…</option>
           </select>
         </label>
         {value === OTHER && (
@@ -356,10 +356,10 @@ function SaveBar({
 }) {
   const moved = preview?.result?.changes ?? [];
   let status: string;
-  if (incomplete) status = '「ほかの名前を入れる…」を選んだ行に、部署の名前を入れてください（使えない名前はその行に理由が出ます）。';
+  if (incomplete) status = '「ほかの名前を入力…」を選んだ行に、部署の名前を入力してください（使えない名前はその行に理由が出ます）。';
   else if (!changes.length && !unreadable) status = '変更はありません。';
   else if (preview?.error) status = preview.error;
-  else if (!preview?.result) status = '部署が変わる委員を確かめています…';
+  else if (!preview?.result) status = '部署が変わる委員を確認しています…';
   else status = moved.length ? `この変更で ${moved.length} 人の部署が変わります。` : 'この変更で部署が変わる委員はいません。';
   return (
     <div className="department-roles-save" role="region" aria-label="変更の保存" data-testid="department-roles-save">
@@ -414,7 +414,7 @@ function AddRole({ listed, disabled, onAdd }: { listed: string[]; disabled: bool
   };
   return (
     <details className="department-roles-add">
-      <summary>一覧にないロールを ID で足す</summary>
+      <summary>一覧にないロールを ID で追加</summary>
       <p className="hint">
         まだ誰も持っていないロール（持つ人がまだアプリを開いていないロール）に、先に部署を決めておくときに使います。ID は Discord の［ユーザー設定 › 詳細設定］で開発者モードを入れ、サーバー設定のロールを右クリック →「ロール ID をコピー」で取れます。
       </p>
@@ -438,7 +438,7 @@ function AddRole({ listed, disabled, onAdd }: { listed: string[]; disabled: bool
           />
         </label>
         <button type="button" className="secondary" disabled={disabled || !text.trim()} onClick={add}>
-          一覧に足す
+          一覧に追加
         </button>
       </div>
       {error && (

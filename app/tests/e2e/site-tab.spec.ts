@@ -290,7 +290,7 @@ test('its first address under the settings opens the tab', async ({ page }) => {
 test('no posts yet says how to begin', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { pages: { ok: true, pages: [] } });
-  await expect(page.getByText('まだ記事はありません。「新しい記事を書く」から始めます。')).toBeVisible();
+  await expect(page.getByText('まだ記事はありません。「新しい記事を作成」から始めます。')).toBeVisible();
   await expect(page.getByTestId('site-new')).toBeVisible();
 });
 
@@ -298,7 +298,7 @@ test('the editor server down says so next to the list, with a way to try again',
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { pages: 'down' });
   await expect(page.getByRole('alert')).toContainText('Webサイトの編集サーバーにつながりません。');
-  await expect(page.getByRole('button', { name: 'もう一度読み込む' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '再読み込み' })).toBeVisible();
   // The way to write stays.
   await expect(page.getByTestId('site-new')).toBeVisible();
 });
@@ -364,7 +364,7 @@ test('the site\'s own pages come first, each and its translations open in the ed
   await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/editor/posts.html');
   await expect(page.getByTestId('site-open')).toHaveClass(/secondary/);
   await expect(page.getByTestId('site-new')).not.toHaveClass(/secondary/);
-  await expect(page.getByTestId('site-pages')).toContainText('ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から直します。');
+  await expect(page.getByTestId('site-pages')).toContainText('ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から編集します。');
   // One request lists both.
   expect(calls.filter((c) => c === 'GET /site-editor/api/pages')).toHaveLength(1);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -382,7 +382,7 @@ test('a blog alone lists no pages of its own', async ({ page }) => {
 test('a site with no pages yet says where to make one', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { pages: { ...POSTS, sitePages: [] } });
-  await expect(page.getByTestId('site-pages')).toContainText('まだページはありません。「エディタを開く」から作ります。');
+  await expect(page.getByTestId('site-pages')).toContainText('まだページはありません。「エディタを開く」から作成します。');
 });
 
 for (const width of [375, 320]) {

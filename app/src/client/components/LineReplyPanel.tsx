@@ -198,7 +198,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
           )}
           <div className="actions">
             <button type="submit" disabled={busy} data-testid="line-reply-prepare">
-              {busy ? '確かめています…' : '送信内容を確認'}
+              {busy ? '確認中…' : '送信内容を確認'}
             </button>
           </div>
           <p className="field-hint">「送信内容を確認」を押すと、本文は下書きとして保存されます（送るまでは相手に届きません）。</p>
@@ -240,7 +240,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy} data-testid="line-reply-send">
-              {busy ? '送信しています…' : preview.mock ? '模擬送信する' : 'LINE で送信する'}
+              {busy ? '送信中…' : preview.mock ? '模擬送信する' : 'LINE で送信する'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={discardPreview}>
               編集に戻る

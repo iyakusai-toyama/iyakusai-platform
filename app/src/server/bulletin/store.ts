@@ -78,7 +78,7 @@ interface RawRow {
 /** A write's answer: the row, or a reason it was refused (null: not found). */
 export type BulletinOutcome = BulletinRow | 'conflict' | 'not_open' | 'not_withdrawn' | null;
 
-const SAME_TOKEN_OTHER_CONTENT = '同じ送信がすでに保存されていて、内容が違うため保存できませんでした。一覧で保存された内容を確かめてください。内容を変えるときは、そのお知らせの「直す」を使ってください。';
+const SAME_TOKEN_OTHER_CONTENT = '同じ送信がすでに保存されていて、内容が違うため保存できませんでした。一覧で保存された内容を確認してください。内容を変えるときは、そのお知らせの「編集」を使ってください。';
 
 export function changedBulletinFields(before: BulletinInput, after: BulletinInput): string[] {
   return BULLETIN_FIELD_KEYS.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));

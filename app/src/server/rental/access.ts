@@ -76,7 +76,7 @@ export class RentalAccess {
     db.exec('BEGIN IMMEDIATE');
     try {
       const current = this.policy().revision;
-      if (expected !== undefined && current !== expected) throw new RentalError(409, '別の管理者が先に変更しました。最新の設定を読み直してから保存してください。', 'conflict');
+      if (expected !== undefined && current !== expected) throw new RentalError(409, '別の管理者が先に変更しました。再読み込みしてから保存してください。', 'conflict');
       const { before, after } = update();
       db.prepare('INSERT INTO rental_access_events(at,actor_id,actor_name,kind,target_id,before_json,after_json) VALUES(?,?,?,?,?,?,?)').run(utcNow(), actor.id, actor.name, kind, target, JSON.stringify(before), JSON.stringify(after));
       db.prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('rental_access_revision', String(current + 1));

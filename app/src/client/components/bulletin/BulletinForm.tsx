@@ -82,13 +82,13 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
 
   return (
     <form className="panel bulletin-form" onSubmit={submit} aria-labelledby={`${id}-title`} noValidate data-testid="bulletin-form">
-      <h2 id={`${id}-title`}>{mode === 'new' ? 'お知らせを書く' : 'お知らせを直す'}</h2>
+      <h2 id={`${id}-title`}>{mode === 'new' ? 'お知らせを作成' : 'お知らせを編集'}</h2>
       {error && (
         <div className="status error" role="alert" data-testid="bulletin-form-error">
           <p>{error}</p>
           {conflict && onReload && (
             <button type="button" className="secondary" onClick={onReload}>
-              最新の内容を読み込む（入力は消えます）
+              再読み込み（入力は消えます）
             </button>
           )}
         </div>
@@ -144,7 +144,7 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
             <input id={`${id}-starts`} type="date" value={startsOn} onChange={(e) => setStartsOn(e.target.value)} data-testid="bulletin-starts" />
           </div>
         </div>
-        <div className="actions bulletin-quick" role="group" aria-label="掲載期限をまとめて入れる">
+        <div className="actions bulletin-quick" role="group" aria-label="掲載期限をまとめて入力">
           {QUICK_DAYS.map((q) => (
             <button key={q.days} type="button" className="secondary small" onClick={() => setEndsOn(addDays(startsOn && startsOn > today ? startsOn : today, q.days))}>
               {q.label}
@@ -162,16 +162,16 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
       </label>
       {mode === 'edit' && (
         <label className="chip-check">
-          <input type="checkbox" checked={announce} onChange={(e) => setAnnounce(e.target.checked)} data-testid="bulletin-announce" /> 直したことを新着としてもう一度知らせる
+          <input type="checkbox" checked={announce} onChange={(e) => setAnnounce(e.target.checked)} data-testid="bulletin-announce" /> 編集したことを新着としてもう一度知らせる
         </label>
       )}
 
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="bulletin-submit">
-          {busy ? '保存しています…' : mode === 'new' ? '掲載する' : '保存する'}
+          {busy ? '保存中…' : mode === 'new' ? '掲載する' : '保存する'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

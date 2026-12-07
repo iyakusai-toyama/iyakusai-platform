@@ -152,7 +152,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
               const where = saved.tx.fiscalYear !== year ? `発生日が ${saved.tx.fiscalYear}年度なので、${saved.tx.fiscalYear}年度の一覧に出ます。` : '';
               const failed = afterError(after, '取引');
               setNotice({
-                text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${savedWords(after)}`,
+                text: `${saved.tx.number} を${editing ? '変更しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${savedWords(after)}`,
                 again: !editing,
                 ...(failed ? { error: failed } : {}),
               });
@@ -223,7 +223,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
       )}
       <div className="list-tools ledger-tx-tools">
         <label htmlFor="ledger-tx-search" className="sr-only">
-          帳簿を探す
+          帳簿を検索
         </label>
         <input id="ledger-tx-search" className="list-search" type="search" value={typed} placeholder="摘要・相手先・科目・金額・番号" maxLength={100} onChange={(e) => setTyped(e.target.value)} data-testid="ledger-tx-search" />
         <label className="books-inline-field">
@@ -316,13 +316,13 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
               <div className="list-empty">
                 <p>条件に合う取引はありません。</p>
                 <button type="button" className="secondary" onClick={clear}>
-                  条件を外す
+                  条件を解除
                 </button>
               </div>
             ) : (
               <div className="list-empty">
                 <p>{year}年度の取引はまだありません。</p>
-                {me.canEdit && <p className="hint">「記帳する」から入れてください。</p>}
+                {me.canEdit && <p className="hint">「記帳する」から入力してください。</p>}
               </div>
             )}
           </div>

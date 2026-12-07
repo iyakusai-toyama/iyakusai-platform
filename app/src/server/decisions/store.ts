@@ -16,7 +16,7 @@ import {
 import { DomainError } from '../domain/types.js';
 
 /** A form's retry with the same token but other content: the first one is saved, so the second cannot be. */
-const SAME_TOKEN_OTHER_CONTENT ='同じ送信がすでに保存されていて、内容が違うため保存できませんでした。一覧で保存された内容を確かめてください。内容を変えるときは、その決定の「内容を直す」か「変更として登録」を使ってください。';
+const SAME_TOKEN_OTHER_CONTENT ='同じ送信がすでに保存されていて、内容が違うため保存できませんでした。一覧で保存された内容を確認してください。内容を変えるときは、その決定の「内容を編集」か「変更として登録」を使ってください。';
 
 // Decision register (2026-11-03): one SQLite file (decisions.sqlite3) next to mail.sqlite3, so the backups of the
 // mail folder carry it. A decision is never deleted: it is active, changed (replaced by a newer decision) or revoked.

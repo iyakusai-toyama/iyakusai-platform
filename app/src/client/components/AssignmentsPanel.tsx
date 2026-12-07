@@ -117,7 +117,7 @@ export function AssignmentsPanel({ onAvailable, rolesListed = false }: { onAvail
           {importable && (
             <div className="status warning assignments-import">
               <p>
-                まだ所属が決まっていない委員が {unassigned.length} 人います。Discord のロールから部署を作り、所属の決まっていない人にロールどおりの所属を入れられます（所属が決まっている人と、役職は変えません）。
+                まだ所属が決まっていない委員が {unassigned.length} 人います。Discord のロールから部署を作成し、所属の決まっていない人にロールどおりの所属を追加できます（所属が決まっている人と、役職は変えません）。
               </p>
               <button
                 type="button"
@@ -130,7 +130,7 @@ export function AssignmentsPanel({ onAvailable, rolesListed = false }: { onAvail
                       result = await api<AssignmentsImportResult>('POST', '/api/assignments/import-discord', { expectedVersion });
                       return result.data;
                     },
-                    () => `取り込みました：部署を ${result?.unitsCreated ?? 0} 個作り、${result?.peopleAssigned ?? 0} 人の所属を入れました。`,
+                    () => `取り込みました：部署を ${result?.unitsCreated ?? 0} 個作成し、${result?.peopleAssigned ?? 0} 人の所属を追加しました。`,
                   );
                 }}
               >
@@ -186,7 +186,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
       <div className="rental-access-heading">
         <h4>年度の組織</h4>
       </div>
-      <p className="hint">その年度の部署と役職をまとめて作ります。一覧にない部署・役職は「使わない」にします（消さないので、記録は残り、あとで戻せます）。委員の所属と役職は変えません。</p>
+      <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は「使わない」にします（削除しないので、記録は残り、あとで戻せます）。委員の所属と役職は変えません。</p>
       <div className="assignments-actions">
         {data.presets.map((p) => (
           <button key={p.key} type="button" className="secondary" disabled={locked} onClick={() => (empty ? apply(p.key) : setAsking(p.key))}>
@@ -201,7 +201,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
             {label(asking)}の組織にする
           </button>{' '}
           <button type="button" className="secondary" onClick={() => setAsking(null)}>
-            やめる
+            キャンセル
           </button>
         </div>
       )}
@@ -255,7 +255,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                         {busy === `unit-${unit.id}` ? '保存中…' : '保存'}
                       </button>
                       <button type="button" className="secondary" onClick={() => setRenaming(null)}>
-                        やめる
+                        キャンセル
                       </button>
                     </>
                   ) : (
@@ -267,7 +267,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                         ↓
                       </button>
                       <button type="button" className="secondary" disabled={locked} onClick={() => setRenaming({ id: unit.id, name: unit.name })}>
-                        名前を変える
+                        名前を変更
                       </button>
                       <button
                         type="button"
@@ -285,13 +285,13 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
           })}
         </ul>
       ) : (
-        <p className="empty">部署がまだありません。年度の組織を選ぶか、下で作ってください。</p>
+        <p className="empty">部署がまだありません。年度の組織を選ぶか、下で作成してください。</p>
       )}
       <form
         className="assignments-add"
         onSubmit={(e) => {
           e.preventDefault();
-          void write('add-unit', (expectedVersion) => api<AssignmentsResponse>('POST', '/api/assignments/units', { name, parentId: parentId || null, expectedVersion }), `部署「${name.trim()}」を作りました。`).then(
+          void write('add-unit', (expectedVersion) => api<AssignmentsResponse>('POST', '/api/assignments/units', { name, parentId: parentId || null, expectedVersion }), `部署「${name.trim()}」を作成しました。`).then(
             (ok) => ok && setName(''),
           );
         }}
@@ -312,7 +312,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
           </select>
         </label>
         <button type="submit" disabled={locked || !name.trim()}>
-          {busy === 'add-unit' ? '作成中…' : '作る'}
+          {busy === 'add-unit' ? '作成中…' : '作成'}
         </button>
       </form>
     </div>
@@ -389,7 +389,7 @@ function PositionsSection({
                         {busy === `position-${p.id}` ? '保存中…' : '保存'}
                       </button>
                       <button type="button" className="secondary" onClick={() => setRenaming(null)}>
-                        やめる
+                        キャンセル
                       </button>
                     </>
                   ) : (
@@ -409,7 +409,7 @@ function PositionsSection({
                         ↓
                       </button>
                       <button type="button" className="secondary" disabled={locked} onClick={() => setRenaming({ id: p.id, name: p.name })}>
-                        名前を変える
+                        名前を変更
                       </button>
                       <button
                         type="button"
@@ -427,7 +427,7 @@ function PositionsSection({
           })}
         </ul>
       ) : (
-        <p className="empty">役職がまだありません。年度の組織を選ぶか、下で作ってください。</p>
+        <p className="empty">役職がまだありません。年度の組織を選ぶか、下で作成してください。</p>
       )}
       <form
         className="assignments-add"
@@ -436,7 +436,7 @@ function PositionsSection({
           void write(
             'add-position',
             (expectedVersion) => api<AssignmentsResponse>('POST', '/api/assignments/positions', { name, unitId: unitId || null, expectedVersion }),
-            `役職「${name.trim()}」を作りました。`,
+            `役職「${name.trim()}」を作成しました。`,
           ).then((ok) => ok && setName(''));
         }}
       >
@@ -451,7 +451,7 @@ function PositionsSection({
           </select>
         </label>
         <button type="submit" disabled={locked || !name.trim()}>
-          {busy === 'add-position' ? '作成中…' : '作る'}
+          {busy === 'add-position' ? '作成中…' : '作成'}
         </button>
       </form>
     </div>
@@ -565,8 +565,8 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
                   {name}
                   {item?.retired ? '（使わない設定）' : ''}
                 </span>
-                <button type="button" className="secondary" aria-label={`${person} さんの${label}から ${name} を外す`} disabled={locked} onClick={() => onChange(chosen.filter((x) => x !== id))}>
-                  外す
+                <button type="button" className="secondary" aria-label={`${person} さんの${label}から ${name} を削除`} disabled={locked} onClick={() => onChange(chosen.filter((x) => x !== id))}>
+                  削除
                 </button>
               </li>
             );
@@ -577,14 +577,14 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
       </ul>
       {choices.length > 0 && chosen.length < limit && (
         <select
-          aria-label={`${person} さんに${label}を足す`}
+          aria-label={`${person} さんに${label}を追加`}
           value=""
           disabled={locked}
           onChange={(e) => {
             if (e.target.value) onChange([...chosen, e.target.value]);
           }}
         >
-          <option value="">{label}を足す…</option>
+          <option value="">{label}を追加…</option>
           {choices.map((i) => (
             <option key={i.id} value={i.id}>
               {choiceText(i)}

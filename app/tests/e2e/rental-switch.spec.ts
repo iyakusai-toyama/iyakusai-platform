@@ -57,14 +57,14 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
   await expect(page.getByTestId('feature-rental-state')).toHaveText('使用中');
   await expectRentalOffered(page);
 
-  await panel.getByRole('button', { name: '物品貸出を止める' }).click();
+  await panel.getByRole('button', { name: '物品貸出を停止' }).click();
   const warning = panel.getByRole('alert');
   await expect(warning).toContainText('貸出中 3 件・要確認 1 件が残っています');
-  await panel.getByRole('button', { name: 'やめる' }).click();
+  await panel.getByRole('button', { name: 'キャンセル' }).click();
   expect(puts).toEqual([]);
 
-  await panel.getByRole('button', { name: '物品貸出を止める' }).click();
-  await panel.getByRole('button', { name: '止める', exact: true }).click();
+  await panel.getByRole('button', { name: '物品貸出を停止' }).click();
+  await panel.getByRole('button', { name: '停止', exact: true }).click();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('停止中');
   await expect(page.getByTestId('features-message')).toContainText('物品貸出を止めました');
   await expectRentalGone(page);
@@ -81,8 +81,8 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
 test('a load while rental is stopped shows no rental tab', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, '/#/settings/features');
-  await page.getByTestId('features').getByRole('button', { name: '物品貸出を止める' }).click();
-  await page.getByTestId('features').getByRole('button', { name: '止める', exact: true }).click();
+  await page.getByTestId('features').getByRole('button', { name: '物品貸出を停止' }).click();
+  await page.getByTestId('features').getByRole('button', { name: '停止', exact: true }).click();
   await expectRentalGone(page);
   // Reloading keeps the tab away from the first paint (this browser remembers the last answer).
   await page.reload();

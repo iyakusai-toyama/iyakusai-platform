@@ -1,6 +1,6 @@
 import { ASSISTANT_LIMITS, cleanText } from './assistant.js';
 import { withoutQuotedHistory } from './quotedHistory.js';
-import { isSignatureRule } from './signature.js';
+import { isSignatureRule, markSignature } from './signature.js';
 
 // Asking the Bot to proofread and fact-check a mail before it is sent, from the compose screen.
 // It goes as a /doc job (docType free, txt, with the committee's materials), like the mail drafts go as docType mail.
@@ -23,6 +23,8 @@ export interface MailReviewInput {
   body: string;
   /** The committee's name (who sends it). */
   fromName: string;
+  /** The person's signatures (2026-12-07): one without a rule of its own is not sent either. */
+  signatures?: readonly string[];
 }
 
 export const MAIL_REVIEW_MARK = '【依頼】委員会から送る前のメールの校閲とファクトチェック';
@@ -44,12 +46,12 @@ const QUOTE_HEAD = /^\s*(?:\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}\s.*[:：]|-{3
 
 const hide = (text: string) => cleanText(text).replace(EMAIL_IN_TEXT, '（メールアドレス）');
 
-/** The person's own text (above the signature and the quote) and the quoted mail (without the "> "). */
-export function splitForReview(body: string): { own: string; quoted: string } {
+/** The person's own text (above the signature and the quote) and the quoted mail (without the "> "); `signatures` as for MailReviewInput. */
+export function splitForReview(body: string, signatures?: readonly string[]): { own: string; quoted: string } {
   const own: string[] = [];
   const quoted: string[] = [];
   let below = false;
-  for (const line of body.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const line of markSignature(body.replace(/\r\n?/g, '\n'), signatures).split('\n')) {
     if (/^\s*>/.test(line)) {
       quoted.push(line.replace(/^\s*>+ ?/, ''));
       continue;
@@ -65,7 +67,7 @@ export function composeMailReviewRequest(input: MailReviewInput): { content: str
   // A recipient without a name (the form says （名前なし）) is left out: the Bot read it as "no recipient set".
   const names = input.toNames.map((n) => cleanText(n)).filter((n) => n && n !== NO_NAME).join('、');
   const top = `${HEAD}\n\n【差出人】${cleanText(input.fromName)}\n${names ? `【宛先】${names}\n` : ''}【件名】${cleanText(input.subject)}\n【本文】\n`;
-  const parts = splitForReview(input.body);
+  const parts = splitForReview(input.body, input.signatures);
   const own = hide(parts.own);
   const room = ASSISTANT_LIMITS.docContentMax - top.length - 40;
   if (own.length > room) return { content: `${top}${own.slice(0, Math.max(0, room))}\n${CUT}`, cut: true };

@@ -6,6 +6,7 @@ import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../s
 import { api, ApiFailure, toFailure } from '../api';
 import { MailCompose, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
+import { signatureTexts, withoutSignature } from './mailDrafts';
 
 // The compose window (2026-12-04, docs/ui-guidelines.md §12): new mail is written in a window at the bottom right, like
 // Gmail, so the mail being answered or looked up stays readable beside it; it stays open while the person opens other
@@ -194,17 +195,21 @@ function focusFirstField(s: Session): void {
   });
 }
 
-/** Nothing written yet: only the signature the form starts with. */
-function isEmpty(snap: ComposeSnapshot | null, s: Session): boolean {
+/** Nothing written yet: only the signature the form starts with (or another of the person's, switched to, 2026-12-07). */
+function isEmpty(snap: ComposeSnapshot | null, s: Session, options: MailSendOptions | null): boolean {
   if (!snap) return true;
   const d = snap.draft;
-  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && d.body.trim() === s.initial.body.trim() && !snap.note.trim() && !snap.replyDue && snap.files.length === 0;
+  const sigs = options ? signatureTexts(options, d.mailboxId) : [];
+  const sameBody = d.body.trim() === s.initial.body.trim() || withoutSignature(d.body, sigs).trim() === withoutSignature(s.initial.body, sigs).trim();
+  return !d.to.trim() && !d.cc.trim() && !d.bcc.trim() && !(d.replyTo ?? '').trim() && !d.subject.trim() && sameBody && !snap.note.trim() && !snap.replyDue && snap.files.length === 0;
 }
 
 export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const [host, setHostState] = useState<ComposeDockHost | null>(null);
   const hostRef = useRef<ComposeDockHost | null>(null);
   const [knownOptions, setKnownOptions] = useState<MailSendOptions | null>(null);
+  // The same, for the callbacks (which signatures count as "nothing written").
+  const optionsRef = useRef<MailSendOptions | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const [view, setView] = useState<View>('open');
@@ -236,8 +241,13 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const setHost = useCallback((next: ComposeDockHost | null) => {
     hostRef.current = next;
     setHostState(next);
-    if (next?.options) setKnownOptions(next.options);
-    else if (!next) setKnownOptions(null);
+    if (next?.options) {
+      optionsRef.current = next.options;
+      setKnownOptions(next.options);
+    } else if (!next) {
+      optionsRef.current = null;
+      setKnownOptions(null);
+    }
   }, []);
 
   const stopTimer = () => {
@@ -299,7 +309,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     let content = contentOf(snap, s, tokenRef.current);
     let json = JSON.stringify(content);
     if (json === savedJson.current) return true;
-    if (!draftIdRef.current && (isEmpty(snap, s) || (json === startJson.current && !s.keepAsIs))) return true;
+    if (!draftIdRef.current && (isEmpty(snap, s, optionsRef.current) || (json === startJson.current && !s.keepAsIs))) return true;
     const run = (async () => {
       setSave({ kind: 'saving' });
       const firstSave = !draftIdRef.current;
@@ -376,7 +386,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const s = sessionRef.current;
     if (!s) return true;
     const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
-    if ((!draftIdRef.current && (isEmpty(snapshot.current, s) || (unchanged && !s.keepAsIs))) || (s.resubmit && unchanged)) {
+    if ((!draftIdRef.current && (isEmpty(snapshot.current, s, optionsRef.current) || (unchanged && !s.keepAsIs))) || (s.resubmit && unchanged)) {
       end();
       return true;
     }
@@ -515,7 +525,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     }
     // Nothing written, or opened (to a contact, from a Bot draft) and left as it was: nothing is kept.
     const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
-    if (!draftIdRef.current && (isEmpty(snapshot.current, s) || (unchanged && !s.keepAsIs))) {
+    if (!draftIdRef.current && (isEmpty(snapshot.current, s, optionsRef.current) || (unchanged && !s.keepAsIs))) {
       end();
       giveBackFocus();
       return;
@@ -559,7 +569,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     while (inflight.current) await inflight.current;
     const id = draftIdRef.current;
     const snap = snapshot.current;
-    const written = !!id || !isEmpty(snap, s);
+    const written = !!id || !isEmpty(snap, s, optionsRef.current);
     const content = snap ? contentOf(snap, s, tokenRef.current) : null;
     if (id) {
       try {
@@ -604,7 +614,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const onSent = useCallback(
     (result: MailSendResponse) => {
       const text = sentNoteText(result);
-      void finish(text, result.threadId ? { label: '送ったメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
+      void finish(text, result.threadId ? { label: '送信したメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
     },
     [finish],
   );
@@ -624,7 +634,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     const onLeave = (event: BeforeUnloadEvent) => {
       const s = sessionRef.current;
       const snap = snapshot.current;
-      if (!s || isEmpty(snap, s)) return;
+      if (!s || isEmpty(snap, s, optionsRef.current)) return;
       // Opened (a reply, to a contact) and left as it was: nothing would be lost.
       if (!draftIdRef.current && !s.keepAsIs && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === startJson.current) return;
       const kept = !s.resubmit && supported.current !== false && !inflight.current && timer.current === null && snap && JSON.stringify(contentOf(snap, s, tokenRef.current)) === savedJson.current;
@@ -643,10 +653,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
   const options = host ? knownOptions : null;
-  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを直す' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
+  const title = subject.trim() || (session?.resubmit ? '差し戻されたメールを修正' : session?.mode === 'replyAll' ? '全員に返信' : session?.mode === 'reply' ? '返信' : '新しいメール');
   const stateText =
     save.kind === 'saving'
-      ? '保存しています…'
+      ? '保存中…'
       : save.kind === 'saved'
         ? `下書き保存 ${hhmm(save.at)}`
         : save.kind === 'error'
@@ -744,7 +754,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
               onSent={onSent}
               onSubmitted={onSubmitted}
               onCancel={() => void discard()}
-              cancelLabel={session.resubmit ? 'やめる' : '破棄'}
+              cancelLabel={session.resubmit ? 'キャンセル' : '破棄'}
             />
           </div>
         </section>

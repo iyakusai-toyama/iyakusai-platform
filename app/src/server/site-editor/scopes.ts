@@ -136,5 +136,5 @@ export function scopeRefusal(access: SiteEditorAccess, verdict: Verdict): string
   if (!rule || !SITE_EDITOR_SCOPE_PATTERN.test(verdict.scope)) return 'この操作をする権限がありません。権限管理者に依頼してください。';
   const noun = nounOf(verdict.scope, rule.label);
   if (verdict.missing === 'publish') return `この${noun}の公開（非公開に戻すことも）ができるのは、${whoOf(rule.publishers)}だけです。書いた内容は下書きとして保存されています。`;
-  return `この${noun}は、${whoOf(rule.editors)}だけが直せます。必要なときは権限管理者に頼んでください。`;
+  return `この${noun}は、${whoOf(rule.editors)}だけが編集できます。必要なときは権限管理者に頼んでください。`;
 }

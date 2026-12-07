@@ -102,7 +102,7 @@ export function ReportsSection({ me, year, onYear, summary, onChanged }: { me: B
           />
           {me.canEdit && data && !editing && (
             <button type="button" className="secondary" onClick={() => { setNotice(null); setEditing(true); }} data-testid="budget-edit">
-              予算を直す
+              予算を編集
             </button>
           )}
         </div>
@@ -185,7 +185,7 @@ export function ReportsSection({ me, year, onYear, summary, onChanged }: { me: B
         )}
         {data && !editing && (
           <>
-            {data.lines.length === 0 && <p className="hint">{year}年度の予算はまだありません。{me.canEdit ? '「予算を直す」から入れられます。' : ''}実績だけを出しています。</p>}
+            {data.lines.length === 0 && <p className="hint">{year}年度の予算はまだありません。{me.canEdit ? '「予算を編集」から入力できます。' : ''}実績だけを出しています。</p>}
             {data.rows.length === 0 ? (
               <p className="hint">収入・支出の仕訳も予算もまだありません。</p>
             ) : (
@@ -215,7 +215,7 @@ function BudgetEditor({ budget, onCancel, onSaved }: { budget: Budget; onCancel:
       const text = (values.get(a.name) ?? '').normalize('NFKC').replace(/[,円\s]/g, '');
       if (text === '') continue;
       if (!/^\d{1,9}$/.test(text)) {
-        setError(`「${a.name}」の予算は数字で入れてください（空にすると予算なし）。`);
+        setError(`「${a.name}」の予算は数字で入力してください（空にすると予算なし）。`);
         return;
       }
       lines.push({ accountName: a.name, amountYen: Number(text) });
@@ -264,10 +264,10 @@ function BudgetEditor({ budget, onCancel, onSaved }: { budget: Budget; onCancel:
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="budget-save">
-          {busy ? '保存しています…' : '予算を保存する'}
+          {busy ? '保存中…' : '予算を保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

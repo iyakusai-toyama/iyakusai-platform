@@ -85,8 +85,8 @@ export function bulletinTargets(departments: readonly string[], mine: readonly s
 
 /** Why the days are not acceptable, or null. `today` is given for a new notice (its last day cannot be in the past). */
 export function bulletinPeriodProblem(startsOn: string | null, endsOn: string | null, today: string | null): string | null {
-  if (startsOn !== null && !isDateOnly(startsOn)) return '掲載開始日は 2026-11-20 のように、実在する日で入れてください。';
-  if (endsOn !== null && !isDateOnly(endsOn)) return '掲載期限は 2026-11-20 のように、実在する日で入れてください。';
+  if (startsOn !== null && !isDateOnly(startsOn)) return '掲載開始日は 2026-11-20 のように、実在する日で入力してください。';
+  if (endsOn !== null && !isDateOnly(endsOn)) return '掲載期限は 2026-11-20 のように、実在する日で入力してください。';
   if (startsOn !== null && endsOn !== null && endsOn < startsOn) return '掲載期限は、掲載開始日と同じか、それより後にしてください。';
   if (today !== null && endsOn !== null && endsOn < today) return '掲載期限が今日より前です。今日か、それより後の日にしてください。';
   return null;

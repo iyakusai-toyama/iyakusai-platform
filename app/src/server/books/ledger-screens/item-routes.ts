@@ -24,7 +24,7 @@ const ELSEWHERE: Record<ItemOwner, { settle: string; void: string } | null> = {
   migration: null,
   yayoi: null,
   claim: { settle: '立替精算の画面で返金してください。', void: '立替精算の画面で承認を取り消してください。' },
-  payments: { settle: '入金確認で入金を確かめ、「入金から記帳」で帳簿に入れてください。', void: '入金確認の画面で請求を取り消してください。' },
+  payments: { settle: '入金確認で入金を確かめ、「入金から記帳」で帳簿に登録してください。', void: '入金確認の画面で請求を取り消してください。' },
   bill: { settle: '届いた請求書の機能で払ってください。', void: '届いた請求書の機能で取り消してください。' },
   cash: { settle: '現金の画面で片付けてください。', void: '現金の画面で片付けてください。' },
   purchase: { settle: '購入申請の機能で片付けてください。', void: '購入申請の機能で片付けてください。' },

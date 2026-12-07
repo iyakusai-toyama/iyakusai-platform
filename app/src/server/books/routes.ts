@@ -105,16 +105,16 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
   conflict: { code: 'conflict', message: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。' },
   voided: { code: 'conflict', message: 'この仕訳は取り消されています。' },
-  not_voided: { code: 'conflict', message: 'この仕訳は取り消されていません。読み直してください。' },
+  not_voided: { code: 'conflict', message: 'この仕訳は取り消されていません。再読み込みしてください。' },
   unbalanced: { code: 'validation', message: '借方と貸方の合計が合いません。' },
-  account_unknown: { code: 'validation', message: '科目が見つかりません。科目の設定を読み直してください。' },
+  account_unknown: { code: 'validation', message: '科目が見つかりません。科目の設定を再読み込みしてください。' },
   account_inactive: { code: 'validation', message: '使わない設定の科目は選べません。科目の設定で「使う」に戻してください。' },
   account_taken: { code: 'conflict', message: '同じ科目名・補助科目の科目がもうあります。' },
-  claim_state: { code: 'conflict', message: 'この申請は、ほかの人が先に状態を変えました。読み直してください。' },
+  claim_state: { code: 'conflict', message: 'この申請は、ほかの人が先に状態を変えました。再読み込みしてください。' },
   not_editable: { code: 'conflict', message: 'この操作はここではできません（立替精算・入金確認・弥生から来た仕訳は、それぞれの画面で直します。使われている科目の名前は変えられません）。' },
   receipts_full: { code: 'validation', message: `領収書は ${BOOKS_LIMITS.receipts} 枚までです。` },
   claim_account_unset: { code: 'validation', message: '設定で「立替精算で使う科目」を選んでから承認してください。' },
-  deposit_booked: { code: 'conflict', message: 'この入金はもう帳簿に入っています。読み直してください。' },
+  deposit_booked: { code: 'conflict', message: 'この入金はもう帳簿に入っています。再読み込みしてください。' },
   switched: LEDGER_REFUSALS.switched,
 };
 
@@ -132,7 +132,7 @@ function checked<T>(fn: () => T): T {
       const r = LEDGER_REFUSALS[err.reason];
       throw new DomainError(r.code, r.message);
     }
-    if (err instanceof MissingAccount) throw new DomainError('validation', '科目が見つかりません。科目の設定を読み直してください。');
+    if (err instanceof MissingAccount) throw new DomainError('validation', '科目が見つかりません。科目の設定を再読み込みしてください。');
     if (err instanceof NotMoney) throw new DomainError('validation', '口座には「口座（現金・預金）」の印がある科目を選んでください。');
     throw err;
   }
@@ -319,11 +319,11 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const body = deps.parse(z.strictObject({ expectedVersion: version, settings: z.unknown() }), request.body);
     const input = checked(() => validateSettings(body.settings));
     for (const id of [input.claimAccountId, input.depositMoneyAccountId, ...Object.values(input.depositAccountByKind)]) {
-      if (id && !store.account(id)) throw new DomainError('validation', '設定に、見つからない科目があります。読み直してください。');
+      if (id && !store.account(id)) throw new DomainError('validation', '設定に、見つからない科目があります。再読み込みしてください。');
     }
     if (input.depositMoneyAccountId && store.account(input.depositMoneyAccountId)?.money !== 1) throw new DomainError('validation', '入金の口座には「口座（現金・預金）」の科目を選んでください。');
     store.tx(() => {
-      if (store.setting<number>('settingsVersion', 1) !== body.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に設定を変えました。読み直してください。');
+      if (store.setting<number>('settingsVersion', 1) !== body.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に設定を変えました。再読み込みしてください。');
       store.setSetting('fiscalStartMonth', input.fiscalStartMonth);
       store.setSetting('claimAccountId', input.claimAccountId);
       store.setSetting('depositMoneyAccountId', input.depositMoneyAccountId);
@@ -667,7 +667,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       }),
       request.body,
     );
-    if (body.rows.some((r) => !store.account(r.accountId))) throw new DomainError('validation', '見つからない科目があります。読み直してください。');
+    if (body.rows.some((r) => !store.account(r.accountId))) throw new DomainError('validation', '見つからない科目があります。再読み込みしてください。');
     if (new Set(body.rows.map((r) => r.accountId)).size !== body.rows.length) throw new DomainError('validation', '同じ科目が 2 回あります。');
     const total = body.rows.reduce((s, r) => s + r.amountYen, 0);
     if (total !== 0) throw new DomainError('validation', `借方と貸方の期首残高が合いません（差 ${yen(Math.abs(total))}）。繰越利益などで合わせてください。`);
@@ -741,7 +741,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     let booked = 0;
     for (const item of body.items) {
       const d = confirmed.get(item.depositId);
-      if (!d) throw new DomainError('conflict', '入金確認で確定されていない入金があります。読み直してください。');
+      if (!d) throw new DomainError('conflict', '入金確認で確定されていない入金があります。再読み込みしてください。');
       const money = store.account(item.moneyAccountId);
       const income = store.account(item.accountId);
       if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '入金した口座を選び直してください。');
@@ -757,7 +757,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const user = editor(request);
     const body = deps.parse(z.strictObject({ depositId: z.string().regex(/^dp_[0-9a-f]{16}$/), note }), request.body);
     const text = checked(() => validateNote(body.note, 'メモ'));
-    if (!depositsToBook().some((d) => d.depositId === body.depositId && !d.unconfirmedSince)) throw new DomainError('conflict', '入金確認で確定されていない入金です。読み直してください。');
+    if (!depositsToBook().some((d) => d.depositId === body.depositId && !d.unconfirmedSince)) throw new DomainError('conflict', '入金確認で確定されていない入金です。再読み込みしてください。');
     checked(() => store.linkDeposit(body.depositId, null, text || '別に記帳済み（弥生など）', user.id, deps.clock()));
     changed();
     return { marked: true };
@@ -766,7 +766,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   app.post('/api/books/deposits/unmark', async (request) => {
     const user = editor(request);
     const body = deps.parse(z.strictObject({ depositId: z.string().regex(/^dp_[0-9a-f]{16}$/) }), request.body);
-    if (!checked(() => store.unlinkDeposit(body.depositId, user.id, deps.clock()))) throw new DomainError('conflict', 'この入金に「別に記帳済み」の印はありません。読み直してください。');
+    if (!checked(() => store.unlinkDeposit(body.depositId, user.id, deps.clock()))) throw new DomainError('conflict', 'この入金に「別に記帳済み」の印はありません。再読み込みしてください。');
     changed();
     return { unmarked: true };
   });
@@ -819,7 +819,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const body = deps.parse(z.strictObject({ fiscalYear: z.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), expectedCount: z.number().int().min(1) }), request.body);
     const plan = exportPlan(body.fiscalYear, body.to ?? null);
     if (plan.count === 0) throw new DomainError('validation', '弥生へ書き出す仕訳がありません（すべて書き出し済みです）。');
-    if (plan.count !== body.expectedCount) throw new DomainError('conflict', '書き出す仕訳の数が変わりました（ほかの人が記帳しました）。読み直してから、もう一度書き出してください。');
+    if (plan.count !== body.expectedCount) throw new DomainError('conflict', '書き出す仕訳の数が変わりました（ほかの人が記帳しました）。再読み込みしてから、もう一度書き出してください。');
     if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。仕訳を直してから書き出してください。`);
     if (plan.rows > BOOKS_LIMITS.yayoiRows) throw new DomainError('validation', `一度に書き出せるのは ${BOOKS_LIMITS.yayoiRows} 行までです。日付で区切って書き出してください。`);
     const b = books();

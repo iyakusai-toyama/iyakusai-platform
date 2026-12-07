@@ -201,7 +201,7 @@ export function DepartmentFilter({
               すべて選ぶ
             </button>
             <button type="button" className="secondary small" onClick={() => onChange([])}>
-              すべて外す
+              すべて解除
             </button>
             <button type="button" className="small" onClick={close}>
               閉じる

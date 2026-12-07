@@ -28,7 +28,7 @@ export function SubscribePanel() {
       setIssued({ url: new URL(res.path, window.location.origin).toString(), createdAt: res.rotatedAt });
       subscription.retry();
     } catch {
-      setError('取り込み用の URL を作れませんでした。通信状態を確認して、もう一度お試しください。');
+      setError('取り込み用の URL を作成できませんでした。通信状態を確認して、もう一度お試しください。');
     } finally {
       setBusy(false);
     }
@@ -42,7 +42,7 @@ export function SubscribePanel() {
       setIssued(null);
       subscription.retry();
     } catch {
-      setError('取り込みを止められませんでした。もう一度お試しください。');
+      setError('取り込みを停止できませんでした。もう一度お試しください。');
     } finally {
       setBusy(false);
     }
@@ -95,11 +95,11 @@ export function SubscribePanel() {
       )}
       <div className="cal-actions">
         <button type="button" onClick={make} disabled={busy || !data}>
-          {data?.subscribed ? '取り込み用の URL を作り直す' : '取り込み用の URL を作る'}
+          {data?.subscribed ? '取り込み用の URL を作り直す' : '取り込み用の URL を作成'}
         </button>
         {data?.subscribed && (
           <button type="button" className="secondary" onClick={stop} disabled={busy}>
-            取り込みを止める
+            取り込みを停止
           </button>
         )}
       </div>

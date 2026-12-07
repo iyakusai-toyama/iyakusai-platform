@@ -41,7 +41,7 @@ test('failure preserves old counts and exposes retry; refresh retrieves current 
   });
   await page.goto('/#/home');
   await expect(page.getByTestId('task-remaining-total')).toHaveText('12件');
-  await page.getByRole('button', { name: '最新の状態にする' }).click();
+  await page.getByRole('button', { name: '再読み込み' }).click();
   await expect(page.getByTestId('home-tasks').getByRole('alert')).toBeVisible();
   await expect(page.getByTestId('task-remaining-total')).toHaveText('12件');
   await expect(page.getByTestId('home-tasks')).toContainText('前回取得した件数');

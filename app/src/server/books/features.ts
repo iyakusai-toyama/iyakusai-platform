@@ -46,9 +46,9 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = ctx.editor(request);
     const body = deps.parse(z.strictObject({ expectedVersion: z.number().int().min(1), key: z.string().regex(BOOKS_FEATURE_KEY), enabled: z.boolean() }), request.body);
     const feature = BOOKS_FEATURES.find((f) => f.key === body.key);
-    if (!feature) throw new DomainError('validation', 'その機能はありません。画面を読み直してください。', { field: 'key' });
+    if (!feature) throw new DomainError('validation', 'その機能はありません。画面を再読み込みしてください。', { field: 'key' });
     store.tx(() => {
-      if (store.setting<number>(VERSION_KEY, 1) !== body.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に機能の切り替えを変えました。読み直してください。');
+      if (store.setting<number>(VERSION_KEY, 1) !== body.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に機能の切り替えを変えました。再読み込みしてください。');
       const on = saved(store);
       if ((on[body.key] === true) === body.enabled) return;
       store.setSetting(KEY, { ...on, [body.key]: body.enabled });

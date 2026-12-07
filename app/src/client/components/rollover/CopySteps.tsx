@@ -252,7 +252,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
           </p>
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || chosen.length === 0}>
-              {preview ? '下見を作り直す' : '下見を作る'}
+              {preview ? '下見を作り直す' : '下見を作成'}
             </button>
             {chosen.length === 0 && <span className="hint">種別と段階を一つ以上選んでください。</span>}
           </div>

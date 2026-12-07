@@ -280,10 +280,10 @@ export function MailDraftAsk({
       </details>
       <div className="actions">
         <button type="button" className="secondary" onClick={() => void ask()} disabled={busy} data-testid="compose-bot-ask">
-          {busy ? '依頼しています…' : jobId ? 'もう一度作る' : '草案を作る'}
+          {busy ? '依頼中…' : jobId ? 'もう一度作成' : '草案を作成'}
         </button>
       </div>
-      {error && <ErrorLine error={error} what="草案の依頼を送る" />}
+      {error && <ErrorLine error={error} what="草案を依頼" />}
       {jobId && (
         <JobPanel
           job={poll.job}
@@ -295,7 +295,7 @@ export function MailDraftAsk({
           renderResult={(job) => <DraftResult key={job.id} text={job.result?.text ?? ''} reply={replying} onUse={onUse} />}
         />
       )}
-      {asked !== null && asked !== content && <p className="hint">依頼したあとで相手か要件などが変わっています。直した内容で作るときは「もう一度作る」を押してください。</p>}
+      {asked !== null && asked !== content && <p className="hint">依頼したあとで相手か要件などが変わっています。直した内容で作るときは「もう一度作成」を押してください。</p>}
     </section>
   );
 }
@@ -324,7 +324,7 @@ function DraftResult({ text, reply, onUse }: { text: string; reply: boolean; onU
       </div>
       <div className="mail-draft-send">
         <button type="button" onClick={() => onUse({ subject: draft.subject, body: draft.body })} data-testid="compose-bot-use">
-          {reply ? '本文に入れる' : '件名と本文に入れる'}
+          {reply ? '本文に挿入' : '件名と本文に挿入'}
         </button>
         <p className="hint">
           {reply

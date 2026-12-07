@@ -480,8 +480,8 @@ function OpenBook({
       <div className="vault-toolbar">
         {!empty && (
           <label className="vault-search">
-            <span className="sr-only">サイト名・用途・ユーザー名・URL で探す</span>
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="サイト名・用途・ユーザー名・URL で探す" data-testid="vault-search" />
+            <span className="sr-only">サイト名・用途・ユーザー名・URL で検索</span>
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="サイト名・用途・ユーザー名・URL で検索" data-testid="vault-search" />
           </label>
         )}
         {editable.length > 0 && (
@@ -497,7 +497,7 @@ function OpenBook({
             <>
               {' '}
               <button type="button" className="link-button" onClick={() => onAskPrint(message.printSection!)} data-testid="vault-reprint">
-                紙の控えを刷り直す
+                紙の控えを再印刷
               </button>
             </>
           )}
@@ -648,7 +648,7 @@ function NewSection({ startOpen = false, onCreated, onFail }: { startOpen?: bool
   if (!open) {
     return (
       <button type="button" className="link-button vault-new-section" onClick={() => setOpen(true)} data-testid="vault-new-section">
-        ＋ グループを作る
+        ＋ グループを作成
       </button>
     );
   }
@@ -680,11 +680,11 @@ function NewSection({ startOpen = false, onCreated, onFail }: { startOpen?: bool
       <p className="hint">作った人がこのグループの最初の「管理する」になります。部局や人を付けたあと、自分を外すこともできます。</p>
       <div className="admin-actions">
         <button type="submit" disabled={busy || name.trim() === ''} data-testid="vault-section-create">
-          {busy ? '作っています…' : '作る'}
+          {busy ? '作成中…' : '作成'}
         </button>
         {!startOpen && (
           <button type="button" className="secondary" onClick={() => setOpen(false)}>
-            やめる
+            キャンセル
           </button>
         )}
       </div>
@@ -715,7 +715,7 @@ function EntryList(props: {
         当てはまるものがありません。
         {props.filtered && (
           <button type="button" className="link-button" onClick={props.onClear}>
-            条件を外す
+            条件を解除
           </button>
         )}
       </p>
@@ -1021,7 +1021,7 @@ function EntryForm({
                 setShowPassword(true);
               }}
             >
-              ランダムに作る
+              ランダムに生成
             </button>
           </div>
         </div>
@@ -1029,7 +1029,7 @@ function EntryForm({
         <p className="vault-keep">
           パスワードはそのまま残します。{' '}
           <button type="button" className="link-button" onClick={() => setChangePassword(true)}>
-            パスワードを変える
+            パスワードを変更
           </button>
         </p>
       )}
@@ -1037,7 +1037,7 @@ function EntryForm({
         <p className="vault-keep">
           {entry?.hasNotes ? 'メモはそのまま残します。' : 'メモはありません。'}{' '}
           <button type="button" className="link-button" onClick={() => (entry?.hasNotes ? void editNotes() : setNotes(''))}>
-            {entry?.hasNotes ? 'メモを書き換える' : 'メモを書く'}
+            {entry?.hasNotes ? 'メモを編集' : 'メモを追加'}
           </button>
         </p>
       ) : (
@@ -1104,10 +1104,10 @@ function EntryForm({
       )}
       <div className="admin-actions">
         <button type="submit" disabled={busy || name.trim() === '' || sectionId === '' || emailWrong || (reauth && reauthPassword === '')} data-testid="vault-form-save">
-          {busy ? (entry ? '保存しています…' : '登録しています…') : saveLabel}
+          {busy ? (entry ? '保存中…' : '登録中…') : saveLabel}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
-          やめる
+          キャンセル
         </button>
       </div>
       {entry && (
@@ -1116,10 +1116,10 @@ function EntryForm({
             <span className="confirm">
               消すと戻せません（アプリからは前の値も見られなくなります）。
               <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-                消す
+                削除
               </button>
               <button type="button" className="secondary" onClick={() => setConfirmDelete(false)}>
-                やめる
+                キャンセル
               </button>
             </span>
           ) : (

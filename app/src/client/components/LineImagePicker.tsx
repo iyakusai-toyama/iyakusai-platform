@@ -95,7 +95,7 @@ export function LineImagePicker({
           <img src={image.previewUrl} alt="送る画像のプレビュー" />
           <figcaption>
             <button type="button" className="secondary" onClick={() => onChange(null)} disabled={disabled || busy}>
-              画像を外す
+              画像を削除
             </button>
           </figcaption>
         </figure>
@@ -110,7 +110,7 @@ export function LineImagePicker({
             data-testid="line-image-input"
             aria-label="画像を 1 枚添える（JPEG・PNG）"
           />
-          {busy ? '画像を縮めて送っています…' : '画像を 1 枚添える（JPEG・PNG）'}
+          {busy ? '画像を縮小して送信中…' : '画像を 1 枚添える（JPEG・PNG）'}
         </label>
       )}
       {error && (

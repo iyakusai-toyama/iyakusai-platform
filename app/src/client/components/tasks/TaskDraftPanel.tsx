@@ -240,7 +240,7 @@ export function TaskDraftPanel({
         )}
         {job.state === 'failed' && (
           <p className="status error" role="alert">
-            {job.error?.message || '下書きを作れませんでした。'}
+            {job.error?.message || '下書きを作成できませんでした。'}
           </p>
         )}
         {job.state === 'canceled' && <p className="empty">この依頼は取り消しました。</p>}
@@ -249,7 +249,7 @@ export function TaskDraftPanel({
             下書きを読み取れませんでした。もう一度依頼してください。
           </p>
         )}
-        <p className="hint">この画面を離れても下書きは作られます。あとで「＋ 新しいタスク」の「Bot に下書きを頼む」から開けます。</p>
+        <p className="hint">この画面を離れても下書きは作成されます。あとで「＋ 新しいタスク」の「Bot に下書きを頼む」から開けます。</p>
         <div className="actions form-actions">
           {job.state === 'queued' && (
             <button type="button" className="secondary" onClick={() => void cancel()}>
@@ -258,7 +258,7 @@ export function TaskDraftPanel({
           )}
           {!isActive(job) && (
             <button type="button" onClick={restart}>
-              概略を直して頼み直す
+              概略を修正して再依頼
             </button>
           )}
         </div>
@@ -272,7 +272,7 @@ export function TaskDraftPanel({
       <header className="detail-head">
         <h2 className="thread-title">新しいタスク（Bot の下書き）</h2>
         <p className="hint">
-          やりたいことの概略を書くと、Bot がタスクに分けて担当の案を付けます。案はあなたにだけ見え、確かめて直してから起票します。
+          やりたいことの概略を書くと、Bot がタスクに分けて担当の案を付けます。案はあなたにだけ見え、確認して修正してから起票します。
         </p>
       </header>
       {resumable && (
@@ -326,7 +326,7 @@ export function TaskDraftPanel({
       </div>
       {!botAlive && (
         <p className="status warning" role="status">
-          Bot が応答していません。依頼はできますが、Bot が動き出すまで下書きは作られません。
+          Bot が応答していません。依頼はできますが、Bot が動き出すまで下書きは作成されません。
         </p>
       )}
       {formError && (
@@ -336,7 +336,7 @@ export function TaskDraftPanel({
       )}
       <div className="actions form-actions">
         <button type="submit" disabled={sending} data-testid="task-draft-submit">
-          {sending ? '依頼しています…' : 'Bot に下書きしてもらう'}
+          {sending ? '依頼中…' : 'Bot に下書きしてもらう'}
         </button>
       </div>
     </form>
@@ -449,7 +449,7 @@ function DraftReview({
       if (makingParent && parentRow) {
         const made = parentRow.task ?? (await createRow(parentRow, null));
         if (!made) {
-          setError('親タスクを起票できなかったため、子タスクは起票していません。直してから、もう一度押してください。');
+          setError('親タスクを起票できなかったため、子タスクは起票していません。修正してから、もう一度押してください。');
           return;
         }
         under = made.id;
@@ -459,7 +459,7 @@ function DraftReview({
         if (row.task) continue;
         if (!(await createRow(row, nesting ? under : null))) failed++;
       }
-      if (failed > 0) setError(`${failed} 件を起票できませんでした。各行の理由を見て直し、もう一度押すと残りだけを起票します。`);
+      if (failed > 0) setError(`${failed} 件を起票できませんでした。各行の理由を見て修正し、もう一度押すと残りだけを起票します。`);
     } finally {
       setBusy(false);
     }
@@ -512,7 +512,7 @@ function DraftReview({
           Bot の下書き（{draft.items.length} 件）
         </h2>
         <p className="hint">
-          担当は案です。本人に確かめてから起票してください。起票するまでの修正はこの画面にだけ残ります（依頼の受付 {fmtDate(job.createdAt)}）。
+          担当は案です。本人に確認してから起票してください。起票するまでの修正はこの画面にだけ残ります（依頼の受付 {fmtDate(job.createdAt)}）。
         </p>
       </header>
       {draft.notes && <p className="task-draft-notes">{draft.notes}</p>}
@@ -531,7 +531,7 @@ function DraftReview({
         <DraftRow
           row={parentRow}
           label="親タスク（全体のまとめ）"
-          includeLabel="親タスクを作って、下のタスクをまとめる"
+          includeLabel="親タスクを作成して、下のタスクをまとめる"
           busy={busy}
           departments={departments}
           helping={false}
@@ -577,10 +577,10 @@ function DraftReview({
       )}
       <div className="actions form-actions task-draft-actions">
         <button type="button" disabled={busy} onClick={() => void createAll()} data-testid="task-draft-create">
-          {busy ? '起票しています…' : `選んだ ${pending} 件を起票する`}
+          {busy ? '起票中…' : `選んだ ${pending} 件を起票する`}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onRestart}>
-          概略を直して頼み直す
+          概略を修正して再依頼
         </button>
       </div>
     </section>

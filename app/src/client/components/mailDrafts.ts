@@ -1,7 +1,7 @@
 import type { Address, ReceiptView } from '../../shared/api.js';
 import { withoutGroupFooter } from '../../shared/groupFooter.js';
 import { MAIL_SUBJECT_MAX, type MailSendOptions } from '../../shared/mailbox.js';
-import { mailSignature, replaceDraftSignature } from '../../shared/signature.js';
+import { locateSignature, mailSignature, replaceDraftSignature, STANDARD_SIGNATURE_ID, STANDARD_SIGNATURE_NAME } from '../../shared/signature.js';
 import { fmtDate } from '../api.js';
 
 // The first text of the mail form (MailCompose): new mail, a reply or a reply to all, with the committee's signature.
@@ -33,23 +33,99 @@ export interface ComposeDraft {
 const fmtAddress = (a: Address) => (a.name ? `${a.name} <${a.address}>` : a.address);
 
 /**
- * The signature the body starts with (it can be changed like the rest of the text): the committee's shape, made from
- * what the server says (2026-11-10; each person sets their title and address in the settings). An older server sends
- * no parts: the earlier signature, which names the From mailbox.
+ * The committee's standard signature: its shape, made from what the server says (2026-11-10; each person sets their
+ * title and address in the settings). An older server sends no parts: the earlier signature, which names the From
+ * mailbox.
  */
-export function signature(options: MailSendOptions, mailboxId: string): string {
+function standardSignature(options: MailSendOptions, mailboxId: string): string {
   if (options.signature) return mailSignature(options.signature);
   const box = options.from.find((f) => f.mailboxId === mailboxId);
   return ['--', options.fromName, box ? `${box.name}（${box.address}）` : '', options.senderName].filter(Boolean).join('\n');
 }
 
+/** A signature the form offers. */
+export interface SignatureChoice {
+  /** STANDARD_SIGNATURE_ID, or a preset's id. */
+  id: string;
+  name: string;
+  text: string;
+}
+
+/** The signatures the form offers: the committee's standard one, then the person's own (2026-12-07). */
+export function signatureChoices(options: MailSendOptions, mailboxId: string): SignatureChoice[] {
+  const own = options.signaturePresets?.presets ?? [];
+  return [{ id: STANDARD_SIGNATURE_ID, name: STANDARD_SIGNATURE_NAME, text: standardSignature(options, mailboxId) }, ...own.map((p) => ({ id: p.id, name: p.name, text: p.text }))];
+}
+
+/** Every text that counts as the person's signature in a body (the checks before sending and the Bot's proofreading cut there). */
+export function signatureTexts(options: MailSendOptions, mailboxId: string): string[] {
+  return signatureChoices(options, mailboxId).map((c) => c.text);
+}
+
 /**
- * A Bot draft's body with the committee's signature: the Bot's own signature block is replaced by it, and a draft
- * without one gets it after the text unless the Bot already wrote the committee's name.
+ * The signature the body starts with (it can be changed like the rest of the text): the one the person chose in the
+ * settings (2026-12-07), else the committee's standard one.
  */
-function withSignature(options: MailSendOptions, mailboxId: string, body: string): string {
+export function signature(options: MailSendOptions, mailboxId: string): string {
+  const chosen = options.signaturePresets?.presets.find((p) => p.id === options.signaturePresets?.defaultId);
+  return chosen ? chosen.text : standardSignature(options, mailboxId);
+}
+
+/** Which of the signatures offered is in the body now, as it was put in; null when none is (changed or removed). */
+export function currentSignature(options: MailSendOptions, mailboxId: string, body: string): (SignatureChoice & { at: number }) | null {
+  const choices = signatureChoices(options, mailboxId);
+  const found = locateSignature(body, choices.map((c) => c.text));
+  const choice = found ? choices.find((c) => c.text === found.text) : undefined;
+  return found && choice ? { ...choice, at: found.at } : null;
+}
+
+/** Where the quoted mail starts: the first "> " line, or the line above it when that is its heading ("… :"); -1 for none. */
+function quoteStart(text: string): number {
+  const lines = text.split('\n');
+  const first = lines.findIndex((l) => /^\s*>/.test(l));
+  if (first < 0) return -1;
+  const start = first > 0 && /[:：]\s*$/.test(lines[first - 1]!) ? first - 1 : first;
+  return lines.slice(0, start).reduce((n, l) => n + l.length + 1, 0);
+}
+
+/**
+ * The body with another signature (2026-12-07): in place of the one it has, as it was put in; else above the quoted
+ * mail of a reply (the quote the form knows, else the first "> " lines), else after the text.
+ */
+export function switchSignature(body: string, current: { text: string; at: number } | null, next: string, quote?: string): string {
+  const text = body.replace(/\r\n/g, '\n');
+  if (current) return text.slice(0, current.at) + next + text.slice(current.at + current.text.length);
+  const known = quote ? text.lastIndexOf(quote.replace(/\r\n/g, '\n')) : -1;
+  const q = known >= 0 ? known : quoteStart(text);
+  if (q >= 0) return `${text.slice(0, q).trimEnd()}\n\n${next}\n\n${text.slice(q)}`;
+  return `${text.trimEnd()}\n\n${next}\n`;
+}
+
+/** The reply deadline sentence goes at the end of what the sender wrote: before the signature when there is one (MailCompose). */
+export function withDueSentence(options: MailSendOptions, mailboxId: string, body: string, sentence: string): string {
+  // The signature in the body now (2026-12-07: the person may have switched to another one of theirs).
+  const sig = currentSignature(options, mailboxId, body);
+  if (sig) {
+    const text = body.replace(/\r\n/g, '\n');
+    return `${text.slice(0, sig.at)}${sentence}\n\n${text.slice(sig.at)}`;
+  }
+  return `${body.replace(/\s+$/, '')}\n\n${sentence}`;
+}
+
+/** The body without the person's signature (as it was put in): a form where only the signature was switched is still empty. */
+export function withoutSignature(body: string, signatures: readonly string[]): string {
+  const text = body.replace(/\r\n/g, '\n');
+  const found = locateSignature(text, signatures);
+  return found ? text.slice(0, found.at) + text.slice(found.at + found.text.length) : text;
+}
+
+/**
+ * A Bot draft's body with the person's signature (the one in the form, else the one to start with): the Bot's own
+ * signature block is replaced by it, and a draft without one gets it after the text unless the Bot already wrote the
+ * committee's name.
+ */
+function withSignature(options: MailSendOptions, body: string, sig: string): string {
   const text = body.replace(/\r\n/g, '\n').trimEnd();
-  const sig = signature(options, mailboxId);
   const replaced = options.signature ? replaceDraftSignature(text, sig, options.fromName) : null;
   if (replaced !== null) return `${replaced}\n`;
   return text.includes(options.fromName) ? `${text}\n` : `${text}\n\n${sig}\n`;
@@ -65,8 +141,9 @@ export function withBotDraft(
   options: MailSendOptions,
   draft: Pick<ComposeDraft, 'mailboxId' | 'subject' | 'quote'> & { replyToReceiptId?: string | null },
   bot: { subject: string; body: string },
+  sig: string = signature(options, draft.mailboxId),
 ): { subject: string; body: string } {
-  const body = withSignature(options, draft.mailboxId, bot.body);
+  const body = withSignature(options, bot.body, sig);
   const reply = !!draft.replyToReceiptId || !!draft.quote;
   return {
     subject: (reply ? draft.subject : bot.subject.trim() || draft.subject).slice(0, MAIL_SUBJECT_MAX),
@@ -144,7 +221,7 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
     ...(group ? { viaGroupAddress: group } : {}),
     ...(group && to.length === 0
       ? {
-          notice: `元のメールはグループ（${receipt.from.address}）を通って届いたため、差出人のアドレスが分かりません。宛先に相手のアドレスを入れてください（グループのアドレスに返すと委員会に戻るだけで、相手には届きません）。`,
+          notice: `元のメールはグループ（${receipt.from.address}）を通って届いたため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください（グループのアドレスに返すと委員会に戻るだけで、相手には届きません）。`,
         }
       : {}),
   };

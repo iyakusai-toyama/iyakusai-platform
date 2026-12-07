@@ -109,7 +109,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
         setError(null);
       }}
     >
-      やめる
+      戻る
     </button>
   );
   const linkedNote = data.link ? '明細の行と結び付いているので、取り消せません（先に明細との結び付けを外します）。' : null;
@@ -174,11 +174,11 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
             </label>
           )}
           {t.kind === 'reclass' && fieldError('toCategoryId')}
-          {reasonField('科目を直す理由')}
+          {reasonField('科目を変更する理由')}
           <p className="hint">金額の一部だけを別の科目に移すときは、「記帳する」の付け替えを使います。</p>
           <div className="actions">
             <button type="button" disabled={busy} onClick={recategorize} data-testid="tx-confirm">
-              科目を直す
+              科目を変更
             </button>
             {cancel}
           </div>
@@ -197,11 +197,11 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
     return (
       <div className="actions">
         <button type="button" disabled={!t.editableHere} aria-describedby={blockedNote ? 'tx-blocked' : undefined} onClick={() => onEdit(data)} data-testid="tx-edit">
-          直す
+          編集
         </button>
         {t.recategorizable && (
           <button type="button" className="secondary" onClick={() => ask('recategorize')} data-testid="tx-recategorize">
-            科目を直す…
+            科目を変更…
           </button>
         )}
         <button

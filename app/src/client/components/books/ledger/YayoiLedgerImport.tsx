@@ -250,14 +250,14 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           <RowGroup
             title="取り込む仕訳"
             testId="yayoi-import-new"
-            hint="「帳簿では」が、取り込んだあとの形です。決済は、金額の合計が合う発生と組む案を出しています。違うときや、基盤にもう同じ取引があるときは「扱いを変える」から選び直してください。"
+            hint="「帳簿では」が、取り込んだあとの形です。決済は、金額の合計が合う発生と組む案を出しています。違うときや、基盤にもう同じ取引があるときは「扱いを変更」から選び直してください。"
             rows={rowsIn(p, ['new'])}
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
           />
           <RowGroup
             title="あとで・基盤で記録済みにした仕訳"
             testId="yayoi-import-decided"
-            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変える」→「新しく取り込む」。"
+            hint="今回は帳簿に入れません。あとでにした仕訳は、次に同じ仕訳を読むとまた出ます。基盤に同じ日・同じ口座・同じ金額の取引がある仕訳は、自動で基盤で記録済みにしています（「自動で選びました」）。別のお金の動きなら「扱いを変更」→「新しく取り込む」。"
             rows={rowsIn(p, ['later', 'matched'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -282,7 +282,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
                     {reading ? '下見をし直しています…' : '選んだ扱いで下見をし直す'}
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={cancel}>
-                    やめる
+                    キャンセル
                   </button>
                 </span>
               </>
@@ -298,7 +298,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
                     {importing ? '取り込んでいます…' : button?.label}
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={cancel} data-testid="yayoi-import-cancel">
-                    やめる
+                    キャンセル
                   </button>
                 </span>
               </>
@@ -332,7 +332,7 @@ function DoneMessage({ done }: { done: { result: YayoiLedgerImportPreview; fileN
       </span>
       {w.txs > 0 && (
         <a className="link-button pay-link" href="#/books/ledger">
-          帳簿で確かめる
+          帳簿で確認
         </a>
       )}
     </p>

@@ -39,7 +39,7 @@ export function ImageView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jo
       return;
     }
     if (text.length > ASSISTANT_LIMITS.imagePromptMax) {
-      setFormMessage(`説明は ${ASSISTANT_LIMITS.imagePromptMax} 字までです。短くしてから送ってください。`);
+      setFormMessage(`説明は ${ASSISTANT_LIMITS.imagePromptMax} 字までです。短くしてから送信してください。`);
       return;
     }
     setFormMessage(null);
@@ -67,13 +67,13 @@ export function ImageView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jo
         <div className="bot-open">
           <JobPanel job={poll.job} loading={poll.loading} error={poll.error} title="画像" shareNote={share} onRetry={poll.reload} />
           <button type="button" className="secondary" onClick={() => onNavigate('image', null)}>
-            新しく作る
+            新規作成
           </button>
         </div>
       )}
       <section className="panel" aria-labelledby="image-form-title">
-        <h2 id="image-form-title">画像を作る</h2>
-        <p className="hint">画像を作ると、Bot が使う AI の利用量を消費します。</p>
+        <h2 id="image-form-title">画像を作成</h2>
+        <p className="hint">画像を作成すると、Bot が使う AI の利用量を消費します。</p>
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={submitting}>
             <label htmlFor="image-prompt">どんな画像か</label>
@@ -94,9 +94,9 @@ export function ImageView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jo
                 {formMessage}
               </p>
             )}
-            {submitError && <ErrorLine error={submitError} what="画像の依頼を送る" />}
+            {submitError && <ErrorLine error={submitError} what="画像を依頼" />}
             <button type="submit" className="primary" data-testid="image-submit">
-              {submitting ? '送信しています…' : '画像を作る'}
+              {submitting ? '送信中…' : '画像を作成'}
             </button>
           </fieldset>
         </form>

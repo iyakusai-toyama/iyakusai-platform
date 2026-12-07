@@ -131,7 +131,7 @@ test('mail case -> assigned task in the common UI; mock Discord changes the SAME
   await detail.getByLabel('期限', { exact: true }).fill('2026-12-15');
   await detail.getByRole('button', { name: '期限を保存' }).click();
   await expect(detail.getByRole('alert')).toContainText('他の操作で先に更新されています');
-  await detail.getByRole('button', { name: '最新の内容を読み込む' }).click();
+  await detail.getByRole('button', { name: '再読み込み' }).click();
   await expect(detail.getByTestId('task-version')).toHaveText('3');
   await expect(detail.locator('#task-assignee')).toHaveValue('user-member-a1');
   await detail.getByLabel('期限', { exact: true }).fill('2026-12-15');

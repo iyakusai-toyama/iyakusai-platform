@@ -126,7 +126,7 @@ export function EntryForm({
     if (busy) return;
     const amountYen = parseYen(amount);
     if (amountYen === null) {
-      setError({ message: '金額を数字で入れてください（例: 3300）。', field: 'amountYen' });
+      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
       return;
     }
     const entry: EntryInput = {
@@ -205,7 +205,7 @@ export function EntryForm({
 
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="entry-form">
-      <h2>{editing ? `${editing.number} を直す` : (heading ?? '記帳する')}</h2>
+      <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
       {editing?.yayoiExportedAt && <p className="status warning">この仕訳は弥生へ書き出し済みです。直したら、弥生の同じ仕訳も手で直してください（「弥生」の画面に出ます）。</p>}
       <fieldset className="books-forms">
         <legend>種類</legend>
@@ -292,11 +292,11 @@ export function EntryForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="entry-submit">
-          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を付けています…' : '保存しています…') : editing ? '直す' : (submitLabel ?? '記帳する')}
+          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を添付中…' : '保存中…') : editing ? '変更を保存' : (submitLabel ?? '記帳する')}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-            やめる
+            キャンセル
           </button>
         )}
       </div>

@@ -25,11 +25,11 @@ export class IrregularCards {
         if (prior.actor_id !== actor.id) throw new RentalError(403, 'この発行は別のスタッフが登録しています。');
         if (prior.count !== count || prior.generation !== this.store.ledgerGeneration()) throw new RentalError(409, 'この発行IDの内容または台帳世代が変わっています。');
         const result = JSON.parse(String(prior.result_json)) as IrregularBatch;
-        if (result.items.some(i => !db.prepare('SELECT code FROM items WHERE code=? AND archived_at IS NULL').get(i.code))) throw new RentalError(409, 'この発行のカードは保管済みです。台帳を読み直してください。');
+        if (result.items.some(i => !db.prepare('SELECT code FROM items WHERE code=? AND archived_at IS NULL').get(i.code))) throw new RentalError(409, 'この発行のカードは保管済みです。台帳を再読み込みしてください。');
         db.exec('ROLLBACK');
         return result;
       }
-      if (body.expected_revision !== this.revision()) throw new RentalError(409, '台帳が更新されています。読み直してから発行してください。', 'version_conflict');
+      if (body.expected_revision !== this.revision()) throw new RentalError(409, '台帳が更新されています。再読み込みしてから発行してください。', 'version_conflict');
       const sequence = Number(db.prepare("SELECT value FROM config WHERE key='irregular_card_sequence'").get()?.value ?? 0);
       if (!Number.isSafeInteger(sequence) || sequence + count > 999999) throw new RentalError(409, 'イレギュラーカードの番号上限に達しています。');
       const at = utcNow();

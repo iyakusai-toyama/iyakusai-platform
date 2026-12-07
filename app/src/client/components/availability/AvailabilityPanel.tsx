@@ -52,7 +52,7 @@ export function AvailabilityPanel({ onAvailable }: { onAvailable?: (available: b
     <section className="admin avail-settings" aria-labelledby="avail-title" data-testid="availability-settings">
       <h3 id="avail-title">空き具合の共有</h3>
       <p className="hint">
-        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに出します。予定の題名・場所・メモは Google から送られてこないので、アプリにも入りません。見せる相手と見せ方は自分で選べ、いつでもやめられます。つなぐかどうかは自由です。
+        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに出します。予定の題名・場所・メモは Google から送られてこないので、アプリにも入りません。見せる相手と見せ方は自分で選べ、いつでも停止できます。つなぐかどうかは自由です。
       </p>
       <LoadStatus loader={loader} what="空き具合の設定" compact />
       {notice && (
@@ -106,7 +106,7 @@ function ShareStep({ account }: { account: string }) {
         パソコンのブラウザで Google カレンダーを開き、左の「マイカレンダー」で使うカレンダーの「︙」→「設定と共有」を開きます。
       </li>
       <li>
-        「特定のユーザーまたはグループと共有する」の「ユーザーやグループを追加」に、委員会のアカウントのアドレスを入れます。
+        「特定のユーザーまたはグループと共有する」の「ユーザーやグループを追加」に、委員会のアカウントのアドレスを入力します。
         <div className="avail-account">
           <code data-testid="availability-account">{account}</code>
           <button type="button" className="secondary" onClick={copy}>
@@ -118,7 +118,7 @@ function ShareStep({ account }: { account: string }) {
       <li>
         権限は<strong>「予定の表示（時間枠のみ、詳細は非表示）」</strong>を選んで送信します。ほかの権限にはしないでください。
       </li>
-      <li>同じ設定画面の「カレンダーの統合」にある「カレンダー ID」を、下の欄に入れます（ふだんのカレンダーなら Gmail のアドレスと同じです）。</li>
+      <li>同じ設定画面の「カレンダーの統合」にある「カレンダー ID」を、下の欄に入力します（ふだんのカレンダーなら Gmail のアドレスと同じです）。</li>
     </ol>
   );
 }
@@ -200,10 +200,10 @@ function Start({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: Chang
       {status}
       <div className="actions">
         <button type="submit" disabled={busy || !calendarId.trim()} data-testid="availability-challenge">
-          {busy ? 'Google に確かめています…' : '次へ（確かめる時間を出す）'}
+          {busy ? 'Google に確認中…' : '次へ（確認に使う時間を表示）'}
         </button>
       </div>
-      <p className="hint">次の画面で出る時間に Google カレンダーで予定を 1 つ入れると、自分のカレンダーだと確かめられます。</p>
+      <p className="hint">次の画面で出る時間に Google カレンダーで予定を 1 つ作成すると、自分のカレンダーだと確認できます。</p>
     </form>
   );
 }
@@ -213,17 +213,17 @@ function Checking({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: Ch
   const { busy, run, status } = useAction(onChanged);
   return (
     <div className="avail-form" data-testid="availability-checking">
-      <h4>3. この時間に予定を 1 つ入れてください</h4>
+      <h4>3. この時間に予定を 1 つ作成してください</h4>
       <p className="avail-slot" data-testid="availability-slot">
         {dateLabel(ch.date)} {ch.start}〜{ch.end}
       </p>
       <p className="hint">
-        Google カレンダー（{ch.calendarId}）のこの時間に、題名は何でもよいので予定を入れ、「予定あり」のまま保存します。入れたら下の「確かめる」を押してください。確かめたあとは、その予定を消してかまいません。カレンダーに書き込める本人だけが確かめられるようにするための手順です。
+        Google カレンダー（{ch.calendarId}）のこの時間に、題名は何でもよいので予定を作成し、「予定あり」のまま保存します。保存したら下の「確認」を押してください。確認が済んだら、その予定は削除してかまいません。カレンダーに書き込める本人だけが確認できるようにするための手順です。
       </p>
       {status}
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => void run('POST', `${ME}/verify`, {}, 'つなぎました。担当を選ぶ欄とカレンダーに出ます。')} data-testid="availability-verify">
-          {busy ? '確かめています…' : '確かめる'}
+          {busy ? '確認中…' : '確認'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => void run('DELETE', `${ME}/challenge`, undefined, null)}>
           最初からやり直す
@@ -246,7 +246,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
     <div className="avail-form" data-testid="availability-connected">
       <p className={`status ${c.state === 'ok' ? 'ok' : c.state === 'pending' || c.state === 'stale' ? 'info' : 'warning'}`} data-testid="availability-state">
         つないでいるカレンダー：{c.calendarId}。{stateText}
-        {c.state === 'not_shared' && ` 委員会のアカウント（${me.serviceAccount}）への共有を、Google カレンダーで確かめてください。`}
+        {c.state === 'not_shared' && ` 委員会のアカウント（${me.serviceAccount}）への共有を、Google カレンダーで確認してください。`}
       </p>
       <p className="hint">
         {me.horizonDays} 日先までを、{me.refreshMinutes} 分ごとに読みます。終日の予定は、Google で「予定あり」にしたものだけが入ります（終日の予定は最初「予定なし」になっています）。
@@ -267,12 +267,12 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
           <span className="hint">つないだ日時：{fmtDate(c.connectedAt)}</span>
         </div>
       </form>
-      <h4>やめる</h4>
+      <h4>共有の停止</h4>
       {confirming ? (
         <div className="actions">
-          <p className="hint">アプリから空き具合が消えます。もう一度つなぐときは、確かめる手順からやり直しです。Google カレンダーの共有も外してください。</p>
-          <button type="button" className="danger" disabled={busy} onClick={() => void run('DELETE', ME, undefined, 'やめました。Google カレンダーの共有も外してください。')} data-testid="availability-disconnect">
-            空き具合の共有をやめる
+          <p className="hint">アプリから空き具合が消えます。もう一度つなぐときは、確認の手順からやり直しです。Google カレンダーの共有も解除してください。</p>
+          <button type="button" className="danger" disabled={busy} onClick={() => void run('DELETE', ME, undefined, '共有を停止しました。Google カレンダーの共有も解除してください。')} data-testid="availability-disconnect">
+            空き具合の共有を停止
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
             続ける
@@ -280,7 +280,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
         </div>
       ) : (
         <button type="button" className="secondary" onClick={() => setConfirming(true)}>
-          空き具合の共有をやめる…
+          空き具合の共有を停止…
         </button>
       )}
     </div>

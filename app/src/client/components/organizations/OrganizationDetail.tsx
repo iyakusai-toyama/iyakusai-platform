@@ -9,7 +9,7 @@ import { OrgPaymentStatus } from '../payments/OrgPaymentStatus';
 // to the field they are about (or at the top). A version conflict keeps what was typed and loads the latest version.
 
 const THIS_YEAR = new Date().getFullYear();
-const ACTION_LABELS: Record<OrgHistoryAction, string> = { created: '登録', updated: '変更', deleted: '削除', imported: '取り込み', reverted: '元に戻す', mail_sent: '一斉送信', payment_confirmed: '入金を確認', payment_unconfirmed: '入金の確定を外す', payment_rechecked: '請求の変更を反映' };
+const ACTION_LABELS: Record<OrgHistoryAction, string> = { created: '登録', updated: '変更', deleted: '削除', imported: '取り込み', reverted: '元に戻す', mail_sent: '一斉送信', payment_confirmed: '入金を確認', payment_unconfirmed: '入金の確定を解除', payment_rechecked: '請求の変更を反映' };
 
 type Thread = { threadId: string; mailboxId: string; mailboxName: string; subject: string; latestReceivedAt: string; senders: string[] };
 
@@ -93,7 +93,7 @@ export function OrganizationDetail({
       <div className="status error" role="alert">
         団体を読めませんでした（{error}）。
         <button type="button" className="secondary" onClick={() => setReloadKey((n) => n + 1)}>
-          読み直す
+          再読み込み
         </button>
       </div>
     );
@@ -146,7 +146,7 @@ export function OrganizationDetail({
       setNotice('その時点の内容に戻しました。');
       onChanged(org.id);
     } catch (err) {
-      setNotice(`戻せませんでした（${failure(err).message}）。読み直してから、もう一度試してください。`);
+      setNotice(`戻せませんでした（${failure(err).message}）。再読み込みしてから、もう一度試してください。`);
     } finally {
       setBusy(false);
     }
@@ -171,7 +171,7 @@ export function OrganizationDetail({
       setThreads(await api<{ address: string | null; threads: Thread[] }>('GET', `/api/organizations/${encodeURIComponent(org.id)}/mail`));
     } catch (err) {
       const f = failure(err);
-      setThreadError(f.reauth ? 'メールを開くには、メールの画面でパスワードを入れ直してください。' : f.message);
+      setThreadError(f.reauth ? 'メールを開くには、メールの画面でパスワードを入力し直してください。' : f.message);
     }
   };
 
@@ -197,7 +197,7 @@ export function OrganizationDetail({
       {stages && (
         <div className="orgs-status-change">
           <label>
-            状態を変える（選ぶとすぐ保存します）
+            状態を変更（選ぶとすぐ保存します）
             <select value={org.status} disabled={busy} onChange={(e) => void changeStatus(e.target.value)} data-testid="org-status-select">
               {!stages.includes(org.status) && <option value={org.status}>{org.status}</option>}
               {stages.map((s) => (
@@ -322,7 +322,7 @@ export function OrganizationDetail({
               削除する
             </button>
             <button type="button" className="secondary" onClick={() => setConfirmDelete(false)}>
-              やめる
+              キャンセル
             </button>
           </div>
         ) : (
@@ -459,11 +459,11 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
     event.preventDefault();
     if (saving) return;
     const local: Partial<Record<string, string>> = {};
-    if (!draft.name.trim()) local.name = '団体名を入れてください。';
-    if (!/^\d{4}$/.test(draft.fiscalYear.trim())) local.fiscalYear = '年度は西暦の数字で入れてください（例: 2026）。';
+    if (!draft.name.trim()) local.name = '団体名を入力してください。';
+    if (!/^\d{4}$/.test(draft.fiscalYear.trim())) local.fiscalYear = '年度は西暦の数字で入力してください（例: 2026）。';
     const amount = draft.amount.replace(/[,，\s]/g, '');
-    if (amount !== '' && !/^\d+$/.test(amount)) local.amountYen = '金額は数字で入れてください（例: 300000）。';
-    if (draft.nextDue !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(draft.nextDue)) local.nextDue = '期限は 2026-11-30 の形で入れてください。';
+    if (amount !== '' && !/^\d+$/.test(amount)) local.amountYen = '金額は数字で入力してください（例: 300000）。';
+    if (draft.nextDue !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(draft.nextDue)) local.nextDue = '期限は 2026-11-30 の形で入力してください。';
     setFieldErrors(local);
     if (Object.keys(local).length > 0) return;
     const organization = {
@@ -628,7 +628,7 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
                 連絡先を探せませんでした（{contactError}）。
               </p>
             )}
-            {contactState === 'searching' && <p className="hint" role="status">探しています…</p>}
+            {contactState === 'searching' && <p className="hint" role="status">検索中…</p>}
             {contactState === 'done' && contactHits.length === 0 && !contactError && (
               <p className="hint" role="status">
                 見つかりません。連絡先に先に登録してください（連絡先タブ）。
@@ -662,10 +662,10 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
 
       <div className="actions">
         <button type="submit" disabled={saving}>
-          {saving ? '保存しています…' : initial ? '保存する' : '団体を追加'}
+          {saving ? '保存中…' : initial ? '保存する' : '団体を追加'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={saving}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

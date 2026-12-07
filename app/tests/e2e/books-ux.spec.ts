@@ -140,7 +140,7 @@ test('a claim form keeps the receipts of two picks, each can be taken off, and t
   await input.setInputFiles({ name: 'IMG_0001.png', mimeType: 'image/png', buffer: PNG });
   await input.setInputFiles({ name: 'IMG_0002.png', mimeType: 'image/png', buffer: PNG });
   await expect(page.locator('.books-picker .books-picked-name')).toHaveText(['IMG_0001.png', 'IMG_0002.png']);
-  await page.getByRole('button', { name: 'IMG_0001.png を外す' }).click();
+  await page.getByRole('button', { name: 'IMG_0001.png を削除' }).click();
   await expect(page.locator('.books-picker .books-picked-name')).toHaveText(['IMG_0002.png']);
 
   await page.getByTestId('claim-amount').fill('1980');

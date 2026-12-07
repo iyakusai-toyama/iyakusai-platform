@@ -141,15 +141,15 @@ export function validateCalendarEvent(input: unknown): CalendarEventInput {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = String(issue?.path[0] ?? '');
-    const message = field === 'kind' ? '種類を選んでください。' : field === 'departments' ? '部局は 10 件までです。' : field === 'remindDays' ? '知らせる日は 5 件までです。' : '入力内容を確かめてください。';
+    const message = field === 'kind' ? '種類を選んでください。' : field === 'departments' ? '部局は 10 件までです。' : field === 'remindDays' ? '知らせる日は 5 件までです。' : '入力内容を確認してください。';
     throw new CalendarValidationError(field || 'event', message);
   }
   const e = parsed.data;
   const title = e.title.trim();
-  if (!title) throw new CalendarValidationError('title', '題名を入れてください。');
+  if (!title) throw new CalendarValidationError('title', '題名を入力してください。');
   if ([...title].length > CALENDAR_LIMITS.titleMax || CONTROL_SINGLE_LINE.test(title)) throw new CalendarValidationError('title', `題名は ${CALENDAR_LIMITS.titleMax} 文字までで、改行は使えません。`);
-  if (!isDateOnly(e.date)) throw new CalendarValidationError('date', '日付は 2026-04-01 のように、実在する日付で入れてください。');
-  if (e.time !== null && !TIME_RE.test(e.time)) throw new CalendarValidationError('time', '時刻は 09:30 のように入れてください。');
+  if (!isDateOnly(e.date)) throw new CalendarValidationError('date', '日付は 2026-04-01 のように、実在する日付で入力してください。');
+  if (e.time !== null && !TIME_RE.test(e.time)) throw new CalendarValidationError('time', '時刻は 09:30 のように入力してください。');
   const departments: string[] = [];
   for (const raw of e.departments) {
     const name = raw.trim();

@@ -228,10 +228,10 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
             </p>
             <div className="actions">
               <button type="submit" disabled={busy} data-testid="broadcast-prepare">
-                {busy ? '確かめています…' : '送信内容を確認'}
+                {busy ? '確認中…' : '送信内容を確認'}
               </button>
               <button type="button" className="secondary" onClick={onClose} disabled={busy}>
-                やめる
+                キャンセル
               </button>
             </div>
           </form>
@@ -288,7 +288,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
             </label>
             <div className="actions">
               <button type="button" onClick={() => void send()} disabled={!confirmed || busy} data-testid="broadcast-send">
-                {busy ? '送信しています…' : preview.mock ? `${preview.count} 人に模擬送信する` : `${preview.count} 人に LINE で送る`}
+                {busy ? '送信中…' : preview.mock ? `${preview.count} 人に模擬送信する` : `${preview.count} 人に LINE で送る`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={changed}>
                 編集に戻る

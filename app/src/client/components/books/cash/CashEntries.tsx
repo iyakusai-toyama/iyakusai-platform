@@ -118,12 +118,12 @@ function EntryRow({ entry: e, cashIds, onChanged }: { entry: CashEntryView; cash
           {e.canConfirm && (
             <>
               <button type="button" className="cash-confirm-button" onClick={() => void confirm()} disabled={busy} data-testid="cash-confirm">
-                {busy ? '確認しています…' : `${yen(e.amountYen)}を確認する`}
+                {busy ? '確認中…' : `${yen(e.amountYen)}を確認する`}
               </button>
-              <ReasonAction label="差し戻す" doing="差し戻しています…" placeholderHint="例：金額が違う。差し戻すと帳簿から取り消され、入れた人が入れ直します。" run={withReason('return')} testId="cash-return" />
+              <ReasonAction label="差し戻す" doing="差し戻し中…" placeholderHint="例：金額が違う。差し戻すと帳簿から取り消され、入れた人が入れ直します。" run={withReason('return')} testId="cash-return" />
             </>
           )}
-          {e.canVoid && <ReasonAction label="取り消す" doing="取り消しています…" placeholderHint="例：金額の打ち間違い。取引は消えずに「取り消し」として残ります。" run={withReason('void')} testId="cash-void" />}
+          {e.canVoid && <ReasonAction label="取り消す" doing="取り消し中…" placeholderHint="例：金額の打ち間違い。取引は消えずに「取り消し」として残ります。" run={withReason('void')} testId="cash-void" />}
         </div>
       )}
       {error && (
@@ -173,7 +173,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
     ev.preventDefault();
     if (busy) return;
     if (amountYen === null) {
-      setError({ message: '金額を数字で入れてください（例：1200）。', field: 'amountYen', conflict: false, status: 0, details: null });
+      setError({ message: '金額を数字で入力してください（例：1200）。', field: 'amountYen', conflict: false, status: 0, details: null });
       return;
     }
     setBusy(true);
@@ -326,7 +326,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="cash-submit">
-          {busy ? '入れています…' : needsCheck ? '入れて確認を頼む' : '入れる'}
+          {busy ? '登録中…' : needsCheck ? '登録して確認を依頼' : '登録'}
         </button>
       </div>
     </form>

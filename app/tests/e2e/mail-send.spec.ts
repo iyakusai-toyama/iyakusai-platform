@@ -53,7 +53,13 @@ async function mailbox(page: Page, o: { from?: MailSendOptions['from']; sendAnsw
       degraded: false, passwordPolicy: { minLength: 12, maxLength: 128 }, sessionDays: 14,
     });
     if (path === '/api/mail/status') return respond({ enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 1 });
-    if (path === '/api/mail/send/options') return respond(options);
+    // The person's own signatures (2026-12-07) follow what the settings saved.
+    if (path === '/api/mail/send/options') return respond({ ...options, ...(o.signature?.presets ? { signaturePresets: { presets: o.signature.presets, defaultId: o.signature.defaultPresetId ?? null } } : {}) });
+    if (path === '/api/signature/presets' && o.signature?.presets && route.request().method() === 'PUT') {
+      const typed = route.request().postDataJSON() as { presets: SignatureView['presets']; defaultId: string | null };
+      o.signature = { ...o.signature, presets: typed.presets, defaultPresetId: typed.defaultId, presetsUpdatedAt: typed.presets?.length ? '2026-12-07T00:00:00Z' : null };
+      return respond(o.signature);
+    }
     if (path === '/api/signature' && o.signature) {
       if (route.request().method() === 'PUT') {
         const typed = route.request().postDataJSON() as { title: string; personalEmail: string };
@@ -164,7 +170,7 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   await expect(compose).toBeHidden();
   const notice = page.getByTestId('dock-notice');
   await expect(notice).toContainText('送信しました。');
-  await notice.getByRole('button', { name: '送ったメールを開く' }).click();
+  await notice.getByRole('button', { name: '送信したメールを開く' }).click();
   await expect(page).toHaveURL(/thread=th_0000000000000001/);
   await expect(page.getByRole('heading', { name: '合成メールの問い合わせ' })).toBeVisible();
   expect(sent).toHaveLength(1);
@@ -230,7 +236,7 @@ test('recipients picked by label: contacts tags into BCC, mail labels into 宛�
   for (let i = 0; i < 4; i += 1) await picker.getByTestId('label-pick-item').nth(i).uncheck();
   await expect(picker.getByRole('button', { name: '27 件を BCC に入れる' })).toBeEnabled();
   // Or at once: none, then the first that fit.
-  await picker.getByRole('button', { name: 'すべて外す' }).click();
+  await picker.getByRole('button', { name: 'すべて解除' }).click();
   await expect(picker.getByRole('button', { name: '0 件を BCC に入れる' })).toBeDisabled();
   await picker.getByTestId('label-pick-fit').click();
   await expect(picker.getByTestId('label-pick-fit')).toHaveText('上から 27 件だけ選ぶ');
@@ -423,7 +429,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   // What the person already wrote stays until a draft is put in.
   await compose.getByLabel('本文', { exact: true }).fill('自分で書きかけた本文');
   await ask.getByTestId('compose-bot-purpose').fill('問い合わせに回答する');
-  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await ask.getByRole('button', { name: '草案を作成' }).click();
   await expect(ask.getByTestId('compose-bot-draft')).toBeVisible({ timeout: 15_000 });
   // A reply keeps its own subject: the Bot's is not offered.
   await expect(ask.getByTestId('compose-bot-subject')).toHaveCount(0);
@@ -435,7 +441,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   expect(job.input).toMatchObject({ docType: 'mail', format: 'txt', useSources: true, model: 'auto' });
   expect(job.input.content).toBe('【相手】取引先 様\n【差出人】合成 太郎\n【これまでのやりとり】以前からやりとりがある\n【要件】\n問い合わせに回答する\n【届いたメール(これへの返信を書く)】\n合成テストの本文です。\n二行目です。');
 
-  await ask.getByRole('button', { name: '本文に入れる' }).click();
+  await ask.getByRole('button', { name: '本文に挿入' }).click();
   await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
   await expect(compose.getByTestId('compose-bot-used')).toContainText('件名は返信のまま');
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
@@ -454,7 +460,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
   await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
 
-  await ask.getByRole('button', { name: '本文に入れる' }).click();
+  await ask.getByRole('button', { name: '本文に挿入' }).click();
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   // While what will be sent is checked, the draft form is out of sight but kept.
   await expect(ask).toBeHidden();
@@ -468,7 +474,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
 
   // A reply may leave 要件 empty: the draft takes the shape of a reply, with the answers left to fill in.
   await ask.getByTestId('compose-bot-purpose').fill('');
-  await ask.getByRole('button', { name: 'もう一度作る' }).click();
+  await ask.getByRole('button', { name: 'もう一度作成' }).click();
   await expect.poll(() => [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').length).toBe(2);
   const empty = [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').at(-1)!;
   expect(String(empty.input.content)).toContain('【要件】\n届いたメールに返信する。答えの中身の指定はないので');
@@ -543,12 +549,12 @@ test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛�
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   // No 返信先 field for new mail; nothing typed: the reason is said beside the field.
   await expect(ask.getByLabel('返信先のメール本文')).toHaveCount(0);
-  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await ask.getByRole('button', { name: '草案を作成' }).click();
   await expect(ask.locator('#dock-bot-purpose-error')).toHaveText('要件を入力してください。');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   await ask.getByTestId('compose-bot-purpose').fill('発電機 3 台の見積依頼');
-  await ask.getByRole('button', { name: '草案を作る' }).click();
-  await ask.getByRole('button', { name: '件名と本文に入れる' }).click({ timeout: 15_000 });
+  await ask.getByRole('button', { name: '草案を作成' }).click();
+  await ask.getByRole('button', { name: '件名と本文に挿入' }).click({ timeout: 15_000 });
   await expect(compose.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('株式会社サンプル 営業部 <sales@partner.example>');
   const body = await compose.getByLabel('本文', { exact: true }).inputValue();
@@ -581,13 +587,13 @@ test('the Bot tab keeps the record of the drafts; those who can send are sent to
   await expect(recent).toContainText('メールの草案の記録（全員）');
   await expect(recent).toContainText('株式会社サンプル ご担当者様 宛：お礼');
   await recent.getByTestId('recent-item').first().click();
-  await page.getByRole('button', { name: 'この草案でメールを作る' }).click();
+  await page.getByRole('button', { name: 'この草案でメールを作成' }).click();
   const fromRecord = page.getByRole('region', { name: '新しいメール' });
   await expect(fromRecord.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
   await expect(fromRecord.getByLabel('宛先', { exact: true })).toHaveValue('');
 
   await page.goto('/#/bot/mail');
-  await page.getByRole('button', { name: '新しいメールを書く' }).click();
+  await page.getByRole('button', { name: '新しいメールを作成' }).click();
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('件名')).toHaveValue('');
 });
 
@@ -660,7 +666,7 @@ test('the Bot proofreads and fact-checks the mail being written, without the add
   const compose = page.getByTestId('compose-dock').getByRole('region', { name: '返信' });
   await compose.getByLabel('本文', { exact: true }).fill('取引先 様\n\n10月30日（金）に伺います。\n\n--\n合成 医学薬学祭実行委員会\n\n> 合成テストの本文です。');
   const review = compose.getByTestId('mail-review');
-  await review.getByRole('button', { name: '校閲・ファクトチェックを頼む' }).click();
+  await review.getByRole('button', { name: '校閲・ファクトチェックを依頼' }).click();
   await expect(review.getByTestId('job-panel')).toHaveAttribute('data-state', 'done', { timeout: 15_000 });
   await expect(review).toContainText('文書の本文です。');
   const job = [...fake.jobs.values()].find((j) => j.input.docType === 'free');
@@ -712,6 +718,79 @@ test('with the committee signature: a reply and new mail start with it, another 
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(SIGNED_TEXT);
+});
+
+test('one\'s own signatures (2026-12-07): written in the settings, the one to start with chosen, switched in the form and sent', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const own = '合成 医学薬学祭実行委員会\n企画課 合成 太郎\nhttps://committee.example/';
+  const { sent } = await mailbox(page, { signature: { ...SIGNED, presets: [], defaultPresetId: null, presetsUpdatedAt: null } });
+  await page.goto('/#/settings/signature');
+  const presets = page.getByTestId('signature-presets');
+  await expect(presets.getByTestId('signature-default')).toHaveValue('standard');
+  await presets.getByTestId('signature-preset-add').click();
+  // A new one starts from the committee's standard signature, the keyboard on its name.
+  await expect(presets.getByTestId('signature-preset-name')).toBeFocused();
+  await expect(presets.getByTestId('signature-preset-text')).toHaveValue(SIGNED_TEXT);
+  // Saving without a name says so by the field and keeps what was typed.
+  await presets.getByTestId('signature-preset-save').click();
+  await expect(presets.getByText('名前を入力してください。')).toBeVisible();
+  await expect(presets.getByTestId('signature-preset-name')).toBeFocused();
+  await presets.getByTestId('signature-preset-name').fill('協賛向け');
+  // What a mail should not carry, and a signature without the committee's name, are said while writing.
+  await presets.getByTestId('signature-preset-text').fill('合成 太郎\n090-0000-0000');
+  await expect(presets.getByTestId('signature-preset-sensitive')).toContainText('携帯電話の番号');
+  await expect(presets.getByTestId('signature-preset-no-committee')).toBeVisible();
+  await presets.getByTestId('signature-preset-text').fill(own);
+  await expect(presets.getByTestId('signature-preset-sensitive')).toHaveCount(0);
+  await expect(presets.getByTestId('signature-preset-no-committee')).toHaveCount(0);
+  await presets.getByTestId('signature-preset-save').click();
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('「協賛向け」を追加しました');
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(1);
+  await expect(presets.getByTestId('signature-preset').locator('pre')).toHaveText(own);
+  await presets.getByTestId('signature-default').selectOption({ label: '協賛向け' });
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('最初に入る署名を「協賛向け」に変更しました');
+  await expect(presets.getByTestId('signature-preset')).toContainText('最初に入る');
+  await page.screenshot({ path: '.tmp/settings-signature-presets.png', fullPage: true });
+
+  // The mail form starts with it, switches to the standard one and back in place, and sends the one chosen.
+  await page.goto('/#/all');
+  await page.reload();
+  await page.getByRole('button', { name: 'メールを送信' }).click();
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  const body = compose.getByLabel('本文', { exact: true });
+  await expect(body).toHaveValue(`\n\n${own}\n`);
+  const picker = compose.getByLabel('署名', { exact: true });
+  await expect(picker).toHaveValue(/^[a-z0-9]{16}$/);
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  await picker.selectOption({ label: '委員会の標準' });
+  await expect(body).toHaveValue(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${SIGNED_TEXT}\n`);
+  await picker.selectOption({ label: '協賛向け' });
+  await expect(body).toHaveValue(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  // Changed by hand: the picker says so.
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own.replace('企画課 ', '')}\n`);
+  await expect(picker).toHaveValue('');
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  await page.screenshot({ path: '.tmp/mail-send-signature-presets.png', fullPage: true });
+  await compose.getByLabel('宛先', { exact: true }).fill('株式会社 合成 ご担当者様 <company@partner.example>');
+  await compose.getByLabel('件名').fill('協賛のお願い');
+  await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByRole('button', { name: '送信する' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.message.body).toContain(own);
+  expect(sent[0]!.message.body).not.toContain(SIGNED_TEXT);
+  await expect(compose).toHaveCount(0);
+
+  // Deleting can be undone; deleting the one to start with goes back to the standard one.
+  await page.goto('/#/settings/signature');
+  await presets.getByTestId('signature-preset-delete').click();
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('最初に入る署名は「委員会の標準」に戻りました');
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(0);
+  await expect(presets.getByTestId('signature-default')).toHaveValue('standard');
+  await presets.getByTestId('signature-preset-undo').click();
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(1);
+  await expect(presets.getByTestId('signature-default')).toHaveValue(/^[a-z0-9]{16}$/);
 });
 
 test('the settings set the title and the own address of the signature, with a preview of both', async ({ page }) => {

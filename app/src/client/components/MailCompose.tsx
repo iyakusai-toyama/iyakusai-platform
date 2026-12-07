@@ -23,7 +23,7 @@ import { useLoader } from '../useLoader';
 import { loadAssistantMeta } from './BotReview';
 import { MailDraftAsk } from './MailDraftAsk';
 import { MailReview } from './MailReview';
-import { signature, withBotDraft, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
+import { currentSignature, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 import { MailLabelPicker } from './MailLabelPicker';
 import { RecipientInput } from './RecipientInput';
 
@@ -49,13 +49,6 @@ interface Checked {
   body: string;
   /** The reply deadline (YYYY-MM-DD), or null: the sent message then waits for the reply (2026-11-03). */
   replyDue: string | null;
-}
-
-/** The deadline sentence goes at the end of what the sender wrote: before the signature when there is one. */
-export function withDueSentence(options: MailSendOptions, mailboxId: string, body: string, sentence: string): string {
-  const sig = signature(options, mailboxId);
-  if (body.includes(sig)) return body.replace(sig, () => `${sentence}\n\n${sig}`);
-  return `${body.replace(/\s+$/, '')}\n\n${sentence}`;
 }
 
 const TITLES: Record<ComposeMode, string> = { new: '新しいメール', reply: '返信', replyAll: '全員に返信' };
@@ -91,7 +84,7 @@ export function sentNoteText(result: MailSendResponse): string {
   return base + waitNote;
 }
 
-export { newDraft, replyDraft, signature, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
+export { newDraft, replyDraft, signature, withDueSentence, type ComposeDraft, type ComposeMode } from './mailDrafts.js';
 
 /** What the form holds now, for the compose window's draft (2026-12-04): files by name and size only. */
 export interface ComposeSnapshot {
@@ -121,7 +114,7 @@ export function MailCompose({
   initialNote,
   onSnapshot,
   inWindow = false,
-  cancelLabel = 'やめる',
+  cancelLabel = 'キャンセル',
 }: {
   options: MailSendOptions;
   initial: ComposeDraft;
@@ -202,11 +195,24 @@ export function MailCompose({
   const backToGroup = !!preview && !!initial.viaGroupAddress && parsed(preview.to).some((a) => a.address.toLowerCase() === initial.viaGroupAddress);
   const findings: ScreenFinding[] = preview
     ? [
-        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送っても相手には届きません。相手のアドレスを宛先に入れてください。` }] : []),
-        ...screenMail({ subject: draft.subject, body: preview.body, to: parsed(preview.to), cc: parsed(preview.cc), replyTo: preview.replyTo ? parseRecipient(preview.replyTo) : null, fromAddress: from?.address ?? '', fromName: options.fromName, attachments: fileCount }),
+        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送っても相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
+        ...screenMail({
+          subject: draft.subject,
+          body: preview.body,
+          to: parsed(preview.to),
+          cc: parsed(preview.cc),
+          replyTo: preview.replyTo ? parseRecipient(preview.replyTo) : null,
+          fromAddress: from?.address ?? '',
+          fromName: options.fromName,
+          attachments: fileCount,
+          signatures: signatureTexts(options, draft.mailboxId),
+        }),
       ]
     : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
+  // The person's own signatures (2026-12-07): the picker above 本文 shows when there is more than the standard one.
+  const choices = signatureChoices(options, draft.mailboxId);
+  const inBody = choices.length > 1 ? currentSignature(options, draft.mailboxId, draft.body) : null;
   const toNames = parsed(splitRecipients(draft.to)).map((a) => a.name ?? '（名前なし）');
 
   function edit<K extends keyof ComposeDraft>(key: K, value: ComposeDraft[K]) {
@@ -224,10 +230,13 @@ export function MailCompose({
     setConfirmed(false);
   }
 
-  /** A Bot draft into 本文 (with the committee's signature, and the quote of a reply) and, for new mail, 件名. */
+  /** A Bot draft into 本文 (with the signature in the form, and the quote of a reply) and, for new mail, 件名. */
   function putBotDraft(bot: { subject: string; body: string }) {
     setBeforeBot((b) => b ?? { subject: draft.subject, body: draft.body });
-    setDraft((d) => ({ ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: d.replyToReceiptId ? d.subject : initial.subject, quote: d.quote, replyToReceiptId: d.replyToReceiptId }, bot) }));
+    setDraft((d) => {
+      const sig = currentSignature(options, d.mailboxId, d.body)?.text ?? signature(options, d.mailboxId);
+      return { ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: d.replyToReceiptId ? d.subject : initial.subject, quote: d.quote, replyToReceiptId: d.replyToReceiptId }, bot, sig) };
+    });
     setPreview(null);
     setConfirmed(false);
     // Down to what was put in (the line above 件名 says so and offers the way back), the caret at the body's start.
@@ -251,6 +260,19 @@ export function MailCompose({
     const before = signature(options, draft.mailboxId);
     const body = draft.body.includes(before) ? draft.body.replace(before, signature(options, mailboxId)) : draft.body;
     setDraft((d) => ({ ...d, mailboxId, body }));
+    setBeforeBot(null);
+    setPreview(null);
+    setConfirmed(false);
+  }
+
+  /**
+   * Another of the person's signatures (2026-12-07): in place of the one in the body; when that one was changed or
+   * removed, the new one goes above the quoted mail (or after the text).
+   */
+  function changeSignature(id: string) {
+    const next = signatureChoices(options, draft.mailboxId).find((c) => c.id === id);
+    if (!next) return;
+    setDraft((d) => ({ ...d, body: switchSignature(d.body, currentSignature(options, d.mailboxId, d.body), next.text, d.quote) }));
     setBeforeBot(null);
     setPreview(null);
     setConfirmed(false);
@@ -369,10 +391,10 @@ export function MailCompose({
     ) : null;
 
   return (
-    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを直す' : TITLES[mode]) : undefined} data-testid="mail-compose">
+    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを修正' : TITLES[mode]) : undefined} data-testid="mail-compose">
       <div className="compose-head">
         <div>
-          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを直す' : TITLES[mode]}</h3>}
+          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
             {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送られます（承認されるまでは送られません）。' : '委員会のアドレスから送ります。送ったメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
@@ -512,7 +534,28 @@ export function MailCompose({
           <label htmlFor={`${p}-subject`}>件名</label>
           <input id={`${p}-subject`} type="text" value={draft.subject} maxLength={MAIL_SUBJECT_MAX} onChange={(e) => edit('subject', e.target.value)} {...field('subject')} data-testid="compose-subject" />
           {errorOf('subject')}
-          <label htmlFor={`${p}-body`}>本文</label>
+          {choices.length > 1 ? (
+            <div className="compose-body-head">
+              <label htmlFor={`${p}-body`}>本文</label>
+              <span className="compose-signature">
+                <label htmlFor={`${p}-signature`}>署名</label>
+                <select id={`${p}-signature`} value={inBody?.id ?? ''} onChange={(e) => changeSignature(e.target.value)} disabled={busy} data-testid="compose-signature">
+                  {!inBody && (
+                    <option value="" disabled>
+                      （本文で編集済み）
+                    </option>
+                  )}
+                  {choices.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+          ) : (
+            <label htmlFor={`${p}-body`}>本文</label>
+          )}
           <textarea id={`${p}-body`} className="compose-body" ref={bodyInput} rows={14} value={draft.body} onChange={(e) => edit('body', e.target.value)} {...field('body')} data-testid="compose-body" />
           {errorOf('body')}
           <div className="compose-files">
@@ -525,13 +568,13 @@ export function MailCompose({
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`${a.filename} を外す`}
+                      aria-label={`${a.filename} を削除`}
                       onClick={() => {
                         setKept((all) => all.filter((k) => k.idx !== a.idx));
                         setPreview(null);
                       }}
                     >
-                      外す
+                      削除
                     </button>
                   </li>
                 ))}
@@ -541,13 +584,13 @@ export function MailCompose({
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`${f.name} を外す`}
+                      aria-label={`${f.name} を削除`}
                       onClick={() => {
                         setFiles((all) => all.filter((_, j) => j !== i));
                         setPreview(null);
                       }}
                     >
-                      外す
+                      削除
                     </button>
                   </li>
                 ))}
@@ -701,7 +744,7 @@ export function MailCompose({
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
-              {needsApproval ? (busy ? '依頼しています…' : '承認を依頼する') : busy ? '送信しています…' : '送信する'}
+              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? '送信中…' : '送信する'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る
@@ -714,7 +757,7 @@ export function MailCompose({
           {message.text}
         </p>
       )}
-      <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} meta={meta} />
+      <MailReview subject={draft.subject} body={draft.body} toNames={toNames} fromName={options.fromName} signatures={signatureTexts(options, draft.mailboxId)} meta={meta} />
     </section>
   );
 }

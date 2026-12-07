@@ -39,7 +39,7 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       return;
     }
     if (text.length > ASSISTANT_LIMITS.docContentMax) {
-      setFormMessage(`内容は ${ASSISTANT_LIMITS.docContentMax} 字までです。短くしてから送ってください。`);
+      setFormMessage(`内容は ${ASSISTANT_LIMITS.docContentMax} 字までです。短くしてから送信してください。`);
       return;
     }
     setFormMessage(null);
@@ -67,12 +67,12 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
         <div className="bot-open">
           <JobPanel job={poll.job} loading={poll.loading} error={poll.error} title="文書" shareNote={share} onRetry={poll.reload} />
           <button type="button" className="secondary" onClick={() => onNavigate('doc', null)}>
-            新しく作る
+            新規作成
           </button>
         </div>
       )}
       <section className="panel" aria-labelledby="doc-form-title">
-        <h2 id="doc-form-title">文書を作る</h2>
+        <h2 id="doc-form-title">文書を作成</h2>
         {!enabled && <FeatureOff reason="文書の作成は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={!enabled || submitting}>
@@ -114,9 +114,9 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
                 {formMessage}
               </p>
             )}
-            {submitError && <ErrorLine error={submitError} what="文書の依頼を送る" />}
+            {submitError && <ErrorLine error={submitError} what="文書を依頼" />}
             <button type="submit" className="primary" data-testid="doc-submit">
-              {submitting ? '送信しています…' : '文書を作る'}
+              {submitting ? '送信中…' : '文書を作成'}
             </button>
           </fieldset>
         </form>

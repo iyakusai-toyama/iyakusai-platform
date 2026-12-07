@@ -130,7 +130,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
         <form className="account-form" onSubmit={submitRegister}>
           <h2>初回登録</h2>
           <p className="hint">
-            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを決めます。<code>/register</code> で届くコードは 5 分、委員会が一斉に送ったコードは DM に書かれた期限まで使えます。
+            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを決めます。<code>/register</code> で届くコードは 5 分、委員会が一斉に送信したコードは DM に書かれた期限まで使えます。
           </p>
           <label>
             ログインID（DM に書かれた iy- で始まる番号）
@@ -239,13 +239,13 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
       {!challenge ? (
         <form className="account-form" onSubmit={send} data-testid="email-login">
           <h2>メールでログイン</h2>
-          <p className="hint">ログイン用に登録したメールアドレスを入れると、そのアドレスにログインコード（8 桁）を送ります。Discord が使えないときも入れます。</p>
+          <p className="hint">ログイン用に登録したメールアドレスを入力すると、そのアドレスにログインコード（8 桁）を送信します。Discord が使えないときも入れます。</p>
           <label>
             メールアドレス
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" required maxLength={254} />
           </label>
           <button type="submit" disabled={busy}>
-            {busy ? '送っています…' : 'コードを送る'}
+            {busy ? '送信中…' : 'コードを送信'}
           </button>
           {error && (
             <p className="status error" role="alert">
@@ -261,7 +261,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
         <form className="account-form" onSubmit={verify} data-testid="email-login-code">
           <h2>コードの入力</h2>
           <p className="status" role="status">
-            {challenge.email} が登録済みのアドレスなら、ログインコードを送りました。メールに書かれた 8 桁を、{until} までにこの画面で入れてください。
+            {challenge.email} が登録済みのアドレスなら、ログインコードを送信しました。メールに書かれた 8 桁を、{until} までにこの画面で入力してください。
           </p>
           <label>
             ログインコード（8 桁）
@@ -275,9 +275,9 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               {error}
             </p>
           )}
-          <p className="hint">届かないときは、迷惑メールのフォルダも見てください。送り直せるのは 1 分ごと、1 時間に 5 回までです。送り直すと、前のコードは使えなくなります。</p>
+          <p className="hint">届かないときは、迷惑メールのフォルダも見てください。再送信できるのは 1 分ごと、1 時間に 5 回までです。再送信すると、前のコードは使えなくなります。</p>
           <button type="button" className="secondary" disabled={busy || wait > 0} onClick={() => send()}>
-            {wait > 0 ? `コードを送り直す（あと ${wait} 秒）` : 'コードを送り直す'}
+            {wait > 0 ? `コードを再送信（あと ${wait} 秒）` : 'コードを再送信'}
           </button>
           <button
             type="button"
@@ -287,7 +287,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               setError(null);
             }}
           >
-            アドレスを入れ直す
+            アドレスを入力し直す
           </button>
         </form>
       )}

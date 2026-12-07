@@ -76,8 +76,8 @@ export function jstDayStartIso(date: string): string {
 /** Why a period is not acceptable, or null. Both empty clears the period. */
 export function periodProblem(startDate: string | null, endDate: string | null): string | null {
   if (startDate === null && endDate === null) return null;
-  if (startDate === null || endDate === null) return '開始日と終了日の両方を入れてください（期間をやめるときは両方を空にします）。';
-  if (!isDateOnly(startDate) || !isDateOnly(endDate)) return '日付は 2026-11-07 のように、実在する日で入れてください。';
+  if (startDate === null || endDate === null) return '開始日と終了日の両方を入力してください（期間を解除するときは両方を空にします）。';
+  if (!isDateOnly(startDate) || !isDateOnly(endDate)) return '日付は 2026-11-07 のように、実在する日で入力してください。';
   if (startDate > endDate) return '終了日は開始日と同じか、それより後にしてください。';
   if (addDays(startDate, DAYOF_LIMITS.periodDays - 1) < endDate) return `期間は ${DAYOF_LIMITS.periodDays} 日までです。`;
   return null;

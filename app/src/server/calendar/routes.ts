@@ -81,7 +81,7 @@ const FEED_TTL_MS = 10 * 60_000;
 
 /** Two dates of a list request, checked and kept within the range the screen may ask for. */
 function checkedRange(from: string, to: string): { from: string; to: string } {
-  if (!isDateOnly(from) || !isDateOnly(to)) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入れてください。');
+  if (!isDateOnly(from) || !isDateOnly(to)) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入力してください。');
   if (from > to) throw new DomainError('validation', '期間は、始まりより後の日を終わりにしてください。');
   if (daysBetween(from, to) > CALENDAR_LIMITS.rangeDaysMax) throw new DomainError('validation', `一度に表示できる期間は ${CALENDAR_LIMITS.rangeDaysMax} 日までです。`);
   return { from, to };
@@ -336,7 +336,7 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     const body = deps.parse(updateBody, request.body);
     const result = store.update(eventId, body.expectedVersion, checked(body.event), user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を読み込み直してから、もう一度変更してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を再読み込みしてから、もう一度変更してください。');
     return { event: view(result, user), history: historyOf(result.id) };
   });
 
@@ -349,7 +349,7 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     if (!(user.canManageAccess || row.createdBy === user.id)) throw new DomainError('forbidden', '予定を削除できるのは、登録した人と権限の管理者だけです。');
     const result = store.delete(eventId, expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を確かめてから削除してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの予定を変更しました。最新の内容を確認してから削除してください。');
     return reply.code(204).send();
   });
 

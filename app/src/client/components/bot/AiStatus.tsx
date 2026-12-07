@@ -226,7 +226,7 @@ function ModelSwitch({ ai, botAlive, onSwitched }: SwitchProps) {
           {busy ? '切り替えています…' : '切り替える'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setOpen(false)}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

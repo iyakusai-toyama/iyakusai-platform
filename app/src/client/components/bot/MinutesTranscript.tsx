@@ -62,7 +62,7 @@ function CheckedNote({ segment }: { segment: TranscriptSegment }) {
   const changed = c.original !== segment.text;
   return (
     <p className="minutes-checked" data-testid="minutes-segment-checked">
-      ✓ {c.ai ? 'AI の案で直しました' : changed ? '直しました' : 'このままで正しいと確かめました'}（{c.byName}・{fmtDate(c.at)}）
+      ✓ {c.ai ? 'AI の案で修正しました' : changed ? '修正しました' : 'このままで正しいことを確認しました'}（{c.byName}・{fmtDate(c.at)}）
       {changed && <span className="minutes-original">AI が聞いた文字: {c.original || '（なし）'}</span>}
     </p>
   );
@@ -119,7 +119,7 @@ function GuessStatus({ m, onSaved }: { m: MinutesDetail; onSaved: (next: Minutes
         : s.status === 'done'
           ? `AI の案：${s.changed} 文に直す案、${s.unchanged} 文は直す所なし（${s.doneAt ? fmtDate(s.doneAt) : ''}）。`
           : `AI の案づくりが途中で止まりました（${count}済み）：${s.error ?? '理由は不明'}`;
-  const label = s?.status === 'failed' ? '続きから作る' : s ? '作り直す' : 'AI の案を作る';
+  const label = s?.status === 'failed' ? '続きから作成' : s ? '作り直す' : 'AI の案を作成';
   return (
     <div className="minutes-guess-status" data-testid="minutes-guess-status">
       <p className={`status ${s?.status === 'failed' ? 'error' : 'info'}`} role={s?.status === 'failed' ? 'alert' : 'status'}>
@@ -196,7 +196,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
         return rest;
       });
       setEditing(null);
-      setNotice(`${fmtOffset(segment.start)} を${text === segment.text ? '確かめました' : '直しました'}。`);
+      setNotice(`${fmtOffset(segment.start)} を${text === segment.text ? '確認しました' : '修正しました'}。`);
       onSaved(next);
       // The next segment to listen to takes the place of this one: the cursor goes on there.
       if (nextFocus !== null) requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>(`[data-input="${nextFocus}"]`)?.focus());
@@ -227,7 +227,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
         aria-pressed={playing === index}
         data-testid="minutes-play"
       >
-        {playing === index ? '■ 止める' : `▶ ${fmtOffset(s.start)}`}
+        {playing === index ? '■ 停止' : `▶ ${fmtOffset(s.start)}`}
       </button>
     ) : (
       <span className="minutes-time">{fmtOffset(s.start)}</span>
@@ -250,7 +250,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
           disabled={saving === index}
         />
         <button type="button" onClick={() => void save(index, nextFocus)} disabled={saving === index} data-testid="minutes-segment-save">
-          {typed === s.text ? 'このままで正しい' : guess !== null && typed === guess ? 'AI の案で確定' : '直して確定'}
+          {typed === s.text ? 'このままで正しい' : guess !== null && typed === guess ? 'AI の案で確定' : '修正して確定'}
         </button>
         {guess !== null && typed !== guess && (
           <button
@@ -302,9 +302,9 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
             {measured
               ? '音声認識の自信が低い文と、AI が要確認とした所だけを並べています。'
               : 'この文字起こしは確からしさを記録する前に作られたため、AI が要確認とした所だけを並べています。'}
-            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '（音声を聞けるのは、録音した人と権限管理者だけです。文字は読んで直せます）' : '（音声は消去済みです。文字は読んで直せます）'}
+            {canPlay ? '▶ でその文だけを再生します。' : m.audio.present ? '（音声を聞けるのは、録音した人と権限管理者だけです。文字は読んで修正できます）' : '（音声は消去済みです。文字は読んで修正できます）'}
             {m.can.check
-              ? '欄の文で確定するときは Enter。AI の案が入っている行は案のまま確定するので、聞いたままが正しいときは Esc で戻してから Enter を押してください。AI の案は前後の発言と用語集からの推測で、AI は音声を聞いていません。聞いて確かめてから確定してください。'
+              ? '欄の文で確定するときは Enter。AI の案が入っている行は案のまま確定するので、聞いたままが正しいときは Esc で戻してから Enter を押してください。AI の案は前後の発言と用語集からの推測で、AI は音声を聞いていません。聞いて確認してから確定してください。'
               : ''}
           </p>
           {(m.can.check || m.suggest) && <GuessStatus m={m} onSaved={onSaved} />}
@@ -319,11 +319,11 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
             </label>
             <label className="bot-check">
               <input type="checkbox" checked={showChecked} onChange={(e) => setShowChecked(e.target.checked)} />
-              確かめた文も出す（{doubtful.length - open.length}）
+              確認した文も出す（{doubtful.length - open.length}）
             </label>
           </div>
           {doubtful.length === 0 && <p className="list-empty">聞き直す所はありません。</p>}
-          {doubtful.length > 0 && shown.length === 0 && <p className="list-empty">聞き直す所はすべて確かめました。</p>}
+          {doubtful.length > 0 && shown.length === 0 && <p className="list-empty">聞き直す所はすべて確認しました。</p>}
           <ol ref={list} className="minutes-check-list">
             {shown.map((r, i) => (
               <li key={r.index} className={`minutes-check-row${r.s.checked ? ' is-checked' : ''}`} data-testid="minutes-doubt-row">
@@ -366,14 +366,14 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
                 <>
                   <MarkedText segment={s} />
                   {s.checked && (
-                    <span className="minutes-checked-mark" title={s.checked.original !== s.text ? `${s.checked.ai ? 'AI の案で直した。' : ''}直す前: ${s.checked.original}` : '確かめた文'}>
+                    <span className="minutes-checked-mark" title={s.checked.original !== s.text ? `${s.checked.ai ? 'AI の案で修正した。' : ''}修正前: ${s.checked.original}` : '確認した文'}>
                       {' '}
                       ✓
                     </span>
                   )}
                   {m.can.check && (
-                    <button type="button" className="quiet minutes-fix" onClick={() => setEditing(i)} aria-label={`${fmtOffset(s.start)} の発言を直す`}>
-                      直す
+                    <button type="button" className="quiet minutes-fix" onClick={() => setEditing(i)} aria-label={`${fmtOffset(s.start)} の発言を修正`}>
+                      修正
                     </button>
                   )}
                 </>

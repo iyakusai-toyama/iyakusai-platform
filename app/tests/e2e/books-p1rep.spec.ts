@@ -149,9 +149,9 @@ test.describe('on a phone (375px, touch)', () => {
     await noSideScroll(page, '科目ごとの内訳');
     await page.getByTestId('ledger-rep-budget-edit').click();
     await expect(page.getByTestId('ledger-rep-budget-form')).toBeVisible();
-    await noSideScroll(page, '予算を直す');
+    await noSideScroll(page, '予算を編集');
     expect(await smallControls(page)).toEqual([]);
-    await page.getByTestId('ledger-rep-budget-form').getByRole('button', { name: 'やめる' }).click();
+    await page.getByTestId('ledger-rep-budget-form').getByRole('button', { name: 'キャンセル' }).click();
 
     await page.getByTestId('ledger-rep-view-cashbook').click();
     await expect(page.getByTestId('ledger-rep-cashbook-row').first()).toBeVisible();
@@ -173,13 +173,13 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(first.getByRole('alert')).toBeVisible();
     await noSideScroll(page, '期首（エラーを出した入力欄）');
     expect(await smallControls(page)).toEqual([]);
-    await first.getByRole('button', { name: 'やめる' }).click();
+    await first.getByRole('button', { name: 'キャンセル' }).click();
     await page.getByTestId('ledger-rep-closed-edit').click();
     await expect(page.getByTestId('ledger-rep-closed-form')).toBeVisible();
     await page.getByTestId('ledger-rep-closed-save').click(); // no reason: refused on the screen, nothing sent
     await expect(page.getByTestId('ledger-rep-closed-form').getByRole('alert')).toBeVisible();
     await noSideScroll(page, '締めの日（エラー）');
     expect(await smallControls(page)).toEqual([]);
-    await page.getByTestId('ledger-rep-closed-form').getByRole('button', { name: 'やめる' }).click();
+    await page.getByTestId('ledger-rep-closed-form').getByRole('button', { name: 'キャンセル' }).click();
   });
 });

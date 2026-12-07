@@ -170,8 +170,8 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
               setPane({ kind: 'claim', id: claim.id });
               setNotice(
                 uploadError
-                  ? `${claim.number} を${pane.kind === 'edit' ? '直して出し直しました' : '申請しました'}。ただし領収書を付けられませんでした（${uploadError}）。下の「写真・PDF を付ける」からもう一度付けてください。`
-                  : `${claim.number} を${pane.kind === 'edit' ? '直して出し直しました' : '申請しました'}。会計課が確認すると「返金待ち」になります。`,
+                  ? `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}。ただし領収書を付けられませんでした（${uploadError}）。下の「写真・PDF を添付」からもう一度付けてください。`
+                  : `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}。会計課が確認すると「返金待ち」になります。`,
               );
             }}
             onCancel={() => setPane(pane.kind === 'edit' ? { kind: 'claim', id: pane.claim.id } : { kind: 'none' })}
@@ -314,7 +314,7 @@ function ClaimForm({
     e.preventDefault();
     if (busy) return;
     if (amountYen === null) {
-      setError({ message: '金額を数字で入れてください（例: 1980）。', field: 'amountYen' });
+      setError({ message: '金額を数字で入力してください（例: 1980）。', field: 'amountYen' });
       return;
     }
     setBusy(true);
@@ -429,10 +429,10 @@ function ClaimForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="claim-submit">
-          {busy ? '送っています…' : editing ? '直して出し直す' : '申請する'}
+          {busy ? '送信中…' : editing ? '修正して再提出' : '申請する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -504,7 +504,7 @@ function ClaimPane({
           {button}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
-          やめる
+          キャンセル
         </button>
       </div>
     </div>
@@ -576,7 +576,7 @@ function ClaimPane({
           ) : (
             <div className="actions">
               <button type="button" disabled={busy || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に入れました。「返金待ち」から返金できます。`)} data-testid="claim-approve">
-                承認して帳簿に入れる
+                承認して帳簿に登録
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setAsking('reject')}>
                 差し戻す…
@@ -631,14 +631,14 @@ function ClaimPane({
                   取り下げる
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
-                  やめる
+                  戻る
                 </button>
               </div>
             </div>
           ) : (
             <div className="actions">
               <button type="button" onClick={() => onEdit(c)}>
-                {c.state === 'rejected' ? '直して出し直す' : '直す'}
+                {c.state === 'rejected' ? '修正して再提出' : '編集'}
               </button>
               <button type="button" className="secondary" onClick={() => setAsking('withdraw')}>
                 取り下げる…

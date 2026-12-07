@@ -29,7 +29,7 @@ async function settings(page: Page, o: { delayMs?: number; failFor?: string } = 
       const body = route.request().postDataJSON() as { kind: string; userId?: string; permissions?: RentalAccessPermission[]; allMembersAdmin?: boolean; expectedRevision: number };
       puts.push(body);
       if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
-      if (body.expectedRevision !== data.revision) return respond({ error: 'conflict', message: '別の管理者が先に変更しました。最新の設定を読み直してから保存してください。' }, 409);
+      if (body.expectedRevision !== data.revision) return respond({ error: 'conflict', message: '別の管理者が先に変更しました。再読み込みしてから保存してください。' }, 409);
       if (o.failFor && body.userId === o.failFor) return respond({ error: 'not_found', message: '利用できるアカウントが見つかりません。' }, 404);
       if (body.kind === 'policy') data.allMembersAdmin = body.allMembersAdmin!;
       else {

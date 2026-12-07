@@ -37,7 +37,7 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
     const body = { title: title.trim(), place: place.trim(), departments: chosen };
     if (!body.title) return setError('決めたことを 1 行で書いてください。');
     if (body.departments.length === 0) return setError('関係する部局を 1 つ以上選んでください（決定事項の台帳の決まりです）。');
-    if (body.departments.some((k) => !DECISION_DEPARTMENT_KEY.test(k))) return setError('一覧にない部局は、英小文字 2〜16 文字の名前で入れてください。');
+    if (body.departments.some((k) => !DECISION_DEPARTMENT_KEY.test(k))) return setError('一覧にない部局は、英小文字 2〜16 文字の名前で入力してください。');
     const key = JSON.stringify(body);
     if (sent.current?.key !== key) sent.current = { key, token: newOperationId() };
     setBusy(true);
@@ -77,7 +77,7 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
           </>
         )}
       </fieldset>
-      <p className="hint">決定事項の台帳に、決めた日「今日」・決めた場「{DAYOF_VENUE_NAME}」で入ります。直す・取り消すときは台帳の画面で行います。</p>
+      <p className="hint">決定事項の台帳に、決めた日「今日」・決めた場「{DAYOF_VENUE_NAME}」で入ります。編集する・取り消すときは台帳の画面で行います。</p>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -85,10 +85,10 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
       )}
       <div className="dayof-form-actions">
         <button type="submit" disabled={busy} data-testid="dayof-decision-submit">
-          {busy ? '記録しています…' : '台帳に記録する'}
+          {busy ? '記録中…' : '台帳に記録する'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

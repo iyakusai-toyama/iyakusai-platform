@@ -100,7 +100,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
       <p className="hint">立替精算の返金の受け取り方です。口座は暗号化して保存し、ご本人と「会計の確定」の権限がある人だけが見られます。</p>
       {unreadable && (
         <p className="status warning" role="note" data-testid="refund-unreadable">
-          前に登録した口座を読み出せませんでした（保存の鍵が変わったため）。お手数ですが、もう一度入れてください。
+          前に登録した口座を読み出せませんでした（保存の鍵が変わったため）。お手数ですが、もう一度入力してください。
         </p>
       )}
       <fieldset className="books-forms">
@@ -155,10 +155,10 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="refund-submit">
-          {busy ? '保存しています…' : '保存する'}
+          {busy ? '保存中…' : '保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

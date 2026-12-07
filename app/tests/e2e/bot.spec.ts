@@ -73,7 +73,7 @@ test('mail: recipient and purpose make a draft sent as a /doc job; the subject a
   const draft = page.getByTestId('mail-draft');
   await expect(draft).toContainText('要記入: 【担当者名】 【氏名】');
   await expect(draft).not.toContainText('✉️'); // the title line repeats the subject; it is not shown twice
-  await expect(page.getByText('作った草案は Discord の #bottest にも投稿されます。')).toBeVisible();
+  await expect(page.getByText('作成した草案は Discord の #bottest にも投稿されます。')).toBeVisible();
   await expect(page.getByRole('link', { name: /メール\.txt をダウンロード/ })).toBeVisible();
 
   // What reached the Bot host: an ordinary /doc job with the labelled request (shared/mailDraft.ts).
@@ -120,7 +120,7 @@ test('mail: the mail being answered is under 詳細; over the limit it is refuse
   await page.getByTestId('mail-purpose').fill('質問への回答');
   await details.locator('summary').click();
   await expect(page.getByLabel('返信先のメール本文')).toBeVisible();
-  await expect(page.locator('#mail-received-hint')).toHaveText('相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送るメールなら空のままにします。');
+  await expect(page.locator('#mail-received-hint')).toHaveText('相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送信するメールなら空のままにします。');
   const long = 'あ'.repeat(801);
   await page.getByTestId('mail-received').fill(long);
   await expect(page.locator('#mail-received-count')).toHaveText('801／800字');
@@ -171,7 +171,7 @@ test('reminders: overdue and today are marked in text, add, done, and delete ask
   await printing.getByRole('button', { name: '削除', exact: true }).click();
   const confirm = page.getByRole('group', { name: '削除の確認' });
   await expect(confirm).toContainText('削除すると元に戻せません');
-  await confirm.getByRole('button', { name: 'やめる' }).click();
+  await confirm.getByRole('button', { name: 'キャンセル' }).click();
   await expect(page.getByTestId('reminder-row')).toHaveCount(2);
   await page.getByTestId('reminder-row').filter({ hasText: '資料を印刷する' }).getByRole('button', { name: '削除', exact: true }).click();
   await page.getByRole('button', { name: '削除する' }).click();
@@ -200,6 +200,24 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
   await created.locator('.bot-return').getByRole('button', { name: '差し戻す', exact: true }).click();
   await expect(page.getByTestId('candidate-notice')).toHaveText('差し戻しました。');
   expect(fake.calls).toContain('POST /candidates/4/return');
+});
+
+// Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
+test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {
+  const fake = await start(page);
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('candidate')).toHaveCount(2);
+  await page.getByLabel('表示', { exact: true }).selectOption('unfiled');
+  await expect(page.getByTestId('candidate')).toHaveCount(1);
+  await expect(page.getByTestId('candidate')).toContainText('会場の備品を確認する');
+  await expect(page.getByTestId('candidate').filter({ hasText: '看板の掲示を依頼する' })).toHaveCount(0);
+  expect(fake.calls.filter((c) => c === 'GET /candidates?state=open').length).toBeGreaterThanOrEqual(2);
+  expect(fake.calls).not.toContain('GET /candidates?state=unfiled');
+  await page.getByTestId('candidate').getByRole('button', { name: '不要' }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('不要として閉じました。');
+  await expect(page.locator('.bot-candidates .empty')).toContainText('未起票の候補はありません。');
+  await page.getByLabel('表示', { exact: true }).selectOption('open');
+  await expect(page.getByTestId('candidate').filter({ hasText: '看板の掲示を依頼する' })).toHaveCount(1);
 });
 
 // Finding candidates is started by hand (2026-12-07): the button in the head, the last run below it, and the list
@@ -258,7 +276,7 @@ test('candidates: no run button from an older Bot; a Bot that cannot start a run
 test('image: the picture is shown with a download; the AI usage is said', async ({ page }) => {
   await start(page);
   await page.goto('/#/bot/image');
-  await expect(page.getByText('画像を作ると、Bot が使う AI の利用量を消費します。')).toBeVisible();
+  await expect(page.getByText('画像を作成すると、Bot が使う AI の利用量を消費します。')).toBeVisible();
   await page.getByLabel('どんな画像か').fill('医薬祭の看板の下絵');
   await page.getByLabel('縦横比').selectOption('16:9');
   await page.getByTestId('image-submit').click();

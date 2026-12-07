@@ -162,16 +162,16 @@ function CsvStatementImport({ onDone, onCancel }: { onDone: (added: number) => v
           </fieldset>
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void send(true)} data-testid="accounting-import-check">
-              {busy && !plan ? '下見を作っています…' : '下見を見る（まだ取り込みません）'}
+              {busy && !plan ? '下見を作成中…' : '下見を見る（まだ取り込みません）'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-              やめる
+              キャンセル
             </button>
           </div>
         </>
       )}
 
-      {plan && <PlanView plan={plan} unit="行目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="列の対応を直す" />}
+      {plan && <PlanView plan={plan} unit="行目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="列の対応を修正" />}
     </div>
   );
 }
@@ -299,7 +299,7 @@ function BankStatementImport({ onDone, onCancel }: { onDone: (added: number) => 
             {busy ? '銀行から読んでいます…' : '銀行から読んで下見を見る（まだ取り込みません）'}
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-            やめる
+            キャンセル
           </button>
         </div>
       )}
@@ -308,7 +308,7 @@ function BankStatementImport({ onDone, onCancel }: { onDone: (added: number) => 
           読んだ口座：{[account.branchName, account.accountTypeName, account.accountNumberLast4 ? `下4桁 ${account.accountNumberLast4}` : null].filter(Boolean).join(' ')}（{plan.dateFrom}〜{plan.dateTo}）
         </p>
       )}
-      {plan && <PlanView plan={plan} unit="件目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="期間を変える" />}
+      {plan && <PlanView plan={plan} unit="件目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="期間を変更" />}
     </div>
   );
 }

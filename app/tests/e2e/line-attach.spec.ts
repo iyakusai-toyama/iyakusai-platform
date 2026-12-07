@@ -90,13 +90,13 @@ test('a broadcast takes several images and a file, the period is chosen, and the
 
   // Back to the form: the images and the file stay; one image can be taken off.
   await preview.getByRole('button', { name: '編集に戻る' }).click();
-  await form.getByRole('button', { name: '画像 1 を外す' }).click();
+  await form.getByRole('button', { name: '画像 1 を削除' }).click();
   await expect(form.getByTestId('line-attach-images').getByRole('img')).toHaveCount(1);
   await expect(form.getByTestId('line-attach-files')).toContainText('出展要項.pdf');
   // On a phone: no sideways scroll, and the 外す buttons are big enough to tap.
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  const remove = await form.getByRole('button', { name: '出展要項.pdf を外す' }).boundingBox();
+  const remove = await form.getByRole('button', { name: '出展要項.pdf を削除' }).boundingBox();
   expect(remove!.height).toBeGreaterThanOrEqual(24);
   await form.getByTestId('line-attach-images').scrollIntoViewIfNeeded();
   await page.screenshot({ path: '.tmp/line-attach-mobile.png' });

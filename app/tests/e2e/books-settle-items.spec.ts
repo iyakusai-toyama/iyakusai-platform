@@ -148,7 +148,7 @@ test('取り消す asks for a reason before anything is sent; 会計を見る se
   await expect(form.getByTestId('ledger-rep-void-reason')).toBeFocused();
   await form.getByTestId('ledger-rep-void-confirm').click();
   await expect(form.getByRole('alert')).toContainText('取り消す理由を書いてください');
-  await form.getByRole('button', { name: 'やめる' }).click();
+  await form.getByRole('button', { name: '戻る' }).click();
   await expect(form).toHaveCount(0);
   await expect(row.getByTestId('ledger-rep-void')).toBeFocused();
   // Nothing was written.
@@ -182,7 +182,7 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(settle.getByRole('alert')).toBeVisible();
     await noSideScroll(page, '清算済にする（エラー）');
     expect(await smallControls(page)).toEqual([]);
-    await settle.getByRole('button', { name: 'やめる' }).tap();
+    await settle.getByRole('button', { name: 'キャンセル' }).tap();
 
     await row.getByTestId('ledger-rep-void').tap();
     const withdraw = page.getByTestId('ledger-rep-void-form');
@@ -190,7 +190,7 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(withdraw.getByRole('alert')).toBeVisible();
     await noSideScroll(page, '取り消す（エラー）');
     expect(await smallControls(page)).toEqual([]);
-    await withdraw.getByRole('button', { name: 'やめる' }).tap();
+    await withdraw.getByRole('button', { name: '戻る' }).tap();
     await expect(withdraw).toHaveCount(0);
   });
 });

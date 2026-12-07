@@ -112,7 +112,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
                           }}
                           data-testid="ledger-rep-opening-edit"
                         >
-                          {a.onDate === null ? '期首を入れる' : '直す'}
+                          {a.onDate === null ? '期首を入力' : '編集'}
                         </button>
                       )}
                     </div>
@@ -156,7 +156,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
                     }}
                     data-testid="ledger-rep-closed-edit"
                   >
-                    締めの日を変える
+                    締めの日を変更
                   </button>
                 </div>
               )}
@@ -182,7 +182,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
     if (busy) return;
     const amountYen = parseSignedYen(amount);
     if (amountYen === null) {
-      setError({ message: '残高は円の整数で入れてください（例：120000。マイナスは先頭に −）。', field: 'amountYen', conflict: false });
+      setError({ message: '残高は円の整数で入力してください（例：120000。マイナスは先頭に −）。', field: 'amountYen', conflict: false });
       return;
     }
     if (changing && reason.trim() === '') {
@@ -237,17 +237,17 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
           {error.message}
           {error.conflict && (
             <button type="button" className="secondary" onClick={onConflict}>
-              読み込み直す
+              再読み込み
             </button>
           )}
         </div>
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="ledger-rep-opening-save">
-          {busy ? '保存しています…' : '期首を保存する'}
+          {busy ? '保存中…' : '期首を保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -269,7 +269,7 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
     setError(null);
     try {
       const next = await api<LedgerOpenings>('PUT', '/api/books/ledger/closed-through', { closedThrough, expected: current, reason });
-      onSaved(next, closedThrough === null ? '締めを外しました。' : `${closedThrough} まで締めました。`);
+      onSaved(next, closedThrough === null ? '締めを解除しました。' : `${closedThrough} まで締めました。`);
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.message, conflict: f.conflict });
@@ -299,22 +299,22 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
           {error.message}
           {error.conflict && (
             <button type="button" className="secondary" onClick={onConflict}>
-              読み込み直す
+              再読み込み
             </button>
           )}
         </div>
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="ledger-rep-closed-save">
-          {busy ? '保存しています…' : `${through} まで締める`}
+          {busy ? '保存中…' : `${through} まで締める`}
         </button>
         {current && (
           <button type="button" className="secondary" disabled={busy} onClick={() => void send(null)} data-testid="ledger-rep-closed-open">
-            締めを外す
+            締めを解除
           </button>
         )}
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

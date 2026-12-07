@@ -127,15 +127,15 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
                 (removing === r.id ? (
                   <span className="actions">
                     <button type="button" className="danger" disabled={busy} onClick={() => void remove(r.id)}>
-                      外す
+                      削除
                     </button>
                     <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
-                      やめる
+                      キャンセル
                     </button>
                   </span>
                 ) : (
                   <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(r.id)}>
-                    外す…
+                    削除…
                   </button>
                 ))}
             </li>
@@ -145,7 +145,7 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
       {canChange && (
         <div className="books-upload">
           <label className={`button secondary ${busy || full ? 'disabled' : ''}`}>
-            {busy ? '送っています…' : '写真・PDF を付ける'}
+            {busy ? '送信中…' : '写真・PDF を添付'}
             <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple disabled={busy || full} onChange={(e) => void add(e.target.files)} className="sr-only" />
           </label>
           <span className="hint">{full ? `${BOOKS_LIMITS.receipts} 枚まで付いています。` : `JPEG・PNG・WebP・PDF、1 枚 ${BOOKS_LIMITS.receiptBytes / 1024 / 1024} MB まで・${BOOKS_LIMITS.receipts} 枚まで`}</span>
@@ -177,8 +177,8 @@ export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: Fi
             <li key={`${f.name}:${f.size}:${f.lastModified}:${i}`}>
               <span className="books-picked-name">{f.name}</span>
               <span className="hint">{kb(f.size)}</span>
-              <button type="button" className="secondary" onClick={() => onFiles(files.filter((_, j) => j !== i))} aria-label={`${f.name} を外す`}>
-                外す
+              <button type="button" className="secondary" onClick={() => onFiles(files.filter((_, j) => j !== i))} aria-label={`${f.name} を削除`}>
+                削除
               </button>
             </li>
           ))}
@@ -186,7 +186,7 @@ export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: Fi
       )}
       <div className="books-upload">
         <label className={`button secondary ${full ? 'disabled' : ''}`}>
-          {files.length > 0 ? '写真・PDF を足す' : '写真・PDF を選ぶ'}
+          {files.length > 0 ? '写真・PDF を追加' : '写真・PDF を選ぶ'}
           <input
             ref={input}
             type="file"

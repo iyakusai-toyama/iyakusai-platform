@@ -221,7 +221,7 @@ function ActivePanel({ board, data, tasks }: { board: DayOfBoardState; data: Day
           <h3 id="dayof-board-title">本部からの連絡{open.length > 0 ? `（${open.length} 件）` : ''}</h3>
           {data.canPost && !writing && (
             <button type="button" onClick={() => setWriting(true)} data-testid="dayof-write">
-              連絡を書く
+              連絡を作成
             </button>
           )}
         </div>
@@ -424,7 +424,7 @@ function PostRow({
         {fresh && <span className="dayof-tag dayof-tag-new">新着</span>}
         <span className="row-sub">
           {meta}
-          {post.edited && '・直しあり'}
+          {post.edited && '・編集あり'}
           {post.staffVisible && '・臨時スタッフにも表示'}
         </span>
       </div>
@@ -448,7 +448,7 @@ function PostRow({
           )}
           {post.status === 'open' && post.canEdit && (
             <button type="button" className="quiet" disabled={busy} onClick={onEdit}>
-              直す
+              編集
             </button>
           )}
           {post.status !== 'withdrawn' && post.canEdit && (
