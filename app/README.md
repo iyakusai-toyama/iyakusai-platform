@@ -99,6 +99,7 @@ npm run test:e2e    # ブラウザの試験（Playwright の Chromium。ビル�
 - 掲示板：[docs/bulletin.md](docs/bulletin.md)（委員へのお知らせ・表示対象の部局・掲載期間・ホームの新着）
 - パスワード帳：[docs/vault.md](docs/vault.md)（委員会のアカウントの ID とパスワード。区分ごとに部局と人で見られる人を決める・パスワードの入れ直し・記録・紙の控え）
 - 印刷：[docs/print.md](docs/print.md)（長いPDFを小分けに印刷・大判ポスターの分割（GATCHAN を `/gatchan/`）・封筒の宛名印刷（封筒印刷ツールを `/envelope/`）。どちらもログインした委員に配る。PDF と宛名はブラウザの中だけで扱う）
+- ロールと部署：[docs/department-roles.md](docs/department-roles.md)（Discord のロールをどの部署として扱うか。マスター管理者が画面で決める・保存前に部署が変わる委員を出す・前の版に戻すときの注意）。部署の割り振り（アプリの中の名簿）は [docs/assignments.md](docs/assignments.md)
 - 年度の切り替え：[docs/rollover.md](docs/rollover.md)（団体と毎年の予定を次の年度へ写す・未完了のタスク・権限の棚卸し・引き継ぎの資料）
 - サーバーの状態：[docs/system-status.md](docs/system-status.md)（委員全員。設定の項目と PC のヘッダー。CPU・メモリ・ディスク・負荷・稼働時間と、注意の目安）
 - 2026-11-04 の新機能を本番に出すとき：[docs/rollout-20261104.md](docs/rollout-20261104.md)（新しい保存ファイル・設定・Bot の突き合わせ・入れ替えと切り戻しの順番）

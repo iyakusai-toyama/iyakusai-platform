@@ -250,7 +250,7 @@ interface Candidate {
   roster: {                    // 担当の案に使ってよい人（0..80）。在籍中で、閲覧だけでない委員
     id: string;                // タスク API のユーザー ID（discord-<ID>）
     name: string;              // ..40
-    departments: string[];     // 所属（Discord のロール × discord-auth.json の departmentRoleIds を部局キーにしたもの）
+    departments: string[];     // 所属（Discord のロール × ロールと部署の対応表を部局キーにしたもの。対応表は設定 › ロールと部署、保存前は discord-auth.json の departmentRoleIds）
     lead: number; helper: number; overdue: number;   // 未完了の主担当・副担当・期限超過の件数
     history: string[];         // 担当したことのあるタスクの部局キー（完了も含む）
   }[];

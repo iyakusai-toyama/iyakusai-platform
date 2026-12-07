@@ -7,6 +7,7 @@ import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type Session
 import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import { installAccount, type AccountRuntime } from '../account/http.js';
+import { registerDepartmentRoleRoutes } from '../discord-auth/department-roles-routes.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -628,15 +629,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // 部署の割り振り (2026-12-04): the master administrators (マスター管理者) only keep which 部・課 each member is in; the
   // other access administrators are answered 404 like everyone else. Without the Discord login there are no masters,
   // and the demo's administrator stands in. The members listed are the notice board's. The roles are not changed.
+  const isMasterManager = (user: User, request: FastifyRequest): boolean => {
+    if (!user.canManageAccess || !isBoardMember(user)) return false;
+    if (!discordApi) return true;
+    const session = discordApi.currentSession(request);
+    if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
+    return options.discord!.service.isMasterAccount(session.discordUserId);
+  };
   registerAssignmentsRoutes(app, options.assignments ?? null, {
     requireUser,
-    isManager: (user, request) => {
-      if (!user.canManageAccess || !isBoardMember(user)) return false;
-      if (!discordApi) return true;
-      const session = discordApi.currentSession(request);
-      if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
-      return options.discord!.service.isMasterAccount(session.discordUserId);
-    },
+    isManager: isMasterManager,
     members: () =>
       (discordApi ? discordApi.listUsers() : store.current.users)
         .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
@@ -645,6 +647,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clock,
     parse,
   });
+  // ロールと部署 (2026-12-07): the table of roles and departments, for the same master administrators. Only with
+  // the Discord login (no roles otherwise); the candidates are the departments 部署の割り振り uses.
+  if (discordApi && options.discord) {
+    const discord = options.discord;
+    const sessions = discordApi;
+    registerDepartmentRoleRoutes(app, {
+      requireUser,
+      isManager: isMasterManager,
+      discordUserIdOf: (request) => sessions.currentSession(request)?.discordUserId ?? null,
+      service: discord.service,
+      rosterName: (uid) => discord.names.nameOf(uid),
+      assignedDepartments: () => (options.assignments?.units() ?? []).filter((u) => !u.retired).map((u) => u.name),
+      parse,
+    });
+  }
   // パスワード帳 (2026-11-23): committee members as for the notice board, with the time the password was last typed on
   // this device (see vault/routes.ts). Only with the Discord login or the demo: the other sign-ins have no such time.
   const vault = options.vault ?? null;

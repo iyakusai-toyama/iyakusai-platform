@@ -34,7 +34,7 @@ type Write = (key: string, send: (expectedVersion: number) => Promise<Assignment
  * leaves the list. Saved the same way as the access managers: the server's answer replaces the whole screen, one write
  * at a time, and a conflict reloads. Nothing here changes the Discord roles.
  */
-export function AssignmentsPanel({ onAvailable }: { onAvailable?: (available: boolean) => void }) {
+export function AssignmentsPanel({ onAvailable, rolesListed = false }: { onAvailable?: (available: boolean) => void; rolesListed?: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -98,6 +98,12 @@ export function AssignmentsPanel({ onAvailable }: { onAvailable?: (available: bo
       <h3 id="assignments-title">部署の割り振り</h3>
       <p className="hint">
         部・局・課と役職の一覧、委員の所属と役職をこのアプリで決めます。ひとりが複数の部署・役職を兼ねられます。変えられるのはマスター管理者だけです。Discord のロールは変わりません（アプリの権限はこれまでどおりロールで決まります）。
+        {rolesListed && (
+          <>
+            {' '}
+            どの Discord のロールをどの部署として扱うかは「<a href="#/settings/roles">ロールと部署</a>」で決めます。
+          </>
+        )}
       </p>
       <LoadStatus loader={loaded} what="部署の割り振り" compact />
       {message && (
