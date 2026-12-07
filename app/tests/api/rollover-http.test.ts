@@ -296,7 +296,7 @@ describe('step 1: organizations', () => {
     const undo = await call(ADMIN, 'POST', `/api/rollover/runs/${first.json.run.id}/undo`, {});
     expect(undo.status).toBe(200);
     expect(undo.json.removed).toEqual(['合成医療']);
-    expect(undo.json.kept).toEqual([{ name: '合成薬局', reason: expect.stringContaining('メールを送った記録がある') }]);
+    expect(undo.json.kept).toEqual([{ name: '合成薬局', reason: expect.stringContaining('メールを送信した記録がある') }]);
     expect(orgs.allOfYear(2027).map((r) => r.data.name)).toEqual(['合成薬局']);
     expect(orgs.history(copy.id).map((h) => h.action)).toEqual(['mail_sent', 'created']);
   });

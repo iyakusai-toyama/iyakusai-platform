@@ -261,7 +261,7 @@ export function OrganizationDetail({
         ) : org.contactEmail ? (
           threads ? (
             threads.threads.length === 0 ? (
-              <p className="hint">{threads.address} のメールは見つかりませんでした（先頭 10 件まで、あなたが読めるメールの中で探しています）。</p>
+              <p className="hint">{threads.address} のメールは見つかりませんでした（先頭 10 件まで、あなたが読めるメールの中で検索しています）。</p>
             ) : (
               <ul className="orgs-mail-list">
                 {threads.threads.map((t) => (
@@ -274,7 +274,7 @@ export function OrganizationDetail({
             )
           ) : (
             <button type="button" className="secondary" onClick={() => void loadThreads()}>
-              {org.contactEmail} のメールを探す
+              {org.contactEmail} のメールを検索
             </button>
           )
         ) : (
@@ -298,7 +298,7 @@ export function OrganizationDetail({
               {h.changed.length > 0 && <span className="history-meta">{h.changed.join('・')} を変えました</span>}
               {h.mail && (
                 <span className="history-meta">
-                  「{h.mail.subject}」を {h.mail.sent} 通送りました
+                  「{h.mail.subject}」を {h.mail.sent} 通送信しました
                 </span>
               )}
               {h.payment && <span className="history-meta">{h.payment.text}</span>}
@@ -605,13 +605,13 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
               {draft.contact.email && <> · {draft.contact.email}</>}
             </span>
             <button type="button" className="secondary" onClick={() => set('contact', null)}>
-              結びを外す
+              結びを解除
             </button>
           </div>
         ) : (
           <>
             <label>
-              <span className="hint">連絡先を名前・組織・アドレスで探す</span>
+              <span className="hint">連絡先を名前・組織・アドレスで検索</span>
               <input
                 value={contactQuery}
                 onChange={(e) => {

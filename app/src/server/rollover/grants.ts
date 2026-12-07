@@ -230,7 +230,7 @@ export function rentalSource(store: RentalStore, allMembersAdmin: boolean): Gran
 
 /** The note for rental when every member is a rental administrator by the setting (not a grant of anyone). */
 export function rentalPolicyNote(store: RentalStore, allMembersAdmin: boolean): string | null {
-  return new RentalAccess(store, allMembersAdmin).policy().allMembersAdmin ? '物品は、設定の「物品の権限」の「全員設定」がオンのため、委員全員が物品管理者です。外すときは、設定の「物品の権限」の「全員設定」で切り替えます。' : null;
+  return new RentalAccess(store, allMembersAdmin).policy().allMembersAdmin ? '物品は、設定の「物品の権限」の「全員設定」がオンのため、委員全員が物品管理者です。解除するときは、設定の「物品の権限」の「全員設定」で切り替えます。' : null;
 }
 
 /** The access administrators: decided by the Discord roles and the operator's settings, so listed but not removable here. */
