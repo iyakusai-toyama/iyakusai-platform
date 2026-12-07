@@ -92,7 +92,7 @@ test('a master fills in the members without a name one after another, and each r
   const panel = page.getByTestId('member-names');
   await expect(panel.getByRole('heading', { name: '委員の氏名' })).toBeVisible();
   await expect(page.getByTestId('settings-section-names')).toBeVisible();
-  await expect(page.getByTestId('member-names-source')).toContainText('サーバーの名簿ファイルの初めの値');
+  await expect(page.getByTestId('member-names-source')).toContainText('初期値');
   await expect(page.getByTestId('member-names-unnamed')).toContainText('名前のない委員が 2 人います');
   const first = page.getByTestId('member-names-first');
   await expect(first.locator('li')).toHaveCount(2);

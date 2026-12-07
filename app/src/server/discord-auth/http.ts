@@ -99,7 +99,7 @@ const isApi = (request: FastifyRequest) => routeStartsWith(request, '/api/');
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof CardAuthError) {
     const messages = {
-      card_rejected: 'この委員カードは使えません。未有効化・期限切れ・停止済みの可能性があります。パスワードでログインするか、発行担当に確認してください。',
+      card_rejected: 'この委員カードは使えません。パスワードでログインするか、発行担当に確認してください。',
       device_required: 'このブラウザでは、初回の本人確認が必要です。パスワードでログインし、設定の「委員カード」でこの端末を登録してから、もう一度カードにタッチしてください。',
       account_switch: '別のアカウントでログイン中です。入力中の内容を保存してから、カードのアカウントに切り替えてください。',
       card_forbidden: '設定を変更するには、パスワードを入力して本人確認してください。カードの発行・有効化は共通システムの権限管理者が行います。',

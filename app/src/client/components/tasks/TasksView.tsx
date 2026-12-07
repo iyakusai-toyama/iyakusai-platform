@@ -309,7 +309,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     return (
       <main className="main tasks-main">
         <p className="status info" data-testid="tasks-disabled">
-          このサーバーではタスク機能（委員会タスク管理）が設定されていません。受信箱は通常どおり使えます。
+          タスク機能は有効になっていません。
         </p>
       </main>
     );
@@ -318,7 +318,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     return (
       <main className="main tasks-main">
         <p className="status info" data-testid="tasks-unbound">
-          このアカウントにはタスク機能の権限がありません（委員会タスクの利用者として登録されていません）。
+          タスク機能の権限がありません。
         </p>
       </main>
     );
@@ -743,10 +743,10 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
                 </button>
               </>
             ) : statuses.length === 0 ? (
-              <p>表示する状態が選ばれていません。見たい状態にチェックを入れてください。</p>
+              <p>表示する状態を選んでください。</p>
             ) : filtered ? (
               <>
-                <p>条件に合うタスクはありません。検索や絞り込みを変えてください。</p>
+                <p>条件に一致するタスクはありません。</p>
                 <button type="button" className="secondary" onClick={clearAll}>
                   絞り込みを解除
                 </button>
@@ -760,7 +760,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
               </>
             ) : (
               <p>
-                {multi && selection.length > 1 ? '選んだ部局' : 'この部署'}のタスクはまだありません。{canCreate ? '「＋ 新しいタスク」から登録できます。' : ''}
+                {multi && selection.length > 1 ? '選んだ部局' : 'この部署'}のタスクはまだありません。
               </p>
             )}
           </div>
@@ -944,7 +944,7 @@ function DepartmentOverview({
     <div className="department-overview" data-testid="department-overview">
       <header className="detail-head">
         <h2>{name}の概要</h2>
-        <p className="hint">一覧からタスクを選ぶと、ここに詳細が出ます。数字を押すと、その条件で一覧を絞り込みます。</p>
+        <p className="hint">数字を押すと、その条件で一覧を絞り込みます。</p>
       </header>
       {tasks.length === 0 ? (
         <p className="empty">この部局のタスクはまだありません。</p>
@@ -1090,7 +1090,7 @@ function CreateTaskForm({
     <form className="task-create" onSubmit={(e) => void submit(e)} aria-label="新しいタスク">
       <header className="detail-head">
         <h2 className="thread-title">新しいタスク</h2>
-        <p className="hint">{departmentName ? `${departmentName}に登録します。` : ''}タイトルだけでも登録できます。担当者や内容は、あとから変えられます。</p>
+        <p className="hint">{departmentName ? `${departmentName}に登録します。` : ''}タイトルだけでも登録できます。</p>
       </header>
       <div className="form-grid">
         <label className="field-wide">

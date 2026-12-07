@@ -125,7 +125,7 @@ export function EventForm({
       }
       onSaved(res.event);
     } catch (err) {
-      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。入力した内容は残しています。確認して、もう一度保存してください。');
+      await failed(err, 'ほかの人が先に変更しました。最新の内容を確認して、もう一度保存してください（入力内容は残っています）。');
     } finally {
       setBusy(false);
     }
@@ -140,7 +140,7 @@ export function EventForm({
       onDeleted();
     } catch (err) {
       setConfirming(false);
-      await failed(err, 'ほかの人が先に変更しました。最新の内容を読み込みました。確認してから、もう一度削除してください。');
+      await failed(err, 'ほかの人が先に変更しました。最新の内容を確認して、もう一度削除してください。');
     } finally {
       setBusy(false);
     }

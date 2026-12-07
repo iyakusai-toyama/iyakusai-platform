@@ -65,9 +65,9 @@ export function LoginActivityPanel() {
         <>
           <p className="hint">
             制限: 1 アカウントあたり 10 分に {data.limits.accountTriesPer10Min} 回・24 時間にパスワードの誤り {data.limits.accountFailuresPerDay} 回まで。
-            同じ接続元からの失敗は {data.limits.clientWindowMinutes} 分に {data.limits.clientFailures} 回まで（ログインと登録で別々）。パスワードや登録コードそのものは記録していません。
+            同じ接続元からの失敗は {data.limits.clientWindowMinutes} 分に {data.limits.clientFailures} 回まで。
           </p>
-          <p className="hint">最後のアクセスは、ログインしたままの端末からアプリを最後に使った時刻です（開いている画面の自動の読み込みも含みます）。記録は 5 分おきなので、最大 5 分ほど前の時刻が出ます。</p>
+          <p className="hint">最後のアクセスは、アプリを最後に使った時刻です（5 分ほどずれることがあります）。</p>
           <button type="button" className="secondary" onClick={() => setRefresh((n) => n + 1)}>
             更新
           </button>

@@ -39,7 +39,7 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
   const gone = (prefix: string, ids: string[] = []) => result?.at.startsWith(prefix) && !ids.includes(result.at.slice(prefix.length)) ? resultAt(result.at) : null;
   const enroll = (e: FormEvent) => {
     e.preventDefault();
-    void run('enroll', async () => { await api('POST', '/api/auth/cards/device', { label, ...proof() }); }, 'このブラウザを登録しました。次回から委員カードをタッチしてログインできます。');
+    void run('enroll', async () => { await api('POST', '/api/auth/cards/device', { label, ...proof() }); }, 'このブラウザを登録しました。');
   };
   const issue = (e: FormEvent) => {
     e.preventDefault();
@@ -47,10 +47,10 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
   };
   return <section className="card-settings" aria-label="委員カード">
     <h3>委員カード</h3>
-    <p>初回だけ本人確認して、このブラウザを登録します。以後はPCの読取機やスマホへのタッチでログインできます。</p>
+    <p>このブラウザを登録すると、委員カードのタッチでログインできます。</p>
     <LoadStatus loader={data} what="委員カードの設定" />
     <label>本人確認用パスワード<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} /></label>
-    <p className="hint">パスワードでログインしてから5分以内なら空欄で登録できます。共有PCでは、使う人ごとに一度登録してください。ブラウザのデータを削除した場合は再登録が必要です。</p>
+    <p className="hint">パスワードでログインしてから5分以内なら空欄で登録できます。共有PCでは、使う人ごとに登録してください。</p>
     <form onSubmit={enroll} className="account-form">
       <h4>このブラウザ</h4>
       <p>{data.data?.deviceRegistered ? '登録済みです（180日間有効）。' : '未登録です。'}</p>
@@ -68,7 +68,7 @@ export function CardSettingsPanel({ admin, onChanged }: { admin: boolean; onChan
     {!data.data?.cards.length && <p>まだ発行されていません。</p>}
     {data.data?.cards.map(c => <div className="card-list-row" key={c.id}>
       <div><strong>{c.label}</strong><p>{admin && `${data.data?.people.find(p => p.account === c.account)?.name ?? c.account} ／ `}{states[c.state]}</p><p className="hint">期限 {date(c.expiresAt)}{c.lastUsedAt ? ` ／ 最終利用 ${date(c.lastUsedAt)}` : ''}</p>{resultAt(`card:${c.id}`)}</div>
-      {(c.state === 'active' || c.state === 'pending') && <button type="button" className="secondary" disabled={!!busy[`card:${c.id}`]} onClick={() => void run(`card:${c.id}`, async () => { await api('POST', '/api/auth/cards/revoke', { id: c.id }); if (issued?.id === c.id) setIssued(null); }, 'カードを停止しました。再発行する場合は新しいカードを発行してください。')}>{busy[`card:${c.id}`] ? '処理中…' : 'カードを停止'}</button>}
+      {(c.state === 'active' || c.state === 'pending') && <button type="button" className="secondary" disabled={!!busy[`card:${c.id}`]} onClick={() => void run(`card:${c.id}`, async () => { await api('POST', '/api/auth/cards/revoke', { id: c.id }); if (issued?.id === c.id) setIssued(null); }, 'カードを停止しました。')}>{busy[`card:${c.id}`] ? '処理中…' : 'カードを停止'}</button>}
     </div>)}
     {gone('card:', data.data?.cards.map(c => c.id))}
     {admin && <form onSubmit={issue} className="account-form">

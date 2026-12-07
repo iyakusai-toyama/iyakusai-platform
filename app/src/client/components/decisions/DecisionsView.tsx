@@ -77,7 +77,7 @@ export function DecisionsView({ decisionId, creating, prefill }: Props) {
       <main className="main decisions-page" aria-labelledby="decisions-title">
         <h2 id="decisions-title">決定事項</h2>
         <p className="status error" role="alert">
-          決定事項は、このサーバーでは使えないか、委員だけが使えます。
+          決定事項は使えません。
         </p>
       </main>
     );
@@ -162,7 +162,7 @@ function DecisionList({ departments, selectedId, canRegister, refresh }: { depar
           </a>
         )}
       </div>
-      <p className="hint">議論の場とは別に、決まったことをここに残します。変更は古い決定を残し、新しい決定で置き換えます。</p>
+      <p className="hint">決まったことを記録します。変更しても古い決定は残ります。</p>
 
       <form className="decision-filters" role="search" aria-label="決定事項を検索" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
@@ -217,7 +217,7 @@ function DecisionList({ departments, selectedId, canRegister, refresh }: { depar
       {page && page.total === 0 && (
         <div className="empty-state">
           {filtered ? (
-            <p>条件に合う決定事項はありません。条件をゆるめてください。</p>
+            <p>条件に一致する決定事項はありません。</p>
           ) : (
             <>
               <p>まだ決定事項はありません。</p>

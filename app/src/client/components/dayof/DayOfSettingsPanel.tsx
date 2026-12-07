@@ -29,7 +29,7 @@ export function DayOfSettingsPanel({ onAvailable }: { onAvailable?: (available: 
   return (
     <section className="admin dayof-settings" aria-labelledby="dayof-settings-title" data-testid="dayof-settings">
       <h3 id="dayof-settings-title">当日の欄</h3>
-      <p className="hint">決めた期間（日本時間）のあいだだけ、ホームのいちばん上に「当日」の欄が出ます。本部からの連絡・今日決めたこと・今日の予定・物品の状況をまとめて出します。</p>
+      <p className="hint">決めた期間のあいだ、ホームのいちばん上に、本部からの連絡・今日決めたこと・今日の予定・物品の状況をまとめた「当日」の欄が出ます。</p>
       <LoadStatus loader={loader} what="当日の設定" compact />
       {data && (
         <>
@@ -119,11 +119,11 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
           <input id={`${id}-end`} type="date" value={endDate} min={startDate || undefined} max={startDate ? addDays(startDate, DAYOF_LIMITS.periodDays - 1) : undefined} onChange={(e) => setEndDate(e.target.value)} />
         </label>
       </div>
-      <p className="hint">日付は日本時間で、両端の日を含みます。期間を解除するときは両方を空にして保存します（連絡や記録は消えません）。</p>
+      <p className="hint">日付は日本時間で、両端の日を含みます。期間を解除するときは、両方を空にして保存してください。</p>
       <label htmlFor={`${id}-rules`}>決め方（誰が何を決めるか。当日の欄のいちばん上に出ます）</label>
       <textarea id={`${id}-rules`} rows={5} value={rules} onChange={(e) => setRules(e.target.value)} aria-describedby={`${id}-rules-hint`} />
       <span id={`${id}-rules-hint`} className={`hint ${length > DAYOF_LIMITS.rules ? 'dayof-over' : ''}`}>
-        改行だけが使えます（太字や箇条書きの記号はそのまま文字として出ます）。{length}／{DAYOF_LIMITS.rules} 字
+        改行だけが使えます。{length}／{DAYOF_LIMITS.rules} 字
       </span>
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'}>
@@ -181,7 +181,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
   return (
     <section className="grant-section" aria-labelledby="dayof-posters-title">
       <h4 id="dayof-posters-title">当日の発信者（連絡板に投稿できる人）</h4>
-      <p className="hint">権限の管理者はいつも書けます。ほかに投稿できる人を、部局ごとか委員ごとに選びます。読むのはログインした委員全員です（臨時スタッフは、発信者が「臨時スタッフにも見せる」にした連絡だけを物品貸出の画面で読めます）。</p>
+      <p className="hint">権限管理者はいつでも投稿できます。ほかに投稿できる人を、部局ごとか委員ごとに選びます。</p>
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'}>
           {message.text}
@@ -228,7 +228,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
                     <span className="row-main">{p.displayName}</span>
                     <span className="row-sub">{p.roleLabel}</span>
                   </span>
-                  <span className="hint">権限の管理者（いつも書けます）</span>
+                  <span className="hint">権限管理者（いつでも投稿できます）</span>
                 </li>
               );
             }

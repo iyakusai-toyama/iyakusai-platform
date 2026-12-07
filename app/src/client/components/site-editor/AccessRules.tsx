@@ -130,7 +130,7 @@ export function ScopeRules({
   return (
     <section className="site-scopes" aria-labelledby="site-scopes-title" data-testid="site-scopes">
       <h4 id="site-scopes-title">範囲ごとに分ける</h4>
-      <p className="hint">分けた範囲には、その範囲で選んだ人だけが効きます（上の「編集できる人」「公開できる人」は効きません）。分けていない範囲は上のとおりです。権限管理者は、どの範囲も書くことと公開ができます。</p>
+      <p className="hint">分けた範囲は、その範囲で選んだ人だけが編集・公開できます。権限管理者は、どの範囲も編集と公開ができます。</p>
       <ul className="site-scope-list">
         {rows.map(({ scope, label, gone }) => {
           const rule = scopes[scope];
@@ -178,13 +178,13 @@ export function ScopeRules({
       {types.state === 'loading' && <p className="status loading">データの型を読み込んでいます…</p>}
       {types.state === 'error' && (
         <p className="status error">
-          編集サーバーにつながらないため、データの型を読み込めませんでした。記事・ページ・共通の部分は分けられます。
+          データの型を読み込めませんでした。記事・ページ・共通の部分は分けられます。
           <button type="button" className="secondary" onClick={types.retry}>
             再読み込み
           </button>
         </p>
       )}
-      {types.state === 'ok' && declared.length === 0 && <p className="hint" data-testid="site-scopes-no-types">データの型ごとに分けるには、編集サーバーに型の宣言（types.json）が要ります。今は型が無いので、記事・ページ・共通の部分だけを分けられます。</p>}
+      {types.state === 'ok' && declared.length === 0 && <p className="hint" data-testid="site-scopes-no-types">データの型が無いため、記事・ページ・共通の部分だけを分けられます。</p>}
     </section>
   );
 }

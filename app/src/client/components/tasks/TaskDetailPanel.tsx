@@ -307,7 +307,7 @@ export function TaskDetailPanel({
                 )}
               </h3>
               {childTasks.length === 0 ? (
-                <p className="hint">子タスクはありません。大きな仕事は子タスクに分けると、だれが何をどこまで進めたかが見えます。</p>
+                <p className="hint">子タスクはありません。</p>
               ) : (
                 <ul className="task-child-list">
                   {childTasks.map((c) => {
@@ -621,7 +621,7 @@ function TaskFields({
                   </option>
                 ))}
               </select>
-              {hasChildren && <p id="task-parent-hint" className="hint">子タスクがあるタスクは、ほかのタスクの下に入れられません（親子は 1 段までです）。</p>}
+              {hasChildren && <p id="task-parent-hint" className="hint">子タスクがあるタスクは、ほかのタスクの下に入れられません。</p>}
             </Field>
           )}
         </div>
@@ -650,7 +650,7 @@ function TaskFields({
       </section>
       {unsaved.length > 0 && (
         <p className="unsaved-bar" role="status" data-testid="task-unsaved">
-          未保存の変更: {unsaved.join('・')}（項目ごとの「保存」を押すと保存します）
+          未保存の変更: {unsaved.join('・')}
         </p>
       )}
     </div>

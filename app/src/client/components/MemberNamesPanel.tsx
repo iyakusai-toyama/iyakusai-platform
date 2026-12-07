@@ -131,7 +131,7 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
     } catch (error) {
       const failure = toFailure(error);
       if (failure.status === 409) {
-        setRowErrors((e) => ({ ...e, [discordUserId]: `${failure.message}（画面は再読み込みしました。入力した名前は残っています。）` }));
+        setRowErrors((e) => ({ ...e, [discordUserId]: `${failure.message}（入力した名前は残っています）` }));
         reload();
       } else {
         setRowErrors((e) => ({ ...e, [discordUserId]: failure.message }));
@@ -163,7 +163,7 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
   return (
     <section className="admin member-names" aria-labelledby="member-names-title" data-testid="member-names">
       <h3 id="member-names-title">委員の氏名</h3>
-      <p className="hint">アプリの画面と Bot には、委員をここの名前で出します（名前が無い人は学籍番号で出ます）。保存するとすぐ効きます。氏名は個人情報なので、この画面はマスター管理者だけが開けます。</p>
+      <p className="hint">アプリの画面と Bot には、委員をここの名前で表示します。保存するとすぐ反映されます。</p>
       <LoadStatus loader={loaded} what="委員の氏名" compact />
       {data && (
         <>
@@ -177,8 +177,8 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
             名前・学籍番号で絞り込み
             <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />
           </label>
-          {data.members.length === 0 && <p className="empty">まだ委員のアカウントがありません。委員が利用登録すると、ここに出ます。</p>}
-          {data.members.length > 0 && visibleFirst.length + visibleSecond.length === 0 && <p className="empty">該当する委員がいません。絞り込みを変えてください。</p>}
+          {data.members.length === 0 && <p className="empty">まだ委員のアカウントがありません。</p>}
+          {data.members.length > 0 && visibleFirst.length + visibleSecond.length === 0 && <p className="empty">該当する委員がいません。</p>}
           {visibleFirst.length > 0 && (
             <>
               <h4 className="member-names-group">{remaining > 0 ? `名前のない委員（あと ${remaining} 人）` : '名前のない委員（全員の名前を保存しました）'}</h4>
@@ -247,16 +247,16 @@ function Notices({ data }: { data: MemberNamesResponse }) {
         今の名簿：
         {data.source === 'saved'
           ? `この画面で保存したもの（${data.updatedAt ? fmtDate(data.updatedAt) : '日時不明'}・${data.updatedByName ?? '不明'}）`
-          : 'サーバーの名簿ファイルの初めの値（まだこの画面で保存していません。最初に保存するとき、ファイルの名前をすべてコピーしてから変えます）'}
+          : '初期値（まだ保存していません）'}
       </p>
       {data.unreadable && (
         <p className="status error" role="alert" data-testid="member-names-unreadable">
-          この画面で保存した名簿を読めません（{data.unreadable}）。いまはサーバーの名簿ファイルの初めの値で名前を出しています。名前を 1 人保存すると、初めの値をコピーした名簿に切り替わります（読めないファイルは別の名前で残ります）。
+          保存した名簿を読み込めません（{data.unreadable}）。今は初期値の名前を表示しています。名前を 1 人保存すると、初期値をもとにした名簿に切り替わります。
         </p>
       )}
       {data.initialUnreadable && (
         <p className="status error" role="alert" data-testid="member-names-initial-unreadable">
-          サーバーの名簿ファイル（初めの値）を読めません（{data.initialUnreadable}）。いまは誰の名前も出ていません。ここで名前を保存すると、そのファイルは使わず、空の名簿から始めます。
+          名簿の初期値を読み込めません（{data.initialUnreadable}）。今は名前を表示していません。名前を保存すると、空の名簿から始まります。
         </p>
       )}
     </>
@@ -385,7 +385,7 @@ function OthersList({
     <details className="member-names-others" data-testid="member-names-others">
       <summary>委員の一覧にいない人の名前（{total} 件）</summary>
       <p className="hint">
-        まだ利用登録していない人か、Discord のサーバーを抜けた人の名前です。削除しても、その人が利用登録すれば「名前のない委員」に出るので、そこで入力し直せます。抜けた人の名前を削除すると、年度の切り替えの棚卸しなどでは学籍番号で出ます。
+        まだ利用登録していない人か、Discord のサーバーを抜けた人の名前です。抜けた人の名前を削除すると、年度の切り替えなどでは学籍番号で表示されます。
       </p>
       {done && (
         <p className="status ok" role="status">
@@ -416,7 +416,7 @@ function OthersList({
           ))}
         </ul>
       ) : (
-        total > 0 && <p className="empty">該当する名前がありません。絞り込みを変えてください。</p>
+        total > 0 && <p className="empty">該当する名前がありません。</p>
       )}
     </details>
   );

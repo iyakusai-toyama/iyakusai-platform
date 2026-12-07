@@ -154,7 +154,7 @@ export function SystemStatusPanel({ active, onAvailable }: { active: boolean; on
     <section className="admin system-status" aria-labelledby="system-status-title" data-testid="system-status">
       <h3 id="system-status-title">サーバーの状態</h3>
       <p className="hint">
-        アプリが動いているサーバー全体の値です。この画面を開いているあいだ、{SYSTEM_REFRESH_SECONDS} 秒ごとに更新します。PC の画面では、上のヘッダーにも簡単な状態を出しています。
+        アプリが動いているサーバー全体の値です（{SYSTEM_REFRESH_SECONDS} 秒ごとに更新）。
       </p>
       <LoadStatus loader={loader} what="サーバーの状態" compact />
       {data && (

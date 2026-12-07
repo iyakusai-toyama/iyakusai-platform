@@ -101,7 +101,7 @@ export function registerMemberNameRoutes(app: FastifyInstance, deps: MemberNameR
     } catch (err) {
       if (!(err instanceof MemberNameConflict)) throw err;
       if (err.reason === 'version') throw stale();
-      throw new DomainError('conflict', 'サーバーの名簿ファイル（初めの値）を読めなくなりました。再読み込みして、画面の案内を確認してください。');
+      throw new DomainError('conflict', '名簿の初期値を読み込めなくなりました。再読み込みして、画面の案内を確認してください。');
     }
     return view();
   });

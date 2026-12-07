@@ -249,7 +249,7 @@ export function TaskDraftPanel({
             下書きを読み取れませんでした。もう一度依頼してください。
           </p>
         )}
-        <p className="hint">この画面を離れても下書きは作成されます。あとで「＋ 新しいタスク」の「Bot に下書きを依頼」から開けます。</p>
+        <p className="hint">この画面を離れても下書きは作成されます。</p>
         <div className="actions form-actions">
           {job.state === 'queued' && (
             <button type="button" className="secondary" onClick={() => void cancel()}>
@@ -272,7 +272,7 @@ export function TaskDraftPanel({
       <header className="detail-head">
         <h2 className="thread-title">新しいタスク（Bot の下書き）</h2>
         <p className="hint">
-          やりたいことの概略を書くと、Bot がタスクに分けて担当の案を付けます。案はあなたにだけ見え、確認して修正してから起票します。
+          概略を書くと、Bot がタスクに分けて担当の案を作成します。案はあなたにだけ表示されます。
         </p>
       </header>
       {resumable && (
@@ -459,7 +459,7 @@ function DraftReview({
         if (row.task) continue;
         if (!(await createRow(row, nesting ? under : null))) failed++;
       }
-      if (failed > 0) setError(`${failed} 件を起票できませんでした。各行の理由を見て修正し、もう一度押すと残りだけを起票します。`);
+      if (failed > 0) setError(`${failed} 件を起票できませんでした。各行を修正して、もう一度押してください。`);
     } finally {
       setBusy(false);
     }
@@ -512,7 +512,7 @@ function DraftReview({
           Bot の下書き（{draft.items.length} 件）
         </h2>
         <p className="hint">
-          担当は案です。本人に確認してから起票してください。起票するまでの修正はこの画面にだけ残ります（依頼の受付 {fmtDate(job.createdAt)}）。
+          担当は案です。本人に確認してから起票してください（依頼の受付 {fmtDate(job.createdAt)}）。
         </p>
       </header>
       {draft.notes && <p className="task-draft-notes">{draft.notes}</p>}

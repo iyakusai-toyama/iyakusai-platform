@@ -24,7 +24,7 @@ const PAGE_SIZE = 20;
 
 const EMPTY: Record<BulletinList, string> = {
   current: 'いま掲載中のお知らせはありません。',
-  scheduled: '掲載開始日を先の日にしたお知らせはありません（書いた人と権限管理者にだけ、ここに出ます）。',
+  scheduled: '掲載開始前のお知らせはありません。',
   ended: '掲載が終わったお知らせはありません。',
 };
 
@@ -51,7 +51,7 @@ export function BulletinView({ postId, creating }: Props) {
             </p>
           ) : (
             <p className="status error" role="alert" data-testid="board-unavailable">
-              掲示板は、このサーバーでは使えないか、委員だけが使えます。
+              掲示板は使えません。
             </p>
           )}
         </main>

@@ -283,7 +283,7 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
     : !tasks.enabled
       ? 'このサーバーではタスク機能が設定されていません。'
       : !tasks.bound
-        ? 'このアカウントはタスク機能の利用者として登録されていません。'
+        ? 'タスク機能の権限がありません。'
         : tasks.memberships.length === 0
           ? 'どの部署にも入っていません。'
           : tasks.memberships.map((m) => `${m.workspace.name}：${TASK_ROLE_LABELS[m.role]}`).join('、');
@@ -296,7 +296,7 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
           ['所属', discord?.account?.departments.length ? discord.account.departments.join('・') : user.roleLabel],
           ['ログインID', discord?.account?.initialLoginId ?? null],
           // The login e-mail (2026-11-30): registered by an access administrator; shown only where the server has it.
-          ['ログイン用メール', discord?.emailLogin ? (discord.account?.loginEmail ?? '未登録（下の「ログイン用メール」で登録できます）') : null],
+          ['ログイン用メール', discord?.emailLogin ? (discord.account?.loginEmail ?? '未登録') : null],
           ['委員会タスク', taskRoles],
         ]}
       />
@@ -304,7 +304,7 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
         <DiscordAccountPanel session={discord} onChanged={onChanged} />
       ) : account ? (
         <p className="hint">
-          パスワードを変更するときは、ログアウトして「初回登録・パスワード再設定」から、連携済みの Discord に届く確認コードで再設定してください。再設定すると、ほかの端末のログインもすべて終了します。
+          パスワードは、ログアウトして「初回登録・パスワード再設定」から再設定してください。再設定すると、ほかの端末もすべてログアウトします。
         </p>
       ) : session.demoAuthentication ? (
         <p className="hint">デモ用モック認証です。ペルソナは画面上部で切り替えます。</p>
@@ -331,7 +331,7 @@ function ThemeSection() {
           </label>
         ))}
       </fieldset>
-      <p className="hint">はじめは若葉です。画面上の名前の横のボタンでも、若葉・ライト・ダークを順に切り替えられます。この端末のこのブラウザーだけに保存します。</p>
+      <p className="hint">画面上の名前の横のボタンでも切り替えられます。この端末のこのブラウザーだけに保存されます。</p>
     </section>
   );
 }

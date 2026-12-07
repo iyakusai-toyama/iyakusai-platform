@@ -108,7 +108,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
           {error && (
             <p className="status error" role="alert">
               {error}
-              {discordDown && emailLogin && ' Discord とつながらないあいだは、学籍番号の代わりにメールアドレスで入るか、下の「メールでログイン」を使ってください。'}
+              {discordDown && emailLogin && ' 学籍番号の代わりにメールアドレスでログインするか、「メールでログイン」を使ってください。'}
             </p>
           )}
           {emailLogin && (
@@ -116,11 +116,11 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
               <button type="button" className="secondary" onClick={() => switchTo('email')} data-testid="email-login-open">
                 メールでログイン
               </button>
-              <p className="hint">Discord や Bot が止まっていて入れないときは、ログイン用に登録したメールアドレスに届くコードで入れます（アドレスは、ログインしてから 設定 › アカウント で登録できます。委員会の権限管理者が名簿から登録することもあります）。</p>
+              <p className="hint">Discord や Bot が止まっているときは、登録したメールアドレスに届くコードでログインできます。</p>
             </>
           )}
           <p className="hint">
-            はじめて使うとき・パスワードを忘れたときは、医薬祭の Discord サーバーで <code>/register</code> を実行してください。Bot から届く DM のログインID（iy- で始まる番号）と登録コードで、下の初回登録（再設定）をします。
+            はじめて使うとき・パスワードを忘れたときは、医薬祭の Discord サーバーで <code>/register</code> を実行し、届いた DM のログインIDと登録コードで初回登録してください。
           </p>
           <button type="button" className="secondary" onClick={() => switchTo('register')}>
             初回登録へ
@@ -130,7 +130,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
         <form className="account-form" onSubmit={submitRegister}>
           <h2>初回登録</h2>
           <p className="hint">
-            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを決めます。<code>/register</code> で届くコードは 5 分、委員会が一斉に送信したコードは DM に書かれた期限まで使えます。
+            Bot から届いた DM のログインIDと登録コードを入力し、学籍番号とパスワードを設定してください。<code>/register</code> のコードは 5 分間有効です。
           </p>
           <label>
             ログインID（DM に書かれた iy- で始まる番号）
@@ -239,7 +239,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
       {!challenge ? (
         <form className="account-form" onSubmit={send} data-testid="email-login">
           <h2>メールでログイン</h2>
-          <p className="hint">ログイン用に登録したメールアドレスを入力すると、そのアドレスにログインコード（8 桁）を送信します。Discord が使えないときも入れます。</p>
+          <p className="hint">ログイン用に登録したメールアドレスに、ログインコード（8 桁）を送信します。</p>
           <label>
             メールアドレス
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" required maxLength={254} />
@@ -252,7 +252,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               {error}
             </p>
           )}
-          <p className="hint">アドレスが登録されていないときは、何も届きません。登録は、ログインしてから 設定 › アカウント で行うか、委員会の権限管理者に頼んでください。</p>
+          <p className="hint">登録されていないアドレスには届きません。登録は 設定 › アカウント で行うか、権限管理者に依頼してください。</p>
           <button type="button" className="secondary" onClick={onBack}>
             ログインへ戻る
           </button>
@@ -261,7 +261,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
         <form className="account-form" onSubmit={verify} data-testid="email-login-code">
           <h2>コードの入力</h2>
           <p className="status" role="status">
-            {challenge.email} が登録済みのアドレスなら、ログインコードを送信しました。メールに書かれた 8 桁を、{until} までにこの画面で入力してください。
+            {challenge.email} が登録済みなら、ログインコードを送信しました。{until} までに 8 桁を入力してください。
           </p>
           <label>
             ログインコード（8 桁）
@@ -275,7 +275,7 @@ function EmailCodeLogin({ initialEmail, onBack, onLoggedIn }: { initialEmail: st
               {error}
             </p>
           )}
-          <p className="hint">届かないときは、迷惑メールのフォルダも見てください。再送信できるのは 1 分ごと、1 時間に 5 回までです。再送信すると、前のコードは使えなくなります。</p>
+          <p className="hint">届かないときは、迷惑メールのフォルダを確認してください。再送信すると、前のコードは使えなくなります。</p>
           <button type="button" className="secondary" disabled={busy || wait > 0} onClick={() => send()}>
             {wait > 0 ? `コードを再送信（あと ${wait} 秒）` : 'コードを再送信'}
           </button>

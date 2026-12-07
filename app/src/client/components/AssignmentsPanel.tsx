@@ -97,7 +97,7 @@ export function AssignmentsPanel({ onAvailable, rolesListed = false }: { onAvail
     <section className="admin rental-access assignments" aria-labelledby="assignments-title" data-testid="assignments">
       <h3 id="assignments-title">部署の割り振り</h3>
       <p className="hint">
-        部・局・課と役職の一覧、委員の所属と役職をこのアプリで決めます。ひとりが複数の部署・役職を兼ねられます。変えられるのはマスター管理者だけです。Discord のロールは変わりません（アプリの権限はこれまでどおりロールで決まります）。
+        部・局・課と役職の一覧と、委員の所属・役職を決めます。変更できるのはマスター管理者だけで、Discord のロールは変わりません。
         {rolesListed && (
           <>
             {' '}
@@ -117,7 +117,7 @@ export function AssignmentsPanel({ onAvailable, rolesListed = false }: { onAvail
           {importable && (
             <div className="status warning assignments-import">
               <p>
-                まだ所属が決まっていない委員が {unassigned.length} 人います。Discord のロールから部署を作成し、所属の決まっていない人にロールどおりの所属を追加できます（所属が決まっている人と、役職は変えません）。
+                まだ所属が決まっていない委員が {unassigned.length} 人います。Discord のロールどおりに部署を作成し、所属を追加できます。
               </p>
               <button
                 type="button"
@@ -186,7 +186,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
       <div className="rental-access-heading">
         <h4>年度の組織</h4>
       </div>
-      <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は「無効」にします（削除しないので、記録は残り、あとで戻せます）。委員の所属と役職は変えません。</p>
+      <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は無効になり、あとで有効に戻せます。</p>
       <div className="assignments-actions">
         {data.presets.map((p) => (
           <button key={p.key} type="button" className="secondary" disabled={locked} onClick={() => (empty ? apply(p.key) : setAsking(p.key))}>
@@ -285,7 +285,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
           })}
         </ul>
       ) : (
-        <p className="empty">部署がまだありません。年度の組織を選ぶか、下で作成してください。</p>
+        <p className="empty">部署がまだありません。</p>
       )}
       <form
         className="assignments-add"
@@ -427,7 +427,7 @@ function PositionsSection({
           })}
         </ul>
       ) : (
-        <p className="empty">役職がまだありません。年度の組織を選ぶか、下で作成してください。</p>
+        <p className="empty">役職がまだありません。</p>
       )}
       <form
         className="assignments-add"
@@ -518,7 +518,7 @@ function PeopleSection({
           ))}
         </ul>
       ) : (
-        <p className="empty">{data.people.length ? '該当する委員がいません。絞り込みを変えてください。' : '登録済みの委員がいません。'}</p>
+        <p className="empty">{data.people.length ? '該当する委員がいません。' : '登録済みの委員がいません。'}</p>
       )}
     </div>
   );

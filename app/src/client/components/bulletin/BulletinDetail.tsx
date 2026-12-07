@@ -141,7 +141,7 @@ export function BulletinDetail({ id, departments, today, onChanged }: Props) {
               {p.edited && <span>（{fmtDate(p.updatedAt)} に {p.updatedByName} が編集した）</span>}
             </p>
           </header>
-          {!p.targeted && <p className="hint">あなたの所属は表示対象に入っていません（書いた人・権限管理者として見えています）。</p>}
+          {!p.targeted && <p className="hint">あなたの所属は表示対象に入っていません。</p>}
           {p.body ? <BodyText text={p.body} /> : <p className="hint">本文はありません。</p>}
 
           {notice && (
@@ -168,7 +168,7 @@ export function BulletinDetail({ id, departments, today, onChanged }: Props) {
                     <button type="button" className="secondary" disabled={busy} onClick={() => { setNotice(null); setEditing(true); }} data-testid="bulletin-edit">
                       編集
                     </button>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => bulletinApi.withdraw(p.id, p.version), '取り下げました。「掲示板に戻す」で元に戻せます。')} data-testid="bulletin-withdraw">
+                    <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => bulletinApi.withdraw(p.id, p.version), '取り下げました。')} data-testid="bulletin-withdraw">
                       取り下げる
                     </button>
                   </>

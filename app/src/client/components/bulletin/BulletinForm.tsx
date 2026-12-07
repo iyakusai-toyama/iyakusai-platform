@@ -115,7 +115,7 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
             <input type="radio" name={`${id}-audience`} checked={!everyone} onChange={() => setEveryone(false)} disabled={options.length === 0} data-testid="bulletin-audience-departments" /> 部局を選ぶ
           </label>
         </div>
-        {options.length === 0 && <p className="hint">選べる部局がありません（委員の所属がまだ登録されていません）。</p>}
+        {options.length === 0 && <p className="hint">選べる部局がありません。</p>}
         {!everyone && (
           <>
             <div className="chip-row" role="group" aria-label="表示する部局">

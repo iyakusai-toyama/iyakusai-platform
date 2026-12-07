@@ -70,7 +70,7 @@ export function CalendarTab({ date, taskId, refresh, onNavigate }: Props) {
       : !ctx.enabled
         ? 'タスクは連携されていません。予定だけを表示しています。'
         : !ctx.bound
-          ? 'このアカウントはタスクと結び付いていないため、タスクの期限は出ていません。'
+          ? 'タスク機能の権限がないため、タスクの期限は表示していません。'
           : tasks.error
             ? 'タスクの期限を取得できませんでした。予定だけを表示しています。'
             : null;

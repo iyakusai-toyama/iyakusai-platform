@@ -409,7 +409,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
                 <h4 className="cal-busy-title">委員の空き具合</h4>
                 {(() => {
                   const { busy, free } = busyOn(dayLabel);
-                  return busy.length === 0 && free.length === 0 ? <p className="hint">この日の空き具合は分かりません（読んだ期間の外です）。</p> : <BusyRows lines={busy} free={free} />;
+                  return busy.length === 0 && free.length === 0 ? <p className="hint">この日の空き具合は分かりません。</p> : <BusyRows lines={busy} free={free} />;
                 })()}
               </>
             )}
@@ -435,7 +435,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
               </select>
             </label>
           </div>
-          <p className="hint">毎年の予定を、選んだ年の日付で並べています。次の年度へ引き継ぐときの元になります。</p>
+          <p className="hint">毎年の予定を、選んだ年の日付で表示しています。</p>
           {yearly.loading && !yearly.data && <p className="hint">読み込んでいます…</p>}
           {yearly.error && (
             <p className="status error" role="alert">

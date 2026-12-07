@@ -52,7 +52,7 @@ export function AvailabilityPanel({ onAvailable }: { onAvailable?: (available: b
     <section className="admin avail-settings" aria-labelledby="avail-title" data-testid="availability-settings">
       <h3 id="avail-title">空き具合の共有</h3>
       <p className="hint">
-        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに出します。予定の題名・場所・メモは Google から送られてこないので、アプリにも入りません。見せる相手と見せ方は自分で選べ、いつでも停止できます。つなぐかどうかは自由です。
+        自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに表示します。予定の題名・場所・メモはアプリに入りません。
       </p>
       <LoadStatus loader={loader} what="空き具合の設定" compact />
       {notice && (
@@ -138,7 +138,7 @@ function AudienceFields({ me, audience, onAudience, detail, onDetail }: { me: Av
         {!audience.everyone && (
           <>
             <p className="hint" id={`${id}-dept-hint`}>
-              部局を選ぶと、その部局の委員が見られます。
+              選んだ部局の委員が閲覧できます。
             </p>
             <div className="avail-options" role="group" aria-describedby={`${id}-dept-hint`}>
               {me.choices.departments.map((d) => (
@@ -159,7 +159,7 @@ function AudienceFields({ me, audience, onAudience, detail, onDetail }: { me: Av
                 ))}
               </div>
             </details>
-            {!audience.everyone && audience.departments.length === 0 && audience.people.length === 0 && <p className="status warning">相手を選んでいません。このままだと自分だけが見られます。</p>}
+            {!audience.everyone && audience.departments.length === 0 && audience.people.length === 0 && <p className="status warning">相手を選んでいません。このままでは自分だけが閲覧できます。</p>}
           </>
         )}
       </fieldset>
@@ -218,7 +218,7 @@ function Checking({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: Ch
         {dateLabel(ch.date)} {ch.start}〜{ch.end}
       </p>
       <p className="hint">
-        Google カレンダー（{ch.calendarId}）のこの時間に、題名は何でもよいので予定を作成し、「予定あり」のまま保存します。保存したら下の「確認」を押してください。確認が済んだら、その予定は削除してかまいません。カレンダーに書き込める本人だけが確認できるようにするための手順です。
+        Google カレンダー（{ch.calendarId}）のこの時間に、題名は自由で予定を作成し、「予定あり」のまま保存してください。確認が済んだら、その予定は削除して構いません。
       </p>
       {status}
       <div className="actions">
@@ -249,7 +249,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
         {c.state === 'not_shared' && ` 委員会のアカウント（${me.serviceAccount}）への共有を、Google カレンダーで確認してください。`}
       </p>
       <p className="hint">
-        {me.horizonDays} 日先までを、{me.refreshMinutes} 分ごとに読みます。終日の予定は、Google で「予定あり」にしたものだけが入ります（終日の予定は最初「予定なし」になっています）。
+        {me.horizonDays} 日先までを、{me.refreshMinutes} 分ごとに読み込みます。終日の予定は、Google で「予定あり」にしたものだけが入ります。
       </p>
       <form
         onSubmit={(e) => {

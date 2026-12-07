@@ -121,7 +121,7 @@ test('without data types on the editor\'s server, the three kinds can still be s
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { scopes: { 'type:sponsor': { editors: { everyone: false, departments: ['合成乙課'], userIds: [] }, publishers: NOBODY, label: '合成の協賛' } } });
   const scopes = page.getByTestId('site-scopes');
-  await expect(scopes.getByTestId('site-scopes-no-types')).toContainText('型の宣言（types.json）が要ります');
+  await expect(scopes.getByTestId('site-scopes-no-types')).toContainText('データの型が無いため');
   const rows = scopes.getByTestId('site-scope');
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(3)).toContainText('データ「合成の協賛」（編集サーバーに今はない型）');
@@ -143,7 +143,7 @@ test('a member who writes a kind of their own only opens the editor, without the
   await expect(page.getByTestId('site-open')).toHaveText('エディタを開く');
   await expect(page.getByTestId('site-open')).not.toHaveClass(/secondary/);
   await expect(page.getByTestId('site-new')).toHaveCount(0);
-  await expect(page.getByTestId('site-scoped-hint')).toContainText('記事は書けません');
+  await expect(page.getByTestId('site-scoped-hint')).toContainText('記事は編集できません');
   await expect(page.getByTestId('site-post')).toHaveCount(0);
   await expect(page.getByTestId('site-pages')).toHaveCount(0);
   await expect(page.getByTestId('site-access')).toHaveCount(0);
@@ -154,7 +154,7 @@ test('a member who writes the posts but not the site\'s pages sees the posts onl
   await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: true, canEditPages: false } });
   await expect(page.getByTestId('site-post')).toHaveCount(1);
   await expect(page.getByTestId('site-pages')).toHaveCount(0);
-  await expect(page.getByTestId('site-panel')).toContainText('記事はエディタ（別のタブ）で書きます。');
+  await expect(page.getByTestId('site-panel')).toContainText('書いた記事は、公開できる人か権限管理者が公開します。');
   await expect(page.getByTestId('site-new')).toBeVisible();
 });
 

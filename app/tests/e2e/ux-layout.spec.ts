@@ -348,7 +348,7 @@ for (const width of [375, 1440]) {
     await statuses.getByText('未着手', { exact: true }).click();
     await statuses.getByText('保留', { exact: true }).click();
     await expect(rows).toHaveCount(0);
-    await expect(pane.getByText('表示する状態が選ばれていません。見たい状態にチェックを入れてください。')).toBeVisible();
+    await expect(pane.getByText('表示する状態を選んでください。')).toBeVisible();
     await pane.getByRole('button', { name: '絞り込みを解除' }).click();
     await expect(rows).toHaveCount(3);
     for (const name of open) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();

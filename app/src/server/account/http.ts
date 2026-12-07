@@ -67,7 +67,7 @@ const ACCEPTED_MESSAGE =
   '登録済みで利用条件を満たす場合は、連携済みの Discord アカウントへ Bot から DM で確認コードを送信します。届かない場合は、しばらく待ってから再送してください。';
 const POLICY_MESSAGES: Record<PasswordPolicyError, string> = {
   too_short: `パスワードは ${PASSWORD_POLICY.minLength} 文字以上にしてください。`,
-  too_long: `パスワードは ${PASSWORD_POLICY.maxLength} 文字以内にしてください（切り詰めずに拒否します）。`,
+  too_long: `パスワードは ${PASSWORD_POLICY.maxLength} 文字以内にしてください。`,
   control_characters: 'パスワードに制御文字は使えません。',
   contains_email: 'パスワードにメールアドレスを含めないでください。',
 };

@@ -51,7 +51,7 @@ export function AvailabilityHint({ taskUserId, deadline }: { taskUserId: string 
         </button>
       </div>
       {loader.error && !data && <p className="hint">空き具合を読み込めませんでした。</p>}
-      {!person && <p className="hint">この人の空き具合は見られません（共有していないか、あなたに見せる設定になっていません）。</p>}
+      {!person && <p className="hint">この人の空き具合は閲覧できません。</p>}
       {person && !showsBusy(person.state) && <p className="status warning">{AVAILABILITY_STATE_LABELS[person.state]}。予定がないという意味ではありません。</p>}
       {person && showsBusy(person.state) && (
         <>

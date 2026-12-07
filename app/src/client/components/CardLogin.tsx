@@ -32,7 +32,7 @@ export function CardLanding({ token }: { token: string | null }) {
       {token && <button onClick={() => void login(switching)}>{switching ? '入力を保存したので、アカウントを切り替える' : 'もう一度ログインする'}</button>}
       <p><a href="/login">パスワードでログインする</a></p>
     </>}
-    <p className="hint">はじめて使うブラウザでは、ログイン後に「設定 → 委員カード」で端末を登録してください。カード情報はこの画面を閉じると破棄されます。</p>
+    <p className="hint">はじめて使うブラウザでは、ログイン後に「設定 → 委員カード」で端末を登録してください。</p>
   </main>;
 }
 
