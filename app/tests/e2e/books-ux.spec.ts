@@ -84,7 +84,7 @@ test('checking claims: the receipt photo is shown, and approving opens the next 
   await pane.getByTestId('claim-approve-account').selectOption({ label: '消耗品費' });
   await pane.getByTestId('claim-approve').click();
   const note = page.locator('.books-advanced');
-  await expect(note).toContainText(`${first} を承認して帳簿に入れました。`);
+  await expect(note).toContainText(`${first} を承認して帳簿に登録しました。`);
   await expect(note).toContainText('次の確認待ちを開きました');
   await expect(page.getByTestId('claim-pane').getByRole('heading', { level: 2 })).not.toHaveText(tape);
   await expect(page.getByTestId('claim-pane').locator('.pay-badge').first()).toHaveText('確認待ち');

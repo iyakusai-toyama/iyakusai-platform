@@ -4,7 +4,7 @@
 // who gets the mail sees it), an empty body, a reply-to address outside the committee. The screen
 // shows what it finds before sending; nothing here blocks a send (the person decides).
 
-import { isSignatureRule } from './signature.js';
+import { isSignatureRule, markSignature } from './signature.js';
 
 export interface ScreenInput {
   subject: string;
@@ -18,6 +18,8 @@ export interface ScreenInput {
   fromName: string;
   attachments: number;
   now?: Date;
+  /** The person's signatures (2026-12-07): one without a rule of its own also ends the text above the signature. */
+  signatures?: readonly string[];
 }
 
 export interface ScreenFinding {
@@ -148,7 +150,7 @@ export function sensitiveInfo(text: string): string[] {
 export function screenMail(input: ScreenInput): ScreenFinding[] {
   const now = input.now ?? new Date();
   const own = ownText(input.body);
-  const main = aboveSignature(own);
+  const main = aboveSignature(markSignature(own, input.signatures));
   const out: ScreenFinding[] = [];
 
   if (!own.includes(input.fromName) && !/医学薬学祭|医薬祭/.test(own)) {

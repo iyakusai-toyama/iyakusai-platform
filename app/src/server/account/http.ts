@@ -64,7 +64,7 @@ const CODE_FAILED = fail('code_failed', 'コードが正しくないか、有効
 const SETUP_FAILED = fail('setup_failed', 'パスワード設定の有効期限が切れたか、本人確認を続けられませんでした。最初からやり直してください。');
 const LOGIN_FAILED = fail('login_failed', 'メールアドレスまたはパスワードが正しくないか、現在ログインできない状態です。');
 const ACCEPTED_MESSAGE =
-  '登録済みで利用条件を満たす場合は、連携済みの Discord アカウントへ Bot から DM で確認コードを送ります。届かない場合は、しばらく待ってから再送してください。';
+  '登録済みで利用条件を満たす場合は、連携済みの Discord アカウントへ Bot から DM で確認コードを送信します。届かない場合は、しばらく待ってから再送してください。';
 const POLICY_MESSAGES: Record<PasswordPolicyError, string> = {
   too_short: `パスワードは ${PASSWORD_POLICY.minLength} 文字以上にしてください。`,
   too_long: `パスワードは ${PASSWORD_POLICY.maxLength} 文字以内にしてください（切り詰めずに拒否します）。`,

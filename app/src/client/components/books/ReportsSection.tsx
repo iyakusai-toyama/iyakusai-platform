@@ -117,7 +117,7 @@ export function ReportsSection({ me, year, onYear, summary, onChanged }: { me: B
         {!summary ? (
           <p className="hint">読み込んでいます…</p>
         ) : summary.balances.length === 0 ? (
-          <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で足すか、弥生の期首残高を取り込んでください。</p>
+          <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で追加するか、弥生の期首残高を取り込んでください。</p>
         ) : (
           <table className="books-table" data-testid="balances">
             <caption className="sr-only">口座ごとの残高</caption>
@@ -254,7 +254,7 @@ function BudgetEditor({ budget, onCancel, onSaved }: { budget: Budget; onCancel:
       }}
       data-testid="budget-form"
     >
-      <p className="hint">{budget.fiscalYear}年度の予算を科目ごとに入れます。空の科目は予算なしになります。</p>
+      <p className="hint">{budget.fiscalYear}年度の予算を科目ごとに入力します。空の科目は予算なしになります。</p>
       {group('income')}
       {group('expense')}
       {error && (

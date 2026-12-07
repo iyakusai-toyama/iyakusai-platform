@@ -44,7 +44,7 @@ const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; messag
   target_missing: { code: 'validation', message: '添付する先の仕訳・取引が見つかりません。選び直してください。' },
   target_voided: { code: 'validation', message: '取り消された仕訳・取引には添付できません。選び直してください。' },
   wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を再読み込みしてから選び直してください。' },
-  target_full: { code: 'validation', message: `この仕訳・取引には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を外すか、別の先を選んでください。` },
+  target_full: { code: 'validation', message: `この仕訳・取引には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を削除するか、別の先を選んでください。` },
 };
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
@@ -63,7 +63,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const s = (k: string) => (typeof h.detail?.[k] === 'string' ? (h.detail[k] as string) : '');
     switch (h.action) {
       case 'filebox_updated':
-        return '内容を直しました';
+        return '内容を変更しました';
       case 'filebox_ignored':
         return '対象外にしました';
       case 'filebox_restored':
@@ -71,7 +71,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       case 'filebox_attached':
         return `${s('number')} に添付しました`;
       case 'filebox_detached':
-        return `${s('number')} から外して、未処理に戻しました`;
+        return `${s('number')} への添付を解除して、未処理に戻しました`;
       default:
         return null;
     }
@@ -282,7 +282,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, fields: z.unknown() }), request.body);
     const row = rowOr404(fileboxId, user);
-    if (!mayEdit(user, row)) throw new DomainError('forbidden', '添付済みの証憑と、ほかの人が入れた証憑を直せるのは「会計の確定」の権限がある人です。');
+    if (!mayEdit(user, row)) throw new DomainError('forbidden', '添付済みの証憑と、ほかの人がアップロードした証憑を変更できるのは「会計の確定」の権限がある人です。');
     const fields = refusing(() => validateFileboxFields(body.fields));
     const saved = refusing(() => files.update(fileboxId, body.expectedVersion, fields, user.id, deps.clock()));
     if (!saved) throw notFound();
@@ -295,7 +295,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
     const row = rowOr404(fileboxId, user);
-    if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人が入れた証憑を対象外にできるのは「会計の確定」の権限がある人です。');
+    if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人がアップロードした証憑を対象外にできるのは「会計の確定」の権限がある人です。');
     const saved = refusing(() => files.ignore(fileboxId, body.expectedVersion, user.id, deps.clock()));
     if (!saved) throw notFound();
     ctx.changed();
@@ -307,7 +307,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
     const row = rowOr404(fileboxId, user);
-    if (!confirms(user) && row.created_by !== user.id) throw new DomainError('forbidden', 'ほかの人が入れた証憑を未処理に戻せるのは「会計の確定」の権限がある人です。');
+    if (!confirms(user) && row.created_by !== user.id) throw new DomainError('forbidden', 'ほかの人がアップロードした証憑を未処理に戻せるのは「会計の確定」の権限がある人です。');
     const saved = refusing(() => files.restore(fileboxId, body.expectedVersion, user.id, deps.clock()));
     if (!saved) throw notFound();
     ctx.changed();

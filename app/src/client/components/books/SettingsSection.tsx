@@ -50,7 +50,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
     setError(null);
     try {
       const res = await api<{ added: number }>('POST', '/api/books/accounts/defaults', {});
-      reload(res.added > 0 ? `弥生の一般的な科目を ${res.added} 個足しました。` : '足す科目はありませんでした（すべてあります）。');
+      reload(res.added > 0 ? `弥生の一般的な科目を ${res.added} 個追加しました。` : '追加する科目はありませんでした（すべてあります）。');
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -117,7 +117,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               <div className="books-report-head">
                 <h3 id="openings-head">期首残高</h3>
               </div>
-              <p className="hint">単式の帳簿に切り替えたので、口座の期首（起点）と締めの日は「残高と予算」の「期首と締め」で見て直します。ここにある前の帳簿の期首残高は使いません。</p>
+              <p className="hint">単式の帳簿に切り替えたので、口座の期首（起点）と締めの日は「残高と予算」の「期首と締め」で見て修正します。ここにある前の帳簿の期首残高は使いません。</p>
             </section>
           ) : (
             <section className="books-report" aria-labelledby="openings-head">
@@ -150,7 +150,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               )}
             </div>
             <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください（弥生へ書き出すときに、この名前で合わせます）。</p>
-            {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を足しました。`)} />}
+            {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を追加しました。`)} />}
             {data.accounts.length === 0 ? (
               <div className="list-empty">
                 <p>科目がまだありません。</p>
@@ -199,7 +199,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                             {editing && (
                               <tr className="books-edit-row">
                                 <td colSpan={4}>
-                                  <AccountForm key={a.id} editing={a} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を直しました。`)} />
+                                  <AccountForm key={a.id} editing={a} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を変更しました。`)} />
                                 </td>
                               </tr>
                             )}
@@ -264,7 +264,7 @@ function SheetsPanel({ canEdit, initial }: { canEdit: boolean; initial: SheetsSt
             <dt>状態</dt>
             <dd>{s.lastError ? <span className="books-over">書き込めませんでした: {s.lastError}</span> : s.pending ? '変更を待って書き込みます（数分以内）' : '最新です'}</dd>
           </dl>
-          <p className="hint">帳簿を変えるたびに、少し待ってからまとめて書き込みます。表は基盤だけが書き換えられるよう保護しています。直すときはこの画面からにしてください。基盤が止まっても、表の「案内」のタブに読み方があります。</p>
+          <p className="hint">帳簿を変えるたびに、少し待ってからまとめて書き込みます。表は基盤だけが書き換えられるよう保護しています。修正するときはこの画面からにしてください。基盤が止まっても、表の「案内」のタブに読み方があります。</p>
         </>
       )}
       {error && (
@@ -532,7 +532,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
       }}
       data-testid="openings-form"
     >
-      <p className="hint">{year}年度の始めの残高です。資産は借方、負債・純資産は貸方の残高を入れます（逆の側は − を付けます）。借方と貸方の合計が同じになるよう、差は繰越利益などで合わせます。</p>
+      <p className="hint">{year}年度の始めの残高です。資産は借方、負債・純資産は貸方の残高を入力します（逆の側は − を付けます）。借方と貸方の合計が同じになるよう、差は繰越利益などで合わせます。</p>
       {(['asset', 'liability', 'equity'] as const).map((kind) => (
         <fieldset key={kind} className="books-budget-group">
           <legend>{ACCOUNT_KIND_LABELS[kind]}</legend>

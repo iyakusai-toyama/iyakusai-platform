@@ -18,7 +18,7 @@ const ORG_RESULT: Record<ConfirmResponse['org'], string> = {
   advanced: '団体の状態を「入金済み」にしました。',
   reverted: '団体の状態を元に戻しました。',
   unchanged: '',
-  failed: '団体の状態は変えられませんでした。団体の画面で状態を確かめてください。',
+  failed: '団体の状態は変えられませんでした。団体の画面で状態を確認してください。',
 };
 
 export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: string; canConfirm: boolean; onChanged: () => void; onOpenDeposit: (id: string) => void }) {
@@ -112,7 +112,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
       const dropped = picked.size - kept.length;
       setDetail(latest);
       setPicked(new Set(kept));
-      if (dropped > 0) return `最新の内容を読み込みました。選んでいた入金のうち ${dropped} 件は、ほかの請求に充てられたか照合の対象外になったため外しました`;
+      if (dropped > 0) return `最新の内容を読み込みました。選んでいた入金のうち ${dropped} 件は、ほかの請求に充てられたか照合の対象外になったため選択を解除しました`;
       return picked.size > 0 ? '最新の内容を読み込みました。選んだ入金はそのままです' : '最新の内容を読み込みました';
     } catch {
       setReloadKey((n) => n + 1);
@@ -287,7 +287,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
                   </span>
                 </span>
                 {canConfirm && (
-                  <button type="button" className="secondary" disabled={busy} aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を外す`} onClick={() => void unconfirm([a.transactionId])}>
+                  <button type="button" className="secondary" disabled={busy} aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を解除`} onClick={() => void unconfirm([a.transactionId])}>
                     確定を解除
                   </button>
                 )}
@@ -419,11 +419,11 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
               </button>
             </div>
           ) : detail.allocations.length > 0 ? (
-            <p className="hint">確定した入金がある請求は取り消せません（先に「確定を解除」で入金の確定を外してください）。</p>
+            <p className="hint">確定した入金がある請求は取り消せません（先に「確定を解除」で入金の確定を解除してください）。</p>
           ) : voiding ? (
             <div className="status warning" role="group" aria-label="請求の取り消し">
               <label style={{ display: 'grid', gap: 4, width: '100%' }}>
-                取り消す理由（二重に作った、など）
+                取り消す理由（二重に作成した、など）
                 <input type="text" value={voidNote} maxLength={200} onChange={(e) => setVoidNote(e.target.value)} />
               </label>
               <button type="button" className="danger" disabled={busy} onClick={() => void setVoid(true)}>

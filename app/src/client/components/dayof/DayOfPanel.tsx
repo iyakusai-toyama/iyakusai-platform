@@ -356,7 +356,7 @@ function ActivePanel({ board, data, tasks }: { board: DayOfBoardState; data: Day
         <section className="dayof-section" aria-labelledby="dayof-events-title" data-testid="dayof-events">
           <div className="dayof-section-head">
             <h3 id="dayof-events-title">今日の予定</h3>
-            <a className="button secondary small" href={`#/tasks?cal=${data.today}`}>
+            <a className="button secondary small" href={`#/calendar?date=${data.today}`}>
               カレンダーで見る
             </a>
           </div>
@@ -424,7 +424,7 @@ function PostRow({
         {fresh && <span className="dayof-tag dayof-tag-new">新着</span>}
         <span className="row-sub">
           {meta}
-          {post.edited && '・直しあり'}
+          {post.edited && '・編集あり'}
           {post.staffVisible && '・臨時スタッフにも表示'}
         </span>
       </div>

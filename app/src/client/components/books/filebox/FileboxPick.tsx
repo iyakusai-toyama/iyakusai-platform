@@ -71,7 +71,7 @@ export function FileboxPick({ picked, onPick, filled }: { picked: FileboxItemVie
             <span className="hint">記帳したあとで、この{isPdf(picked) ? ' PDF' : '写真'}を付けます。押すと大きく開きます。</span>
             {filled.length > 0 && (
               <span className="hint" data-testid="filebox-pick-filled">
-                証憑から{filled.join('・')}を入れました。
+                証憑から{filled.join('・')}を入力しました。
               </span>
             )}
           </span>

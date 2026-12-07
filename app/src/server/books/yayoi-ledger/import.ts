@@ -292,7 +292,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
       // Made here and sent, then read back before the switch: imported, whatever 弥生 shows now (as the old import).
       if (old.source !== 'yayoi' || books.meta(`yayoi.digest.${old.id}`) === j.digest) set('duplicate', '取り込み済み（切り替えの前）');
       else {
-        set('changed', '取り込んだあとで弥生で変わった仕訳です。基盤の取引を直してください（自動では直しません）');
+        set('changed', '取り込んだあとで弥生で変わった仕訳です。基盤の取引を修正してください（自動では修正しません）');
         row.targets = legacyTargets(ledger, journalNumber(old.seq));
       }
       continue;
@@ -303,7 +303,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
       else if (k.what === 'matched') set('duplicate', '取り込み済み（基盤で記録済み）');
       else if (k.digest === j.digest) set('duplicate', '取り込み済み');
       else {
-        set('changed', '取り込んだあとで弥生で変わった仕訳です。基盤の取引を直してください（自動では直しません）');
+        set('changed', '取り込んだあとで弥生で変わった仕訳です。基盤の取引を修正してください（自動では修正しません）');
         row.targets = keptTargets(ledger, k.refs);
       }
       continue;
@@ -311,7 +311,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     const met = j.yayoiNo !== '' && !redated.has(j.yayoiNo) ? (metByNo.get(j.yayoiNo) ?? []) : [];
     if (met.length === 1) {
       redated.add(j.yayoiNo);
-      set('changed', `弥生で日付が変わった仕訳です（前は ${met[0]!.date}）。基盤の取引の日付を直してください（自動では直しません）`);
+      set('changed', `弥生で日付が変わった仕訳です（前は ${met[0]!.date}）。基盤の取引の日付を修正してください（自動では修正しません）`);
       row.targets = met[0]!.targets();
     }
   }
@@ -367,7 +367,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
     r.chosen = d;
     if (d.kind === 'later') {
       r.action = 'later';
-      r.becomes = 'あとで（今回は入れません）';
+      r.becomes = 'あとで（今回は登録しません）';
     } else if (d.kind === 'matched') {
       const txs = d.txIds.map((id) => ledger.tx(id));
       if (new Set(d.txIds).size !== d.txIds.length || txs.some((tx) => !tx || tx.voided)) {

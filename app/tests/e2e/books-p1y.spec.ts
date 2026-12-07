@@ -477,7 +477,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(changed).toHaveAttribute('open', '');
     await expect(line(page, 1)).toHaveAttribute('data-action', 'changed');
     await expect(line(page, 1).getByTestId('yayoi-import-becomes')).toContainText(/基盤では：T-\d{4}-\d{6}/);
-    await expect(line(page, 1).getByTestId('yayoi-import-reason')).toContainText('自動では直しません');
+    await expect(line(page, 1).getByTestId('yayoi-import-reason')).toContainText('自動では修正しません');
     await expect(line(page, 1).locator('button')).toHaveCount(0);
     await expect(run).toHaveText('取り込む仕訳はありません');
     await expect(run).toBeDisabled();
@@ -514,7 +514,7 @@ test('a file written to 弥生, read back, imports nothing: only 弥生’s keys
     const run = page.getByTestId('yayoi-import-run');
     await expect(run).toHaveText(`弥生の番号だけ控える（${count} 件）`);
     await run.click();
-    await expect(page.getByTestId('yayoi-import-done')).toContainText(`${NAME} の、基盤から書き出したもの ${count} 件の弥生での番号を控えました（帳簿に入れた仕訳はありません）`);
+    await expect(page.getByTestId('yayoi-import-done')).toContainText(`${NAME} の、基盤から書き出したもの ${count} 件の弥生での番号を控えました（帳簿に登録した仕訳はありません）`);
 
     // Read again: nothing to import, nothing to keep.
     await chooseFile(page, 'yayoi-import-file', NAME, bytes);

@@ -244,7 +244,7 @@ test('the Bot proofreads the LINE message being written, without the people’s 
   const review = form.getByTestId('line-review');
   await expect(review).toContainText('相手の名前と LINE の ID は渡しません');
   await expect(review).toContainText('#bottest');
-  await review.getByRole('button', { name: '校閲・ファクトチェックを頼む' }).click();
+  await review.getByRole('button', { name: '校閲・ファクトチェックを依頼' }).click();
   await expect(review.getByTestId('job-panel')).toHaveAttribute('data-state', 'done', { timeout: 15_000 });
   const job = [...fake.jobs.values()].find((j) => j.input.docType === 'free');
   expect(job!.kind).toBe('doc');

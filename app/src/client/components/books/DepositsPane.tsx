@@ -86,7 +86,7 @@ export function DepositsPane({
   const book = () =>
     run(async () => {
       const res = await api<{ booked: number }>('POST', `${base}/book`, { items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d) })) });
-      return `${res.booked} 件の入金を帳簿に入れました（${yen(chosen.reduce((s, d) => s + d.amountYen, 0))}）。`;
+      return `${res.booked} 件の入金を帳簿に登録しました（${yen(chosen.reduce((s, d) => s + d.amountYen, 0))}）。`;
     });
 
   const number = (d: DepositToBook & { journalNumber: string }, label = d.journalNumber) =>
@@ -149,7 +149,7 @@ export function DepositsPane({
       )}
       {data.toBook.length === 0 ? (
         <div className="list-empty">
-          <p>帳簿に入れる入金はありません。</p>
+          <p>帳簿に登録する入金はありません。</p>
         </div>
       ) : (
         <ul className="pay-picks">
@@ -274,7 +274,7 @@ export function DepositsPane({
       )}
       {data.booked.length > 0 && (
         <details className="books-more">
-          <summary>帳簿に入れた入金（{data.booked.length} 件）</summary>
+          <summary>帳簿に登録した入金（{data.booked.length} 件）</summary>
           <ul className="pay-plan">
             {data.booked.map((d) => (
               <li key={d.depositId}>

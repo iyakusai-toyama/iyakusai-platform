@@ -224,8 +224,8 @@ export function categoryGroupsFor(accounts: readonly AccountView[], prefer: 'inc
 
 /** A person's choice in words. */
 export function decisionWords(d: YayoiImportDecision, row: YayoiImportRowView, p: YayoiLedgerImportPreview, accountName: (id: string) => string): string {
-  if (d.kind === 'later') return 'あとで（今回は入れません。次に同じ仕訳を読むと、また出ます）';
-  if (d.kind === 'asNew') return '新しく取り込む（基盤の同じ金額の取引とは別のお金。自動で選んだ「基盤で記録済み」も外します）';
+  if (d.kind === 'later') return 'あとで（今回は登録しません。次に同じ仕訳を読むと、また出ます）';
+  if (d.kind === 'asNew') return '新しく取り込む（基盤の同じ金額の取引とは別のお金。自動で選んだ「基盤で記録済み」も解除します）';
   if (d.kind === 'categorize') return `組まずに「${accountName(d.categoryId)}」の取引にする（発生日 ${d.accrualDate ?? row.date ?? '弥生の日付'}）`;
   if (d.kind === 'pair') {
     const items = itemsOf(p);
@@ -242,6 +242,6 @@ export function importButton(p: YayoiLedgerImportPreview): { can: boolean; label
   const label = w.journals > 0 ? `仕訳 ${w.journals} 件を取り込む` : w.matched + w.ours > 0 ? `弥生の番号だけ控える（${w.matched + w.ours} 件）` : '取り込む仕訳はありません';
   if (lines > 0) return { can: false, label, why: `扱いを決めていない仕訳が ${lines} 件あります。上の「扱いを決める」で、それぞれ選んでください。` };
   if (w.journals > 0) return { can: true, label, why: null };
-  if (w.matched + w.ours > 0) return { can: true, label, why: '帳簿に入れる仕訳はありません。基盤から書き出した仕訳と、基盤で記録済みにした仕訳の、弥生での番号だけを控えます（次に読んだときに見分けるため）。' };
+  if (w.matched + w.ours > 0) return { can: true, label, why: '帳簿に登録する仕訳はありません。基盤から書き出した仕訳と、基盤で記録済みにした仕訳の、弥生での番号だけを控えます（次に読んだときに見分けるため）。' };
   return { can: false, label, why: 'どの仕訳も、取り込み済みか、基盤から書き出したもの（番号は控え済み）か、あとでにしたものです。' };
 }

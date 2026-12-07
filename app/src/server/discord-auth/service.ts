@@ -1071,6 +1071,18 @@ export class DiscordAccountService {
     );
   }
 
+  /**
+   * Every committee account in any status (no temporary staff accounts), for the roster of names (委員の氏名,
+   * 2026-12-07): who may be given a name, and whose a name in the roster is. Never for authorization.
+   */
+  committeeAccounts(): Pick<StoredAccount, 'initialLoginId' | 'discordUserId' | 'studentId' | 'status' | 'departments'>[] {
+    return this.o.store.read((s) =>
+      Object.values(s.accounts)
+        .filter((a) => !isTemporaryStaffAccount(a))
+        .map((a) => ({ initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId: this.studentIdOf(s, a), status: a.status, departments: this.departments(a.existingRoleIds) })),
+    );
+  }
+
   /** The members whose departments `next` would change: their departments now and with `next` (compared as the app shows them). */
   previewDepartmentRoles(next: Readonly<Record<string, string>>): (DepartmentRoleHolder & { after: string[] })[] {
     return this.departmentRoleHolders()

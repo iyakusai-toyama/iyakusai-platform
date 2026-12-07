@@ -126,10 +126,10 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
       <h3 id="login-emails-title">ログイン用メール</h3>
       <p className="hint">
         登録した委員は、そのアドレスに届くコード、またはそのアドレスとパスワードでログインできます。Discord や Bot が止まっていても入れます（Discord
-        でまだ在籍を確かめられないあいだは、最後に確かめた登録のまま入れます）。
+        でまだ在籍を確認できないあいだは、最後に確認した登録のまま入れます）。
       </p>
       <p className="hint">
-        アドレスを登録できる人は、その委員として入れることになります。委員会の名簿で確かめたアドレスだけを入れ、やめた人のアドレスはすぐに外してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます。
+        アドレスを登録できる人は、その委員として入れることになります。委員会の名簿で確認したアドレスだけを登録し、やめた人のアドレスはすぐに削除してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます。
       </p>
       <LoadStatus loader={loaded} what="ログイン用メール" compact />
       {data && !data.enabled && (
@@ -175,7 +175,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
           </div>
           {current && (
             <div className="login-emails-results" data-testid="login-emails-results">
-              <h4>{current.applied ? '反映の結果' : '確かめた結果（まだ反映していません）'}</h4>
+              <h4>{current.applied ? '反映の結果' : '確認した結果（まだ反映していません）'}</h4>
               <ul className="rows">
                 {current.results.map((r) => (
                   <li key={r.line} className={OUTCOME[r.outcome].problem ? 'login-emails-problem' : undefined}>

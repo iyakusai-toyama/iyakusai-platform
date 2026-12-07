@@ -51,7 +51,7 @@ function CsvStatementImport({ onDone, onCancel }: { onDone: (added: number) => v
       setMapping(guessStatementMapping(records[head]?.cells ?? []));
     } catch (err) {
       setSheet(null);
-      setError(err instanceof CsvError ? err.message : 'CSV を読めませんでした。銀行の画面から「CSV」で保存したファイルか確かめてください。');
+      setError(err instanceof CsvError ? err.message : 'CSV を読めませんでした。銀行の画面から「CSV」で保存したファイルか確認してください。');
     }
   };
 
@@ -75,7 +75,7 @@ function CsvStatementImport({ onDone, onCancel }: { onDone: (added: number) => v
       return;
     }
     if (rows.length === 0 || tooMany) {
-      setError(tooMany ? `一度に取り込めるのは ${PAYMENT_LIMITS.statementRows} 行までです。期間を分けて保存してください。` : '取り込む行がありません。見出しの行を確かめてください。');
+      setError(tooMany ? `一度に取り込めるのは ${PAYMENT_LIMITS.statementRows} 行までです。期間を分けて保存してください。` : '取り込む行がありません。見出しの行を確認してください。');
       return;
     }
     setBusy(true);

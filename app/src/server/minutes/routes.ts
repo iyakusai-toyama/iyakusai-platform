@@ -496,7 +496,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     if (!ext) throw new DomainError('validation', `録音ファイルは ${MINUTES_AUDIO_EXTENSIONS.join('・')} のどれかにしてください。`, { field: 'audio' });
     if (body.bytes > MINUTES_LIMITS.audioBytes) throw new DomainError('validation', `録音ファイルは ${sizeLabel(MINUTES_LIMITS.audioBytes)} までです。`, { field: 'audio' });
     const unconfirmed = store.all().filter((m) => m.createdBy === user.id && m.stage !== 'confirmed' && !m.audioDeletedAt).length;
-    if (unconfirmed >= UNCONFIRMED_PER_PERSON) throw new DomainError('conflict', `確定していない議事録が ${UNCONFIRMED_PER_PERSON} 件あります。確定するか、要らないものを消してから取り込んでください。`);
+    if (unconfirmed >= UNCONFIRMED_PER_PERSON) throw new DomainError('conflict', `確定していない議事録が ${UNCONFIRMED_PER_PERSON} 件あります。確定するか、要らないものを削除してから取り込んでください。`);
     const pending = [...uploads.values()].reduce((sum, u) => sum + (u.bytes - u.received), 0);
     let free = Number.POSITIVE_INFINITY;
     try {
@@ -562,7 +562,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
       const u = ownUpload(deps.parse(uploadParams, request.params).uploadId, user);
       const { offset } = deps.parse(chunkQuery, request.query);
       const piece = request.body;
-      if (!Buffer.isBuffer(piece) || piece.length === 0) throw new DomainError('validation', '送られた部分が空です。');
+      if (!Buffer.isBuffer(piece) || piece.length === 0) throw new DomainError('validation', '送信された部分が空です。');
       // A piece sent twice or out of order: the answer says where to go on from.
       if (u.finalizing) throw new DomainError('conflict', 'この録音はもう取り込み中です。');
       if (offset !== u.received) return reply.code(409).send({ error: 'offset', message: '続きの位置が合いません。', received: u.received });
@@ -689,8 +689,8 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const body = deps.parse(bodyUpdate, request.body);
     const result = store.updateBody(row.id, body.expectedVersion, body.body, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'locked') throw new DomainError('conflict', row.stage === 'confirmed' ? '確定した議事録は直せません。' : '下書きができてから直せます。');
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を直しました。読み込み直してから、もう一度直してください。');
+    if (result === 'locked') throw new DomainError('conflict', row.stage === 'confirmed' ? '確定した議事録は修正できません。' : '下書きができてから修正できます。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みしてから、もう一度修正してください。');
     return detail(result, user);
   });
 
@@ -703,7 +703,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const result = store.confirm(row.id, body.expectedVersion, note, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', '確定できるのは下書きの議事録だけです。');
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を直しました。読み込み直して内容を確かめてから確定してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みして内容を確認してから確定してください。');
     if (result === 'note') throw new DomainError('validation', '訂正した内容を書いてください（確定の履歴に残ります）。', { field: 'note' });
     return detail(result, user);
   });
@@ -719,9 +719,9 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     if (result === 'locked') {
       throw new DomainError('conflict', store.pendingReview(row.id) ? 'AI が手直し中です。終わってから差し戻してください。' : '差し戻せるのは下書きの議事録だけです（確定した議事録は、先に「訂正する」を押してください）。');
     }
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を直しました。読み込み直して内容を確かめてから差し戻してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みして内容を確認してから差し戻してください。');
     if (result === 'no-draft') throw new DomainError('conflict', 'AI の下書きが無いので差し戻せません。');
-    if (result === 'limit') throw new DomainError('conflict', `差し戻しは 1 件の議事録につき ${MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接直してください。`);
+    if (result === 'limit') throw new DomainError('conflict', `差し戻しは 1 件の議事録につき ${MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接修正してください。`);
     return detail(result, user);
   });
 
@@ -747,9 +747,9 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const text = oneLine(body.text).slice(0, MINUTES_LIMITS.segmentText);
     const result = store.checkSegment(row.id, index, body.expectedText, text, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'locked') throw new DomainError('conflict', '文字起こしを直せるのは、下書き（訂正中を含む）の間だけです。');
-    if (result === 'no-segment') throw new DomainError('not_found', 'その発言は文字起こしにありません。画面を読み込み直してください。');
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの発言を直しました。読み込み直して確かめてください。');
+    if (result === 'locked') throw new DomainError('conflict', '文字起こしを修正できるのは、下書き（訂正中を含む）の間だけです。');
+    if (result === 'no-segment') throw new DomainError('not_found', 'その発言は文字起こしにありません。画面を再読み込みしてください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの発言を修正しました。再読み込みして確認してください。');
     return detail(result, user);
   });
 
@@ -760,7 +760,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const targets = row.transcript ? suggestTargets(row.transcript.segments, unclearTimes(row.draft)) : [];
     const result = store.requestSuggestions(row.id, targets, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'locked') throw new DomainError('conflict', 'AI の案を作れるのは、下書き（訂正中を含む）の間だけです。');
+    if (result === 'locked') throw new DomainError('conflict', 'AI の案を作成できるのは、下書き（訂正中を含む）の間だけです。');
     if (result === 'busy') throw new DomainError('conflict', 'AI の案はいま作っているところです。終わるまでお待ちください。');
     if (result === 'none') throw new DomainError('conflict', '聞き直す文が残っていないので、AI の案は作りません。');
     return detail(result, user);
@@ -774,7 +774,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const result = store.reopen(row.id, body.expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', '訂正できるのは確定した議事録だけです。');
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を変更しました。読み込み直してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を変更しました。再読み込みしてください。');
     return detail(result, user);
   });
 
@@ -784,7 +784,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const result = store.discard(row.id, body.expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', 'やめられるのは、確定した議事録の訂正中だけです。');
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を直しました。読み込み直してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みしてください。');
     return detail(result, user);
   });
 
@@ -811,9 +811,9 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
 
   app.delete('/api/minutes/:meetingId', async (request, reply) => {
     const { user, row } = visible(request);
-    if (!canDelete(row, user)) throw new DomainError('forbidden', '議事録を消せるのは、録音した人と権限管理者だけです。');
+    if (!canDelete(row, user)) throw new DomainError('forbidden', '議事録を削除できるのは、録音した人と権限管理者だけです。');
     const { expectedVersion } = deps.parse(deleteQuery, request.query);
-    if (row.version !== expectedVersion) throw new DomainError('conflict', 'ほかの人が先にこの議事録を変更しました。内容を確かめてから消してください。');
+    if (row.version !== expectedVersion) throw new DomainError('conflict', 'ほかの人が先にこの議事録を変更しました。内容を確認してから削除してください。');
     store.delete(row.id, user.id, deps.clock());
     reported.delete(row.id);
     rmSync(store.audioPath(row), { force: true });

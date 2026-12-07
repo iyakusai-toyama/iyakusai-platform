@@ -199,7 +199,7 @@ function CountForm({
       <label>
         <FieldName name="差の理由" required={diff !== null && diff !== 0} note="差があるとき" />
         <input type="text" value={reason} maxLength={CASH_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="cash-count-reason" />
-        <span className="hint">記帳し忘れた出し入れが無いか、まず「出し入れ」と「出納帳」を確かめてください。分からなければ「原因不明」と書き、あとで直します。</span>
+        <span className="hint">記帳し忘れた出し入れが無いか、まず「出し入れ」と「出納帳」を確認してください。分からなければ「原因不明」と書き、あとで修正します。</span>
       </label>
       {fieldError('reason')}
       <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} required={false} invalid={error?.field === 'witnessId'} testId="cash-count-witness" />
@@ -209,7 +209,7 @@ function CountForm({
           {error.message}
         </p>
       )}
-      <p className="hint">数えた人（あなた）と記録の日時は自動で残ります。記録は直したり消したりできません（間違えたら数え直して記録します）。</p>
+      <p className="hint">数えた人（あなた）と記録の日時は自動で残ります。記録は修正したり削除したりできません（間違えたら数え直して記録します）。</p>
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="cash-count-submit">
           {busy ? '記録中…' : '実査を記録する'}

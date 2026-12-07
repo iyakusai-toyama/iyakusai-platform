@@ -51,7 +51,7 @@ export function UndoResult({ result }: { result: RolloverUndoResponse }) {
   return (
     <div className="status ok" role="status">
       <span>
-        取り消しました（消したもの {result.removed.length} 件{result.kept.length > 0 ? `・残したもの ${result.kept.length} 件` : ''}）。
+        取り消しました（削除したもの {result.removed.length} 件{result.kept.length > 0 ? `・残したもの ${result.kept.length} 件` : ''}）。
       </span>
       {result.kept.length > 0 && (
         <ul className="rollover-reasons">

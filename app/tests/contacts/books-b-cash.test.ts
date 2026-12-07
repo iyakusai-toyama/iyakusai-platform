@@ -202,7 +202,7 @@ describe('the second person’s check', () => {
     // The person who put it in cannot check it (本人以外の確認), nor can anyone but the person named.
     const own = await call(EDITOR, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: e.version });
     expect(own.status).toBe(403);
-    expect(own.json.message).toContain('自分で入れた出し入れ');
+    expect(own.json.message).toContain('自分で登録した出し入れ');
     expect((await call(MEMBER, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: e.version })).status).toBe(403);
     expect((await call(VIEWER, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: e.version + 1 })).status).toBe(409);
     const ok = await call(VIEWER, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: e.version });

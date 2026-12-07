@@ -112,7 +112,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
     }
   };
 
-  const blocked = missing.length > 0 ? '書き出す前に、上の「つなぎの科目を選ぶ」から科目を選んでください。' : unencodable.length > 0 ? '書き出す前に、上に出ている弥生が読めない文字を、帳簿で直してください。' : null;
+  const blocked = missing.length > 0 ? '書き出す前に、上の「つなぎの科目を選ぶ」から科目を選んでください。' : unencodable.length > 0 ? '書き出す前に、上に出ている弥生が読めない文字を、帳簿で修正してください。' : null;
   const canExport = !!p && !busy && !plan.loading && p.count > 0 && blocked === null;
 
   return (
@@ -187,7 +187,7 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
             )}
             {unencodable.length > 0 && (
               <div className="status error" role="alert" data-testid="yayoi-ledger-unencodable">
-                <p>弥生が読めない文字があります。帳簿で取引を直してから書き出してください。</p>
+                <p>弥生が読めない文字があります。帳簿で取引を修正してから書き出してください。</p>
                 <ul>
                   {unencodable.map((u, i) => (
                     <li key={i}>

@@ -66,7 +66,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     const reason = typeof d.reason === 'string' && d.reason ? `（${d.reason}）` : '';
     switch (h.action) {
       case 'cash_entered':
-        return d.needsCheck === true ? `現金の出し入れを入れました（${amount}・確認待ち）` : `現金の出し入れを入れました（${amount}）`;
+        return d.needsCheck === true ? `現金の出し入れを登録しました（${amount}・確認待ち）` : `現金の出し入れを登録しました（${amount}）`;
       case 'cash_confirmed':
         return `立ち会った人として確認しました（${amount}）`;
       case 'cash_returned':
@@ -275,7 +275,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     const { entryId } = deps.parse(entryParams, request.params);
     const body = deps.parse(versionBody, request.body);
     const e = entryOr404(entryId);
-    requireNotSelf(user.id, e.enteredBy, '自分で入れた出し入れは、自分で確認できません。立ち会った人が確認します。');
+    requireNotSelf(user.id, e.enteredBy, '自分で登録した出し入れは、自分で確認できません。立ち会った人が確認します。');
     if (e.witnessId !== user.id) throw new DomainError('forbidden', '確認できるのは、立ち会った人として選ばれた人だけです。');
     const now = deps.clock();
     ctx.store.tx(() => {
@@ -295,7 +295,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     const { entryId } = deps.parse(entryParams, request.params);
     const body = deps.parse(reasonBody, request.body);
     const e = entryOr404(entryId);
-    requireNotSelf(user.id, e.enteredBy, '自分で入れた出し入れは、自分で差し戻せません。取り消すときは「取り消す」を使います。');
+    requireNotSelf(user.id, e.enteredBy, '自分で登録した出し入れは、自分で差し戻せません。取り消すときは「取り消す」を使います。');
     if (e.witnessId !== user.id) throw new DomainError('forbidden', '差し戻せるのは、立ち会った人として選ばれた人だけです。');
     const reason = reasonOf(body.reason, '差し戻す理由を書いてください（例：金額が違う）。');
     withdraw(ledger, user, entryId, body.expectedVersion, 'returned', reason, ['pending']);

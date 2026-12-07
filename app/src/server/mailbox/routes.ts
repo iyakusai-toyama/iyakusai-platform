@@ -714,7 +714,16 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const approval = service.writeMailboxes(user).approval;
     const from = fromChoices(user);
     const editable = service.grantedMailboxes(user, 'edit');
-    return { ...options, from, approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId), dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId), signature };
+    // The person's own signatures (2026-12-07); none without the settings file (the form keeps the standard one).
+    const signaturePresets = signatures?.choices(user);
+    return {
+      ...options,
+      from,
+      approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId),
+      dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId),
+      signature,
+      ...(signaturePresets ? { signaturePresets } : {}),
+    };
   });
 
   // One message: the "message" part (JSON, MailSendRequest) and up to ten "attachments" files.

@@ -50,7 +50,7 @@ export function registerBankRoutes(app: FastifyInstance, service: BankService | 
   };
   const checker = (request: FastifyRequest): User => {
     const user = member(request);
-    if (!canView(user)) throw new DomainError('forbidden', '接続を確かめるには「会計を見る」の権限が要ります。');
+    if (!canView(user)) throw new DomainError('forbidden', '接続を確認するには「会計を見る」の権限が要ります。');
     return user;
   };
   const configured = (): BankService => {

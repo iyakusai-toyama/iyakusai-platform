@@ -88,7 +88,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
     return (
       <div className="pay-form">
         <h2>請求を作成</h2>
-        <p className="list-empty">{mode.fiscalYear}年度の団体には、すべて請求があります（または団体がまだありません）。団体を追加すると、ここで請求を作れます。</p>
+        <p className="list-empty">{mode.fiscalYear}年度の団体には、すべて請求があります（または団体がまだありません）。団体を追加すると、ここで請求を作成できます。</p>
         <div className="actions">
           <button type="button" className="secondary" onClick={onCancel}>
             閉じる
@@ -129,7 +129,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
       {askAnother && (
         <label className="checkbox">
           <input type="checkbox" checked={allowAnother} onChange={(e) => setAllowAnother(e.target.checked)} />
-          追加の請求として作る（分けて請求するときだけ）
+          追加の請求として作成する（分けて請求するときだけ）
         </label>
       )}
 
@@ -146,7 +146,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
       </label>
       {hints.length > 0 && (
         <div className="pay-hints" role="group" aria-label="請求日の候補">
-          <span className="hint">この団体にメールを送った日（押すと請求日に入ります）:</span>
+          <span className="hint">この団体にメールを送信した日（押すと請求日に入ります）:</span>
           {hints.map((h) => (
             <button key={`${h.date}-${h.subject}`} type="button" className="secondary" aria-pressed={issuedOn === h.date} onClick={() => setIssuedOn(h.date)}>
               {h.date}「{h.subject}」

@@ -249,7 +249,7 @@ describe('after the switch (version 2)', () => {
     const now = ok.json.accounts.find((a: { accountId: string }) => a.accountId === bank);
     expect(now).toMatchObject({ amountYen: before.amountYen + 1_000, version: before.version + 1 });
     expect(now.history[0]).toMatchObject({ reason: '通帳と照らして直した（合成）' });
-    expect(now.history[0].text).toContain('直しました');
+    expect(now.history[0].text).toContain('変更しました');
     expect(ledger.opening(bank)!.amountYen).toBe(before.amountYen + 1_000);
     // A new money account: the first 期首 needs no reason, and can be below zero (never refused).
     const fresh = books.createAccount({ name: '普通預金', sub: '合成の口座', kind: 'asset', group: '現金・預金', money: true, label: '', taxClass: '対象外', active: true }, EDITOR, W.now).id;

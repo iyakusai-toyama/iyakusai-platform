@@ -54,7 +54,7 @@ Bot はそれを Markdown に整え、資料の写し（ミラー）の kiban/ �
         "fromName": "…" | null,                       // 差出人の表示名だけ（アドレスは渡さない）
         "sentAt": "…", "receivedAt": "…",             // UTC
         "status": "unhandled" | "in_progress" | "on_hold" | "done" | "not_needed",
-        "assignee": "名前" | null,                    // 運用者の名簿の名前だけ（ID・学籍番号・ログイン ID は渡さない）。名簿に無ければ "（不明）"
+        "assignee": "名前" | null,                    // 委員の氏名の名簿の名前だけ（設定 › 委員の氏名。ID・学籍番号・ログイン ID は渡さない）。名簿に無ければ "（不明）"
         "labels": ["…"],
         "attachments": 2,                             // 件数だけ
         "notes": [ { "author": "名前", "at": "…", "body": "…" } ],   // author も assignee と同じ規則

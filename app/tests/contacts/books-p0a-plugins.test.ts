@@ -191,7 +191,7 @@ describe('books p0a: over HTTP (the demo)', () => {
       expect(approved.json.claim.state).toBe('approved');
       expect((await call('u-editor-c', 'GET', `/api/books/summary?fiscalYear=${claim.fiscalYear}`)).json).toMatchObject({ claimsWaiting: 0, owedYen: 1_980 });
       const history = (await call('u-editor-c', 'GET', `/api/books/claims/${claim.id}`)).json.history.map((h: { text: string }) => h.text);
-      expect(history[0]).toMatch(/^承認して帳簿に入れました（J-\d{6}）$/);
+      expect(history[0]).toMatch(/^承認して帳簿に登録しました（J-\d{6}）$/);
       // The claimant's own claim is not paid back by the claimant (u-viewer-b has no 会計の確定: 403 before the rule).
       expect((await call('u-viewer-b', 'POST', '/api/books/claims/pay', { paidOn: claim.spentOn, moneyAccountId: accounts.find((a) => a.name === '現金')!.id, claims: [{ id: claim.id, expectedVersion: approved.json.claim.version }] })).status).toBe(403);
     } finally {

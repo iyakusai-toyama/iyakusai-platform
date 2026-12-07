@@ -292,7 +292,7 @@ describe('証憑: attaching to the books (版 1: journals)', () => {
     expect(books.receipts('journal', j.id)).toEqual([]);
     const back = (await call(VIEWER_B, 'GET', `/api/books/filebox/${tape.id}`)).json;
     expect(back.item).toMatchObject({ state: 'open', attached: null, removedFromBooks: false });
-    expect(back.history[0].text).toMatch(/から外して、未処理に戻しました$/);
+    expect(back.history[0].text).toMatch(/への添付を解除して、未処理に戻しました$/);
     // The box's own 外す.
     const again = (await call(EDITOR_C, 'POST', `/api/books/filebox/${tape.id}/attach`, { expectedVersion: back.item.version, target: { kind: 'journal', id: j.id } })).json.item as FileboxItemView;
     expect(again.version).toBeGreaterThan(attached.version);

@@ -1,0 +1,31 @@
+/* 設定 › 委員の氏名 (2026-12-07). Rows like ロールと部署 (who on the left, the name and its save on the right);
+   on a phone they stack (ui-guidelines.md §4–§7). */
+.member-names .status, .member-name-list, .member-names-others { max-width: 760px; }
+.member-names-group { margin: 18px 0 0; font-size: 16px; }
+.member-name-list .member-name { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 340px); gap: 8px 16px; align-items: start; padding: 12px 0; }
+.member-name-list .member-name.changed { box-shadow: inset 3px 0 0 var(--blue); padding-left: 12px; }
+.member-name-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.member-name-who .hint { margin: 0; }
+.member-name-id { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.member-name-edit { display: grid; gap: 6px; min-width: 0; }
+.member-name-field { display: flex; gap: 8px; align-items: end; min-width: 0; }
+.member-name-field label { flex: 1 1 auto; display: grid; gap: 4px; min-width: 0; font-size: 14px; }
+.member-name-field input { width: 100%; min-width: 0; }
+.member-name-field button { flex: none; }
+.member-name-field button.member-name-save-idle { visibility: hidden; }
+.member-name-edit .field-failed { margin: 0; font-size: 14px; }
+.member-name-done { margin: 0; font-size: 14px; color: var(--green); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.member-name-done button.quiet { padding: 4px; min-height: 24px; }
+.member-names-reload { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 14px 0 0; }
+.member-names-reload .hint { margin: 0; }
+
+.member-names-others { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.member-names-others summary { cursor: pointer; }
+.member-names-others .rows li.member-names-other { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; }
+.member-names-other .field-failed { grid-column: 1 / -1; margin: 0; font-size: 14px; }
+
+@media (max-width: 680px) {
+  .member-name-list .member-name { grid-template-columns: minmax(0, 1fr); }
+  .member-names-others .rows li.member-names-other { grid-template-columns: minmax(0, 1fr); }
+  .member-names-others .rows li.member-names-other > button { justify-self: start; }
+}

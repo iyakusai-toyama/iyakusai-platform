@@ -235,7 +235,7 @@ export function TxForm({
     <form className="pay-form ledger-tx-form" onSubmit={(e) => void submit(e)} noValidate data-testid="tx-form">
       <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
       {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日は変えられません（変えるときは取り消して、もう一度返金・入金します）。</p>}
-      {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座は変えられません（先に明細との結び付けを外します）。</p>}
+      {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座は変えられません（先に明細との結び付けを解除します）。</p>}
       <fieldset className="books-forms" disabled={itemLocked || moneyLocked}>
         <legend>区分</legend>
         {KINDS.map((k) => (
@@ -351,7 +351,7 @@ export function TxForm({
       {editing && (
         <>
           <label>
-            直す理由（記録に残ります）
+            変更する理由（記録に残ります）
             <input type="text" value={reason} maxLength={LEDGER_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} data-testid="tx-reason" />
           </label>
           {fieldError('reason')}

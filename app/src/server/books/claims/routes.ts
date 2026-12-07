@@ -24,7 +24,7 @@ import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
 const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 const NOT_MOVED = 'この申請は単式の帳簿への切り替えの前に承認（返金）したもので、まだ新しい帳簿に移していません。移し替えが済むまで、返金と取り消しはできません。会計課に知らせてください。';
-const IMPORTED = 'この申請は、帳簿にある立替と返金の仕訳から、あとで記録した過去分です。ここでは取り消せません。直すときは帳簿の仕訳を記帳の画面で直し、会計課に知らせてください。';
+const IMPORTED = 'この申請は、帳簿にある立替と返金の仕訳から、あとで記録した過去分です。ここでは取り消せません。修正するときは帳簿の仕訳を記帳の画面で修正し、会計課に知らせてください。';
 const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -40,15 +40,15 @@ export function claimHistoryText(h: HistoryRow): string | null {
     case 'claim_submitted':
       return `申請しました（${yen(n('amountYen'))}）`;
     case 'claim_updated':
-      return `申請を直しました（${yen(n('amountYen'))}）`;
+      return `申請を変更しました（${yen(n('amountYen'))}）`;
     case 'claim_resubmitted':
-      return `直して出し直しました（${yen(n('amountYen'))}）`;
+      return `修正して再提出しました（${yen(n('amountYen'))}）`;
     case 'claim_withdrawn':
       return '取り下げました';
     case 'claim_rejected':
       return withNote('差し戻しました');
     case 'claim_approved':
-      return h.detail?.journal !== undefined ? `承認して帳簿に入れました（${journalNumber(n('journal'))}）` : '承認して返金待ち（未払）に載せました';
+      return h.detail?.journal !== undefined ? `承認して帳簿に登録しました（${journalNumber(n('journal'))}）` : '承認して返金待ち（未払）に載せました';
     case 'claim_unapproved':
       return withNote('承認を取り消しました');
     case 'claim_paid':

@@ -56,7 +56,7 @@ export function CashbookPane({ year }: { year: number }) {
         </div>
       )}
       <LoadStatus loader={loader} what="出納帳" />
-      {b && !b.account && <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を足してください。</p>}
+      {b && !b.account && <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>}
       {b && b.account && (
         <>
           <table className="books-table ledger-rep-stack ledger-rep-cashbook" data-testid="ledger-rep-cashbook-table">

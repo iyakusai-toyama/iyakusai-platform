@@ -27,7 +27,7 @@ export function EditionsManager({ answer, editorBase }: { answer: unknown; edito
       {answer === null ? (
         // The editor's screen cannot make the first one (it names today's site too): the server's operator does.
         <p className="hint" data-testid="site-manage-none">
-          まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作ります（画面からは作れません）。
+          まだ年ごとのサイトはありません。最初の年のサイトは、システム課がサーバーで作成します（画面からは作成できません）。
         </p>
       ) : (
         <>

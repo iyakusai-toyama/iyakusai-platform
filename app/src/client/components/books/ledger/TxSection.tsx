@@ -131,7 +131,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
       return (
         <div className="detail-placeholder">
           <h2>取引を選択</h2>
-          <p>一覧から選ぶと、取引の中身と直した記録を見られます。</p>
+          <p>一覧から選ぶと、取引の中身と変更した記録を見られます。</p>
         </div>
       );
     }

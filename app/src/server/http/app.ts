@@ -8,6 +8,7 @@ import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import { installAccount, type AccountRuntime } from '../account/http.js';
 import { registerDepartmentRoleRoutes } from '../discord-auth/department-roles-routes.js';
+import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -659,6 +660,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       service: discord.service,
       rosterName: (uid) => discord.names.nameOf(uid),
       assignedDepartments: () => (options.assignments?.units() ?? []).filter((u) => !u.retired).map((u) => u.name),
+      parse,
+    });
+    // 委員の氏名 (2026-12-07): the roster of names, for the same master administrators (names are personal data).
+    registerMemberNameRoutes(app, {
+      requireUser,
+      isManager: isMasterManager,
+      discordUserIdOf: (request) => sessions.currentSession(request)?.discordUserId ?? null,
+      service: discord.service,
+      names: discord.names,
+      clock,
       parse,
     });
   }

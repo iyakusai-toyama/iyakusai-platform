@@ -372,7 +372,7 @@ function MatchPanel({ row, preview, draft, initial, onDecide, onClose }: { row: 
   if (choices.length === 0) {
     return (
       <div className="yl-panel" data-testid="yayoi-import-panel-matched">
-        <p className="hint">結べそうな基盤の取引が見つかりません。同じ金額で、日付か発生日が同じ日の取引（決済の形の仕訳は、その日に項目を返した・受け取った取引も）だけを出します。基盤の取引の日付や金額が違うときは、帳簿で直してから下見をし直してください。</p>
+        <p className="hint">結べそうな基盤の取引が見つかりません。同じ金額で、日付か発生日が同じ日の取引（決済の形の仕訳は、その日に項目を返した・受け取った取引も）だけを出します。基盤の取引の日付や金額が違うときは、帳簿で修正してから下見をし直してください。</p>
         <span className="actions">
           <button type="button" className="secondary" onClick={onClose}>
             閉じる

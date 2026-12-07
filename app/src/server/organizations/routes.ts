@@ -374,7 +374,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     checkUnique(data, orgId);
     const result = store.update(orgId, body.expectedVersion, data, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。最新の内容を読み込み直してから、もう一度変更してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。再読み込みしてから、もう一度変更してください。');
     return detail(result, user);
   });
 
@@ -393,7 +393,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     checkUnique(data, orgId);
     const result = store.update(orgId, body.expectedVersion, data, user.id, deps.clock(), 'reverted');
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。最新の内容を読み込み直してから、もう一度戻してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。再読み込みしてから、もう一度戻してください。');
     return detail(result, user);
   });
 
@@ -419,7 +419,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const { expectedVersion } = deps.parse(deleteQuery, request.query);
     const result = store.delete(orgId, expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。最新の内容を確かめてから削除してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの団体を変更しました。最新の内容を確認してから削除してください。');
     return reply.code(204).send();
   });
 
@@ -579,7 +579,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const input = checked(() => validateTemplate(body.template));
     const result = store.updateTemplate(templateId, body.expectedVersion, input, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこのテンプレートを変更しました。読み込み直してから、もう一度変更してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこのテンプレートを変更しました。再読み込みしてから、もう一度変更してください。');
     return templateView(result);
   });
 
@@ -597,7 +597,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
   const fromBox = (user: User, mailboxId: string): { mailboxId: string; address: string } => {
     const sender = sendingOrFail();
     const box = sender.options(user).from.find((m) => m.mailboxId === mailboxId);
-    if (!box) throw new DomainError('forbidden', 'この受信箱のアドレスから送る権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
+    if (!box) throw new DomainError('forbidden', 'この受信箱のアドレスから送信する権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
     return { mailboxId: box.mailboxId, address: box.address };
   };
 
@@ -659,12 +659,12 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const sent = store.mailSentTo(orgId).filter((m) => m.batchId !== batchId);
     const others = store.sameSubjectInOtherBatches(orgId, subject, batchId);
     const same = sent.find((m) => m.subject === subject) ?? others.find((m) => m.status === 'sent');
-    if (same) return `この団体には ${same.at.slice(0, 10)} に同じ件名を別の一斉送信で送っています。送る時点で止めます（二重には送りません）`;
-    if (others.some((m) => m.status === 'sending' || m.status === 'unknown')) return '別の一斉送信が同じ件名をこの団体へ送っているところか、届いたか確認できていません。送る時点で止めます（二重には送りません）';
+    if (same) return `この団体には ${same.at.slice(0, 10)} に同じ件名を別の一斉送信で送信しています。送信する時点で止めます（二重には送信しません）`;
+    if (others.some((m) => m.status === 'sending' || m.status === 'unknown')) return '別の一斉送信が同じ件名をこの団体へ送信しているところか、届いたか確認できていません。送信する時点で止めます（二重には送信しません）';
     const waiting = others.find((m) => m.status === 'pending' || m.status === 'failed');
-    if (waiting) return `同じ件名でこの団体あての送信待ちが、別の一斉送信（${waiting.at.slice(0, 10)} に作成）にもあります。先に送ったほうだけが届き、あとから送るほうは止めます`;
+    if (waiting) return `同じ件名でこの団体あての送信待ちが、別の一斉送信（${waiting.at.slice(0, 10)} に作成）にもあります。先に送信したほうだけが届き、あとから送信するほうは止めます`;
     const other = sent.find((m) => m.subject !== subject);
-    return other ? `この団体には ${other.at.slice(0, 10)} に別の件名「${other.subject}」を送っています` : null;
+    return other ? `この団体には ${other.at.slice(0, 10)} に別の件名「${other.subject}」を送信しています` : null;
   };
 
   const batchView = (b: BatchRow): OrgMailBatch => {
@@ -720,7 +720,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const from = fromBox(user, body.mailboxId);
     const known = store.batchByToken(body.clientToken);
     if (known) {
-      if (known.created_by !== user.id) throw new DomainError('conflict', 'この下見は別の人が作りました。画面を読み込み直してください。');
+      if (known.created_by !== user.id) throw new DomainError('conflict', 'この下見は別の人が作成しました。画面を再読み込みしてください。');
       return batchView(known);
     }
     let subject: string;
@@ -785,7 +785,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const startedMs = deps.now();
     const nowIso = new Date(startedMs).toISOString();
     if (!store.claimBatch(batchId, user.id, nowIso, new Date(startedMs - SEND_STALE_MS).toISOString())) {
-      throw new DomainError('conflict', 'この一斉送信はいま送信中です。少し待ってから画面を確かめてください。');
+      throw new DomainError('conflict', 'この一斉送信はいま送信中です。少し待ってから画面を確認してください。');
     }
     let notice: string | null = null;
     let stopped = false;

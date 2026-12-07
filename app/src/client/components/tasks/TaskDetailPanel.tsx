@@ -29,7 +29,8 @@ type Changes = Partial<Record<string, string | string[] | null>>;
 export interface TaskFamily {
   tasks: TaskView[];
   onOpen: (taskId: string) => void;
-  onAddChild: (parent: TaskView) => void;
+  /** Absent where the create form is not at hand (the calendar tab): no button to add a child then. */
+  onAddChild?: (parent: TaskView) => void;
 }
 
 /**
@@ -328,8 +329,8 @@ export function TaskDetailPanel({
                   })}
                 </ul>
               )}
-              {editable && (
-                <button type="button" className="secondary small" onClick={() => nested.onAddChild(task)}>
+              {editable && nested.onAddChild && (
+                <button type="button" className="secondary small" onClick={() => nested.onAddChild?.(task)}>
                   ＋ 子タスクを追加
                 </button>
               )}

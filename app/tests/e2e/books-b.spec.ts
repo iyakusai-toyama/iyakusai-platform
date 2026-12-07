@@ -89,7 +89,7 @@ test('現金: switched on from 科目と設定, a movement out, one of 100,000 y
   await page.getByTestId('cash-memo').fill(`合成の出金 ${RUN}`);
   await expect(page.getByTestId('cash-submit')).toHaveText('登録');
   await page.getByTestId('cash-submit').click();
-  await expect(page.getByTestId('cash-saved')).toContainText(`${money(SMALL)}を入れました`);
+  await expect(page.getByTestId('cash-saved')).toContainText(`${money(SMALL)}を登録しました`);
   const out = page.getByTestId('cash-entry-row').filter({ hasText: `合成の出金 ${RUN}` });
   await expect(out).toContainText('記録済み');
   await expect(out).toContainText(`−${money(SMALL)}`);

@@ -17,7 +17,7 @@ test('the Bot tab sits between 受信箱 and 設定 and opens the question scree
   await start(page);
   await page.goto('/#/home');
   const tabs = page.getByRole('navigation', { name: '機能' });
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定']);
   await tabs.getByRole('link', { name: 'Bot', exact: true }).click();
   await expect(page.getByTestId('nav-bot')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/#\/bot\/ask$/);
@@ -73,7 +73,7 @@ test('mail: recipient and purpose make a draft sent as a /doc job; the subject a
   const draft = page.getByTestId('mail-draft');
   await expect(draft).toContainText('要記入: 【担当者名】 【氏名】');
   await expect(draft).not.toContainText('✉️'); // the title line repeats the subject; it is not shown twice
-  await expect(page.getByText('作った草案は Discord の #bottest にも投稿されます。')).toBeVisible();
+  await expect(page.getByText('作成した草案は Discord の #bottest にも投稿されます。')).toBeVisible();
   await expect(page.getByRole('link', { name: /メール\.txt をダウンロード/ })).toBeVisible();
 
   // What reached the Bot host: an ordinary /doc job with the labelled request (shared/mailDraft.ts).
@@ -120,7 +120,7 @@ test('mail: the mail being answered is under 詳細; over the limit it is refuse
   await page.getByTestId('mail-purpose').fill('質問への回答');
   await details.locator('summary').click();
   await expect(page.getByLabel('返信先のメール本文')).toBeVisible();
-  await expect(page.locator('#mail-received-hint')).toHaveText('相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送るメールなら空のままにします。');
+  await expect(page.locator('#mail-received-hint')).toHaveText('相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送信するメールなら空のままにします。');
   const long = 'あ'.repeat(801);
   await page.getByTestId('mail-received').fill(long);
   await expect(page.locator('#mail-received-count')).toHaveText('801／800字');
@@ -276,7 +276,7 @@ test('candidates: no run button from an older Bot; a Bot that cannot start a run
 test('image: the picture is shown with a download; the AI usage is said', async ({ page }) => {
   await start(page);
   await page.goto('/#/bot/image');
-  await expect(page.getByText('画像を作ると、Bot が使う AI の利用量を消費します。')).toBeVisible();
+  await expect(page.getByText('画像を作成すると、Bot が使う AI の利用量を消費します。')).toBeVisible();
   await page.getByLabel('どんな画像か').fill('医薬祭の看板の下絵');
   await page.getByLabel('縦横比').selectOption('16:9');
   await page.getByTestId('image-submit').click();
@@ -347,8 +347,8 @@ test('phone widths: no horizontal scroll on the Bot screens and the module tabs,
     await expect(page.getByTestId('home-bot')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `home at ${width}px`).toBe(true);
     const tabs = await page.locator('.global-nav > ul > li > a').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
-    // Every module is a tab (2026-12-05); on a phone the row scrolls sideways, the page does not.
-    expect(tabs).toHaveLength(12);
+    // Every module is a tab (2026-12-05; カレンダー from 2026-12-07); on a phone the row scrolls sideways, the page does not.
+    expect(tabs).toHaveLength(13);
     for (const height of tabs) expect(height).toBeGreaterThanOrEqual(44);
   }
 });

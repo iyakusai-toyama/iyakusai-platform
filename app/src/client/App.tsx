@@ -28,6 +28,7 @@ import { ProxyBar } from './components/ProxyBar';
 import { SessionUnavailableBar } from './components/SessionUnavailableBar';
 import { parseSettingsSection, SettingsView, type SettingsSection } from './components/SettingsView';
 import { TasksView, type TaskFocus } from './components/tasks/TasksView';
+import { CalendarTab } from './components/calendar/CalendarTab';
 import { BotView, parseBotSection, type BotSection } from './components/bot/BotView';
 import { ContactsView, type ContactPrefill } from './components/contacts/ContactsView';
 import { BulletinView } from './components/bulletin/BulletinView';
@@ -50,7 +51,7 @@ const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_ide
 
 export interface Route {
   /** `line` is the official LINE tab (2026-11-03), apart from the mail tab. */
-  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'bot' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site' | 'print';
+  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'calendar' | 'bot' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site' | 'print';
   mailboxId: string | null;
   lineAccountId: string | null;
   /** Selected email thread (`thread=`) or LINE conversation (`conv=`); at most one is set. */
@@ -63,8 +64,12 @@ export interface Route {
   taskRemaining: boolean;
   /** Tasks view opened from a home count (`focus=`): that filter is set when the list opens. */
   taskFocus: TaskFocus | null;
-  /** Tasks view opened on the calendar's day (`cal=YYYY-MM-DD`), from a deadline on the home screen. */
-  taskCalendarDate: string | null;
+  /**
+   * カレンダー (its own tab since 2026-12-07): the day it opens on (`date=YYYY-MM-DD`, from home and the day-of screen)
+   * and a task opened beside it (`task=`). The older `#/tasks?cal=` links open this tab on that day.
+   */
+  calendarDate: string | null;
+  calendarTaskId: string | null;
   /** Inbox opened from a home count (`filter=`): unhandled items or the viewer's own. */
   inboxFilter: InboxFilter | null;
   /** Committee mailbox: a link that opens the compose window (`compose=1`, read once; the window is not in the route). */
@@ -108,7 +113,8 @@ const EMPTY_ROUTE: Route = {
   taskNew: false,
   taskRemaining: false,
   taskFocus: null,
-  taskCalendarDate: null,
+  calendarDate: null,
+  calendarTaskId: null,
   inboxFilter: null,
   mailCompose: false,
   mailDrafts: false,
@@ -163,8 +169,11 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'books') return { ...EMPTY_ROUTE, view: 'books', booksSection: parseBooksSection(parts[1]) };
   if (parts[0] === 'bot') return { ...EMPTY_ROUTE, view: 'bot', botSection: parseBotSection(parts[1]), botJobId: params.get('job') };
+  if (parts[0] === 'calendar') return { ...EMPTY_ROUTE, view: 'calendar', calendarDate: calendarDateParam(params.get('date')), calendarTaskId: params.get('task') };
+  // The calendar was a view of the tasks tab until 2026-12-07; its links (`cal=`) still open it on their day.
+  if (parts[0] === 'tasks' && params.has('cal')) return { ...EMPTY_ROUTE, view: 'calendar', calendarDate: calendarDateParam(params.get('cal')) };
   if (parts[0] === 'tasks') {
-    return { ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: params.get('ws'), taskId: params.get('task'), taskNew: params.get('new') === '1', taskRemaining: params.get('remaining') === '1', taskFocus: parseFocus(params.get('focus')), taskCalendarDate: calendarDateParam(params.get('cal')) };
+    return { ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: params.get('ws'), taskId: params.get('task'), taskNew: params.get('new') === '1', taskRemaining: params.get('remaining') === '1', taskFocus: parseFocus(params.get('focus')) };
   }
   const approvalParam = params.get('approval');
   const approval = !threadId && !conversationId && approvalParam && (approvalParam === 'list' || /^ar_[0-9a-f]{16}$/.test(approvalParam)) ? approvalParam : null;
@@ -210,6 +219,12 @@ export function toHash(route: Route): string {
     const base = `#/bot/${route.botSection ?? 'ask'}`;
     return route.botJobId ? `${base}?job=${encodeURIComponent(route.botJobId)}` : base;
   }
+  if (route.view === 'calendar') {
+    const q = new URLSearchParams();
+    if (route.calendarDate) q.set('date', route.calendarDate);
+    if (route.calendarTaskId) q.set('task', route.calendarTaskId);
+    return q.size > 0 ? `#/calendar?${q.toString()}` : '#/calendar';
+  }
   if (route.view === 'tasks') {
     const q = new URLSearchParams();
     if (route.taskWorkspaceId) q.set('ws', route.taskWorkspaceId);
@@ -244,6 +259,8 @@ function useHashRoute(): [Route, (r: Route) => void] {
     const canonical = () => {
       if (/^#\/settings\/vault\/?$/.test(window.location.hash)) window.history.replaceState(window.history.state, '', VAULT_HREF);
       if (/^#\/settings\/site\/?$/.test(window.location.hash)) window.history.replaceState(window.history.state, '', SITE_HREF);
+      // So is an older link to a day of the calendar under the tasks tab (`#/tasks?cal=`, until 2026-12-07).
+      if (/^#\/tasks\?(.*&)?cal=/.test(window.location.hash)) window.history.replaceState(window.history.state, '', toHash(parseHash(window.location.hash)));
     };
     canonical();
     const onChange = () => {
@@ -573,7 +590,7 @@ function AppScreens() {
           : null;
 
   useEffect(() => {
-    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷' };
+    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷' };
     document.title = user ? `${names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
   }, [route.view, user]);
 
@@ -608,6 +625,7 @@ function AppScreens() {
   const navEntries: NavEntry[] = buildNav<NavTarget>({
     home: { href: '#/home', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'home' }) },
     tasks: { href: '#/tasks', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'tasks' }) },
+    calendar: { href: '#/calendar', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'calendar' }) },
     inbox: { href: '#/all', onSelect: () => navigate(EMPTY_ROUTE) },
     line: { href: '#/line', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'line' }) },
     contacts: { href: '#/contacts', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'contacts' }) },
@@ -624,7 +642,7 @@ function AppScreens() {
     settings: { href: '#/settings', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'settings' }) },
   });
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
-  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
+  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.
   const contactsEnabled = !!committeeMail;
   const topNav = <GlobalNav entries={navEntries} current={currentNav} />;
@@ -676,11 +694,26 @@ function AppScreens() {
         {topNav}
         <div className={`layout tasks-layout ${route.taskId || route.taskNew ? 'has-detail' : ''}`}>
           <TasksView
-            route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus, calendarDate: route.taskCalendarDate }}
+            route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
             refresh={refresh}
             onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
           />
         </div>
+      </div>
+    );
+  }
+
+  if (route.view === 'calendar') {
+    return (
+      <div className="app">
+        {bar}
+        {topNav}
+        <CalendarTab
+          date={route.calendarDate}
+          taskId={route.calendarTaskId}
+          refresh={refresh}
+          onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'calendar', calendarDate: r.date, calendarTaskId: r.taskId })}
+        />
       </div>
     );
   }
