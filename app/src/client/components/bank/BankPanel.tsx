@@ -78,7 +78,7 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
     }
   };
   const disconnect = async () => {
-    if (!window.confirm('銀行との接続を切ります。再接続するには、銀行の画面でもう一度許可が必要です。切りますか？')) return;
+    if (!window.confirm('銀行との接続を切ります。保存したトークンを削除するため、再接続するには銀行の画面でもう一度許可が必要です。切りますか？')) return;
     setBusy('disconnect');
     setResult(null);
     setChecked(null);
