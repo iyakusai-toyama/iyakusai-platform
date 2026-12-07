@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""定期タスクスクリーニングの実行(systemd タイマーから 1 回ずつ起動する)。
+"""タスクスクリーニングの実行(1 回ずつ起動する)。
+
+2026-12-07 から定時のタイマーはやめ、統合アプリの［今すぐ抽出する］で始める。Bot が run.request に書き、
+ホストの systemd の path ユニット(iyakusai-task-screening-run.path)が同じ service を起動する。
 
     python -m iyakusai_bot.screening_run --config ~/.iyakusai/task-screening/config.json
     python -m iyakusai_bot.screening_run --config ... --dry-run            # 書き込み・カーソル更新なし
@@ -35,7 +38,7 @@ from .screening_logic import (
     parse_revisions, parse_ts,
     read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
 )
-from .screening_store import ScreeningStore
+from .screening_store import BACKLOG_META, ScreeningStore
 
 log = logging.getLogger("iyakusai.screening")
 
@@ -49,6 +52,7 @@ ACTION_LABELS = {"auto": "自動起票", "ok": "起票", "ng": "不要", "return
                  "undo": "誤起票として閉じた", "revised": "修正版を投稿"}
 DECISIONS_FILE = "判定記録.tsv"
 SOURCE_TEXT_MAX = 400
+RUN_LOCK_WAIT_SEC = 300   # 抽出が差し戻しの処理の終わりを待つ上限(service の TimeoutStartSec 1200 の内側)
 
 
 def load_config(path: Path) -> dict:
@@ -411,10 +415,13 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
         messages += read_mail(Path(cfg["mail_raw_dir"]), cursor, rules, now, limits)
     batch = select_batch(messages, limits)
     fresh = [m for m in batch if not m.context]
+    # 文字数の上限で今回に入らず、次の回に回る新着の数(手で始める運用で「続きがあります」を出す・2026-12-07)
+    left = max(0, sum(1 for m in messages if not m.context) - len(fresh))
     run_id = None if dry_run else store.start_run()
     if not fresh:
         log.info("新着なし")
         if run_id is not None:
+            store.set_meta(BACKLOG_META, {"messages": left, "at": now.isoformat(timespec="seconds")})
             store.finish_run(run_id, "ok", note="新着なし")
         return 0
 
@@ -430,6 +437,7 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
     except Exception as e:  # noqa: BLE001  失敗してもカーソルは進めない(次回やり直す)
         log.error("AI の候補抽出に失敗: %s", e)
         if run_id is not None:
+            store.set_meta(BACKLOG_META, {"messages": left + len(fresh), "at": now.isoformat(timespec="seconds")})
             store.finish_run(run_id, "error", messages=len(fresh), note=str(e)[:500])
         return 2
     cands, notes = validate(data, batch, routes, book, now)
@@ -440,6 +448,9 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
             if c.decision in ("auto", "review"):
                 added[c.fp] = store.add(run_id, store_row(c))
         store.set_meta("cursor", advance_cursor(cursor, batch))
+        store.set_meta(BACKLOG_META, {"messages": left, "at": now.isoformat(timespec="seconds")})
+        if left:
+            notes.append(f"続き {left} 件は次の回")
     report_dir = Path(cfg["report_dir"]) if cfg.get("report_dir") else None
     if dry_run and cfg.get("dry_run_report_dir"):
         report_dir = Path(cfg["dry_run_report_dir"])
@@ -482,8 +493,10 @@ def main(argv: list[str] | None = None) -> int:
     lock_path = Path(cfg["store_path"]).with_suffix(".lock")
     lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(lock_path, "w") as lock:
-        # 定期実行は前回が続いていれば見送る。差し戻しの処理は待ってから行う(取りこぼさないため)。
-        deadline = time.monotonic() + (900 if args.followup else 0)
+        # 差し戻しの処理は待ってから行う(取りこぼさないため)。抽出は手で始める運用(2026-12-07)になったので、
+        # 差し戻しの処理が終わるのを RUN_LOCK_WAIT_SEC まで待ち、それでも空かなければ見送りを台帳に残す
+        # (黙って終わると、押した人には何も起きなかったように見える)。
+        deadline = time.monotonic() + (900 if args.followup else RUN_LOCK_WAIT_SEC)
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -491,6 +504,11 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 if time.monotonic() >= deadline:
                     log.warning("前回の実行が続いているため今回は見送ります")
+                    if not (args.followup or args.dry_run or args.print_prompt):
+                        try:
+                            ScreeningStore.open(Path(cfg["store_path"])).skip_run("前の処理が続いていたため見送り")
+                        except Exception as e:  # noqa: BLE001  記録できなくても見送りは見送り
+                            log.warning("見送りを台帳に残せませんでした: %s", type(e).__name__)
                     return 0
                 time.sleep(10)
         return run(cfg, dry_run=args.dry_run, lookback_hours=args.lookback_hours, print_prompt=args.print_prompt,

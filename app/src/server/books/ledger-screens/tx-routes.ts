@@ -170,7 +170,8 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     return String(value);
   };
 
-  const revisionView = (r: RevisionRow, b: Books): TxRevisionView => {
+  /** `settled`: made by 清算済にする on 未収・未払 (P1-9), whose record says so instead of 記帳しました. */
+  const revisionView = (r: RevisionRow, b: Books, settled = false): TxRevisionView => {
     const changes: TxChangeView[] = [];
     if (r.before && r.after && (r.action === 'updated' || r.action === 'recategorized')) {
       const kind = (r.after.kind ?? r.before.kind) as TxKind;
@@ -181,7 +182,8 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
         changes.push({ field: f.field, label: f.label(kind), before: shown(f.field, before, b), after: shown(f.field, after, b) });
       }
     }
-    return { id: r.id, at: r.at, actorName: b.nameOf(r.actorId), action: r.action, actionLabel: ACTION_LABELS[r.action] ?? r.action, reason: r.reason, changes };
+    const actionLabel = settled && r.action === 'created' ? '清算済にしました（未収・未払の項目から記帳）' : (ACTION_LABELS[r.action] ?? r.action);
+    return { id: r.id, at: r.at, actorName: b.nameOf(r.actorId), action: r.action, actionLabel, reason: r.reason, changes };
   };
 
   const detail = (id: string): TxDetailResponse => {
@@ -211,7 +213,9 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     const link: TxLinkView | null = ln
       ? { lineKind: ln.lineKind, lineKindLabel: LINE_KIND_LABELS[ln.lineKind], lineDate: ln.lineDate, direction: ln.direction, lineAmountYen: ln.lineAmountYen, note: ln.note, linkedAt: ln.linkedAt, linkedByName: b.nameOf(ln.linkedBy) }
       : null;
-    return { tx: view(t, b), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b)), item, link, closedThrough: l.closedThrough(), receipts: store.receipts('tx', t.id).map(receiptView) };
+    // A transaction of 手入力 that paid an item was made by 清算済にする (the entry form never pays an item).
+    const settled = t.source === 'manual' && t.itemId !== null;
+    return { tx: view(t, b), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b, settled)), item, link, closedThrough: l.closedThrough(), receipts: store.receipts('tx', t.id).map(receiptView) };
   };
 
   /** A transaction there, or 404 (before the write: the write would call a missing one a conflict). */

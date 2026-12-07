@@ -38,8 +38,29 @@ export interface AssistantFake {
   slowMs: number;
   /** Marks a queued job done with a result (the Bot's side of the job table). */
   complete: (jobId: string, result: AssistantJobResult) => void;
+  /** What the candidate list says about finding candidates (2026-12-07); any value, to test the app's check. */
+  screening: unknown;
   close: () => Promise<void>;
 }
+
+/** The Bot's word on finding candidates, with a field the app must not pass on (the run's internal note). */
+export const FAKE_SCREENING = {
+  canRun: true,
+  state: 'idle',
+  requestedAt: null,
+  requestedBy: null,
+  lastRun: {
+    startedAt: '2026-12-07T09:00:05+00:00',
+    finishedAt: '2026-12-07T09:01:10+00:00',
+    status: 'ok',
+    messages: 12,
+    candidates: 3,
+    auto: 1,
+    review: 1,
+    note: '内部のメモ',
+  },
+  backlog: 4,
+};
 
 const jobIdOf = (seq: number) => `j_${String(seq).padStart(20, '0')}`;
 
@@ -69,7 +90,7 @@ export async function startAssistantFake(): Promise<AssistantFake> {
   const files = new Map<string, FakeFile>();
   const calls: AssistantFakeCall[] = [];
   const nonces = new Set<string>();
-  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0 };
+  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0, screening: FAKE_SCREENING as unknown };
 
   const app: FastifyInstance = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   app.removeContentTypeParser('application/json');
@@ -253,6 +274,7 @@ export async function startAssistantFake(): Promise<AssistantFake> {
         actions: ['ok', 'ng', 'return'],
       },
     ],
+    screening: state.screening,
   }));
 
   app.post(`${base}/candidates/:id/:action`, async (request, reply) => {
@@ -260,6 +282,12 @@ export async function startAssistantFake(): Promise<AssistantFake> {
     const body = request.body as Record<string, unknown>;
     const created = reminderJob(body, String(request.headers[SVC_HEADERS.actor]));
     return reply.code(200).send({ job: { ...created, kind: 'screening', op: action, result: { text: '', files: [], message: '起票しました。', taskNumber: 42 } } });
+  });
+
+  app.post(`${base}/screening/run`, async (request, reply) => {
+    const body = request.body as Record<string, unknown>;
+    const created = reminderJob(body, String(request.headers[SVC_HEADERS.actor]));
+    return reply.code(200).send({ job: { ...created, kind: 'screening', op: 'run', result: { text: '', files: [], message: 'タスク候補の抽出を依頼しました。', taskNumber: null } } });
   });
 
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -282,6 +310,12 @@ export async function startAssistantFake(): Promise<AssistantFake> {
     },
     set slowMs(value: number) {
       state.slowMs = value;
+    },
+    get screening() {
+      return state.screening;
+    },
+    set screening(value: unknown) {
+      state.screening = value;
     },
     complete: (jobId, result) => {
       const found = jobs.get(jobId);

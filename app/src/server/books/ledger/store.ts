@@ -112,6 +112,18 @@ const linkOf = (r: Raw): LinkRow => ({
   unlinkedAt: str(r.unlinked_at),
 });
 
+const revisionOf = (r: Raw): RevisionRow => ({
+  id: Number(r.id),
+  subject: String(r.subject),
+  subjectId: String(r.subject_id),
+  at: String(r.at),
+  actorId: String(r.actor_id),
+  action: String(r.action),
+  reason: String(r.reason),
+  before: r.before_json ? (JSON.parse(String(r.before_json)) as Record<string, unknown>) : null,
+  after: r.after_json ? (JSON.parse(String(r.after_json)) as Record<string, unknown>) : null,
+});
+
 const cache = new WeakMap<BooksStore, { normal?: LedgerStore; beforeSwitch?: LedgerStore }>();
 
 export const newLedgerId = (prefix: 'tx' | 'it') => `${prefix}_${randomBytes(8).toString('hex')}`;
@@ -208,17 +220,16 @@ export class LedgerStore {
 
   revisions(subject: string, subjectId: string, limit = 100): RevisionRow[] {
     const rows = this.db.prepare('SELECT * FROM ledger_revisions WHERE subject=? AND subject_id=? ORDER BY id DESC LIMIT ?').all(subject, subjectId, limit) as Raw[];
-    return rows.map((r) => ({
-      id: Number(r.id),
-      subject: String(r.subject),
-      subjectId: String(r.subject_id),
-      at: String(r.at),
-      actorId: String(r.actor_id),
-      action: String(r.action),
-      reason: String(r.reason),
-      before: r.before_json ? (JSON.parse(String(r.before_json)) as Record<string, unknown>) : null,
-      after: r.after_json ? (JSON.parse(String(r.after_json)) as Record<string, unknown>) : null,
-    }));
+    return rows.map(revisionOf);
+  }
+
+  /** The latest revisions of some actions, of any record of a subject (newest first): 未収・未払's record of what was settled or withdrawn. */
+  revisionsOfActions(subject: string, actions: readonly string[], limit = 100): RevisionRow[] {
+    if (actions.length === 0) return [];
+    const rows = this.db
+      .prepare(`SELECT * FROM ledger_revisions WHERE subject=? AND action IN (${actions.map(() => '?').join(',')}) ORDER BY id DESC LIMIT ?`)
+      .all(subject, ...actions, limit) as Raw[];
+    return rows.map(revisionOf);
   }
 
   /** Revisions of the book's records after a time (the switch back to version '1' checks there are none). */

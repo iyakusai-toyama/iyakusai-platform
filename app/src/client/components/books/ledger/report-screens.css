@@ -51,6 +51,15 @@
 .ledger-rep-closing { display: grid; gap: 8px; max-width: 760px; padding: 12px 0; }
 .ledger-rep-closing p { margin: 0; }
 
+/* 未収・未払: 清算済にする・取り消す on a line (P1-9), its form opened on a row of its own under it. */
+.ledger-rep-open-ops { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.ledger-rep-open-ops button { padding-left: 12px; padding-right: 12px; }
+.ledger-rep .books-table tr.ledger-rep-open-act > td { padding: 4px 8px 14px; }
+.ledger-rep .ledger-rep-open-form { margin: 0; }
+.ledger-rep .ledger-rep-open-form p { margin: 0; }
+.ledger-rep-open-ask { font-weight: 700; overflow-wrap: anywhere; }
+.ledger-rep .ledger-rep-open-form select { max-width: 100%; }
+
 /* The cash book's sheet for paper: never on screen; printed alone while the 出納帳 is open. */
 .ledger-rep-print { display: none; }
 @media print {
@@ -99,6 +108,9 @@
   .ledger-rep .ledger-rep-open-table td.num { grid-column: 2; grid-row: 1; display: block; font-weight: 700; }
   .ledger-rep .ledger-rep-open-table td.num::before { content: none; }
   .ledger-rep .ledger-rep-open-table td:not(.num) { grid-column: 1 / -1; font-size: 14px; }
+  .ledger-rep .ledger-rep-open-table td.ledger-rep-open-ops-cell { padding-top: 4px; }
+  .ledger-rep .ledger-rep-open-table tr.ledger-rep-open-act { padding-top: 0; }
+  .ledger-rep .books-table tr.ledger-rep-open-act > td { padding: 0 0 6px; font-size: 16px; }
 
   /* The cash book on a phone: day and number with the balance after it, then what it was with the money in or out. */
   .ledger-rep .ledger-rep-cashbook tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'date balance' 'what change'; column-gap: 12px; }

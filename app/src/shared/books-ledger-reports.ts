@@ -119,6 +119,51 @@ export interface LedgerCashbook {
 
 // ---- 未収・未払 (GET /api/books/ledger/open-items)
 
+/**
+ * An item of the list as it is now (P1-9, 2026-12-07): the list is of the day asked for, this is of today, so that a
+ * day in the past shows what was settled since. 清算済にする・取り消す (POST /api/books/ledger/items/:itemId/settle・
+ * void) are for the items no other screen keeps: 移行 (the switch) and 弥生 (its import).
+ */
+export interface OpenItemNow {
+  version: number;
+  state: 'open' | 'settled';
+  /** What is left of it now. */
+  openYen: number;
+  /** What was paid or received on it now (its live transactions). */
+  settledYen: number;
+  /** 清算済にする・取り消す here. */
+  here: boolean;
+  /** Where it is settled instead (立替精算・入金確認…), when not here. */
+  elsewhere: string | null;
+  /** Its latest live transaction (its number and day), once something was paid or received on it. */
+  lastTx: { number: string; date: string } | null;
+}
+
+/** 清算済にした・取り消した (on this screen), newest first: the record stays after the item leaves the list. */
+export interface ClosedItemLine {
+  /** The revision's id (the key of the row). */
+  id: number;
+  itemId: string;
+  at: string;
+  actorName: string;
+  kindLabel: string;
+  counterparty: string;
+  memo: string;
+  /** The amount settled, or withdrawn. */
+  amountYen: number;
+  /** What was done, in words (清算済にしました（日付・口座・取引の番号）／取り消しました…). */
+  text: string;
+  reason: string;
+}
+
+/** The answer of 清算済にする・取り消す. */
+export interface OpenItemActionResult {
+  /** What was done, in words (the screen's notice). */
+  notice: string;
+  /** The transaction 清算済にする made (null for 取り消す). */
+  tx: { id: string; number: string } | null;
+}
+
 export interface OpenItemLine {
   kind: OpenItemKind;
   kindLabel: string;
@@ -134,6 +179,8 @@ export interface OpenItemLine {
   counterparty: string;
   memo: string;
   department: string;
+  /** An item's state now (null for a transaction's line). */
+  now: OpenItemNow | null;
 }
 
 export interface PrepaidLine {
@@ -156,6 +203,10 @@ export interface LedgerOpenItems {
   receivableYen: number;
   payableYen: number;
   prepaid: PrepaidLine[];
+  /** The money accounts in use, for 清算済にする (the account the money moved through). */
+  moneyAccounts: { id: string; title: string }[];
+  /** 清算済にした・取り消した on this screen, newest first (at most 20). */
+  closed: ClosedItemLine[];
 }
 
 // ---- 貸借対照表 (GET /api/books/ledger/balance-sheet)

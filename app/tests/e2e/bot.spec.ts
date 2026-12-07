@@ -202,6 +202,59 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
   expect(fake.calls).toContain('POST /candidates/4/return');
 });
 
+// Finding candidates is started by hand (2026-12-07): the button in the head, the last run below it, and the list
+// fills in when the Bot host's run is done (looked at again every 10 seconds while it is asked for or running).
+test('candidates: 今すぐ抽出する starts a run, waits while it runs, and the new candidate appears', async ({ page }) => {
+  const fake = await start(page);
+  await page.goto('/#/bot/candidates');
+  const status = page.getByTestId('screening-status');
+  await expect(status).toContainText('前回の抽出（12/7 18:00）：新着 12 件から候補 3 件（自動起票 1・承認待ち 1・見送り 1）');
+  await expect(status).toContainText('まだ読んでいない新着が 4 件あります。もう一度押すと続きを読みます。');
+  const button = page.getByTestId('screening-run');
+  await expect(button).toHaveText('今すぐ抽出する');
+  await button.click();
+  await expect(page.getByTestId('screening-result')).toContainText('タスク候補の抽出を依頼しました。');
+  await expect(button).toHaveText('抽出中…');
+  await expect(button).toBeDisabled();
+  await expect(status).toContainText('から抽出しています');
+  expect(fake.calls.filter((c) => c === 'POST /screening/run')).toHaveLength(1);
+  // The run ends on the host; the list is looked at again without a click.
+  await expect(page.getByTestId('candidate').filter({ hasText: '受付の名札を作る' })).toHaveCount(1, { timeout: 15_000 });
+  await expect(button).toHaveText('今すぐ抽出する');
+  await expect(button).toBeEnabled();
+  await expect(status).toContainText('新着 5 件から候補 1 件（自動起票 0・承認待ち 1・見送り 0）');
+  await expect(status).not.toContainText('まだ読んでいない新着');
+});
+
+test('candidates: a run already asked for holds the button; a stalled one can be asked again', async ({ page }) => {
+  const asked = new Date(Date.now() - 60_000).toISOString();
+  await start(page, { screening: { canRun: true, state: 'requested', requestedAt: asked, requestedBy: '編集担当C', lastRun: null, backlog: 0 } });
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('screening-status')).toContainText('編集担当C さんが依頼しました。始まるまでお待ちください。');
+  await expect(page.getByTestId('screening-run')).toBeDisabled();
+
+  const late = new Date(Date.now() - 20 * 60_000).toISOString();
+  await start(page, { screening: { canRun: true, state: 'stalled', requestedAt: late, requestedBy: '編集担当C', lastRun: null, backlog: 0 } });
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('screening-status')).toContainText('15 分たっても抽出が始まっていません');
+  await expect(page.getByTestId('screening-status')).toContainText('まだ抽出したことはありません。');
+  await expect(page.getByTestId('screening-run')).toBeEnabled();
+});
+
+test('candidates: no run button from an older Bot; a Bot that cannot start a run says so', async ({ page }) => {
+  await start(page, { screening: null });
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('candidate').first()).toBeVisible();
+  await expect(page.getByTestId('screening-run')).toHaveCount(0);
+  await expect(page.getByTestId('screening-status')).toHaveCount(0);
+
+  await start(page, { screening: { canRun: false, state: 'idle', requestedAt: null, requestedBy: null, lastRun: { startedAt: '2026-12-07T09:00:05+00:00', finishedAt: '2026-12-07T09:00:06+00:00', status: 'error', messages: 3, candidates: 0, auto: 0, review: 0 }, backlog: 0 } });
+  await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('screening-run')).toHaveCount(0);
+  await expect(page.getByTestId('screening-status')).toContainText('抽出を手で始める機能は、いまこの Bot では使えません。');
+  await expect(page.getByTestId('screening-status')).toContainText('前回の抽出（12/7 18:00）は失敗しました。');
+});
+
 test('image: the picture is shown with a download; the AI usage is said', async ({ page }) => {
   await start(page);
   await page.goto('/#/bot/image');

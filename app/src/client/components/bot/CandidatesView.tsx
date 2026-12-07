@@ -1,8 +1,17 @@
-import { useCallback, useRef, useState } from 'react';
-import { ASSISTANT_LIMITS, cleanText, type AssistantCandidate, type AssistantJob, type AssistantMeta, type CandidateAction } from '../../../shared/assistant';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ASSISTANT_LIMITS,
+  cleanText,
+  type AssistantCandidate,
+  type AssistantCandidateList,
+  type AssistantJob,
+  type AssistantMeta,
+  type CandidateAction,
+} from '../../../shared/assistant';
 import { api, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { ErrorLine, FeatureOff, isActive, operationFor, type OperationSlots, type Outcome, OutcomeLine, settleOperation } from './common';
+import { SCREENING_POLL_MS, ScreeningRunButton, ScreeningRunStatus, useScreeningRun } from './ScreeningRun';
 import { useJobPoll } from './useJobPoll';
 
 /** The state words of a candidate (the Bot's ledger values); the colour only repeats them. */
@@ -31,6 +40,9 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
 export function CandidatesView({ meta }: { meta: AssistantMeta }) {
   const [view, setView] = useState<'open' | 'recent'>('open');
   const [version, setVersion] = useState(0);
+  // A reload for the run's state (every few seconds while a run is asked for or running) does not show 読み込み中,
+  // so the list does not jump; a reload the person asked for does.
+  const [quiet, setQuiet] = useState(false);
   const [watchId, setWatchId] = useState<string | null>(null);
   const watch = useJobPoll(watchId);
   const watchDone = watch.job && !isActive(watch.job) ? watch.job.id : '';
@@ -38,11 +50,25 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
     (signal: AbortSignal) => {
       void version;
       void watchDone;
-      return api<{ candidates: AssistantCandidate[] }>('GET', `/api/assistant/candidates?state=${view}`, undefined, signal);
+      return api<AssistantCandidateList>('GET', `/api/assistant/candidates?state=${view}`, undefined, signal);
     },
     [view, version, watchDone],
   );
   const list = useLoader(load);
+  const screening = list.data?.screening ?? null;
+  const screeningRun = useScreeningRun(() => {
+    setQuiet(true);
+    setVersion((n) => n + 1);
+  });
+  const runWaiting = screening?.state === 'requested' || screening?.state === 'running';
+  useEffect(() => {
+    if (!runWaiting || list.loading) return;
+    const timer = window.setTimeout(() => {
+      setQuiet(true);
+      setVersion((n) => n + 1);
+    }, SCREENING_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [runWaiting, list.loading, list.data]);
   const [returning, setReturning] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
@@ -67,6 +93,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
       return;
     }
     put(id, { text: job.result?.message ?? job.error?.message ?? '' });
+    setQuiet(false);
     setVersion((n) => n + 1);
   }
 
@@ -124,19 +151,37 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
       <section className="panel" aria-labelledby="candidates-title">
         <div className="panel-head">
           <h2 id="candidates-title">タスク候補</h2>
+          {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run()} />}
         </div>
+        {screening && <ScreeningRunStatus status={screening} outcome={screeningRun.outcome} />}
         <div className="bot-filter">
           <label htmlFor="candidates-view">表示</label>
-          <select id="candidates-view" value={view} onChange={(e) => setView(e.target.value as 'open' | 'recent')}>
+          <select
+            id="candidates-view"
+            value={view}
+            onChange={(e) => {
+              setQuiet(false);
+              setView(e.target.value as 'open' | 'recent');
+            }}
+          >
             <option value="open">承認待ち・自動起票のもの</option>
             <option value="recent">直近7日の全状態</option>
           </select>
         </div>
         <p className="hint">操作すると、Discord の候補の投稿も同じように書き換わります。</p>
-        {list.loading && <p className="status loading" role="status">読み込み中…</p>}
+        {list.loading && !(quiet && list.data) && (
+          <p className="status loading" role="status">
+            読み込み中…
+          </p>
+        )}
         {list.error && <ErrorLine error={list.error} what="タスク候補の一覧を読み込み" onRetry={list.retry} />}
         {away && <OutcomeLine outcome={away} testId="candidate-notice" what="タスク候補の操作" />}
-        {list.data && candidates.length === 0 && <p className="empty">{view === 'open' ? '承認待ちの候補はありません。' : '直近7日の候補はありません。'}</p>}
+        {list.data && candidates.length === 0 && (
+          <p className="empty">
+            {view === 'open' ? '承認待ちの候補はありません。' : '直近7日の候補はありません。'}
+            {screening?.canRun && ' 新着から候補を探すときは「今すぐ抽出する」を押してください。'}
+          </p>
+        )}
         <ul className="bot-candidate-list">
           {candidates.map((c) => {
             const words = STATE_WORDS[c.state] ?? { label: '処理済み', tone: 'none' as const };

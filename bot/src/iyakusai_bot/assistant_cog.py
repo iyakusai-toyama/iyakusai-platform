@@ -5,6 +5,7 @@ Pi の連携口(gateway)が受けたジョブを、poll_sec ごとに claim し�
 - ask / doc: 既存の /ask・/doc の本体を WebInteraction 越しに呼ぶ(Discord と同じ経路)。#bottest に投稿。
 - remind: ReminderStore を Discord の /remind と同じ権限規則で書き、通知先に確認を出す。
 - screening: TaskScreening のボタン処理(handle / submit_return)をそのまま呼ぶ(TaskCog.authorize を通る)。
+  op=run(2026-12-07)は候補を持たず、TaskScreening.request_run で抽出を手で始める依頼を書く。
 - image: Images の /image 本体(Claude が SVG を書き PNG にする)を WebInteraction 越しに呼ぶ。#bottest に投稿。
 - taskdraft: 概略からタスクの分け方と担当の案を作る(2026-11-09・taskdraft_logic)。Documents と同じ AI を使い、
   Discord には投稿しない(依頼した本人だけが結果を読む。起票はアプリが既存のタスク作成で行う)。
@@ -652,6 +653,9 @@ class Assistant(commands.Cog):
     # ---- screening(定期タスク候補) ----
 
     async def _do_screening(self, job: Job) -> tuple[dict, str | None]:
+        # 抽出を手で始める依頼(2026-12-07)は候補を持たないので、候補の操作の道に入る前に分ける
+        if job.op == "run":
+            return await self._do_screening_run(job)
         # TaskScreening.handle は知らない操作を「誤起票として閉じる」に落とすので、ここで必ず弾く
         if job.op not in ("ok", "ng", "undo", "return"):
             raise JobError("VALIDATION", "候補の操作が正しくありません")
@@ -689,6 +693,27 @@ class Assistant(commands.Cog):
         result = {"text": "", "files": [], "message": reply,
                   "taskNumber": after.task_number if after is not None else None}
         return result, (message.jump_url if message is not None else None)
+
+    async def _do_screening_run(self, job: Job) -> tuple[dict, str | None]:
+        """タスク候補の抽出を手で始める(2026-12-07 委員長「トリガーを自動ではなく手動に」)。
+
+        押せるのは委員(このサーバーのメンバー)なら誰でも。抽出は新着だけを読むので、続けて押しても
+        二重には読まない。抽出中・依頼済みのあいだは受け付けない(TaskScreening.request_run)。
+        """
+        screening = self.bot.get_cog("TaskScreening")
+        if screening is None or getattr(screening, "run_trigger_path", None) is None:
+            raise JobError("UNAVAILABLE", "タスク候補の抽出は、いまこの Bot では手で始められません。")
+        member = await self._guild_member(self._guild(), _actor_int(job))
+        if member is None:
+            raise JobError("FORBIDDEN", "このサーバーの委員として確認できません。")
+        try:
+            accepted, message = await asyncio.to_thread(screening.request_run, member.display_name)
+        except Exception as error:  # noqa: BLE001  依頼のファイル・台帳に書けない
+            log.warning("抽出の依頼を書けませんでした: %s", type(error).__name__)
+            raise JobError("UNAVAILABLE", "抽出の依頼を書けませんでした。時間をおいてもう一度押してください。") from None
+        if not accepted:
+            raise JobError("REJECTED", message)
+        return {"text": "", "files": [], "message": message, "taskNumber": None}, None
 
     # ---- taskdraft(タスクの起票支援・2026-11-09) ----
 
@@ -850,6 +875,8 @@ class Assistant(commands.Cog):
             "gemini": False,
             # アプリからの個人あての知らせ(remind の op=notice・2026-11-11)を扱える
             "notice": True,
+            # タスク候補の抽出を手で始められる(screening の op=run・2026-12-07)。古い Bot には無い = 積まない
+            "screeningRun": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             "maxActivePerUser": self.settings.max_active_per_user,
             "reminderChannels": [{"id": str(cid), "name": getattr(self._channel(cid), "name", "不明")}
                                  for cid in self.settings.reminder_channel_ids],
