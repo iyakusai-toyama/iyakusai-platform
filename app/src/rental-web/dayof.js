@@ -55,7 +55,7 @@
     if (post.priority !== 'normal') head.append(el('span', `dayof-n-tag dayof-n-tag-${post.priority}`, LABELS[post.priority] || ''));
     if (fresh) head.append(el('span', 'dayof-n-tag dayof-n-tag-new', '新着'));
     // 直しあり: the same words as the home screen.
-    head.append(el('span', 'small', `${stamp(post.createdAt, today)}・${post.authorName}${post.edited ? '・直しあり' : ''}`));
+    head.append(el('span', 'small', `${stamp(post.createdAt, today)}・${post.authorName}${post.edited ? '・編集あり' : ''}`));
     li.append(head, el('p', 'dayof-n-body', post.body));
     const where = [post.place, ...(post.departments || [])].filter(Boolean).join('・');
     if (where) li.append(el('p', 'small dayof-n-where', `関係：${where}`));

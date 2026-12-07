@@ -213,7 +213,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     onMetaChanged();
     setSelected(id);
     setTool(null);
-    setNotice(`グループ「${name}」を作りました。次は「パスワードを登録」から登録します。ほかの人にも見せるときは、「見られる人」から部局か人を付けます。`);
+    setNotice(`グループ「${name}」を作りました。次は「パスワードを登録」から登録します。ほかの人にも見せるときは、「閲覧できる人」から部局か人を付けます。`);
   };
   const entriesChanged = useCallback(() => {
     reloadSections();
@@ -256,7 +256,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
             (sections.data?.canAdminister ? (
               <FirstSteps onCreated={created} onFail={fail} />
             ) : (
-              <p className="hint">見られるグループがありません。グループを管理する人か権限管理者に依頼してください。</p>
+              <p className="hint">閲覧できるグループがありません。グループを管理する人か権限管理者に依頼してください。</p>
             ))
           ) : (
             <SectionBar
@@ -626,7 +626,7 @@ function FirstSteps({ onCreated, onFail }: { onCreated: (id: string, name: strin
       <ol className="vault-steps">
         <li>
           <p>
-            <strong>グループを作る</strong>：パスワードはグループに入れます。見られる人はグループごとに決めます（例：システム、会計）。
+            <strong>グループを作る</strong>：パスワードはグループに入れます。閲覧できる人はグループごとに決めます（例：システム、会計）。
           </p>
           <NewSection startOpen onCreated={onCreated} onFail={onFail} />
         </li>
@@ -829,16 +829,16 @@ function SectionOpeners({ sectionId }: { sectionId: string }) {
   return (
     <div className="vault-form-openers" data-testid="vault-form-openers">
       {openers === null ? (
-        <LoadStatus loader={loader} what="このグループの見られる人" compact />
+        <LoadStatus loader={loader} what="このグループの閲覧できる人" compact />
       ) : openers.length === 0 ? (
-        <p>このグループの見られる人はまだいません。</p>
+        <p>このグループの閲覧できる人はまだいません。</p>
       ) : (
         <p>
-          <strong>見られる人（{openers.length} 人）</strong>
+          <strong>閲覧できる人（{openers.length} 人）</strong>
           {openers.map((o) => `${o.name}（${VAULT_ROLE_LABELS[o.role]}）`).join('、')}
         </p>
       )}
-      <p className="hint">見られる人はグループで決まります。変えるときは、グループの「見られる人」から（「管理する」を持つ人か権限管理者）。</p>
+      <p className="hint">閲覧できる人はグループで決まります。変えるときは、グループの「閲覧できる人」から（「管理する」を持つ人か権限管理者）。</p>
     </div>
   );
 }

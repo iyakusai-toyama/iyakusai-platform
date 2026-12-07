@@ -54,7 +54,7 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
   const { puts } = await open(page, '/#/settings/features');
   const panel = page.getByTestId('features');
   await expect(panel).toBeVisible();
-  await expect(page.getByTestId('feature-rental-state')).toHaveText('使用中');
+  await expect(page.getByTestId('feature-rental-state')).toHaveText('有効');
   await expectRentalOffered(page);
 
   await panel.getByRole('button', { name: '物品貸出を停止' }).click();
@@ -66,12 +66,12 @@ test('stopping asks once with what is out, takes the tab away, and starting agai
   await panel.getByRole('button', { name: '物品貸出を停止' }).click();
   await panel.getByRole('button', { name: '停止', exact: true }).click();
   await expect(page.getByTestId('feature-rental-state')).toHaveText('停止中');
-  await expect(page.getByTestId('features-message')).toContainText('物品貸出を止めました');
+  await expect(page.getByTestId('features-message')).toContainText('物品貸出を停止しました');
   await expectRentalGone(page);
   expect(puts).toEqual([{ enabled: false }]);
 
   await panel.getByRole('button', { name: '物品貸出を再開する' }).click();
-  await expect(page.getByTestId('feature-rental-state')).toHaveText('使用中');
+  await expect(page.getByTestId('feature-rental-state')).toHaveText('有効');
   expect(puts).toEqual([{ enabled: false }, { enabled: true }]);
   await expectRentalOffered(page);
   await panel.getByText('最近の切り替え（2 件）').click();

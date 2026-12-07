@@ -7,7 +7,7 @@ export type PushKind = (typeof PUSH_KINDS)[number];
 
 export const PUSH_KIND_TEXT: Record<PushKind, { label: string; hint: string }> = {
   mail_approval: { label: 'メールの承認依頼・結果', hint: '自分に届いた承認依頼と、自分が出した依頼の承認・差し戻し。' },
-  line: { label: '公式LINE の新着', hint: '見られる会話に届いた新しいメッセージ（会話ごとに 1 件にまとめます）。' },
+  line: { label: '公式LINE の新着', hint: '閲覧できる会話に届いた新しいメッセージ（会話ごとに 1 件にまとめます）。' },
   bulletin: { label: '掲示板の新しいお知らせ', hint: '自分あての新しいお知らせと、知らせ直された訂正。' },
 };
 

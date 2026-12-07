@@ -68,7 +68,7 @@ test('現金: switched on from 科目と設定, a movement out, one of 100,000 y
   await page.getByTestId('books-section-settings').click();
   page.once('dialog', (d) => void d.accept());
   await page.getByTestId('books-feature-cash').click();
-  await expect(page.getByTestId('books-features').getByRole('status').filter({ hasText: '現金出納帳・金庫' })).toContainText('使うにしました');
+  await expect(page.getByTestId('books-features').getByRole('status').filter({ hasText: '現金出納帳・金庫' })).toContainText('を有効にしました');
   // 会計 reads the switches once when it opens (BooksView's /api/books/me): the section shows from the next opening.
   await page.reload();
   await expect(page.getByTestId('books-section-cash')).toBeVisible();

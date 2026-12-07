@@ -219,7 +219,7 @@ export class AssignmentsStore {
     if (!parent) invalid('上の部署が見つかりません。再読み込みしてください。', 'parentId');
     if (parent!.id === selfId) invalid('自分自身の下には置けません。', 'parentId');
     if (parent!.parentId !== null) invalid('課の下には置けません。部・局の下に置いてください。', 'parentId');
-    if (parent!.retired) invalid('使わなくなった部署の下には置けません。', 'parentId');
+    if (parent!.retired) invalid('無効にした部署の下には置けません。', 'parentId');
     if (selfId && this.units().some((u) => u.parentId === selfId && !u.retired)) invalid('この部署の下に課があるため、ほかの部署の下へは動かせません。', 'parentId');
   }
 
@@ -274,11 +274,11 @@ export class AssignmentsStore {
         if (this.swap('units', siblings, id, change.move)) lines.push(`部署「${current.name}」の並びを変えました。`);
       }
       if (change.retired !== undefined && change.retired !== before.retired) {
-        if (!change.retired && before.parentId && this.unit(before.parentId)?.retired) invalid('上の部署が使わない設定のため、先に上の部署を戻してください。', 'retired');
+        if (!change.retired && before.parentId && this.unit(before.parentId)?.retired) invalid('上の部署が無効のため、先に上の部署を戻してください。', 'retired');
         this.db.prepare('UPDATE units SET retired=? WHERE id=?').run(change.retired ? 1 : 0, id);
         // Its 課 go with it: no new members can be put in a department under one no longer used.
         if (change.retired) this.db.prepare('UPDATE units SET retired=1 WHERE parent_id=?').run(id);
-        lines.push(change.retired ? `部署「${before.name}」を使わない設定にしました（所属していた人の記録は残ります）。` : `部署「${before.name}」をまた使う設定にしました。`);
+        lines.push(change.retired ? `部署「${before.name}」を無効にしました（所属していた人の記録は残ります）。` : `部署「${before.name}」を有効に戻しました。`);
       }
       for (const line of lines) this.log(actorId, now, line);
       return this.unit(id)!;
@@ -309,7 +309,7 @@ export class AssignmentsStore {
     if (unitId === null) return;
     const unit = this.unit(unitId);
     if (!unit) invalid('部署が見つかりません。再読み込みしてください。', 'unitId');
-    if (unit!.retired) invalid('使わない設定の部署には結びつけられません。', 'unitId');
+    if (unit!.retired) invalid('無効の部署には結びつけられません。', 'unitId');
   }
 
   private insertPosition(name: string, unitId: string | null, actorId: string, now: string): AssignmentPosition {
@@ -359,7 +359,7 @@ export class AssignmentsStore {
       }
       if (change.retired !== undefined && change.retired !== before.retired) {
         this.db.prepare('UPDATE positions SET retired=? WHERE id=?').run(change.retired ? 1 : 0, id);
-        lines.push(change.retired ? `役職「${before.name}」を使わない設定にしました（就いていた人の記録は残ります）。` : `役職「${before.name}」をまた使う設定にしました。`);
+        lines.push(change.retired ? `役職「${before.name}」を無効にしました（就いていた人の記録は残ります）。` : `役職「${before.name}」を有効に戻しました。`);
       }
       for (const line of lines) this.log(actorId, now, line);
       return this.position(id)!;
@@ -384,7 +384,7 @@ export class AssignmentsStore {
           if (!item) invalid(`${what}が見つかりません。再読み込みしてください。`, field);
           if (seen.has(id)) invalid(`「${item!.name}」が二度入っています。`, field);
           seen.add(id);
-          if (item!.retired && !had.includes(id)) invalid(`「${item!.name}」は使わない設定のため、新しく追加できません。`, field);
+          if (item!.retired && !had.includes(id)) invalid(`「${item!.name}」は無効のため、新しく追加できません。`, field);
         }
       };
       check(next.unitIds, units, before.unitIds, '部署', 'unitIds');
@@ -511,8 +511,8 @@ export class AssignmentsStore {
         count.positionsRetired++;
       }
       const summary =
-        `${preset.label}の組織にしました。部署：新しく ${count.unitsCreated}・戻した ${count.unitsRestored}・使わない設定 ${count.unitsRetired}。` +
-        `役職：新しく ${count.positionsCreated}・戻した ${count.positionsRestored}・使わない設定 ${count.positionsRetired}。委員の所属と役職は変えていません。`;
+        `${preset.label}の組織にしました。部署：新しく ${count.unitsCreated}・戻した ${count.unitsRestored}・無効 ${count.unitsRetired}。` +
+        `役職：新しく ${count.positionsCreated}・戻した ${count.positionsRestored}・無効 ${count.positionsRetired}。委員の所属と役職は変えていません。`;
       this.log(actorId, now, summary);
       return summary;
     });

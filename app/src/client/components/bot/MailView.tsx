@@ -147,10 +147,10 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       )}
       {canSend && (
         <section className="panel" aria-labelledby="mail-moved-title" data-testid="mail-moved">
-          <h2 id="mail-moved-title">メールの草案は「メール」で頼めます</h2>
+          <h2 id="mail-moved-title">メールの草案は「メール」で依頼できます</h2>
           {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください（「メール」の送信欄にも出ません）。" />}
           <p className="hint">
-            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に挿入できます。この画面には、頼んだ草案の記録が残ります。
+            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を依頼」から、相手と要件を書いて依頼できます。できた草案は、そのまま件名と本文の欄に挿入できます。この画面には、頼んだ草案の記録が残ります。
           </p>
           <button type="button" className="primary" onClick={mail?.onCompose} data-testid="mail-compose-open">
             新しいメールを作成
@@ -326,7 +326,7 @@ function MailDraftView({ text, bcc, onUse }: { text: string; bcc: string | null;
             この草案でメールを作成
           </button>
           <p className="hint">
-            「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を頼む」から頼み直します）。
+            「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を依頼」から依頼し直します）。
             宛先・【 】の箇所を確認してから、委員会のアドレスで送信できます（送信する前に確認の画面が出ます）。
           </p>
         </div>

@@ -163,7 +163,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
   const user = (request: FastifyRequest): VaultViewer => {
     const v = member(request);
     if (!isAdmin(v) && ![...store.allMembers().values()].some((g) => VaultStore.roleIn(g, v.user.id, v.departments) !== null)) {
-      throw new DomainError('forbidden', 'パスワード帳のグループの見られる人に入っていません。グループを管理する人か権限管理者に依頼してください。');
+      throw new DomainError('forbidden', 'パスワード帳のグループの閲覧できる人に入っていません。グループを管理する人か権限管理者に依頼してください。');
     }
     return v;
   };
@@ -179,7 +179,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
     const role = roleOf(v, sectionId);
     if (vaultRoleRank(role) >= vaultRoleRank(need)) return { section, role };
     if (admins && isAdmin(v)) return { section, role };
-    if (role !== null || isAdmin(v)) throw new DomainError('forbidden', need === 'manage' ? 'このグループの見られる人を変えるには「管理する」が要ります。' : need === 'edit' ? 'このグループのパスワードを変えるには「編集する」が要ります。' : 'このグループを見る権限がありません。');
+    if (role !== null || isAdmin(v)) throw new DomainError('forbidden', need === 'manage' ? 'このグループの閲覧できる人を変えるには「管理する」が要ります。' : need === 'edit' ? 'このグループのパスワードを変えるには「編集する」が要ります。' : 'このグループを見る権限がありません。');
     throw notFound();
   };
   const settled = <T>(outcome: T | VaultRefusal | null): T => {

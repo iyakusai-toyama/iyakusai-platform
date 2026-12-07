@@ -433,7 +433,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
               </select>
             </label>
           </div>
-          <p className="hint">毎年の予定を、選んだ年の日付で並べています。次の年度へ写すときの元になります。</p>
+          <p className="hint">毎年の予定を、選んだ年の日付で並べています。次の年度へ引き継ぐときの元になります。</p>
           {yearly.loading && !yearly.data && <p className="hint">読み込んでいます…</p>}
           {yearly.error && (
             <p className="status error" role="alert">

@@ -286,17 +286,17 @@ export function OrganizationMail({
           </label>
         </div>
         <p className="hint">
-          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。団体の内容が空の差し込みがある団体は送信せず、下見に理由を出します。宛先は、団体の相手の担当者の連絡先のメールアドレスです。
+          差し込めるもの: {meta.placeholders.map((p) => `{${p}}`).join(' ')}。団体の内容が空の差し込みがある団体は送信せず、プレビューに理由を出します。宛先は、団体の相手の担当者の連絡先のメールアドレスです。
         </p>
         <div className="actions">
           <button type="button" disabled={busy || missing !== null} onClick={() => void makeDraft()} data-testid="org-mail-draft">
-            {busy ? '下見を作成中…' : '下見を作成（まだ送信しません）'}
+            {busy ? 'プレビューを作成中…' : 'プレビューを作成（まだ送信しません）'}
           </button>
           <button type="button" className="secondary" onClick={onClose}>
             キャンセル
           </button>
         </div>
-        {missing && <p className="hint">{missing}（入力すると「下見を作成」が押せます）</p>}
+        {missing && <p className="hint">{missing}（入力すると「プレビューを作成」が押せます）</p>}
         <details>
           <summary>この文面をテンプレートとして保存する（一斉送信の画面だけで使えます）</summary>
           <div className="orgs-form">
@@ -319,10 +319,10 @@ export function OrganizationMail({
   if (step === 'review' && batch) {
     const sendable = batch.counts.pending;
     return (
-      <div className="orgs-form" aria-label="一斉送信の下見と確認">
+      <div className="orgs-form" aria-label="一斉送信のプレビューと確認">
         <div className="pane-head">
           <div className="pane-title">
-            <h2>下見と確認</h2>
+            <h2>プレビューと確認</h2>
           </div>
         </div>
         <p className="status info" role="status">
@@ -366,7 +366,7 @@ export function OrganizationMail({
             />
           </label>
           <p className="hint">
-            1 通に付くのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。ファイルは送信するまでこの下見に保存され、送信中は変えられません。
+            1 通に付くのは合わせて {meta.limits.attachments} 個・{Math.floor(meta.limits.attachmentBytes / 1024 / 1024)} MB までです。ファイルは送信するまでこのプレビューに保存され、送信中は変えられません。
           </p>
           {attachmentError && (
             <p className="status error" role="alert">
@@ -374,7 +374,7 @@ export function OrganizationMail({
             </p>
           )}
         </section>
-        <ul className="orgs-mail-list" aria-label="下見の一覧">
+        <ul className="orgs-mail-list" aria-label="プレビューの一覧">
           {batch.items.map((item) => (
             <li key={item.index} className="orgs-batch-item">
               <span>

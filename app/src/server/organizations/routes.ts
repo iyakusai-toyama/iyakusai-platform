@@ -433,7 +433,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const planToken = createHash('sha256').update(JSON.stringify([plan.rows, plan.writes])).digest('hex');
     if (!body.dryRun) {
       // The commit writes only the plan the person checked: a change to the list since the dry run stops it.
-      if (body.planToken !== planToken) throw new DomainError('conflict', '下見のあとに団体の内容が変わりました。下見を見直してから、もう一度取り込んでください。');
+      if (body.planToken !== planToken) throw new DomainError('conflict', 'プレビューのあとに団体の内容が変わりました。プレビューを確認してから、もう一度取り込んでください。');
       const now = deps.clock();
       for (const write of plan.writes) {
         if (write.kind === 'create') store.create(write.data, user.id, now, 'imported');
@@ -720,7 +720,7 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
     const from = fromBox(user, body.mailboxId);
     const known = store.batchByToken(body.clientToken);
     if (known) {
-      if (known.created_by !== user.id) throw new DomainError('conflict', 'この下見は別の人が作成しました。画面を再読み込みしてください。');
+      if (known.created_by !== user.id) throw new DomainError('conflict', 'このプレビューは別の人が作成しました。画面を再読み込みしてください。');
       return batchView(known);
     }
     let subject: string;

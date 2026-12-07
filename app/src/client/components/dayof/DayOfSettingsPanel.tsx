@@ -165,7 +165,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
     setMessage(null);
     try {
       onSaved(await dayofApi.setPoster({ ...target, on } as { userId: string; on: boolean } | { department: string; on: boolean }));
-      setMessage({ text: `${name}を当日の発信者${on ? 'にしました' : 'から外しました'}。`, error: false });
+      setMessage({ text: `${name}を当日の発信者${on ? 'にしました' : 'から解除しました'}。`, error: false });
     } catch (err) {
       setMessage({ text: `${name}：${toFailure(err).message}`, error: true });
     } finally {
@@ -180,8 +180,8 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
   const shown = (t: Target, stored: boolean) => pending[keyOf(t)] ?? stored;
   return (
     <section className="grant-section" aria-labelledby="dayof-posters-title">
-      <h4 id="dayof-posters-title">当日の発信者（連絡板に書ける人）</h4>
-      <p className="hint">権限の管理者はいつも書けます。ほかに書ける人を、部局ごとか委員ごとに選びます。読むのはログインした委員全員です（臨時スタッフは、発信者が「臨時スタッフにも見せる」にした連絡だけを物品貸出の画面で読めます）。</p>
+      <h4 id="dayof-posters-title">当日の発信者（連絡板に投稿できる人）</h4>
+      <p className="hint">権限の管理者はいつも書けます。ほかに投稿できる人を、部局ごとか委員ごとに選びます。読むのはログインした委員全員です（臨時スタッフは、発信者が「臨時スタッフにも見せる」にした連絡だけを物品貸出の画面で読めます）。</p>
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'}>
           {message.text}
@@ -238,7 +238,7 @@ function Posters({ data, onSaved }: { data: DayOfAdminResponse; onSaved: (next: 
                   <span className="row-main">{p.displayName}</span>
                   <span className="row-sub">{p.roleLabel}</span>
                 </span>
-                <label className="checkbox" title={viaDept && !own ? '部局に付けた権限で書けます（解除するときは部局ごとの欄で）' : undefined}>
+                <label className="checkbox" title={viaDept && !own ? '部局に付与した権限で投稿できます（解除するときは部局ごとの欄で）' : undefined}>
                   <input
                     type="checkbox"
                     checked={shown(t, own) || viaDept}

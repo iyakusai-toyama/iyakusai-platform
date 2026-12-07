@@ -622,7 +622,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const planToken = createHash('sha256').update(JSON.stringify(plan.rows.map((r) => [r.line, r.action, r.reason]))).digest('hex');
     if (!body.dryRun) {
       // Only the plan the person checked is written: a statement imported by someone else since stops it.
-      if (body.planToken !== planToken) throw new DomainError('conflict', '下見のあとに明細の取り込みが変わりました。下見をやり直してから、もう一度取り込んでください。');
+      if (body.planToken !== planToken) throw new DomainError('conflict', 'プレビューのあとに明細の取り込みが変わりました。プレビューを作り直してから、もう一度取り込んでください。');
       if (plan.deposits.length > 0) store.addImport((body.label ?? '').replace(LABEL_CONTROL, '').trim().slice(0, 100) || '入出金明細', plan.deposits, user.id, deps.clock());
     }
     const counts = { new: 0, duplicate: 0, withdrawal: 0, unreadable: 0 };
@@ -676,7 +676,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const plan = planStatement(rows);
     const planToken = createHash('sha256').update(JSON.stringify(plan.rows.map((r) => [r.line, r.action, r.reason, r.bookedOn, r.amountYen, r.description]))).digest('hex');
     if (!body.dryRun) {
-      if (body.planToken !== planToken) throw new DomainError('conflict', '下見のあとに銀行の明細か取り込みが変わりました。下見をやり直してから、もう一度取り込んでください。');
+      if (body.planToken !== planToken) throw new DomainError('conflict', 'プレビューのあとに銀行の明細か取り込みが変わりました。プレビューを作り直してから、もう一度取り込んでください。');
       if (plan.deposits.length > 0) store.addImport(`銀行 API ${body.dateFrom}〜${body.dateTo}`, plan.deposits, user.id, deps.clock());
     }
     const counts = { new: 0, duplicate: 0, withdrawal: 0, unreadable: 0 };
@@ -804,7 +804,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     if (body.userId !== undefined) {
       const person = deps.people.lookup(body.userId);
       // Taking a permission away needs no current account (someone who left can still lose it).
-      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか、会計の権限を付けられません（臨時スタッフには付けられません）。');
+      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか、会計の権限を付与できません（臨時スタッフには付けられません）。');
       target = { kind: 'user', id: body.userId };
     } else {
       const name = body.department!;

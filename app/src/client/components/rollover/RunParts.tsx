@@ -35,7 +35,7 @@ export function UndoButton({ run, onUndone }: { run: RolloverRunView; onUndone: 
   return (
     <>
       <button type="button" className="secondary" onClick={() => void undo()} disabled={busy}>
-        {busy ? '取り消し中…' : 'この写しを取り消す'}
+        {busy ? '取り消し中…' : 'この引き継ぎを取り消す'}
       </button>
       {error && (
         <p className="status error" role="alert">

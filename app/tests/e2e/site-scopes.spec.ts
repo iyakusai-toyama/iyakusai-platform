@@ -90,12 +90,12 @@ test('an access administrator splits a data type off for a department, and takes
 
   // 分ける starts from the whole site's rule (nothing changes yet), then 合成甲部 writes and publishes.
   await page.getByRole('button', { name: 'データ「合成の出展」を分ける' }).click();
-  const fields = page.getByRole('group', { name: 'データ「合成の出展」の書ける人・公開できる人' });
+  const fields = page.getByRole('group', { name: 'データ「合成の出展」の編集できる人・公開できる人' });
   await expect(fields.getByRole('radio', { name: '委員全員' })).toBeChecked();
   await fields.getByRole('radio', { name: '選んだ部局と人だけ' }).check();
   await fields.locator('fieldset').nth(0).getByRole('checkbox', { name: '合成甲部' }).check();
   await fields.locator('fieldset').nth(1).getByRole('checkbox', { name: '合成甲部' }).check();
-  await expect(rows.nth(3)).toContainText('書ける：合成甲部／公開：合成甲部');
+  await expect(rows.nth(3)).toContainText('編集：合成甲部／公開：合成甲部');
   // The whole site's choosers above are untouched.
   await expect(page.getByRole('radio', { name: '委員全員' }).first()).toBeChecked();
   await page.getByTestId('site-access-save').click();
@@ -125,7 +125,7 @@ test('without data types on the editor\'s server, the three kinds can still be s
   const rows = scopes.getByTestId('site-scope');
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(3)).toContainText('データ「合成の協賛」（編集サーバーに今はない型）');
-  await expect(rows.nth(3)).toContainText('書ける：合成乙課／公開：権限管理者だけ');
+  await expect(rows.nth(3)).toContainText('編集：合成乙課／公開：権限管理者だけ');
   await expect(page.getByRole('button', { name: '共通の部分（ヘッダー・フッター）を分ける' })).toBeVisible();
 });
 
@@ -173,7 +173,7 @@ for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 812 });
     await open(page, { types: [{ id: 'exhibitor', label: 'とても長い名前の合成のデータの型'.repeat(2) }] });
     await page.getByRole('button', { name: 'ブログの記事を分ける' }).click();
-    await expect(page.getByRole('group', { name: 'ブログの記事の書ける人・公開できる人' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'ブログの記事の編集できる人・公開できる人' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const button = await page.getByRole('button', { name: 'ブログの記事を全体の決まりに戻す' }).boundingBox();
     expect(button!.x + button!.width).toBeLessThanOrEqual(width);

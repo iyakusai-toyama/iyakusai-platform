@@ -247,11 +247,11 @@ function Notices({ data }: { data: MemberNamesResponse }) {
         今の名簿：
         {data.source === 'saved'
           ? `この画面で保存したもの（${data.updatedAt ? fmtDate(data.updatedAt) : '日時不明'}・${data.updatedByName ?? '不明'}）`
-          : 'サーバーの名簿ファイルの初めの値（まだこの画面で保存していません。最初に保存するとき、ファイルの名前をすべて写してから変えます）'}
+          : 'サーバーの名簿ファイルの初めの値（まだこの画面で保存していません。最初に保存するとき、ファイルの名前をすべてコピーしてから変えます）'}
       </p>
       {data.unreadable && (
         <p className="status error" role="alert" data-testid="member-names-unreadable">
-          この画面で保存した名簿を読めません（{data.unreadable}）。いまはサーバーの名簿ファイルの初めの値で名前を出しています。名前を 1 人保存すると、初めの値を写した名簿に切り替わります（読めないファイルは別の名前で残ります）。
+          この画面で保存した名簿を読めません（{data.unreadable}）。いまはサーバーの名簿ファイルの初めの値で名前を出しています。名前を 1 人保存すると、初めの値をコピーした名簿に切り替わります（読めないファイルは別の名前で残ります）。
         </p>
       )}
       {data.initialUnreadable && (

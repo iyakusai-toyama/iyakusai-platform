@@ -231,7 +231,7 @@ export function decisionWords(d: YayoiImportDecision, row: YayoiImportRowView, p
     const items = itemsOf(p);
     return `${d.itemRefs.length} 件の発生と組む（${d.itemRefs.map((r) => items.get(r)?.accrualDate ?? '？').join('・')} の発生）`;
   }
-  const numbers = d.txIds.map((id) => row.matchTxs.find((t) => t.txId === id)?.number ?? '（下見に無い取引）');
+  const numbers = d.txIds.map((id) => row.matchTxs.find((t) => t.txId === id)?.number ?? '（プレビューに無い取引）');
   return `基盤の ${numbers.join('・')} と同じお金の動き（基盤で記録済み）`;
 }
 

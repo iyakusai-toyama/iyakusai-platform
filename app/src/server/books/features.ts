@@ -35,7 +35,7 @@ function response(store: BooksStore): BooksFeaturesResponse {
 /** GET /api/books/features (会計を見る) and PUT (会計の確定): one switch at a time, with the version. */
 export function registerFeatureRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { store, deps } = ctx;
-  ctx.addHistoryText((h) => (h.action === 'feature_switched' ? `「${String(h.detail?.label ?? h.detail?.key ?? '')}」を${h.detail?.enabled === true ? '使う' : '使わない'}にしました` : null));
+  ctx.addHistoryText((h) => (h.action === 'feature_switched' ? `「${String(h.detail?.label ?? h.detail?.key ?? '')}」を${h.detail?.enabled === true ? '有効' : '無効'}にしました` : null));
 
   app.get('/api/books/features', async (request): Promise<BooksFeaturesResponse> => {
     ctx.viewer(request);

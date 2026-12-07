@@ -112,9 +112,9 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
   /** The row a refused choice belongs to (422 with the field decisions.<ref>), and the line said above. */
   const refOfField = (field: string | null) => (field?.startsWith('decisions.') ? field.slice('decisions.'.length) : null);
   const rowPointer = (ref: string) => `${rowOf(ref)?.line ?? '？'} 行目の選んだ扱いを受け付けられませんでした。その行のそばの説明を見て、選び直してください。`;
-  const choose = (d: YayoiImportDecision) => change(withDecision(draft, d), `${rowOf(d.ref)?.line ?? ''} 行目を「${YAYOI_IMPORT_CHOICE_LABELS[d.kind]}」にして、下見をし直しました。`);
-  const unchoose = (ref: string) => change(withoutDecision(draft, ref), `${rowOf(ref)?.line ?? ''} 行目の選んだ扱いを解除して、下見をし直しました。`);
-  const setKind = (name: string, kind: AccountKind | null) => change(withKind(draft, name, kind), `「${name}」の種類を${kind ? `「${ACCOUNT_KIND_LABELS[kind]}」に` : '未選択に'}して、下見をし直しました。`);
+  const choose = (d: YayoiImportDecision) => change(withDecision(draft, d), `${rowOf(d.ref)?.line ?? ''} 行目を「${YAYOI_IMPORT_CHOICE_LABELS[d.kind]}」にして、プレビューを作り直しました。`);
+  const unchoose = (ref: string) => change(withoutDecision(draft, ref), `${rowOf(ref)?.line ?? ''} 行目の選んだ扱いを解除して、プレビューを作り直しました。`);
+  const setKind = (name: string, kind: AccountKind | null) => change(withKind(draft, name, kind), `「${name}」の種類を${kind ? `「${ACCOUNT_KIND_LABELS[kind]}」に` : '未選択に'}して、プレビューを作り直しました。`);
 
   const cancel = () => {
     pick(null);
@@ -148,7 +148,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
       const ref = refOfField(failure.field);
       if (failure.conflict) {
         // The book (or another import of the same file) changed since the preview: read it again, choices kept.
-        setError({ message: '下見のあとで帳簿が変わったため（ほかの人の記帳や取り込みなど）、取り込みませんでした。今の帳簿で下見をし直したので、確認してから、もう一度押してください。', field: null });
+        setError({ message: 'プレビューのあとで帳簿が変わったため（ほかの人の記帳や取り込みなど）、取り込みませんでした。今の帳簿でプレビューを作り直したので、確認してから、もう一度押してください。', field: null });
         void read(file, draft, { keepError: true });
       } else if (ref) {
         setRowErrors({ [ref]: failure.message });
@@ -166,7 +166,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
   return (
     <section className="books-report yl-import" aria-labelledby="yl-in" data-testid="yayoi-import">
       <h3 id="yl-in">弥生から取り込む</h3>
-      <p className="hint">弥生会計だけで記帳した仕訳を、帳簿に登録します。弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、下見を出します。帳簿にもうある仕訳（ここから書き出したもの・取り込み済みのもの）は入りません。</p>
+      <p className="hint">弥生会計だけで記帳した仕訳を、帳簿に登録します。弥生会計から「弥生インポート形式」で書き出した仕訳のファイルを選ぶと、プレビューを表示します。帳簿にもうある仕訳（ここから書き出したもの・取り込み済みのもの）は入りません。</p>
       <label className="yl-file">
         弥生の仕訳のファイル（CSV・5 MB まで）
         <input key={inputKey} type="file" accept=".csv,.txt,text/csv" aria-invalid={fileError ? true : undefined} onChange={(e) => pick(e.target.files?.[0] ?? null)} data-testid="yayoi-import-file" />
@@ -180,15 +180,15 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
       {reading && !p && (
         <p className="status loading" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          下見を読んでいます…
+          プレビューを読み込み中…
         </p>
       )}
       {!reading && !p && file && error && !fileError && (
         // The first preview failed (the network, the server): the same file stays chosen, so it is read again from here.
         <div className="status error yl-first-error" role="alert" data-testid="yayoi-import-error">
-          <p>下見を読めませんでした：{error.message}</p>
+          <p>プレビューを読み込めませんでした：{error.message}</p>
           <button type="button" className="secondary" onClick={() => void read(file, draft)} data-testid="yayoi-import-retry">
-            もう一度下見を見る
+            もう一度プレビューを表示
           </button>
         </div>
       )}
@@ -214,7 +214,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
           {reading && (
             <p className="status loading" role="status" aria-live="polite">
               <span className="spinner" aria-hidden="true" />
-              選んだ扱いで下見をし直しています…
+              選んだ扱いでプレビューを作り直し中…
             </p>
           )}
           {notice && !reading && (
@@ -233,7 +233,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             title="扱いを決める"
             testId="yayoi-import-mismatches"
             attention
-            hint="このままでは帳簿に登録できない仕訳です。1 件ずつ扱いを選ぶと、下見をし直します。決済（立替金／口座など）は、組む発生を選ぶか、科目を決めて収入・支出にできます。どれも、あとでにするか、基盤にもう同じ取引があれば基盤で記録済みにできます。"
+            hint="このままでは帳簿に登録できない仕訳です。1 件ずつ扱いを選ぶと、プレビューを作り直します。決済（立替金／口座など）は、組む発生を選ぶか、科目を決めて収入・支出にできます。どれも、あとでにするか、基盤にもう同じ取引があれば基盤で記録済みにできます。"
             rows={rowsIn(p, ['mismatch'])}
             open
             {...{ preview: p, draft, accounts, rowErrors, busy, onChoose: choose, onRemove: unchoose }}
@@ -275,11 +275,11 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             {dirty ? (
               <>
                 <p className="hint" id="yl-import-why">
-                  {reading ? '選んだ扱いで下見をし直しています。終わると取り込めます。' : '選んだ扱いを下見に入れられませんでした。上の説明を見て選び直すか、もう一度下見をしてください。'}
+                  {reading ? '選んだ扱いでプレビューを作り直しています。終わると取り込めます。' : '選んだ扱いをプレビューに入れられませんでした。上の説明を見て選び直すか、もう一度プレビューを作成してください。'}
                 </p>
                 <span className="actions">
                   <button type="button" disabled={reading || !file} onClick={() => file && void read(file, draft)} data-testid="yayoi-import-reread">
-                    {reading ? '下見をし直しています…' : '選んだ扱いで下見をし直す'}
+                    {reading ? 'プレビューを作り直し中…' : '選んだ扱いでプレビューを作り直す'}
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={cancel}>
                     キャンセル

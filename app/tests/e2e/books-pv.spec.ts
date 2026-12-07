@@ -102,7 +102,7 @@ function previewOf(ids: Ids, stage: 'first' | 'saved', decisions: StoredDecision
     },
     notes: ['合成の注意：期首残高は 2026年度のものを使います。'],
     blockers: [
-      { key: 'mismatches', message: `合わない仕訳が ${first ? 3 : 2} 件あります。下見で扱いを決めてください。` },
+      { key: 'mismatches', message: `合わない仕訳が ${first ? 3 : 2} 件あります。プレビューで扱いを決めてください。` },
       { key: 'daily_balance', message: '口座の日ごとの残高が、古い帳簿と 1 日ずれています。' },
     ],
     plan: {
@@ -172,7 +172,7 @@ async function openPreview(page: Page) {
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
   await page.getByTestId('books-section-conversion').click();
-  await expect(page.getByTestId('books-conversion').getByRole('heading', { level: 2 })).toHaveText('単式への切り替えの下見');
+  await expect(page.getByTestId('books-conversion').getByRole('heading', { level: 2 })).toHaveText('単式への切り替えのプレビュー');
 }
 
 test.beforeEach(async ({ page }) => {
@@ -186,7 +186,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   const view = page.getByTestId('books-conversion');
 
   // What stops the switch, the plan's mark, and that the switch is not done here.
-  await expect(view.getByTestId('conv-blockers').locator('li')).toHaveText(['合わない仕訳が 3 件あります。下見で扱いを決めてください。', '口座の日ごとの残高が、古い帳簿と 1 日ずれています。']);
+  await expect(view.getByTestId('conv-blockers').locator('li')).toHaveText(['合わない仕訳が 3 件あります。プレビューで扱いを決めてください。', '口座の日ごとの残高が、古い帳簿と 1 日ずれています。']);
   await expect(view.getByTestId('conv-plan-hash')).toHaveText('0123456789abcdef');
   await expect(view).toContainText('切り替えは委員長の承認のもとサーバーで行います（この画面では切り替えません）');
   // A mismatch the screen cannot fix says where to fix it, with its old journal's lines.

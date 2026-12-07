@@ -171,7 +171,7 @@ export function EventForm({
           <label htmlFor="cal-date">日付</label>
           <input id="cal-date" type="date" value={day} onChange={(e) => setDay(e.target.value)} required />
           {base?.yearly && <p className="hint">毎年の予定です。日付（月日）を変えると、すべての年の表示が変わります。</p>}
-          {base && needsDateCheck(base) && <p className="hint">前の年から写した予定です。この日付で合っているか確認して、メモの先頭の行を削除してから保存してください。</p>}
+          {base && needsDateCheck(base) && <p className="hint">前の年から引き継いだ予定です。この日付で合っているか確認して、メモの先頭の行を削除してから保存してください。</p>}
         </div>
       </div>
       <div className="cal-field-row">
@@ -223,7 +223,7 @@ export function EventForm({
         </div>
       </fieldset>
       <label className="cal-check">
-        <input type="checkbox" checked={isYearly} onChange={(e) => setYearly(e.target.checked)} /> 毎年の予定にする（次の年度へ写す対象）
+        <input type="checkbox" checked={isYearly} onChange={(e) => setYearly(e.target.checked)} /> 毎年の予定にする（次の年度へ引き継ぐ対象）
       </label>
       <div className="cal-field">
         <label htmlFor="cal-memo">メモ</label>

@@ -54,7 +54,7 @@ export function TasksStep({ sourceYear, onChanged }: { sourceYear: number; onCha
       {data && data.state === 'ok' && (
         <>
           <p className="hint">
-            あなたが見られるタスクのうち、完了していないものを部局ごとに並べています（部局が二つあるタスクは両方に出ます）。持ち越すかどうかは、CSV の「持ち越す」の列に書き込んで決めてください。この画面からタスクは変えません。
+            あなたが閲覧できるタスクのうち、完了していないものを部局ごとに並べています（部局が二つあるタスクは両方に出ます）。持ち越すかどうかは、CSV の「持ち越す」の列に書き込んで決めてください。この画面からタスクは変えません。
           </p>
           <p className="rollover-counts">
             未完了 <strong>{data.total}</strong> 件・{data.groups.length} 部局
@@ -253,7 +253,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
           )}
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || selected.length === 0}>
-              {preview ? '下見を作り直す' : `選んだ ${selected.length} 件の下見を作成`}
+              {preview ? 'プレビューを作り直す' : `選んだ ${selected.length} 件のプレビューを作成`}
             </button>
             {selected.length === 0 && <span className="hint">解除する権限を選んでください。</span>}
           </div>
@@ -287,7 +287,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
               <span>{error.text}</span>
               {error.stale && (
                 <button type="button" className="secondary" onClick={() => void makePreview()}>
-                  下見を作り直す
+                  プレビューを作り直す
                 </button>
               )}
             </div>

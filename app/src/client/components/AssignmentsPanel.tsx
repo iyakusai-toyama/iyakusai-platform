@@ -186,7 +186,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
       <div className="rental-access-heading">
         <h4>年度の組織</h4>
       </div>
-      <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は「使わない」にします（削除しないので、記録は残り、あとで戻せます）。委員の所属と役職は変えません。</p>
+      <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は「無効」にします（削除しないので、記録は残り、あとで戻せます）。委員の所属と役職は変えません。</p>
       <div className="assignments-actions">
         {data.presets.map((p) => (
           <button key={p.key} type="button" className="secondary" disabled={locked} onClick={() => (empty ? apply(p.key) : setAsking(p.key))}>
@@ -196,7 +196,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
       </div>
       {asking && (
         <div className="status warning assignments-confirm" role="alert">
-          <p>{label(asking)}の一覧にない部署と役職は「使わない」になります。よろしいですか？</p>
+          <p>{label(asking)}の一覧にない部署と役職は「無効」になります。よろしいですか？</p>
           <button type="button" disabled={locked} onClick={() => apply(asking)}>
             {label(asking)}の組織にする
           </button>{' '}
@@ -225,7 +225,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
       <div className="rental-access-heading">
         <h4>部署の一覧</h4>
         <p className="hint">
-          {units.filter((u) => !u.retired).length} 部署（使わない設定 {units.filter((u) => u.retired).length}）
+          {units.filter((u) => !u.retired).length} 部署（無効 {units.filter((u) => u.retired).length}）
         </p>
       </div>
       {units.length ? (
@@ -245,7 +245,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                     </strong>
                   )}
                   <span className="hint">
-                    {unit.retired ? `${countIn(data.people, unit.id)} 人・使わない設定` : takesMembers(unit, units) ? `${countIn(data.people, unit.id)} 人` : '委員は課ごとに所属（部長などは役職で付けます）'}
+                    {unit.retired ? `${countIn(data.people, unit.id)} 人・無効` : takesMembers(unit, units) ? `${countIn(data.people, unit.id)} 人` : '委員は課ごとに所属（部長などは役職で付けます）'}
                   </span>
                 </div>
                 <div className="assignments-actions">
@@ -273,9 +273,9 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                         type="button"
                         className="secondary"
                         disabled={locked}
-                        onClick={() => void patch(unit, { retired: !unit.retired }, unit.retired ? `「${unit.name}」をまた使う設定にしました。` : `「${unit.name}」を使わない設定にしました。`)}
+                        onClick={() => void patch(unit, { retired: !unit.retired }, unit.retired ? `「${unit.name}」を有効に戻しました。` : `「${unit.name}」を無効にしました。`)}
                       >
-                        {unit.retired ? '戻す' : '使わない'}
+                        {unit.retired ? '有効に戻す' : '無効にする'}
                       </button>
                     </>
                   )}
@@ -361,7 +361,7 @@ function PositionsSection({
       <div className="rental-access-heading">
         <h4>役職の一覧</h4>
         <p className="hint">
-          {positions.filter((p) => !p.retired).length} 役職（使わない設定 {positions.filter((p) => p.retired).length}）
+          {positions.filter((p) => !p.retired).length} 役職（無効 {positions.filter((p) => p.retired).length}）
         </p>
       </div>
       {positions.length ? (
@@ -379,7 +379,7 @@ function PositionsSection({
                   )}
                   <span className="hint">
                     {p.unitId ? unitName.get(p.unitId) ?? '（不明な部署）' : '委員会全体'}・{holders.length ? holders.map((h) => h.name).join('、') : 'まだいません'}
-                    {p.retired ? '・使わない設定' : ''}
+                    {p.retired ? '・無効' : ''}
                   </span>
                 </div>
                 <div className="assignments-actions">
@@ -415,9 +415,9 @@ function PositionsSection({
                         type="button"
                         className="secondary"
                         disabled={locked}
-                        onClick={() => void patch(p, { retired: !p.retired }, p.retired ? `役職「${p.name}」をまた使う設定にしました。` : `役職「${p.name}」を使わない設定にしました。`)}
+                        onClick={() => void patch(p, { retired: !p.retired }, p.retired ? `役職「${p.name}」を有効に戻しました。` : `役職「${p.name}」を無効にしました。`)}
                       >
-                        {p.retired ? '戻す' : '使わない'}
+                        {p.retired ? '有効に戻す' : '無効にする'}
                       </button>
                     </>
                   )}
@@ -563,7 +563,7 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
               <li key={id}>
                 <span>
                   {name}
-                  {item?.retired ? '（使わない設定）' : ''}
+                  {item?.retired ? '（無効）' : ''}
                 </span>
                 <button type="button" className="secondary" aria-label={`${person} さんの${label}から ${name} を削除`} disabled={locked} onClick={() => onChange(chosen.filter((x) => x !== id))}>
                   削除

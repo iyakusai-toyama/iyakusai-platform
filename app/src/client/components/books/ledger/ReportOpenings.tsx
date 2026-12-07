@@ -87,7 +87,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
                   <li key={a.accountId} data-testid={`ledger-rep-opening-${a.accountId}`}>
                     <div className="ledger-rep-opening-head">
                       <div>
-                        <strong>{a.active ? a.title : `${a.title}（使わない設定）`}</strong>
+                        <strong>{a.active ? a.title : `${a.title}（無効）`}</strong>
                         {a.onDate === null ? (
                           <span className="ledger-rep-sub">期首はまだありません（最初の取引の前は 0 円として数えます）。</span>
                         ) : (

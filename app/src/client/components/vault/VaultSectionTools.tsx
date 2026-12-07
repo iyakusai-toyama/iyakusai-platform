@@ -50,11 +50,11 @@ export function VaultSectionTools(props: {
       <div className="vault-section-head">
         <h4>
           {s.name}
-          <span className="pay-badge">{s.myRole ? VAULT_ROLE_LABELS[s.myRole] : '見られる人に入っていません'}</span>
+          <span className="pay-badge">{s.myRole ? VAULT_ROLE_LABELS[s.myRole] : '閲覧できる人に入っていません'}</span>
         </h4>
         {s.note && <p className="hint">{s.note}</p>}
         {paper && <p className={`hint ${s.lastPrintedAt === null || s.changesSincePrint > 0 ? 'vault-stale' : ''}`}>{paper}</p>}
-        {!s.myRole && <p className="hint">権限管理者として、名前・見られる人・記録だけを見ています。中身を見るには、自分を見られる人に加えてください（記録に残ります）。</p>}
+        {!s.myRole && <p className="hint">権限管理者として、名前・閲覧できる人・記録だけを見ています。中身を見るには、自分を閲覧できる人に加えてください（記録に残ります）。</p>}
       </div>
       <div className="admin-actions">
         {canPrint && (
@@ -63,7 +63,7 @@ export function VaultSectionTools(props: {
           </button>
         )}
         <button type="button" className="secondary" aria-pressed={props.tool === 'members'} onClick={() => props.onTool(props.tool === 'members' ? null : 'members')} data-testid="vault-members">
-          見られる人
+          閲覧できる人
         </button>
         {props.open && s.canManage && (
           <button type="button" className="secondary" aria-pressed={props.tool === 'events'} onClick={() => props.onTool(props.tool === 'events' ? null : 'events')} data-testid="vault-events">
@@ -165,7 +165,7 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
           <p className="hint">パスワードが残っているグループは消せません（{section.entryCount} 件）。</p>
         ) : confirm ? (
           <span className="confirm">
-            グループと見られる人の指定を消します。
+            グループと閲覧できる人の指定を消します。
             <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
               削除
             </button>
@@ -219,11 +219,11 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
 
   return (
     <div className="vault-members" data-testid="vault-members-panel">
-      <h5>見られる人</h5>
-      <LoadStatus loader={members} what="見られる人" compact />
+      <h5>閲覧できる人</h5>
+      <LoadStatus loader={members} what="閲覧できる人" compact />
       {data && (
         <>
-          <p className="hint">部局で付けると、その部局のロールを持つ人が全員見られます（Discord でロールを付けられる人が、見られる人を増やせます）。部局の名前が変わると、その指定は外れます。大事なグループは人で付けるほうが安全です。</p>
+          <p className="hint">部局で付けると、その部局のロールを持つ人が全員見られます（Discord でロールを付けられる人が、閲覧できる人を増やせます）。部局の名前が変わると、その指定は外れます。大事なグループは人で付けるほうが安全です。</p>
           <table className="vault-table">
             <thead>
               <tr>
@@ -315,7 +315,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
               </button>
             </form>
           )}
-          <h5>見られる人の名前（{data.openers.length} 人）</h5>
+          <h5>閲覧できる人の名前（{data.openers.length} 人）</h5>
           {data.openers.length === 0 ? (
             <p className="hint">いません。</p>
           ) : (

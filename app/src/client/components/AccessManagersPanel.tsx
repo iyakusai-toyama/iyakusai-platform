@@ -90,7 +90,7 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
     <section className="admin rental-access access-managers" aria-labelledby="access-managers-title" data-testid="access-managers">
       <h3 id="access-managers-title">権限設定者</h3>
       <p className="hint">
-        権限設定者は、この設定画面でメール・公式LINE・会計・物品などの権限を付けられる人です。マスター管理者は権限設定者を兼ね、権限設定者とマスター管理者を選べます。
+        権限設定者は、この設定画面でメール・公式LINE・会計・物品などの権限を付与できる人です。マスター管理者は権限設定者を兼ね、権限設定者とマスター管理者を選べます。
       </p>
       <LoadStatus loader={loaded} what="権限設定者" compact />
       {message && (

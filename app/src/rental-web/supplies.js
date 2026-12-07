@@ -1087,7 +1087,7 @@
     try {
       const me = await request(`${RENTAL}/me`);
       if (me.enabled === false) {
-        say('物品貸出は停止中です。再開するときは、権限管理者が 設定 › 使う機能 で切り替えます。', 'info');
+        say('物品貸出は停止中です。再開するときは、権限管理者が 設定 › 機能の有効・無効 で切り替えます。', 'info');
         return;
       }
       state.perms = me.permissions || [];

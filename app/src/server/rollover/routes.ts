@@ -79,7 +79,7 @@ const exportBody = z.strictObject({ sourceYear: year });
 const handoverExportBody = z.strictObject({ sourceYear: year, format: z.enum(['markdown', 'json']) });
 const runParams = z.strictObject({ runId: id('ro') });
 
-const PLAN_CHANGED = (what: string) => new HttpError(409, { error: 'plan_changed', message: `下見のあとに${what}が変わりました。下見を作り直して、内容を確認してから確定してください。` });
+const PLAN_CHANGED = (what: string) => new HttpError(409, { error: 'plan_changed', message: `プレビューのあとに${what}が変わりました。プレビューを作り直して、内容を確認してから確定してください。` });
 
 export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime, deps: RolloverRouteDeps): void {
   const { store } = rt;
@@ -111,7 +111,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const undoing = run.status === 'running' && run.undoneAt !== null;
     const running = undoing
       ? stale
-        ? '取り消しが途中で止まりました（「この写しを取り消す」で続きを取り消せます）'
+        ? '取り消しが途中で止まりました（「この引き継ぎを取り消す」で続きを取り消せます）'
         : '取り消しの途中です'
       : stale
         ? `途中で止まりました（${store.items(run.id).length} 件まで記録があります）`
@@ -139,7 +139,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const when = dateLabel(jstDate(new Date(run.finishedAt ?? run.startedAt)));
     const message =
       run.status === 'running' && run.undoneAt !== null
-        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。写し直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この写しを取り消す」で続けられます）。`
+        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。引き継ぎ直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この引き継ぎを取り消す」で続けられます）。`
         : run.status === 'running'
           ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${nameOf(run.actorId)}さんが実行中です（${when}に開始）。終わってから、記録を確認してください。`
           : `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${when}に${nameOf(run.actorId)}さんが済ませています（${run.summary}）。やり直すときは、その記録を取り消してから確定してください。`;
@@ -223,7 +223,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
       const plan = planOrganizations(orgs, body, rt.people.nameOf);
       if (plan.planToken !== body.planToken) throw PLAN_CHANGED('団体の内容');
       const now = deps.clock();
-      if (plan.copies.length === 0) nothingToCopy('organizations', plan.targetYear, now, '写す団体がありません。種別と段階を選び直してください。');
+      if (plan.copies.length === 0) nothingToCopy('organizations', plan.targetYear, now, '引き継ぐ団体がありません。種別と段階を選び直してください。');
       const begun = store.begin({ step: 'organizations', sourceYear: plan.sourceYear, targetYear: plan.targetYear, planToken: plan.planToken, actorId: user.id, now });
       if (begun.kind === 'exists') throw alreadyDone(begun.run);
       const { run, response } = applyOrganizations(orgs, store, begun.run, plan, user.id, now);
@@ -250,7 +250,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
       const plan = planCalendar(calendar, body, today());
       if (plan.planToken !== body.planToken) throw PLAN_CHANGED('予定の内容');
       const now = deps.clock();
-      if (plan.copies.length === 0) nothingToCopy('calendar', plan.targetYear, now, '写す予定がありません。');
+      if (plan.copies.length === 0) nothingToCopy('calendar', plan.targetYear, now, '引き継ぐ予定がありません。');
       const begun = store.begin({ step: 'calendar', sourceYear: plan.sourceYear, targetYear: plan.targetYear, planToken: plan.planToken, actorId: user.id, now });
       if (begun.kind === 'exists') throw alreadyDone(begun.run);
       const { run, response } = applyCalendar(calendar, store, begun.run, plan, user.id, now);
@@ -323,7 +323,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     // The same confirm sent again (a double click, a resend) is answered with its run before the plan is looked at:
     // the grants it removed are gone, so the plan would no longer match.
     const grantsDone = (run: RunRow) =>
-      new HttpError(409, { error: 'already_done', message: `この確定は、${dateLabel(jstDate(new Date(run.startedAt)))}に済んでいます（${run.summary || '実行中'}）。続けて解除するときは、下見を作り直してください。`, run: view(run) });
+      new HttpError(409, { error: 'already_done', message: `この確定は、${dateLabel(jstDate(new Date(run.startedAt)))}に済んでいます（${run.summary || '実行中'}）。続けて解除するときは、プレビューを作り直してください。`, run: view(run) });
     const token = `${body.planToken}:${body.requestId}`;
     return exclusive(() => {
       const earlier = store.byPlan('grants', token);

@@ -61,7 +61,7 @@ export function CreateModeSwitch({ value, onChange }: { value: CreateMode; onCha
         自分で書く
       </button>
       <button type="button" aria-pressed={value === 'draft'} onClick={() => onChange('draft')} data-testid="create-mode-draft">
-        Bot に下書きを頼む
+        Bot に下書きを依頼
       </button>
     </div>
   );
@@ -249,7 +249,7 @@ export function TaskDraftPanel({
             下書きを読み取れませんでした。もう一度依頼してください。
           </p>
         )}
-        <p className="hint">この画面を離れても下書きは作成されます。あとで「＋ 新しいタスク」の「Bot に下書きを頼む」から開けます。</p>
+        <p className="hint">この画面を離れても下書きは作成されます。あとで「＋ 新しいタスク」の「Bot に下書きを依頼」から開けます。</p>
         <div className="actions form-actions">
           {job.state === 'queued' && (
             <button type="button" className="secondary" onClick={() => void cancel()}>
@@ -268,7 +268,7 @@ export function TaskDraftPanel({
 
   const length = overview.length;
   return (
-    <form className="task-create task-draft" onSubmit={(e) => void submit(e)} aria-label="Bot に下書きを頼む" data-testid="task-draft-form">
+    <form className="task-create task-draft" onSubmit={(e) => void submit(e)} aria-label="Bot に下書きを依頼" data-testid="task-draft-form">
       <header className="detail-head">
         <h2 className="thread-title">新しいタスク（Bot の下書き）</h2>
         <p className="hint">
@@ -497,7 +497,7 @@ function DraftReview({
             </button>
           )}
           <button type="button" className="secondary" onClick={onRestart}>
-            続けて下書きを頼む
+            続けて下書きを依頼
           </button>
         </div>
       </section>

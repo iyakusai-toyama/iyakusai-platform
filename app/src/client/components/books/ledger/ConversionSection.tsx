@@ -97,7 +97,7 @@ export function ConversionSection() {
   const head = (
     <div className="pay-head">
       <div className="pane-title">
-        <h2>単式への切り替えの下見</h2>
+        <h2>単式への切り替えのプレビュー</h2>
         <span className="pane-sub">単式の帳簿へ切り替える前に、合わない仕訳の扱いを決める</span>
       </div>
     </div>
@@ -106,7 +106,7 @@ export function ConversionSection() {
     return (
       <div className="pay-view conv-view" data-testid="books-conversion">
         {head}
-        <LoadStatus loader={preview} what="切り替えの下見" />
+        <LoadStatus loader={preview} what="切り替えのプレビュー" />
         <LoadStatus loader={settings} what="科目" />
       </div>
     );
@@ -146,7 +146,7 @@ export function ConversionSection() {
       const res = await api<StoredDecisions>('PUT', '/api/books/conversion/decisions', { expectedVersion: p.decisions.version, decisions: Object.keys(draft).sort().map((k) => draft[k]!) });
       setDraftState({ base: res.version, map: mapOf(res.decisions) });
       setOpen(null);
-      setNotice(`決めた内容を保存しました（全 ${res.decisions.length} 件）。下見は保存した内容で作り直します。`);
+      setNotice(`決めた内容を保存しました（全 ${res.decisions.length} 件）。プレビューは保存した内容で作り直します。`);
       setRefresh((n) => n + 1);
     } catch (err) {
       const f = failureOf(err);
@@ -405,7 +405,7 @@ export function ConversionSection() {
     <div className="pay-view conv-view" data-testid="books-conversion">
       {head}
       <p className="status info conv-statement">切り替えは委員長の承認のもとサーバーで行います（この画面では切り替えません）。切り替えでは、下の計画の印の計画が書かれます。</p>
-      <LoadStatus loader={preview} what="切り替えの下見" />
+      <LoadStatus loader={preview} what="切り替えのプレビュー" />
 
       <fieldset className={`conv-body ${stale ? 'conv-stale' : ''}`} disabled={stale || busy} aria-busy={stale}>
         <section className="books-report" aria-labelledby="conv-blockers-head" data-testid="conv-blockers">
@@ -421,11 +421,11 @@ export function ConversionSection() {
               ))}
             </ul>
           )}
-          {dirty && <p className="hint">保存していない変更は、まだここに入っていません。保存すると下見を作り直します。</p>}
+          {dirty && <p className="hint">保存していない変更は、まだここに入っていません。保存するとプレビューを作り直します。</p>}
         </section>
 
         <section className="books-report" aria-labelledby="conv-state-head" data-testid="conv-state">
-          <h3 id="conv-state-head">下見の中身</h3>
+          <h3 id="conv-state-head">プレビューの中身</h3>
           <dl className="pay-facts conv-facts">
             <dt>帳簿</dt>
             <dd>{p.version === '1' ? '今の帳簿（複式・版 1）' : `単式に切り替え済み${p.switchedAt ? `（${fmtDate(p.switchedAt)}）` : ''}`}</dd>
@@ -593,7 +593,7 @@ export function ConversionSection() {
               <span>{error.message}</span>
               {error.conflict && (
                 <button type="button" className="secondary" onClick={readAgain} data-testid="conv-read-again">
-                  最新の下見を読み込む
+                  最新のプレビューを読み込む
                 </button>
               )}
             </div>

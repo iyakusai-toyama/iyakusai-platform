@@ -49,23 +49,23 @@ export function planCalendar(store: CalendarStore, req: CalendarPreviewRequest, 
     if (rule === 'same-date' && d.date.slice(5) === '02-29' && toDate.slice(5) === '02-28') notes.push('2月29日は、この年にないので2月28日にしました');
     if (toDate < today) notes.push('この日付はもう過ぎています');
     if (d.date < source.from) {
-      items.push({ ...base, toDate: d.date, action: 'skip', reason: `${d.date.slice(0, 4)}年に登録した毎年の予定で、${targetYear}年にもそのまま表示されます（写さなくても出ます）`, notes: [] });
+      items.push({ ...base, toDate: d.date, action: 'skip', reason: `${d.date.slice(0, 4)}年に登録した毎年の予定で、${targetYear}年にもそのまま表示されます（引き継がなくても出ます）`, notes: [] });
       continue;
     }
     if (skip.has(row.id)) {
-      items.push({ ...base, action: 'excluded', reason: '写さないものに選びました', notes });
+      items.push({ ...base, action: 'excluded', reason: '引き継がないものに選びました', notes });
       continue;
     }
     const copied = inTarget.find((e) => e.copiedFrom === row.id);
     if (copied) {
       // A copy from an interrupted run: only the 毎年 mark is still to move, else the next year shows it twice.
-      notes.push('写した予定は前回の実行でできています。元の予定の「毎年」の印だけを移します');
+      notes.push('引き継いだ予定は前回の実行でできています。元の予定の「毎年」の印だけを移します');
       copies.push({ source: row, toDate: copied.data.date, rule, flipOnly: true });
       items.push({ ...base, toDate: copied.data.date, action: 'copy', reason: null, notes });
       continue;
     }
     if (inTarget.some((e) => e.data.date === toDate && e.data.title === d.title)) {
-      items.push({ ...base, action: 'skip', reason: '写す先の日に同じ題名の予定があります', notes });
+      items.push({ ...base, action: 'skip', reason: '引き継ぐ先の日に同じ題名の予定があります', notes });
       continue;
     }
     copies.push({ source: row, toDate, rule, flipOnly: false });
@@ -111,7 +111,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
   for (const copy of plan.copies) {
     const original = store.get(copy.source.id);
     if (!original || !original.data.yearly) {
-      skipped.push({ name: copy.source.data.title, reason: '下見のあとに、元の予定が削除されたか「毎年」が解除されました' });
+      skipped.push({ name: copy.source.data.title, reason: 'プレビューのあとに、元の予定が削除されたか「毎年」が解除されました' });
       continue;
     }
     let madeId: string | null = null;
@@ -126,7 +126,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
     else made.push(original.data.title);
   }
   const counts = { made: made.length, skipped: skipped.length, excluded: plan.counts.excluded };
-  const done = rollover.finish(run.id, `毎年の予定 ${made.length} 件を ${plan.targetYear}年に写した${skipped.length > 0 ? `（${skipped.length} 件は写さなかった）` : ''}`, counts, now);
+  const done = rollover.finish(run.id, `毎年の予定 ${made.length} 件を ${plan.targetYear}年に引き継いだ${skipped.length > 0 ? `（${skipped.length} 件は引き継がなかった）` : ''}`, counts, now);
   return { run: done, response: { made, skipped } };
 }
 
@@ -142,11 +142,11 @@ export function undoCalendar(store: CalendarStore, rollover: RolloverStore, run:
   for (const item of lastItems(rollover, run.id)) {
     const copy = copyOf(store, item, run.targetYear);
     if (!copy) {
-      kept.push({ name: item.name, reason: '写した予定はすでに削除されています（元の予定の「毎年」は戻していません）' });
+      kept.push({ name: item.name, reason: '引き継いだ予定はすでに削除されています（元の予定の「毎年」は戻していません）' });
       continue;
     }
     if (copy.version !== 1) {
-      kept.push({ name: item.name, reason: '写した予定に変更があったため残しました（「毎年」は写した予定のままです）' });
+      kept.push({ name: item.name, reason: '引き継いだ予定に変更があったため残しました（「毎年」は引き継いだ予定のままです）' });
       continue;
     }
     const original = store.get(item.sourceId!);
@@ -154,17 +154,17 @@ export function undoCalendar(store: CalendarStore, rollover: RolloverStore, run:
     const markedAgain = original !== null && original.data.yearly;
     const restorable = original !== null && !original.data.yearly && versionAfter !== null && original.version === versionAfter;
     if (!markedAgain && !restorable) {
-      kept.push({ name: item.name, reason: `元の予定が写したあとに${original ? '変更' : '削除'}されていたため、写した予定を残しました（「毎年」は写した予定のままです）。カレンダーで確認してください` });
+      kept.push({ name: item.name, reason: `元の予定が引き継いだあとに${original ? '変更' : '削除'}されていたため、引き継いだ予定を残しました（「毎年」は引き継いだ予定のままです）。カレンダーで確認してください` });
       continue;
     }
     if (store.delete(copy.id, 1, actorId, now) !== 'deleted') {
-      kept.push({ name: item.name, reason: '取り消しの途中で写した予定が変更されたため残しました' });
+      kept.push({ name: item.name, reason: '取り消しの途中で引き継いだ予定が変更されたため残しました' });
       continue;
     }
     if (restorable) {
       const back = store.update(original.id, original.version, { ...original.data, yearly: true }, actorId, now);
       if (back === null || back === 'conflict') {
-        kept.push({ name: item.name, reason: '写した予定は削除しましたが、元の予定の「毎年」を戻せませんでした。カレンダーで元の予定に「毎年」を付けてください' });
+        kept.push({ name: item.name, reason: '引き継いだ予定は削除しましたが、元の予定の「毎年」を戻せませんでした。カレンダーで元の予定に「毎年」を付けてください' });
         continue;
       }
     }

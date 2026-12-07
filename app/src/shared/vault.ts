@@ -11,7 +11,7 @@ export const VAULT_ROLE_LABELS: Record<VaultRole, string> = { view: '見る', ed
 export const VAULT_ROLE_HINTS: Record<VaultRole, string> = {
   view: 'パスワードの表示・コピー・印刷',
   edit: '見る＋パスワードの登録・編集・削除',
-  manage: '編集する＋見られる人の付け外し',
+  manage: '編集する＋閲覧できる人の追加・削除',
 };
 
 /** 0 for none; a stronger role has a larger number. */
@@ -190,8 +190,8 @@ export const VAULT_ACTION_LABELS: Record<VaultAction, string> = {
   section_created: 'グループを作った',
   section_updated: 'グループの名前・説明を変えた',
   section_deleted: 'グループを消した',
-  member_set: '見られる人を付けた・変えた',
-  member_removed: '見られる人を外した',
+  member_set: '閲覧できる人を追加・変更した',
+  member_removed: '閲覧できる人を削除した',
   entry_created: 'パスワードを登録した',
   entry_updated: '登録を編集した',
   entry_deleted: '登録を消した',

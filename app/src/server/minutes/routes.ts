@@ -264,7 +264,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   function checkedViewers(given: string[], recorder: string, kept: string[] = []): string[] {
     const allowed = new Set([...committee().map((p) => p.id), ...kept]);
     const viewers = [...new Set(given)].filter((v) => v !== recorder);
-    if (viewers.some((v) => !allowed.has(v))) throw new DomainError('validation', '見られる人に、委員でない人が含まれています。', { field: 'viewers' });
+    if (viewers.some((v) => !allowed.has(v))) throw new DomainError('validation', '閲覧できる人に、委員でない人が含まれています。', { field: 'viewers' });
     return viewers;
   }
 
@@ -676,7 +676,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   // readers loses the meeting at once; items already registered stay in the decision register.
   app.put('/api/minutes/:meetingId/settings', async (request): Promise<MinutesDetail> => {
     const { user, row } = visible(request);
-    if (!canManage(row, user)) throw new DomainError('forbidden', '会議名・日付・見られる人を変えられるのは、録音した人と権限管理者だけです。');
+    if (!canManage(row, user)) throw new DomainError('forbidden', '会議名・日付・閲覧できる人を変えられるのは、録音した人と権限管理者だけです。');
     const body = deps.parse(settingsBody, request.body);
     const viewers = checkedViewers(body.viewers, row.createdBy, row.viewers);
     const result = store.updateSettings(row.id, { title: body.title, heldOn: body.heldOn, visibility: body.visibility, viewers }, user.id, deps.clock());

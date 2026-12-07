@@ -16,7 +16,7 @@ import './rollover.css';
 
 function stepState(state: RolloverStepState): string {
   if (!state.available) return '使えません';
-  if (!state.last) return state.step === 'organizations' || state.step === 'calendar' ? 'まだ写していません' : 'まだ使っていません';
+  if (!state.last) return state.step === 'organizations' || state.step === 'calendar' ? 'まだ引き継いでいません' : 'まだ使っていません';
   return `${RUN_STATUS[state.last.status]}・${fmtDate(state.last.undoneAt ?? state.last.finishedAt ?? state.last.startedAt)}`;
 }
 
@@ -47,13 +47,13 @@ export function RolloverPanel({ onAvailable }: { onAvailable?: (available: boole
   return (
     <section className="admin rollover" aria-labelledby="rollover-title" data-testid="rollover">
       <h3 id="rollover-title">年度の切り替え</h3>
-      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に写し、未完了のタスク・権限・引き継ぎの資料を確認します。どの手順も、下見で中身を確認してから確定します。</p>
+      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に写し、未完了のタスク・権限・引き継ぎの資料を確認します。どの手順も、プレビューで中身を確認してから確定します。</p>
       <div id="rollover-body" className="rollover-body">
         <LoadStatus loader={meta} what="年度の切り替え" compact />
         {data && sourceYear !== null && (
           <>
             <div className="rollover-year">
-              <label htmlFor="rollover-year">写す元の年度</label>
+              <label htmlFor="rollover-year">引き継ぐ元の年度</label>
               <select
                 id="rollover-year"
                 value={sourceYear}

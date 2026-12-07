@@ -128,7 +128,7 @@ test('mail grants: 欄の意味 explains each tick shown, and the 部局 mark', 
   await expect(terms).toHaveAttribute('aria-expanded', 'true');
   const list = mail.locator('.terms-help-body dl');
   await expect(list.locator('dt')).toHaveText(['編集', '送信', '校閲', '承認必須']);
-  await expect(mail.getByText('「部局」の印は、部局に付けた権限で持っていることを表します')).toBeVisible();
+  await expect(mail.getByText('「部局」の印は、部局に付与した権限で持っていることを表します')).toBeVisible();
 
   // The official LINE grants: the same panel, mounted too, with their own ids and no approval.
   await nav(page).getByRole('link', { name: '公式LINE の権限', exact: true }).click();

@@ -106,7 +106,7 @@ export function planOrganizations(store: OrganizationsStore, req: OrgPreviewRequ
     };
     const key = orgNameKey(d.name);
     if (excluded.has(row.id)) {
-      items.push({ ...base, action: 'excluded', reason: '写さないものに選びました' });
+      items.push({ ...base, action: 'excluded', reason: '引き継がないものに選びました' });
       continue;
     }
     if (store.byNameKey(targetYear, key).length > 0) {
@@ -114,7 +114,7 @@ export function planOrganizations(store: OrganizationsStore, req: OrgPreviewRequ
       continue;
     }
     if (planned.has(key)) {
-      items.push({ ...base, action: 'skip', reason: `${req.sourceYear}年度に同じ名前の団体がもう一つあります（先の一つだけ写します）` });
+      items.push({ ...base, action: 'skip', reason: `${req.sourceYear}年度に同じ名前の団体がもう一つあります（先の一つだけ引き継ぎます）` });
       continue;
     }
     let data: OrgInput;
@@ -122,7 +122,7 @@ export function planOrganizations(store: OrganizationsStore, req: OrgPreviewRequ
       data = nextYearOrg(d, targetYear, d.ownerId ? ownerNameOf(d.ownerId) : null);
     } catch (err) {
       if (!(err instanceof OrgValidationError)) throw err;
-      items.push({ ...base, action: 'skip', reason: `写せない内容があります（${err.message}）` });
+      items.push({ ...base, action: 'skip', reason: `引き継げない内容があります（${err.message}）` });
       continue;
     }
     planned.add(key);
@@ -163,7 +163,7 @@ export function applyOrganizations(store: OrganizationsStore, rollover: Rollover
     made.push(data.name);
   }
   const counts = { made: made.length, skipped: skipped.length, excluded: plan.counts.excluded };
-  const done = rollover.finish(run.id, `団体 ${made.length} 件を ${plan.targetYear}年度に写した${skipped.length > 0 ? `（${skipped.length} 件は写さなかった）` : ''}`, counts, now);
+  const done = rollover.finish(run.id, `団体 ${made.length} 件を ${plan.targetYear}年度に引き継いだ${skipped.length > 0 ? `（${skipped.length} 件は引き継がなかった）` : ''}`, counts, now);
   return { run: done, response: { made, skipped } };
 }
 
@@ -184,13 +184,13 @@ export function undoOrganizations(store: OrganizationsStore, rollover: RolloverS
       continue;
     }
     if (current.version !== 1) {
-      kept.push({ name: item.name, reason: '写したあとに変更があったため残しました' });
+      kept.push({ name: item.name, reason: '引き継いだあとに変更があったため残しました' });
       continue;
     }
     const later = store.history(item.madeId).filter((h) => h.action !== 'created');
     if (later.length > 0) {
       const mailed = later.some((h) => h.action === 'mail_sent');
-      kept.push({ name: item.name, reason: mailed ? '写したあとにメールを送信した記録があるため残しました（団体の履歴に送信の記録があります）' : '写したあとの記録が団体の履歴にあるため残しました' });
+      kept.push({ name: item.name, reason: mailed ? '引き継いだあとにメールを送信した記録があるため残しました（団体の履歴に送信の記録があります）' : '引き継いだあとの記録が団体の履歴にあるため残しました' });
       continue;
     }
     const result = store.delete(item.madeId, 1, actorId, now);

@@ -183,7 +183,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                                 {a.title}
                                 {a.label && <span className="hint">（弥生: {a.name}{a.sub ? ` / ${a.sub}` : ''}）</span>}
                                 {a.money && <span className="pay-badge">口座</span>}
-                                {!a.active && <span className="pay-badge">使っていない</span>}
+                                {!a.active && <span className="pay-badge">無効</span>}
                               </th>
                               <td>{a.group}</td>
                               <td>{a.taxClass}</td>
@@ -443,7 +443,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       {fieldError('taxClass')}
       <label className="checkbox">
         <input type="checkbox" checked={!input.active} onChange={(e) => set('active', !e.target.checked)} />
-        使っていない（記帳の選択肢に出さない）
+        無効（記帳の選択肢に出さない）
       </label>
       {error && error.field === null && (
         <p className="status error" role="alert">

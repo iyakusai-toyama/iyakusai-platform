@@ -43,7 +43,7 @@ export function CashbookPane({ year }: { year: number }) {
             <select value={b.account?.accountId ?? ''} onChange={(e) => setAccountId(e.target.value || null)} disabled={b.accounts.length === 0} data-testid="ledger-rep-cashbook-account">
               {b.accounts.map((a) => (
                 <option key={a.accountId} value={a.accountId}>
-                  {a.active ? a.title : `${a.title}（使わない設定）`}
+                  {a.active ? a.title : `${a.title}（無効）`}
                 </option>
               ))}
             </select>

@@ -150,7 +150,7 @@ export function DepartmentRolesPanel({ onAvailable }: { onAvailable?: (available
     <section className="admin department-roles" aria-labelledby="department-roles-title" data-testid="department-roles">
       <h3 id="department-roles-title">ロールと部署</h3>
       <p className="hint">
-        Discord のロールごとに、このアプリでの部署を決めます。委員の部署と、部局に付けた権限（メール・公式LINE・掲示板・会計など）は、ロールとこの対応で決まります。保存するとすぐ効きます。
+        Discord のロールごとに、このアプリでの部署を決めます。委員の部署と、部局に付与した権限（メール・公式LINE・掲示板・会計など）は、ロールとこの対応で決まります。保存するとすぐ効きます。
       </p>
       <p className="hint">
         ロールの名前はアプリから見えないので、持っている委員の名前で見分けてください。人数と名前は、各委員が最後にアプリを使ったときのものです（付けたばかりのロールは、持つ人が次にアプリを開くと出ます）。
@@ -250,7 +250,7 @@ function Notices({ data }: { data: DepartmentRolesResponse }) {
       {without.count > 0 && (
         <p className="status warning" data-testid="department-roles-without">
           部署の付かない委員が {without.count} 人います（{without.examples.join('、')}
-          {without.count > without.examples.length ? ' ほか' : ''}）。部局に付けた権限を受けません。その人のロールに部署を選んでください。
+          {without.count > without.examples.length ? ' ほか' : ''}）。部局に付与した権限を受けません。その人のロールに部署を選んでください。
         </p>
       )}
       {data.candidates.length === 0 && (
