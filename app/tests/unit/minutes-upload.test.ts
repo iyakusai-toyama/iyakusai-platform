@@ -105,7 +105,7 @@ describe('sending a recording in pieces', () => {
     };
     const failed = await sendRecording(file, t.onState, [], t.deps).catch((e: Error) => e);
     expect(failed).toBeInstanceOf(Error);
-    expect((failed as Error).message).toContain('続きから送ります');
+    expect((failed as Error).message).toContain('続きから送信します');
     expect((failed as Error).message).toContain('10 分');
     expect(t.waited.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(WAIT_MS - 30_000);
     expect(Math.max(...t.waited)).toBe(30_000);

@@ -81,7 +81,7 @@ export function BotReview({
       {error && <ErrorLine error={error} what="校閲を依頼" />}
       {jobId && <JobPanel job={poll.job} loading={poll.loading} error={poll.error} title="校閲・ファクトチェックの結果" onRetry={poll.reload} />}
       {asked?.cut && <p className="hint">本文が長いので、最初の部分だけを確かめてもらっています。</p>}
-      {asked && asked.content !== request.content && <p className="hint">依頼したあとで{changedWhat}が変わっています。直した後の文で確かめるときは、もう一度頼んでください。</p>}
+      {asked && asked.content !== request.content && <p className="hint">依頼したあとで{changedWhat}が変わっています。修正した後の文で確認するときは、もう一度頼んでください。</p>}
     </section>
   );
 }
