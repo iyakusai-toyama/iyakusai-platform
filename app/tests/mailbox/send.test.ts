@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -661,6 +661,9 @@ describe('the signature settings (2026-11-10)', () => {
       canEditCommittee: false,
       updatedAt: null,
       committeeUpdatedAt: null,
+      presets: [],
+      defaultPresetId: null,
+      presetsUpdatedAt: null,
     });
     expect((await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json.signature).toEqual({ organization: '合成 医学薬学祭実行委員会', name: '合成 太郎', title: '企画部', address: '', contactEmail: '', personalEmail: '' });
 
@@ -699,5 +702,81 @@ describe('the signature settings (2026-11-10)', () => {
     expect((await call('GET', '/api/signature', { cookie: member.cookie })).status).toBe(503);
     expect((await call('PUT', '/api/signature', { cookie: member.cookie, body: { title: '', personalEmail: '' } })).status).toBe(503);
     expect((await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json.signature).toEqual({ organization: '合成 医学薬学祭実行委員会', name: '合成 太郎', title: '', address: '', contactEmail: '', personalEmail: '' });
+    // Without the file, no signatures of one's own either: the form keeps the standard one.
+    expect((await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json.signaturePresets).toBeUndefined();
+    expect((await call('PUT', '/api/signature/presets', { cookie: member.cookie, body: { presets: [], defaultId: null } })).status).toBe(503);
+  });
+
+  it('keeps each person\'s own signatures (2026-12-07) under a key of its own, which the version before still reads', async () => {
+    // A file the version before wrote (no "presets") is read as it is.
+    await app.close();
+    mail.close();
+    const before = { kind: 'iyakusai-signatures', version: 1, committee: { address: '', contactEmail: '', updatedAt: null, updatedBy: null }, people: {} };
+    writeFileSync(path.join(dir, 'mail', 'signatures.json'), JSON.stringify(before));
+    await build();
+    const member = await signIn(MEMBER, '21000002', [ROLE_PLANNING]);
+    const chair = await signIn(CHAIR, '21000001');
+    expect((await call('GET', '/api/signature', { cookie: member.cookie })).json).toMatchObject({ presets: [], defaultPresetId: null });
+    expect((await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json.signaturePresets).toEqual({ presets: [], defaultId: null });
+
+    const putPresets = (cookie: string, body: unknown) => call('PUT', '/api/signature/presets', { cookie, body });
+    const a = { id: 'aaaaaaaa11111111', name: ' 協賛向け ', text: '\r\n\n合成 医学薬学祭実行委員会\r\n協賛担当 合成 太郎\t\n\n' };
+    const b = { id: 'bbbbbbbb22222222', name: '学内', text: '合成 太郎（企画部）' };
+    // Refused: the same one twice, a start that is not in the list, more than ten, no name, two lines of name,
+    // more than 20 lines, a control character, the standard's id, a field the API does not know.
+    expect((await putPresets(member.cookie, { presets: [a, a], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [a], defaultId: 'cccccccc33333333' })).status).toBe(400);
+    const many = Array.from({ length: 11 }, (_, i) => ({ id: `p${String(i).padStart(9, '0')}`, name: `署名${i}`, text: '合成 太郎' }));
+    expect((await putPresets(member.cookie, { presets: many, defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, name: '  ' }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, name: '協賛\n向け' }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, text: Array.from({ length: 21 }, (_, i) => `行${i}`).join('\n') }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, text: '合成\u0007太郎' }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, id: 'standard' }], defaultId: null })).status).toBe(400);
+    expect((await putPresets(member.cookie, { presets: [{ ...a, extra: 1 }], defaultId: null })).status).toBe(400);
+
+    // Kept as typed, without blank lines above and spaces after; the one to start with is the person's choice.
+    const set = await putPresets(member.cookie, { presets: [a, b], defaultId: b.id });
+    expect(set.status).toBe(200);
+    const cleanA = { id: a.id, name: '協賛向け', text: '合成 医学薬学祭実行委員会\n協賛担当 合成 太郎' };
+    expect(set.json).toMatchObject({ presets: [cleanA, b], defaultPresetId: b.id, title: '企画部' });
+    expect(typeof set.json.presetsUpdatedAt).toBe('string');
+    const options = (await call('GET', '/api/mail/send/options', { cookie: member.cookie })).json;
+    expect(options.signaturePresets).toEqual({ presets: [cleanA, b], defaultId: b.id });
+    // The committee's standard signature is still there, made from the parts.
+    expect(options.signature).toEqual({ organization: '合成 医学薬学祭実行委員会', name: '合成 太郎', title: '企画部', address: '', contactEmail: '', personalEmail: '' });
+    // Each person's own: another member has none.
+    expect((await call('GET', '/api/signature', { cookie: chair.cookie })).json).toMatchObject({ presets: [], defaultPresetId: null });
+
+    // Setting the title keeps them; in the file they are under "presets", and "people" keeps only the keys the
+    // version before checks (it reads a file with more keys, and keeps them when it writes).
+    expect((await call('PUT', '/api/signature', { cookie: member.cookie, body: { title: '副委員長', personalEmail: '' } })).status).toBe(200);
+    const file = JSON.parse(readFileSync(path.join(dir, 'mail', 'signatures.json'), 'utf8'));
+    expect(file).toMatchObject({ kind: 'iyakusai-signatures', version: 1 });
+    expect(Object.keys(file).sort()).toEqual(['committee', 'kind', 'people', 'presets', 'version']);
+    expect(Object.values(file.people).map((p) => Object.keys(p as object).sort())).toEqual([['personalEmail', 'title', 'updatedAt']]);
+    expect(file.presets[member.id]).toMatchObject({ items: [cleanA, b], defaultId: b.id });
+
+    // Across a restart; then none of one's own forgets them, and the file is as the version before wrote it.
+    await app.close();
+    mail.close();
+    await build();
+    const login = await call('POST', '/api/auth/login', { body: { loginId: '21000002', password: PASSWORD } });
+    const again = cookieOf(login.headers['set-cookie']);
+    expect((await call('GET', '/api/signature', { cookie: again })).json).toMatchObject({ title: '副委員長', presets: [cleanA, b], defaultPresetId: b.id });
+    expect((await putPresets(again, { presets: [], defaultId: null })).json).toMatchObject({ presets: [], defaultPresetId: null, presetsUpdatedAt: null });
+    expect(Object.keys(JSON.parse(readFileSync(path.join(dir, 'mail', 'signatures.json'), 'utf8'))).sort()).toEqual(['committee', 'kind', 'people', 'version']);
+    expect((await call('PUT', '/api/signature/presets', { body: { presets: [], defaultId: null } })).status).toBe(401);
+  });
+
+  it('turns off the settings for a file whose own signatures are malformed, and leaves the file as it is', async () => {
+    await app.close();
+    mail.close();
+    const broken = { kind: 'iyakusai-signatures', version: 1, committee: { address: '', contactEmail: '', updatedAt: null, updatedBy: null }, people: {}, presets: { u1: { items: [{ id: 'x' }], defaultId: null, updatedAt: '2026-12-07T00:00:00Z' } } };
+    writeFileSync(path.join(dir, 'mail', 'signatures.json'), JSON.stringify(broken));
+    await build();
+    const member = await signIn(MEMBER, '21000002');
+    expect((await call('GET', '/api/signature', { cookie: member.cookie })).status).toBe(503);
+    expect(JSON.parse(readFileSync(path.join(dir, 'mail', 'signatures.json'), 'utf8'))).toEqual(broken);
   });
 });

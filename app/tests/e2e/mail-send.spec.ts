@@ -53,7 +53,13 @@ async function mailbox(page: Page, o: { from?: MailSendOptions['from']; sendAnsw
       degraded: false, passwordPolicy: { minLength: 12, maxLength: 128 }, sessionDays: 14,
     });
     if (path === '/api/mail/status') return respond({ enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 1 });
-    if (path === '/api/mail/send/options') return respond(options);
+    // The person's own signatures (2026-12-07) follow what the settings saved.
+    if (path === '/api/mail/send/options') return respond({ ...options, ...(o.signature?.presets ? { signaturePresets: { presets: o.signature.presets, defaultId: o.signature.defaultPresetId ?? null } } : {}) });
+    if (path === '/api/signature/presets' && o.signature?.presets && route.request().method() === 'PUT') {
+      const typed = route.request().postDataJSON() as { presets: SignatureView['presets']; defaultId: string | null };
+      o.signature = { ...o.signature, presets: typed.presets, defaultPresetId: typed.defaultId, presetsUpdatedAt: typed.presets?.length ? '2026-12-07T00:00:00Z' : null };
+      return respond(o.signature);
+    }
     if (path === '/api/signature' && o.signature) {
       if (route.request().method() === 'PUT') {
         const typed = route.request().postDataJSON() as { title: string; personalEmail: string };
@@ -712,6 +718,79 @@ test('with the committee signature: a reply and new mail start with it, another 
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(SIGNED_TEXT);
+});
+
+test('one\'s own signatures (2026-12-07): written in the settings, the one to start with chosen, switched in the form and sent', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const own = '合成 医学薬学祭実行委員会\n企画課 合成 太郎\nhttps://committee.example/';
+  const { sent } = await mailbox(page, { signature: { ...SIGNED, presets: [], defaultPresetId: null, presetsUpdatedAt: null } });
+  await page.goto('/#/settings/signature');
+  const presets = page.getByTestId('signature-presets');
+  await expect(presets.getByTestId('signature-default')).toHaveValue('standard');
+  await presets.getByTestId('signature-preset-add').click();
+  // A new one starts from the committee's standard signature, the keyboard on its name.
+  await expect(presets.getByTestId('signature-preset-name')).toBeFocused();
+  await expect(presets.getByTestId('signature-preset-text')).toHaveValue(SIGNED_TEXT);
+  // Saving without a name says so by the field and keeps what was typed.
+  await presets.getByTestId('signature-preset-save').click();
+  await expect(presets.getByText('名前を入力してください。')).toBeVisible();
+  await expect(presets.getByTestId('signature-preset-name')).toBeFocused();
+  await presets.getByTestId('signature-preset-name').fill('協賛向け');
+  // What a mail should not carry, and a signature without the committee's name, are said while writing.
+  await presets.getByTestId('signature-preset-text').fill('合成 太郎\n090-0000-0000');
+  await expect(presets.getByTestId('signature-preset-sensitive')).toContainText('携帯電話の番号');
+  await expect(presets.getByTestId('signature-preset-no-committee')).toBeVisible();
+  await presets.getByTestId('signature-preset-text').fill(own);
+  await expect(presets.getByTestId('signature-preset-sensitive')).toHaveCount(0);
+  await expect(presets.getByTestId('signature-preset-no-committee')).toHaveCount(0);
+  await presets.getByTestId('signature-preset-save').click();
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('「協賛向け」を追加しました');
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(1);
+  await expect(presets.getByTestId('signature-preset').locator('pre')).toHaveText(own);
+  await presets.getByTestId('signature-default').selectOption({ label: '協賛向け' });
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('最初に入る署名を「協賛向け」に変更しました');
+  await expect(presets.getByTestId('signature-preset')).toContainText('最初に入る');
+  await page.screenshot({ path: '.tmp/settings-signature-presets.png', fullPage: true });
+
+  // The mail form starts with it, switches to the standard one and back in place, and sends the one chosen.
+  await page.goto('/#/all');
+  await page.reload();
+  await page.getByRole('button', { name: 'メールを送信' }).click();
+  const compose = page.getByRole('region', { name: '新しいメール' });
+  const body = compose.getByLabel('本文', { exact: true });
+  await expect(body).toHaveValue(`\n\n${own}\n`);
+  const picker = compose.getByLabel('署名', { exact: true });
+  await expect(picker).toHaveValue(/^[a-z0-9]{16}$/);
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  await picker.selectOption({ label: '委員会の標準' });
+  await expect(body).toHaveValue(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${SIGNED_TEXT}\n`);
+  await picker.selectOption({ label: '協賛向け' });
+  await expect(body).toHaveValue(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  // Changed by hand: the picker says so.
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own.replace('企画課 ', '')}\n`);
+  await expect(picker).toHaveValue('');
+  await body.fill(`株式会社 合成 ご担当者様\n\n協賛のお願いでご連絡いたしました。よろしくお願いいたします。\n\n${own}\n`);
+  await page.screenshot({ path: '.tmp/mail-send-signature-presets.png', fullPage: true });
+  await compose.getByLabel('宛先', { exact: true }).fill('株式会社 合成 ご担当者様 <company@partner.example>');
+  await compose.getByLabel('件名').fill('協賛のお願い');
+  await compose.getByRole('button', { name: '送信内容を確認' }).click();
+  await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByRole('button', { name: '送信する' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.message.body).toContain(own);
+  expect(sent[0]!.message.body).not.toContain(SIGNED_TEXT);
+  await expect(compose).toHaveCount(0);
+
+  // Deleting can be undone; deleting the one to start with goes back to the standard one.
+  await page.goto('/#/settings/signature');
+  await presets.getByTestId('signature-preset-delete').click();
+  await expect(presets.getByTestId('signature-presets-message')).toContainText('最初に入る署名は「委員会の標準」に戻りました');
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(0);
+  await expect(presets.getByTestId('signature-default')).toHaveValue('standard');
+  await presets.getByTestId('signature-preset-undo').click();
+  await expect(presets.getByTestId('signature-preset')).toHaveCount(1);
+  await expect(presets.getByTestId('signature-default')).toHaveValue(/^[a-z0-9]{16}$/);
 });
 
 test('the settings set the title and the own address of the signature, with a preview of both', async ({ page }) => {
