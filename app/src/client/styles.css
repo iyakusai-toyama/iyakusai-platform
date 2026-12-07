@@ -1763,7 +1763,8 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .signature-preset-actions { display: flex; gap: 4px; margin-left: auto; }
 .signature-preset-actions button { min-height: 44px; }
 button.quiet.signature-preset-delete { color: var(--red); }
-button.quiet.signature-preset-clear { padding: 0 2px; min-height: 0; font-size: inherit; color: var(--blue); }
+.signature-preset-copied { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 4px; }
+.signature-preset-copied .hint { margin: 0; flex: 1 1 16rem; }
 .signature-preset-list .signature-preview { margin: 4px 0 0; }
 .signature-preset-text { width: 100%; box-sizing: border-box; line-height: 1.5; font-size: 16px; resize: vertical; }
 .signature-preset-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
@@ -1771,7 +1772,7 @@ button.quiet.signature-preset-clear { padding: 0 2px; min-height: 0; font-size: 
 .compose-form .compose-body-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 12px; margin-top: 6px; }
 .compose-form .compose-body-head > label { font-size: 14px; font-weight: 700; }
 .compose-form .compose-signature { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-width: 0; }
-.compose-form .compose-signature select { width: auto; max-width: 16rem; font-size: 14px; min-height: 36px; }
+.compose-form .compose-signature select { width: auto; max-width: 16rem; }
 
 /* Notice board (掲示板, 2026-11-11): the list beside the notice; one pane on a phone. A mark always carries its word (新着・重要), never the colour alone. */
 .bulletin-layout { grid-template-columns: minmax(340px, 0.9fr) minmax(0, 1fr); align-items: start; }

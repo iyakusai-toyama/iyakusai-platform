@@ -124,6 +124,9 @@ describe('the mail form with signatures of one\'s own', () => {
     expect(switchSignature(edited, null, LONG, draft.quote)).toBe(`${edited.slice(0, edited.indexOf(draft.quote!)).trimEnd()}\n\n${LONG}\n\n${draft.quote}`);
     // New mail without a quote: after the text.
     expect(switchSignature('本文', null, SHORT)).toBe(`本文\n\n${SHORT}\n`);
+    // A reply whose quote the form does not know (a returned mail opened again): above its heading and "> " lines.
+    const returned = `取引先 様\n\n本文\n\n2026/12/01 9:00 取引先 <person@partner.example>:\n> ご相談です。`;
+    expect(switchSignature(returned, null, SHORT)).toBe(`取引先 様\n\n本文\n\n${SHORT}\n\n2026/12/01 9:00 取引先 <person@partner.example>:\n> ご相談です。`);
   });
 
   it('puts the reply deadline above the signature in the body, also one switched to', () => {

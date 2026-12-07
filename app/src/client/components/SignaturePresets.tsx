@@ -172,6 +172,7 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
       errors={errors}
       busy={busy}
       organization={view.organization}
+      copiedFrom={standardText}
       nameInput={nameInput}
       textInput={textInput}
       onChange={(next) => setEditing({ ...editing, ...next })}
@@ -258,6 +259,7 @@ function PresetForm({
   errors,
   busy,
   organization,
+  copiedFrom,
   nameInput,
   textInput,
   onChange,
@@ -269,6 +271,8 @@ function PresetForm({
   errors: { name?: string; text?: string; form?: string };
   busy: boolean;
   organization: string;
+  /** The committee's standard signature a new one starts from. */
+  copiedFrom: string;
   nameInput: RefObject<HTMLInputElement | null>;
   textInput: RefObject<HTMLTextAreaElement | null>;
   onChange: (next: Partial<Editing>) => void;
@@ -281,18 +285,14 @@ function PresetForm({
   // Shown while writing, not blocking: the checks before sending say the same (mailScreen.ts).
   const noCommittee = !!text && !text.includes(organization) && !COMMITTEE_NAME.test(text);
   const sensitive = sensitiveInfo(text);
+  // Said while the copy of the standard one is still there (its first line), not after it was written over.
+  const showCopied = editing.copied && !!copiedFrom && editing.text.includes(copiedFrom.split('\n')[0] ?? '');
   const describedBy = [`${id}-text-hint`, errors.text ? `${id}-text-error` : ''].filter(Boolean).join(' ');
   return (
     <form
       className="signature-form signature-preset-form"
       noValidate
       onSubmit={onSubmit}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !busy) {
-          e.preventDefault();
-          onCancel();
-        }
-      }}
       aria-label={editing.isNew ? '署名を追加' : `「${editing.name}」を編集`}
       data-testid="signature-preset-form"
     >
@@ -336,24 +336,23 @@ function PresetForm({
       />
       <p className="hint" id={`${id}-text-hint`}>
         本文の最後にこのまま入ります。{lines} 行・{chars} 文字（{SIGNATURE_PRESET_LIMITS.lines} 行・{SIGNATURE_PRESET_LIMITS.text} 文字まで）。
-        {editing.copied && editing.text && (
-          <>
-            {' '}
-            委員会の標準を写して入れてあります。写した文は、あとで肩書きや委員会の行を変更しても変わりません。{' '}
-            <button
-              type="button"
-              className="quiet signature-preset-clear"
-              onClick={() => {
-                onChange({ text: '', copied: false });
-                requestAnimationFrame(() => textInput.current?.focus());
-              }}
-              data-testid="signature-preset-clear"
-            >
-              空にする
-            </button>
-          </>
-        )}
       </p>
+      {showCopied && (
+        <div className="signature-preset-copied">
+          <p className="hint">委員会の標準を写して入れてあります。写した文は、あとで肩書きや委員会の行を変更しても変わりません。</p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              onChange({ text: '', copied: false });
+              requestAnimationFrame(() => textInput.current?.focus());
+            }}
+            data-testid="signature-preset-clear"
+          >
+            空にする
+          </button>
+        </div>
+      )}
       {errors.text && (
         <p className="field-error" id={`${id}-text-error`}>
           {errors.text}

@@ -79,14 +79,24 @@ export function currentSignature(options: MailSendOptions, mailboxId: string, bo
   return found && choice ? { ...choice, at: found.at } : null;
 }
 
+/** Where the quoted mail starts: the first "> " line, or the line above it when that is its heading ("… :"); -1 for none. */
+function quoteStart(text: string): number {
+  const lines = text.split('\n');
+  const first = lines.findIndex((l) => /^\s*>/.test(l));
+  if (first < 0) return -1;
+  const start = first > 0 && /[:：]\s*$/.test(lines[first - 1]!) ? first - 1 : first;
+  return lines.slice(0, start).reduce((n, l) => n + l.length + 1, 0);
+}
+
 /**
  * The body with another signature (2026-12-07): in place of the one it has, as it was put in; else above the quoted
- * mail of a reply, else after the text.
+ * mail of a reply (the quote the form knows, else the first "> " lines), else after the text.
  */
 export function switchSignature(body: string, current: { text: string; at: number } | null, next: string, quote?: string): string {
   const text = body.replace(/\r\n/g, '\n');
   if (current) return text.slice(0, current.at) + next + text.slice(current.at + current.text.length);
-  const q = quote ? text.lastIndexOf(quote.replace(/\r\n/g, '\n')) : -1;
+  const known = quote ? text.lastIndexOf(quote.replace(/\r\n/g, '\n')) : -1;
+  const q = known >= 0 ? known : quoteStart(text);
   if (q >= 0) return `${text.slice(0, q).trimEnd()}\n\n${next}\n\n${text.slice(q)}`;
   return `${text.trimEnd()}\n\n${next}\n`;
 }
