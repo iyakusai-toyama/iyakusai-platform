@@ -37,8 +37,8 @@ function savedPageSize(): number {
 
 /** What to do about a send that is not known to have gone out (the words say it; the colour only repeats it). */
 const STATE_NOTES: Partial<Record<MailSentItem['state'], string>> = {
-  sending: 'いま送っています。少し待ってから読み込み直してください。',
-  unknown: '届いている可能性があります。もう一度は送らず、相手か委員会の Gmail の送信済みで確かめてください。',
+  sending: 'いま送信中です。少し待ってから再読み込みしてください。',
+  unknown: '届いている可能性があります。もう一度は送信せず、相手か委員会の Gmail の送信済みで確認してください。',
 };
 
 function recipientsText(item: MailSentItem): string {
@@ -54,7 +54,7 @@ function SentRow({ item, selected, showMailbox, onOpen }: { item: MailSentItem; 
         {recipientsText(item)}
       </span>
       {showMailbox && <span className="mailbox-names">{item.mailbox?.name ?? '個人のアドレス'}</span>}
-      <span className="sent-by">{item.senderName ? `送った人: ${item.senderName}` : 'Gmail から送信'}</span>
+      <span className="sent-by">{item.senderName ? `送信者: ${item.senderName}` : 'Gmail から送信'}</span>
       {(item.attachments ?? 0) > 0 && <span>添付 {item.attachments}</span>}
     </span>
   );
@@ -204,7 +204,7 @@ export function MailSentList(props: {
       <header className="pane-head">
         <div className="pane-title">
           <h2>送信箱</h2>
-          <span className="pane-sub">委員会のアドレスと委員の個人アドレスから送ったメール</span>
+          <span className="pane-sub">委員会のアドレスと委員の個人アドレスから送信したメール</span>
         </div>
       </header>
       <form className="list-tools filters" onSubmit={submit} role="search" aria-label="送信済みメールの検索">
@@ -231,7 +231,7 @@ export function MailSentList(props: {
             送信者
             <select aria-label="送信者" value={draft.mine} onChange={(e) => choose('mine', e.target.value)}>
               <option value="">すべて</option>
-              <option value="1">自分が送った</option>
+              <option value="1">自分が送信した</option>
             </select>
           </label>
           <label>
@@ -275,13 +275,13 @@ export function MailSentList(props: {
             <div className="empty list-empty">
               {filtered ? (
                 <>
-                  <p>条件に一致する送ったメールはありません。</p>
+                  <p>条件に一致する送信済みメールはありません。</p>
                   <button type="button" className="secondary" onClick={clear}>
                     条件をクリア
                   </button>
                 </>
               ) : (
-                <p>まだ送ったメールはありません。{props.canSend ? '「メールを送信」から送信すると、ここに出ます。' : ''}</p>
+                <p>まだ送信したメールはありません。{props.canSend ? '「メールを送信」から送信すると、ここに出ます。' : ''}</p>
               )}
             </div>
           )}

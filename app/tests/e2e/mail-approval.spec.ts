@@ -77,7 +77,7 @@ async function mailbox(page: Page, o: { reviewer?: boolean; approvalFrom?: boole
     if (one && r) {
       if (method === 'GET') return respond(r);
       const body = method === 'PUT' ? null : (route.request().postDataJSON() as { expectedVersion: number; comment?: string });
-      if (body && body.expectedVersion !== r.version) return respond({ error: 'conflict', message: '他の人が先にこの依頼を更新しました。最新の内容を確かめてから、もう一度操作してください。' }, 409);
+      if (body && body.expectedVersion !== r.version) return respond({ error: 'conflict', message: '他の人が先にこの依頼を更新しました。最新の内容を確認してから、もう一度操作してください。' }, 409);
       if (method === 'PUT') {
         const form = readForm(route.request().postDataBuffer()!);
         forms.push({ method, path, ...form });
@@ -122,7 +122,7 @@ test('a member whose mail needs an approval asks for it from the compose form an
   await page.goto('/#/all');
   await page.getByTestId('compose-new-list').click();
   const compose = page.getByRole('region', { name: '新しいメール' });
-  await expect(compose.getByText('校閲者が承認すると委員会のアドレスから送られます')).toBeVisible();
+  await expect(compose.getByText('校閲者が承認すると委員会のアドレスから送信されます')).toBeVisible();
   await expect(compose.getByLabel('差出人')).toContainText('承認が必要');
   await compose.getByLabel('宛先', { exact: true }).fill('取引先 ご担当者様 <sender@partner.example>');
   await compose.getByLabel('件名').fill('協賛のお願い');
@@ -137,7 +137,7 @@ test('a member whose mail needs an approval asks for it from the compose form an
   await expect(ask).toBeDisabled();
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-approval-ask-mobile.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、承認を依頼します（校閲者が承認すると送られます）').check();
+  await compose.getByLabel('この宛先と内容で、承認を依頼します（校閲者が承認すると送信されます）').check();
   await ask.click();
 
   // Nothing was sent: the window closes, says so, and opens the request, waiting, with what the author may do.
@@ -161,7 +161,7 @@ test('a member whose mail needs an approval asks for it from the compose form an
   await detail.getByRole('button', { name: '取り下げる…' }).click();
   await expect(detail.getByText('取り下げると、添付ファイルごと消えて元に戻せません。')).toBeVisible();
   await detail.getByRole('button', { name: '取り下げる', exact: true }).click();
-  await expect(detail.getByTestId('approval-message')).toHaveText('取り下げました。このメールは送られません。');
+  await expect(detail.getByTestId('approval-message')).toHaveText('取り下げました。このメールは送信されません。');
   expect(requests[0]!.state).toBe('withdrawn');
 });
 
@@ -188,11 +188,11 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await detail.getByRole('button', { name: '編集' }).click();
   await detail.getByLabel('件名').fill('【医薬祭】協賛のお願い');
   await detail.getByRole('button', { name: '修正を保存' }).click();
-  await expect(detail.getByTestId('approval-message')).toHaveText('修正を保存しました。内容を確かめてから、承認して送信できます。');
-  await expect(detail.getByTestId('approval-changed')).toContainText('校閲者が直した項目：件名');
+  await expect(detail.getByTestId('approval-message')).toHaveText('修正を保存しました。内容を確認してから、承認して送信できます。');
+  await expect(detail.getByTestId('approval-changed')).toContainText('校閲者が修正した項目：件名');
   await expect(detail.getByRole('heading', { name: '【医薬祭】協賛のお願い' })).toBeVisible();
 
-  await detail.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await detail.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await approve.click();
   await expect(detail.getByTestId('approval-message')).toHaveText('承認して送信しました。');
   await expect(detail.getByText('送信済みです（承認：合成 委員長')).toBeVisible();
@@ -280,9 +280,9 @@ test('the grants screen has the review tick for people and departments and the �
   // 承認必須 shows only for a person who could send at once (here through the department's send grant).
   await expect(panel.getByLabel(`${CHAIR} さんの承認必須`)).toHaveCount(0);
   await panel.getByLabel(`${CHAIR} さんの校閲権限`).check();
-  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${CHAIR} さんの「問い合わせ」の校閲権限を付けました。`);
+  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${CHAIR} さんの「問い合わせ」の校閲権限を付与しました。`);
   await panel.getByLabel(`${ME} さんの承認必須`).check();
-  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${ME} さんの「問い合わせ」の承認必須を付けました。`);
+  await expect(panel.getByTestId('mail-access-message')).toHaveText(`${ME} さんの「問い合わせ」の承認必須を設定しました。`);
   await panel.getByLabel('総務部 の校閲権限').check();
   await expect(panel.getByLabel(`${CHAIR} さんの校閲権限`)).toBeChecked();
   await page.screenshot({ path: '.tmp/mail-approval-grants-desktop.png', fullPage: true });
@@ -355,7 +355,7 @@ test('the grants screen sets 承認必須 for the picked people in every mailbox
   await bulk.getByRole('button', { name: '承認必須を設定' }).click();
   const result = bulk.getByTestId('approval-bulk-result');
   await expect(result).toContainText('2 人の承認必須を設定しました（問い合わせ・協賛・計 3 件）。');
-  await expect(result).toContainText('付けなかったもの：送信権限の無い 1 件（もともと承認を通ります）。');
+  await expect(result).toContainText('設定しなかったもの：送信権限の無い 1 件（もともと承認を通ります）。');
   await expect(panel.getByLabel(`${ME} さんの承認必須`)).toBeChecked();
   await expect(panel.getByLabel(`${HANAKO} さんの承認必須`)).toBeChecked();
   await page.screenshot({ path: '.tmp/mail-approval-bulk-desktop.png', fullPage: true });

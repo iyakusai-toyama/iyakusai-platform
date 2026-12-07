@@ -75,12 +75,12 @@ export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDra
 }
 
 /** The line shown after an approval was asked for. */
-export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。状況は「承認待ち」で確かめられます。';
+export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。状況は「承認待ち」で確認できます。';
 
 /** The line shown after a send: that it went, and whether its reply deadline was kept (the thread and the app use it). */
 export function sentNoteText(result: MailSendResponse): string {
   const base = result.threadDone ? '送信しました。スレッドを「完了」にしました。' : '送信しました。';
-  const waitNote = result.replyWait === 'set' ? ' 返事待ちとして記録しました。' : result.replyWait === 'failed' ? ' ただし回答期限は保存できませんでした。下の「期限」から付け直してください。' : '';
+  const waitNote = result.replyWait === 'set' ? ' 返事待ちとして記録しました。' : result.replyWait === 'failed' ? ' ただし回答期限は保存できませんでした。下の「期限」から入力し直してください。' : '';
   return base + waitNote;
 }
 
@@ -195,7 +195,7 @@ export function MailCompose({
   const backToGroup = !!preview && !!initial.viaGroupAddress && parsed(preview.to).some((a) => a.address.toLowerCase() === initial.viaGroupAddress);
   const findings: ScreenFinding[] = preview
     ? [
-        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送っても相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
+        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送信しても相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
         ...screenMail({
           subject: draft.subject,
           body: preview.body,
@@ -373,7 +373,7 @@ export function MailCompose({
         if (badField) setPreview(null);
         // No answer, or a server error other than a refusal the server explained: it may have been sent.
         const unsure = failure.status === 0 || (failure.status >= 500 && !['send_failed', 'send_unavailable'].includes(failure.body?.error ?? ''));
-        const again = needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確かめられます（二重には出ません）。' : '届いたかどうかは、もう一度「送信する」を押すと確かめられます（二重には送られません）。';
+        const again = needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確認できます（二重には出ません）。' : '届いたかどうかは、もう一度「送信する」を押すと確認できます（二重には送信されません）。';
         setMessage({ kind: 'error', text: unsure ? `${failure.message} ${again}` : failure.message });
       }
     } finally {
@@ -396,7 +396,7 @@ export function MailCompose({
         <div>
           {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
-            {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送られます（承認されるまでは送られません）。' : '委員会のアドレスから送ります。送ったメールは、差出人の受信箱に「完了」で残ります。'}
+            {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます（承認されるまでは送信されません）。' : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
         </div>
         {!inWindow && (
@@ -492,7 +492,7 @@ export function MailCompose({
               </datalist>
               {errorOf('replyTo')}
               <p className="field-hint" id={`${p}-reply-to-hint`}>
-                空欄なら、相手の返信は差出人のアドレスに届きます。別のアドレスで返信を受けたいときだけ、1 件入れます。
+                空欄なら、相手の返信は差出人のアドレスに届きます。別のアドレスで返信を受けたいときだけ、1 件入力します。
               </p>
             </>
           ) : (
@@ -525,7 +525,7 @@ export function MailCompose({
           />
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
-              <span>{draft.replyToReceiptId ? '本文に Bot の草案を入れました（件名は返信のまま）。' : '件名と本文に Bot の草案を入れました。'}【 】の箇所を埋め、宛先・日時・金額などを確かめてから送ってください。</span>
+              <span>{draft.replyToReceiptId ? '本文に Bot の草案を挿入しました（件名は返信のまま）。' : '件名と本文に Bot の草案を挿入しました。'}【 】の箇所を埋め、宛先・日時・金額などを確認してから送信してください。</span>
               <button type="button" className="quiet" onClick={undoBotDraft} data-testid="compose-bot-undo">
                 元に戻す
               </button>
@@ -609,7 +609,7 @@ export function MailCompose({
             <div className="compose-due">
               <label htmlFor={`${p}-reply-due`}>回答期限（任意）</label>
               <input id={`${p}-reply-due`} type="date" min={today} value={replyDue} onChange={(e) => changeDue(e.target.value, dueSentence)} disabled={busy} {...field('replyDue')} data-testid="compose-reply-due" />
-              <p className="hint">期限を入れると、送ったスレッドは「返事待ち」になり、相手の返信が届くまで期限の一覧に出ます。</p>
+              <p className="hint">期限を入力すると、送信したスレッドは「返事待ち」になり、相手の返信が届くまで期限の一覧に出ます。</p>
               {replyDue && isDueDate(replyDue) && (
                 <label className="confirm-check plain">
                   <input type="checkbox" checked={dueSentence} onChange={(e) => changeDue(null, e.target.checked)} disabled={busy} />
@@ -622,7 +622,7 @@ export function MailCompose({
           {draft.replyToReceiptId && (
             <label className="confirm-check plain">
               <input type="checkbox" checked={markDone} onChange={(e) => setMarkDone(e.target.checked)} />
-              送ったら、このスレッドを「完了」にする
+              送信したら、このスレッドを「完了」にする
             </label>
           )}
           {needsApproval && (
@@ -644,7 +644,7 @@ export function MailCompose({
               />
               {errorOf('note')}
               <p className="field-hint" id={`${p}-note-hint`}>
-                見てほしい所や急ぎの事情があれば書きます。相手には送られません。
+                見てほしい所や急ぎの事情があれば書きます。相手には送信されません。
               </p>
             </>
           )}
@@ -703,7 +703,7 @@ export function MailCompose({
               <>
                 <dt>回答期限</dt>
                 <dd data-testid="preview-reply-due">
-                  {japaneseDay(preview.replyDue, today)}まで <span className="hint">（送ったあと、このスレッドは「返事待ち」になります）</span>
+                  {japaneseDay(preview.replyDue, today)}まで <span className="hint">（送信したあと、このスレッドは「返事待ち」になります）</span>
                 </dd>
               </>
             )}
@@ -716,7 +716,7 @@ export function MailCompose({
           <pre className="mail-text compose-preview-body" data-testid="preview-body">
             {preview.body}
           </pre>
-          {draft.replyToReceiptId && markDone && <p className="hint">送ったあと、このスレッドを「完了」にします。</p>}
+          {draft.replyToReceiptId && markDone && <p className="hint">送信したあと、このスレッドを「完了」にします。</p>}
           {needsApproval && note.trim() && (
             <p className="hint approval-note" data-testid="preview-note">
               校閲者へのひとこと：{note.trim()}
@@ -735,12 +735,12 @@ export function MailCompose({
                 ))}
               </ul>
             )}
-            {warnings > 0 && <p className="hint">直すときは「編集に戻る」。このままで良ければ、確かめたうえで送れます。</p>}
+            {warnings > 0 && <p className="hint">修正するときは「編集に戻る」。このままで良ければ、確認したうえで送信できます。</p>}
           </section>
           <label className="confirm-check">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />
-            {warnings > 0 ? `注意 ${warnings} 件を確かめたうえで、` : ''}
-            {needsApproval ? 'この宛先と内容で、承認を依頼します（校閲者が承認すると送られます）' : 'この宛先と内容で、委員会のアドレスから送ります'}
+            {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
+            {needsApproval ? 'この宛先と内容で、承認を依頼します（校閲者が承認すると送信されます）' : 'この宛先と内容で、委員会のアドレスから送信します'}
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">

@@ -140,7 +140,7 @@ export function storeAttachment(files: LineAttachmentFiles, buf: Buffer, rawName
   if (buf.length === 0) throw new DomainError('validation', 'ファイルが空です。', { field: 'file' });
   if (buf.length > FILE_MAX_BYTES) throw new DomainError('validation', `ファイルは ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB 以下にしてください。`, { field: 'file' });
   const ext = sniffFile(buf, rawName);
-  if (!ext) throw new DomainError('validation', '送れるファイルは PDF・Word・Excel・PowerPoint だけです（中身から種類を確かめられませんでした）。', { field: 'file' });
+  if (!ext) throw new DomainError('validation', '送信できるファイルは PDF・Word・Excel・PowerPoint だけです（中身から種類を確認できませんでした）。', { field: 'file' });
   const file = files.write(buf, ext);
   return { file, name: cleanFileName(rawName, ext), type: KINDS[ext].type, bytes: buf.length };
 }

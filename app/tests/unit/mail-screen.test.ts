@@ -86,7 +86,7 @@ describe('things a committee mail should not carry', () => {
     expect(sensitiveInfo('仮のパスワード：abc123 でログインしてください')).toEqual(['パスワード（パスワード：abc123）']);
     expect(sensitiveInfo('学籍番号 12345678 の者です')).toEqual(['学籍番号（学籍番号 12345678）']);
     const body = `株式会社サンプル 御中\n\nいつもお世話になっております。協賛のお願いでご連絡いたしました。\n\n${SIGNATURE}\nTEL：070-1111-2222`;
-    expect(texts({ body })).toContain('warning:メールに書いてよいか確かめてください：携帯電話の番号（070-1111-2222）');
+    expect(texts({ body })).toContain('warning:メールに書いてよいか確認してください：携帯電話の番号（070-1111-2222）');
   });
 
   it('leaves amounts, dates, landline-like and quoted numbers alone', () => {

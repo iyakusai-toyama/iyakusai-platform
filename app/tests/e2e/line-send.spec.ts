@@ -58,7 +58,7 @@ test('the official LINE is sent like a mail: pick by name, check, go back to edi
   const screen = preview.getByTestId('line-screen');
   await expect(screen).toContainText('「2026年11月13日(木)」の曜日が違います');
   await expect(screen).toContainText('画像もファイルも付いていません');
-  await expect(preview.getByTestId('broadcast-confirm').locator('xpath=..')).toContainText('注意 2 件を確かめたうえで、上記の 1 人に、この内容で送ります');
+  await expect(preview.getByTestId('broadcast-confirm').locator('xpath=..')).toContainText('注意 2 件を確認したうえで、上記の 1 人に、この内容で送信します');
   await expect(preview.getByTestId('broadcast-send')).toBeDisabled();
   await page.screenshot({ path: '.tmp/line-send-checks.png', fullPage: true });
 
@@ -121,7 +121,7 @@ test('with many people: narrow by name, pick with the mouse, remove a chip, pick
   await to.press('ArrowDown');
   await to.press('Tab');
   await expect(chips.getByRole('listitem')).toHaveCount(2);
-  await chips.getByRole('button', { name: '合成メンバー21 を外す' }).click();
+  await chips.getByRole('button', { name: '合成メンバー21 を削除' }).click();
   await expect(chips.getByRole('listitem')).toHaveCount(1);
 
   // Someone whose name is not remembered: the whole list, folded below.
@@ -142,7 +142,7 @@ test('with many people: narrow by name, pick with the mouse, remove a chip, pick
   // Everyone: one tick replaces the field.
   await preview.getByRole('button', { name: '編集に戻る' }).click();
   await form.getByTestId('broadcast-all').check();
-  await expect(form.getByTestId('line-to-all')).toHaveText('送れる相手すべて（30 人）');
+  await expect(form.getByTestId('line-to-all')).toHaveText('送信できる相手すべて（30 人）');
   await expect(to).toHaveCount(0);
   await form.getByRole('textbox', { name: '本文' }).fill('明日は 9 時集合です。');
   await form.getByRole('button', { name: '送信内容を確認' }).click();
@@ -184,7 +184,7 @@ test('people picked by label: press a label, untick one, put the rest in, narrow
   await expect(picker.getByRole('button', { name: /^飲食/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(picker.getByTestId('label-pick-count')).toHaveText('「飲食」：5 人');
   // The labelled conversations that cannot be sent to are counted, not dropped silently.
-  await expect(picker.getByTestId('label-pick-left-out')).toHaveText('ほかに 1 件の会話にも同じラベルがありますが、送れない相手（グループ・友だち解除・旧履歴など）なので入りません。');
+  await expect(picker.getByTestId('label-pick-left-out')).toHaveText('ほかに 1 件の会話にも同じラベルがありますが、送信できない相手（グループ・友だち解除・旧履歴など）なので入りません。');
   await picker.getByRole('checkbox', { name: /合成メンバー3/ }).uncheck();
   await picker.getByRole('button', { name: '4 人を宛先に入れる' }).click();
   const chips = form.getByTestId('line-chips');
@@ -206,7 +206,7 @@ test('people picked by label: press a label, untick one, put the rest in, narrow
   await picker.getByRole('button', { name: /^合成サークルA/ }).click();
   await picker.getByRole('button', { name: /^展示/ }).click();
   await expect(picker).toContainText('「飲食」かつ「展示」の相手はいません。');
-  await chips.getByRole('button', { name: '合成メンバー9 を外す' }).click();
+  await chips.getByRole('button', { name: '合成メンバー9 を削除' }).click();
 
   await form.getByRole('textbox', { name: '本文' }).fill('飲食の団体の皆さまへ。明日は 9 時集合です。');
   await form.getByRole('button', { name: '送信内容を確認' }).click();
@@ -268,7 +268,7 @@ test('on a phone the form works with taps only: open from above the list, tap a 
   await form.getByRole('combobox', { name: '宛先' }).click();
   await form.getByTestId('line-to-suggestion').filter({ hasText: '顧客サンプルL1' }).click();
   await expect(form.getByTestId('line-chips')).toContainText('顧客サンプルL1');
-  const remove = form.getByRole('button', { name: '顧客サンプルL1 を外す' });
+  const remove = form.getByRole('button', { name: '顧客サンプルL1 を削除' });
   const box = await remove.boundingBox();
   expect(box!.width).toBeGreaterThanOrEqual(44);
   expect(box!.height).toBeGreaterThanOrEqual(44);

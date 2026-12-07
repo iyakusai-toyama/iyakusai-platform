@@ -98,7 +98,7 @@ export function MailApprovalList({ refresh, selectedId, onSelect, onBack }: { re
         ← 受信箱の一覧へ
       </button>
       <h2>承認待ちのメール</h2>
-      <p className="hint">校閲者が承認すると送られるメールです。承認されるまで、相手には届きません。</p>
+      <p className="hint">校閲者が承認すると送信されるメールです。承認されるまで、相手には届きません。</p>
       <LoadStatus loader={list} what="承認待ちのメール" compact />
       {data && (
         <>
@@ -177,7 +177,7 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       }}
       data-testid="approval-edit"
     >
-      <p className="hint">直した内容は、書いた人にも「校閲者が直した項目」として見えます。添付ファイルは変えられません（変えるときは差し戻します）。</p>
+      <p className="hint">修正した内容は、書いた人にも「校閲者が修正した項目」として見えます。添付ファイルは変えられません（変えるときは差し戻します）。</p>
       <label htmlFor="approval-edit-to">宛先</label>
       <RecipientInput id="approval-edit-to" rows={1} value={draft.to} onValueChange={(v) => set('to', v)} {...field('to')} />
       {errorOf('to')}
@@ -201,7 +201,7 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
           <label htmlFor="approval-edit-due">回答期限（任意）</label>
           <input id="approval-edit-due" type="date" value={draft.replyDue} onChange={(e) => set('replyDue', e.target.value)} {...field('replyDue')} />
           {errorOf('replyDue')}
-          <p className="field-hint">期限を変えても、本文の中の期限の文は変わりません。本文も合わせて直してください。</p>
+          <p className="field-hint">期限を変えても、本文の中の期限の文は変わりません。本文も合わせて修正してください。</p>
         </>
       )}
       {failure && (
@@ -230,9 +230,9 @@ function Submitted({ detail }: { detail: MailApprovalDetail }) {
     return Array.isArray(value) ? value.join('、') || '（なし）' : value || '（なし）';
   };
   return (
-    <section className="approval-changed" aria-label="校閲者が直した項目" data-testid="approval-changed">
+    <section className="approval-changed" aria-label="校閲者が修正した項目" data-testid="approval-changed">
       <p className="status info">
-        校閲者が直した項目：<strong>{detail.changedFields.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・')}</strong>
+        校閲者が修正した項目：<strong>{detail.changedFields.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・')}</strong>
       </p>
       <details>
         <summary>依頼したときの内容を見る</summary>
@@ -369,7 +369,7 @@ export function MailApprovalDetailView({
           <span className="approval-comment">{detail.returnComment}</span>
         </p>
       )}
-      {waitingMine && <p className="status info">校閲者の承認を待っています。承認されると、委員会のアドレスから送られます。</p>}
+      {waitingMine && <p className="status info">校閲者の承認を待っています。承認されると、委員会のアドレスから送信されます。</p>}
       {detail.state === 'pending' && !detail.mine && !detail.canReview && <p className="status info">この受信箱の校閲権限が無いため、承認・差し戻しはできません。</p>}
       {detail.state === 'sending' && <p className="status info">承認され、いま送信しています。少し待ってから開き直してください。</p>}
       {detail.state === 'sent' && (
@@ -385,10 +385,10 @@ export function MailApprovalDetailView({
       )}
       {detail.state === 'unknown' && (
         <p className="status warning" role="alert">
-          承認のあと、送信の途中で接続が切れました。届いている可能性があるので、もう一度は送らず、委員会の Gmail の送信済みか、相手への確認で確かめてください。届いていなければ、新しく書いて出し直します。
+          承認のあと、送信の途中で接続が切れました。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。届いていなければ、新しく書いて出し直します。
         </p>
       )}
-      {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送られていません。</p>}
+      {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
 
       {detail.note && (
         <section className="approval-note-box" aria-label="校閲者へのひとこと">
@@ -399,7 +399,7 @@ export function MailApprovalDetailView({
       <Submitted detail={detail} />
 
       {mode === 'edit' ? (
-        <EditForm detail={detail} onSaved={(next) => done(next, '修正を保存しました。内容を確かめてから、承認して送信できます。')} onCancel={() => setMode('view')} onConflict={conflict} />
+        <EditForm detail={detail} onSaved={(next) => done(next, '修正を保存しました。内容を確認してから、承認して送信できます。')} onCancel={() => setMode('view')} onConflict={conflict} />
       ) : (
         <div className="compose-preview approval-mail">
           <dl>
@@ -447,7 +447,7 @@ export function MailApprovalDetailView({
             {m.replyDue && (
               <>
                 <dt>回答期限</dt>
-                <dd>{japaneseDay(m.replyDue, today)}まで（送ったあと「返事待ち」になります）</dd>
+                <dd>{japaneseDay(m.replyDue, today)}まで（送信したあと「返事待ち」になります）</dd>
               </>
             )}
             {m.replyToReceiptId && (
@@ -461,7 +461,7 @@ export function MailApprovalDetailView({
                   ) : (
                     '（元のメールを開けません）'
                   )}
-                  {m.markThreadDone && <span className="hint approval-done-note">送ったら、このスレッドを「完了」にします</span>}
+                  {m.markThreadDone && <span className="hint approval-done-note">送信したら、このスレッドを「完了」にします</span>}
                 </dd>
               </>
             )}
@@ -501,7 +501,7 @@ export function MailApprovalDetailView({
             >
               <label htmlFor="approval-return-comment">差し戻す理由（書いた人に見えます）</label>
               <textarea id="approval-return-comment" rows={3} value={comment} maxLength={MAIL_APPROVAL_COMMENT_MAX} onChange={(e) => setComment(e.target.value)} data-testid="approval-return-text" />
-              <p className="field-hint">どこをどう直してほしいかを書きます。</p>
+              <p className="field-hint">どこをどう修正してほしいかを書きます。</p>
               <div className="actions">
                 <button type="submit" disabled={busy || !comment.trim()} data-testid="approval-return-send">
                   {busy ? '差し戻し中…' : '差し戻す'}
@@ -515,7 +515,7 @@ export function MailApprovalDetailView({
             <>
               <label className="confirm-check">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="approval-confirm" />
-                {warnings > 0 ? `注意 ${warnings} 件を確かめたうえで、` : ''}この宛先と内容で、委員会のアドレスから送ります
+                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この宛先と内容で、委員会のアドレスから送信します
               </label>
               <div className="actions">
                 <button type="button" disabled={!confirmed || busy} onClick={() => void act('approve', {}, '承認して送信しました。')} data-testid="approval-approve">
@@ -538,7 +538,7 @@ export function MailApprovalDetailView({
           {mode === 'withdraw' ? (
             <div className="actions">
               <span className="approval-ask">取り下げると、添付ファイルごと消えて元に戻せません。取り下げますか？</span>
-              <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', {}, '取り下げました。このメールは送られません。')} data-testid="approval-withdraw-yes">
+              <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', {}, '取り下げました。このメールは送信されません。')} data-testid="approval-withdraw-yes">
                 {busy ? '取り下げています…' : '取り下げる'}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
@@ -557,7 +557,7 @@ export function MailApprovalDetailView({
               </button>
             </div>
           )}
-          {waitingMine && <p className="hint">直したいときは、いったん取り下げて書き直すか、校閲者に差し戻してもらいます。</p>}
+          {waitingMine && <p className="hint">修正したいときは、いったん取り下げて書き直すか、校閲者に差し戻してもらいます。</p>}
         </section>
       )}
 

@@ -165,7 +165,7 @@ export function screenMail(input: ScreenInput): ScreenFinding[] {
   const twice = repeatedWords(main);
   if (twice) out.push({ level: 'warning', text: `同じ言葉が続けて 2 回あります：「${twice}」` });
   const sensitive = sensitiveInfo(`${input.subject}\n${own}`);
-  if (sensitive.length > 0) out.push({ level: 'warning', text: `メールに書いてよいか確かめてください：${sensitive.join('、')}` });
+  if (sensitive.length > 0) out.push({ level: 'warning', text: `メールに書いてよいか確認してください：${sensitive.join('、')}` });
   const mentions = /添付|別添|同封/.test(own);
   if (mentions && input.attachments === 0) out.push({ level: 'warning', text: '本文に「添付」とありますが、ファイルが付いていません。' });
   if (!mentions && input.attachments > 0) out.push({ level: 'info', text: '添付ファイルがありますが、本文では触れていません。' });

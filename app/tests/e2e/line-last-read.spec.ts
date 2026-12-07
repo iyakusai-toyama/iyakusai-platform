@@ -88,7 +88,7 @@ for (const size of [
     const reply = page.getByRole('region', { name: 'LINE で返信（模擬送信）' });
     await reply.getByRole('textbox', { name: '本文' }).fill('E2E の返信（合成）');
     await reply.getByRole('button', { name: '送信内容を確認' }).click();
-    await page.getByLabel('この送信先と内容で送ります').check();
+    await page.getByLabel('この送信先と内容で送信します').check();
     await page.getByRole('button', { name: '模擬送信する' }).click();
     await expect(page.getByTestId('line-reply-message')).toContainText('受付済み（模擬）');
     await expect(page.locator('.line-timeline > li[data-outbox-message]')).toHaveCount(1);

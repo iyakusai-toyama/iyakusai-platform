@@ -64,7 +64,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
 
   function check(): boolean {
     const next: typeof errors = {};
-    if (count === 0) next.to = '宛先を選んでください。名前を入れて候補から選ぶか、「一覧から選ぶ」から選びます。';
+    if (count === 0) next.to = '宛先を選んでください。名前を入力して候補から選ぶか、「一覧から選ぶ」から選びます。';
     if (own.length === 0) next.body = '本文を入力してください。';
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(next);
@@ -136,7 +136,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
           <h3 id="line-send-title">
             公式LINEを送信 <span className="source-badge source-line">LINE</span>
           </h3>
-          <p className="hint compose-sub">公式アカウントから、選んだ相手に 1 人ずつ送ります（1 人でも複数でも）。送ったものは、それぞれの会話に送信記録として残ります。</p>
+          <p className="hint compose-sub">公式アカウントから、選んだ相手に 1 人ずつ送信します（1 人でも複数でも）。送信したものは、それぞれの会話に送信記録として残ります。</p>
         </div>
         <button type="button" className="quiet" onClick={onClose} disabled={busy}>
           閉じる
@@ -179,7 +179,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               below={
                 <>
                   <p className="field-hint" id="line-send-to-hint">
-                    名前の一部を入れると候補が出ます。宛先にできるのは、利用者 ID が分かっていて友だち解除・ブロックされていない 1:1 の相手です。
+                    名前の一部を入力すると候補が出ます。宛先にできるのは、利用者 ID が分かっていて友だち解除・ブロックされていない 1:1 の相手です。
                   </p>
                   {errorOf('to')}
                 </>
@@ -248,7 +248,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               </dd>
               <dt>今月</dt>
               <dd data-testid="broadcast-month">
-                このアプリから {preview.monthUsed} 通{preview.monthlyLimit !== null ? `／上限 ${preview.monthlyLimit} 通` : ''}（送ると {preview.monthUsed + preview.count} 通）
+                このアプリから {preview.monthUsed} 通{preview.monthlyLimit !== null ? `／上限 ${preview.monthlyLimit} 通` : ''}（送信すると {preview.monthUsed + preview.count} 通）
               </dd>
               <dt>LINE 側</dt>
               <dd data-testid="broadcast-line">
@@ -281,14 +281,14 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
                 ))}
               </ul>
             )}
-            <p className="status warning">送るとすぐ相手の LINE に届き、取り消せません。</p>
+            <p className="status warning">送信するとすぐ相手の LINE に届き、取り消せません。</p>
             <label className="confirm-check">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="broadcast-confirm" />
-              {warnings > 0 ? `注意 ${warnings} 件を確かめたうえで、` : ''}上記の {preview.count} 人に、この内容で送ります
+              {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}上記の {preview.count} 人に、この内容で送信します
             </label>
             <div className="actions">
               <button type="button" onClick={() => void send()} disabled={!confirmed || busy} data-testid="broadcast-send">
-                {busy ? '送信中…' : preview.mock ? `${preview.count} 人に模擬送信する` : `${preview.count} 人に LINE で送る`}
+                {busy ? '送信中…' : preview.mock ? `${preview.count} 人に模擬送信する` : `${preview.count} 人に LINE で送信する`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={changed}>
                 編集に戻る
@@ -305,7 +305,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
         <BotReview
           request={composeLineReviewRequest({ accountName: o.account.name, audience: audienceOf(count), body })}
           empty={own.length === 0}
-          intro="誤字・敬語、日付・曜日・金額・名称などを委員会の資料と照らした食い違い、LINE での読みやすさを Bot（AI）が確かめます。送信元の名前・相手の人数・本文が Bot に渡ります。相手の名前と LINE の ID は渡しません。"
+          intro="誤字・敬語、日付・曜日・金額・名称などを委員会の資料と照らした食い違い、LINE での読みやすさを Bot（AI）が確認します。送信元の名前・相手の人数・本文が Bot に渡ります。相手の名前と LINE の ID は渡しません。"
           changedWhat="本文か宛先の人数"
           testId="line-review"
         />
@@ -316,6 +316,6 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
 
 /** Whom it goes to, without names (for the Bot). */
 function audienceOf(count: number): string {
-  if (count === 0) return '未定（1:1 の相手に 1 人ずつ送る）';
-  return count === 1 ? '1:1 の相手 1 人' : `1:1 の相手 ${count} 人（同じ文を 1 人ずつ送る）`;
+  if (count === 0) return '未定（1:1 の相手に 1 人ずつ送信する）';
+  return count === 1 ? '1:1 の相手 1 人' : `1:1 の相手 ${count} 人（同じ文を 1 人ずつ送信する）`;
 }

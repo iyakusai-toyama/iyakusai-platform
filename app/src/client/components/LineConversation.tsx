@@ -25,7 +25,7 @@ const HISTORY_LABEL: Record<LineHistoryView['action'], string> = {
   reply_result: '返信の結果',
   renamed: '名前の変更',
   history_merged: '旧履歴をまとめた',
-  history_unmerged: '旧履歴のまとめをやめた',
+  history_unmerged: '旧履歴のまとめを解除した',
 };
 
 /** The images a send record carries (several since 2026-11-10; older records have the one `image`). */
@@ -110,7 +110,7 @@ function TimelineRow({ entry: e, accountName }: { entry: TimelineEntry; accountN
       </span>
       <span className="line-text">{e.o.body}</span>
       {sentImages(e.o).map((img, i) => (
-        <img key={img.previewUrl} className="line-image-thumb" src={img.previewUrl} alt={`送った画像 ${i + 1}`} />
+        <img key={img.previewUrl} className="line-image-thumb" src={img.previewUrl} alt={`送信した画像 ${i + 1}`} />
       ))}
     </li>
   );
@@ -298,7 +298,7 @@ export function LineConversation({
           ) : (
             <p className="hint" data-testid="line-live-notice">
               {d.sending === 'live'
-                ? '公式LINE への返信はこのアプリから送ります。スマホの公式アカウントアプリから送った返信は、ここには出ません。'
+                ? '公式LINE への返信はこのアプリから送信します。スマホの公式アカウントアプリから送信した返信は、ここには出ません。'
                 : d.account.kind === 'legacy_archive'
                   ? '公式アカウントの管理画面の履歴のうち、相手の利用者 ID が分からなかった会話です（閲覧だけ）。'
                   : 'このサーバーでは公式LINE の送信は設定されていません（閲覧だけ）。'}

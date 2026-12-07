@@ -478,7 +478,7 @@ export class MailboxService {
     }
     // Only a mail the committee sent can wait for a reply. Removing a wait (null) is allowed on any mail.
     if (typeof change.replyDue === 'string' && !this.addresses.isCommitteeAddress(row.from_address)) {
-      throw new DomainError('validation', '回答期限は、委員会が送ったメールに付けます。受信したメールには付けられません。', { field: 'replyDue' });
+      throw new DomainError('validation', '回答期限は、委員会が送信したメールに付けます。受信したメールには付けられません。', { field: 'replyDue' });
     }
     const current = loadDue(this.store, [id]).get(id) ?? NO_DUE;
     const next: DueState = { responseDue: change.responseDue === undefined ? current.responseDue : change.responseDue, replyDue: current.replyDue, replySince: current.replySince };

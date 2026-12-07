@@ -56,7 +56,7 @@ test('editor sees email and LINE on their own tabs, previews the exact reply, ed
   await expect(preview).toContainText('月間のメッセージ通数');
   // The checks before sending run on the confirmed text; the form is hidden while checking.
   await expect(preview.getByTestId('line-screen')).toContainText('「2026年11月13日(木)」の曜日が違います');
-  await expect(preview).toContainText('注意 1 件を確かめたうえで、この送信先と内容で送ります');
+  await expect(preview).toContainText('注意 1 件を確認したうえで、この送信先と内容で送信します');
   await expect(box).toHaveCount(0);
   await expect(preview.getByRole('button', { name: '模擬送信する' })).toBeDisabled();
 
@@ -68,7 +68,7 @@ test('editor sees email and LINE on their own tabs, previews the exact reply, ed
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(page.getByTestId('preview-body')).toHaveText('E2E の返信（合成・修正）');
   await expect(preview.getByTestId('line-screen')).toContainText('気になる点は見つかりませんでした');
-  await page.getByLabel('この送信先と内容で送ります').check();
+  await page.getByLabel('この送信先と内容で送信します').check();
   await page.getByRole('button', { name: '模擬送信する' }).dblclick();
 
   await expect(page.getByTestId('line-reply-message')).toContainText('受付済み（模擬）');
@@ -184,7 +184,7 @@ test('an editor names a conversation and shows a history conversation inside a 1
   await expect(page.locator('.thread-title')).not.toContainText('合成の団体');
   await expect(detail.getByTestId('line-own-name')).toHaveCount(0);
   await detail.locator('details.history summary').click();
-  await expect(detail.locator('details.history')).toContainText('旧履歴のまとめをやめた');
+  await expect(detail.locator('details.history')).toContainText('旧履歴のまとめを解除した');
   await expect(detail.locator('details.history')).toContainText('名前の変更');
 });
 

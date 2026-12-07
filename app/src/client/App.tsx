@@ -1030,7 +1030,7 @@ function AppScreens() {
                 >
                   公式LINEを送信
                 </button>
-                <p className="hint">選んだ相手（1 人でも複数でも）に送ります。</p>
+                <p className="hint">選んだ相手（1 人でも複数でも）に送信します。</p>
               </section>
             )}
             <nav aria-label="公式LINE のアカウント">
@@ -1142,7 +1142,7 @@ function AppScreens() {
                 ) : (
                   <div className="detail-placeholder">
                     <h2>会話を選択</h2>
-                    <p>一覧から選ぶと、やりとりと対応状況・担当・ラベル・内部メモがここに出ます。{sendableLine ? '新しく送るときは「公式LINEを送信」から。' : ''}</p>
+                    <p>一覧から選ぶと、やりとりと対応状況・担当・ラベル・内部メモがここに出ます。{sendableLine ? '新しく送信するときは「公式LINEを送信」から。' : ''}</p>
                   </div>
                 )}
               </section>
@@ -1177,7 +1177,7 @@ function AppScreens() {
                 <MailIcon name="compose" size={22} />
                 メールを送信
               </button>
-              <p className="hint">委員会のアドレスから送ります。</p>
+              <p className="hint">委員会のアドレスから送信します。</p>
             </section>
           )}
           <nav aria-label="受信箱">
@@ -1381,7 +1381,7 @@ function AppScreens() {
               ) : (
                 <div className="detail-placeholder">
                   <h2>{approvalView ? '依頼を選択' : sentView ? '送信済みメールを選択' : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
-                  <p>{approvalView ? '一覧から選ぶと、送る内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : draftsView ? '一覧から選ぶと、右下の窓で続きを書けます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
+                  <p>{approvalView ? '一覧から選ぶと、送信する内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : draftsView ? '一覧から選ぶと、右下の窓で続きを書けます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
                 </div>
               )}
             </section>

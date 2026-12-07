@@ -30,7 +30,7 @@ export function MailReview({
       meta={meta}
       request={composeMailReviewRequest({ subject, toNames, body, fromName, signatures })}
       empty={!subject.trim() && !splitForReview(body, signatures).own}
-      intro="誤字・敬語の誤り、資料や返信元のメールとの食い違い、宛名や件名との食い違い、書いてはいけない情報、委員会で決まっているか分からない約束、このまま送ると相手が困る点を Bot（AI）が確かめます（好みの言い換えは挙げません）。件名・宛先の名前・署名より上の本文と、返信のときは引用した相手のメールの冒頭が Bot に渡ります。メールアドレスは渡しません。"
+      intro="誤字・敬語の誤り、資料や返信元のメールとの食い違い、宛名や件名との食い違い、書いてはいけない情報、委員会で決まっているか分からない約束、このまま送信すると相手が困る点を Bot（AI）が確認します（好みの言い換えは挙げません）。件名・宛先の名前・署名より上の本文と、返信のときは引用した相手のメールの冒頭が Bot に渡ります。メールアドレスは渡しません。"
       changedWhat="件名か本文"
       testId="mail-review"
     />

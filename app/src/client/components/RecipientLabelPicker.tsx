@@ -212,7 +212,7 @@ export function RecipientLabelPicker({
               </button>
               {over && (
                 <p className="field-error" role="alert">
-                  あと {Math.max(0, room ?? 0).toLocaleString('ja-JP')} {itemUnit}しか入りません（いま {picked.length.toLocaleString('ja-JP')} {itemUnit}を選んでいます）。チェックを外して減らすか、何通かに分けて送ってください。
+                  あと {Math.max(0, room ?? 0).toLocaleString('ja-JP')} {itemUnit}しか入りません（いま {picked.length.toLocaleString('ja-JP')} {itemUnit}を選んでいます）。チェックを外して減らすか、何通かに分けて送信してください。
                 </p>
               )}
             </div>

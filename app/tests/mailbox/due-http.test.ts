@@ -285,7 +285,7 @@ describe('a reply deadline on a mail the committee did not send', () => {
     expect(view).toMatchObject({ canEdit: true, replyWaitAllowed: false, replyWait: null });
     const refused = await patch({ expectedVersion: view.version, replyDue: '2026-11-10' });
     expect(refused.status).toBe(422);
-    expect(refused.json).toMatchObject({ error: 'validation', message: '回答期限は、委員会が送ったメールに付けます。受信したメールには付けられません。', details: { field: 'replyDue' } });
+    expect(refused.json).toMatchObject({ error: 'validation', message: '回答期限は、委員会が送信したメールに付けます。受信したメールには付けられません。', details: { field: 'replyDue' } });
     expect((await call('GET', `/api/receipts/${receipt}`, { cookie: member.cookie })).json.due).toMatchObject({ version: view.version, replyWait: null });
     expect(await firstThread(member, '?due=awaiting')).toHaveLength(0);
     // Removing a wait is not refused on any mail (here there is none, so nothing is written).

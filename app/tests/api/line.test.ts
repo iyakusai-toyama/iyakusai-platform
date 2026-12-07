@@ -233,7 +233,7 @@ describe('manual reply: preview, consent and confirmation', () => {
   it('a group target keeps its kind and fan-out notice; unknown rooms, unfollowed users and legacy history cannot be replied to', async () => {
     const p = await prepare(t, EDITOR_C, CONV.group, 'グループへの返信（合成）');
     expect(p.preview).toMatchObject({ target: { type: 'group', memberCount: 4 }, billableRecipients: 4 });
-    expect(p.preview.notices[0]).toMatch(/参加者全員.*4 人.*個人宛てには送られません/);
+    expect(p.preview.notices[0]).toMatch(/参加者全員.*4 人.*個人宛てには送信されません/);
     await p.send(uuid(20));
     expect(t.connector.calls[0]!.to).toMatch(/^C/);
     expect(intents(t)[0]).toMatchObject({ target: { type: 'group' }, billableRecipients: 4 });
