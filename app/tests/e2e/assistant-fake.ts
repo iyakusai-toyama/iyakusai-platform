@@ -23,7 +23,25 @@ export interface BotFakeOptions {
   isAdmin?: boolean;
   /** When set, POST /ai-model answers this (a refusal); otherwise the switch is applied at once (200 done). */
   aiModelAnswer?: { status: number; body: unknown };
+  /**
+   * The run state the candidate list carries (2026-12-07; null like an older Bot). Default: a Bot that can start a
+   * run, idle after a finished run. After POST /screening/run the next look says running, the one after it idle with
+   * one new candidate (the Bot's run on the host).
+   */
+  screening?: Record<string, unknown> | null;
 }
+
+/** The candidate a hand-started run finds (synthetic). */
+export const RUN_FOUND_TITLE = '受付の名札を作る';
+
+export const DEFAULT_SCREENING = {
+  canRun: true,
+  state: 'idle',
+  requestedAt: null,
+  requestedBy: null,
+  lastRun: { startedAt: '2026-12-07T09:00:05+00:00', finishedAt: '2026-12-07T09:01:10+00:00', status: 'ok', messages: 12, candidates: 3, auto: 1, review: 1 },
+  backlog: 4,
+};
 
 interface FakeJob {
   id: string;
@@ -76,6 +94,7 @@ export interface BotFake {
   jobs: Map<string, FakeJob>;
   reminders: FakeReminder[];
   candidates: FakeCandidate[];
+  screening: Record<string, unknown> | null;
 }
 
 /** Today in Japan as YYYY-MM-DD, computed at test time (the screens compare with the browser's clock). */
@@ -110,6 +129,7 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
       { id: 3, state: 'posted', decision: null, title: '会場の備品を確認する', description: '会場課と備品の数を照合する。', deadline: '2026-10-20', departments: ['kaijo'], assigneeName: '編集担当A', sources: [{ label: '議事録（合成）', excerpt: '備品の数を確認する。' }], taskNumber: null, discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012', createdAt: '2026-10-14T05:00:00+09:00', actions: ['ok', 'ng', 'return'] },
       { id: 4, state: 'created', decision: 'auto', title: '看板の掲示を依頼する', description: '看板の位置を決める。', deadline: null, departments: [], assigneeName: null, sources: [], taskNumber: 57, discordUrl: null, createdAt: '2026-10-14T05:00:00+09:00', actions: ['undo', 'return'] },
     ],
+    screening: options.screening === undefined ? { ...DEFAULT_SCREENING } : options.screening,
   };
   // One answered question from earlier, for the similar-question list.
   const earlier: FakeJob = {
@@ -288,7 +308,25 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
     }
     if (method === 'GET' && path === '/candidates') {
       const state = url.searchParams.get('state') ?? 'open';
-      return json(route, { candidates: fake.candidates.filter((c) => state === 'recent' || c.actions.length > 0) });
+      // The host's run after a hand start: the next look finds it running, the one after it done with a new candidate.
+      const run = fake.screening;
+      if (run && run.state === 'requested' && run.requestedBy === '編集担当A') {
+        fake.screening = { ...run, state: 'running', lastRun: { startedAt: new Date().toISOString(), finishedAt: null, status: 'running', messages: 0, candidates: 0, auto: 0, review: 0 } };
+      } else if (run && run.state === 'running' && run.requestedBy === '編集担当A') {
+        fake.candidates.push({ id: 9, state: 'posted', decision: 'review', title: RUN_FOUND_TITLE, description: '受付で使う名札を用意する。', deadline: null, departments: ['kikaku'], assigneeName: null, sources: [], taskNumber: null, discordUrl: null, createdAt: '2026-12-07T19:00:00+09:00', actions: ['ok', 'ng', 'return'] });
+        const startedAt = (run.lastRun as { startedAt: string }).startedAt;
+        fake.screening = { ...run, state: 'idle', lastRun: { startedAt, finishedAt: new Date().toISOString(), status: 'ok', messages: 5, candidates: 1, auto: 0, review: 1 }, backlog: 0 };
+      }
+      return json(route, { candidates: fake.candidates.filter((c) => state === 'recent' || c.actions.length > 0), screening: fake.screening });
+    }
+    if (method === 'POST' && path === '/screening/run') {
+      const base = jobView({ ...earlier, id: `j_${String(seq++).padStart(20, '0')}`, kind: 'ask', input: {}, result: null, state: 'done', polls: 0, progress: null, discordUrl: null, error: null, startedAt: null, finishedAt: null, op: null, actor: earlier.actor, createdAt: '2026-12-07T19:00:00+09:00' });
+      const run = fake.screening;
+      if (run && (run.state === 'requested' || run.state === 'running')) {
+        return json(route, { job: { ...base, kind: 'screening' as never, op: 'run', state: 'failed', result: null, error: { code: 'REJECTED', message: 'タスク候補の抽出はもう依頼されています。始まるまでお待ちください。' } } });
+      }
+      fake.screening = { ...(run ?? DEFAULT_SCREENING), state: 'requested', requestedAt: new Date().toISOString(), requestedBy: '編集担当A' };
+      return json(route, { job: { ...base, kind: 'screening' as never, op: 'run', result: { text: '', files: [], message: 'タスク候補の抽出を依頼しました。新着を読んで候補を作るまで数分かかります。終わるとこの一覧に出ます。', taskNumber: null } } });
     }
     const candidateAction = /^\/candidates\/(\d+)\/(ok|ng|undo|return)$/.exec(path);
     if (method === 'POST' && candidateAction) {

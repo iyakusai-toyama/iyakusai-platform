@@ -17,6 +17,8 @@
 - post_to_discord = false(2026-11-20)のときは Discord に何も出さない。自動起票はタスクを作るだけ、承認待ちは
   台帳で posted(message_id なし)にするだけで、確認と操作は統合アプリの Bot タブ(タスク候補)で行う。
   投稿先チャンネルは、起票の場所・押せる人の判定・アプリからの操作の経路として引き続き使う。
+- manual_run = true(2026-12-07)のとき、統合アプリの［今すぐ抽出する］を受ける(request_run)。run.request に
+  1 行書くと、ホストの path ユニットが抽出を起動する。依頼した人と時刻は台帳の meta(run_request)に残す。
 
 /todo 自体(task_cog.py)は「公開投稿・定期処理をしない」設計のまま変えず、公開投稿はこの Cog だけが行う。
 """
@@ -34,7 +36,7 @@ from discord.ext import commands, tasks
 
 from .notify import routed_channel_id
 from . import access_check
-from .screening_store import CandidateRow, ScreeningStore
+from .screening_store import RUN_REQUEST_META, CandidateRow, ScreeningStore
 from .task_domain import JST, REQUIREMENT_LABELS, Actor, Scope, TaskError, format_date_only, format_tags
 from .task_store import Budget, TaskSettings, TaskStore
 
@@ -202,7 +204,8 @@ def _view(*actions_cid: tuple[str, int]) -> discord.ui.View:
 class TaskScreening(commands.Cog):
     def __init__(self, bot: commands.Bot, settings: TaskSettings, task_store: TaskStore,
                  store: ScreeningStore, *, poll_sec: int = 60, max_per_poll: int = 5,
-                 auto_create: bool = True, trigger_path: Path | None = None, post: bool = True):
+                 auto_create: bool = True, trigger_path: Path | None = None, post: bool = True,
+                 run_trigger_path: Path | None = None):
         self.bot = bot
         self.settings = settings
         self.tasks = task_store
@@ -210,6 +213,7 @@ class TaskScreening(commands.Cog):
         self.max_per_poll = max_per_poll
         self.auto_create = auto_create
         self.trigger_path = trigger_path
+        self.run_trigger_path = run_trigger_path   # None: 抽出を手で始められない(manual_run が無い・false)
         self.post = post          # False: Discord に出さず、アプリの Bot タブで確かめる
         self._upgrade_task: asyncio.Task | None = None
         self.poll.change_interval(seconds=poll_sec)
@@ -277,6 +281,27 @@ class TaskScreening(commands.Cog):
             await self._store(self._write_trigger, cid, action)
         except OSError as error:
             log.warning("後続処理の起動依頼を書けませんでした: %s", type(error).__name__)
+
+    def request_run(self, by_name: str, now: datetime | None = None) -> tuple[bool, str]:
+        """抽出を手で始める依頼(2026-12-07)。(受け付けたか, 一文) を返す。同期処理(スレッドで呼ぶ)。
+
+        抽出中・依頼済みのあいだは受け付けない。run.request への追記がホストの path ユニットを動かす。
+        書く順は「時刻を決める → run.request → meta」。抽出の記録(runs)は追記より後に始まるので、
+        依頼の時刻より新しい記録があれば「始まった」と分かる(screening_store.run_status)。
+        """
+        if self.run_trigger_path is None:
+            return False, "タスク候補の抽出は、いまこの Bot では手で始められません。"
+        now = now or datetime.now(timezone.utc)
+        state = self.store.run_status(now)["state"]
+        if state == "running":
+            return False, "タスク候補の抽出の途中です。終わってから押してください。"
+        if state == "requested":
+            return False, "タスク候補の抽出はもう依頼されています。始まるまでお待ちください。"
+        at = now.isoformat(timespec="seconds")
+        with self.run_trigger_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{at}\tmanual\n")   # 名前は書かない(誰が押したかは台帳の meta に残す)
+        self.store.set_meta(RUN_REQUEST_META, {"at": at, "byName": (by_name or "")[:40]})
+        return True, "タスク候補の抽出を依頼しました。新着を読んで候補を作るまで数分かかります。終わるとこの一覧に出ます。"
 
     # ---- 定期処理: 台帳 → Discord ----
 
@@ -592,9 +617,19 @@ def make_cog(bot: commands.Bot, cfg: dict, settings: TaskSettings, task_store: T
         raise ValueError("task_screening.post_to_discord は true か false で指定してください")
     store = ScreeningStore.open(path)
     trigger = cfg.get("trigger_path")
+    # 抽出を手で始める(2026-12-07)。ホストに path ユニット(iyakusai-task-screening-run.path)を置いてから true にする。
+    # 置く前に true にすると、依頼は書けても抽出が始まらない(アプリには「始まりませんでした」と出る)。
+    manual = cfg.get("manual_run", False)
+    if not isinstance(manual, bool):
+        # 候補の操作まで止めないよう、Cog は起こして手で始める機能だけを切る
+        log.warning("task_screening.manual_run は true か false で指定してください(手で始める抽出は使えません)")
+        manual = False
+    run_trigger = cfg.get("run_trigger_path")
     return TaskScreening(bot, settings, task_store, store,
                          poll_sec=max(15, int(cfg.get("poll_sec", 60))),
                          max_per_poll=max(1, min(20, int(cfg.get("max_per_poll", 5)))),
                          auto_create=bool(cfg.get("auto_create", True)),
                          trigger_path=Path(trigger).expanduser() if trigger else path.parent / "followup.request",
-                         post=post)
+                         post=post,
+                         run_trigger_path=((Path(run_trigger).expanduser() if run_trigger else path.parent / "run.request")
+                                           if manual else None))

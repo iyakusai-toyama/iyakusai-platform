@@ -388,3 +388,62 @@ describe('reminders and candidates', () => {
     expect(res.json.job.result.taskNumber).toBe(42);
   });
 });
+
+// Finding task candidates by hand (2026-12-07): the list carries the run's state, and a button starts a run.
+describe('finding task candidates by hand', () => {
+  it('passes the run state in the known shape only', async () => {
+    const res = await call(EDITOR_A, 'GET', '/api/assistant/candidates?state=open');
+    expect(res.status).toBe(200);
+    expect(res.json.screening).toEqual({
+      canRun: true,
+      state: 'idle',
+      requestedAt: null,
+      requestedBy: null,
+      lastRun: { startedAt: '2026-12-07T09:00:05+00:00', finishedAt: '2026-12-07T09:01:10+00:00', status: 'ok', messages: 12, candidates: 3, auto: 1, review: 1 },
+      backlog: 4,
+    });
+  });
+
+  it('keeps the run state for a display name of decorated letters (two UTF-16 units each), and drops only an odd name', async () => {
+    const fancy = '𝕋'.repeat(20) + '🎪'.repeat(12);
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: fancy, lastRun: null, backlog: 0 };
+    const res = await call(EDITOR_A, 'GET', '/api/assistant/candidates');
+    expect(res.json.screening.state).toBe('requested');
+    expect(res.json.screening.requestedBy).toBe(fancy);
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: '𝕋'.repeat(50), lastRun: null, backlog: 0 };
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening.requestedBy).toBe('𝕋'.repeat(40));
+    fake.screening = { canRun: true, state: 'requested', requestedAt: '2026-12-07T10:00:00+00:00', requestedBy: 7, lastRun: null, backlog: 0 };
+    const odd = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening;
+    expect(odd.state).toBe('requested');
+    expect(odd.requestedBy).toBeNull();
+  });
+
+  it('hides the run state when the Bot host says something unknown or nothing (an older Bot)', async () => {
+    fake.screening = { canRun: true, state: 'paused', requestedAt: null, requestedBy: null, lastRun: null, backlog: 0 };
+    expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.screening).toBeNull();
+    fake.screening = undefined;
+    const old = await call(EDITOR_A, 'GET', '/api/assistant/candidates');
+    expect(old.status).toBe(200);
+    expect(old.json.screening).toBeNull();
+    expect(old.json.candidates).toHaveLength(1);
+  });
+
+  it('starts a run through the Bot host with the prefixed operation id only', async () => {
+    const operation = randomUUID();
+    const res = await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: operation });
+    expect(res.status).toBe(200);
+    expect(res.json.job.op).toBe('run');
+    expect(res.json.job.result.message).toBe('タスク候補の抽出を依頼しました。');
+    const sent = fake.calls.find((c) => c.method === 'POST' && c.path.endsWith('/screening/run'));
+    expect(sent?.body).toEqual({ clientOperationId: `ui-${operation}` });
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID(), lookbackHours: 72 })).status).toBe(400);
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', {})).status).toBe(400);
+  });
+
+  it('does not let a person without a Bot identity start a run', async () => {
+    const before = fake.calls.length;
+    const res = await call(EDITOR_C, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID() });
+    expect(res.status).toBe(403);
+    expect(fake.calls.length).toBe(before);
+  });
+});

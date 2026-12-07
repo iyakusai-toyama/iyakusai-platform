@@ -680,6 +680,10 @@ button.quiet.minutes-fix { min-height: 28px; padding: 0 6px; font-size: 13px; }
 .bot-return textarea { width: 100%; resize: vertical; }
 .bot-filter { display: grid; gap: 4px; max-width: 420px; }
 .bot-filter label { font-weight: 700; }
+/* タスク候補の抽出を手で始める(2026-12-07)。見出しの右のボタンと、その下の前回の結果 */
+.bot-screening { display: grid; gap: 2px; }
+.bot-screening .hint { margin: 0; }
+.bot-candidates .panel-head button { min-height: 44px; }
 .bot-waiting .rows li { flex-wrap: wrap; align-items: center; }
 .home-bot .stats { margin-top: 8px; }
 @media (max-width: 680px) {

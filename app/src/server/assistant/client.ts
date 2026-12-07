@@ -172,8 +172,13 @@ export class AssistantServiceClient {
     return this.call(actor, 'POST', '/notices', body, undefined, this.longTimeoutMs);
   }
 
-  candidates(actor: string, state: 'open' | 'recent'): Promise<{ candidates: AssistantCandidate[] }> {
-    return this.call<{ candidates: AssistantCandidate[] }>(actor, 'GET', '/candidates', undefined, { state }).then((a) => a.body);
+  candidates(actor: string, state: 'open' | 'recent'): Promise<{ candidates: AssistantCandidate[]; screening?: unknown }> {
+    return this.call<{ candidates: AssistantCandidate[]; screening?: unknown }>(actor, 'GET', '/candidates', undefined, { state }).then((a) => a.body);
+  }
+
+  /** Starts finding task candidates now (2026-12-07). The answer is the job, as for a candidate action. */
+  screeningRun(actor: string, body: { clientOperationId: string }): Promise<AssistantAnswer<{ job: AssistantJob }>> {
+    return this.call(actor, 'POST', '/screening/run', body, undefined, this.longTimeoutMs);
   }
 
   candidateAction(actor: string, candidateId: string, action: string, body: Record<string, unknown>): Promise<AssistantAnswer<{ job: AssistantJob }>> {

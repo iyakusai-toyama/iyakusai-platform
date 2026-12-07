@@ -324,7 +324,7 @@ class DisabledTests(Harness):
         self.make_gateway(capabilities=caps())
         self.start(None)
         paths = [("GET", "meta"), ("GET", "summary"), ("POST", "jobs"), ("GET", "jobs"),
-                 ("GET", "reminders"), ("POST", "reminders"), ("GET", "candidates"),
+                 ("GET", "reminders"), ("POST", "reminders"), ("GET", "candidates"), ("POST", "screening/run"),
                  ("GET", "files/j_aaaaaaaaaaaaaaaaaaaa/a.png")]
         for method, route in paths:
             body = self.ask_body() if method == "POST" and route == "jobs" else (
@@ -1122,6 +1122,8 @@ class CandidateTests(Harness):
 
         with mock.patch.object(ag.sqlite3, "connect", side_effect=recording_connect):
             self.candidates("open")
+        # 一覧は抽出の欄(2026-12-07)のために Bot の設定の写し(ジョブ表)も読む。台帳を開くのは 1 回だけ
+        opened = [entry for entry in opened if "candidates.sqlite3" in str(entry[0])]
         self.assertEqual(len(opened), 1)
         uri, uses_uri = opened[0]
         self.assertTrue(uses_uri)
@@ -1164,6 +1166,93 @@ class CandidateTests(Harness):
         reply = self.request("POST", self.jobs_path("candidates", "999999", "ok"),
                              body={"clientOperationId": "ui-ok-3"})
         self.assertEqual(reply.status, 202)
+
+
+class ScreeningRunTests(Harness):
+    """抽出を手で始める(2026-12-07)。一覧に前回の抽出と依頼の状態が付き、POST /screening/run でジョブを積む。"""
+
+    NOW = datetime(2026, 12, 7, 19, 0, tzinfo=timezone(timedelta(hours=9)))
+
+    def setUp(self):
+        super().setUp()
+        self.ledger_store = self.make_ledger()
+
+    def open_gateway(self, **capabilities):
+        self.make_gateway(capabilities=caps(**capabilities), clock=lambda: self.NOW)
+        self.start(self.gateway)
+
+    def screening(self):
+        reply = self.request("GET", self.jobs_path("candidates"))
+        self.assertEqual(reply.status, 200)
+        return reply.json()["screening"]
+
+    def utc(self, minutes_ago: int) -> str:
+        return (self.NOW - timedelta(minutes=minutes_ago)).astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    def test_list_carries_the_last_run_and_the_backlog(self):
+        self.open_gateway(screeningRun=True)
+        with sqlite3.connect(self.ledger) as con:
+            con.execute("INSERT INTO runs(started_at, finished_at, status, messages, candidates, auto, review, note) "
+                        "VALUES (?, ?, 'ok', 12, 3, 1, 1, '内部のメモ')", (self.utc(60), self.utc(58)))
+        self.ledger_store.set_meta("backlog", {"messages": 7, "at": self.utc(58)})
+        status = self.screening()
+        self.assertEqual(status["state"], "idle")
+        self.assertIs(status["canRun"], True)
+        self.assertEqual(status["backlog"], 7)
+        self.assertEqual(status["lastRun"], {"startedAt": self.utc(60), "finishedAt": self.utc(58), "status": "ok",
+                                             "messages": 12, "candidates": 3, "auto": 1, "review": 1})
+        self.assertNotIn("note", status["lastRun"])   # 失敗の中身などの内部のメモは出さない
+
+    def test_request_waits_then_stalls(self):
+        self.open_gateway(screeningRun=True)
+        self.ledger_store.set_meta("run_request", {"at": self.utc(3), "byName": "委員A"})
+        status = self.screening()
+        self.assertEqual((status["state"], status["requestedBy"], status["requestedAt"]),
+                         ("requested", "委員A", self.utc(3)))
+        self.ledger_store.set_meta("run_request", {"at": self.utc(40), "byName": "委員A"})
+        self.assertEqual(self.screening()["state"], "stalled")
+
+    def test_cannot_run_without_the_bot_capability(self):
+        self.open_gateway()
+        status = self.screening()
+        self.assertIs(status["canRun"], False)
+        reply = self.request("POST", self.jobs_path("screening", "run"), body={"clientOperationId": "ui-run-1"})
+        self.assertEqual(reply.status, 400)
+        self.assertEqual(reply.error_code(), "FEATURE_UNAVAILABLE")
+        self.assertEqual(self.store.count_active(uid(EDITOR)), 0)
+
+    def test_cannot_run_when_screening_is_off(self):
+        value = caps(screeningRun=True)
+        value["features"] = dict(value["features"], screening=False)
+        self.make_gateway(capabilities=value, clock=lambda: self.NOW)
+        self.start(self.gateway)
+        self.assertIs(self.screening()["canRun"], False)
+        reply = self.request("POST", self.jobs_path("screening", "run"), body={"clientOperationId": "ui-run-2"})
+        self.assertEqual(reply.error_code(), "FEATURE_UNAVAILABLE")
+
+    def test_run_enqueues_a_screening_job_with_op_run(self):
+        self.open_gateway(screeningRun=True)
+        reply = self.request("POST", self.jobs_path("screening", "run"), body={"clientOperationId": "ui-run-3"})
+        self.assertEqual(reply.status, 202)
+        job = reply.json()["job"]
+        self.assertEqual((job["kind"], job["op"], job["input"]), ("screening", "run", {}))
+        # 同じ依頼番号はジョブを増やさない
+        again = self.request("POST", self.jobs_path("screening", "run"), body={"clientOperationId": "ui-run-3"})
+        self.assertEqual(again.json()["job"]["id"], job["id"])
+
+    def test_run_takes_no_other_fields(self):
+        self.open_gateway(screeningRun=True)
+        reply = self.request("POST", self.jobs_path("screening", "run"),
+                             body={"clientOperationId": "ui-run-4", "lookbackHours": 72})
+        self.assertEqual(reply.status, 400)
+
+    def test_list_still_answers_when_the_run_part_cannot_be_read(self):
+        self.open_gateway(screeningRun=True)
+        with sqlite3.connect(self.ledger) as con:
+            con.execute("DROP TABLE runs")
+        reply = self.request("GET", self.jobs_path("candidates"))
+        self.assertEqual(reply.status, 200)
+        self.assertIsNone(reply.json()["screening"])
 
 
 class FileTests(Harness):
