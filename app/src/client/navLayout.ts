@@ -8,7 +8,7 @@
  * first as menus, then as a second row under the tabs; the chair found a module tucked into a group one press too far.
  */
 
-export type NavKey = 'home' | 'board' | 'tasks' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'print' | 'settings';
+export type NavKey = 'home' | 'board' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'print' | 'settings';
 
 export interface NavLayoutItem {
   key: NavKey;
@@ -23,6 +23,8 @@ export interface NavLayoutItem {
 export const NAV_LAYOUT: readonly NavLayoutItem[] = [
   { key: 'home', label: 'ホーム' },
   { key: 'tasks', label: 'タスク' },
+  // カレンダー (2026-12-07): its own tab, next to the tasks whose deadlines it shows (it was a view of the tasks tab).
+  { key: 'calendar', label: 'カレンダー' },
   // The tab is "メール", not "メールボックス": mail is sent from here too. The mailboxes inside it are each a "受信箱".
   { key: 'inbox', label: 'メール' },
   // The official LINE has its own place (2026-11-03): its people, counts and sending differ from mail's.

@@ -29,6 +29,7 @@ const SEED_ROUTES = [
   '#/board?new=1',
   '#/tasks',
   '#/tasks?new=1',
+  '#/calendar',
   '#/all',
   '#/all?filter=unhandled',
   '#/all?filter=mine',

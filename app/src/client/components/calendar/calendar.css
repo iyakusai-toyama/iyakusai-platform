@@ -485,3 +485,31 @@
     flex-basis: 100%;
   }
 }
+
+/* The カレンダー tab (CalendarTab.tsx, 2026-12-07): the calendar takes the whole width; a task opened from a deadline
+   sits beside it, and on 900px and narrower in its place (styles.css shows one of the two there, with a way back). */
+.calendar-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.calendar-layout.has-detail {
+  grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr);
+}
+
+.calendar-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
+.calendar-detail-close {
+  margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .calendar-detail-close {
+    display: none;
+  }
+}
