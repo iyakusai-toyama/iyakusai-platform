@@ -71,7 +71,7 @@ async function dbWriteBatch(records) {
 }
 function dbPut(store, value, key) { return dbWriteBatch([{store, value, key}]); }
 function localSaveMessage(error) {
-  const why = error?.name === 'QuotaExceededError' ? '端末の空き容量が足りません。画面を閉じずに空きを作ってから、もう一度押してください。' : '端末に保存できませんでした。画面を閉じずに、もう一度押してください。';
+  const why = error?.name === 'QuotaExceededError' ? '端末の空き容量が足りません。画面を閉じずに空き容量を増やしてから、もう一度押してください。' : '端末に保存できませんでした。画面を閉じずに、もう一度押してください。';
   return why + 'サイトデータは削除しないでください。';
 }
 async function saveDraft() { await dbPut('settings', state.draft, staffKey('draft')); }
@@ -653,7 +653,7 @@ async function switchMode(mode) {
   finally { state.opening = false; renderDraft(); }
 }
 async function closeDraft() {
-  if (lockedDraft() || !state.draft) return; if (draftHasContent() && !confirm('この物品の未登録の入力を破棄して閉じますか？')) return;
+  if (lockedDraft() || !state.draft) return; if (draftHasContent() && !confirm('この物品の未登録の状態・写真・メモを破棄して閉じますか？')) return;
   state.opening = true; renderDraft();
   try { await dbPut('settings', null, staffKey('draft')); state.draft = null; if (state.stream) state.cameraMode = 'scan'; renderDraft(); } catch { message('入力を閉じられませんでした。端末の空き容量を確認してください。', true); }
   finally { state.opening = false; renderDraft(); }
@@ -963,7 +963,7 @@ async function saveItemEditor(event) {
     }
     try { await dbPut('items', result.item); } catch { /* The server has durably saved the edit. */ }
     clearLabelExport();
-    itemEditorStatus(result.changed || result.replayed ? '物品情報を保存しました。券面を印刷済みなら再印刷してください。' : '変更はありません。');
+    itemEditorStatus(result.changed || result.replayed ? '物品情報を保存しました。印刷済みの券面は、必要に応じて再印刷してください。' : '変更はありません。');
     void loadOverview();
   } catch (error) {
     itemEditorStatus(error.message, true);
