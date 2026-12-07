@@ -9,7 +9,8 @@ import './report-screens.css';
 
 // 残高と予算 after the switch to the single-entry book (版 '2', P1-5, 2026-12-04), at the same place as before
 // (#/books/reports). Its views, most used first: the money in each account and the budget against what was spent
-// (残高と予算), one account's book by day (出納帳, printable), what is owed on a day (未収・未払), the balance sheet of a
+// (残高と予算), one account's book by day (出納帳, printable), what is owed on a day (未収・未払, where 会計の確定 marks
+// an item of 移行・弥生 清算済 or withdraws it: P1-9), the balance sheet of a
 // day with the year's check (貸借対照表), and each account's starting balance with the day the books are closed
 // through (期首と締め). One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with
 // ledger/read.ts only; the screens never count. No 借方・貸方 here.
@@ -64,7 +65,7 @@ export function LedgerReportSection({ me, year, onYear, onChanged }: { me: Books
       </nav>
       {view === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} />}
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
-      {view === 'open' && <ReportOpenItems key={year} year={year} />}
+      {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
       {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
       {view === 'openings' && <ReportOpenings me={me} year={year} onChanged={onChanged} />}
     </div>
