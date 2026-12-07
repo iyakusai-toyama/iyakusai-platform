@@ -365,7 +365,7 @@ function ViewerFields(props: {
   const { idPrefix, people, visibility, viewers, onVisibility, onViewers, hint } = props;
   return (
     <fieldset>
-      <legend className="minutes-legend">見られる人（録音した人と権限管理者はいつでも見られます）</legend>
+      <legend className="minutes-legend">閲覧できる人（録音した人と権限管理者はいつでも見られます）</legend>
       {hint && <p className="field-hint">{hint}</p>}
       <div className="bot-check">
         <input id={`${idPrefix}-vis-selected`} type="radio" name={`${idPrefix}-visibility`} checked={visibility === 'selected'} onChange={() => onVisibility('selected')} />
@@ -644,7 +644,7 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
   };
 
   return (
-    <form ref={form} tabIndex={-1} className="bot-form panel minutes-settings" onSubmit={(e) => void save(e)} aria-label="会議名・日付・見られる人" data-testid="minutes-settings">
+    <form ref={form} tabIndex={-1} className="bot-form panel minutes-settings" onSubmit={(e) => void save(e)} aria-label="会議名・日付・閲覧できる人" data-testid="minutes-settings">
       <label htmlFor="minutes-set-title">会議名</label>
       <input id="minutes-set-title" type="text" value={title} maxLength={MINUTES_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required />
       <label htmlFor="minutes-set-date">日付</label>
@@ -653,7 +653,7 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
       <ViewerFields idPrefix="minutes-set" people={listed} visibility={visibility} viewers={viewers} onVisibility={setVisibility} onViewers={setViewers} />
       {narrowed && m.registeredDecisions > 0 && (
         <p className="status warning" role="status" data-testid="minutes-settings-registered">
-          この議事録から決定事項の台帳に {m.registeredDecisions} 件登録しています。見られる人を絞っても、台帳の項目は委員全員に見えたまま残ります。必要なら台帳で取り消してください。
+          この議事録から決定事項の台帳に {m.registeredDecisions} 件登録しています。閲覧できる人を絞っても、台帳の項目は委員全員に見えたまま残ります。必要なら台帳で取り消してください。
         </p>
       )}
       {failure && (
@@ -827,7 +827,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
       </h2>
       <p className="row-sub">
         <StageTag stage={m.stage} revising={m.revising} reopened={m.reopened} /> 録音: {m.createdByName}（{fmtDate(m.createdAt)}）
-        {m.confirmedByName && m.confirmedAt ? `・確定: ${m.confirmedByName}（${fmtDate(m.confirmedAt)}${lastVersion ? `・第${lastVersion.no}版` : ''}）` : ''}・見られる人:{' '}
+        {m.confirmedByName && m.confirmedAt ? `・確定: ${m.confirmedByName}（${fmtDate(m.confirmedAt)}${lastVersion ? `・第${lastVersion.no}版` : ''}）` : ''}・閲覧できる人:{' '}
         {m.visibility === 'members' ? '委員全員' : m.viewers.map((v) => v.name).join('、') || '録音した人だけ'}
       </p>
       {m.can.manage && !settingsOpen && (
@@ -841,7 +841,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
             }}
             data-testid="minutes-settings-open"
           >
-            会議名・日付・見られる人を変更
+            会議名・日付・閲覧できる人を変更
           </button>
         </div>
       )}
@@ -853,7 +853,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
           onSaved={(next) => {
             setLatest(next);
             setSettingsOpen(false);
-            setMessage({ tone: 'ok', text: '会議名・日付・見られる人を変更しました。' });
+            setMessage({ tone: 'ok', text: '会議名・日付・閲覧できる人を変更しました。' });
           }}
         />
       )}

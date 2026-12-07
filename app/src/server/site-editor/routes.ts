@@ -300,7 +300,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
 
   const administrator = (request: FastifyRequest): SiteEditorViewer => {
     const viewer = deps.viewer(request);
-    if (!viewer || !viewer.user.canManageAccess) throw new DomainError('forbidden', 'Webサイトを書ける人・公開できる人を選べるのは権限管理者だけです。');
+    if (!viewer || !viewer.user.canManageAccess) throw new DomainError('forbidden', 'Webサイトを編集できる人・公開できる人を選べるのは権限管理者だけです。');
     return viewer;
   };
   const accessResponse = (): SiteEditorAccessResponse => {
@@ -325,8 +325,8 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
     const viewer = administrator(request);
     const b = deps.parse(accessBody, request.body);
     const store = runtime.access;
-    if (!store) throw new DomainError('conflict', 'このサーバーでは、書ける人・公開できる人を画面から変えられません（site-editor.json で決めています）。');
-    if (b.scopes !== undefined && config.scopes !== true) throw new DomainError('conflict', 'このサーバーでは、範囲ごとに分けられません（site-editor.json で有効になっていません）。全体の書ける人・公開できる人だけを保存してください。');
+    if (!store) throw new DomainError('conflict', 'このサーバーでは、編集できる人・公開できる人を画面から変えられません（site-editor.json で決めています）。');
+    if (b.scopes !== undefined && config.scopes !== true) throw new DomainError('conflict', 'このサーバーでは、範囲ごとに分けられません（site-editor.json で有効になっていません）。全体の編集できる人・公開できる人だけを保存してください。');
     const current = accessNow();
     if (current.version !== b.expectedVersion) throw new DomainError('conflict', 'ほかの人が先に変更しました。再読み込みしてから、もう一度選んでください。');
     // A new choice names today's members and their departments; a name already chosen may stay (someone who left, a

@@ -273,7 +273,7 @@ test('an access administrator chooses who may write and publish under the posts'
   await expect(page.getByText('あなたは書くことと公開（非公開に戻すことも）ができます。')).toBeVisible();
   const access = page.getByTestId('site-access');
   await expect(access).toBeVisible();
-  await expect(access.getByRole('heading', { name: '書ける人・公開できる人' })).toHaveText('書ける人・公開できる人');
+  await expect(access.getByRole('heading', { name: '編集できる人・公開できる人' })).toHaveText('編集できる人・公開できる人');
   // Without editions, nothing about the years (2026-12-04).
   await expect(page.getByTestId('site-access-common')).toHaveCount(0);
   await expect(access.getByLabel('役員会')).toBeVisible();
@@ -465,7 +465,7 @@ test('a past edition is read only: no editor to open, no delete, and says so (20
   await expect(page.getByTestId('site-new')).toHaveCount(0);
   await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://site.example.invalid/2025/');
   // Who may write and publish stays for the access administrators: one rule for every edition, said so.
-  await expect(page.getByTestId('site-access').getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(page.getByTestId('site-access').getByRole('heading', { level: 3 })).toHaveText('編集できる人・公開できる人（全部の年のサイトに共通）');
   await expect(page.getByTestId('site-access-common')).toContainText('どの年のサイトにも同じように効きます');
 });
 
@@ -520,7 +520,7 @@ test("an access administrator on next year's site sees who may write and publish
   await open(page, { pages: SITE, editions: EDITIONS, admin: true });
   await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
   const access = page.getByTestId('site-access');
-  await expect(access.getByRole('heading', { level: 3 })).toHaveText('書ける人・公開できる人（全部の年のサイトに共通）');
+  await expect(access.getByRole('heading', { level: 3 })).toHaveText('編集できる人・公開できる人（全部の年のサイトに共通）');
   await expect(page.getByTestId('site-access-common')).toHaveText('ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。');
   await expect(access.getByLabel('役員会')).toBeVisible();
 });

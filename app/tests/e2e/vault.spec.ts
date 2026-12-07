@@ -162,7 +162,7 @@ test('an editor registers a site with its use, who can open it, its address, use
 
   await page.getByTestId('vault-add').click();
   // Who can open it: the section decides, and the form names them.
-  await expect(page.getByTestId('vault-form-openers')).toContainText('見られる人（2 人）');
+  await expect(page.getByTestId('vault-form-openers')).toContainText('閲覧できる人（2 人）');
   await expect(page.getByTestId('vault-form-openers')).toContainText('合成 委員長（管理する）');
   await page.getByTestId('vault-form-name').fill('合成の請求サービス');
   await page.getByTestId('vault-form-purpose').fill('合成の請求書の送付');
@@ -202,7 +202,7 @@ test('a member on no section has no tab, and the address explains why it is empt
   await expect(page.getByTestId('nav-settings')).toBeVisible();
   await expect(page.getByTestId('nav-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
-  await expect(page.getByText('あなたが見られるグループがありません')).toBeVisible();
+  await expect(page.getByText('あなたが閲覧できるグループがありません')).toBeVisible();
   // Nor from another screen: seen from 会計, there is no link to the book either.
   await page.getByTestId('nav-books').click();
   await expect(page).toHaveURL(/#\/books$/);
@@ -238,7 +238,7 @@ test('an administrator on a book without groups is led from making a group to re
   // One group to put it in: its name, not a choice, and who sees it.
   await expect(page.getByTestId('vault-form-section-one')).toContainText('合成のシステム');
   await expect(page.getByTestId('vault-form-section')).toHaveCount(0);
-  await expect(page.getByTestId('vault-form-openers')).toContainText('見られる人（1 人）');
+  await expect(page.getByTestId('vault-form-openers')).toContainText('閲覧できる人（1 人）');
 });
 
 test('a registration being filled in stays when the tab is hidden, with the new password back to dots; without one the book closes', async ({ page }) => {

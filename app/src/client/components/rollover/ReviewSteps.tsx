@@ -54,7 +54,7 @@ export function TasksStep({ sourceYear, onChanged }: { sourceYear: number; onCha
       {data && data.state === 'ok' && (
         <>
           <p className="hint">
-            あなたが見られるタスクのうち、完了していないものを部局ごとに並べています（部局が二つあるタスクは両方に出ます）。持ち越すかどうかは、CSV の「持ち越す」の列に書き込んで決めてください。この画面からタスクは変えません。
+            あなたが閲覧できるタスクのうち、完了していないものを部局ごとに並べています（部局が二つあるタスクは両方に出ます）。持ち越すかどうかは、CSV の「持ち越す」の列に書き込んで決めてください。この画面からタスクは変えません。
           </p>
           <p className="rollover-counts">
             未完了 <strong>{data.total}</strong> 件・{data.groups.length} 部局

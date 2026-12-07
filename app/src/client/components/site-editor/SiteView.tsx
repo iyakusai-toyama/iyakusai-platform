@@ -103,7 +103,7 @@ export function SiteView() {
       {absent && (
         <section className="site-panel" data-testid="site-absent">
           <h2 className="site-title">Webサイト</h2>
-          <p className="hint">このサーバーでは Webサイトの編集を使っていないか、あなたには書く権限がありません。書けるようにするには、権限管理者に依頼してください。</p>
+          <p className="hint">このサーバーでは Webサイトの編集を使っていないか、あなたには編集する権限がありません。編集できるようにするには、権限管理者に依頼してください。</p>
         </section>
       )}
       {!absent && m && (
@@ -537,7 +537,7 @@ function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolea
     const q = filter.trim().normalize('NFKC').toLowerCase();
     return (data?.choices.people ?? []).filter((p) => !q || p.name.normalize('NFKC').toLowerCase().includes(q) || p.departments.some((d) => d.includes(q)));
   }, [data, filter]);
-  if (loaded.error) return <p className="status error">書ける人・公開できる人を読み込めませんでした。{toFailure(loaded.error).message}</p>;
+  if (loaded.error) return <p className="status error">編集できる人・公開できる人を読み込めませんでした。{toFailure(loaded.error).message}</p>;
   if (!data || !draft) return null;
 
   const changed = !sameDraft(draft, draftOf(data.access));
@@ -576,7 +576,7 @@ function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolea
 
   return (
     <section className="site-access" aria-labelledby="site-access-title" data-testid="site-access">
-      <h3 id="site-access-title">{common ? '書ける人・公開できる人（全部の年のサイトに共通）' : '書ける人・公開できる人'}</h3>
+      <h3 id="site-access-title">{common ? '編集できる人・公開できる人（全部の年のサイトに共通）' : '編集できる人・公開できる人'}</h3>
       {common && (
         <p className="hint" data-testid="site-access-common">
           ここで選ぶ人と範囲ごとの分け方は、上で選んだ年だけでなく、どの年のサイトにも同じように効きます。

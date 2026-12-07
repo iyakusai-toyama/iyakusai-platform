@@ -44,7 +44,7 @@ export function RuleFields({ rule, onChange, names, choices }: { rule: SiteEdito
   return (
     <>
       <fieldset className="site-access-group">
-        <legend>書ける人</legend>
+        <legend>編集できる人</legend>
         <div className="site-access-chips">
           <label className="status-option">
             <input type="radio" name={names.scope} checked={rule.editors.everyone} onChange={() => setEditors({ everyone: true })} />
@@ -83,7 +83,7 @@ export type TypesState = { state: 'loading' } | { state: 'error'; retry: () => v
 function summary(rule: SiteEditorRule, personLabel: (id: string) => string): string {
   const few = (names: string[]) => (names.length === 0 ? '権限管理者だけ' : names.length <= 3 ? names.join('・') : `${names.slice(0, 3).join('・')} ほか ${names.length - 3}`);
   const writers = rule.editors.everyone ? '委員全員' : few([...rule.editors.departments, ...rule.editors.userIds.map(personLabel)]);
-  return `書ける：${writers}／公開：${few([...rule.publishers.departments, ...rule.publishers.userIds.map(personLabel)])}`;
+  return `編集：${writers}／公開：${few([...rule.publishers.departments, ...rule.publishers.userIds.map(personLabel)])}`;
 }
 
 /**
@@ -130,7 +130,7 @@ export function ScopeRules({
   return (
     <section className="site-scopes" aria-labelledby="site-scopes-title" data-testid="site-scopes">
       <h4 id="site-scopes-title">範囲ごとに分ける</h4>
-      <p className="hint">分けた範囲には、その範囲で選んだ人だけが効きます（上の「書ける人」「公開できる人」は効きません）。分けていない範囲は上のとおりです。権限管理者は、どの範囲も書くことと公開ができます。</p>
+      <p className="hint">分けた範囲には、その範囲で選んだ人だけが効きます（上の「編集できる人」「公開できる人」は効きません）。分けていない範囲は上のとおりです。権限管理者は、どの範囲も書くことと公開ができます。</p>
       <ul className="site-scope-list">
         {rows.map(({ scope, label, gone }) => {
           const rule = scopes[scope];
@@ -162,7 +162,7 @@ export function ScopeRules({
                 </span>
               </div>
               {isOpen && rule && (
-                <div className="site-scope-fields" role="group" aria-label={`${name}の書ける人・公開できる人`}>
+                <div className="site-scope-fields" role="group" aria-label={`${name}の編集できる人・公開できる人`}>
                   <RuleFields
                     rule={rule}
                     onChange={(next) => onChange({ ...scopes, [scope]: { ...rule, ...next } })}
