@@ -1,14 +1,17 @@
-import { useCallback, useState } from 'react';
-import type { LedgerBalanceSheet, LedgerOpenItems, OpenItemLine } from '../../../../shared/books-ledger-reports';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import type { LedgerBalanceSheet, LedgerOpenItems, OpenItemActionResult, OpenItemLine, OpenItemNow } from '../../../../shared/books-ledger-reports';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { ClosedItems, lineName, SettleItemForm, VoidItemForm, type OpenItemAction } from './OpenItemActions';
 import { money, Num, ReportDayField } from './ReportParts';
 
 // What is owed on a day (未収・未払) and the balance sheet of a day (貸借対照表), single-entry (版 '2'). The words follow
 // 数え方の定義 (要件 §3-1): 未収・未払 on a day are what arose by that day and was not yet received or paid at its end,
 // even when it was settled later; 前払・前受 are money moved by that day for income or spending that arises after it.
 // The day starts at today within the year shown (or the year's last day for a year that is over).
+// 会計の確定 settles or withdraws an item of 移行・弥生 on its line (清算済にする・取り消す, P1-9, 2026-12-07); an item of
+// another feature says where it is settled. A line shows what became of its item since the day (清算済, 今の残り).
 
 /** The words of the balance sheet's lines, said where the figures are (no 借方・貸方). */
 function Words({ kinds }: { kinds: ('receivable' | 'payable' | 'prepaid' | 'deferred' | 'net')[] }) {
@@ -31,8 +34,35 @@ function Words({ kinds }: { kinds: ('receivable' | 'payable' | 'prepaid' | 'defe
   );
 }
 
-function OpenTable({ kind, rows, totalYen, date }: { kind: 'receivable' | 'payable'; rows: OpenItemLine[]; totalYen: number; date: string }) {
+/** What the screen does to one line: the form opened under it. */
+interface Acting {
+  id: string;
+  what: OpenItemAction;
+}
+
+interface TableActions {
+  acting: Acting | null;
+  accounts: { id: string; title: string }[];
+  onOpen: (id: string, what: OpenItemAction) => void;
+  onClose: () => void;
+  onDone: (result: OpenItemActionResult) => void;
+  onReload: () => void;
+  /** The row's buttons, to give the focus back when a form closes. */
+  buttonRef: (key: string) => (el: HTMLButtonElement | null) => void;
+}
+
+const formId = (a: Acting) => `ledger-rep-${a.what}-${a.id}`;
+
+/** What became of an item since the day of the list, said under where it is kept. */
+function NowNote({ line, now }: { line: OpenItemLine; now: OpenItemNow }) {
+  if (now.state === 'settled') return <span className="ledger-rep-sub" data-testid="ledger-rep-open-settled">{now.lastTx ? `清算済（${now.lastTx.date}・取引 ${now.lastTx.number}）` : '清算済'}</span>;
+  if (now.openYen < line.openYen) return <span className="ledger-rep-sub">{`今の残り ${money(now.openYen)}${now.lastTx ? `（${now.lastTx.date} に一部を${line.kind === 'payable' ? '払った' : '受け取った'}）` : ''}`}</span>;
+  return null;
+}
+
+function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable' | 'payable'; rows: OpenItemLine[]; totalYen: number; date: string; actions: TableActions | null }) {
   const label = kind === 'receivable' ? '未収' : '未払';
+  const columns = actions ? 6 : 5;
   return (
     <section className="books-report" aria-labelledby={`rep-open-${kind}`}>
       <h3 id={`rep-open-${kind}`}>{`${label}（${rows.length} 件・${money(totalYen)}）`}</h3>
@@ -50,24 +80,70 @@ function OpenTable({ kind, rows, totalYen, date }: { kind: 'receivable' | 'payab
               <th scope="col" className="num">
                 {label}の額
               </th>
+              {actions && <th scope="col">片付け</th>}
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={`${r.via}:${r.id}`}>
-                <th scope="row">
-                  {r.counterparty || '（相手先なし）'}
-                  {(r.memo || r.department) && <span className="ledger-rep-sub">{[r.memo, r.department].filter(Boolean).join('・')}</span>}
-                </th>
-                <td data-label="発生日">{r.accrualDate}</td>
-                <td data-label="科目">{r.categoryTitle}</td>
-                <td data-label="記録のある所">
-                  {r.ownerLabel}
-                  {r.moneyDate && <span className="ledger-rep-sub">{`お金が動いたのは ${r.moneyDate}`}</span>}
-                </td>
-                <Num label={`${label}の額`}>{money(r.openYen)}</Num>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const now = r.now;
+              const open = actions && now && actions.acting?.id === r.id ? actions.acting : null;
+              const operable = actions !== null && now !== null && now.state === 'open';
+              const button = (what: OpenItemAction, text: string) => (
+                <button
+                  type="button"
+                  className="secondary"
+                  ref={actions!.buttonRef(`${r.id}:${what}`)}
+                  aria-expanded={open?.what === what}
+                  aria-controls={open?.what === what ? formId(open) : undefined}
+                  aria-label={`${text}（${lineName(r)}・${label} ${money(now!.openYen)}）`}
+                  onClick={() => (open?.what === what ? actions!.onClose() : actions!.onOpen(r.id, what))}
+                  data-testid={`ledger-rep-${what}`}
+                >
+                  {text}
+                </button>
+              );
+              return (
+                <Fragment key={`${r.via}:${r.id}`}>
+                  <tr data-testid="ledger-rep-open-row" data-item={now ? r.id : undefined}>
+                    <th scope="row">
+                      {r.counterparty || '（相手先なし）'}
+                      {(r.memo || r.department) && <span className="ledger-rep-sub">{[r.memo, r.department].filter(Boolean).join('・')}</span>}
+                    </th>
+                    <td data-label="発生日">{r.accrualDate}</td>
+                    <td data-label="科目">{r.categoryTitle}</td>
+                    <td data-label="記録のある所">
+                      {r.ownerLabel}
+                      {r.moneyDate && <span className="ledger-rep-sub">{`お金が動いたのは ${r.moneyDate}`}</span>}
+                      {now && <NowNote line={r} now={now} />}
+                    </td>
+                    <Num label={`${label}の額`}>{money(r.openYen)}</Num>
+                    {actions && (
+                      <td className="ledger-rep-open-ops-cell">
+                        {operable && now!.here && (
+                          <div className="ledger-rep-open-ops">
+                            {button('settle', '清算済にする…')}
+                            {button('void', '取り消す…')}
+                          </div>
+                        )}
+                        {operable && !now!.here && now!.elsewhere && <span className="ledger-rep-sub">{now!.elsewhere}</span>}
+                      </td>
+                    )}
+                  </tr>
+                  {/* Only while it can still be done (read again after someone else settled it: the form closes). */}
+                  {open && actions && now && operable && now.here && (
+                    <tr className="ledger-rep-open-act">
+                      <td colSpan={columns}>
+                        {open.what === 'settle' ? (
+                          <SettleItemForm key={formId(open)} id={formId(open)} line={{ ...r, now }} accounts={actions.accounts} onDone={actions.onDone} onCancel={actions.onClose} onReload={actions.onReload} />
+                        ) : (
+                          <VoidItemForm key={formId(open)} id={formId(open)} line={{ ...r, now }} onDone={actions.onDone} onCancel={actions.onClose} onReload={actions.onReload} />
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -75,8 +151,14 @@ function OpenTable({ kind, rows, totalYen, date }: { kind: 'receivable' | 'payab
   );
 }
 
-export function ReportOpenItems({ year }: { year: number }) {
+export function ReportOpenItems({ year, canEdit = false, onChanged }: { year: number; canEdit?: boolean; onChanged?: () => void }) {
   const [date, setDate] = useState<string | null>(null);
+  const [acting, setActing] = useState<Acting | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
+  /** Where the focus goes once a form closes (after the render that closed it): back to its button, or to the notice. */
+  const focusTo = useRef<string | null>(null);
   const load = useCallback(
     (signal: AbortSignal) => {
       const p = new URLSearchParams({ fiscalYear: String(year) });
@@ -87,6 +169,40 @@ export function ReportOpenItems({ year }: { year: number }) {
   );
   const loader = useLoader(load);
   const o = loader.data;
+  useEffect(() => {
+    const to = focusTo.current;
+    if (to === null) return;
+    focusTo.current = null;
+    if (to === 'notice') noticeRef.current?.focus();
+    else buttons.current.get(to)?.focus();
+  });
+  const actions: TableActions | null =
+    canEdit && o
+      ? {
+          acting,
+          accounts: o.moneyAccounts,
+          onOpen: (id, what) => {
+            setNotice(null);
+            setActing({ id, what });
+          },
+          onClose: () => {
+            if (acting) focusTo.current = `${acting.id}:${acting.what}`;
+            setActing(null);
+          },
+          onDone: (result) => {
+            setActing(null);
+            setNotice(result.notice);
+            focusTo.current = 'notice';
+            loader.retry();
+            onChanged?.();
+          },
+          onReload: () => loader.retry(),
+          buttonRef: (key) => (el) => {
+            if (el) buttons.current.set(key, el);
+            else buttons.current.delete(key);
+          },
+        }
+      : null;
   return (
     <div data-testid="ledger-rep-open">
       {o && (
@@ -95,11 +211,16 @@ export function ReportOpenItems({ year }: { year: number }) {
         </div>
       )}
       <LoadStatus loader={loader} what="未収・未払" />
+      {notice && (
+        <p className="status ok" role="status" tabIndex={-1} ref={noticeRef} data-testid="ledger-rep-open-notice">
+          {notice}
+        </p>
+      )}
       {o && (
         <>
           <Words kinds={['receivable', 'payable']} />
-          <OpenTable kind="receivable" rows={o.receivable} totalYen={o.receivableYen} date={o.date} />
-          <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} />
+          <OpenTable kind="receivable" rows={o.receivable} totalYen={o.receivableYen} date={o.date} actions={actions} />
+          <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} actions={actions} />
           {o.prepaid.length > 0 && (
             <section className="books-report" aria-labelledby="rep-prepaid-head">
               <h3 id="rep-prepaid-head">{`前払・前受（${o.prepaid.length} 件）`}</h3>
@@ -135,6 +256,8 @@ export function ReportOpenItems({ year }: { year: number }) {
             </section>
           )}
           <p className="ledger-rep-note">立替・請求などを入金・返金すると、その分は一覧から外れて取引になります。直すときは、それぞれの画面（立替精算・入金確認）で行います。</p>
+          {canEdit && <p className="ledger-rep-note">前の帳簿から移したもの・弥生から取り込んだものは、行の「清算済にする」（お金を払った・受け取った）か「取り消す」（払う・受け取る必要がなくなった）で片付けます。清算済にした取引は帳簿に入り、そこで取り消すと一覧に戻ります。</p>}
+          <ClosedItems rows={o.closed} />
         </>
       )}
     </div>

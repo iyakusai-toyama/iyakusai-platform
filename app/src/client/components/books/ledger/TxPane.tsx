@@ -273,7 +273,12 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
       {item && (
         <section className="pay-section" aria-label={`減らした${item.kindLabel}`} data-testid="tx-item">
           <h3>減らした{item.kindLabel}</h3>
-          <p className="hint">この取引は、{item.ownerLabel}の{item.kindLabel}を{item.kind === 'payable' ? '払った' : '受け取った'}ものです。</p>
+          {/* 手入力 pays an item only by 清算済にする on 未収・未払 (P1-9): its way back is to withdraw this transaction. */}
+          <p className="hint">
+            {t.source === 'manual'
+              ? `この取引は、${item.ownerLabel}の${item.kindLabel}を「未収・未払」で清算済にしたときに記帳したものです。${t.voided ? `取り消したので、${item.kindLabel}に戻っています。` : `取り消すと、${item.kindLabel}に戻ります。`}`
+              : `この取引は、${item.ownerLabel}の${item.kindLabel}を${item.kind === 'payable' ? '払った' : '受け取った'}ものです。`}
+          </p>
           <Facts
             items={[
               ['相手先', item.counterparty],
@@ -281,7 +286,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
               ['発生日', item.accrualDate],
               ['金額', <span className="pay-amount">{yen(item.amountYen)}</span>],
               [item.kind === 'payable' ? '払った合計' : '受け取った合計', <span className="pay-amount">{yen(item.settledYen)}</span>],
-              ['残り', item.state === 'voided' ? '取り消し' : <span className="pay-amount">{yen(item.openYen)}</span>],
+              ['残り', item.state === 'voided' ? '取り消し' : item.state === 'settled' ? <span className="pay-amount">{`${yen(0)}（清算済）`}</span> : <span className="pay-amount">{yen(item.openYen)}</span>],
             ]}
           />
         </section>

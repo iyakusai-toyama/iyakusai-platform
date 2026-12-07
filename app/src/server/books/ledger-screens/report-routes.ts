@@ -37,6 +37,7 @@ import {
   type RevisionRow,
 } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
+import { closedItems, itemNow } from './item-routes.js';
 
 // 残高と予算・出納帳・期首 after the switch to the single-entry book (版 '2', 担当 P1-5, 2026-12-04). Everything is
 // counted by ledger/read.ts (数え方の定義); these routes only add the names the screens show (口座・科目, who keeps an
@@ -204,6 +205,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
       const accounts = accountsById();
       const lines: OpenItemLine[] = openAt(ledger, date).map((r) => {
         const t = r.via === 'tx' ? ledger.tx(r.id) : null;
+        const item = r.via === 'item' ? ledger.item(r.id) : null;
         return {
           kind: r.kind,
           kindLabel: ITEM_KIND_LABELS[r.kind],
@@ -217,6 +219,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
           counterparty: r.counterparty,
           memo: r.memo,
           department: r.department,
+          now: item ? itemNow(ledger, item) : null,
         };
       });
       const order = (x: OpenItemLine, y: OpenItemLine) => x.accrualDate.localeCompare(y.accrualDate) || x.counterparty.localeCompare(y.counterparty, 'ja');
@@ -240,6 +243,11 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         receivableYen: sheet.receivableYen,
         payableYen: sheet.payableYen,
         prepaid,
+        moneyAccounts: ctx.store
+          .accounts()
+          .filter((a) => a.money === 1 && a.active === 1)
+          .map((a) => ({ id: a.id, title: accountTitle(a) })),
+        closed: closedItems(ledger, ctx.nameOf, (id) => titleOf(accounts, id)),
       };
     });
   });
