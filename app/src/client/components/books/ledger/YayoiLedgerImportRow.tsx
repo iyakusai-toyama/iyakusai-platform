@@ -107,7 +107,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
       )}
       {paired && paired.items.length > 0 && row.action === 'new' && (
         <span className="yl-row-paired" data-testid="yayoi-import-paired">
-          <span className="hint">{paired.by === 'sum' ? '組む発生（金額の合計から選んだ案。違えば「扱いを変更」から組み直す）' : '組む発生（選んだ組）'}</span>
+          <span className="hint">{paired.by === 'sum' ? '組む発生（金額の合計から選んだ案）' : '組む発生（選んだ組）'}</span>
           <ul className="yl-items">
             {paired.items.map((it) => (
               <li key={it.ref}>
@@ -269,7 +269,7 @@ function PairPanel({ row, preview, draft, initial, onDecide, onClose }: { row: Y
   if (choices.length === 0) {
     return (
       <div className="yl-panel" data-testid="yayoi-import-panel-pair">
-        <p className="hint">組める発生がありません（同じ一覧の科目で、決済の日 {row.date} 以前の発生）。科目を決めるか、あとでにしてください。</p>
+        <p className="hint">組める発生がありません。科目を決めるか、あとでにしてください。</p>
         <span className="actions">
           <button type="button" className="secondary" onClick={onClose}>
             閉じる
@@ -372,7 +372,7 @@ function MatchPanel({ row, preview, draft, initial, onDecide, onClose }: { row: 
   if (choices.length === 0) {
     return (
       <div className="yl-panel" data-testid="yayoi-import-panel-matched">
-        <p className="hint">結べそうな基盤の取引が見つかりません。同じ金額で、日付か発生日が同じ日の取引（決済の形の仕訳は、その日に項目を返した・受け取った取引も）だけを出します。基盤の取引の日付や金額が違うときは、帳簿で修正してからプレビューを作り直してください。</p>
+        <p className="hint">同じ金額・同じ日の基盤の取引が見つかりません。日付や金額が違うときは、帳簿で修正してからプレビューを作り直してください。</p>
         <span className="actions">
           <button type="button" className="secondary" onClick={onClose}>
             閉じる

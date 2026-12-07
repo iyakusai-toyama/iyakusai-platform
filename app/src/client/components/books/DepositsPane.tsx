@@ -130,7 +130,7 @@ export function DepositsPane({
       )
     ) : null;
 
-  if (!data.paymentsAvailable) return <p className="status error">入金確認の保存ファイルを開けないため、ここには何も出せません。</p>;
+  if (!data.paymentsAvailable) return <p className="status error">入金確認を開けません。システム課に連絡してください。</p>;
 
   return (
     <div className="books-pane" data-testid="deposits-pane">
@@ -243,7 +243,7 @@ export function DepositsPane({
           <p>
             選んだ入金 {chosen.length} 件・合計 <strong className="pay-amount">{yen(chosen.reduce((s, d) => s + d.amountYen, 0))}</strong>
           </p>
-          {chosen.length > 0 && !ready && <p className="hint">選んだ入金の口座と科目を選んでください（科目の決まりは「科目と設定」で決められます）。</p>}
+          {chosen.length > 0 && !ready && <p className="hint">選んだ入金の口座と科目を選んでください。</p>}
           <div className="actions">
             <button type="button" disabled={busy || !ready} onClick={() => void book()} data-testid="deposits-book">
               {chosen.length === 0 ? '記帳する入金を選んでください' : `${chosen.length} 件を記帳する`}

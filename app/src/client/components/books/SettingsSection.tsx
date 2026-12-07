@@ -117,7 +117,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
               <div className="books-report-head">
                 <h3 id="openings-head">期首残高</h3>
               </div>
-              <p className="hint">単式の帳簿に切り替えたので、口座の期首（起点）と締めの日は「残高と予算」の「期首と締め」で見て修正します。ここにある前の帳簿の期首残高は使いません。</p>
+              <p className="hint">口座の期首と締めの日は、「残高と予算」の「期首と締め」で修正します。ここにある前の帳簿の期首残高は使いません。</p>
             </section>
           ) : (
             <section className="books-report" aria-labelledby="openings-head">
@@ -149,12 +149,12 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                 </div>
               )}
             </div>
-            <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください（弥生へ書き出すときに、この名前で合わせます）。</p>
+            <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください。</p>
             {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を追加しました。`)} />}
             {data.accounts.length === 0 ? (
               <div className="list-empty">
                 <p>科目がまだありません。</p>
-                {me.canEdit && <p className="hint">「弥生の一般的な科目をまとめて追加」か、「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま入ります。</p>}
+                {me.canEdit && <p className="hint">「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま登録されます。</p>}
               </div>
             ) : (
               ACCOUNT_KINDS.map((kind) => {
@@ -255,7 +255,7 @@ function SheetsPanel({ canEdit, initial }: { canEdit: boolean; initial: SheetsSt
       {!s ? (
         <p className="hint">読み込んでいます…</p>
       ) : !s.configured ? (
-        <p className="hint">まだつないでいません。システム課がスプレッドシートの設定を置くと、帳簿の写しを書き込み始めます。</p>
+        <p className="hint">まだ連携していません。設定はシステム課に依頼してください。</p>
       ) : (
         <>
           <dl className="pay-facts">
@@ -264,7 +264,7 @@ function SheetsPanel({ canEdit, initial }: { canEdit: boolean; initial: SheetsSt
             <dt>状態</dt>
             <dd>{s.lastError ? <span className="books-over">書き込めませんでした: {s.lastError}</span> : s.pending ? '変更を待って書き込みます（数分以内）' : '最新です'}</dd>
           </dl>
-          <p className="hint">帳簿を変えるたびに、少し待ってからまとめて書き込みます。表は基盤だけが書き換えられるよう保護しています。修正するときはこの画面からにしてください。基盤が止まっても、表の「案内」のタブに読み方があります。</p>
+          <p className="hint">帳簿を変更すると、数分以内に表に書き込みます。表は保護されているので、修正は会計の画面で行ってください。</p>
         </>
       )}
       {error && (
@@ -400,7 +400,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
   return (
     <form className="pay-form books-account-form" onSubmit={(e) => void submit(e)} noValidate data-testid="account-form">
       <h4>{editing ? `${editing.title} を編集` : '科目を追加'}</h4>
-      {locked && <p className="hint">仕訳で使っている科目です。名前と種類は変えられません（使わなくなったら「使っていない」にします）。</p>}
+      {locked && <p className="hint">仕訳で使っている科目のため、名前と種類は変更できません。使わなくなったら「無効」にしてください。</p>}
       <label>
         科目名（弥生の勘定科目）
         <input type="text" value={input.name} maxLength={BOOKS_LIMITS.accountName} disabled={locked} onChange={(e) => set('name', e.target.value)} aria-invalid={error?.field === 'name'} data-testid="account-name" />
@@ -475,7 +475,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
   if (!rows) return <LoadStatus loader={loader} what="期首残高" />;
 
   if (!editing) {
-    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。「弥生会計連携」の画面で弥生の期首残高を取り込むか、「編集」から入力してください。</p>;
+    if (rows.length === 0) return <p className="hint">{year}年度の期首残高はまだありません。</p>;
     return (
       <table className="books-table" data-testid="openings">
         <caption className="sr-only">{year}年度の期首残高</caption>
@@ -532,7 +532,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
       }}
       data-testid="openings-form"
     >
-      <p className="hint">{year}年度の始めの残高です。資産は借方、負債・純資産は貸方の残高を入力します（逆の側は − を付けます）。借方と貸方の合計が同じになるよう、差は繰越利益などで合わせます。</p>
+      <p className="hint">{year}年度の始めの残高です。資産は借方、負債・純資産は貸方に入力し（逆の側は −）、差は繰越利益などで合わせます。</p>
       {(['asset', 'liability', 'equity'] as const).map((kind) => (
         <fieldset key={kind} className="books-budget-group">
           <legend>{ACCOUNT_KIND_LABELS[kind]}</legend>

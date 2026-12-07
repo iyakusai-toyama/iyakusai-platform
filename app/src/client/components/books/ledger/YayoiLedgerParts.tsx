@@ -36,7 +36,7 @@ export function YayoiFixList({ items, onFixed, onStale }: { items: YayoiLedgerFi
   return (
     <div className="books-changed yl-fixes" data-testid="yayoi-ledger-fixes">
       <h4>弥生で手で直す（{items.length} 件）</h4>
-      <p className="hint">弥生にあるものが、帳簿であとから変わりました。二重にならないよう、もう一度は書き出しません。弥生の同じ仕訳（摘要の末尾に番号があります）を直してから「弥生で直した」を押してください。直したあとでまた変わると、また出ます。</p>
+      <p className="hint">弥生にあるものが帳簿であとから変わったので、もう一度は書き出しません。弥生の同じ仕訳（摘要の末尾に番号があります）を修正してから「弥生で直した」を押してください。</p>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -139,7 +139,7 @@ export function YayoiBridgesForm({
       <summary>弥生への書き出しで使う科目（つなぎの科目）</summary>
       {open && (
         <div className="yl-bridges">
-          <p className="hint">発生日と日付が違う取引を 2 本に分けるとき、間に入れる科目です。既定のままなら、その名前の科目を使います（立替の返金は、立替精算の設定の立替金の科目を先に使います）。口座でない資産・負債の科目から選べます。</p>
+          <p className="hint">発生日と日付が違う取引を 2 本に分けるとき、間に入れる科目です。口座でない資産・負債の科目から選べます。</p>
           <LoadStatus loader={accounts} what="科目" compact />
           {savedVersion !== null && !waiting && !changed && (
             <p className="status ok" role="status">

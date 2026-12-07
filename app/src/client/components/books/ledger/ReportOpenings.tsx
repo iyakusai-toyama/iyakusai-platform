@@ -78,7 +78,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
         <>
           <section className="books-report" aria-labelledby="rep-openings-head">
             <h3 id="rep-openings-head">期首（口座の起点の残高）</h3>
-            <p className="ledger-rep-note">口座ごとに、ある日の始まりの残高を 1 つ入力します。その口座の取引は、この日より前の日付では登録できません。現金・預金の口座ごとに、通帳や金庫の残高と合わせてください。</p>
+            <p className="ledger-rep-note">口座ごとに、ある日の始まりの残高を通帳や金庫と合わせて入力します。この日より前の日付の取引は登録できません。</p>
             {o.accounts.length === 0 ? (
               <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>
             ) : (
@@ -186,7 +186,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       return;
     }
     if (changing && reason.trim() === '') {
-      setError({ message: '変更する理由を書いてください（あとで変更の記録に残ります）。', field: 'reason', conflict: false });
+      setError({ message: '変更する理由を入力してください（記録されます）。', field: 'reason', conflict: false });
       return;
     }
     setBusy(true);
@@ -262,7 +262,7 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
   const send = async (closedThrough: string | null) => {
     if (busy) return;
     if (reason.trim() === '') {
-      setError({ message: '理由を書いてください（あとで変更の記録に残ります）。', conflict: false });
+      setError({ message: '理由を入力してください（記録されます）。', conflict: false });
       return;
     }
     setBusy(true);

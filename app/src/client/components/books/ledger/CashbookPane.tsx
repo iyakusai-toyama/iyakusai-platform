@@ -134,7 +134,7 @@ export function CashbookPane({ year }: { year: number }) {
             </tfoot>
           </table>
           {b.rows.length === 0 && <p className="hint">この期間にこの口座の取引はありません。</p>}
-          <p className="ledger-rep-note">取り消した取引は出しません。科目の付け替えは口座が動かないので出納帳には出ません。</p>
+          <p className="ledger-rep-note">取り消した取引と科目の付け替えは出しません。</p>
           {createPortal(<CashbookPrint book={b} inYen={inYen} outYen={outYen} />, document.body)}
         </>
       )}

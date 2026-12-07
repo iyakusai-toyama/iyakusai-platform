@@ -131,7 +131,7 @@ export function SettleItemForm({ line, id, accounts, onDone, onCancel, onReload 
           ))}
         </select>
       </label>
-      {accounts.length === 0 && <p className="hint">使える口座（現金・預金）がありません。「科目と設定」で口座の印を付けた科目を使うにしてください。</p>}
+      {accounts.length === 0 && <p className="hint">使える口座（現金・預金）がありません。「科目と設定」で口座の印を付けた科目を有効にしてください。</p>}
       <FieldError error={error} field="accountId" />
       <FormFailure error={error} fields={['date', 'accountId']} onReload={onReload} />
       <div className="actions">
@@ -189,7 +189,7 @@ export function VoidItemForm({ line, id, onDone, onCancel, onReload }: FormProps
         {partly ? `「${lineName(line)}」の${line.kindLabel}の残り ${yen(now.openYen)} を取り消します。` : `「${lineName(line)}」の${line.kindLabel} ${yen(now.openYen)} を取り消します。`}
       </p>
       <p className="hint">
-        {`${payable ? '払う' : '受け取る'}必要がなくなったときに使います（お金が動いたときは「清算済にする」）。取引は作りません。`}
+        {`${payable ? '払う' : '受け取る'}必要がなくなったときに使います。取引は作りません。`}
         {partly
           ? `${paid} ${yen(now.settledYen)} はそのままで、この${line.kindLabel}の金額を ${yen(now.settledYen)} にします。`
           : `この${line.kindLabel}を一覧と科目（${line.categoryTitle}）の実績から外します。`}

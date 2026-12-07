@@ -88,7 +88,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
       </div>
       <section className="books-report" aria-labelledby="yayoi-out">
         <h3 id="yayoi-out">弥生へ書き出す</h3>
-        <p className="hint">ここで記帳した仕訳を、弥生会計の「弥生インポート形式」のファイルにします。弥生会計で仕訳のインポートから読み込んでください。一度書き出した仕訳は、次から出ません。</p>
+        <p className="hint">仕訳を「弥生インポート形式」で書き出し、弥生会計の仕訳のインポートで読み込みます。一度書き出した仕訳は、次から出ません。</p>
         <label className="books-inline-field">
           この日までの仕訳
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
@@ -140,7 +140,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
             {p.changed.length > 0 && (
               <div className="books-changed" data-testid="yayoi-changed">
                 <h4>弥生で手で直す仕訳（{p.changed.length} 件）</h4>
-                <p className="hint">書き出したあとで変更したか取り消した仕訳です。二重にならないよう、もう一度は書き出しません。弥生の同じ仕訳（摘要に番号があります）を直したら「弥生で直した」を押してください。</p>
+                <p className="hint">書き出したあとで変更・取り消した仕訳で、もう一度は書き出しません。弥生の同じ仕訳（摘要に番号があります）を修正したら「弥生で直した」を押してください。</p>
                 <ul className="pay-plan">
                   {p.changed.map((c) => (
                     <li key={c.id}>
@@ -181,7 +181,7 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
       </section>
       <section className="books-report" aria-labelledby="yayoi-in">
         <h3 id="yayoi-in">弥生から取り込む</h3>
-        <p className="hint">弥生会計だけで記帳した仕訳を、帳簿にも登録します。弥生会計から「弥生インポート形式」で書き出したファイルを選んでください。もう帳簿にある仕訳（ここから書き出した仕訳を含む）は入りません。</p>
+        <p className="hint">弥生会計から「弥生インポート形式」で書き出したファイルを選ぶと、弥生会計だけで記帳した仕訳を帳簿に登録します。帳簿にもうある仕訳は登録しません。</p>
         <ImportForm
           onImported={() => {
             reload();
@@ -377,7 +377,7 @@ function ImportForm({ onImported }: { onImported: () => void }) {
             <fieldset className="books-forms books-kind-pick" data-testid="yayoi-kinds">
               <legend>種類を選んでほしい科目</legend>
               <p className="hint">
-                名前から種類が分からない科目と、名前と使われ方が食い違う科目（名前は「〜費用」なのに入金にだけ使われている、など）です。種類を選ぶと取り込めます。補助科目も同じ種類になります。取り込んだあとでも「科目と設定」で変更できます。
+                名前から種類が分からない科目と、名前と使われ方が食い違う科目（例：「〜費用」なのに入金だけ）です。種類を選ぶと、補助科目も同じ種類で取り込みます。
               </p>
               {unknownNames.map((n) => (
                 <label key={n} className="books-kind-line">
