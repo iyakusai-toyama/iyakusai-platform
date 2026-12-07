@@ -308,7 +308,7 @@ test('a member who may not write has no tab, and the address explains why it is 
   const { calls } = await open(page, { canEdit: false });
   await expect(page.getByTestId('nav-settings')).toBeVisible();
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
-  await expect(page.getByTestId('site-absent')).toContainText('あなたには書く権限がありません');
+  await expect(page.getByTestId('site-absent')).toContainText('あなたには編集する権限がありません');
   expect(calls).not.toContain('GET /site-editor/api/pages');
   // Nor from another screen: seen from 公式LINE, there is no link to the site either.
   await page.getByTestId('nav-line').click();

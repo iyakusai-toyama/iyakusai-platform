@@ -95,7 +95,7 @@ test('an access administrator splits a data type off for a department, and takes
   await fields.getByRole('radio', { name: '選んだ部局と人だけ' }).check();
   await fields.locator('fieldset').nth(0).getByRole('checkbox', { name: '合成甲部' }).check();
   await fields.locator('fieldset').nth(1).getByRole('checkbox', { name: '合成甲部' }).check();
-  await expect(rows.nth(3)).toContainText('書ける：合成甲部／公開：合成甲部');
+  await expect(rows.nth(3)).toContainText('編集：合成甲部／公開：合成甲部');
   // The whole site's choosers above are untouched.
   await expect(page.getByRole('radio', { name: '委員全員' }).first()).toBeChecked();
   await page.getByTestId('site-access-save').click();
@@ -125,7 +125,7 @@ test('without data types on the editor\'s server, the three kinds can still be s
   const rows = scopes.getByTestId('site-scope');
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(3)).toContainText('データ「合成の協賛」（編集サーバーに今はない型）');
-  await expect(rows.nth(3)).toContainText('書ける：合成乙課／公開：権限管理者だけ');
+  await expect(rows.nth(3)).toContainText('編集：合成乙課／公開：権限管理者だけ');
   await expect(page.getByRole('button', { name: '共通の部分（ヘッダー・フッター）を分ける' })).toBeVisible();
 });
 
