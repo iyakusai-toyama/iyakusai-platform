@@ -41,8 +41,8 @@ export function InvoiceBadges({ invoice }: { invoice: InvoiceView }) {
 
 /** What a change of an invoice (made, changed, withdrawn, restored) did to the organization's stage. */
 export const ORG_AFTER_CHANGE: Record<ConfirmResponse['org'], string> = {
-  advanced: '請求がすべて入金済みになったため、団体の状態を「入金済み」にしました。',
-  reverted: '入金済みでない請求があるため、団体の状態を「入金済み」から元に戻しました。',
+  advanced: '団体の状態を「入金済み」にしました。',
+  reverted: '団体の状態を「入金済み」から元に戻しました。',
   unchanged: '',
   failed: '団体の状態を合わせられませんでした。団体の画面で状態を確認してください。',
 };

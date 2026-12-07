@@ -101,7 +101,7 @@ function CsvStatementImport({ onDone, onCancel }: { onDone: (added: number) => v
 
   return (
     <div>
-      <p className="hint">ネットバンキングの入出金明細を CSV で保存し、そのまま選んでください（Shift_JIS でも UTF-8 でも読めます）。入金の行だけを取り込みます。明細は会計の権限がある人だけが見られます。</p>
+      <p className="hint">ネットバンキングの入出金明細を CSV で保存して選んでください。入金の行だけを取り込みます。</p>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -275,9 +275,7 @@ function BankStatementImport({ onDone, onCancel }: { onDone: (added: number) => 
   const account = plan?.account;
   return (
     <div>
-      <p className="hint">
-        銀行の入出金明細を、銀行の連携から直接読みます。入金の行だけを取り込み、前に取り込んだ入金（CSV で取り込んだものも、日付・摘要・金額・残高が同じなら）は除きます。
-      </p>
+      <p className="hint">銀行の連携から入出金明細を読み、入金の行だけを取り込みます。取り込み済みの入金は除きます。</p>
       {error && (
         <p className="status error" role="alert">
           {error}

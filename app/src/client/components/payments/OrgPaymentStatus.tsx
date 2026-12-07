@@ -57,7 +57,7 @@ export function OrgPaymentStatus({ orgId, version }: { orgId: string; version: n
         </ul>
       )}
       {status.canView && (
-        <p className="hint">{status.canConfirm ? '請求の作成と入金の確定は「会計」（団体の一覧の上）から行います。' : '請求と入金の明細は「会計」（団体の一覧の上）で見られます。'}</p>
+        <p className="hint">{status.canConfirm ? '請求の作成と入金の確定は「会計」で行います。' : '請求と入金の明細は「会計」で閲覧できます。'}</p>
       )}
     </section>
   );

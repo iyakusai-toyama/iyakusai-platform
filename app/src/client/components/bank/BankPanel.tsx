@@ -78,13 +78,13 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
     }
   };
   const disconnect = async () => {
-    if (!window.confirm('銀行との接続を切ります。基盤に保存したトークンを削除し、つなぎ直すには銀行の画面でもう一度許可が要ります。切りますか？')) return;
+    if (!window.confirm('銀行との接続を切ります。再接続するには、銀行の画面でもう一度許可が必要です。切りますか？')) return;
     setBusy('disconnect');
     setResult(null);
     setChecked(null);
     try {
       await api<BankStatusResponse>('POST', '/api/bank/disconnect', {});
-      setResult({ text: '接続を切り、基盤に保存したトークンを削除しました。銀行側の許可は期限まで残ります（銀行に取り消しの手段がありません）。', error: false });
+      setResult({ text: '接続を切りました。銀行側の許可は期限まで残ります。', error: false });
     } catch (err) {
       setResult({ text: toFailure(err).message, error: true });
     } finally {
@@ -112,7 +112,7 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
             items={[
               ['許可の範囲', s.scopes.length > 0 ? s.scopes.map((x) => SCOPE_LABEL[x] ?? x).join('、') : null],
               ['接続した人', s.connectedBy && s.connectedAt ? `${s.connectedBy}（${fmtDate(s.connectedAt)}）` : null],
-              ['トークンの期限', s.accessTokenExpiresAt ? `${fmtDate(s.accessTokenExpiresAt)}${s.refreshable ? '（期限前に基盤が自動で更新します）' : '（更新できないので、期限が来たらつなぎ直します）'}` : connected ? '銀行から期限の知らせがありません' : null],
+              ['トークンの期限', s.accessTokenExpiresAt ? `${fmtDate(s.accessTokenExpiresAt)}${s.refreshable ? '（期限前に自動で更新します）' : '（期限が来たら再接続してください）'}` : connected ? '銀行から期限の知らせがありません' : null],
               ['最後の更新', s.lastRefreshedAt ? fmtDate(s.lastRefreshedAt) : null],
             ]}
           />
@@ -166,22 +166,20 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
             </div>
           )}
           {s.canConnect && !connected && (
-            <p className="hint">
-              押すと銀行の画面に移ります。銀行のログイン ID とパスワードで入り「許可する」を押すと、ここに戻って接続が終わります。許可は 60 秒以内に戻らないと無効になります。
-            </p>
+            <p className="hint">銀行の画面でログインし「許可する」を押すと、接続が完了します。60 秒以内に戻らないと許可は無効になります。</p>
           )}
           {s.canConnect && s.redirectUri && (
             <p className="hint">
               銀行の画面（sunabar ポータルのアカウント設定）の Redirect_uri には <code>{s.redirectUri}</code> を登録してください。スコープは private:account と private:virtual-account だけを ON にします（振込の権限は使いません）。
             </p>
           )}
-          <p className="hint">トークンは暗号化してサーバーにだけ保存し、この画面にも Bot にも出しません。バックアップにも含めないので、サーバーを復元したらつなぎ直します。</p>
+          <p className="hint">サーバーを復元したときは、再接続してください。</p>
           {s.canConnect && connected && (
             <div className="bank-disconnect">
               <button type="button" className="secondary" disabled={busy !== null} onClick={() => void disconnect()}>
                 {busy === 'disconnect' ? '切っています…' : '接続を切る'}
               </button>
-              <p className="hint">基盤に保存したトークンを削除します。つなぎ直すには、銀行の画面でもう一度許可が要ります。</p>
+              <p className="hint">再接続するには、銀行の画面でもう一度許可が必要です。</p>
             </div>
           )}
         </>

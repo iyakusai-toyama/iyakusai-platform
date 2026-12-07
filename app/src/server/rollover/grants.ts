@@ -247,7 +247,7 @@ export function administratorSource(people: GrantPeople): GrantSource {
           sourceLabel: ADMIN,
           target: 'このアプリ全体',
           permission: '権限の管理者',
-          reason: 'Discord のロールと運用者の設定で決まります（この画面では外せません）',
+          reason: 'Discord のロールと運用者の設定で決まるため、この画面では解除できません',
           revoke: null,
         })),
   };
