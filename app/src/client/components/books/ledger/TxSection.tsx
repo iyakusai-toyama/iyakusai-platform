@@ -152,7 +152,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
               const where = saved.tx.fiscalYear !== year ? `発生日が ${saved.tx.fiscalYear}年度なので、${saved.tx.fiscalYear}年度の一覧に出ます。` : '';
               const failed = afterError(after, '取引');
               setNotice({
-                text: `${saved.tx.number} を${editing ? '直しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${savedWords(after)}`,
+                text: `${saved.tx.number} を${editing ? '変更しました' : '記帳しました'}（${yen(saved.tx.amountYen)}）。${where}${savedWords(after)}`,
                 again: !editing,
                 ...(failed ? { error: failed } : {}),
               });

@@ -354,7 +354,7 @@ test('the grants screen sets 承認必須 for the picked people in every mailbox
   await bulk.getByLabel('送信できる受信箱すべて（2 個）').check();
   await bulk.getByRole('button', { name: '承認必須を設定' }).click();
   const result = bulk.getByTestId('approval-bulk-result');
-  await expect(result).toContainText('2 人の承認必須を付けました（問い合わせ・協賛・計 3 件）。');
+  await expect(result).toContainText('2 人の承認必須を設定しました（問い合わせ・協賛・計 3 件）。');
   await expect(result).toContainText('付けなかったもの：送信権限の無い 1 件（もともと承認を通ります）。');
   await expect(panel.getByLabel(`${ME} さんの承認必須`)).toBeChecked();
   await expect(panel.getByLabel(`${HANAKO} さんの承認必須`)).toBeChecked();

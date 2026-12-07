@@ -206,7 +206,7 @@ export function VoidItemForm({ line, id, onDone, onCancel, onReload }: FormProps
           {busy ? '取り消し中…' : '取り消す'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          キャンセル
+          戻る
         </button>
       </div>
     </form>

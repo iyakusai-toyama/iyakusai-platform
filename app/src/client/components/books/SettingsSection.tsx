@@ -452,7 +452,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="account-save">
-          {busy ? '保存中…' : editing ? '編集' : '追加'}
+          {busy ? '保存中…' : editing ? '保存' : '追加'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
           キャンセル

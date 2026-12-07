@@ -108,7 +108,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
       const answer = await api<LoginEmailsUpdateResponse>('POST', '/api/auth/admin/login-emails', { entries: [{ loginId: person.account, email: '' }], apply: true });
       setSaved(answer);
       const outcome = answer.results[0]?.outcome;
-      if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを外しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
+      if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを削除しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
       else setMessage({ text: `${person.name} さんのアドレスを外せませんでした：${outcome ? OUTCOME[outcome].preview : '理由が分かりません'}`, error: true });
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });

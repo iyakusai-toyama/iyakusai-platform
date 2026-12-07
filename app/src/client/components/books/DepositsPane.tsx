@@ -119,7 +119,7 @@ export function DepositsPane({
               記帳を取り消す
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(null)}>
-              キャンセル
+              戻る
             </button>
           </div>
         </div>

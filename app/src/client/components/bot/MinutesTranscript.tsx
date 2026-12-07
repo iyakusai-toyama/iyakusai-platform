@@ -62,7 +62,7 @@ function CheckedNote({ segment }: { segment: TranscriptSegment }) {
   const changed = c.original !== segment.text;
   return (
     <p className="minutes-checked" data-testid="minutes-segment-checked">
-      ✓ {c.ai ? 'AI の案で直しました' : changed ? '直しました' : 'このままで正しいことを確認しました'}（{c.byName}・{fmtDate(c.at)}）
+      ✓ {c.ai ? 'AI の案で修正しました' : changed ? '修正しました' : 'このままで正しいことを確認しました'}（{c.byName}・{fmtDate(c.at)}）
       {changed && <span className="minutes-original">AI が聞いた文字: {c.original || '（なし）'}</span>}
     </p>
   );
@@ -196,7 +196,7 @@ export function MinutesTranscript({ m, playing, onPlay, mode, onMode, target, on
         return rest;
       });
       setEditing(null);
-      setNotice(`${fmtOffset(segment.start)} を${text === segment.text ? '確認しました' : '直しました'}。`);
+      setNotice(`${fmtOffset(segment.start)} を${text === segment.text ? '確認しました' : '修正しました'}。`);
       onSaved(next);
       // The next segment to listen to takes the place of this one: the cursor goes on there.
       if (nextFocus !== null) requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>(`[data-input="${nextFocus}"]`)?.focus());

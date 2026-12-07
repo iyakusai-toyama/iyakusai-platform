@@ -109,7 +109,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
         setError(null);
       }}
     >
-      キャンセル
+      戻る
     </button>
   );
   const linkedNote = data.link ? '明細の行と結び付いているので、取り消せません（先に明細との結び付けを外します）。' : null;

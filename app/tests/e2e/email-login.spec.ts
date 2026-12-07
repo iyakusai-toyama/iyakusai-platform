@@ -180,7 +180,7 @@ test('access administrators register addresses from the roster: check, apply, re
   expect(bodies.map((b) => b.apply)).toEqual([false, false, true]);
 
   await panel.getByRole('button', { name: '合成 太郎 さんのアドレスを削除' }).click();
-  await expect(page.getByTestId('login-emails-message')).toContainText('合成 太郎 さんのアドレスを外しました');
+  await expect(page.getByTestId('login-emails-message')).toContainText('合成 太郎 さんのアドレスを削除しました');
   expect(bodies.at(-1)).toEqual({ entries: [{ loginId: 'iy-00000002', email: '' }], apply: true });
   await expect(panel.getByText('登録済み 1 人')).toBeVisible();
 });

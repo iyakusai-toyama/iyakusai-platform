@@ -89,7 +89,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     const through = (v: Record<string, unknown> | null) => (v && typeof v.closedThrough === 'string' ? v.closedThrough : null);
     const before = through(r.before);
     const after = through(r.after);
-    if (after === null) return before ? `締めを外しました（前は ${before} まで）` : '締めを外しました';
+    if (after === null) return before ? `締めを解除しました（前は ${before} まで）` : '締めを解除しました';
     return before ? `締めの日を ${before} から ${after} に変えました` : `${after} まで締めました`;
   };
 

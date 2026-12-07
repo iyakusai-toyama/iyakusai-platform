@@ -292,7 +292,7 @@ export function EntryForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="entry-submit">
-          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を添付中…' : '保存中…') : editing ? '編集' : (submitLabel ?? '記帳する')}
+          {busy ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を添付中…' : '保存中…') : editing ? '変更を保存' : (submitLabel ?? '記帳する')}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

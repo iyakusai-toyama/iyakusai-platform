@@ -236,7 +236,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const data = list.data;
   const uploadButton = (
     <label className={`button filebox-upload-button ${upload.busy ? 'disabled' : ''}`}>
-      {upload.busy ? `入れています…（${upload.busy.done + 1}/${upload.busy.total}）` : '写真・PDF をアップロード'}
+      {upload.busy ? `アップロード中…（${upload.busy.done + 1}/${upload.busy.total}）` : '写真・PDF をアップロード'}
       <input
         ref={input}
         type="file"

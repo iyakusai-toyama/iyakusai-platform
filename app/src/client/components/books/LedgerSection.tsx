@@ -126,7 +126,7 @@ export function LedgerSection({ me, year, onYear, summary, onChanged, depositsTa
               reload();
               setPane({ kind: 'journal', id: journal.id });
               setNotice({
-                text: `${journal.number} を${pane.kind === 'edit' ? '直しました' : '記帳しました'}（${yen(journal.amountYen)}）。${savedWords(after)}`,
+                text: `${journal.number} を${pane.kind === 'edit' ? '変更しました' : '記帳しました'}（${yen(journal.amountYen)}）。${savedWords(after)}`,
                 again: pane.kind === 'new',
                 ...(afterError(after, '仕訳') ? { error: afterError(after, '仕訳')! } : {}),
               });
@@ -373,7 +373,7 @@ function JournalPane({ id, canEdit, onChanged, onEdit }: { id: string; canEdit: 
                   取り消す
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(false)}>
-                  キャンセル
+                  戻る
                 </button>
               </div>
             </div>

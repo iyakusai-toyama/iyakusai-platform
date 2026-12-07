@@ -124,7 +124,7 @@ export function ImportRow({ row, preview, draft, accounts, error, busy, onChoose
       )}
       {unsent && (
         <span className="yl-row-chosen" data-testid="yayoi-import-unsent">
-          {pending ? `選んだ扱い（下見にまだ入っていません）：${decisionWords(pending, row, preview, nameOf)}` : '選んだ扱いを外しました（下見にまだ入っていません）'}
+          {pending ? `選んだ扱い（下見にまだ入っていません）：${decisionWords(pending, row, preview, nameOf)}` : '選んだ扱いを解除しました（下見にまだ入っていません）'}
         </span>
       )}
       {error && (

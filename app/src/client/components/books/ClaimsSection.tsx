@@ -631,7 +631,7 @@ function ClaimPane({
                   取り下げる
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
-                  キャンセル
+                  戻る
                 </button>
               </div>
             </div>

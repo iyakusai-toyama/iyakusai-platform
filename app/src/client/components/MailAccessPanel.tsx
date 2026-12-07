@@ -160,7 +160,7 @@ export function MailAccessPanel({ variant = 'mail', onAvailable }: { variant?: k
     const changedBoxes = [...new Set(res.changed.map((c) => c.mailboxId))].map(boxName).join('・');
     const parts: string[] = [];
     if (undoing) parts.push(res.changed.length > 0 ? `元に戻しました（${res.changed.length} 件）。` : '戻すものはありませんでした。');
-    else if (res.changed.length > 0) parts.push(`${changedPeople} 人の承認必須を${req.approval ? '付けました' : '外しました'}（${changedBoxes}・計 ${res.changed.length} 件）。`);
+    else if (res.changed.length > 0) parts.push(`${changedPeople} 人の承認必須を${req.approval ? '設定しました' : '解除しました'}（${changedBoxes}・計 ${res.changed.length} 件）。`);
     else parts.push(req.approval ? '新しく付けたものはありません。' : '外すものはありませんでした（選んだ人には付いていません）。');
     const same = req.items.length - res.changed.length - res.skipped.length;
     if (!undoing && req.approval && same > 0 && res.changed.length > 0) parts.push(`すでに付いていた ${same} 件はそのままです。`);

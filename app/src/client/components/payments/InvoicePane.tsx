@@ -430,7 +430,7 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
                 請求を取り消す
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setVoiding(false)}>
-                キャンセル
+                戻る
               </button>
             </div>
           ) : (

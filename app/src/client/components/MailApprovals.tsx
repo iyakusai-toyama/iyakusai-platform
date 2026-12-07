@@ -542,7 +542,7 @@ export function MailApprovalDetailView({
                 {busy ? '取り下げています…' : '取り下げる'}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
-                キャンセル
+                戻る
               </button>
             </div>
           ) : (

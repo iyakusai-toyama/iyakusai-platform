@@ -383,7 +383,7 @@ export function AccountingView({
                                 {i.added} 件を一覧から外す
                               </button>
                               <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
-                                キャンセル
+                                戻る
                               </button>
                             </span>
                           ) : (

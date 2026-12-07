@@ -183,7 +183,7 @@ function historyText(h: HistoryRow): string {
         .join('。');
     case 'unconfirmed':
       if (h.subject === 'deposit') return `請求 ${s('number')} から外しました`;
-      return [n('amountYen') > 0 ? `入金の確定を外しました（${yen(n('amountYen'))}）` : '', d.shortTakenBack === true ? '不足の承認を外しました' : ''].filter(Boolean).join('。');
+      return [n('amountYen') > 0 ? `入金の確定を解除しました（${yen(n('amountYen'))}）` : '', d.shortTakenBack === true ? '不足の承認を取り消しました' : ''].filter(Boolean).join('。');
     case 'deposit_excluded':
       return `照合の対象外にしました${s('note') ? `（${s('note')}）` : ''}`;
     case 'deposit_included':
