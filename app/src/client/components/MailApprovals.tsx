@@ -385,7 +385,7 @@ export function MailApprovalDetailView({
       )}
       {detail.state === 'unknown' && (
         <p className="status warning" role="alert">
-          承認のあと、送信の途中で接続が切れました。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確認してください。届いていなければ、新しく書いて出し直します。
+          承認のあと、送信の途中で接続が切れました。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。届いていなければ、新しく書いて出し直します。
         </p>
       )}
       {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}

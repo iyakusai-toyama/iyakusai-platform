@@ -267,7 +267,7 @@ export class MailSender {
       const smtp = err instanceof SmtpError ? err : new SmtpError('connect', null, 'no', 'メールを送れませんでした。');
       if (smtp.delivered === 'unknown') {
         this.store.finishOutgoing(claim.id, { status: 'unknown', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-        throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした（送信の途中で接続が切れました）。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確認してください。' });
+        throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした（送信の途中で接続が切れました）。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。' });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
       throw new HttpError(502, { error: 'send_failed', message: `${smtp.message} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
@@ -325,7 +325,7 @@ export class MailSender {
     }
     // A send still "sending" after ten minutes was cut off (the app stopped): it may have gone out.
     if (known.status === 'unknown' || now.getTime() - Date.parse(known.created_at) > 10 * 60_000) {
-      throw new HttpError(409, { error: SEND_UNKNOWN, message: '前回の送信が届いたか確認できていません。もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確認してください。' });
+      throw new HttpError(409, { error: SEND_UNKNOWN, message: '前回の送信が届いたか確認できていません。もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確かめてください。' });
     }
     throw new HttpError(409, { error: SEND_DUPLICATE, message: 'このメールはいま送信中です。少し待ってから画面を確かめてください。' });
   }
