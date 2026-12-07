@@ -131,21 +131,24 @@ test('a name is found, put right, taken out and put back; a name of someone who 
   const sent = await serve(page);
   await page.goto('/#/settings/names');
   const panel = page.getByTestId('member-names');
-  await panel.getByLabel('名前・学籍番号で探す').fill('20000002');
+  // Found by the name, then renamed to one the search no longer finds: the row stays while it is typed and once saved.
+  await panel.getByLabel('名前・学籍番号で探す').fill('総務');
   await expect(panel.locator('li[data-member]')).toHaveCount(1);
   const somu = row(page, SOMU).getByRole('textbox');
-  await somu.fill('合成 総務部長');
+  await somu.fill('合成 庶務長');
+  await expect(somu).toBeFocused();
   await row(page, SOMU).getByRole('button', { name: '保存' }).click();
-  await expect(row(page, SOMU)).toContainText('保存しました（合成 総務 → 合成 総務部長）。');
+  await expect(row(page, SOMU)).toContainText('保存しました（合成 総務 → 合成 庶務長）。');
+  await expect(row(page, SOMU).getByRole('button', { name: '元に戻す' })).toBeVisible();
 
   // Emptied: the button says what it does, and the way back puts the name back.
   await somu.fill('');
   await row(page, SOMU).getByRole('button', { name: '名前を消す' }).click();
-  await expect(row(page, SOMU)).toContainText('名前を消しました（合成 総務部長）。');
+  await expect(row(page, SOMU)).toContainText('名前を消しました（合成 庶務長）。');
   await row(page, SOMU).getByRole('button', { name: '元に戻す' }).click();
   await expect(row(page, SOMU)).toContainText('元に戻しました。');
-  await expect(somu).toHaveValue('合成 総務部長');
-  expect(sent.map((s) => s.name)).toEqual(['合成 総務部長', null, '合成 総務部長']);
+  await expect(somu).toHaveValue('合成 庶務長');
+  expect(sent.map((s) => s.name)).toEqual(['合成 庶務長', null, '合成 庶務長']);
   // The phone width keeps the page from scrolling sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -156,6 +159,21 @@ test('a name is found, put right, taken out and put back; a name of someone who 
   await others.getByRole('button', { name: '合成 退会 の名前を消す' }).click();
   await expect(others).toContainText('名前を消しました（合成 退会）。');
   await expect(others.getByRole('button', { name: '合成 退会 の名前を消す' })).toHaveCount(0);
+});
+
+test('the Enter that ends a conversion of the IME does not save', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const sent = await serve(page);
+  await page.goto('/#/settings/names');
+  const taro = row(page, TARO).getByRole('textbox');
+  await taro.fill('合成 太郎');
+  await taro.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, bubbles: true });
+  await expect(row(page, TARO).getByRole('button', { name: '保存' })).toBeEnabled();
+  expect(sent).toEqual([]);
+  await expect(taro).toBeFocused();
+  await taro.press('Enter');
+  await expect(row(page, TARO)).toContainText('保存しました。');
+  expect(sent).toHaveLength(1);
 });
 
 test('a conflict keeps what was typed and reads the list again', async ({ page }) => {

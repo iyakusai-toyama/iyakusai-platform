@@ -92,12 +92,15 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
   const byUid = new Map((data?.members ?? []).map((m) => [m.discordUserId, m]));
   const listedOrder = [...order.all.filter((uid) => byUid.has(uid)), ...(data?.members ?? []).map((m) => m.discordUserId).filter((uid) => !order.all.includes(uid))];
   const needle = fold(filter);
-  const shown = (m: Member) => !needle || fold(`${drafts[m.discordUserId] ?? m.name ?? ''} ${m.studentId ?? ''} ${m.loginId}`).includes(needle);
+  // A row being typed in, with an error, or just saved stays whatever the search: found by a name and then renamed, it
+  // would otherwise leave the list (and the focus) in the middle of typing, or take its 「元に戻す」 with it.
+  const held = (uid: string) => uid in drafts || uid in rowErrors || done?.discordUserId === uid;
+  const shown = (m: Member) => !needle || held(m.discordUserId) || fold(`${m.name ?? ''} ${m.studentId ?? ''} ${m.loginId}`).includes(needle);
   const firstGroup = listedOrder.filter((uid) => order.unnamed.has(uid)).map((uid) => byUid.get(uid)!);
   const secondGroup = listedOrder.filter((uid) => !order.unnamed.has(uid)).map((uid) => byUid.get(uid)!);
   const visibleFirst = firstGroup.filter(shown);
   const visibleSecond = secondGroup.filter(shown);
-  const others = (data?.others ?? []).filter((o) => !needle || fold(`${o.name} ${o.studentId ?? ''}`).includes(needle));
+  const others = (data?.others ?? []).filter((o) => !needle || held(o.discordUserId) || fold(`${o.name} ${o.studentId ?? ''}`).includes(needle));
   const unnamedNow = (data?.members ?? []).filter((m) => m.name === null).length;
   const remaining = firstGroup.filter((m) => m.name === null).length;
   const disabled = busy !== null || loaded.loading;
@@ -167,7 +170,7 @@ export function MemberNamesPanel({ onAvailable }: { onAvailable?: (available: bo
           <Notices data={data} />
           {unnamedNow > 0 && (
             <p className="status warning" data-testid="member-names-unnamed">
-              名前のない委員が {unnamedNow} 人います。アプリでは学籍番号で出ています。
+              名前のない委員が {unnamedNow} 人います。アプリでは学籍番号などで出ています。
             </p>
           )}
           <label className="rental-access-search">
@@ -321,6 +324,9 @@ function NameRow({
               aria-invalid={problem ? true : undefined}
               onChange={(e) => onDraft(e.target.value)}
               onKeyDown={(e) => {
+                // A name is typed through the IME: the Enter (or Escape) that ends a conversion is not a save (keyCode 229:
+                // Safari, where isComposing is already false), since each Enter here saves at once.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   submit();

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -86,7 +86,7 @@ describe('委員の氏名', () => {
       expect((await call(token, 'GET', '/api/member-names')).status).toBe(404);
       expect((await call(token, 'PUT', '/api/member-names', { discordUserId: OTHER, name: '合成 企画', expectedVersion: 0 })).status).toBe(404);
     }
-    expect(readFileSync(rosterFile(), 'utf8')).not.toContain('合成 企画');
+    expect(existsSync(savedFile())).toBe(false);
   });
 
   it('is not there without a place to save the roster', async () => {

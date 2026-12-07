@@ -79,7 +79,8 @@ describe('the names that apply', () => {
     for (let i = 0; i < MEMBER_NAME_LIMITS.history + 5; i += 1) roster.setName(MEMBER, `合成 総務 ${i}`, CHAIR, AT, roster.current().version);
     expect(roster.current().history).toHaveLength(MEMBER_NAME_LIMITS.history);
     expect(new NameRoster(null, savedFile).current().history).toHaveLength(MEMBER_NAME_LIMITS.history);
-  });
+    // Some 36 durable writes (each with fsync): slow on a loaded Windows machine.
+  }, 30_000);
 
   it('cannot be saved without a place to save (the roster file only)', () => {
     writeRoster({ [MEMBER]: '合成 総務' });
