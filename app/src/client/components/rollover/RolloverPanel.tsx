@@ -47,7 +47,7 @@ export function RolloverPanel({ onAvailable }: { onAvailable?: (available: boole
   return (
     <section className="admin rollover" aria-labelledby="rollover-title" data-testid="rollover">
       <h3 id="rollover-title">年度の切り替え</h3>
-      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に写し、未完了のタスク・権限・引き継ぎの資料を確かめます。どの手順も、下見で中身を確かめてから確定します。</p>
+      <p className="hint">役員が替わるときに、年に一度使います。団体の台帳と毎年の予定を次の年度に写し、未完了のタスク・権限・引き継ぎの資料を確認します。どの手順も、下見で中身を確認してから確定します。</p>
       <div id="rollover-body" className="rollover-body">
         <LoadStatus loader={meta} what="年度の切り替え" compact />
         {data && sourceYear !== null && (

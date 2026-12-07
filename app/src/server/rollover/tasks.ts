@@ -14,7 +14,7 @@ const NO_DEPARTMENT = '部局なし';
 
 export const TASK_MESSAGES = {
   off: 'このサーバーではタスク機能が設定されていません。',
-  unbound: 'あなたのアカウントはタスクの利用者として登録されていないため、タスクを読めません（Discord の /register と委員会のロールを確かめてください）。',
+  unbound: 'あなたのアカウントはタスクの利用者として登録されていないため、タスクを読めません（Discord の /register と委員会のロールを確認してください）。',
   unavailable: 'タスク API から読み込めませんでした。時間をおいて、もう一度読み込んでください。',
 } as const;
 

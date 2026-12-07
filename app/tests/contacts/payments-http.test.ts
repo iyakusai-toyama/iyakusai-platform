@@ -201,7 +201,7 @@ describe('payments: who sees and does what', () => {
     expect(before.json.people.map((p: { id: string }) => p.id)).not.toContain(staff.id);
     const after = await grant(chair.cookie, { department: '会計課' }, 'accounting.confirm');
     expect(after.departmentGrants).toEqual([{ department: '会計課', permission: 'accounting.confirm' }]);
-    expect(after.history[0].text).toBe('部局「会計課」の「請求と入金の確定」を付けました');
+    expect(after.history[0].text).toBe('部局「会計課」の「請求と入金の確定」を設定しました');
     expect((await call('GET', '/api/payments/me', { cookie: accountant.cookie })).json).toEqual({ canView: true, canConfirm: true, canAdminister: false });
 
     expect((await call('GET', '/api/payments/me', { cookie: staff.cookie })).status).toBe(403);

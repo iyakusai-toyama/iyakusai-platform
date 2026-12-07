@@ -123,7 +123,7 @@ function Applied({ result, what, onUndone }: { result: RolloverApplyResponse; wh
       )}
       <div className="admin-actions">
         <UndoButton run={result.run} onUndone={onUndone} />
-        <span className="hint">取り消すと、写したあとに変えていないものを消し、元に戻します。</span>
+        <span className="hint">取り消すと、写したあとに変えていないものを削除し、元に戻します。</span>
       </div>
     </div>
   );
@@ -219,8 +219,8 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
         <StandingRun
           run={standing}
           targetLabel={`${targetYear}年度`}
-          again="写し足すときは、この写しを取り消してから、写す種別・段階をまとめて選び直して写してください（写したあとに変えた団体とメールを送った団体は、取り消しても残ります）。"
-          resume="続けて写すときは、下で種別と段階を選んで下見を作り、確定してください（前回に写した団体は二重になりません）。"
+          again="写し足すときは、この写しを取り消してから、写す種別・段階をまとめて選び直して写してください（写したあとに変えた団体とメールを送信した団体は、取り消しても残ります）。"
+          resume="続けて写すときは、下で種別と段階を選んで下見を作成し、確定してください（前回に写した団体は二重になりません）。"
           onUndone={afterUndo}
           onClose={close}
           busy={busy}
@@ -228,7 +228,7 @@ export function OrganizationsStep({ sourceYear, onChanged }: { sourceYear: numbe
       )}
       {notice && blocked && <NoticeBox notice={notice} onRetry={() => setReload((n) => n + 1)} />}
       {result && <Applied result={result} what="団体" onUndone={afterUndo} />}
-      {data && data.choices.length === 0 && !standing && !result && <p className="empty">{sourceYear}年度の団体はありません。団体の台帳で年度を確かめてください。</p>}
+      {data && data.choices.length === 0 && !standing && !result && <p className="empty">{sourceYear}年度の団体はありません。団体の台帳で年度を確認してください。</p>}
       {data && data.choices.length > 0 && !blocked && !result && (
         <>
           <fieldset className="rollover-choices">
@@ -362,7 +362,7 @@ export function CalendarStep({ sourceYear, onChanged }: { sourceYear: number; on
           run={standing}
           targetLabel={`${targetYear}年`}
           again="やり直すときは、この写しを取り消してから、写さない予定と日付の決め方をまとめて選び直して写してください（写したあとに変えた予定は、取り消しても残ります）。"
-          resume="続けて写すときは、下の一覧を確かめて確定してください（前回に写した予定は二重になりません）。"
+          resume="続けて写すときは、下の一覧を確認して確定してください（前回に写した予定は二重になりません）。"
           onUndone={afterUndo}
           // With nothing left to copy, the confirm only closes the record of the cut-off run.
           onClose={data && data.counts.copy === 0 ? () => void apply() : undefined}
@@ -374,7 +374,7 @@ export function CalendarStep({ sourceYear, onChanged }: { sourceYear: number; on
       {data && data.items.length > 0 && !result && !blocked && (
         <>
           <p className="hint">
-            「毎年」の予定を{targetYear}年の同じ月日（2月29日は2月28日）に写します。日付が曜日で決まる予定は「同じ週・同じ曜日」を選んでください。写した予定のメモの先頭には「日付を確かめる」の印が付きます。カレンダーで日付を確かめたら、その行を消してください。元の予定は日付・題名・メモを変えず、「毎年」の印だけを写した予定へ移します。
+            「毎年」の予定を{targetYear}年の同じ月日（2月29日は2月28日）に写します。日付が曜日で決まる予定は「同じ週・同じ曜日」を選んでください。写した予定のメモの先頭には「日付を確かめる」の印が付きます。カレンダーで日付を確認したら、その行を削除してください。元の予定は日付・題名・メモを変えず、「毎年」の印だけを写した予定へ移します。
           </p>
           <p className="rollover-counts">
             写す <strong>{data.counts.copy}</strong> 件・写さない {data.counts.skip} 件・外した {data.counts.excluded} 件

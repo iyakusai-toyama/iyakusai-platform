@@ -68,7 +68,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
       setMapping(guessMapping(headers));
     } catch (err) {
       setTable(null);
-      setError(err instanceof CsvError ? err.message : 'CSV を読めませんでした。ファイルの形式を確かめてください。');
+      setError(err instanceof CsvError ? err.message : 'CSV を読めませんでした。ファイルの形式を確認してください。');
     }
   };
 
@@ -261,7 +261,7 @@ export function OrganizationImport({ meta, onDone }: { meta: OrgMeta; onDone: ()
                   列の対応を修正
                 </button>
               </div>
-              {plan.create + plan.update === 0 && <p className="hint">新規も更新もないため、取り込むものがありません。列の対応や行を確かめてください。</p>}
+              {plan.create + plan.update === 0 && <p className="hint">新規も更新もないため、取り込むものがありません。列の対応や行を確認してください。</p>}
             </section>
           )}
         </>

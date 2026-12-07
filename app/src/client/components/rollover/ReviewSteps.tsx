@@ -30,7 +30,7 @@ function DownloadButton({ label, run, primary = false }: { label: string; run: (
       <button type="button" className={primary ? undefined : 'secondary'} onClick={() => void click()} disabled={busy}>
         {busy ? '書き出し中…' : label}
       </button>
-      {done && <span className="hint">書き出しました。ダウンロードしたファイルを確かめてください。</span>}
+      {done && <span className="hint">書き出しました。ダウンロードしたファイルを確認してください。</span>}
       {error && (
         <span className="status error" role="alert">
           {error}
@@ -184,7 +184,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
       {data && (
         <>
           <p className="hint">
-            このアプリが持つ権限（{data.sources.join('・')}）を、持っている人・部局ごとに並べています。保存されたアカウントの状態から、Discord のサーバーを抜けた人・しばらく在籍を確かめていない人・委員の名簿にない人・委員がいない部局を先に出します。外した権限は、それぞれの権限の画面で付け直せます。
+            このアプリが持つ権限（{data.sources.join('・')}）を、持っている人・部局ごとに並べています。保存されたアカウントの状態から、Discord のサーバーを抜けた人・しばらく在籍を確かめていない人・委員の名簿にない人・委員がいない部局を先に出します。解除した権限は、それぞれの権限の画面で設定し直せます。
           </p>
           {data.notes.length > 0 && (
             <ul className="rollover-notes">
@@ -194,12 +194,12 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
             </ul>
           )}
           <p className="rollover-counts">
-            {data.counts.holders} 人・部局、権限 {data.counts.grants} 件・確かめる人と部局 <strong>{data.counts.attention}</strong>
+            {data.counts.holders} 人・部局、権限 {data.counts.grants} 件・確認する人と部局 <strong>{data.counts.attention}</strong>
           </p>
           {data.counts.attention > 0 && (
             <label className="rollover-filter">
               <input type="checkbox" checked={attentionOnly} onChange={(e) => setAttentionOnly(e.target.checked)} />
-              確かめる人と部局だけを表示する
+              確認する人と部局だけを表示する
             </label>
           )}
           {data.counts.attention === 0 && <p className="status ok">抜けた人・しばらく在籍を確かめていない人・名簿にない人の権限はありません。</p>}
@@ -218,12 +218,12 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
                       <span className="rollover-item-name">{h.name}</span>
                       {h.roleLabel && h.kind === 'person' && <span className="rollover-item-meta">{h.roleLabel}</span>}
                     </div>
-                    {note && <p className={h.attention ? 'rollover-attention' : 'hint'}>{h.attention ? `確かめる：${note}` : note}</p>}
+                    {note && <p className={h.attention ? 'rollover-attention' : 'hint'}>{h.attention ? `確認する：${note}` : note}</p>}
                     {h.detail && <p className="hint rollover-holder-detail">{h.detail}</p>}
                     {h.attention && removable.length >= 2 && (
                       <div className="admin-actions">
                         <button type="button" className="secondary" onClick={() => toggleAll(removable)} disabled={busy}>
-                          {allChosen ? `${who}の選択をすべて外す` : `${who}の権限をすべて選ぶ（${removable.length} 件）`}
+                          {allChosen ? `${who}の選択をすべて解除` : `${who}の権限をすべて選ぶ（${removable.length} 件）`}
                         </button>
                       </div>
                     )}
@@ -253,14 +253,14 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
           )}
           <div className="admin-actions">
             <button type="button" className={preview ? 'secondary' : undefined} onClick={() => void makePreview()} disabled={busy || selected.length === 0}>
-              {preview ? '下見を作り直す' : `選んだ ${selected.length} 件の下見を作る`}
+              {preview ? '下見を作り直す' : `選んだ ${selected.length} 件の下見を作成`}
             </button>
-            {selected.length === 0 && <span className="hint">外す権限を選んでください。</span>}
+            {selected.length === 0 && <span className="hint">解除する権限を選んでください。</span>}
           </div>
           {preview && (
             <div className="rollover-preview" aria-live="polite">
               <p className="rollover-counts">
-                外す <strong>{preview.counts.remove}</strong> 件・すでに外れている {preview.counts.gone} 件・外せない {preview.counts.kept} 件
+                解除する <strong>{preview.counts.remove}</strong> 件・すでに外れている {preview.counts.gone} 件・解除できない {preview.counts.kept} 件
               </p>
               <ul className="rollover-items">
                 {preview.items.map((item) => (
@@ -277,7 +277,7 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
               </ul>
               <div className="admin-actions">
                 <button type="button" className="danger" onClick={() => void apply()} disabled={busy || preview.counts.remove === 0}>
-                  {busy ? '処理中…' : `${preview.counts.remove} 件の権限を外す`}
+                  {busy ? '処理中…' : `${preview.counts.remove} 件の権限を解除`}
                 </button>
               </div>
             </div>
@@ -328,7 +328,7 @@ export function HandoverStep({ sourceYear, onChanged }: { sourceYear: number; on
       {data && (
         <>
           <p className="hint">
-            {sourceYear}年度の決定事項・団体（最後の段階）・年間の予定・未完了のタスクの件数を、引き継ぎの資料の下書きにします。担当者・作った人・メモの欄と団体の連絡先は入れず、本文にあるメールアドレスと電話番号は伏せます。本文や題名に書かれた名前は残るので、共有する前に読んで確かめてください。Markdown は人が読んで書き足す用、JSON はほかの道具に読ませる用です。
+            {sourceYear}年度の決定事項・団体（最後の段階）・年間の予定・未完了のタスクの件数を、引き継ぎの資料の下書きにします。担当者・作った人・メモの欄と団体の連絡先は入れず、本文にあるメールアドレスと電話番号は伏せます。本文や題名に書かれた名前は残るので、共有する前に読んで確認してください。Markdown は人が読んで書き足す用、JSON はほかの道具に読ませる用です。
           </p>
           <p className="rollover-counts">
             決定事項 {data.counts.decisions} 件・団体 {data.counts.organizations} 件・予定 {data.counts.events} 件・未完了のタスク {data.counts.openTasks === null ? '読めず' : `${data.counts.openTasks} 件`}

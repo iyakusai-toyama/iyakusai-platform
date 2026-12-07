@@ -123,10 +123,10 @@ const accessBody = z
 const LABEL_CONTROL = /[\u0000-\u001f\u007f]/g;
 
 const REFUSALS: Record<WriteRefusal, { code: 'conflict' | 'validation'; message: string }> = {
-  conflict: { code: 'conflict', message: 'ほかの人が先にこの請求を変更しました。最新の内容を読み込み直してから、もう一度操作してください。' },
+  conflict: { code: 'conflict', message: 'ほかの人が先にこの請求を変更しました。再読み込みしてから、もう一度操作してください。' },
   void: { code: 'conflict', message: 'この請求は取り消されています。先に「取り消しを戻す」を押してください。' },
   not_void: { code: 'conflict', message: 'この請求は取り消されていません。再読み込みしてください。' },
-  has_payments: { code: 'conflict', message: '確定した入金がある請求は取り消せません。先に入金の確定を外してください。' },
+  has_payments: { code: 'conflict', message: '確定した入金がある請求は取り消せません。先に入金の確定を解除してください。' },
   number_taken: { code: 'conflict', message: 'この請求番号は同じ年度にもうあります。別の番号にするか、空にして自動の番号にしてください。' },
   deposit_taken: { code: 'conflict', message: '選んだ入金は、ほかの請求に充てられています（1 つの入金は 1 つの請求にだけ充てられます）。' },
   // A conflict (409): someone set the deposit aside or took its import back since the screen was read; it reloads.
@@ -166,7 +166,7 @@ function historyText(h: HistoryRow): string {
   const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
   switch (h.action) {
     case 'invoice_created':
-      return `請求を作りました（${s('number')}・${yen(n('amountYen'))}）`;
+      return `請求を作成しました（${s('number')}・${yen(n('amountYen'))}）`;
     case 'invoice_updated':
       return `請求を変えました（${(Array.isArray(d.changed) ? (d.changed as string[]) : []).map((k) => FIELD_LABELS[k] ?? k).join('・')}）`;
     case 'invoice_voided':
@@ -182,7 +182,7 @@ function historyText(h: HistoryRow): string {
         .filter(Boolean)
         .join('。');
     case 'unconfirmed':
-      if (h.subject === 'deposit') return `請求 ${s('number')} から外しました`;
+      if (h.subject === 'deposit') return `請求 ${s('number')} の確定を解除しました`;
       return [n('amountYen') > 0 ? `入金の確定を解除しました（${yen(n('amountYen'))}）` : '', d.shortTakenBack === true ? '不足の承認を取り消しました' : ''].filter(Boolean).join('。');
     case 'deposit_excluded':
       return `照合の対象外にしました${s('note') ? `（${s('note')}）` : ''}`;
@@ -496,12 +496,12 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const known = store.invoiceByToken(body.clientToken);
     if (known) return reply.code(200).send(invoiceDetail(known));
     const input = checked(() => validateInvoice(body.invoice));
-    if (!orgs) throw new HttpError(503, { error: 'organizations_unavailable', message: '団体の台帳を開けないため、請求を作れません。システム課に連絡してください。' });
+    if (!orgs) throw new HttpError(503, { error: 'organizations_unavailable', message: '団体の台帳を開けないため、請求を作成できません。システム課に連絡してください。' });
     const org = orgs.get(input.orgId);
     if (!org) throw new DomainError('validation', '請求先の団体が見つかりません（削除された可能性があります）。団体を選び直してください。', { field: 'orgId' });
     const existing = store.invoicesOfOrg(org.id).find((i) => stateOf(i) !== 'void');
     if (existing && body.allowAnother !== true) {
-      throw new DomainError('conflict', `この団体には請求 ${existing.number} がもうあります。2 つ目の請求として作るときは「追加の請求として作る」に印を付けてください。`, { field: 'orgId', invoiceId: existing.id });
+      throw new DomainError('conflict', `この団体には請求 ${existing.number} がもうあります。2 つ目の請求として作成するときは「追加の請求として作成する」に印を付けてください。`, { field: 'orgId', invoiceId: existing.id });
     }
     const now = deps.clock();
     const row = checked(() => store.createInvoice(input, { name: org.data.name, nameKey: orgNameKey(org.data.name), fiscalYear: org.data.fiscalYear }, body.clientToken, user.id, now));
@@ -518,7 +518,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const body = deps.parse(updateBody, request.body);
     const current = invoiceOr404(invoiceId);
     const input = checked(() => validateInvoice(body.invoice));
-    if (input.orgId !== current.org_id) throw new DomainError('validation', '請求先の団体は変えられません。別の団体への請求は、この請求を取り消してから作ってください。', { field: 'orgId' });
+    if (input.orgId !== current.org_id) throw new DomainError('validation', '請求先の団体は変えられません。別の団体への請求は、この請求を取り消してから作成してください。', { field: 'orgId' });
     const now = deps.clock();
     const row = checked(() => store.updateInvoice(invoiceId, body.expectedVersion, input, user.id, now));
     if (!row) throw notFound();
@@ -720,7 +720,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const { importId } = deps.parse(importParams, request.params);
     const result = store.removeImport(importId, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'matched') throw new DomainError('conflict', 'この取り込みの入金に、確定したものがあります。先にその入金の確定を外してください。');
+    if (result === 'matched') throw new DomainError('conflict', 'この取り込みの入金に、確定したものがあります。先にその入金の確定を解除してください。');
     return { removed: true };
   });
 
@@ -787,7 +787,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
         id: e.id,
         at: e.at,
         actorName: nameOf(e.actor_id),
-        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${ACCOUNTING_PERMISSION_LABELS[e.permission] ?? e.permission}」を${e.granted ? '付けました' : '外しました'}`,
+        text: `${e.target_kind === 'user' ? nameOf(e.target) : `部局「${e.target}」`}の「${ACCOUNTING_PERMISSION_LABELS[e.permission] ?? e.permission}」を${e.granted ? '設定しました' : '解除しました'}`,
       })),
     };
   };
@@ -812,7 +812,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
       target = { kind: 'department', id: name };
     }
     const result = store.setAccess(body.expectedRevision, target, body.permission, body.on, user.id, deps.clock());
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの管理者が先に会計の権限を変えました。最新の内容を読み込み直してから、もう一度変えてください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの管理者が先に会計の権限を変えました。再読み込みしてから、もう一度変えてください。');
     return accessView();
   });
 }

@@ -100,7 +100,7 @@ export function AccountingAccessPanel({ onAvailable }: { onAvailable?: (availabl
             checked={pending[`${row}:${p}`] ?? has(p)}
             disabled={locked || !!saving[row]}
             aria-label={`${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」`}
-            onChange={(e) => save(row, target, p, e.target.checked, `${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」を${e.target.checked ? '付けました' : '外しました'}。`)}
+            onChange={(e) => save(row, target, p, e.target.checked, `${name}の「${ACCOUNTING_PERMISSION_LABELS[p]}」を${e.target.checked ? '設定しました' : '解除しました'}。`)}
           />
           {ACCOUNTING_PERMISSION_LABELS[p]}
         </label>
@@ -123,7 +123,7 @@ export function AccountingAccessPanel({ onAvailable }: { onAvailable?: (availabl
     <section className="admin" aria-labelledby="pay-access-title" data-testid="accounting-access">
       <h3 id="pay-access-title">会計の権限</h3>
       <p className="hint">
-        「会計を見る」は請求・入金の一覧と CSV の書き出し、「請求と入金の確定」は請求を作る・明細を取り込む・入金を確定することです（確定できる人は見ることもできます）。「証憑を入れる」は会計の「証憑」に領収書・請求書の写真や PDF を入れることで、ほかの 2 つとは別に付けます（「会計を見る」が無い人は、自分が入れた証憑だけを見られます）。権限のない委員は、団体の画面で「入金済みかどうか」だけを見られます。
+        「会計を見る」は請求・入金の一覧と CSV の書き出し、「請求と入金の確定」は請求を作成する・明細を取り込む・入金を確定することです（確定できる人は見ることもできます）。「証憑を入れる」は会計の「証憑」に領収書・請求書の写真や PDF をアップロードすることで、ほかの 2 つとは別に設定します（「会計を見る」が無い人は、自分がアップロードした証憑だけを見られます）。権限のない委員は、団体の画面で「入金済みかどうか」だけを見られます。
       </p>
       <LoadStatus loader={access} what="会計の権限" compact />
       {message && (
