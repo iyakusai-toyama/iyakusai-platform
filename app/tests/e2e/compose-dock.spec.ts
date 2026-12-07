@@ -334,7 +334,7 @@ test.describe('a server without drafts', () => {
     const compose = page.getByRole('region', { name: '新しいメール' });
     await compose.getByLabel('件名').fill('保存できない');
     const dock = page.getByRole('dialog', { name: '保存できない' });
-    await expect(dock.getByTestId('compose-dock-off')).toContainText('このサーバーでは下書きを保存できません。');
+    await expect(dock.getByTestId('compose-dock-off')).toContainText('下書きは保存できません。');
     await expect(dock.getByTestId('compose-dock-state')).toHaveText('下書きは保存されません');
     // Still kept while other mail is read (folded, then back).
     await dock.getByRole('button', { name: '最小化' }).click();

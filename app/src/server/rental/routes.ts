@@ -54,7 +54,7 @@ const STORAGE_FAILURE = { error: '保存を完了できませんでした。同�
 const READ: readonly RentalPermission[] = ['rental.loan', 'rental.issue'];
 const PRINT_RULES_FILE = 'print-rules.json';
 // 503, as for a storage failure: a phone's queued loan stays unsent and goes out once rental is started again.
-const PAUSED_MESSAGE = '物品貸出は停止中です。再開するときは、権限管理者が 設定 › 機能の有効・無効 で切り替えます。';
+const PAUSED_MESSAGE = '物品貸出は停止中です。再開は権限管理者に依頼してください。';
 
 /**
  * The return-place rules the print sheet starts from (print.js). They name the lenders and the places on campus,

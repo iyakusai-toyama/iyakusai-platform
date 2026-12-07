@@ -74,7 +74,7 @@ export function YayoiOpeningsCheckSection() {
   return (
     <section className="books-report" aria-labelledby="yl-openings" data-testid="yayoi-openings">
       <h3 id="yl-openings">弥生の期首残高と照らし合わせる</h3>
-      <p className="hint">弥生会計から書き出した期首残高のファイルを選ぶと、口座ごとに、帳簿の残高（弥生の期首日の前の日の終わり）と比べます。帳簿には登録しません（口座の起点は、切り替えのときに決めてあります）。</p>
+      <p className="hint">弥生会計から書き出した期首残高のファイルを選ぶと、口座ごとに帳簿の残高と比べます。帳簿には登録しません。</p>
       <label className="yl-file">
         弥生の期首残高のファイル（CSV・5 MB まで）
         <input key={inputKey} type="file" accept=".csv,.txt,text/csv" onChange={(e) => void check(e.target.files?.[0] ?? null)} data-testid="yayoi-openings-file" />

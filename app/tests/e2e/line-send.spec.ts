@@ -178,7 +178,7 @@ test('people picked by label: press a label, untick one, put the rest in, narrow
   // The exhibit categories first, then the others; each with how many people carry it. A label only on conversations
   // that cannot be sent to is offered with 0.
   await expect(picker.getByTestId('label-pick-chip')).toHaveText(['飲食 5人', '展示 2人', '合成サークルA 3人', '合成の旧団体 0人']);
-  await expect(picker).toContainText('ラベルを押すと、その相手が下に出ます。');
+  await expect(picker).toContainText('2 つ以上選ぶと、すべてのラベルが付いた相手に絞り込みます。');
 
   await picker.getByRole('button', { name: /^飲食/ }).click();
   await expect(picker.getByRole('button', { name: /^飲食/ })).toHaveAttribute('aria-pressed', 'true');

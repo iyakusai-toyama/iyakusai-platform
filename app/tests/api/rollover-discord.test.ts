@@ -65,7 +65,7 @@ describe('the grant stocktaking under the Discord login', () => {
     // The administrator registered on the account service's clock is in, not stale; the one who left comes first.
     expect(body.holders.find((h) => h.id === admin.initialLoginId)).toMatchObject({ name: '合成 委員長', status: 'active', attention: false });
     expect(body.holders[0]!.id).toBe(member.initialLoginId);
-    expect(body.notes.join('\n')).toContain('Bot のホストで確かめた結果');
+    expect(body.notes.join('\n')).toContain('最後に在籍を確かめてから');
     expect(body.notes.join('\n')).not.toContain('名簿のファイルが設定されていない');
   });
 });

@@ -61,7 +61,7 @@ describe('checks before sending', () => {
   });
 });
 
-const CC_NOTE = (n: number) => `CC にアドレスが ${n} 件入っています。このままでよいですか？ 宛先・CC のアドレスは、受け取った人どうしでお互いに見えます。ほかの相手にアドレスを知られたくない人は、BCC に移してください。`;
+const CC_NOTE = (n: number) => `CC のアドレス ${n} 件は、受け取った人どうしでお互いに見えます。知られたくない相手は BCC に移してください。`;
 
 describe('CC in the checks', () => {
   it('asks about any address in CC, since every recipient sees it, and says nothing without CC', () => {

@@ -242,6 +242,6 @@ export function importButton(p: YayoiLedgerImportPreview): { can: boolean; label
   const label = w.journals > 0 ? `仕訳 ${w.journals} 件を取り込む` : w.matched + w.ours > 0 ? `弥生の番号だけ控える（${w.matched + w.ours} 件）` : '取り込む仕訳はありません';
   if (lines > 0) return { can: false, label, why: `扱いを決めていない仕訳が ${lines} 件あります。上の「扱いを決める」で、それぞれ選んでください。` };
   if (w.journals > 0) return { can: true, label, why: null };
-  if (w.matched + w.ours > 0) return { can: true, label, why: '帳簿に登録する仕訳はありません。基盤から書き出した仕訳と、基盤で記録済みにした仕訳の、弥生での番号だけを控えます（次に読んだときに見分けるため）。' };
+  if (w.matched + w.ours > 0) return { can: true, label, why: '帳簿に登録する仕訳はありません。基盤から書き出した仕訳と基盤で記録済みにした仕訳の、弥生での番号だけを控えます。' };
   return { can: false, label, why: 'どの仕訳も、取り込み済みか、基盤から書き出したもの（番号は控え済み）か、あとでにしたものです。' };
 }

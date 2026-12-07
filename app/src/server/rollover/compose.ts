@@ -83,7 +83,7 @@ export function discordPeople(api: DiscordPeopleApi): GrantPeople {
     standing,
     nameOf: (userId) => api.storedAccount(userId)?.name ?? api.lookupUser(userId)?.displayName ?? null,
     notes: () => [
-      `在籍は、その人がログインしたりアプリを使ったりしたときに Bot のホストで確かめた結果です（この画面からは問い合わせません）。最後に確かめてから ${MEMBER_STALE_DAYS} 日を過ぎた人は「しばらく在籍を確かめていない」として先に出します。`,
+      `最後に在籍を確かめてから ${MEMBER_STALE_DAYS} 日を過ぎた人は、「しばらく在籍を確かめていない」として先に表示します。`,
       api.rosterConfigured
         ? '「委員の名簿に名前がない」人の名前は、マスター管理者が 設定 › 委員の氏名 で入力できます。'
         : '委員の名簿のファイルが設定されていないため、名前は学籍番号で出し、「委員の名簿に名前がない」かどうかは確かめていません。',
@@ -121,7 +121,7 @@ export interface RolloverParts {
 
 const NOTES = [
   '会計（経費の申請・精算）の権限は、このアプリには保存されていません。共有ドライブやスプレッドシートの共有は、それぞれの共有設定で確認してください。',
-  'Discord の Bot（IyakusaiBot）で使える操作は、Discord のロールと Bot のホストの設定で決まるため、ここには出ません。',
+  'Discord の Bot（IyakusaiBot）で使える操作は、ここには表示しません。',
 ];
 
 export function rolloverRuntime(parts: RolloverParts): RolloverRuntime {

@@ -258,7 +258,7 @@ describe('after the switch (版 2)', () => {
     const res = await d.withdraw(item.id, { expectedVersion: item.version, reason: '請求が取り下げられた（合成）' });
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ tx: null });
-    expect(res.json.notice).toBe(`「${item.counterparty}」の未払 2,400円 を取り消しました（一覧と科目の実績から外しました。記録には理由と一緒に残ります）。`);
+    expect(res.json.notice).toBe(`「${item.counterparty}」の未払 2,400円 を取り消し、一覧と科目の実績から除外しました（理由とともに記録されます）。`);
     expect(d.ledger.item(item.id)).toMatchObject({ voided: true, voidReason: '請求が取り下げられた（合成）' });
     expect(d.txCount()).toBe(txs);
     expect(totalOf()).toBe(before - 2_400);

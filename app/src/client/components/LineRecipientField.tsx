@@ -207,7 +207,7 @@ export function LineRecipientField({
           </div>
           {open && query.trim() !== '' && items.length === 0 && (
             <p className="field-hint" role="status">
-              「{query.trim()}」に当たる相手がいません（選び済みの相手は出ません）。下の「一覧から選ぶ」も使えます。
+              「{query.trim()}」に当たる相手がいません。
             </p>
           )}
         </>
@@ -223,7 +223,7 @@ export function LineRecipientField({
           summary={`ラベルで選ぶ（${labelled.length} 個）`}
           labels={labelled}
           unit="人"
-          noLabels="送信できる相手の会話に、ラベルがまだありません。受信箱の会話の「＋ ラベル」で、団体名や「飲食」などを付けられます。"
+          noLabels="送信できる相手の会話に、ラベルがまだありません。"
           chosen={chosenLabels}
           onChosen={setChosenLabels}
           items={byLabels.map((r) => ({ key: r.conversationId, title: r.title, detail: `ID ${r.maskedId}${unconfirmed(r)}`, present: chosen.has(r.conversationId) }))}

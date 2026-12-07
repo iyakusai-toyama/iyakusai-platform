@@ -47,7 +47,7 @@ export function PendingJobs({ openedJobId }: { openedJobId: string | null }) {
       {list.data && waiting.length === 0 && <p className="empty">待機中の依頼はありません。</p>}
       {waiting.length > 0 && (
         <>
-          <p className="hint">Bot が動き出すと、順に処理されます。まだ待機中の依頼は取り消せます。</p>
+          <p className="hint">Bot が動き出すと、順に処理されます。</p>
           <ul className="rows">
             {waiting.map((job) => (
               <li key={job.id} data-testid="waiting-job">

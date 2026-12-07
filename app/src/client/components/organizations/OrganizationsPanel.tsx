@@ -278,7 +278,7 @@ export function OrganizationsPanel() {
 
           {openBatches.length > 0 && (
             <div className="status warning orgs-open-batches" role="region" aria-label="送りかけの一斉送信">
-              <p>送りかけの一斉送信が {openBatches.length} 件あります（残りの宛先は、まだ送信していません）。</p>
+              <p>送りかけの一斉送信が {openBatches.length} 件あります。</p>
               <ul className="orgs-mail-list">
                 {openBatches.map((o) => (
                   <li key={o.id} className="orgs-open-item">
@@ -437,7 +437,7 @@ export function OrganizationsPanel() {
                   </button>
                 </>
               ) : (
-                <p>{year}年度の団体はまだありません。「団体を追加」か、協賛マスターの CSV から取り込めます。</p>
+                <p>{year}年度の団体はまだありません。</p>
               )}
             </div>
           ) : (

@@ -111,7 +111,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const undoing = run.status === 'running' && run.undoneAt !== null;
     const running = undoing
       ? stale
-        ? '取り消しが途中で止まりました（「この引き継ぎを取り消す」で続きを取り消せます）'
+        ? '取り消しが途中で止まりました'
         : '取り消しの途中です'
       : stale
         ? `途中で止まりました（${store.items(run.id).length} 件まで記録があります）`
@@ -139,7 +139,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const when = dateLabel(jstDate(new Date(run.finishedAt ?? run.startedAt)));
     const message =
       run.status === 'running' && run.undoneAt !== null
-        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。引き継ぎ直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この引き継ぎを取り消す」で続けられます）。`
+        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。引き継ぎ直すときは、取り消しを終えてから確定してください。`
         : run.status === 'running'
           ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${nameOf(run.actorId)}さんが実行中です（${when}に開始）。終わってから、記録を確認してください。`
           : `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${when}に${nameOf(run.actorId)}さんが済ませています（${run.summary}）。やり直すときは、その記録を取り消してから確定してください。`;
@@ -162,7 +162,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     return rt.organizations;
   }
   function requireCalendar(): CalendarStore {
-    if (!rt.calendar) throw new HttpError(404, { error: 'not_available', message: 'カレンダーの保存ファイルを開けませんでした。' });
+    if (!rt.calendar) throw new HttpError(404, { error: 'not_available', message: 'カレンダーを開けませんでした。' });
     return rt.calendar;
   }
 
@@ -179,7 +179,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
   // Why a step cannot be used here (the screen shows the step without its 「開く」), or null.
   const reasons: Record<RolloverStep, (user: User) => string | null> = {
     organizations: () => (rt.organizations ? null : '団体の台帳はこのサーバーにありません（委員会の受信箱を設定すると使えます）。'),
-    calendar: () => (rt.calendar ? null : 'カレンダーの保存ファイルを開けませんでした。システム課に連絡してください。'),
+    calendar: () => (rt.calendar ? null : 'カレンダーを開けませんでした。システム課に連絡してください。'),
     tasks: (user) => (!rt.tasks ? TASK_MESSAGES.off : rt.tasks.bridge.taskUserFor(user.id) === null ? TASK_MESSAGES.unbound : null),
     grants: () => (rt.grants.length > 0 ? null : 'このサーバーには、棚卸しできる権限の保存がありません。'),
     handover: () => null,
@@ -266,7 +266,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     return exclusive(() => {
       const run = store.get(runId);
       if (!run) throw notFound();
-      if (!ONCE_PER_YEAR_STEPS.includes(run.step)) throw new DomainError('validation', 'この記録は取り消せません（書き出しと権限の棚卸しは、記録だけです）。');
+      if (!ONCE_PER_YEAR_STEPS.includes(run.step)) throw new DomainError('validation', 'この記録は取り消せません。');
       const now = deps.clock();
       // A completed run, or one cut off half way (its record holds what it made so far).
       const claimed = run.status === 'undone' ? null : store.claimUndo(run.id, now);

@@ -33,7 +33,7 @@ export function SignaturePanel({ onAvailable }: { onAvailable?: (available: bool
   return (
     <section className="admin signature-settings" aria-labelledby="signature-title" data-testid="signature-settings">
       <h3 id="signature-title">署名</h3>
-      <p className="hint">メールと公式LINE の送信画面で、本文の最後に最初から入る署名です。送信する前に本文の中で書き換えることもできます。</p>
+      <p className="hint">メールと公式LINE の本文の最後に、最初から入る署名です。</p>
       <LoadStatus loader={loader} what="署名" compact />
       {/* The person's own mail signatures (2026-12-07); an older server sends none and the list is not shown. */}
       {data?.presets && <SignaturePresets view={data} onSaved={setSaved} />}

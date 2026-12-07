@@ -112,7 +112,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
       戻る
     </button>
   );
-  const linkedNote = data.link ? '明細の行と結び付いているので、取り消せません（先に明細との結び付けを解除します）。' : null;
+  const linkedNote = data.link ? '明細の行と結び付いているため、取り消せません。先に明細との結び付けを解除してください。' : null;
   const blockedNote = t.editableHere ? null : t.editElsewhere;
   const closed = data.closedThrough && (t.date <= data.closedThrough || t.accrualDate <= data.closedThrough) ? data.closedThrough : null;
 

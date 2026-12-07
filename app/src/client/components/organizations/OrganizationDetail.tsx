@@ -257,11 +257,11 @@ export function OrganizationDetail({
       <section aria-labelledby="org-mail-title">
         <h3 id="org-mail-title">関係するメール</h3>
         {!meta.mail.readable ? (
-          <p className="hint">メールを読む権限がないため、ここには出ません（メールの画面で読める人が見られます）。</p>
+          <p className="hint">メールを閲覧する権限がありません。</p>
         ) : org.contactEmail ? (
           threads ? (
             threads.threads.length === 0 ? (
-              <p className="hint">{threads.address} のメールは見つかりませんでした（先頭 10 件まで、あなたが読めるメールの中で検索しています）。</p>
+              <p className="hint">{threads.address} のメールは見つかりませんでした。</p>
             ) : (
               <ul className="orgs-mail-list">
                 {threads.threads.map((t) => (
@@ -317,7 +317,7 @@ export function OrganizationDetail({
       {detail.canAdminister &&
         (confirmDelete ? (
           <div className="status warning" role="group" aria-label="団体の削除の確認">
-            <span>この団体を削除します。削除すると戻せません（履歴の記録は残ります）。</span>
+            <span>この団体を削除します。削除すると元に戻せません。</span>
             <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
               削除する
             </button>
@@ -449,7 +449,7 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
       const latest = await api<OrgDetailResponse>('GET', `/api/organizations/${encodeURIComponent(initial.id)}`);
       setVersion(latest.org.version);
       setConflict(false);
-      setFormError('最新の版を読み込みました。入力は残してあります。保存すると、今の入力で上書きします（ほかの人の変更は、今の入力と同じ項目なら消えます）。');
+      setFormError('最新の版を読み込みました。保存すると、同じ項目のほかの人の変更は今の入力で上書きされます。');
     } catch (err) {
       setFormError(`最新の内容を読み込めませんでした（${failure(err).message}）。`);
     }
@@ -631,7 +631,7 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
             {contactState === 'searching' && <p className="hint" role="status">検索中…</p>}
             {contactState === 'done' && contactHits.length === 0 && !contactError && (
               <p className="hint" role="status">
-                見つかりません。連絡先に先に登録してください（連絡先タブ）。
+                見つかりません。先に連絡先に登録してください。
               </p>
             )}
             {contactHits.length > 0 && (

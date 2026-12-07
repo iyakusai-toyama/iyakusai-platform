@@ -128,9 +128,9 @@ const REFUSALS: Record<WriteRefusal, { code: 'conflict' | 'validation'; message:
   not_void: { code: 'conflict', message: 'この請求は取り消されていません。再読み込みしてください。' },
   has_payments: { code: 'conflict', message: '確定した入金がある請求は取り消せません。先に入金の確定を解除してください。' },
   number_taken: { code: 'conflict', message: 'この請求番号は同じ年度にもうあります。別の番号にするか、空にして自動の番号にしてください。' },
-  deposit_taken: { code: 'conflict', message: '選んだ入金は、ほかの請求に充てられています（1 つの入金は 1 つの請求にだけ充てられます）。' },
+  deposit_taken: { code: 'conflict', message: '選んだ入金は、ほかの請求に充てられています。' },
   // A conflict (409): someone set the deposit aside or took its import back since the screen was read; it reloads.
-  deposit_unusable: { code: 'conflict', message: '選んだ入金が見つからないか、ほかの人が照合の対象外にしたか取り込みを取り消しました。' },
+  deposit_unusable: { code: 'conflict', message: '選んだ入金は、ほかの人の操作で使えなくなりました。' },
   nothing_to_confirm: { code: 'validation', message: '確定する入金を選んでください。' },
   not_allocated: { code: 'conflict', message: 'その入金はこの請求に充てられていません。再読み込みしてください。' },
 };
@@ -220,7 +220,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
   if (!opened) {
     const unavailable = async (request: FastifyRequest) => {
       member(request);
-      throw new HttpError(503, { error: 'payments_unavailable', message: '会計の保存ファイルを開けませんでした。システム課に連絡してください（団体やメールなどほかの機能は使えます）。' });
+      throw new HttpError(503, { error: 'payments_unavailable', message: '会計を開けませんでした。システム課に連絡してください。' });
     };
     app.all('/api/payments', unavailable);
     app.all('/api/payments/*', unavailable);
@@ -498,7 +498,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const input = checked(() => validateInvoice(body.invoice));
     if (!orgs) throw new HttpError(503, { error: 'organizations_unavailable', message: '団体の台帳を開けないため、請求を作成できません。システム課に連絡してください。' });
     const org = orgs.get(input.orgId);
-    if (!org) throw new DomainError('validation', '請求先の団体が見つかりません（削除された可能性があります）。団体を選び直してください。', { field: 'orgId' });
+    if (!org) throw new DomainError('validation', '請求先の団体が見つかりません。団体を選び直してください。', { field: 'orgId' });
     const existing = store.invoicesOfOrg(org.id).find((i) => stateOf(i) !== 'void');
     if (existing && body.allowAnother !== true) {
       throw new DomainError('conflict', `この団体には請求 ${existing.number} がもうあります。2 つ目の請求として作成するときは「追加の請求として作成する」に印を付けてください。`, { field: 'orgId', invoiceId: existing.id });
@@ -636,11 +636,11 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
 
   const bankAvailability = (): BankStatementAvailability => {
     const bank = deps.bank;
-    if (!bank) return { available: false, environmentLabel: null, message: '銀行の連携が設定されていません（設定 →「銀行の連携」）。' };
+    if (!bank) return { available: false, environmentLabel: null, message: '銀行の連携が設定されていません。' };
     const label = BANK_ENVIRONMENT_LABELS[bank.config.environment];
     const state = bank.status().state;
     if (state === 'connected') return { available: true, environmentLabel: label, message: null };
-    return { available: false, environmentLabel: label, message: state === 'disconnected' ? '銀行とまだ接続していません。権限管理者が 設定 →「銀行の連携」からつなぎます。' : '銀行との接続が切れています。権限管理者が 設定 →「銀行の連携」からつなぎ直します。' };
+    return { available: false, environmentLabel: label, message: state === 'disconnected' ? '銀行とまだ接続していません。権限管理者に依頼してください。' : '銀行との接続が切れています。権限管理者に再接続を依頼してください。' };
   };
 
   app.get('/api/payments/statements/bank', async (request): Promise<BankStatementAvailability> => {
@@ -706,7 +706,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
       const n = (seen.get(key) ?? 0) + 1;
       seen.set(key, n);
       if ((stored.get(key) ?? 0) >= n) {
-        out.push({ line, action: 'duplicate', bookedOn: result.bookedOn, description: result.description, amountYen: result.amountYen, reason: 'すでに取り込んだ入金です（日付・摘要・金額・残高が同じ）' });
+        out.push({ line, action: 'duplicate', bookedOn: result.bookedOn, description: result.description, amountYen: result.amountYen, reason: 'すでに取り込んだ入金です' });
         continue;
       }
       out.push({ line, action: 'new', bookedOn: result.bookedOn, description: result.description, amountYen: result.amountYen, reason: '' });
@@ -804,11 +804,11 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     if (body.userId !== undefined) {
       const person = deps.people.lookup(body.userId);
       // Taking a permission away needs no current account (someone who left can still lose it).
-      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか、会計の権限を付与できません（臨時スタッフには付けられません）。');
+      if (body.on && (!person || !isCommitteeAccount(person))) throw new DomainError('validation', 'このアカウントは見つからないか臨時スタッフのため、会計の権限を付与できません。');
       target = { kind: 'user', id: body.userId };
     } else {
       const name = body.department!;
-      if (body.on && !accessView().departments.includes(name)) throw new DomainError('validation', 'この部局には今、委員がいません（Discord のロールで部局が決まります）。');
+      if (body.on && !accessView().departments.includes(name)) throw new DomainError('validation', 'この部局には今、委員がいません。');
       target = { kind: 'department', id: name };
     }
     const result = store.setAccess(body.expectedRevision, target, body.permission, body.on, user.id, deps.clock());

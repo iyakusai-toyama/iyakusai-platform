@@ -188,7 +188,7 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await detail.getByRole('button', { name: '編集' }).click();
   await detail.getByLabel('件名').fill('【医薬祭】協賛のお願い');
   await detail.getByRole('button', { name: '修正を保存' }).click();
-  await expect(detail.getByTestId('approval-message')).toHaveText('修正を保存しました。内容を確認してから、承認して送信できます。');
+  await expect(detail.getByTestId('approval-message')).toHaveText('修正を保存しました。');
   await expect(detail.getByTestId('approval-changed')).toContainText('校閲者が修正した項目：件名');
   await expect(detail.getByRole('heading', { name: '【医薬祭】協賛のお願い' })).toBeVisible();
 
@@ -355,7 +355,7 @@ test('the grants screen sets 承認必須 for the picked people in every mailbox
   await bulk.getByRole('button', { name: '承認必須を設定' }).click();
   const result = bulk.getByTestId('approval-bulk-result');
   await expect(result).toContainText('2 人の承認必須を設定しました（問い合わせ・協賛・計 3 件）。');
-  await expect(result).toContainText('設定しなかったもの：送信権限の無い 1 件（もともと承認を通ります）。');
+  await expect(result).toContainText('設定しなかったもの：送信権限の無い 1 件。');
   await expect(panel.getByLabel(`${ME} さんの承認必須`)).toBeChecked();
   await expect(panel.getByLabel(`${HANAKO} さんの承認必須`)).toBeChecked();
   await page.screenshot({ path: '.tmp/mail-approval-bulk-desktop.png', fullPage: true });

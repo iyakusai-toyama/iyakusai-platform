@@ -188,7 +188,7 @@ export interface SignatureRouteDeps {
  */
 export function registerSignatureRoutes(app: FastifyInstance, store: SignatureStore | null, deps: SignatureRouteDeps): void {
   const opened = (): SignatureStore => {
-    if (!store) throw new HttpError(503, { error: 'signature_unavailable', message: '署名の設定ファイルを読み込めないため、署名の設定は使えません（送信はできます）。' });
+    if (!store) throw new HttpError(503, { error: 'signature_unavailable', message: '署名の設定を開けません。メールの送信はできます。' });
     return store;
   };
 

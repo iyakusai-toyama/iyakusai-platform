@@ -173,7 +173,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   if (!opened) {
     const unavailable = async (request: FastifyRequest) => {
       member(request);
-      throw new HttpError(503, { error: 'books_unavailable', message: '会計の帳簿の保存ファイルを開けませんでした。システム課に連絡してください（ほかの機能は使えます）。' });
+      throw new HttpError(503, { error: 'books_unavailable', message: '会計の帳簿を開けませんでした。システム課に連絡してください。' });
     };
     app.all('/api/books', unavailable);
     app.all('/api/books/*', unavailable);
@@ -819,7 +819,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const body = deps.parse(z.strictObject({ fiscalYear: z.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), expectedCount: z.number().int().min(1) }), request.body);
     const plan = exportPlan(body.fiscalYear, body.to ?? null);
     if (plan.count === 0) throw new DomainError('validation', '弥生へ書き出す仕訳がありません（すべて書き出し済みです）。');
-    if (plan.count !== body.expectedCount) throw new DomainError('conflict', '書き出す仕訳の数が変わりました（ほかの人が記帳しました）。再読み込みしてから、もう一度書き出してください。');
+    if (plan.count !== body.expectedCount) throw new DomainError('conflict', '書き出す仕訳の数が変わりました。再読み込みしてから、もう一度書き出してください。');
     if (plan.unencodable.length > 0) throw new DomainError('validation', `弥生が読めない文字があります（${plan.unencodable.map((u) => `${u.number} の${u.field}「${u.chars}」`).join('、')}）。仕訳を修正してから書き出してください。`);
     if (plan.rows > BOOKS_LIMITS.yayoiRows) throw new DomainError('validation', `一度に書き出せるのは ${BOOKS_LIMITS.yayoiRows} 行までです。日付で区切って書き出してください。`);
     const b = books();

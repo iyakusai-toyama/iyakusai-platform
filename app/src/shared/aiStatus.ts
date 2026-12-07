@@ -84,7 +84,7 @@ export function aiStatusView(ai: AssistantAiStatus | null | undefined, nowMs: nu
   const model = ai.modelLabel ?? ai.model ?? '不明なモデル';
   const base = { model, route: 'OpenCode Go', windows, readAt, changed: changedText(ai, now) };
   if (windows.length === 0) {
-    return { ...base, level: 'unknown', note: '残り枠をまだ読めていません。OpenCode のコンソールで確かめてください。' };
+    return { ...base, level: 'unknown', note: '残り枠をまだ読めていません。OpenCode のコンソールで確認してください。' };
   }
   const stopped = windows.find((w) => w.level === 'stopped');
   if (stopped) {

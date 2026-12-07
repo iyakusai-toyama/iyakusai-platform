@@ -221,7 +221,7 @@ export function replyDraft(options: MailSendOptions, receipt: ReceiptView, mode:
     ...(group ? { viaGroupAddress: group } : {}),
     ...(group && to.length === 0
       ? {
-          notice: `元のメールはグループ（${receipt.from.address}）を通って届いたため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください（グループのアドレスに返すと委員会に戻るだけで、相手には届きません）。`,
+          notice: `元のメールはグループ（${receipt.from.address}）経由のため、差出人のアドレスが分かりません。宛先に相手のアドレスを入力してください。`,
         }
       : {}),
   };

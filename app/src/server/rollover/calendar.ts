@@ -49,7 +49,7 @@ export function planCalendar(store: CalendarStore, req: CalendarPreviewRequest, 
     if (rule === 'same-date' && d.date.slice(5) === '02-29' && toDate.slice(5) === '02-28') notes.push('2月29日は、この年にないので2月28日にしました');
     if (toDate < today) notes.push('この日付はもう過ぎています');
     if (d.date < source.from) {
-      items.push({ ...base, toDate: d.date, action: 'skip', reason: `${d.date.slice(0, 4)}年に登録した毎年の予定で、${targetYear}年にもそのまま表示されます（引き継がなくても出ます）`, notes: [] });
+      items.push({ ...base, toDate: d.date, action: 'skip', reason: `${d.date.slice(0, 4)}年に登録した毎年の予定で、${targetYear}年にもそのまま表示されます`, notes: [] });
       continue;
     }
     if (skip.has(row.id)) {
@@ -122,7 +122,7 @@ export function applyCalendar(store: CalendarStore, rollover: RolloverStore, run
     const flipped = store.update(original.id, original.version, { ...original.data, yearly: false }, actorId, now);
     const versionAfter = flipped !== null && flipped !== 'conflict' ? flipped.version : null;
     rollover.addItem(run.id, { kind: 'event', sourceId: original.id, madeId, name: original.data.title, data: { fromDate: original.data.date, toDate: copy.toDate, rule: copy.rule, flipOnly: copy.flipOnly, sourceVersionAfter: versionAfter } });
-    if (versionAfter === null) skipped.push({ name: original.data.title, reason: '元の予定の「毎年」を解除できませんでした（ほかの人が同時に変更しました）。カレンダーで確認してください' });
+    if (versionAfter === null) skipped.push({ name: original.data.title, reason: '元の予定の「毎年」を解除できませんでした。カレンダーで確認してください' });
     else made.push(original.data.title);
   }
   const counts = { made: made.length, skipped: skipped.length, excluded: plan.counts.excluded };

@@ -2,7 +2,6 @@ import type { ScreenFinding } from '../../shared/mailScreen';
 
 /** The checks before sending an official LINE message, shown like the mail ones (2026-11-09). */
 export function LineScreenChecks({ findings }: { findings: ScreenFinding[] }) {
-  const warnings = findings.filter((f) => f.level === 'warning').length;
   return (
     <section className="compose-screen" aria-label="送信前のチェック" data-testid="line-screen">
       <h5>送信前のチェック</h5>
@@ -17,7 +16,6 @@ export function LineScreenChecks({ findings }: { findings: ScreenFinding[] }) {
           ))}
         </ul>
       )}
-      {warnings > 0 && <p className="hint">修正するときは「編集に戻る」。このままで良ければ、確認したうえで送信できます。</p>}
     </section>
   );
 }

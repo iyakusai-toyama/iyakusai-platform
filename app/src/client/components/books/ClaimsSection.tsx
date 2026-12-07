@@ -112,7 +112,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
       return (
         <div className="list-empty">
           <p>{year}年度の申請はまだありません。</p>
-          <p className="hint">委員会のために立て替えて払ったものは、上の「立替精算を申請する」から申請すると返金されます。レシートか領収書の写真を付けてください。</p>
+          <p className="hint">委員会のために立て替えたお金は、領収書の写真を添付して申請すると返金されます。</p>
         </div>
       );
     }
@@ -170,7 +170,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
               setPane({ kind: 'claim', id: claim.id });
               setNotice(
                 uploadError
-                  ? `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}。ただし領収書を付けられませんでした（${uploadError}）。下の「写真・PDF を添付」からもう一度付けてください。`
+                  ? `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}が、領収書を添付できませんでした（${uploadError}）。下の「写真・PDF を添付」からもう一度添付してください。`
                   : `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}。会計課が確認すると「返金待ち」になります。`,
               );
             }}
@@ -575,7 +575,7 @@ function ClaimPane({
             reasonForm('差し戻しの理由（申請した人に見えます）', '差し戻す', 'reject', `${c.number} を差し戻しました。`, true)
           ) : (
             <div className="actions">
-              <button type="button" disabled={busy || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に登録しました。「返金待ち」から返金できます。`)} data-testid="claim-approve">
+              <button type="button" disabled={busy || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に登録しました。`)} data-testid="claim-approve">
                 承認して帳簿に登録
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setAsking('reject')}>
@@ -603,14 +603,14 @@ function ClaimPane({
 
       {c.imported && (
         <p className="hint" data-testid="claim-imported-note">
-          アプリで申請する前の立替を、帳簿の仕訳（立替 {c.imported.accrualRef}・返金 {c.imported.paymentRef}）から記録したものです。ここでは取り消せません。修正するときは帳簿の仕訳を修正してください。
+          帳簿の仕訳（立替 {c.imported.accrualRef}・返金 {c.imported.paymentRef}）から記録した過去分のため、ここでは取り消せません。修正は帳簿の仕訳で行ってください。
         </p>
       )}
 
       {me.canEdit && !c.mine && !c.imported && c.state === 'paid' && (
         <section className="pay-section" aria-label="返金の取り消し">
           {asking === 'unpay' ? (
-            reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消しました（返金待ちに戻しました）。`, ledger)
+            reasonForm('取り消しの理由', '返金を取り消す', 'unpay', `${c.number} の返金を取り消し、返金待ちに戻しました。`, ledger)
           ) : (
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setAsking('unpay')}>
@@ -625,7 +625,7 @@ function ClaimPane({
         <section className="pay-section" aria-label="自分の申請">
           {asking === 'withdraw' ? (
             <div className="pay-row-extra">
-              <p>この申請を取り下げます。取り下げた申請は戻せません（もう一度申請はできます）。</p>
+              <p>この申請を取り下げます。取り下げた申請は元に戻せません。</p>
               <div className="actions">
                 <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', { expectedVersion: c.version }, `${c.number} を取り下げました。`)}>
                   取り下げる
@@ -679,7 +679,6 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
     return (
       <div className="list-empty">
         <p>返金待ちの申請はありません。</p>
-        <p className="hint">「確認待ち」で承認した申請がここに並びます。</p>
       </div>
     );
   }
@@ -779,7 +778,7 @@ function PayBack({ data, onOpen, current, onPaid }: { data: Overview; onOpen: (i
         {refunds && (
           <div className="books-transfer">
             {data.refundAvailable === false ? (
-              <span className="hint">返金先を保存する仕組みがサーバーで準備できていないため、総合振込のファイルは作成できません。</span>
+              <span className="hint">総合振込のファイルを作成できません。システム課に連絡してください。</span>
             ) : transferable.length > 0 ? (
               <a className="button secondary" href={`/api/books/claims/transfer-file?claims=${transferable.map((c) => encodeURIComponent(c.id)).join(',')}`} download data-testid="claims-transfer-file">
                 総合振込のファイル（{new Set(transferable.map((c) => c.claimantId)).size} 人・{yen(transferable.reduce((s, c) => s + c.amountYen, 0))}）

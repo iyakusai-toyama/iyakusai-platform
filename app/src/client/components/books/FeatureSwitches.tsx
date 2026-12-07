@@ -51,7 +51,7 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
       <div className="books-report-head">
         <h3 id="features-head">機能の切り替え</h3>
       </div>
-      <p className="hint">作っている途中の機能は「無効」から始まります。使い始めるときに「有効にする」を押してください（記録は消えません）。</p>
+      <p className="hint">準備中の機能は「無効」から始まります。無効にしても記録は消えません。</p>
       {notice && (
         <p className="status ok" role="status">
           {notice}

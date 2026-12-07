@@ -94,7 +94,7 @@ export function AccountingView({
     try {
       await api('POST', `/api/payments/imports/${encodeURIComponent(id)}/remove`, {});
       setRemoving(null);
-      setNotice('取り込みを取り消しました（その取り込みの入金を一覧から削除しました）。');
+      setNotice('取り込みを取り消しました。');
       reload();
     } catch (err) {
       setRemoveError(failureOf(err).message);
@@ -174,7 +174,7 @@ export function AccountingView({
       return data.discrepancies.length > 0 ? (
         <ul className="rows-list pay-rows" aria-label="過不足のある請求">{data.discrepancies.map(invoiceRow)}</ul>
       ) : (
-        empty('過不足のある請求はありません。', <p className="hint">入金済みのうち、入金額が請求額と違うもの（過払い・不足を認めたもの）がここに出ます。</p>)
+        empty('過不足のある請求はありません。', <p className="hint">入金済みのうち、入金額が請求額と違うものがここに出ます。</p>)
       );
     }
     if (data.unmatched.length > 0) {
@@ -188,12 +188,9 @@ export function AccountingView({
     return empty(
       '照合できていない入金はありません。',
       me.canConfirm && data.imports.length === 0 ? (
-        <>
-          <p className="hint">銀行の入出金明細（CSV）を取り込むと、入金がここに並びます。</p>
-          <button type="button" onClick={() => open({ kind: 'import' })}>
-            明細を取り込む
-          </button>
-        </>
+        <button type="button" onClick={() => open({ kind: 'import' })}>
+          明細を取り込む
+        </button>
       ) : undefined,
     );
   };
@@ -259,7 +256,7 @@ export function AccountingView({
             reload();
             setPane({ kind: 'none' });
             setTab('unmatched');
-            setNotice(added > 0 ? `${added} 件の入金を取り込みました。「照合できていない入金」から請求に充てられます。` : '新しい入金はありませんでした。');
+            setNotice(added > 0 ? `${added} 件の入金を取り込みました。` : '新しい入金はありませんでした。');
           }}
           onCancel={() => setPane({ kind: 'none' })}
         />
@@ -308,7 +305,7 @@ export function AccountingView({
           )}
         </div>
       </div>
-      {!me.canConfirm && <p className="hint">見る権限だけがあります。請求を作成する・入金を確定するのは「請求と入金の確定」の権限がある人です。</p>}
+      {!me.canConfirm && <p className="hint">閲覧の権限だけがあります。請求の作成と入金の確定には「請求と入金の確定」の権限が必要です。</p>}
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -342,7 +339,7 @@ export function AccountingView({
           <div className="pay-list">
             {tab === 'unpaid' && overdue > 0 && (
               <p className="hint">
-                期限を過ぎた請求が {overdue} 件あります（先頭に並べています）。今日は {data.today} です。
+                期限を過ぎた請求が {overdue} 件あります。
               </p>
             )}
             {list()}
@@ -398,7 +395,7 @@ export function AccountingView({
               )}
               <details>
                 <summary>CSV に書き出す</summary>
-                <p className="hint">表計算ソフトで開ける形（UTF-8・BOM 付き）です。金額や振込人の名前が入るので、会計の外に送らないでください。</p>
+                <p className="hint">金額や振込人の名前が入るため、会計の外に送らないでください。</p>
                 <div className="actions">
                   <a className="button secondary" href={`/api/payments/export.csv?fiscalYear=${shownYear}&what=invoices`} download>
                     {shownYear}年度の請求と入金

@@ -121,11 +121,13 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
   const [hiddenPeople, setHiddenPeople] = useState<ReadonlySet<string>>(() => new Set());
   const busyData = availability.data?.enabled ? availability.data : null;
   const busyPeople: AvailabilityPerson[] = busyData && showBusy ? busyData.people.filter((p) => !hiddenPeople.has(p.userId)) : [];
-  /** Who is busy on the day and who is known to be free (only days that were read: today to the last day read). */
+  // The first day read: two months back since 2026-12-08 (an older server read from today and does not say).
+  const busyFrom = busyData?.coveredFrom ?? today;
+  /** Who is busy on the day and who is known to be free (only days that were read: the first to the last day read). */
   const busyOn = (date: string): { busy: BusyLine[]; free: string[] } => {
     const busy: BusyLine[] = [];
     const free: string[] = [];
-    if (!busyData || date < today || date > busyData.coveredTo) return { busy, free };
+    if (!busyData || date < busyFrom || date > busyData.coveredTo) return { busy, free };
     for (const p of busyPeople) {
       if (!showsBusy(p.state)) continue;
       const day = p.days.find((d) => d.date === date);
@@ -289,7 +291,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
                   {p.self ? '（自分）' : ''}
                 </label>
               ))}
-              <span className="hint">{dateLabel(busyData.coveredTo)} まで。それより先と、今日より前は出ません。</span>
+              <span className="hint">{dateLabel(busyFrom)}から{dateLabel(busyData.coveredTo)}まで。それより前と先は出ません。</span>
             </>
           )}
           {busyPeople

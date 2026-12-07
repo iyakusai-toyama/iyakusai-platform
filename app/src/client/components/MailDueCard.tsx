@@ -26,7 +26,7 @@ function EntryLine({ entry, today, onOpenThread }: { entry: MailDueEntry; today:
         {entry.mailboxName}・{when}
         {entry.overdue ? '（期限を過ぎています）' : ''}
       </span>
-      {entry.kind === 'reply' && entry.overdue && <span className="hint"> 電話などで、相手に届いているかを確認することを考えてください。</span>}
+      {entry.kind === 'reply' && entry.overdue && <span className="hint"> 届いているか、電話などで相手に確認してください。</span>}
     </li>
   );
 }
