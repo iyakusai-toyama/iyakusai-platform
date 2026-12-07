@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { followHeadRoom } from '../headRoom';
 import type { NavBuiltItem, NavKey } from '../navLayout';
 import { nextTheme, storeTheme, THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
@@ -142,9 +143,15 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
     const tab = ul?.querySelector<HTMLElement>('a[aria-current="page"]');
     if (ul && tab) showInRow(ul, tab);
   }, [current, shown]);
+  // Room under the end of the panes that scroll on their own, on every screen that has the tabs (../headRoom.ts).
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const screen = nav.current?.parentElement;
+    return screen ? followHeadRoom(screen) : undefined;
+  }, []);
 
   return (
-    <nav className="global-nav" aria-label="機能">
+    <nav ref={nav} className="global-nav" aria-label="機能">
       <ul ref={row}>
         {entries.map((entry) => (
           <li key={entry.key}>

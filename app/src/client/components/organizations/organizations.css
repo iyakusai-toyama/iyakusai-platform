@@ -15,6 +15,8 @@
 @media (min-width: 901px) {
   /* --tabs-h (the row of tabs at the top): as for .list-pane and .detail-pane in styles.css. */
   .orgs-list-pane { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
+  /* Room under the end (--head-room, at --tabs-h in styles.css). */
+  .orgs-list-pane::after { content: ''; display: block; flex: none; height: var(--head-room, 60px); }
   .orgs-detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h)); }
 }
 .orgs-full { padding: 16px 20px 48px; min-width: 0; }

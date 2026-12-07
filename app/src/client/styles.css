@@ -256,7 +256,11 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: not-allo
 :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
 /* --tabs-h: what the row of tabs keeps at the top of the screen while the page scrolls. What sticks below it (the
    lists, the settings' own list) takes its place from this, not from a number of its own. The row is one line on
-   every width (2026-12-05): 53px, and 61px where the labels sit under their icons (900px and narrower). */
+   every width (2026-12-05): 53px, and 61px where the labels sit under their icons (900px and narrower).
+   A pane that sticks under the row and scrolls on its own (as tall as the window less the row) reaches below the
+   window until the header above has scrolled away: an ::after beside its rule adds --head-room under its end, how
+   far that is, so its last lines show without scrolling the page first (2026-12-07, src/client/headRoom.ts measures
+   it on each pane; 60px, the header alone, until then). */
 :root { --tabs-h: 53px; }
 html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .hint { color: var(--muted); font-size: 14px; margin: 4px 0; }
@@ -529,7 +533,11 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 @media (max-width: 860px) { .minutes-columns { grid-template-columns: minmax(0, 1fr); } }
 /* Side by side, the AI's items scroll inside a column no taller than the window and stay in view: a long list (dozens of
    items to check) no longer pushes the transcript far below the editor (2026-11-10). */
-@media (min-width: 861px) { .minutes-columns > .minutes-ai { position: sticky; top: calc(var(--tabs-h) + 8px); max-height: calc(100dvh - var(--tabs-h) - 24px); overflow: auto; overscroll-behavior: contain; } }
+@media (min-width: 861px) {
+  .minutes-columns > .minutes-ai { position: sticky; top: calc(var(--tabs-h) + 8px); max-height: calc(100dvh - var(--tabs-h) - 24px); overflow: auto; overscroll-behavior: contain; }
+  /* Room under the end (--head-room, at --tabs-h at the top of this file). */
+  .minutes-columns > .minutes-ai::after { content: ''; display: block; flex: none; height: var(--head-room, 60px); }
+}
 .minutes-columns .panel { padding: 12px 14px; }
 .minutes-columns h3 { margin: 0 0 8px; font-size: 16px; }
 .minutes-columns h4 { margin: 12px 0 4px; font-size: 15px; }
@@ -798,6 +806,9 @@ button.small, .button.small { min-height: 32px; padding: 4px 12px; }
 .sidebar { background: var(--surface-sunken); border-right: 1px solid var(--line); padding: 16px 8px; }
 @media (min-width: 901px) {
   .sidebar, .list-pane { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
+  /* Room under the end (--head-room, at --tabs-h above). A spacer, not padding: the panes' paddings differ from screen
+     to screen (.mail-ui > .sidebar). */
+  .sidebar::after, .list-pane::after { content: ''; display: block; flex: none; height: var(--head-room, 60px); }
   .detail-pane { min-height: calc(100dvh - 60px - var(--tabs-h)); }
 }
 .sidebar-title { font-size: 14px; color: var(--muted); margin: 0 8px 8px; font-weight: 700; }
