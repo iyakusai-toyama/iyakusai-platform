@@ -97,7 +97,7 @@ export async function sendRecording(file: File, onState: (s: UploadState) => voi
           a.status,
           null,
           sent > 0
-            ? `通信が ${WAIT_MS / 60_000} 分つながらなかったので、送信を停止しました。送信した分（${mb(sent)} / ${mb(file.size)}）はサーバーに残っています。つながってから、同じファイルでもう一度「取り込む」を押すと続きから送信します。`
+            ? `通信が ${WAIT_MS / 60_000} 分つながらないため、送信を停止しました。つながってから同じファイルで「取り込む」を押すと、続きから送信します。`
             : '通信がつながらないため、録音ファイルを送信できませんでした。通信状態を確認してから、もう一度「取り込む」を押してください。',
         );
       }
@@ -161,5 +161,3 @@ export async function sendRecording(file: File, onState: (s: UploadState) => voi
   }
   return uploadId;
 }
-
-const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;

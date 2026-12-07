@@ -15,7 +15,7 @@ function Changes({ before, after }: { before: string; after: string }) {
     <ul className="minutes-diff" aria-label="前の版との違い">
       {changed.map((d, i) => (
         <li key={i} className={d.kind === 'add' ? 'is-add' : 'is-del'}>
-          <span className="minutes-diff-mark">{d.kind === 'add' ? '＋ 足した' : '− 消した'}</span> {d.text || '（空行）'}
+          <span className="minutes-diff-mark">{d.kind === 'add' ? '＋ 追加' : '− 削除'}</span> {d.text || '（空行）'}
         </li>
       ))}
     </ul>

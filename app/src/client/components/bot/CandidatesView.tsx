@@ -101,7 +101,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
     if (isActive(job)) {
       setWatchId(job.id);
       setWatching(id);
-      put(id, { text: 'Bot が処理しています。終わると一覧に反映されます。' });
+      put(id, { text: 'Bot が処理しています。' });
       return;
     }
     put(id, { text: job.result?.message ?? job.error?.message ?? '' });
@@ -143,7 +143,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
   function submitReturn(candidate: AssistantCandidate) {
     const text = cleanText(comment);
     if (!text) {
-      setReturnMessage('差し戻すときは理由（コメント）を入力してください。');
+      setReturnMessage('差し戻すときは理由を入力してください。');
       return;
     }
     if (text.length > ASSISTANT_LIMITS.returnCommentMax) {
@@ -159,7 +159,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
 
   return (
     <div className="bot-candidates">
-      {!enabled && <FeatureOff reason="タスク候補の操作は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
+      {!enabled && <FeatureOff reason="タスク候補の操作は、いまこの Bot では使えません。" />}
       <section className="panel" aria-labelledby="candidates-title">
         <div className="panel-head">
           <h2 id="candidates-title">タスク候補</h2>
@@ -190,10 +190,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
         {list.error && <ErrorLine error={list.error} what="タスク候補の一覧を読み込み" onRetry={list.retry} />}
         {away && <OutcomeLine outcome={away} testId="candidate-notice" what="タスク候補の操作" />}
         {list.data && candidates.length === 0 && (
-          <p className="empty">
-            {VIEW_EMPTY[view]}
-            {screening?.canRun && ' 新着から候補を探すときは「今すぐ抽出する」を押してください。'}
-          </p>
+          <p className="empty">{VIEW_EMPTY[view]}</p>
         )}
         <ul className="bot-candidate-list">
           {candidates.map((c) => {

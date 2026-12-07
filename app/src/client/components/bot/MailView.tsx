@@ -148,9 +148,9 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       {canSend && (
         <section className="panel" aria-labelledby="mail-moved-title" data-testid="mail-moved">
           <h2 id="mail-moved-title">メールの草案は「メール」で依頼できます</h2>
-          {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください（「メール」の送信欄にも出ません）。" />}
+          {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。" />}
           <p className="hint">
-            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を依頼」から、相手と要件を書いて依頼できます。できた草案は、そのまま件名と本文の欄に挿入できます。この画面には、頼んだ草案の記録が残ります。
+            新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を依頼」から依頼できます。
           </p>
           <button type="button" className="primary" onClick={mail?.onCompose} data-testid="mail-compose-open">
             新しいメールを作成
@@ -161,9 +161,9 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
       <section className="panel" aria-labelledby="mail-form-title">
         <h2 id="mail-form-title">メールの草案を作成</h2>
         <p className="hint">
-          相手と要件を書くと、Bot が件名と本文の草案を作ります。メールの送信はしません。
+          Bot が件名と本文の草案を作成します。メールの送信はしません。
         </p>
-        {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
+        {!enabled && <FeatureOff reason="メールの草案は、いまこの Bot では使えません。" />}
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={!enabled || submitting}>
             <label htmlFor="mail-to">相手</label>
@@ -220,7 +220,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
               </summary>
               <label htmlFor="mail-received">返信先のメール本文</label>
               <p className="field-hint" id="mail-received-hint">
-                相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送信するメールなら空のままにします。
+                返信するときは、届いたメールの本文を貼り付けます。
               </p>
               <textarea
                 id="mail-received"
@@ -326,8 +326,7 @@ function MailDraftView({ text, bcc, onUse }: { text: string; bcc: string | null;
             この草案でメールを作成
           </button>
           <p className="hint">
-            「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を依頼」から依頼し直します）。
-            宛先・【 】の箇所を確認してから、委員会のアドレスで送信できます（送信する前に確認の画面が出ます）。
+            「メール」の「メールを送信」に、新しいメールとして件名と本文が入ります。宛先・【 】の箇所を確認してから送信してください。
           </p>
         </div>
       )}

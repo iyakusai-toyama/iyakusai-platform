@@ -73,7 +73,7 @@ export function DocView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
       )}
       <section className="panel" aria-labelledby="doc-form-title">
         <h2 id="doc-form-title">文書を作成</h2>
-        {!enabled && <FeatureOff reason="文書の作成は、いまこの Bot では使えません。Bot の設定が済むまでお待ちください。" />}
+        {!enabled && <FeatureOff reason="文書の作成は、いまこの Bot では使えません。" />}
         <form className="bot-form" onSubmit={submit} noValidate>
           <fieldset disabled={!enabled || submitting}>
             <label htmlFor="doc-type">種類</label>
