@@ -120,7 +120,7 @@ test('mail: the mail being answered is under 詳細; over the limit it is refuse
   await page.getByTestId('mail-purpose').fill('質問への回答');
   await details.locator('summary').click();
   await expect(page.getByLabel('返信先のメール本文')).toBeVisible();
-  await expect(page.locator('#mail-received-hint')).toHaveText('相手から届いたメールに返信するときは、本文をここに貼り付けます。新しく送信するメールなら空のままにします。');
+  await expect(page.locator('#mail-received-hint')).toHaveText('返信するときは、届いたメールの本文を貼り付けます。');
   const long = 'あ'.repeat(801);
   await page.getByTestId('mail-received').fill(long);
   await expect(page.locator('#mail-received-count')).toHaveText('801／800字');

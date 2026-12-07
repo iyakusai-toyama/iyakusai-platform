@@ -85,7 +85,7 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
       <div className="page-head">
         <div>
           <h1 id="bot-title">Bot</h1>
-          <p className="hint">IyakusaiBot の機能を、この画面から使えます。結果や通知は Discord にも届きます。</p>
+          <p className="hint">結果や通知は Discord にも届きます。</p>
         </div>
       </div>
       <nav className="bot-sections" aria-label="Bot の機能">
@@ -110,7 +110,7 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
       {!isMinutes && meta.loading && <LoadStatus loader={meta} what="Bot の状態" compact />}
       {failure && isBotDisabled(failure) && (
         <p className="status error" role="alert" data-testid="bot-disabled">
-          Bot 機能は、このサーバーでは有効になっていません。管理者に設定を確認してもらってください。
+          Bot 機能は有効になっていません。管理者に連絡してください。
         </p>
       )}
       {failure && !isBotDisabled(failure) && failure.status === 403 && (
@@ -122,7 +122,7 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
       {meta.data && <AiStatus ai={meta.data.ai} canSwitch={meta.data.isAdmin} botAlive={meta.data.bot.alive} />}
       {!isMinutes && meta.data && !meta.data.bot.alive && (
         <p className="banner banner-warning" role="status" data-testid="bot-not-alive">
-          Bot が応答していません（Discord の Bot が止まっている可能性）。依頼は受け付けられ、Bot が動き出すと順に処理されます。
+          Bot が応答していません。依頼は、Bot が動き出すと順に処理されます。
         </p>
       )}
       {!isMinutes && meta.data && !meta.data.bot.alive && <PendingJobs openedJobId={jobId} />}
