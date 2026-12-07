@@ -172,6 +172,7 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261130-v31-print-tab',
       'iyakusai-rental-shell-20261204-v32-one-worker',
       'iyakusai-rental-shell-20261205-v33-nav-flat',
+      'iyakusai-rental-shell-20261207-v34-wording',
     ]).not.toContain(cache);
   });
 });

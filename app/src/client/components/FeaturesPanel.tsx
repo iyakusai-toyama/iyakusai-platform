@@ -41,7 +41,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
       const next = await api<RentalSwitchResponse>('PUT', SWITCH_URL, { enabled });
       setSaved(next);
       setConfirm(false);
-      setMessage({ text: enabled ? '物品貸出を再開しました。タブとホームの欄が戻ります。' : '物品貸出を止めました。ほかの人の画面からは、開き直したときにタブとホームの欄が消えます。', error: false });
+      setMessage({ text: enabled ? '物品貸出を再開しました。タブとホームの欄が戻ります。' : '物品貸出を停止しました。ほかの人の画面からは、開き直したときにタブとホームの欄が消えます。', error: false });
       onChanged();
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });
@@ -53,7 +53,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
   return (
     <section className="admin features" aria-labelledby="features-title" data-testid="features">
       <h3 id="features-title">使う機能</h3>
-      <p className="hint">しばらく使わない機能は止めておけます。止めた機能はタブとホームから消え、その画面と操作も使えなくなります。記録と権限は消えないので、再開すれば元どおりに使えます。</p>
+      <p className="hint">しばらく使わない機能は停止しておけます。停止した機能はタブとホームから消え、その画面と操作も使えなくなります。記録と権限は消えないので、再開すれば元どおりに使えます。</p>
       <LoadStatus loader={loader} what="使う機能" compact />
       {message && (
         <p className={`status ${message.error ? 'error' : 'ok'}`} role={message.error ? 'alert' : 'status'} data-testid="features-message">
@@ -79,14 +79,14 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
             ) : confirm ? (
               <div className="status warning" role="alert">
                 <p>
-                  止めると、物品貸出のタブとホームの欄が消えます。スマホの貸出・返却の画面、QR ラベルとカードからの読み取り、団体の回収表、返却チェックシートも使えなくなります。台帳・権限・写真は消えません。
+                  停止すると、物品貸出のタブとホームの欄が消えます。スマホの貸出・返却の画面、QR ラベルとカードからの読み取り、団体の回収表、返却チェックシートも使えなくなります。台帳・権限・写真は消えません。
                 </p>
                 {data.loaned + data.review > 0 && (
                   <p>
                     <strong>
                       貸出中 {data.loaned} 件・要確認 {data.review} 件が残っています。
                     </strong>
-                    止めている間は返却も記録できません。
+                    停止している間は返却も記録できません。
                   </p>
                 )}
                 <button type="button" className="danger" disabled={saving} onClick={() => void change(false)}>

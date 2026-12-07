@@ -113,9 +113,9 @@
           </section>
           <section id="workflow-completion" class="workflow-completion" hidden aria-label="処理結果" data-feedback><h2 id="completion-title" tabindex="-1"></h2><p id="completion-item"></p><p id="completion-status" role="status" aria-live="polite"></p><button id="completion-next" class="primary" type="button">次の物品を読み取る</button></section>
         </div>
-        <aside class="queue-panel" aria-labelledby="queue-title"><div class="section-line"><h2 id="queue-title">今回の処理</h2><button id="resend" class="quiet">再送</button></div><div id="queue-summary" class="queue-summary"></div><p id="storage-info" class="small"></p><ol id="queue-list" class="queue-list"></ol><p class="small storage-warning">端末の未送信写真は、ブラウザのデータを消すと失われます。登録済みとDrive保存済みは別に表示します。</p></aside>
+        <aside class="queue-panel" aria-labelledby="queue-title"><div class="section-line"><h2 id="queue-title">今回の処理</h2><button id="resend" class="quiet">再送</button></div><div id="queue-summary" class="queue-summary"></div><p id="storage-info" class="small"></p><ol id="queue-list" class="queue-list"></ol><p class="small storage-warning">端末の未送信写真は、ブラウザのデータを削除すると失われます。登録済みとDrive保存済みは別に表示します。</p></aside>
       </div>
-      <details class="label-panel" hidden><summary>貼付ラベルをまとめて作る</summary><p class="small">名刺サイズ91×55 mm、A4に10枚。1行に「個体コード・物品名・HTTPS URL」をタブ区切りで入力してください。</p><form id="label-form"><label for="label-items">ラベル一覧 <span class="small">最大200個体</span></label><textarea id="label-items" rows="4" spellcheck="false" placeholder="IY-TEST-000001&#9;試験用カード&#9;https://example.com/?iy=IY-TEST-000001"></textarea><div class="label-actions"><button id="label-current" type="button">表示中の物品を追加</button><button class="primary" type="submit">印刷用PDFを作成</button></div><a id="label-download" hidden download="物品ラベル.pdf">PDFを開く・保存する</a><button id="label-export" type="button" hidden>書込み用データを保存</button><p class="small">PDFと書込み用データを同じフォルダーに保存し、印刷したラベルと合わせて使ってください。ラベル作成だけでは物品登録やカード発行は完了しません。</p></form></details>
+      <details class="label-panel" hidden><summary>貼付ラベルをまとめて作成</summary><p class="small">名刺サイズ91×55 mm、A4に10枚。1行に「個体コード・物品名・HTTPS URL」をタブ区切りで入力してください。</p><form id="label-form"><label for="label-items">ラベル一覧 <span class="small">最大200個体</span></label><textarea id="label-items" rows="4" spellcheck="false" placeholder="IY-TEST-000001&#9;試験用カード&#9;https://example.com/?iy=IY-TEST-000001"></textarea><div class="label-actions"><button id="label-current" type="button">表示中の物品を追加</button><button class="primary" type="submit">印刷用PDFを作成</button></div><a id="label-download" hidden download="物品ラベル.pdf">PDFを開く・保存する</a><button id="label-export" type="button" hidden>書込み用データを保存</button><p class="small">PDFと書込み用データを同じフォルダーに保存し、印刷したラベルと合わせて使ってください。ラベル作成だけでは物品登録やカード発行は完了しません。</p></form></details>
       </div>
       <section id="info-view" class="info-view" role="tabpanel" aria-labelledby="view-info" hidden>
         <div class="section-line"><h1>団体ごとの物品</h1><div class="info-actions"><button id="info-refresh">更新</button><button id="info-csv">CSVを保存</button><a id="info-print" class="info-print" href="/rental/print" target="_blank" rel="noopener">返却チェックシート</a></div></div>
@@ -150,7 +150,7 @@
     <div class="section-line"><h2 id="correction-title">登録の訂正・取消</h2><button id="correction-close" type="button" class="quiet">閉じる</button></div>
     <p id="correction-item" class="item-code"></p>
     <p id="correction-state" class="correction-state"></p>
-    <p class="small">誤って登録したときに使います。元の記録と写真は消さずに残し、「取消」「訂正」として、この画面の履歴とDriveの台帳シートに記録します。</p>
+    <p class="small">誤って登録したときに使います。元の記録と写真は削除せずに残し、「取消」「訂正」として、この画面の履歴とDriveの台帳シートに記録します。</p>
     <p id="correction-status" class="item-edit-status" role="status" aria-live="polite"></p>
     <button id="correction-reload" type="button" hidden>再読み込み</button>
     <section id="correction-release" class="correction-action" hidden aria-labelledby="correction-release-title">
