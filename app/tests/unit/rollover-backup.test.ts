@@ -23,7 +23,7 @@ it('copies rollover.sqlite3 next to mail.sqlite3 and counts its runs and items',
   const begun = rollover.begin({ step: 'organizations', sourceYear: 2026, targetYear: 2027, planToken: 'synthetic-plan-token', actorId: 'u1', now: '2026-11-04T00:00:00.000Z' });
   if (begun.kind !== 'started') throw new Error('not started');
   rollover.addItem(begun.run.id, { kind: 'organization', sourceId: 'og_0123456789abcdef', madeId: 'og_fedcba9876543210', name: '合成薬局', data: {} });
-  rollover.finish(begun.run.id, '団体 1 件を 2027年度に写した', { made: 1 }, '2026-11-04T00:00:01.000Z');
+  rollover.finish(begun.run.id, '団体 1 件を 2027年度に引き継いだ', { made: 1 }, '2026-11-04T00:00:01.000Z');
   rollover.close();
 
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.resolve('src/server/ops/backup.ts')], {
@@ -36,7 +36,7 @@ it('copies rollover.sqlite3 next to mail.sqlite3 and counts its runs and items',
   expect(manifest.counts).toMatchObject({ 'rollover.runs': 1, 'rollover.run_items': 1 });
   const copy = new RolloverStore(path.join(out, folder!, 'mailbox'));
   try {
-    expect(copy.list()[0]).toMatchObject({ step: 'organizations', status: 'done', summary: '団体 1 件を 2027年度に写した' });
+    expect(copy.list()[0]).toMatchObject({ step: 'organizations', status: 'done', summary: '団体 1 件を 2027年度に引き継いだ' });
     expect(copy.items(begun.run.id)).toHaveLength(1);
   } finally {
     copy.close();

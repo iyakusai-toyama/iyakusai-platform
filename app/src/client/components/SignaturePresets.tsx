@@ -339,7 +339,7 @@ function PresetForm({
       </p>
       {showCopied && (
         <div className="signature-preset-copied">
-          <p className="hint">委員会の標準を写して入れてあります。写した文は、あとで肩書きや委員会の行を変更しても変わりません。</p>
+          <p className="hint">委員会の標準をコピーして入れてあります。コピーした文は、あとで肩書きや委員会の行を変更しても変わりません。</p>
           <button
             type="button"
             className="secondary"

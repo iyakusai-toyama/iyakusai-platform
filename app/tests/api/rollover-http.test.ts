@@ -282,7 +282,7 @@ describe('step 1: organizations', () => {
     orgs.update(copy.id, 1, { ...copy.data, status: '依頼済み' }, EDITOR_A, NOW);
     const undo = await call(ADMIN, 'POST', `/api/rollover/runs/${first.json.run.id}/undo`, {});
     expect(undo.json.removed).toEqual(['合成薬局']);
-    expect(undo.json.kept).toEqual([{ name: '合成医療', reason: '写したあとに変更があったため残しました' }]);
+    expect(undo.json.kept).toEqual([{ name: '合成医療', reason: '引き継いだあとに変更があったため残しました' }]);
     expect(orgs.allOfYear(2027).map((r) => r.data.name)).toEqual(['合成医療']);
   });
 
@@ -329,7 +329,7 @@ describe('step 1: organizations', () => {
     const applied = await call(ADMIN, 'POST', '/api/rollover/organizations/apply', { sourceYear: 2026, selection: SPONSORS_DONE, excludeIds: [], planToken: preview.json.planToken });
     expect(applied.status).toBe(200);
     expect(applied.json.made.sort()).toEqual(['合成医療', '合成薬局']);
-    expect(applied.json.run.summary).toBe('団体 2 件を 2027年度に写した');
+    expect(applied.json.run.summary).toBe('団体 2 件を 2027年度に引き継いだ');
     const undo = await call(ADMIN, 'POST', `/api/rollover/runs/${cut.id}/undo`, {});
     expect(undo.json.removed.sort()).toEqual(['合成医療', '合成薬局']);
     expect(orgs.allOfYear(2027)).toHaveLength(0);
@@ -457,7 +457,7 @@ describe('step 2: the yearly schedule', () => {
     expect(undo.status).toBe(200);
     // Listed once, as kept; nothing was deleted.
     expect(undo.json.removed).toEqual([]);
-    expect(undo.json.kept).toEqual([{ name: '合成の会場予約', reason: expect.stringContaining('変更されていたため、写した予定を残しました') }]);
+    expect(undo.json.kept).toEqual([{ name: '合成の会場予約', reason: expect.stringContaining('変更されていたため、引き継いだ予定を残しました') }]);
     const copy = calendar.range('2027-01-01', '2027-12-31').find((r) => r.copiedFrom === original.id)!;
     expect(copy.data.yearly).toBe(true);
     expect(calendar.get(original.id)!.data.yearly).toBe(false);
@@ -492,7 +492,7 @@ describe('step 2: the yearly schedule', () => {
     expect(preview.json.done).toMatchObject({ id: begun.run.id, stale: true, canUndo: true });
     const applied = await call(ADMIN, 'POST', '/api/rollover/calendar/apply', { sourceYear: 2026, weekdayIds: [], skipIds: [], planToken: preview.json.planToken });
     expect(applied.status).toBe(200);
-    expect(applied.json).toMatchObject({ made: ['合成の会場予約'], skipped: [], run: { status: 'done', summary: '毎年の予定 1 件を 2027年に写した' } });
+    expect(applied.json).toMatchObject({ made: ['合成の会場予約'], skipped: [], run: { status: 'done', summary: '毎年の予定 1 件を 2027年に引き継いだ' } });
     expect(calendar.range('2027-01-01', '2027-12-31')).toHaveLength(1);
 
     const undo = await call(ADMIN, 'POST', `/api/rollover/runs/${begun.run.id}/undo`, {});

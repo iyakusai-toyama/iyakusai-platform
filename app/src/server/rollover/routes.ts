@@ -111,7 +111,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const undoing = run.status === 'running' && run.undoneAt !== null;
     const running = undoing
       ? stale
-        ? '取り消しが途中で止まりました（「この写しを取り消す」で続きを取り消せます）'
+        ? '取り消しが途中で止まりました（「この引き継ぎを取り消す」で続きを取り消せます）'
         : '取り消しの途中です'
       : stale
         ? `途中で止まりました（${store.items(run.id).length} 件まで記録があります）`
@@ -139,7 +139,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
     const when = dateLabel(jstDate(new Date(run.finishedAt ?? run.startedAt)));
     const message =
       run.status === 'running' && run.undoneAt !== null
-        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。写し直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この写しを取り消す」で続けられます）。`
+        ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、取り消しの途中です。引き継ぎ直すときは、取り消しを終えてから確定してください（途中で止まった取り消しは「この引き継ぎを取り消す」で続けられます）。`
         : run.status === 'running'
           ? `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${nameOf(run.actorId)}さんが実行中です（${when}に開始）。終わってから、記録を確認してください。`
           : `${run.targetYear}年度への「${ROLLOVER_STEP_LABELS[run.step]}」は、${when}に${nameOf(run.actorId)}さんが済ませています（${run.summary}）。やり直すときは、その記録を取り消してから確定してください。`;
@@ -223,7 +223,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
       const plan = planOrganizations(orgs, body, rt.people.nameOf);
       if (plan.planToken !== body.planToken) throw PLAN_CHANGED('団体の内容');
       const now = deps.clock();
-      if (plan.copies.length === 0) nothingToCopy('organizations', plan.targetYear, now, '写す団体がありません。種別と段階を選び直してください。');
+      if (plan.copies.length === 0) nothingToCopy('organizations', plan.targetYear, now, '引き継ぐ団体がありません。種別と段階を選び直してください。');
       const begun = store.begin({ step: 'organizations', sourceYear: plan.sourceYear, targetYear: plan.targetYear, planToken: plan.planToken, actorId: user.id, now });
       if (begun.kind === 'exists') throw alreadyDone(begun.run);
       const { run, response } = applyOrganizations(orgs, store, begun.run, plan, user.id, now);
@@ -250,7 +250,7 @@ export function registerRolloverRoutes(app: FastifyInstance, rt: RolloverRuntime
       const plan = planCalendar(calendar, body, today());
       if (plan.planToken !== body.planToken) throw PLAN_CHANGED('予定の内容');
       const now = deps.clock();
-      if (plan.copies.length === 0) nothingToCopy('calendar', plan.targetYear, now, '写す予定がありません。');
+      if (plan.copies.length === 0) nothingToCopy('calendar', plan.targetYear, now, '引き継ぐ予定がありません。');
       const begun = store.begin({ step: 'calendar', sourceYear: plan.sourceYear, targetYear: plan.targetYear, planToken: plan.planToken, actorId: user.id, now });
       if (begun.kind === 'exists') throw alreadyDone(begun.run);
       const { run, response } = applyCalendar(calendar, store, begun.run, plan, user.id, now);

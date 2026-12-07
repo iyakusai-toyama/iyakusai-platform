@@ -16,7 +16,7 @@ import './rollover.css';
 
 function stepState(state: RolloverStepState): string {
   if (!state.available) return '使えません';
-  if (!state.last) return state.step === 'organizations' || state.step === 'calendar' ? 'まだ写していません' : 'まだ使っていません';
+  if (!state.last) return state.step === 'organizations' || state.step === 'calendar' ? 'まだ引き継いでいません' : 'まだ使っていません';
   return `${RUN_STATUS[state.last.status]}・${fmtDate(state.last.undoneAt ?? state.last.finishedAt ?? state.last.startedAt)}`;
 }
 
@@ -53,7 +53,7 @@ export function RolloverPanel({ onAvailable }: { onAvailable?: (available: boole
         {data && sourceYear !== null && (
           <>
             <div className="rollover-year">
-              <label htmlFor="rollover-year">写す元の年度</label>
+              <label htmlFor="rollover-year">引き継ぐ元の年度</label>
               <select
                 id="rollover-year"
                 value={sourceYear}

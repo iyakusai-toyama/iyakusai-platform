@@ -12,8 +12,8 @@ export const ROLLOVER_STEPS = ['organizations', 'calendar', 'tasks', 'grants', '
 export type RolloverStep = (typeof ROLLOVER_STEPS)[number];
 
 export const ROLLOVER_STEP_LABELS: Record<RolloverStep, string> = {
-  organizations: '団体の台帳を次の年度に写す',
-  calendar: '毎年の予定を次の年度に写す',
+  organizations: '団体の台帳を次の年度に引き継ぐ',
+  calendar: '毎年の予定を次の年度に引き継ぐ',
   tasks: '未完了のタスクを一覧にする',
   grants: '権限の棚卸し',
   handover: '引き継ぎの資料を書き出す',
