@@ -85,7 +85,7 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
                 リセットする
               </button>
               <button type="button" className="secondary" onClick={() => setConfirmReset(false)}>
-                やめる
+                キャンセル
               </button>
             </span>
           ) : (

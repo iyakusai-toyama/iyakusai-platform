@@ -267,7 +267,7 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   const decided = view.getByTestId('conv-pair-J-000910');
   // Still open from before the save (the same pairing keeps its row).
   await expect(decided.locator('details')).toHaveAttribute('open', '');
-  await decided.getByRole('button', { name: '決定を外す（案に戻す）' }).click();
+  await decided.getByRole('button', { name: '決定を解除（案に戻す）' }).click();
   await expect(bar.getByTestId('conv-change-count')).toHaveText('1 件');
   await bar.getByTestId('conv-save-button').click();
   await expect(bar.getByTestId('conv-save-error')).toContainText('ほかの人が先に変更しました');

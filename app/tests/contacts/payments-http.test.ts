@@ -556,7 +556,7 @@ describe('payments: every write is refused without the permission to confirm', (
       ['請求の取り消し', 'POST', `/api/payments/invoices/${inv.id}/void`, { expectedVersion: 2, note: '' }],
       ['取り消しを戻す', 'POST', `/api/payments/invoices/${inv.id}/restore`, { expectedVersion: 2 }],
       ['入金の確定', 'POST', `/api/payments/invoices/${inv.id}/confirm`, { expectedVersion: 2, depositIds: [second!.id] }],
-      ['確定を外す', 'POST', `/api/payments/invoices/${inv.id}/unconfirm`, { expectedVersion: 2, depositIds: [first!.id] }],
+      ['確定を解除', 'POST', `/api/payments/invoices/${inv.id}/unconfirm`, { expectedVersion: 2, depositIds: [first!.id] }],
       ['照合の対象外', 'POST', `/api/payments/deposits/${second!.id}/exclude`, { excluded: true, note: '利息' }],
       ['取り込みの取り消し', 'POST', `/api/payments/imports/${overview.imports[0].id}/remove`, {}],
       ['明細の取り込み', 'POST', '/api/payments/statements/import', { dryRun: false, rows: extra, planToken: plan.planToken }],

@@ -265,7 +265,7 @@ test('a registration being filled in stays when the tab is hidden, with the new 
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
 
   // Without a form, hiding the tab closes the book as before.
-  await form.getByRole('button', { name: 'やめる', exact: true }).click();
+  await form.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await setHidden(page, true);
   await setHidden(page, false);
   await expect(page.getByTestId('vault-locked')).toContainText('画面を離れたため');

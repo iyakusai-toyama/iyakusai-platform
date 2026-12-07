@@ -81,7 +81,7 @@ const FEED_TTL_MS = 10 * 60_000;
 
 /** Two dates of a list request, checked and kept within the range the screen may ask for. */
 function checkedRange(from: string, to: string): { from: string; to: string } {
-  if (!isDateOnly(from) || !isDateOnly(to)) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入れてください。');
+  if (!isDateOnly(from) || !isDateOnly(to)) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入力してください。');
   if (from > to) throw new DomainError('validation', '期間は、始まりより後の日を終わりにしてください。');
   if (daysBetween(from, to) > CALENDAR_LIMITS.rangeDaysMax) throw new DomainError('validation', `一度に表示できる期間は ${CALENDAR_LIMITS.rangeDaysMax} 日までです。`);
   return { from, to };

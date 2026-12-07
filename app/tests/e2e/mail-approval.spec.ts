@@ -185,7 +185,7 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await page.screenshot({ path: '.tmp/mail-approval-review-desktop.png', fullPage: true });
 
   // A change by the reviewer is saved first, and shown as changed.
-  await detail.getByRole('button', { name: '直す' }).click();
+  await detail.getByRole('button', { name: '編集' }).click();
   await detail.getByLabel('件名').fill('【医薬祭】協賛のお願い');
   await detail.getByRole('button', { name: '修正を保存' }).click();
   await expect(detail.getByTestId('approval-message')).toHaveText('修正を保存しました。内容を確かめてから、承認して送信できます。');
@@ -222,9 +222,9 @@ test('the author changes a returned mail in the compose form, keeps its file, an
   await page.goto('/#/all?approval=ar_00000000000000b1');
   const detail = page.getByTestId('approval-detail');
   await expect(detail.getByTestId('approval-return-comment')).toContainText('宛名の敬称を「様」にしてください。');
-  await detail.getByRole('button', { name: '直して出し直す' }).click();
+  await detail.getByRole('button', { name: '修正して再提出' }).click();
 
-  const compose = page.getByRole('region', { name: '差し戻されたメールを直す' });
+  const compose = page.getByRole('region', { name: '差し戻されたメールを修正' });
   await expect(compose.getByTestId('compose-return-comment')).toContainText('宛名の敬称を「様」にしてください。');
   await expect(compose.getByLabel('差出人')).toBeDisabled();
   await expect(compose.getByLabel('件名')).toHaveValue('協賛のお願い');
@@ -341,9 +341,9 @@ test('the grants screen sets 承認必須 for the picked people in every mailbox
   await page.goto('/#/settings/mail');
   const panel = page.getByTestId('mail-access');
   await expect(panel.getByLabel(`${ME} さんを選ぶ`)).toHaveCount(0);
-  await panel.getByRole('button', { name: '承認必須をまとめて付ける・外す' }).click();
+  await panel.getByRole('button', { name: '承認必須をまとめて設定・解除' }).click();
   const bulk = panel.getByTestId('approval-bulk');
-  await expect(bulk.getByRole('button', { name: '承認必須を付ける' })).toBeDisabled();
+  await expect(bulk.getByRole('button', { name: '承認必須を設定' })).toBeDisabled();
   // The department's people through the filter, then everyone shown, in every mailbox the server sends from.
   await panel.getByRole('searchbox', { name: '名前・部局で絞り込み' }).fill('企画部');
   await bulk.getByLabel('表示中の 2 人を選ぶ').check();
@@ -352,9 +352,9 @@ test('the grants screen sets 承認必須 for the picked people in every mailbox
   await panel.getByRole('searchbox', { name: '名前・部局で絞り込み' }).fill('');
   await expect(bulk.getByText('2 人を選んでいます。')).toBeVisible();
   await bulk.getByLabel('送信できる受信箱すべて（2 個）').check();
-  await bulk.getByRole('button', { name: '承認必須を付ける' }).click();
+  await bulk.getByRole('button', { name: '承認必須を設定' }).click();
   const result = bulk.getByTestId('approval-bulk-result');
-  await expect(result).toContainText('2 人の承認必須を付けました（問い合わせ・協賛・計 3 件）。');
+  await expect(result).toContainText('2 人の承認必須を設定しました（問い合わせ・協賛・計 3 件）。');
   await expect(result).toContainText('付けなかったもの：送信権限の無い 1 件（もともと承認を通ります）。');
   await expect(panel.getByLabel(`${ME} さんの承認必須`)).toBeChecked();
   await expect(panel.getByLabel(`${HANAKO} さんの承認必須`)).toBeChecked();

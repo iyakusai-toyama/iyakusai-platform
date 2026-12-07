@@ -1189,7 +1189,7 @@ function AppScreens() {
             )}
           </nav>
           {(approvalEntry || sentEntry || draftsEntry) && !isAdminView && (
-            <nav className="sidebar-sent" aria-label="送ったメール・下書き">
+            <nav className="sidebar-sent" aria-label="送信済みメール・下書き">
               {sentEntry && (
                 <button type="button" className={`nav-item ${sentView ? 'active' : ''}`} aria-current={sentView ? 'page' : undefined} onClick={openSent} data-testid="sent-open">
                   <MailIcon name="sent" />
@@ -1347,7 +1347,7 @@ function AppScreens() {
                 />
               ) : (
                 <div className="detail-placeholder">
-                  <h2>{approvalView ? '依頼を選択' : sentView ? '送ったメールを選択' : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
+                  <h2>{approvalView ? '依頼を選択' : sentView ? '送信済みメールを選択' : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
                   <p>{approvalView ? '一覧から選ぶと、送る内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : draftsView ? '一覧から選ぶと、右下の窓で続きを書けます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
                 </div>
               )}

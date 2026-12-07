@@ -75,7 +75,7 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
           未割当の未完了タスク
         </h2>
         <LoadStatus loader={members} what="委員の名簿" />
-        <p className="people-note">期限が近い順です。{editable ? '担当者を選び、「担当を付ける」を押すと主担当になります。' : '担当を付けられるのは編集者と管理者です。'}</p>
+        <p className="people-note">期限が近い順です。{editable ? '担当者を選び、「担当に設定」を押すと主担当になります。' : '担当を付けられるのは編集者と管理者です。'}</p>
         {unassigned.length === 0 ? (
           <p className="empty">未割当の未完了タスクはありません。</p>
         ) : (
@@ -251,7 +251,7 @@ function UnassignedRow({
               <AssigneeSelect members={members} value={chosen} onChange={setChosen} disabled={busy} />
             </label>
             <button type="submit" disabled={chosen === null || busy}>
-              {busy ? '付けています…' : '担当を付ける'}
+              {busy ? '設定中…' : '担当に設定'}
             </button>
           </form>
         ) : (

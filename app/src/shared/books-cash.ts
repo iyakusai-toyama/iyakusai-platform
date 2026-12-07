@@ -194,7 +194,7 @@ const fail = (field: string | null, message: string): never => {
 const none = (v: unknown) => v === null || v === undefined || v === '';
 
 function day(value: unknown, field: string, label: string): string {
-  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入れてください。`);
+  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入力してください。`);
   return value;
 }
 
@@ -216,7 +216,7 @@ export function validateCashEntry(input: unknown): CashEntryInput {
   if (typeof kind !== 'string' || !(CASH_ENTRY_KINDS as readonly string[]).includes(kind)) return fail('kind', '入金・出金・移動のどれかを選んでください。');
   const k = kind as CashEntryKind;
   const amount = o.amountYen;
-  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > BOOKS_LIMITS.amountMax) return fail('amountYen', '金額は 1 円以上の整数で入れてください。');
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > BOOKS_LIMITS.amountMax) return fail('amountYen', '金額は 1 円以上の整数で入力してください。');
   const out: CashEntryInput = {
     kind: k,
     date: day(o.date, 'date', '日付'),
@@ -254,14 +254,14 @@ export function validateCashCount(input: unknown): CashCountInput {
       const face = Number(key);
       if (!(CASH_DENOMINATIONS as readonly number[]).includes(face)) return fail('denominations', `${key} 円という金種はありません。`);
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > CASH_LIMITS.pieces) {
-        return fail('denominations', `${face.toLocaleString('ja-JP')} 円の枚数は 0 から ${CASH_LIMITS.pieces.toLocaleString('ja-JP')} までの整数で入れてください。`);
+        return fail('denominations', `${face.toLocaleString('ja-JP')} 円の枚数は 0 から ${CASH_LIMITS.pieces.toLocaleString('ja-JP')} までの整数で入力してください。`);
       }
       if (value > 0) denominations[String(face)] = value;
       countedYen += face * value;
     }
   } else {
     const v = o.countedYen;
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > BOOKS_LIMITS.amountMax) return fail('countedYen', '数えた金額を 0 以上の整数で入れてください。');
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > BOOKS_LIMITS.amountMax) return fail('countedYen', '数えた金額を 0 以上の整数で入力してください。');
     countedYen = v;
   }
   if (countedYen > BOOKS_LIMITS.amountMax) return fail('countedYen', '数えた金額が大きすぎます。');
@@ -272,7 +272,7 @@ export function validateCashSettings(input: unknown): { checkYen: number; accoun
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '設定の形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const checkYen = o.checkYen;
-  if (typeof checkYen !== 'number' || !Number.isInteger(checkYen) || checkYen < 1 || checkYen > BOOKS_LIMITS.amountMax) return fail('checkYen', '確認が要る金額の境目を 1 円以上の整数で入れてください。');
+  if (typeof checkYen !== 'number' || !Number.isInteger(checkYen) || checkYen < 1 || checkYen > BOOKS_LIMITS.amountMax) return fail('checkYen', '確認が要る金額の境目を 1 円以上の整数で入力してください。');
   if (!Array.isArray(o.accountIds) || o.accountIds.length === 0) return fail('accountIds', '現金の口座を 1 つ以上選んでください。');
   if (o.accountIds.length > CASH_LIMITS.accounts) return fail('accountIds', `現金の口座は ${CASH_LIMITS.accounts} までです。`);
   const ids = o.accountIds.map((id) => accountRef(id, 'accountIds', '現金の口座を選び直してください。'));

@@ -373,7 +373,7 @@ test('tasks: several departments at once, chosen over the list, with no further 
   await expect(panel).toBeHidden();
   // Nothing chosen: the list says so and offers every department.
   await toggle.click();
-  await panel.getByRole('button', { name: 'すべて外す' }).click();
+  await panel.getByRole('button', { name: 'すべて解除' }).click();
   await panel.getByRole('button', { name: '閉じる' }).click();
   await expect(toggle.locator('.department-filter-label')).toHaveText('部局を選んでいません');
   await expect(pane.getByText('表示する部局が選ばれていません。')).toBeVisible();

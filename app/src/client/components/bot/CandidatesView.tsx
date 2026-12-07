@@ -244,7 +244,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
                           setReturnMessage(null);
                         }}
                       >
-                        やめる
+                        キャンセル
                       </button>
                     </div>
                   </div>

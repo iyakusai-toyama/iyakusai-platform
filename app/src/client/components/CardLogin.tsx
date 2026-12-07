@@ -72,7 +72,7 @@ export function CardReaderLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   const start = async () => {
     aborter.current?.abort();
     const controller = new AbortController(); aborter.current = controller;
-    setActive(true); setError(null); setSwitching(null); setState('PCの読取機に接続しています…');
+    setActive(true); setError(null); setSwitching(null); setState('PCの読取機に接続中…');
     const client = crypto.randomUUID();
     let seq: number | null = null, revision = 0, eventSeq = 0, instance: string | null = null;
     try {

@@ -128,13 +128,13 @@ export function SiteView() {
               )}
               {editPosts && state === 'live' && (
                 <a className="button" href={editorUrl} target="_blank" rel="noopener" data-testid="site-new">
-                  新しい記事を書く
+                  新しい記事を作成
                 </a>
               )}
             </div>
           </div>
           {editions.length > 1 && edition && (
-            <div className="site-editions filter-chips" role="group" aria-label="直すサイト" data-testid="site-editions">
+            <div className="site-editions filter-chips" role="group" aria-label="編集するサイト" data-testid="site-editions">
               {editions.map((e) => (
                 <button key={e.id} type="button" className="filter-chip" aria-pressed={e.id === edition.id} onClick={() => pick(e.id)} data-testid={`site-edition-${e.id}`}>
                   {e.label}
@@ -157,7 +157,7 @@ export function SiteView() {
             <p className="status error" role="alert">
               サイトの版の一覧を読み込めませんでした。{editionsLoaded.error.message}
               <button type="button" className="secondary" onClick={editionsLoaded.retry}>
-                もう一度読み込む
+                再読み込み
               </button>
             </p>
           )}
@@ -259,7 +259,7 @@ function SiteLists({ base, readOnly, newPosts, editPosts, editPages, canPublish 
         <p className="status error" role="alert">
           ページの一覧を読み込めませんでした。{pages.error.message}
           <button type="button" className="secondary" onClick={pages.retry}>
-            もう一度読み込む
+            再読み込み
           </button>
         </p>
       )}
@@ -419,12 +419,12 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
         <p className="status error" role="alert">
           記事の一覧を読み込めませんでした。{pages.error.message}
           <button type="button" className="secondary" onClick={pages.retry}>
-            もう一度読み込む
+            再読み込み
           </button>
         </p>
       )}
       {!pages.data && !pages.error && <p className="status loading">記事の一覧を読み込んでいます…</p>}
-      {pages.data && list.length === 0 && <p className="empty">{newPosts ? 'まだ記事はありません。「新しい記事を書く」から始めます。' : 'まだ記事はありません。'}</p>}
+      {pages.data && list.length === 0 && <p className="empty">{newPosts ? 'まだ記事はありません。「新しい記事を作成」から始めます。' : 'まだ記事はありません。'}</p>}
       {list.length > 0 && (
         <ul className="site-post-list" data-testid="site-posts">
           {list.map((p) => (
@@ -436,7 +436,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
               <span className={`chip ${p.published ? 'site-chip-live' : 'site-chip-draft'}`}>{p.published ? '公開中' : '下書き'}</span>
               {!p.published && !readOnly && (
                 <button type="button" className="secondary site-post-delete" disabled={busy !== null} aria-label={`「${p.title?.trim() || '題名なし'}」を削除`} onClick={() => void change(p.id, 'delete', p.title?.trim() || '題名なし')} data-testid="site-post-delete">
-                  {busy === p.id ? '削除しています…' : '削除'}
+                  {busy === p.id ? '削除中…' : '削除'}
                 </button>
               )}
               {p.published && canPublish && !readOnly && (
@@ -451,7 +451,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
                     非公開に戻す
                   </button>{' '}
                   <button type="button" className="secondary" onClick={() => setAsking(null)} data-testid="site-unpublish-no">
-                    やめる
+                    キャンセル
                   </button>
                 </div>
               )}
@@ -464,7 +464,7 @@ function PostList({ base, readOnly, newPosts, pages, refresh, onChanged, canPubl
         <p className="status error">
           削除した記事を読み込めませんでした。{deleted.error.message}
           <button type="button" className="secondary" onClick={deleted.retry}>
-            もう一度読み込む
+            再読み込み
           </button>
         </p>
       )}
@@ -600,7 +600,7 @@ function AccessEditor({ onSaved, common }: { onSaved: () => void; common: boolea
 
       <div className="site-access-actions">
         <button type="button" onClick={() => void save()} disabled={!changed || saving} data-testid="site-access-save">
-          {saving ? '保存しています…' : '保存する'}
+          {saving ? '保存中…' : '保存する'}
         </button>
         {changed && (
           <button type="button" className="secondary" onClick={() => setDraft(draftOf(data.access))}>

@@ -171,7 +171,7 @@ test('reminders: overdue and today are marked in text, add, done, and delete ask
   await printing.getByRole('button', { name: '削除', exact: true }).click();
   const confirm = page.getByRole('group', { name: '削除の確認' });
   await expect(confirm).toContainText('削除すると元に戻せません');
-  await confirm.getByRole('button', { name: 'やめる' }).click();
+  await confirm.getByRole('button', { name: 'キャンセル' }).click();
   await expect(page.getByTestId('reminder-row')).toHaveCount(2);
   await page.getByTestId('reminder-row').filter({ hasText: '資料を印刷する' }).getByRole('button', { name: '削除', exact: true }).click();
   await page.getByRole('button', { name: '削除する' }).click();

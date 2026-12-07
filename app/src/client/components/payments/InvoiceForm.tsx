@@ -56,7 +56,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
     }
     const amountYen = parseYen(amount);
     if (amountYen === null || amountYen < 1) {
-      setError({ message: '請求額を円の整数で入れてください（例: 300000）。', field: 'amountYen' });
+      setError({ message: '請求額を円の整数で入力してください（例: 300000）。', field: 'amountYen' });
       return;
     }
     setBusy(true);
@@ -87,7 +87,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
   if (mode.kind === 'new' && orgs.length === 0) {
     return (
       <div className="pay-form">
-        <h2>請求を作る</h2>
+        <h2>請求を作成</h2>
         <p className="list-empty">{mode.fiscalYear}年度の団体には、すべて請求があります（または団体がまだありません）。団体を追加すると、ここで請求を作れます。</p>
         <div className="actions">
           <button type="button" className="secondary" onClick={onCancel}>
@@ -100,7 +100,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
 
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="accounting-invoice-form">
-      <h2>{editing ? `請求 ${editing.number} を編集` : '請求を作る'}</h2>
+      <h2>{editing ? `請求 ${editing.number} を編集` : '請求を作成'}</h2>
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
@@ -181,10 +181,10 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
 
       <div className="actions">
         <button type="submit" disabled={busy}>
-          {busy ? '保存しています…' : editing ? '保存' : '請求を作る'}
+          {busy ? '保存中…' : editing ? '保存' : '請求を作成'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>

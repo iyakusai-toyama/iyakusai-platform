@@ -77,7 +77,7 @@ test('a member without sending opens 送信箱 from the side column and reads wh
   await page.goto('/#/all');
   // Gmail-like side column (2026-12-03): 送信箱 sits under the mailboxes, apart from the compose button.
   await expect(page.locator('.sidebar').getByRole('button', { name: 'メールを送信' })).toHaveCount(0);
-  const side = page.getByRole('navigation', { name: '送ったメール' });
+  const side = page.getByRole('navigation', { name: '送信済みメール' });
   await side.getByTestId('sent-open').click();
   await expect(page).toHaveURL(/#\/all\?sent=1$/);
   await expect(side.getByTestId('sent-open')).toHaveAttribute('aria-current', 'page');
@@ -125,7 +125,7 @@ test('a member without sending opens 送信箱 from the side column and reads wh
   await expect(rows).toHaveCount(1);
   expect(asked.at(-1)?.get('mailboxId')).toBe('sponsorship');
   expect(asked.at(-1)?.get('state')).toBe('problem');
-  await list.getByLabel('送った人').selectOption('1');
+  await list.getByLabel('送信者').selectOption('1');
   await expect(list.getByText('条件に一致する送ったメールはありません。')).toBeVisible();
   await list.locator('.list-empty').getByRole('button', { name: '条件をクリア' }).click();
   await expect(page).toHaveURL(/#\/all\?sent=1$/);

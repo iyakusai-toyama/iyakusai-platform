@@ -274,7 +274,7 @@ export function OrganizationsPanel() {
             </div>
           </div>
 
-          {metaError && <p className="status error" role="alert">団体の設定を読めませんでした（{metaError}）。読み直してください。</p>}
+          {metaError && <p className="status error" role="alert">団体の設定を読めませんでした（{metaError}）。再読み込みしてください。</p>}
 
           {openBatches.length > 0 && (
             <div className="status warning orgs-open-batches" role="region" aria-label="送りかけの一斉送信">
@@ -300,8 +300,8 @@ export function OrganizationsPanel() {
               type="search"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
-              placeholder="団体名・部局・内容・メモで探す"
-              aria-label="団体を探す"
+              placeholder="団体名・部局・内容・メモで検索"
+              aria-label="団体を検索"
               maxLength={100}
               data-testid="org-search"
             />
@@ -408,7 +408,7 @@ export function OrganizationsPanel() {
             <div className="status error" role="alert">
               団体の一覧を読めませんでした（{listError}）。
               <button type="button" className="secondary" onClick={reload}>
-                読み直す
+                再読み込み
               </button>
             </div>
           ) : !list ? (
@@ -512,7 +512,7 @@ export function OrganizationsPanel() {
                     setSelectNotice(null);
                   }}
                 >
-                  選択を外す
+                  選択を解除
                 </button>
                 <button type="button" onClick={() => setView({ kind: 'mail' })} data-testid="org-bulk-start">
                   選んだ団体に一斉送信

@@ -21,7 +21,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
     if (busy) return;
     const line = parseYen(checkYen);
     if (line === null) {
-      setError({ message: '確認が要る金額を数字で入れてください（例：100000）。', field: 'checkYen', conflict: false, status: 0, details: null });
+      setError({ message: '確認が要る金額を数字で入力してください（例：100000）。', field: 'checkYen', conflict: false, status: 0, details: null });
       return;
     }
     setBusy(true);
@@ -77,7 +77,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="cash-settings-save">
-          {busy ? '保存しています…' : '保存する'}
+          {busy ? '保存中…' : '保存する'}
         </button>
       </div>
     </form>

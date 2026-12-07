@@ -136,6 +136,6 @@ export function validateFileboxFields(input: unknown): FileboxFields {
   const docDate = o.docDate === null || o.docDate === undefined || o.docDate === '' ? null : o.docDate;
   if (docDate !== null && (typeof docDate !== 'string' || !DAY.test(docDate) || Number.isNaN(Date.parse(`${docDate}T00:00:00Z`)))) throw new BooksValidationError('docDate', '日付を選び直してください。');
   const amount = o.amountYen === null || o.amountYen === undefined || o.amountYen === '' ? null : o.amountYen;
-  if (amount !== null && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > BOOKS_LIMITS.amountMax)) throw new BooksValidationError('amountYen', '金額は 1 円以上の整数で入れてください。');
+  if (amount !== null && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > BOOKS_LIMITS.amountMax)) throw new BooksValidationError('amountYen', '金額は 1 円以上の整数で入力してください。');
   return { kind: kind as FileboxKind | null, docDate: docDate as string | null, amountYen: amount as number | null, partner: text('partner', FILEBOX_LIMITS.partner, '取引先'), memo: text('memo', FILEBOX_LIMITS.memo, 'メモ') };
 }

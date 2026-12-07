@@ -581,7 +581,7 @@ function MinutesNew({ meta, onCancel, onCreated }: { meta: MinutesMeta; onCancel
           取り込む
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={!!sending || recording}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -663,10 +663,10 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
       )}
       <div className="actions">
         <button type="submit" disabled={saving || !title.trim()} data-testid="minutes-settings-save">
-          {saving ? '変更しています…' : 'この内容に変更する'}
+          {saving ? '変更中…' : 'この内容に変更する'}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={saving}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -841,7 +841,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
             }}
             data-testid="minutes-settings-open"
           >
-            会議名・日付・見られる人を変える
+            会議名・日付・見られる人を変更
           </button>
         </div>
       )}
@@ -1116,7 +1116,7 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
               }, '消しました。');
             }}
           >
-            この議事録を消す
+            この議事録を削除
           </button>
         </div>
       )}

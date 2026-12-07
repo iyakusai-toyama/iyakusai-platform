@@ -189,7 +189,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     return e;
   };
 
-  const stale = () => new DomainError('conflict', 'ほかの人が先に変更しました。読み直してください。');
+  const stale = () => new DomainError('conflict', 'ほかの人が先に変更しました。再読み込みしてください。');
 
   // ---- the section
 
@@ -282,7 +282,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
       const current = cash.entry(entryId)!;
       if (current.version !== body.expectedVersion) throw stale();
       const state = stateOf(current);
-      if (state !== 'pending') throw new DomainError('conflict', `この出し入れは「${CASH_STATE_LABELS[state]}」です。読み直してください。`);
+      if (state !== 'pending') throw new DomainError('conflict', `この出し入れは「${CASH_STATE_LABELS[state]}」です。再読み込みしてください。`);
       cash.markChecked(entryId, user.id, now);
       ctx.store.addHistory('cash', entryId, user.id, now, 'cash_confirmed', { amountYen: ledger.tx(current.txId)?.amountYen ?? 0 });
     });
@@ -320,7 +320,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
         const current = cash.entry(entryId)!;
         if (current.version !== expectedVersion) throw stale();
         const state = stateOf(current);
-        if (!from.includes(state)) throw new DomainError('conflict', `この出し入れは「${CASH_STATE_LABELS[state]}」です。読み直してください。`);
+        if (!from.includes(state)) throw new DomainError('conflict', `この出し入れは「${CASH_STATE_LABELS[state]}」です。再読み込みしてください。`);
         const t = ledger.tx(current.txId);
         if (!t) throw notFound();
         if (!t.voided) voidTx(ledger, t.id, t.version, reason, { by: 'cash', actor: user.id, now });

@@ -155,13 +155,13 @@ const fail = (field: string | null, message: string): never => {
 };
 
 function day(value: unknown, field: string, label: string): string {
-  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入れてください。`);
+  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入力してください。`);
   return value;
 }
 
 function yen(value: unknown, field: string, label: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > BOOKS_LIMITS.amountMax) {
-    return fail(field, `${label}は 1 から ${BOOKS_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入れてください。`);
+    return fail(field, `${label}は 1 から ${BOOKS_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入力してください。`);
   }
   return value;
 }
@@ -237,7 +237,7 @@ export function validateItemInput(input: unknown): ItemInput {
   const kind = oneOf(o.kind, ITEM_KINDS, 'kind', '未収・未払のどちらかを選んでください。');
   if (kind !== 'receivable' && kind !== 'payable') return fail('kind', `${ITEM_KIND_LABELS[kind]}はまだ入れられません。`);
   const ownerRef = ref(o.ownerRef, LEDGER_LIMITS.ownerRef, '持ち主の番号', 'ownerRef');
-  if (ownerRef === null) return fail('ownerRef', '持ち主の番号を入れてください。');
+  if (ownerRef === null) return fail('ownerRef', '持ち主の番号を入力してください。');
   return {
     kind,
     owner: oneOf(o.owner, ITEM_OWNERS, 'owner', '一覧の持ち主が正しくありません。'),

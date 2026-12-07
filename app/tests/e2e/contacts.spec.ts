@@ -126,11 +126,11 @@ test('from home: search, open a contact, call and write mail to it', async ({ pa
   await app(page);
   await page.goto('/#/home');
   const card = page.getByTestId('home-contacts');
-  await card.getByLabel('連絡先を探す').fill('ゴウセイ');
-  await card.getByRole('button', { name: '探す' }).click();
+  await card.getByLabel('連絡先を検索').fill('ゴウセイ');
+  await card.getByRole('button', { name: '検索' }).click();
   // The search is handed over in memory: it is not in the address bar (nor in the history).
   await expect(page).toHaveURL(/#\/contacts$/);
-  await expect(page.getByLabel('連絡先を探す')).toHaveValue('ゴウセイ');
+  await expect(page.getByLabel('連絡先を検索')).toHaveValue('ゴウセイ');
   // In the 連絡 menu (2026-11-23), closed after the page opened.
   await expect(page.getByTestId('nav-contacts')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('contact-row')).toHaveCount(1);

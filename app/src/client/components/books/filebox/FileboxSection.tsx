@@ -236,7 +236,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const data = list.data;
   const uploadButton = (
     <label className={`button filebox-upload-button ${upload.busy ? 'disabled' : ''}`}>
-      {upload.busy ? `入れています…（${upload.busy.done + 1}/${upload.busy.total}）` : '写真・PDF を入れる'}
+      {upload.busy ? `アップロード中…（${upload.busy.done + 1}/${upload.busy.total}）` : '写真・PDF をアップロード'}
       <input
         ref={input}
         type="file"
@@ -318,7 +318,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           {data.counts.all === 0 ? (
             <>
               <p>まだ証憑がありません。</p>
-              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF を入れる」から入れてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人が入れると、ここに並びます。'}</p>
+              <p className="hint">{canUpload ? '受け取った領収書・請求書を「写真・PDF をアップロード」からアップロードしてください。日付や金額はあとから書けます。' : '「証憑を入れる」の権限がある人が入れると、ここに並びます。'}</p>
             </>
           ) : (
             <>
@@ -548,7 +548,7 @@ function FileboxDetail({
               </p>
               {me.canEdit && (
                 <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/detach`, { expectedVersion: item.version }))}>
-                  添付を外して未処理に戻す
+                  添付を解除して未処理に戻す
                 </button>
               )}
             </div>
@@ -715,7 +715,7 @@ function Candidates({ item, busy, onAttach, thing }: { item: FileboxItemView; bu
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="" data-testid="filebox-candidate-query" />
         </label>
         <button type="submit" className="secondary">
-          探す
+          検索
         </button>
       </form>
       <p className="hint">{basis === 'amount' ? `同じ金額（${yen(item.amountYen ?? 0)}）の${thing}を、日付の近い順に出しています。` : basis === 'query' ? `「${sent}」を含む${thing}です。番号・取引先・摘要・科目・金額で探します。` : `この証憑の日付に近い${thing}です。番号・取引先・摘要・金額で探せます。`}</p>
@@ -772,7 +772,7 @@ function FieldsForm({ item, onSaved, onChanged }: { item: FileboxItemView; onSav
   const save = async () => {
     const amountYen = amount.trim() === '' ? null : parseYen(amount);
     if (amount.trim() !== '' && amountYen === null) {
-      setError({ message: '金額を数字で入れてください（例: 3300）。', field: 'amountYen' });
+      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
       return;
     }
     const fields: FileboxFields = { kind: (kind || null) as FileboxFields['kind'], docDate: docDate || null, amountYen, partner, memo };
@@ -848,7 +848,7 @@ function FieldsForm({ item, onSaved, onChanged }: { item: FileboxItemView; onSav
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="filebox-save">
-          {busy ? '保存しています…' : '保存'}
+          {busy ? '保存中…' : '保存'}
         </button>
       </div>
     </form>

@@ -290,7 +290,7 @@ describe('after the switch (version 2)', () => {
     const opened = await call(EDITOR, 'PUT', url, { closedThrough: null, expected: '2026-08-31', reason: '直すために外す（合成）' });
     expect(opened.status).toBe(200);
     expect(opened.json.closedThrough).toBeNull();
-    expect(opened.json.closedHistory[0].text).toBe('締めを外しました（前は 2026-08-31 まで）');
+    expect(opened.json.closedHistory[0].text).toBe('締めを解除しました（前は 2026-08-31 まで）');
     expect(createTx(ledger, input, { ...W, by: 'manual' }).date).toBe('2026-08-10');
   });
 });

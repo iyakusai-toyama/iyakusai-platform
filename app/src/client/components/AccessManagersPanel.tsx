@@ -218,7 +218,7 @@ function PersonRow({ person, canEdit, disabled, saving, error, onSave }: { perso
         <div className="status warning access-managers-confirm" role="alert">
           <p>自分をマスター管理者から外すと、自分では戻せません（ほかのマスター管理者に頼むことになります）。</p>
           <button type="button" disabled={disabled || saving} onClick={submit}>
-            外す
+            解除する
           </button>{' '}
           <button
             type="button"
@@ -228,7 +228,7 @@ function PersonRow({ person, canEdit, disabled, saving, error, onSave }: { perso
               setConfirm(false);
             }}
           >
-            やめる
+            キャンセル
           </button>
         </div>
       )}

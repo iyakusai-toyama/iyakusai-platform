@@ -164,7 +164,7 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   await expect(compose).toBeHidden();
   const notice = page.getByTestId('dock-notice');
   await expect(notice).toContainText('送信しました。');
-  await notice.getByRole('button', { name: '送ったメールを開く' }).click();
+  await notice.getByRole('button', { name: '送信したメールを開く' }).click();
   await expect(page).toHaveURL(/thread=th_0000000000000001/);
   await expect(page.getByRole('heading', { name: '合成メールの問い合わせ' })).toBeVisible();
   expect(sent).toHaveLength(1);
@@ -230,7 +230,7 @@ test('recipients picked by label: contacts tags into BCC, mail labels into 宛�
   for (let i = 0; i < 4; i += 1) await picker.getByTestId('label-pick-item').nth(i).uncheck();
   await expect(picker.getByRole('button', { name: '27 件を BCC に入れる' })).toBeEnabled();
   // Or at once: none, then the first that fit.
-  await picker.getByRole('button', { name: 'すべて外す' }).click();
+  await picker.getByRole('button', { name: 'すべて解除' }).click();
   await expect(picker.getByRole('button', { name: '0 件を BCC に入れる' })).toBeDisabled();
   await picker.getByTestId('label-pick-fit').click();
   await expect(picker.getByTestId('label-pick-fit')).toHaveText('上から 27 件だけ選ぶ');
@@ -423,7 +423,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   // What the person already wrote stays until a draft is put in.
   await compose.getByLabel('本文', { exact: true }).fill('自分で書きかけた本文');
   await ask.getByTestId('compose-bot-purpose').fill('問い合わせに回答する');
-  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await ask.getByRole('button', { name: '草案を作成' }).click();
   await expect(ask.getByTestId('compose-bot-draft')).toBeVisible({ timeout: 15_000 });
   // A reply keeps its own subject: the Bot's is not offered.
   await expect(ask.getByTestId('compose-bot-subject')).toHaveCount(0);
@@ -435,7 +435,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   expect(job.input).toMatchObject({ docType: 'mail', format: 'txt', useSources: true, model: 'auto' });
   expect(job.input.content).toBe('【相手】取引先 様\n【差出人】合成 太郎\n【これまでのやりとり】以前からやりとりがある\n【要件】\n問い合わせに回答する\n【届いたメール(これへの返信を書く)】\n合成テストの本文です。\n二行目です。');
 
-  await ask.getByRole('button', { name: '本文に入れる' }).click();
+  await ask.getByRole('button', { name: '本文に挿入' }).click();
   await expect(compose.getByLabel('件名')).toHaveValue('Re: 合成メールの問い合わせ');
   await expect(compose.getByTestId('compose-bot-used')).toContainText('件名は返信のまま');
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('取引先 <sender@partner.example>');
@@ -454,7 +454,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   await expect(compose.getByLabel('本文', { exact: true })).toHaveValue('自分で書きかけた本文');
   await expect(compose.getByTestId('compose-bot-used')).toHaveCount(0);
 
-  await ask.getByRole('button', { name: '本文に入れる' }).click();
+  await ask.getByRole('button', { name: '本文に挿入' }).click();
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   // While what will be sent is checked, the draft form is out of sight but kept.
   await expect(ask).toBeHidden();
@@ -468,7 +468,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
 
   // A reply may leave 要件 empty: the draft takes the shape of a reply, with the answers left to fill in.
   await ask.getByTestId('compose-bot-purpose').fill('');
-  await ask.getByRole('button', { name: 'もう一度作る' }).click();
+  await ask.getByRole('button', { name: 'もう一度作成' }).click();
   await expect.poll(() => [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').length).toBe(2);
   const empty = [...fake.jobs.values()].filter((j) => j.input.docType === 'mail').at(-1)!;
   expect(String(empty.input.content)).toContain('【要件】\n届いたメールに返信する。答えの中身の指定はないので');
@@ -543,12 +543,12 @@ test('new mail: the Bot draft form is folded to one line, takes 相手 from 宛�
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   // No 返信先 field for new mail; nothing typed: the reason is said beside the field.
   await expect(ask.getByLabel('返信先のメール本文')).toHaveCount(0);
-  await ask.getByRole('button', { name: '草案を作る' }).click();
+  await ask.getByRole('button', { name: '草案を作成' }).click();
   await expect(ask.locator('#dock-bot-purpose-error')).toHaveText('要件を入力してください。');
   await expect(ask.getByTestId('compose-bot-purpose')).toBeFocused();
   await ask.getByTestId('compose-bot-purpose').fill('発電機 3 台の見積依頼');
-  await ask.getByRole('button', { name: '草案を作る' }).click();
-  await ask.getByRole('button', { name: '件名と本文に入れる' }).click({ timeout: 15_000 });
+  await ask.getByRole('button', { name: '草案を作成' }).click();
+  await ask.getByRole('button', { name: '件名と本文に挿入' }).click({ timeout: 15_000 });
   await expect(compose.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
   await expect(compose.getByLabel('宛先', { exact: true })).toHaveValue('株式会社サンプル 営業部 <sales@partner.example>');
   const body = await compose.getByLabel('本文', { exact: true }).inputValue();
@@ -581,13 +581,13 @@ test('the Bot tab keeps the record of the drafts; those who can send are sent to
   await expect(recent).toContainText('メールの草案の記録（全員）');
   await expect(recent).toContainText('株式会社サンプル ご担当者様 宛：お礼');
   await recent.getByTestId('recent-item').first().click();
-  await page.getByRole('button', { name: 'この草案でメールを作る' }).click();
+  await page.getByRole('button', { name: 'この草案でメールを作成' }).click();
   const fromRecord = page.getByRole('region', { name: '新しいメール' });
   await expect(fromRecord.getByLabel('件名')).toHaveValue(MAIL_SUBJECT);
   await expect(fromRecord.getByLabel('宛先', { exact: true })).toHaveValue('');
 
   await page.goto('/#/bot/mail');
-  await page.getByRole('button', { name: '新しいメールを書く' }).click();
+  await page.getByRole('button', { name: '新しいメールを作成' }).click();
   await expect(page.getByRole('region', { name: '新しいメール' }).getByLabel('件名')).toHaveValue('');
 });
 

@@ -89,7 +89,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     const through = (v: Record<string, unknown> | null) => (v && typeof v.closedThrough === 'string' ? v.closedThrough : null);
     const before = through(r.before);
     const after = through(r.after);
-    if (after === null) return before ? `締めを外しました（前は ${before} まで）` : '締めを外しました';
+    if (after === null) return before ? `締めを解除しました（前は ${before} まで）` : '締めを解除しました';
     return before ? `締めの日を ${before} から ${after} に変えました` : `${after} まで締めました`;
   };
 
@@ -163,7 +163,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
       const accounts = accountsById();
       const list: CashbookAccount[] = moneyBalances(ledger, to).map((m) => ({ accountId: m.accountId, title: m.title, active: accounts.get(m.accountId)?.active === 1 }));
       const account = (q.accountId ? list.find((a) => a.accountId === q.accountId) : (list.find((a) => a.active) ?? list[0])) ?? null;
-      if (q.accountId && !account) throw new BooksValidationError('accountId', '口座が見つかりません。読み直してください。');
+      if (q.accountId && !account) throw new BooksValidationError('accountId', '口座が見つかりません。再読み込みしてください。');
       if (!account) return { accounts: list, account: null, from, to, openingYen: 0, rows: [], closingYen: 0 };
       const book = cashbook(ledger, account.accountId, from, to);
       return {

@@ -222,7 +222,7 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
               <footer className="actions decision-actions">
                 {d.editable && (
                   <button type="button" className="secondary" onClick={() => setMode('edit')} data-testid="decision-edit">
-                    内容を直す
+                    内容を編集
                   </button>
                 )}
                 {d.editable && (

@@ -133,7 +133,7 @@ export class CardHistory {
     return this.tx(() => {
       if (!this.snapshot().initialized) conflict('既存の発行履歴をサーバーへ取り込んでから発行してください。');
       const item = this.store.db.prepare('SELECT i.status,i.archived_at,s.url FROM items i JOIN issuance s ON s.code=i.code WHERE i.code=?').get(code);
-      if (!item || item.archived_at != null || item.url !== url || item.status !== 'ready') conflict('サーバー台帳のNo.・URL・状態が書き込み用データと一致しません。台帳を読み直してください。');
+      if (!item || item.archived_at != null || item.url !== url || item.status !== 'ready') conflict('サーバー台帳のNo.・URL・状態が書き込み用データと一致しません。台帳を再読み込みしてください。');
       const { byId, byCode } = indexes(this.raw());
       const keys = new Set(['card:' + idm, 'code:' + code]);
       for (const e of [byId.get(idm), byCode.get(code)]) if (e) {

@@ -29,7 +29,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /** Why `name` (already trimmed) cannot be a department's name here, or null when it can. */
 export function departmentNameProblem(name: string): string | null {
-  if (!name) return '部署の名前を入れてください。';
+  if (!name) return '部署の名前を入力してください。';
   if (name.length > DEPARTMENT_ROLE_LIMITS.label) return `部署の名前は ${DEPARTMENT_ROLE_LIMITS.label} 文字までです。`;
   if (CONTROL.test(name)) return '部署の名前に使えない文字が入っています。';
   if (name.includes(DEPARTMENT_JOINER)) return `「${DEPARTMENT_JOINER}」は、ひとりの部署を並べるときのつなぎに使うため、部署の名前には使えません。`;

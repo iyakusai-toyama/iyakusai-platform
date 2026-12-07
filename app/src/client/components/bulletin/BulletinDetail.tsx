@@ -166,7 +166,7 @@ export function BulletinDetail({ id, departments, today, onChanged }: Props) {
                 {p.status === 'open' ? (
                   <>
                     <button type="button" className="secondary" disabled={busy} onClick={() => { setNotice(null); setEditing(true); }} data-testid="bulletin-edit">
-                      直す
+                      編集
                     </button>
                     <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => bulletinApi.withdraw(p.id, p.version), '取り下げました。「掲示板に戻す」で元に戻せます。')} data-testid="bulletin-withdraw">
                       取り下げる

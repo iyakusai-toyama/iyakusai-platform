@@ -87,7 +87,7 @@ test('現金: switched on from 科目と設定, a movement out, one of 100,000 y
   await page.getByTestId('cash-category').selectOption({ label: '消耗品費' });
   await page.getByTestId('cash-counterparty').fill('合成ホームセンター');
   await page.getByTestId('cash-memo').fill(`合成の出金 ${RUN}`);
-  await expect(page.getByTestId('cash-submit')).toHaveText('入れる');
+  await expect(page.getByTestId('cash-submit')).toHaveText('登録');
   await page.getByTestId('cash-submit').click();
   await expect(page.getByTestId('cash-saved')).toContainText(`${money(SMALL)}を入れました`);
   const out = page.getByTestId('cash-entry-row').filter({ hasText: `合成の出金 ${RUN}` });
@@ -100,7 +100,7 @@ test('現金: switched on from 科目と設定, a movement out, one of 100,000 y
   await page.getByTestId('cash-kind-income').check();
   await page.getByTestId('cash-amount').fill('100000');
   await expect(form).toContainText('立ち会った人がアプリで確認するまで「確認待ち」');
-  await expect(page.getByTestId('cash-submit')).toHaveText('入れて確認を頼む');
+  await expect(page.getByTestId('cash-submit')).toHaveText('登録して確認を依頼');
   await page.getByTestId('cash-category').selectOption({ label: '協賛金' });
   await page.getByTestId('cash-memo').fill(`合成の協賛金 ${RUN}`);
   await page.getByTestId('cash-submit').click();
@@ -200,7 +200,7 @@ test.describe('on a phone (375px, touch)', () => {
       await expect(reasonForm.getByTestId('cash-void-reason')).toBeVisible();
       await noSideScroll(page, '取り消しの理由');
       expect(await smallControls(page)).toEqual([]);
-      await reasonForm.getByRole('button', { name: 'やめる' }).click();
+      await reasonForm.getByRole('button', { name: 'キャンセル' }).click();
       await expect(reasonForm).toHaveCount(0);
     }
 

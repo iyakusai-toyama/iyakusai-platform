@@ -140,7 +140,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
           />
           {canSend === false && (
             <button type="button" className="secondary" onClick={startOver} data-testid="mail-new">
-              新しく作る
+              新規作成
             </button>
           )}
         </div>
@@ -153,7 +153,7 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
             新しいメールは「メール」の「メールを送信」、返信はスレッドの「Bot に返信の草案を頼む」から、相手と要件を書いて頼めます。できた草案は、そのまま件名と本文の欄に入れられます。この画面には、頼んだ草案の記録が残ります。
           </p>
           <button type="button" className="primary" onClick={mail?.onCompose} data-testid="mail-compose-open">
-            新しいメールを書く
+            新しいメールを作成
           </button>
         </section>
       )}
@@ -260,9 +260,9 @@ export function MailView({ meta, jobId, onNavigate, mail }: { meta: AssistantMet
             </details>
 
             {jobId && <p className="hint">入力はそのまま残っています。要件などを直して、もう一度作れます。</p>}
-            {submitError && <ErrorLine error={submitError} what="草案の依頼を送る" />}
+            {submitError && <ErrorLine error={submitError} what="草案を依頼" />}
             <button type="submit" className="primary" data-testid="mail-submit">
-              {submitting ? '送信しています…' : '草案を作る'}
+              {submitting ? '送信中…' : '草案を作成'}
             </button>
           </fieldset>
         </form>
@@ -323,7 +323,7 @@ function MailDraftView({ text, bcc, onUse }: { text: string; bcc: string | null;
       {onUse && (
         <div className="mail-draft-send">
           <button type="button" onClick={() => onUse({ subject: draft.subject, body: draft.body })} data-testid="mail-use-draft">
-            この草案でメールを作る
+            この草案でメールを作成
           </button>
           <p className="hint">
             「メール」の「メールを送信」に件名と本文が入ります（新しいメールとして。返信にするときは、スレッドの「Bot に返信の草案を頼む」から頼み直します）。

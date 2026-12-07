@@ -121,7 +121,7 @@ export function MailCompose({
   initialNote,
   onSnapshot,
   inWindow = false,
-  cancelLabel = 'やめる',
+  cancelLabel = 'キャンセル',
 }: {
   options: MailSendOptions;
   initial: ComposeDraft;
@@ -202,7 +202,7 @@ export function MailCompose({
   const backToGroup = !!preview && !!initial.viaGroupAddress && parsed(preview.to).some((a) => a.address.toLowerCase() === initial.viaGroupAddress);
   const findings: ScreenFinding[] = preview
     ? [
-        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送っても相手には届きません。相手のアドレスを宛先に入れてください。` }] : []),
+        ...(backToGroup ? [{ level: 'warning' as const, text: `宛先の ${initial.viaGroupAddress} は委員会のグループです。返信元のメールはこのグループを通って届いたもので、ここに送っても相手には届きません。相手のアドレスを宛先に入力してください。` }] : []),
         ...screenMail({ subject: draft.subject, body: preview.body, to: parsed(preview.to), cc: parsed(preview.cc), replyTo: preview.replyTo ? parseRecipient(preview.replyTo) : null, fromAddress: from?.address ?? '', fromName: options.fromName, attachments: fileCount }),
       ]
     : [];
@@ -369,10 +369,10 @@ export function MailCompose({
     ) : null;
 
   return (
-    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを直す' : TITLES[mode]) : undefined} data-testid="mail-compose">
+    <section className={`mail-compose ${inWindow ? 'in-window' : ''}`} aria-labelledby={inWindow ? undefined : `${p}-title`} aria-label={inWindow ? (resubmit ? '差し戻されたメールを修正' : TITLES[mode]) : undefined} data-testid="mail-compose">
       <div className="compose-head">
         <div>
-          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを直す' : TITLES[mode]}</h3>}
+          {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
             {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送られます（承認されるまでは送られません）。' : '委員会のアドレスから送ります。送ったメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
@@ -525,13 +525,13 @@ export function MailCompose({
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`${a.filename} を外す`}
+                      aria-label={`${a.filename} を削除`}
                       onClick={() => {
                         setKept((all) => all.filter((k) => k.idx !== a.idx));
                         setPreview(null);
                       }}
                     >
-                      外す
+                      削除
                     </button>
                   </li>
                 ))}
@@ -541,13 +541,13 @@ export function MailCompose({
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`${f.name} を外す`}
+                      aria-label={`${f.name} を削除`}
                       onClick={() => {
                         setFiles((all) => all.filter((_, j) => j !== i));
                         setPreview(null);
                       }}
                     >
-                      外す
+                      削除
                     </button>
                   </li>
                 ))}
@@ -701,7 +701,7 @@ export function MailCompose({
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
-              {needsApproval ? (busy ? '依頼しています…' : '承認を依頼する') : busy ? '送信しています…' : '送信する'}
+              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? '送信中…' : '送信する'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る

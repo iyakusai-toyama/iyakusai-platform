@@ -113,9 +113,9 @@ test('a name the app cannot use is pointed out at the row, and nothing can be sa
   await serve(page, { roles: 'master' });
   await page.goto('/#/settings/roles');
   const row = page.getByTestId('department-roles').locator(`li[data-role="${ROLE_NEW}"]`);
-  await row.getByRole('combobox').selectOption({ label: 'ほかの名前を入れる…' });
+  await row.getByRole('combobox').selectOption({ label: 'ほかの名前を入力…' });
   const bar = page.getByTestId('department-roles-save');
-  await expect(bar).toContainText('部署の名前を入れてください');
+  await expect(bar).toContainText('部署の名前を入力してください');
   await expect(bar.getByRole('button', { name: '保存する' })).toBeDisabled();
   await row.getByLabel('部署の名前').fill('会場・設備課');
   await expect(row).toContainText('「・」は');

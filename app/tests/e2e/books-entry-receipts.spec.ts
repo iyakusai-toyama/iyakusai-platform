@@ -70,9 +70,9 @@ test('editing a journal shows no picker, and 続けて記帳する starts withou
   await page.getByRole('button', { name: '続けて記帳する' }).click();
   await expect(page.getByTestId('entry-form')).toBeVisible();
   await expect(page.getByTestId('entry-form')).not.toContainText(`IMG_${RUN}_c.png`);
-  await page.getByRole('button', { name: 'やめる' }).click();
+  await page.getByRole('button', { name: 'キャンセル' }).click();
   await rows(page, memo).first().getByRole('button').first().click();
-  await page.getByRole('button', { name: '直す', exact: true }).click();
+  await page.getByRole('button', { name: '編集', exact: true }).click();
   await expect(page.getByTestId('entry-form')).toBeVisible();
   await expect(page.getByTestId('entry-files')).toHaveCount(0);
 });

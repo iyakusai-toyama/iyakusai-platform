@@ -31,7 +31,7 @@ const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.ro
 
 const ACTION_LABELS: Record<MailApprovalAction, string> = {
   submitted: '承認を依頼',
-  resubmitted: '直して依頼し直し',
+  resubmitted: '修正して再依頼',
   edited: '校閲者が修正',
   returned: '差し戻し',
   approved: '承認',
@@ -211,10 +211,10 @@ function EditForm({ detail, onSaved, onCancel, onConflict }: { detail: MailAppro
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="approval-edit-save">
-          {busy ? '保存しています…' : '修正を保存'}
+          {busy ? '保存中…' : '修正を保存'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -378,7 +378,7 @@ export function MailApprovalDetailView({
           {detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）。
           {detail.sentThreadId && (
             <button type="button" className="secondary" onClick={() => onOpenThread(detail.sentThreadId!)} data-testid="approval-open-sent">
-              送ったメールを開く
+              送信したメールを開く
             </button>
           )}
         </p>
@@ -504,10 +504,10 @@ export function MailApprovalDetailView({
               <p className="field-hint">どこをどう直してほしいかを書きます。</p>
               <div className="actions">
                 <button type="submit" disabled={busy || !comment.trim()} data-testid="approval-return-send">
-                  {busy ? '差し戻しています…' : '差し戻す'}
+                  {busy ? '差し戻し中…' : '差し戻す'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
-                  やめる
+                  キャンセル
                 </button>
               </div>
             </form>
@@ -519,10 +519,10 @@ export function MailApprovalDetailView({
               </label>
               <div className="actions">
                 <button type="button" disabled={!confirmed || busy} onClick={() => void act('approve', {}, '承認して送信しました。')} data-testid="approval-approve">
-                  {busy ? '送信しています…' : '承認して送信'}
+                  {busy ? '送信中…' : '承認して送信'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('edit')} data-testid="approval-edit-open">
-                  直す
+                  編集
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('return')} data-testid="approval-return-open">
                   差し戻す…
@@ -542,14 +542,14 @@ export function MailApprovalDetailView({
                 {busy ? '取り下げています…' : '取り下げる'}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('view')}>
-                やめる
+                戻る
               </button>
             </div>
           ) : (
             <div className="actions">
               {returnedMine && (
                 <button type="button" onClick={() => onResubmit(detail)} data-testid="approval-resubmit">
-                  直して出し直す
+                  修正して再提出
                 </button>
               )}
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('withdraw')} data-testid="approval-withdraw">

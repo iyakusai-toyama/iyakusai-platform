@@ -133,7 +133,7 @@ test('an editor\'s server that cannot be reached says so for the types, with a w
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { types: 'down' });
   await expect(page.getByTestId('site-scopes')).toContainText('データの型を読み込めませんでした');
-  await expect(page.getByTestId('site-scopes').getByRole('button', { name: 'もう一度読み込む' })).toBeVisible();
+  await expect(page.getByTestId('site-scopes').getByRole('button', { name: '再読み込み' })).toBeVisible();
   await expect(page.getByTestId('site-scope')).toHaveCount(3);
 });
 

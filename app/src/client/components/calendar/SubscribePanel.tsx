@@ -95,11 +95,11 @@ export function SubscribePanel() {
       )}
       <div className="cal-actions">
         <button type="button" onClick={make} disabled={busy || !data}>
-          {data?.subscribed ? '取り込み用の URL を作り直す' : '取り込み用の URL を作る'}
+          {data?.subscribed ? '取り込み用の URL を作り直す' : '取り込み用の URL を作成'}
         </button>
         {data?.subscribed && (
           <button type="button" className="secondary" onClick={stop} disabled={busy}>
-            取り込みを止める
+            取り込みを停止
           </button>
         )}
       </div>

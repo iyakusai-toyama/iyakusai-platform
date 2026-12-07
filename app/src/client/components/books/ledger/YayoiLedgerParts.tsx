@@ -55,7 +55,7 @@ export function YayoiFixList({ items, onFixed, onStale }: { items: YayoiLedgerFi
               <span>{f.why}</span>
               <span className="actions">
                 <button type="button" className="secondary" disabled={busy !== null} onClick={() => void fixed(f)} data-testid="yayoi-ledger-fixed">
-                  {busy === key ? '記録しています…' : '弥生で直した'}
+                  {busy === key ? '記録中…' : '弥生で直した'}
                 </button>
               </span>
             </li>
@@ -192,7 +192,7 @@ export function YayoiBridgesForm({
           })}
           <div className="actions">
             <button type="button" disabled={busy || waiting || !changed} onClick={() => void save()} data-testid="yayoi-ledger-bridges-save">
-              {busy || waiting ? '保存しています…' : changed ? '保存する' : '変えた科目はありません'}
+              {busy || waiting ? '保存中…' : changed ? '保存する' : '変えた科目はありません'}
             </button>
           </div>
           {settings.updatedAt && (

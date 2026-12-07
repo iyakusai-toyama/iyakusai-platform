@@ -349,7 +349,7 @@ function SplitPrint() {
                 {nextJob ? (
                   <>
                     <button type="button" onClick={() => void printJob(nextJob)} aria-disabled={busy !== null} data-testid="print-next">
-                      {busy === nextJob.number ? '用意しています…' : `ジョブ ${nextJob.number} を印刷`}
+                      {busy === nextJob.number ? '準備中…' : `ジョブ ${nextJob.number} を印刷`}
                     </button>
                     <span className="print-next-what">
                       {formatCount(plan.jobs.length)} 件中・{describeJob(nextJob)}

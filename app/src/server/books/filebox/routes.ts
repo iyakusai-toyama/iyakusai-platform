@@ -36,14 +36,14 @@ import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } fr
 // - A receipt taken off a journal or a transaction on the books' screens goes back to the box (routes.ts).
 
 const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; message: string }> = {
-  version: { code: 'conflict', message: 'ほかの人がこの証憑を先に変えました。画面を読み直してから、もう一度してください。' },
-  not_open: { code: 'conflict', message: 'この証憑は未処理ではありません（添付済みか対象外です）。画面を読み直してください。' },
-  not_attached: { code: 'conflict', message: 'この証憑は添付されていません。画面を読み直してください。' },
-  not_ignored: { code: 'conflict', message: 'この証憑は対象外ではありません。画面を読み直してください。' },
-  attached_elsewhere: { code: 'conflict', message: 'この証憑はもうほかの仕訳・取引に添付されています。画面を読み直してください。' },
+  version: { code: 'conflict', message: 'ほかの人がこの証憑を先に変えました。画面を再読み込みしてから、もう一度してください。' },
+  not_open: { code: 'conflict', message: 'この証憑は未処理ではありません（添付済みか対象外です）。画面を再読み込みしてください。' },
+  not_attached: { code: 'conflict', message: 'この証憑は添付されていません。画面を再読み込みしてください。' },
+  not_ignored: { code: 'conflict', message: 'この証憑は対象外ではありません。画面を再読み込みしてください。' },
+  attached_elsewhere: { code: 'conflict', message: 'この証憑はもうほかの仕訳・取引に添付されています。画面を再読み込みしてください。' },
   target_missing: { code: 'validation', message: '添付する先の仕訳・取引が見つかりません。選び直してください。' },
   target_voided: { code: 'validation', message: '取り消された仕訳・取引には添付できません。選び直してください。' },
-  wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を読み直してから選び直してください。' },
+  wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を再読み込みしてから選び直してください。' },
   target_full: { code: 'validation', message: `この仕訳・取引には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を外すか、別の先を選んでください。` },
 };
 
@@ -229,7 +229,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       let thumb: { data: Buffer; type: string } | null = null;
       if (thumbData && thumbData.length > 0) {
         const thumbType = sniffReceiptType(thumbData);
-        if (!thumbType || thumbType === 'application/pdf' || thumbData.length > FILEBOX_LIMITS.thumbBytes) throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。もう一度入れてください。', { field: 'file' });
+        if (!thumbType || thumbType === 'application/pdf' || thumbData.length > FILEBOX_LIMITS.thumbBytes) throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。もう一度入力してください。', { field: 'file' });
         thumb = { data: thumbData, type: thumbType };
       }
       const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock(), thumb));

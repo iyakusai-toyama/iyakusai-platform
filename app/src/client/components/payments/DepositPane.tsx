@@ -46,7 +46,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
       <div className="status error" role="alert">
         入金を読めませんでした（{loadError}）。
         <button type="button" className="secondary" onClick={() => setReloadKey((n) => n + 1)}>
-          読み直す
+          再読み込み
         </button>
       </div>
     );
@@ -170,10 +170,10 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
             </label>
             <span className="actions">
               <button type="button" disabled={busy || !shortNote.trim()} onClick={() => void confirmOn(c, shortNote.trim())}>
-                {busy ? '確定しています…' : `不足 ${yen(shortfall)} を認めて入金済みにする`}
+                {busy ? '確定中…' : `不足 ${yen(shortfall)} を認めて入金済みにする`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setShortFor(null)}>
-                やめる
+                キャンセル
               </button>
             </span>
             {!shortNote.trim() && <span className="hint">理由を書くと確定できます。</span>}
@@ -228,7 +228,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
               {d.invoiceLabel ?? '請求を開く'}
             </button>
           </p>
-          <p className="hint">確定を外すときは、請求の画面の「確定を外す」を使います。</p>
+          <p className="hint">確定を外すときは、請求の画面の「確定を解除」を使います。</p>
         </section>
       ) : d.excluded ? (
         canConfirm && (
@@ -274,7 +274,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
                     対象外にする
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={() => setExcluding(false)}>
-                    やめる
+                    キャンセル
                   </button>
                 </div>
               ) : (

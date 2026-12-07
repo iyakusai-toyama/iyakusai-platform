@@ -164,7 +164,7 @@ export function LineRecipientField({
               aria-describedby={describedBy}
               autoComplete="off"
               disabled={disabled}
-              placeholder={selected.length > 0 ? '続けて名前を入れる' : undefined}
+              placeholder={selected.length > 0 ? '続けて名前を入力' : undefined}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setOpen(true);

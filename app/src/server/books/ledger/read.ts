@@ -21,7 +21,7 @@ export function addDays(day: string, n: number): string {
 }
 
 const checkDay = (value: string, field: string) => {
-  if (typeof value !== 'string' || !isCalendarDate(value)) throw new BooksValidationError(field, '日付は 2026-11-30 の形（年-月-日）で入れてください。');
+  if (typeof value !== 'string' || !isCalendarDate(value)) throw new BooksValidationError(field, '日付は 2026-11-30 の形（年-月-日）で入力してください。');
 };
 
 /** The money of an account a transaction moves: + in, − out, 0 when it does not touch the account. */

@@ -631,7 +631,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     if (!isDecisionDate(row.heldOn)) throw new DomainError('validation', '会議の日が実在する日付ではないため、決定事項に登録できません。');
     const items = row.draft?.decisions ?? [];
     const picked = [...new Set(body.items)].sort((a, b) => a - b);
-    if (picked.some((i) => i >= items.length)) throw new DomainError('validation', '選んだ項目が議事録にありません。画面を読み直してください。', { field: 'items' });
+    if (picked.some((i) => i >= items.length)) throw new DomainError('validation', '選んだ項目が議事録にありません。画面を再読み込みしてください。', { field: 'items' });
     const departments = [...new Set(body.departments)];
     const results = picked.map((index) => {
       const input = decisionInputOfMinutesItem(row, items[index]!.text, departments, body.venue);

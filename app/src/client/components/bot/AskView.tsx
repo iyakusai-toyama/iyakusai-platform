@@ -175,9 +175,9 @@ export function AskView({ meta, jobId, onNavigate }: { meta: AssistantMeta; jobI
                 {formMessage}
               </p>
             )}
-            {submitError && <ErrorLine error={submitError} what="質問を送る" />}
+            {submitError && <ErrorLine error={submitError} what="質問を送信" />}
             <button type="submit" className="primary" data-testid="ask-submit">
-              {submitting ? '送信しています…' : '質問する'}
+              {submitting ? '送信中…' : '質問する'}
             </button>
           </fieldset>
         </form>

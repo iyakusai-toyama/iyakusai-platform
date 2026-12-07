@@ -95,13 +95,13 @@ const invalid = (message: string, field?: string): never => {
 export function normalizeDecisionInput(raw: RawInput): DecisionInput {
   const title = raw.title.trim();
   if (!title) invalid('決定の内容を入力してください。', 'title');
-  if (!isDecisionDate(raw.decidedOn)) invalid('決めた日を正しい日付（YYYY-MM-DD）で入れてください。', 'decidedOn');
+  if (!isDecisionDate(raw.decidedOn)) invalid('決めた日を正しい日付（YYYY-MM-DD）で入力してください。', 'decidedOn');
   const venueOther = raw.venue === 'other' ? raw.venueOther.trim() : '';
   if (raw.venue === 'other' && !venueOther) invalid('決めた場が「その他」のときは、場を書いてください。', 'venueOther');
   const departments = [...new Set(raw.departments)];
   const sources: DecisionSource[] = raw.sources.map((s, i) => {
     const label = s.label.trim();
-    if (!label) invalid(`出典 ${i + 1} の名前を入れてください。`, 'sources');
+    if (!label) invalid(`出典 ${i + 1} の名前を入力してください。`, 'sources');
     if (s.link !== null && s.link.trim() !== '' && !DECISION_APP_LINK.test(s.link.trim())) invalid(`出典 ${i + 1} のリンクはこのアプリの中の場所だけ使えます。`, 'sources');
     if (s.refId !== null && CONTROL_LINE.test(s.refId)) invalid(`出典 ${i + 1} の参照に使えない文字があります。`, 'sources');
     return { kind: s.kind, refId: s.refId?.trim() ? s.refId.trim() : null, label, link: s.link?.trim() ? s.link.trim() : null };
@@ -192,8 +192,8 @@ export function registerDecisionRoutes(app: FastifyInstance, store: DecisionsSto
     member(request);
     const q = deps.parse(listQuery, request.query);
     // A day must exist (2026-02-30 is refused, not answered with an empty list).
-    if (q.from !== undefined && !isDecisionDate(q.from)) throw new DomainError('validation', '日付は実在する日（YYYY-MM-DD）で入れてください。', { field: 'from' });
-    if (q.to !== undefined && !isDecisionDate(q.to)) throw new DomainError('validation', '日付は実在する日（YYYY-MM-DD）で入れてください。', { field: 'to' });
+    if (q.from !== undefined && !isDecisionDate(q.from)) throw new DomainError('validation', '日付は実在する日（YYYY-MM-DD）で入力してください。', { field: 'from' });
+    if (q.to !== undefined && !isDecisionDate(q.to)) throw new DomainError('validation', '日付は実在する日（YYYY-MM-DD）で入力してください。', { field: 'to' });
     if (q.from !== undefined && q.to !== undefined && q.from > q.to) throw new DomainError('validation', '期間の終わりは始まりより後にしてください。', { field: 'to' });
     const page = store.page(
       { terms: terms(q.q), ...(q.department ? { department: q.department } : {}), ...(q.status ? { status: q.status } : {}), ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}) },

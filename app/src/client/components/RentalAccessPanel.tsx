@@ -136,7 +136,7 @@ function PolicyForm({ enabled, disabled, saving, error, onSave }: { enabled: boo
     {confirm ? <div className="status warning" role="alert">
       <p>オフにすると、委員ごとの個別設定に切り替わります。必要な権限が設定されているか確認してください。</p>
       <button type="submit" disabled={off}>{saving ? '保存中…' : '個別設定に切り替える'}</button>{' '}
-      <button type="button" className="secondary" disabled={off} onClick={() => { setDraft(null); setConfirm(false); }}>やめる</button>
+      <button type="button" className="secondary" disabled={off} onClick={() => { setDraft(null); setConfirm(false); }}>キャンセル</button>
     </div> : <button type="submit" disabled={off || value === enabled}>{saving ? '保存中…' : '全員設定を保存'}</button>}
     {error && <p className="rental-access-failed" role="alert">保存できませんでした：{error}</p>}
   </form>;

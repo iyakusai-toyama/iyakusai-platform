@@ -428,7 +428,7 @@ export function planLedgerImport(books: BooksStore, data: Uint8Array, choices: Y
       g.rows.forEach((r, i) => {
         if (matchWith(r, [txs[i]!]) !== null) return;
         r.autoMatched = true;
-        r.becomes += '。基盤に同じ日・同じ口座・同じ金額の取引があるので、自動で選びました（違うときは「扱いを変える」→「新しく取り込む」）';
+        r.becomes += '。基盤に同じ日・同じ口座・同じ金額の取引があるので、自動で選びました（違うときは「扱いを変更」→「新しく取り込む」）';
       });
     }
   }

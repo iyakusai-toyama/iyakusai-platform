@@ -214,7 +214,7 @@ function ContactsPeople({
         )}
         <div className="list-tools">
           <label htmlFor="contact-search" className="sr-only">
-            連絡先を探す
+            連絡先を検索
           </label>
           <input id="contact-search" className="list-search" type="search" value={typed} placeholder="名前・会社・ふりがな・電話・メール・タグ" onChange={(e) => setTyped(e.target.value)} maxLength={CONTACT_LIMITS.query} data-testid="contact-search" />
           <div className="filter-chips" role="group" aria-label="種類">
@@ -480,7 +480,7 @@ function ContactDetail({
                   <span className="contact-value-actions">
                     {canWriteMail && (
                       <button type="button" className="secondary" onClick={() => onWriteMail(recipientText(recipientName, e.address))} data-testid="contact-write-mail">
-                        メールを書く
+                        メールを作成
                       </button>
                     )}
                     <button type="button" className="quiet" onClick={() => void copy(e.address)}>
@@ -566,7 +566,7 @@ function ContactDetail({
               削除する
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
-              やめる
+              キャンセル
             </button>
           </div>
         </div>
@@ -762,8 +762,8 @@ function ContactForm({
                 <input id={`contact-emails-${i}-address`} type="email" inputMode="email" autoComplete="off" value={e.address} onChange={(ev) => setEmail(i, { address: ev.target.value })} onBlur={() => void checkDuplicates()} {...invalid(`emails.${i}`)} data-testid="contact-email" />
               </label>
               {draft.emails.length > 1 && (
-                <button type="button" className="quiet" onClick={() => set('emails', draft.emails.filter((_, j) => j !== i))} aria-label={`${i + 1} 件目のメールを外す`}>
-                  外す
+                <button type="button" className="quiet" onClick={() => set('emails', draft.emails.filter((_, j) => j !== i))} aria-label={`${i + 1} 件目のメールを削除`}>
+                  削除
                 </button>
               )}
             </div>
@@ -772,7 +772,7 @@ function ContactForm({
         ))}
         {draft.emails.length < CONTACT_LIMITS.emails && (
           <button type="button" className="quiet" onClick={() => set('emails', [...draft.emails, { label: '', address: '' }])}>
-            ＋ メールを足す
+            ＋ メールを追加
           </button>
         )}
         {dupes.length > 0 && (
@@ -804,8 +804,8 @@ function ContactForm({
                 <input id={`contact-phones-${i}-number`} type="tel" inputMode="tel" autoComplete="off" value={p.number} onChange={(ev) => setPhone(i, { number: ev.target.value })} {...invalid(`phones.${i}`)} data-testid="contact-phone" />
               </label>
               {draft.phones.length > 1 && (
-                <button type="button" className="quiet" onClick={() => set('phones', draft.phones.filter((_, j) => j !== i))} aria-label={`${i + 1} 件目の電話を外す`}>
-                  外す
+                <button type="button" className="quiet" onClick={() => set('phones', draft.phones.filter((_, j) => j !== i))} aria-label={`${i + 1} 件目の電話を削除`}>
+                  削除
                 </button>
               )}
             </div>
@@ -814,7 +814,7 @@ function ContactForm({
         ))}
         {draft.phones.length < CONTACT_LIMITS.phones && (
           <button type="button" className="quiet" onClick={() => set('phones', [...draft.phones, { label: '', number: '' }])}>
-            ＋ 電話を足す
+            ＋ 電話を追加
           </button>
         )}
       </fieldset>
@@ -849,10 +849,10 @@ function ContactForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="contact-save">
-          {busy ? '保存しています…' : existing ? '保存する' : '登録する'}
+          {busy ? '保存中…' : existing ? '保存する' : '登録する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          やめる
+          キャンセル
         </button>
       </div>
     </form>
@@ -911,7 +911,7 @@ function ContactImport({ onImported }: { onImported: () => void }) {
   return (
     <section className="contact-import" aria-labelledby="contact-import-title" data-testid="contact-import">
       <h2 id="contact-import-title">連絡先の取り込み</h2>
-      <p className="hint">委員長が中身を確かめた取り込み用の JSON ファイル（取り込み候補_日付.json）を選びます。まず「確かめる」で何件入るかを見てから取り込みます。すでにあるアドレスの連絡先と、同じ種類・組織・氏名でアドレスのない連絡先はとばします。</p>
+      <p className="hint">委員長が中身を確かめた取り込み用の JSON ファイル（取り込み候補_日付.json）を選びます。まず「確認」で何件入るかを見てから取り込みます。すでにあるアドレスの連絡先と、同じ種類・組織・氏名でアドレスのない連絡先はとばします。</p>
       <label className="contact-file">
         ファイル
         <input type="file" accept=".json,application/json" onChange={(e) => void read(e.target.files?.[0])} data-testid="contact-import-file" />
@@ -928,7 +928,7 @@ function ContactImport({ onImported }: { onImported: () => void }) {
       )}
       <div className="actions">
         <button type="button" className="secondary" disabled={!contacts || busy || !!done} onClick={() => void run(true)} data-testid="contact-import-check">
-          確かめる（まだ取り込まない）
+          確認（まだ取り込まない）
         </button>
         <button type="button" disabled={!checked || checked.added === 0 || busy} onClick={() => void run(false)} data-testid="contact-import-run">
           {checked ? `${checked.added} 件を取り込む` : '取り込む'}

@@ -137,7 +137,7 @@ function SettingsForm({ data, onSaved, onConflict }: { data: DayOfAdminResponse;
       )}
       <div className="dayof-form-actions">
         <button type="submit" disabled={busy}>
-          {busy ? '保存しています…' : '期間と決め方を保存'}
+          {busy ? '保存中…' : '期間と決め方を保存'}
         </button>
       </div>
       {s.updatedAt && (

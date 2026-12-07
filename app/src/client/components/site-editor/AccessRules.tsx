@@ -147,8 +147,8 @@ export function ScopeRules({
                 <span className="site-scope-actions">
                   {rule ? (
                     <>
-                      <button type="button" className="secondary" aria-expanded={isOpen} aria-label={`${name}の決まりを${isOpen ? '閉じる' : '変える'}`} onClick={() => setOpen(isOpen ? null : scope)}>
-                        {isOpen ? '閉じる' : '変える'}
+                      <button type="button" className="secondary" aria-expanded={isOpen} aria-label={`${name}の決まりを${isOpen ? '閉じる' : '変更'}`} onClick={() => setOpen(isOpen ? null : scope)}>
+                        {isOpen ? '閉じる' : '変更'}
                       </button>
                       <button type="button" className="secondary" aria-label={`${name}を全体の決まりに戻す`} onClick={() => join(scope)}>
                         全体の決まりに戻す
@@ -180,7 +180,7 @@ export function ScopeRules({
         <p className="status error">
           編集サーバーにつながらないため、データの型を読み込めませんでした。記事・ページ・共通の部分は分けられます。
           <button type="button" className="secondary" onClick={types.retry}>
-            もう一度読み込む
+            再読み込み
           </button>
         </p>
       )}

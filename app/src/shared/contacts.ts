@@ -245,7 +245,7 @@ export function validateContact(input: unknown): ContactInput {
   if (typeof category !== 'string' || !(CONTACT_CATEGORIES as readonly string[]).includes(category)) return fail('category', '種類を選んでください。');
   const organization = text(o.organization ?? '', 'organization', CONTACT_LIMITS.text, '組織・団体');
   const name = text(o.name ?? '', 'name', CONTACT_LIMITS.text, '氏名');
-  if (!organization && !name) return fail('name', '氏名か組織・団体のどちらかを入れてください。');
+  if (!organization && !name) return fail('name', '氏名か組織・団体のどちらかを入力してください。');
   const section = text(o.section ?? '', 'section', CONTACT_LIMITS.text, '部署・役職');
   const nameKana = text(o.nameKana ?? '', 'nameKana', CONTACT_LIMITS.text, 'ふりがな');
 
@@ -282,7 +282,7 @@ export function validateContact(input: unknown): ContactInput {
 
   const postalTyped = text(o.postalCode ?? '', 'postalCode', 20, '郵便番号');
   const postalCode = normalizePostalCode(postalTyped);
-  if (postalCode === null) return fail('postalCode', '郵便番号は 7 桁の数字で入れてください（例: 123-4567）。');
+  if (postalCode === null) return fail('postalCode', '郵便番号は 7 桁の数字で入力してください（例: 123-4567）。');
   const address = text(o.address ?? '', 'address', CONTACT_LIMITS.address, '住所');
 
   const tags: string[] = [];

@@ -292,7 +292,7 @@ export function registerAvailabilityRoutes(app: FastifyInstance, runtime: Availa
   app.get('/api/availability', async (request): Promise<AvailabilityListResponse> => {
     const viewer = member(request);
     const q = deps.parse(rangeQuery, request.query);
-    if (!isDateOnly(q.from) || !isDateOnly(q.to) || q.from > q.to) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入れてください。');
+    if (!isDateOnly(q.from) || !isDateOnly(q.to) || q.from > q.to) throw new DomainError('validation', '期間の日付は 2026-04-01 のように入力してください。');
     if (daysBetween(q.from, q.to) > AVAILABILITY_LIMITS.rangeDaysMax) throw new DomainError('validation', `一度に見られる期間は ${AVAILABILITY_LIMITS.rangeDaysMax} 日までです。`);
     const window = service.window();
     const viewerDepartments = departmentsOfLabel(viewer.roleLabel);

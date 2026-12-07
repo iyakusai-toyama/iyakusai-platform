@@ -67,13 +67,13 @@ export function isCalendarDate(value: string): boolean {
 }
 
 function date(value: unknown, field: string, label: string): string {
-  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入れてください。`);
+  if (typeof value !== 'string' || !isCalendarDate(value)) return fail(field, `${label}は 2026-11-30 の形（年-月-日）で入力してください。`);
   return value;
 }
 
 function amount(value: unknown, field: string, label: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > BOOKS_LIMITS.amountMax) {
-    return fail(field, `${label}は 1 から ${BOOKS_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入れてください。`);
+    return fail(field, `${label}は 1 から ${BOOKS_LIMITS.amountMax.toLocaleString('en-US')} 円までの整数で入力してください。`);
   }
   return value;
 }
@@ -238,7 +238,7 @@ export function validateAccount(input: unknown): AccountInput {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '科目の形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const name = yayoiName(o.name, '科目名', 'name');
-  if (!name.trim()) return fail('name', '科目名を入れてください。');
+  if (!name.trim()) return fail('name', '科目名を入力してください。');
   const sub = yayoiName(o.sub, '補助科目', 'sub');
   if (typeof o.kind !== 'string' || !(ACCOUNT_KINDS as readonly string[]).includes(o.kind)) return fail('kind', '科目の種類（資産・負債・純資産・収入・支出）を選んでください。');
   const kind = o.kind as AccountKind;
@@ -368,7 +368,7 @@ export function validateClaim(input: unknown): ClaimInput {
   const amountYen = amount(o.amountYen, 'amountYen', '金額');
   const payee = oneLine(o.payee, BOOKS_LIMITS.counterparty, '支払先', 'payee');
   const purpose = oneLine(o.purpose, BOOKS_LIMITS.purpose, '品名・用途', 'purpose');
-  if (!purpose) return fail('purpose', '品名・用途を入れてください（何を何のために）。');
+  if (!purpose) return fail('purpose', '品名・用途を入力してください（何を何のために）。');
   const department = oneLine(o.department, BOOKS_LIMITS.department, '部局', 'department');
   const accountId = o.accountId === null || o.accountId === undefined || o.accountId === '' ? null : id(o.accountId, ACCOUNT_ID, 'accountId', '科目を選び直してください。');
   const preapproval = oneLine(o.preapproval, BOOKS_LIMITS.note, '事前の承認', 'preapproval');
@@ -418,7 +418,7 @@ export function validateBudget(input: unknown): BudgetLineInput[] {
     if (seen.has(accountName)) return fail('accountName', `予算に「${accountName}」が 2 回あります。`);
     seen.add(accountName);
     if (typeof o.amountYen !== 'number' || !Number.isInteger(o.amountYen) || o.amountYen < 0 || o.amountYen > BOOKS_LIMITS.amountMax) {
-      return fail('amountYen', `「${accountName}」の予算は 0 以上の整数（円）で入れてください。`);
+      return fail('amountYen', `「${accountName}」の予算は 0 以上の整数（円）で入力してください。`);
     }
     return { accountName, amountYen: o.amountYen };
   });

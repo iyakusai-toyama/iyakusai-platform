@@ -499,7 +499,7 @@ export class SupplyStore {
     return this.write(() => {
       const row = this.rental.get('SELECT * FROM supply_attachments WHERE id=?', attId);
       if (!row) throw new RentalError(404, 'この付属品は見つかりません。', 'not_found');
-      if (Number(row.version) !== expected) throw new RentalError(409, '付属品が別の人により更新されています。読み直してから操作してください。', 'version_conflict');
+      if (Number(row.version) !== expected) throw new RentalError(409, '付属品が別の人により更新されています。再読み込みしてから操作してください。', 'version_conflict');
       const name = body.name === undefined ? String(row.name) : line(body.name, '付属品の名前', 40);
       const count = body.expected === undefined ? Number(row.expected) : integer(body.expected, '付属品の数（1 個あたり）', 1, 99);
       const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', 200);
@@ -563,7 +563,7 @@ export class SupplyStore {
     const row = this.rental.get('SELECT kind,actor_id,fingerprint,result_json FROM supply_requests WHERE id=?', id);
     if (!row) return null;
     if (String(row.kind) !== kind || String(row.fingerprint) !== fingerprint || String(row.actor_id) !== actor.id) {
-      throw new RentalError(409, 'この操作の番号は別の内容で使われています。画面を読み直してからもう一度操作してください。', 'request_conflict');
+      throw new RentalError(409, 'この操作の番号は別の内容で使われています。画面を再読み込みしてからもう一度操作してください。', 'request_conflict');
     }
     return JSON.parse(String(row.result_json)) as T;
   }
@@ -597,7 +597,7 @@ export class SupplyStore {
     const now = utcNow();
     for (const m of moves) {
       const row = this.activeItem(m.item);
-      if (Number(row.version) !== m.expected) throw new RentalError(409, '物品の数が別の人により更新されています。最新の数を読み直してから操作してください。', 'version_conflict');
+      if (Number(row.version) !== m.expected) throw new RentalError(409, '物品の数が別の人により更新されています。再読み込みしてから操作してください。', 'version_conflict');
       if ((m.kind === 'lend' || m.kind === 'return') && row.kind !== 'lend') {
         throw new RentalError(400, 'この物品は消耗品です。貸し出す物品ではありません。', 'invalid_kind');
       }
@@ -644,10 +644,10 @@ export class SupplyStore {
     if (attachments.length === 0) throw new RentalError(400, 'この物品には付属品が登録されていません。');
     const byId = new Map(p.given.map((g) => [g.attachment, g]));
     if (byId.size !== p.given.length) throw new RentalError(400, '同じ付属品を重複して点検できません。');
-    if (p.given.length !== attachments.length) throw new RentalError(400, '付属品が変わりました。画面を読み直してから点検してください。', 'attachments_changed');
+    if (p.given.length !== attachments.length) throw new RentalError(400, '付属品が変わりました。画面を再読み込みしてから点検してください。', 'attachments_changed');
     const lines = attachments.map((a) => {
       const g = byId.get(String(a.id));
-      if (!g) throw new RentalError(400, '付属品が変わりました。画面を読み直してから点検してください。', 'attachments_changed');
+      if (!g) throw new RentalError(400, '付属品が変わりました。画面を再読み込みしてから点検してください。', 'attachments_changed');
       const expectedTotal = Number(a.expected) * p.units;
       if (g.found > expectedTotal) throw new RentalError(400, `付属品「${String(a.name)}」は最大 ${expectedTotal} 個までです。`);
       return { attachment_id: String(a.id), name: String(a.name), expected: expectedTotal, found: g.found, missing: expectedTotal - g.found, note: g.memo };
@@ -668,7 +668,7 @@ export class SupplyStore {
   }
 
   private checkVersion(row: Row, expected: number): void {
-    if (Number(row.version) !== expected) throw new RentalError(409, '物品の情報が別の人により更新されています。読み直してから操作してください。', 'version_conflict');
+    if (Number(row.version) !== expected) throw new RentalError(409, '物品の情報が別の人により更新されています。再読み込みしてから操作してください。', 'version_conflict');
   }
 
   private noDuplicates(ids: string[]): void {

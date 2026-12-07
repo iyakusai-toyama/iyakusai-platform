@@ -201,7 +201,7 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
             {label(asking)}の組織にする
           </button>{' '}
           <button type="button" className="secondary" onClick={() => setAsking(null)}>
-            やめる
+            キャンセル
           </button>
         </div>
       )}
@@ -255,7 +255,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                         {busy === `unit-${unit.id}` ? '保存中…' : '保存'}
                       </button>
                       <button type="button" className="secondary" onClick={() => setRenaming(null)}>
-                        やめる
+                        キャンセル
                       </button>
                     </>
                   ) : (
@@ -267,7 +267,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
                         ↓
                       </button>
                       <button type="button" className="secondary" disabled={locked} onClick={() => setRenaming({ id: unit.id, name: unit.name })}>
-                        名前を変える
+                        名前を変更
                       </button>
                       <button
                         type="button"
@@ -312,7 +312,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
           </select>
         </label>
         <button type="submit" disabled={locked || !name.trim()}>
-          {busy === 'add-unit' ? '作成中…' : '作る'}
+          {busy === 'add-unit' ? '作成中…' : '作成'}
         </button>
       </form>
     </div>
@@ -389,7 +389,7 @@ function PositionsSection({
                         {busy === `position-${p.id}` ? '保存中…' : '保存'}
                       </button>
                       <button type="button" className="secondary" onClick={() => setRenaming(null)}>
-                        やめる
+                        キャンセル
                       </button>
                     </>
                   ) : (
@@ -409,7 +409,7 @@ function PositionsSection({
                         ↓
                       </button>
                       <button type="button" className="secondary" disabled={locked} onClick={() => setRenaming({ id: p.id, name: p.name })}>
-                        名前を変える
+                        名前を変更
                       </button>
                       <button
                         type="button"
@@ -451,7 +451,7 @@ function PositionsSection({
           </select>
         </label>
         <button type="submit" disabled={locked || !name.trim()}>
-          {busy === 'add-position' ? '作成中…' : '作る'}
+          {busy === 'add-position' ? '作成中…' : '作成'}
         </button>
       </form>
     </div>
@@ -565,8 +565,8 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
                   {name}
                   {item?.retired ? '（使わない設定）' : ''}
                 </span>
-                <button type="button" className="secondary" aria-label={`${person} さんの${label}から ${name} を外す`} disabled={locked} onClick={() => onChange(chosen.filter((x) => x !== id))}>
-                  外す
+                <button type="button" className="secondary" aria-label={`${person} さんの${label}から ${name} を削除`} disabled={locked} onClick={() => onChange(chosen.filter((x) => x !== id))}>
+                  削除
                 </button>
               </li>
             );

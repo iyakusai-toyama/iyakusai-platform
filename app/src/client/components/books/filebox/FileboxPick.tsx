@@ -81,7 +81,7 @@ export function FileboxPick({ picked, onPick, filled }: { picked: FileboxItemVie
             選び直す
           </button>
           <button type="button" className="secondary" onClick={() => onPick(null)} data-testid="filebox-pick-clear">
-            外す
+            選択を解除
           </button>
         </div>
       </fieldset>

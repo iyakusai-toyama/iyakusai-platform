@@ -7,7 +7,7 @@ import { LoadStatus } from './LoadStatus';
 /** What a line of the roster will do (preview) and did (applied). */
 const OUTCOME: Record<LoginEmailOutcome, { preview: string; applied: string; problem: boolean }> = {
   set: { preview: '登録する', applied: '登録しました', problem: false },
-  cleared: { preview: '外す', applied: '外しました', problem: false },
+  cleared: { preview: '削除', applied: '削除しました', problem: false },
   unchanged: { preview: '変更なし（同じアドレスが登録済み）', applied: '変更なし', problem: false },
   unknown_account: { preview: 'このログインIDの委員が見つかりません（利用登録が済んでいない人も含みます）', applied: '登録していません：委員が見つかりません', problem: true },
   invalid_email: { preview: 'メールアドレスの形が正しくありません', applied: '登録していません：アドレスの形が正しくありません', problem: true },
@@ -108,7 +108,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
       const answer = await api<LoginEmailsUpdateResponse>('POST', '/api/auth/admin/login-emails', { entries: [{ loginId: person.account, email: '' }], apply: true });
       setSaved(answer);
       const outcome = answer.results[0]?.outcome;
-      if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを外しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
+      if (outcome === 'cleared' || outcome === 'unchanged') setMessage({ text: `${person.name} さんのアドレスを削除しました。そのアドレスで入っていた端末もログアウトします。`, error: false });
       else setMessage({ text: `${person.name} さんのアドレスを外せませんでした：${outcome ? OUTCOME[outcome].preview : '理由が分かりません'}`, error: true });
     } catch (error) {
       setMessage({ text: toFailure(error).message, error: true });
@@ -165,13 +165,13 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
             {tooMany && <p className="status error">一度に登録できるのは {MAX_LINES} 行までです。分けて登録してください。</p>}
             <div className="login-emails-actions">
               <button type="button" className={current && !current.applied ? 'secondary' : undefined} disabled={busy !== null || roster.entries.length === 0 || tooMany} onClick={() => void submit(false)}>
-                {busy === 'check' ? '確かめています…' : '内容を確かめる'}
+                {busy === 'check' ? '確認中…' : '内容を確認'}
               </button>
               <button type="button" disabled={busy !== null || !applicable} onClick={() => void submit(true)} data-testid="login-emails-apply">
-                {busy === 'apply' ? '反映しています…' : applicable ? `${applicable} 人分を反映する` : '反映する'}
+                {busy === 'apply' ? '反映中…' : applicable ? `${applicable} 人分を反映する` : '反映する'}
               </button>
             </div>
-            {checked && checked.text !== text && <p className="hint">貼った内容が変わりました。もう一度「内容を確かめる」を押してください。</p>}
+            {checked && checked.text !== text && <p className="hint">貼った内容が変わりました。もう一度「内容を確認」を押してください。</p>}
           </div>
           {current && (
             <div className="login-emails-results" data-testid="login-emails-results">
@@ -215,8 +215,8 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
                     {p.setAt && <span className="hint">{`${fmtDate(p.setAt)}${p.setByName ? `・${p.setByName}` : ''}`}</span>}
                   </div>
                   {p.email && p.editable && (
-                    <button type="button" className="secondary" disabled={busy !== null} onClick={() => void remove(p)} aria-label={`${p.name} さんのアドレスを外す`}>
-                      {busy === p.account ? '外しています…' : '外す'}
+                    <button type="button" className="secondary" disabled={busy !== null} onClick={() => void remove(p)} aria-label={`${p.name} さんのアドレスを削除`}>
+                      {busy === p.account ? '削除中…' : '削除'}
                     </button>
                   )}
                   {!p.editable && <span className="hint">マスター管理者だけが変えられます</span>}
@@ -234,7 +234,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
               setRefresh((n) => n + 1);
             }}
           >
-            読み込み直す
+            再読み込み
           </button>
         </>
       )}

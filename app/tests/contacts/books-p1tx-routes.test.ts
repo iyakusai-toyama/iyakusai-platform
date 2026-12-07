@@ -236,7 +236,7 @@ describe('after the switch (版 2)', () => {
     expect(changed.status).toBe(200);
     const after = changed.json as TxDetailResponse;
     expect(after.tx).toMatchObject({ amountYen: 4_950, version: 2, number: made.tx.number });
-    expect(after.revisions[0]).toMatchObject({ action: 'updated', actionLabel: '直しました', reason: 'レシートの金額の打ち間違い' });
+    expect(after.revisions[0]).toMatchObject({ action: 'updated', actionLabel: '変更しました', reason: 'レシートの金額の打ち間違い' });
     expect(after.revisions[0]!.changes).toEqual([
       { field: 'amountYen', label: '金額', before: '4,400円', after: '4,950円' },
       { field: 'memo', label: '摘要', before: '合成の画用紙', after: '合成の画用紙と色紙' },
@@ -270,7 +270,7 @@ describe('after the switch (版 2)', () => {
     expect(revisions).toEqual([
       ['取り消しを戻しました', '二重ではなかった'],
       ['取り消しました', '同じ買い物を二重に記帳した'],
-      ['直しました', 'レシートの金額の打ち間違い'],
+      ['変更しました', 'レシートの金額の打ち間違い'],
       ['記帳しました', ''],
     ]);
   });
