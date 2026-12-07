@@ -77,12 +77,13 @@ export const treeKeys = (nodes: TreeNode[]): string[] => nodes.flatMap((n) => [n
 const VIEW_KEY = 'iyakusai.tasks.view';
 const FOLDED_KEY = 'iyakusai.tasks.treeFolded';
 
-export type ListView = 'list' | 'tree' | 'bowtie' | 'people' | 'calendar';
+// 'calendar' was one of them until 2026-12-07 (now a tab of its own); a browser that kept it opens the plain list.
+export type ListView = 'list' | 'tree' | 'bowtie' | 'people';
 
 export function storedView(): ListView {
   try {
     const view = localStorage.getItem(VIEW_KEY);
-    return view === 'tree' || view === 'bowtie' || view === 'people' || view === 'calendar' ? view : 'list';
+    return view === 'tree' || view === 'bowtie' || view === 'people' ? view : 'list';
   } catch {
     return 'list';
   }
