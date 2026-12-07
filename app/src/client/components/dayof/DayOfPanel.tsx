@@ -424,7 +424,7 @@ function PostRow({
         {fresh && <span className="dayof-tag dayof-tag-new">新着</span>}
         <span className="row-sub">
           {meta}
-          {post.edited && '・直しあり'}
+          {post.edited && '・編集あり'}
           {post.staffVisible && '・臨時スタッフにも表示'}
         </span>
       </div>

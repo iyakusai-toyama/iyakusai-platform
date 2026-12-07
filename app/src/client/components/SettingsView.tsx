@@ -384,7 +384,7 @@ function MockDirectory({ onChanged }: { onChanged: () => void }) {
               </td>
               <td className="admin-actions">
                 <button type="button" className="secondary" onClick={() => void apply(p.principalId, p.membership === 'member' ? 'remove_membership' : 'restore_membership')}>
-                  {p.membership === 'member' ? '会員資格を外す' : '会員資格を戻す'}
+                  {p.membership === 'member' ? '会員資格を解除' : '会員資格を戻す'}
                 </button>
                 <button type="button" className="secondary" onClick={() => void apply(p.principalId, p.active ? 'disable' : 'enable')}>
                   {p.active ? '利用停止' : '利用再開'}

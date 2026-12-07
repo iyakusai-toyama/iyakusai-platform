@@ -135,7 +135,7 @@ test('a file that is not a PDF says so, and the phone width has no sideways scro
   await start(page);
   await page.goto('/#/print');
   await page.getByTestId('print-file').setInputFiles({ name: 'memo.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a pdf') });
-  await expect(page.getByRole('alert')).toHaveText('PDFとして読めませんでした。ファイルが壊れていないか、PDFかどうかを確かめてください。');
+  await expect(page.getByRole('alert')).toHaveText('PDFとして読めませんでした。ファイルが壊れていないか、PDFかどうかを確認してください。');
   await page.getByTestId('print-file').setInputFiles(await pdfFile('長いファイル名の手引き書_最終版_2026年度医薬祭実行委員会.pdf', 12));
   await expect(page.getByTestId('print-job')).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

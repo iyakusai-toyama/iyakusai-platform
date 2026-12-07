@@ -90,9 +90,9 @@ export function normalizeBulletinInput(raw: RawInput, today: string | null): Bul
 }
 
 const REFUSED: Record<'conflict' | 'not_open' | 'not_withdrawn', string> = {
-  conflict: 'ほかの人が先に変更しました。最新の内容を読み込み直してから、もう一度操作してください。',
-  not_open: 'このお知らせは取り下げられています。最新の内容を読み込み直してください。',
-  not_withdrawn: 'このお知らせは取り下げられていません。最新の内容を読み込み直してください。',
+  conflict: 'ほかの人が先に変更しました。最新の内容を再読み込みしてから、もう一度操作してください。',
+  not_open: 'このお知らせは取り下げられています。最新の内容を再読み込みしてください。',
+  not_withdrawn: 'このお知らせは取り下げられていません。最新の内容を再読み込みしてください。',
 };
 
 function settled(outcome: BulletinOutcome): BulletinRow {
@@ -200,7 +200,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
   };
   const editable = (request: FastifyRequest) => {
     const found = visible(request);
-    if (!canEdit(found.viewer, found.row)) throw new DomainError('forbidden', '直す・取り下げる・戻すことができるのは、書いた人と権限の管理者だけです。');
+    if (!canEdit(found.viewer, found.row)) throw new DomainError('forbidden', '編集する・取り下げる・戻すことができるのは、書いた人と権限の管理者だけです。');
     return found;
   };
 

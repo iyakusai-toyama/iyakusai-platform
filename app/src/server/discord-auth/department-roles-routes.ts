@@ -115,7 +115,7 @@ export function registerDepartmentRoleRoutes(app: FastifyInstance, deps: Departm
       deps.service.setDepartmentRoles(actor, next, body.expectedVersion);
     } catch (err) {
       if (!(err instanceof DepartmentRoleError)) throw err;
-      if (err.code === 'conflict') throw new DomainError('conflict', '別の操作で対応表が変わりました。読み込み直してからやり直してください。');
+      if (err.code === 'conflict') throw new DomainError('conflict', '別の操作で対応表が変わりました。再読み込みしてからやり直してください。');
       if (err.code === 'locks_out') throw new DomainError('validation', 'この対応では、あなた自身が「臨時スタッフ」の部署になり、この画面を開けなくなります。臨時スタッフに結ぶロールを見直してください。');
       throw new DomainError('not_found', '対象が見つからないか、閲覧権限がありません。');
     }

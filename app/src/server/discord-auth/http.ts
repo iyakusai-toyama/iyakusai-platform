@@ -71,9 +71,9 @@ const fail = (error: string, message: string) => ({ error, message });
 const REJECTED = fail('unauthenticated', 'ログインID（学籍番号）・パスワード・登録コードのいずれかが正しくないか、いまは利用できない状態です。');
 const RATE_LIMITED = fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。');
 const UNAVAILABLE = fail('unavailable', 'Discord との確認ができませんでした。しばらくしてから再試行してください。');
-const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確かめるか、委員会のシステム担当に連絡してください。');
+const STUDENT_ID_TAKEN = fail('conflict', 'この学籍番号は別のアカウントで使われています。番号を確認するか、委員会のシステム担当に連絡してください。');
 const STUDENT_ID_REQUIRED = fail('validation', '学籍番号を入力してください（委員会の名簿にあなたの学籍番号が見つかりませんでした）。');
-const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを送り直してください。');
+const EMAIL_CODE_REJECTED = fail('unauthenticated', 'コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。');
 const EMAIL_LOGIN_OFF = fail('not_found', 'メールでのログインは使えません。');
 
 function rawHeaderValues(request: FastifyRequest, name: string): string[] {
@@ -541,8 +541,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const answers = {
       unchanged: [409, 'conflict', 'いま登録されているアドレスと同じです。'],
       taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
-      send_failed: [503, 'unavailable', '確認コードのメールを送れませんでした。アドレスを確かめて、しばらくしてからやり直してください。'],
-      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを送り直してください。'],
+      send_failed: [503, 'unavailable', '確認コードのメールを送信できませんでした。アドレスを確認して、しばらくしてからやり直してください。'],
+      wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。'],
     } as const;
     const [status, code, message] = answers[err.code];
     return reply.code(status).send(fail(code, message));
@@ -688,7 +688,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       if (!(err instanceof AccessManagerError)) throw err;
       const answers = {
         forbidden: [403, 'forbidden', '権限設定者とマスター管理者を選べるのはマスター管理者だけです。'],
-        conflict: [409, 'conflict', '別の操作で一覧が変わりました。読み込み直してからやり直してください。'],
+        conflict: [409, 'conflict', '別の操作で一覧が変わりました。再読み込みしてからやり直してください。'],
         not_found: [404, 'not_found', 'その委員のアカウントが見つかりません。'],
         inactive: [400, 'validation', '利用登録が済んでいない（または停止した）アカウントには付けられません。'],
         last_master: [400, 'validation', 'マスター管理者を 0 人にはできません。先にほかの人をマスター管理者にしてください。'],

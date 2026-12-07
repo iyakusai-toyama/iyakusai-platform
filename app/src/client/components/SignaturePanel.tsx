@@ -32,7 +32,7 @@ export function SignaturePanel({ onAvailable }: { onAvailable?: (available: bool
   return (
     <section className="admin signature-settings" aria-labelledby="signature-title" data-testid="signature-settings">
       <h3 id="signature-title">署名</h3>
-      <p className="hint">メールと公式LINE の送信画面で、本文の最後に最初から入る署名です。送る前に本文の中で書き換えることもできます。</p>
+      <p className="hint">メールと公式LINE の送信画面で、本文の最後に最初から入る署名です。送信する前に本文の中で書き換えることもできます。</p>
       <LoadStatus loader={loader} what="署名" compact />
       {data && <SignatureForms view={data} onSaved={setSaved} />}
     </section>

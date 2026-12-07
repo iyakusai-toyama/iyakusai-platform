@@ -64,7 +64,7 @@ describe('print split', () => {
     const doc = await PDFDocument.create();
     doc.addPage();
     doc.context.trailerInfo.Encrypt = doc.context.obj({ Filter: PDFName.of('Standard') });
-    await expect(openPdf(await doc.save())).rejects.toThrow(/制限を外したPDF/);
+    await expect(openPdf(await doc.save())).rejects.toThrow(/制限を解除したPDF/);
   });
 
   it('names a saved job after the PDF, its number and its pages', () => {

@@ -29,11 +29,11 @@ const REASON: Record<string, string> = {
   wrong_code: 'コードの誤り',
   no_code: '有効なコードなし',
   unknown_email: '登録のないメールアドレス',
-  send_failed: 'メールを送れなかった',
+  send_failed: 'メールを送信できなかった',
   email_code: 'メールのコード',
   email_password: 'メールアドレスとパスワード',
   set: '登録',
-  cleared: '外した',
+  cleared: '削除した',
   self_set: '本人が変更',
   own_email: '本人のアドレスの確認',
 };

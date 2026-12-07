@@ -150,7 +150,7 @@ export function SiteView() {
           )}
           {edition && state === 'past' && (
             <p className="status info site-edition-note" data-testid="site-edition-note">
-              「{edition.label}」は過去のサイトです。読むだけで、直すことはできません。
+              「{edition.label}」は過去のサイトです。読むだけで、編集することはできません。
             </p>
           )}
           {editionsLoaded.error && (
@@ -284,7 +284,7 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
       <h3 id="site-pages-title">
         サイトのページ<span className="site-count">{`${pages.length} 件・公開中 ${published} 件`}</span>
       </h3>
-      {rows.length === 0 && <p className="empty">まだページはありません。「エディタを開く」から作ります。</p>}
+      {rows.length === 0 && <p className="empty">まだページはありません。「エディタを開く」から作成します。</p>}
       {rows.length > 0 && (
         <ul className="site-post-list" data-testid="site-page-list">
           {rows.map(({ page, translations }) => {
@@ -320,7 +320,7 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
       {rows.length > 0 && (
         <p className="hint">
           題名を押すと、そのページがエディタ（別のタブ）で開きます。{withTranslations ? '翻訳は、その行の「英語版」などから開きます。' : ''}
-          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から直します。
+          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から編集します。
         </p>
       )}
     </section>
