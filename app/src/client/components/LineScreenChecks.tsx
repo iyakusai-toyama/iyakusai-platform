@@ -17,7 +17,7 @@ export function LineScreenChecks({ findings }: { findings: ScreenFinding[] }) {
           ))}
         </ul>
       )}
-      {warnings > 0 && <p className="hint">直すときは「編集に戻る」。このままで良ければ、確かめたうえで送れます。</p>}
+      {warnings > 0 && <p className="hint">修正するときは「編集に戻る」。このままで良ければ、確認したうえで送信できます。</p>}
     </section>
   );
 }

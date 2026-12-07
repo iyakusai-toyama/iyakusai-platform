@@ -156,9 +156,9 @@ export function MailLabelPicker({
         <option value="cc">CC</option>
       </select>
       {field === 'bcc' ? (
-        !to.trim() && <p className="field-hint">宛先が空のままでは送れません。BCC で一斉に送るときは、宛先に差出人（{fromAddress}）を入れるのがふつうです（送る前の確認で「差出人と同じアドレス」と出ますが、そのまま送れます）。</p>
+        !to.trim() && <p className="field-hint">宛先が空のままでは送信できません。BCC で一斉に送信するときは、宛先に差出人（{fromAddress}）を入力するのがふつうです（送信する前の確認で「差出人と同じアドレス」と出ますが、そのまま送信できます）。</p>
       ) : (
-        <p className="field-hint caution">{INTO[field].trim()}入れると、受け取った人どうしでお互いのアドレスが見えます。外部の相手に一斉に送るときは BCC にします。</p>
+        <p className="field-hint caution">{INTO[field].trim()}入れると、受け取った人どうしでお互いのアドレスが見えます。外部の相手に一斉に送信するときは BCC にします。</p>
       )}
     </div>
   );

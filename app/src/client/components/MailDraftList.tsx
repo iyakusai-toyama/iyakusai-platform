@@ -23,7 +23,7 @@ function DraftRow({ item, current, onOpen, onDiscard }: { item: MailDraftSummary
             {item.to.trim() ? `宛先: ${item.to.replace(/\s*[\n,、]\s*/g, '、')}` : '宛先なし'}
           </span>
           {item.mailboxName && <span className="mailbox-names">{item.mailboxName}</span>}
-          {item.attachments > 0 && <span>添付 {item.attachments}（付け直しが必要）</span>}
+          {item.attachments > 0 && <span>添付 {item.attachments}（再添付が必要）</span>}
         </span>
         {item.snippet && <span className="snippet">{item.snippet}</span>}
       </button>

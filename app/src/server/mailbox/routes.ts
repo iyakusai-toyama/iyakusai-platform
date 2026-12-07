@@ -232,7 +232,7 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
   if (code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_FILES_LIMIT' || code === 'FST_PARTS_LIMIT') {
     throw new DomainError('validation', `添付ファイルは ${MAIL_ATTACHMENTS_MAX} 個・合わせて ${Math.floor(send.maxAttachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
   }
-  throw new DomainError('validation', '送信データを読み取れませんでした。画面を読み込み直してから、もう一度送ってください。');
+  throw new DomainError('validation', '送信データを読み取れませんでした。画面を再読み込みしてから、もう一度送信してください。');
 }
 
 const USE_RECORD_INTERVAL_MS = 60_000;

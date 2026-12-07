@@ -268,7 +268,7 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
     const body = deps.parse(updateBody, request.body);
     const result = store.update(contactId, body.expectedVersion, checked(body.contact), user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの連絡先を変更しました。最新の内容を読み込み直してから、もう一度変更してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの連絡先を変更しました。最新の内容を再読み込みしてから、もう一度変更してください。');
     return detail(result, user);
   });
 
@@ -278,7 +278,7 @@ export function registerContactRoutes(app: FastifyInstance, opened: ContactsStor
     const { expectedVersion } = deps.parse(deleteQuery, request.query);
     const result = store.delete(contactId, expectedVersion, user.id, deps.clock());
     if (result === null) throw notFound();
-    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの連絡先を変更しました。最新の内容を確かめてから削除してください。');
+    if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの連絡先を変更しました。最新の内容を確認してから削除してください。');
     return reply.code(204).send();
   });
 }

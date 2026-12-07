@@ -911,7 +911,7 @@ function ContactImport({ onImported }: { onImported: () => void }) {
   return (
     <section className="contact-import" aria-labelledby="contact-import-title" data-testid="contact-import">
       <h2 id="contact-import-title">連絡先の取り込み</h2>
-      <p className="hint">委員長が中身を確かめた取り込み用の JSON ファイル（取り込み候補_日付.json）を選びます。まず「確認」で何件入るかを見てから取り込みます。すでにあるアドレスの連絡先と、同じ種類・組織・氏名でアドレスのない連絡先はとばします。</p>
+      <p className="hint">委員長が中身を確認した取り込み用の JSON ファイル（取り込み候補_日付.json）を選びます。まず「確認」で何件入るかを見てから取り込みます。すでにあるアドレスの連絡先と、同じ種類・組織・氏名でアドレスのない連絡先はとばします。</p>
       <label className="contact-file">
         ファイル
         <input type="file" accept=".json,application/json" onChange={(e) => void read(e.target.files?.[0])} data-testid="contact-import-file" />

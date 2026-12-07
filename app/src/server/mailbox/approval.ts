@@ -54,7 +54,7 @@ const FINISHED_LIST = 30;
 const SENDING_STALE_MS = 10 * 60_000;
 
 const validation = (message: string, field: string) => new DomainError('validation', message, { field });
-const conflict = () => new DomainError('conflict', '他の人が先にこの依頼を更新しました。最新の内容を確かめてから、もう一度操作してください。');
+const conflict = () => new DomainError('conflict', '他の人が先にこの依頼を更新しました。最新の内容を確認してから、もう一度操作してください。');
 
 function messageOf(request: Omit<MailSendRequest, 'clientToken' | 'mailboxId'>): MailApprovalMessage {
   return {
@@ -225,7 +225,7 @@ export class MailApprovals {
   /** The From mailbox, when this person's mail from it goes through an approval. */
   private approvalMailbox(user: User, mailboxId: string): MailboxDefinition {
     const from = this.service.writeMailboxes(user).approval.has(mailboxId) ? this.sender.sendableMailbox(mailboxId) : null;
-    if (!from) throw new DomainError('forbidden', 'この受信箱では承認の依頼ができません（校閲者がいないか、送信できない受信箱です）。権限管理者に確かめてください。');
+    if (!from) throw new DomainError('forbidden', 'この受信箱では承認の依頼ができません（校閲者がいないか、送信できない受信箱です）。権限管理者に確認してください。');
     return from;
   }
 
@@ -241,7 +241,7 @@ export class MailApprovals {
     const note = this.note(request.note);
     this.sender.check([user], from, request, attachments, now);
     if (waitingCountOf(this.store, user.id) >= MAIL_APPROVAL_OPEN_MAX) {
-      throw new HttpError(429, { error: 'too_many_requests', message: `承認待ち・差し戻しのメールは ${MAIL_APPROVAL_OPEN_MAX} 通までです。送られるのを待つか、取り下げてから出してください。` });
+      throw new HttpError(429, { error: 'too_many_requests', message: `承認待ち・差し戻しのメールは ${MAIL_APPROVAL_OPEN_MAX} 通までです。送信されるのを待つか、取り下げてから出してください。` });
     }
     const id = `ar_${randomBytes(8).toString('hex')}`;
     insertRequest(
@@ -320,7 +320,7 @@ export class MailApprovals {
   returnToAuthor(user: User, id: string, expectedVersion: number, comment: string, now: Date): MailApprovalDetail {
     const row = this.reviewable(user, id, expectedVersion);
     const text = comment.replace(/\r\n/g, '\n').trim();
-    if (!text) throw validation('差し戻す理由（直してほしい所）を書いてください。', 'comment');
+    if (!text) throw validation('差し戻す理由（修正してほしい所）を書いてください。', 'comment');
     if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`差し戻しの理由は ${MAIL_APPROVAL_COMMENT_MAX} 文字以内にしてください。`, 'comment');
     const at = now.toISOString();
     if (!changeRequest(this.store, row.id, row.version, ['pending'], { state: 'returned', return_comment: text, decided_by: user.id, decided_at: at }, { actorId: user.id, action: 'returned', detail: text }, at)) throw conflict();
@@ -344,7 +344,7 @@ export class MailApprovals {
   async approve(user: User, id: string, expectedVersion: number, now: Date): Promise<MailApprovalDetail> {
     const row = this.reviewable(user, id, expectedVersion);
     const author = this.people.lookup(row.author_id);
-    if (!author || author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送れません。差し戻すか、書いた人に確かめてください。');
+    if (!author || author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できません。差し戻すか、書いた人に確認してください。');
     const at = now.toISOString();
     if (!changeRequest(this.store, row.id, row.version, ['pending'], { state: 'sending', decided_by: user.id, decided_at: at }, { actorId: user.id, action: 'approved' }, at)) throw conflict();
     const message = JSON.parse(row.message_json) as MailApprovalMessage;
@@ -364,7 +364,7 @@ export class MailApprovals {
       // Refused before anything went out (a rule of the mail, the hourly limit, the mail server): it waits again.
       back('send_failed', err instanceof Error ? err.message.slice(0, 300) : null);
       if (code === 'send_failed') {
-        throw new HttpError(502, { error: 'send_failed', message: 'メールを送れませんでした。メールは送られていません。承認待ちのまま残っているので、少し待ってからもう一度「承認して送信」を押してください。' });
+        throw new HttpError(502, { error: 'send_failed', message: 'メールを送信できませんでした。メールは送信されていません。承認待ちのまま残っているので、少し待ってからもう一度「承認して送信」を押してください。' });
       }
       throw err;
     }

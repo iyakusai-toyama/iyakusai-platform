@@ -128,7 +128,7 @@ export function LineRecipientField({
     <div className="line-to" data-testid="line-to">
       {all ? (
         <p className="line-to-all" data-testid="line-to-all">
-          送れる相手すべて（{recipients.length} 人）
+          送信できる相手すべて（{recipients.length} 人）
         </p>
       ) : (
         <>
@@ -141,7 +141,7 @@ export function LineRecipientField({
                   <li key={s} className={`line-chip ${r && !r.friend ? 'unconfirmed' : ''}`}>
                     <span className="line-chip-name">{name}</span>
                     {r && !r.friend && <span className="line-chip-note">友だち未確認</span>}
-                    <button type="button" className="line-chip-remove" onClick={() => remove(s)} disabled={disabled} aria-label={`${name} を外す`}>
+                    <button type="button" className="line-chip-remove" onClick={() => remove(s)} disabled={disabled} aria-label={`${name} を削除`}>
                       ×
                     </button>
                   </li>
@@ -215,7 +215,7 @@ export function LineRecipientField({
       {below}
       <label className="confirm-check plain">
         <input type="checkbox" checked={all} onChange={(e) => onAll(e.target.checked)} disabled={disabled || recipients.length === 0} data-testid="broadcast-all" />
-        送れる相手すべて（{recipients.length} 人）に送る
+        送信できる相手すべて（{recipients.length} 人）に送信する
       </label>
       {!all && (
         <RecipientLabelPicker
@@ -223,14 +223,14 @@ export function LineRecipientField({
           summary={`ラベルで選ぶ（${labelled.length} 個）`}
           labels={labelled}
           unit="人"
-          noLabels="送れる相手の会話に、ラベルがまだありません。受信箱の会話の「＋ ラベル」で、団体名や「飲食」などを付けられます。"
+          noLabels="送信できる相手の会話に、ラベルがまだありません。受信箱の会話の「＋ ラベル」で、団体名や「飲食」などを付けられます。"
           chosen={chosenLabels}
           onChosen={setChosenLabels}
           items={byLabels.map((r) => ({ key: r.conversationId, title: r.title, detail: `ID ${r.maskedId}${unconfirmed(r)}`, present: chosen.has(r.conversationId) }))}
           notes={
             leftOut > 0 ? (
               <p className="field-hint" data-testid="label-pick-left-out">
-                ほかに {leftOut} 件の会話にも同じラベルがありますが、送れない相手（グループ・友だち解除・旧履歴など）なので入りません。
+                ほかに {leftOut} 件の会話にも同じラベルがありますが、送信できない相手（グループ・友だち解除・旧履歴など）なので入りません。
               </p>
             ) : null
           }
@@ -259,7 +259,7 @@ export function LineRecipientField({
           <summary>一覧から選ぶ（{recipients.length} 人）</summary>
           <input type="search" value={listFilter} onChange={(e) => setListFilter(e.target.value)} aria-label="一覧を名前で絞り込む" placeholder="名前で絞り込む" disabled={disabled} />
           {recipients.length === 0 ? (
-            <p className="hint">送れる相手がいません。</p>
+            <p className="hint">送信できる相手がいません。</p>
           ) : (
             <ul className="broadcast-list">
               {listed.map((r) => (

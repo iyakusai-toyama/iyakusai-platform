@@ -122,7 +122,7 @@ export class MailSender {
 
   async sendMail(user: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailSendResponse> {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
-    if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を読み込み直してください。', 'clientToken');
+    if (!TOKEN.test(request.clientToken)) throw validation('送信の識別子が正しくありません。画面を再読み込みしてください。', 'clientToken');
     // The same message again (an answer lost on the way): the earlier result first, before any check that
     // could now refuse it (the hourly limit counts that very message).
     const known = this.store.outgoingByToken(request.clientToken);
@@ -131,9 +131,9 @@ export class MailSender {
     if (!from) {
       // Their mail from this mailbox waits for a reviewer (a screen opened before the mark was set still sends here).
       if (this.service.writeMailboxes(user).approval.has(request.mailboxId)) {
-        throw new HttpError(403, { error: APPROVAL_NEEDED, message: 'この受信箱から送るメールは、校閲者の承認が要ります。画面を読み込み直して、「承認を依頼する」から出してください。' });
+        throw new HttpError(403, { error: APPROVAL_NEEDED, message: 'この受信箱から送信するメールは、校閲者の承認が要ります。画面を再読み込みして、「承認を依頼する」から出してください。' });
       }
-      throw new DomainError('forbidden', 'この受信箱のアドレスから送る権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
+      throw new DomainError('forbidden', 'この受信箱のアドレスから送信する権限がありません。権限管理者に、受信箱の送信権限を依頼してください。');
     }
     return this.deliver(user, [user], from, request, attachments, now);
   }
@@ -267,7 +267,7 @@ export class MailSender {
       const smtp = err instanceof SmtpError ? err : new SmtpError('connect', null, 'no', 'メールを送れませんでした。');
       if (smtp.delivered === 'unknown') {
         this.store.finishOutgoing(claim.id, { status: 'unknown', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
-        throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした（送信の途中で接続が切れました）。届いている可能性があるので、もう一度は送らず、委員会の Gmail の送信済みか、相手への確認で確かめてください。' });
+        throw new HttpError(502, { error: SEND_UNKNOWN, message: '送信できたか確認できませんでした（送信の途中で接続が切れました）。届いている可能性があるので、もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確認してください。' });
       }
       this.store.finishOutgoing(claim.id, { status: 'failed', error: `${smtp.step}:${smtp.code ?? '-'}` }, user.id, nowIso);
       throw new HttpError(502, { error: 'send_failed', message: `${smtp.message} メールは送られていません。入力はそのまま残っているので、もう一度送れます。` });
@@ -325,7 +325,7 @@ export class MailSender {
     }
     // A send still "sending" after ten minutes was cut off (the app stopped): it may have gone out.
     if (known.status === 'unknown' || now.getTime() - Date.parse(known.created_at) > 10 * 60_000) {
-      throw new HttpError(409, { error: SEND_UNKNOWN, message: '前回の送信が届いたか確認できていません。もう一度は送らず、委員会の Gmail の送信済みか、相手への確認で確かめてください。' });
+      throw new HttpError(409, { error: SEND_UNKNOWN, message: '前回の送信が届いたか確認できていません。もう一度は送信せず、委員会の Gmail の送信済みか、相手への確認で確認してください。' });
     }
     throw new HttpError(409, { error: SEND_DUPLICATE, message: 'このメールはいま送信中です。少し待ってから画面を確かめてください。' });
   }

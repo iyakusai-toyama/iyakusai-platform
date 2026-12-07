@@ -47,7 +47,7 @@ test('a broadcast takes several images and a file, the period is chosen, and the
       image: { previewUrl: `data:image/png;base64,${PNG.toString('base64')}` },
       images: [{ previewUrl: `data:image/png;base64,${PNG.toString('base64')}` }, { previewUrl: `data:image/png;base64,${PNG.toString('base64')}` }],
       files: [{ name: '出展要項.pdf', bytes: 120_000, kindLabel: 'PDF', url: link }], publicUntil: '2026-12-10T14:59:59.999Z', publicDays: 30,
-      monthUsed: 0, monthlyLimit: 200, lineUsage: null, lineLimit: null, mock: true, notices: ['LINE はファイルをそのまま送れないため、本文の末尾にファイルのリンク（1 個）を付けます。'],
+      monthUsed: 0, monthlyLimit: 200, lineUsage: null, lineLimit: null, mock: true, notices: ['LINE はファイルをそのまま送信できないため、本文の末尾にファイルのリンク（1 個）を付けます。'],
     };
     await route.fulfill({ json: preview });
   });

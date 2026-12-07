@@ -188,7 +188,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
     <section className="line-merge" aria-label="旧履歴のまとめ" data-testid="line-merge">
       {targets === null ? (
         <>
-          <p className="hint">相手から公式LINE にメッセージが届いて 1:1 の会話ができていれば、この旧履歴をその会話にまとめて表示できます。返信はその会話から送ります。</p>
+          <p className="hint">相手から公式LINE にメッセージが届いて 1:1 の会話ができていれば、この旧履歴をその会話にまとめて表示できます。返信はその会話から送信します。</p>
           <button type="button" className="secondary" disabled={busy} onClick={() => void open()} data-testid="line-merge-open">
             1:1 の会話にまとめる
           </button>
@@ -223,7 +223,7 @@ export function HistoryMerge({ detail, onChanged }: { detail: LineConversationDe
                 旧履歴「{detail.title}」（{detail.messages.length} 件）を、1:1 の会話「{choice.title}」
                 {choice.lineName ? `（LINE の名前: ${choice.lineName}・ID ${choice.maskedId}）` : `（ID ${choice.maskedId}）`}にまとめて表示します。
               </p>
-              <p className="hint">行は動かしません。送れる相手かどうかの判定は変わりません。あとで「まとめを解除」で戻せます。</p>
+              <p className="hint">行は動かしません。送信できる相手かどうかの判定は変わりません。あとで「まとめを解除」で戻せます。</p>
               <button
                 type="button"
                 disabled={busy}

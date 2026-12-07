@@ -46,7 +46,7 @@ import { nextLineId, type LineAccount, type LineBroadcast, type LineConversation
 // not a friend is counted here anyway (an upper bound), never more. A broadcast is never retried one person at a
 // time (the multicasts before 2026-12-03 shared one retry key, so a retry could double-send); send again instead.
 
-const NOT_SENDABLE = 'この公式LINE からは送れない設定です。';
+const NOT_SENDABLE = 'この公式LINE からは送信できない設定です。';
 
 function account(state: LineState, user: User, accountId: string): LineAccount {
   const a = state.accounts.find((x) => x.id === accountId);
@@ -119,7 +119,7 @@ export interface BroadcastInput {
 function chosen(state: LineState, accountId: string, recipients: BroadcastInput['recipients']): LineConversation[] {
   const targets = broadcastTargets(state, accountId);
   if (recipients === 'all') {
-    if (targets.length === 0) throw new DomainError('validation', '送れる相手がいません。');
+    if (targets.length === 0) throw new DomainError('validation', '送信できる相手がいません。');
     return targets;
   }
   const byId = new Map(targets.map((c) => [c.id, c]));
@@ -128,7 +128,7 @@ function chosen(state: LineState, accountId: string, recipients: BroadcastInput[
   const out: LineConversation[] = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c) throw new DomainError('validation', '一斉送信できない宛先が含まれています（1:1 の会話で、友だち解除・ブロックされていない相手だけに送れます）。画面を読み込み直してください。');
+    if (!c) throw new DomainError('validation', '一斉送信できない宛先が含まれています（1:1 の会話で、友だち解除・ブロックされていない相手だけに送信できます）。画面を再読み込みしてください。');
     out.push(c);
   }
   return out;
@@ -172,12 +172,12 @@ export function previewBroadcast(state: LineState, user: User, accountId: string
   const used = monthlyUsage(state, a.id, nowMs);
   const mock = a.outbound === 'push_mock';
   const notices = [
-    mock ? '現在は模擬送信です。実際の LINE への送信は接続されていません。' : `公式アカウント「${a.name}」から、選んだ ${list.length} 人の LINE にすぐ届きます。送ったあとで取り消すことはできません。`,
+    mock ? '現在は模擬送信です。実際の LINE への送信は接続されていません。' : `公式アカウント「${a.name}」から、選んだ ${list.length} 人の LINE にすぐ届きます。送信したあとで取り消すことはできません。`,
     a.monthlyLimit !== undefined
-      ? `月の通数に 1 人 1 通ずつ数えられます。今月このアプリから送ったのは ${used} 通、上限は ${a.monthlyLimit} 通です（この送信で ${used + list.length} 通）。`
-      : `月の通数に 1 人 1 通ずつ数えられます。今月このアプリから送ったのは ${used} 通です。`,
+      ? `月の通数に 1 人 1 通ずつ数えられます。今月このアプリから送信したのは ${used} 通、上限は ${a.monthlyLimit} 通です（この送信で ${used + list.length} 通）。`
+      : `月の通数に 1 人 1 通ずつ数えられます。今月このアプリから送信したのは ${used} 通です。`,
     quota
-      ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面・Bot から送った分も含みます。`
+      ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面・Bot から送信した分も含みます。`
       : 'LINE 側の今月の残り通数は読み取れませんでした。',
     '友だちでない相手（友だち登録が確認できていない相手を含む）には LINE が届けません。届いたか・読まれたかはこのアプリでは分かりません。',
   ];

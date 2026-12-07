@@ -134,7 +134,7 @@ test('new mail is written in a window while other mail is read; it is kept as a 
   // Sent from the draft: with the token the draft kept, and the draft goes.
   const token = drafts.drafts.get('md_0000000000000001')!.content.clientToken;
   await again.getByRole('button', { name: '送信内容を確認' }).click();
-  await again.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await again.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await again.getByRole('button', { name: '送信する' }).click();
   await expect(again).toHaveCount(0);
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
@@ -178,7 +178,7 @@ test('the window stays over other tabs, files are not kept in a draft and are na
 
   await page.goto('/#/all?drafts=1');
   const list = page.getByTestId('draft-list');
-  await expect(list).toContainText('添付 1（付け直しが必要）');
+  await expect(list).toContainText('添付 1（再添付が必要）');
   await list.getByText('資料の送付').click();
   const again = page.getByRole('dialog', { name: '資料の送付' });
   await expect(again.getByTestId('compose-dock-files')).toContainText('見積書.pdf・3 KB');
@@ -248,7 +248,7 @@ test('a draft sent or discarded elsewhere is kept again as a new draft with a ne
   expect(second).not.toBe(first);
   // Sent from here: a new mail, with the new token.
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
   expect(sent[0]!.clientToken).toBe(second);

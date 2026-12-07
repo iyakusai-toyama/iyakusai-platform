@@ -91,7 +91,7 @@ export function MailDraftAsk({
     if (!startOpen || metaLoading) return null;
     return (
       <p className="status warning" role="status" data-testid="compose-bot-off">
-        Bot がいま文書を作れないため、草案は頼めません。返信はこのまま書いて送れます。
+        Bot がいま文書を作成できないため、草案は依頼できません。返信はこのまま書いて送信できます。
       </p>
     );
   }
@@ -184,12 +184,12 @@ export function MailDraftAsk({
         </button>
       </div>
       <p className="field-hint">
-        相手と要件から、Bot（AI）が件名と本文の草案を作ります。Bot に渡るのは相手・要件・あなたの名前{reply ? '・返信先のメール本文（引用を除く）' : ''}
+        相手と要件から、Bot（AI）が件名と本文の草案を作成します。Bot に渡るのは相手・要件・あなたの名前{reply ? '・返信先のメール本文（引用を除く）' : ''}
         で、アドレスは渡しません。依頼と草案は{share}Bot タブの「メール」に記録が残ります（委員の誰でも見られます）。
       </p>
       {reply?.cut && (
         <p className="status info" role="status" data-testid="compose-bot-cut">
-          届いたメールが長いので、最初の {MAIL_LIMITS.receivedMax} 字だけを渡します。質問や依頼の部分が入っているか、「詳細」で確かめてください。
+          届いたメールが長いので、最初の {MAIL_LIMITS.receivedMax} 字だけを渡します。質問や依頼の部分が入っているか、「詳細」で確認してください。
         </p>
       )}
       <label htmlFor={`${idPrefix}-to`}>相手</label>
@@ -212,7 +212,7 @@ export function MailDraftAsk({
       <label htmlFor={`${idPrefix}-purpose`}>{reply ? '要件（返したい答え・伝えたいこと）' : '要件（伝えたいこと・お願いしたいこと）'}</label>
       {reply && (
         <p className="field-hint" id={`${idPrefix}-purpose-hint`}>
-          メモ書きでかまいません（例：OK、来週火曜に持っていく）。空のままでも、返信の形だけ作り、答えの所を【 】で残します。
+          メモ書きでかまいません（例：OK、来週火曜に持っていく）。空のままでも、返信の形だけ作成し、答えの所を【 】で残します。
         </p>
       )}
       <textarea
@@ -238,7 +238,7 @@ export function MailDraftAsk({
           <>
             <label htmlFor={`${idPrefix}-received`}>返信先のメール本文</label>
             <p className="field-hint" id={`${idPrefix}-received-hint`}>
-              Bot に渡す部分です。関係のない部分は消してかまいません（届いたメールは変わりません）。
+              Bot に渡す部分です。関係のない部分は削除してかまいません（届いたメールは変わりません）。
             </p>
             <textarea
               id={`${idPrefix}-received`}
@@ -295,7 +295,7 @@ export function MailDraftAsk({
           renderResult={(job) => <DraftResult key={job.id} text={job.result?.text ?? ''} reply={replying} onUse={onUse} />}
         />
       )}
-      {asked !== null && asked !== content && <p className="hint">依頼したあとで相手か要件などが変わっています。直した内容で作るときは「もう一度作成」を押してください。</p>}
+      {asked !== null && asked !== content && <p className="hint">依頼したあとで相手か要件などが変わっています。変更した内容で作成するときは「もう一度作成」を押してください。</p>}
     </section>
   );
 }

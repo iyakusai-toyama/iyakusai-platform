@@ -116,7 +116,7 @@ test('a member with a send grant replies from the thread after checking what wil
   await expect(compose.getByTestId('preview-to')).toHaveText('取引先 <sender@partner.example>');
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-reply-mobile.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await send.click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。スレッドを「完了」にしました。');
   await expect(compose).toBeHidden();
@@ -158,7 +158,7 @@ test('reply to all keeps the other recipients; new mail checks addresses and car
   await expect(compose.getByTestId('preview-to')).toHaveText('株式会社 合成 ご担当者様 <contact@partner.example>、"山田, 太郎" <yamada@partner.example>');
   await expect(compose.getByText('協賛申込書.pdf（1 KB）')).toBeVisible();
   await page.screenshot({ path: '.tmp/mail-send-new-desktop.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   // The window closes and a line says it went, with the way to the sent message's thread.
   await expect(compose).toBeHidden();
@@ -258,7 +258,7 @@ test('recipients picked by label: contacts tags into BCC, mail labels into 宛�
   await page.screenshot({ path: '.tmp/mail-send-labels.png', fullPage: true });
 
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect(compose).toBeHidden();
   expect(sent[0]!.message).toMatchObject({ to: ['合成 担当1 <A1@partner.example>'], cc: [], bcc: ['合成 担当2 <a2@partner.example>', '合成 担当3 <a3@partner.example>'] });
@@ -294,7 +294,7 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await expect(compose.getByTestId('preview-reply-to')).toContainText('contact@committee.example');
   await expect(compose.getByTestId('compose-screen')).not.toContainText('返信先');
   await page.screenshot({ path: '.tmp/mail-send-reply-to.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
   expect(sent).toHaveLength(1);
@@ -313,7 +313,7 @@ test('a reply-to address that is From itself is not sent', async ({ page }) => {
   await reply.getByLabel('返信先（任意）').fill('CONTACT@committee.example');
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(reply.getByTestId('preview-reply-to')).toHaveCount(0);
-  await reply.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await reply.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await reply.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.replyTo).toBeNull();
@@ -325,7 +325,7 @@ test('sending has its own place apart from the mailboxes: the side column on a w
   await page.goto('/#/all');
   const send = page.getByRole('region', { name: '送信' });
   await expect(send).toBeVisible();
-  await expect(send).toContainText('委員会のアドレスから送ります。');
+  await expect(send).toContainText('委員会のアドレスから送信します。');
   // One way in on a wide screen, outside the mailbox list.
   await expect(page.getByRole('button', { name: 'メールを送信' })).toHaveCount(1);
   await expect(page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: 'メールを送信' })).toHaveCount(0);
@@ -334,7 +334,7 @@ test('sending has its own place apart from the mailboxes: the side column on a w
   // The mail is written in the compose window (2026-12-04): the mailbox being read stays the current place.
   await expect(page.getByRole('dialog', { name: '新しいメール' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: /すべての受信箱/ })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('region', { name: '新しいメール' })).toContainText('送ったメールは、差出人の受信箱に「完了」で残ります。');
+  await expect(page.getByRole('region', { name: '新しいメール' })).toContainText('送信したメールは、差出人の受信箱に「完了」で残ります。');
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-entry-1280.png' });
   // Nothing written: closing the window keeps nothing.
@@ -357,7 +357,7 @@ test('a send that may have gone out cannot be sent again from the form', async (
   await page.getByRole('button', { name: '返信', exact: true }).click();
   const compose = page.getByRole('region', { name: '返信' });
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect(compose.getByRole('alert')).toHaveText('送信できたか確認できませんでした（合成）。');
   await expect(compose.getByRole('button', { name: '送信する' })).toBeDisabled();
@@ -459,7 +459,7 @@ test('a reply drafted by the Bot in the reply form: asked for from the thread, p
   // While what will be sent is checked, the draft form is out of sight but kept.
   await expect(ask).toBeHidden();
   await expect(compose.getByTestId('compose-screen')).toContainText('書きかけの箇所が残っているようです：【担当者名】、【氏名】');
-  await expect(compose.getByLabel(/注意 1 件を確かめたうえで/)).toBeVisible();
+  await expect(compose.getByLabel(/注意 1 件を確認したうえで/)).toBeVisible();
   await compose.getByRole('button', { name: '編集に戻る' }).click();
   await expect(ask.getByTestId('compose-bot-body')).toBeVisible();
   // Changed by hand: no way back to before the draft any more.
@@ -502,7 +502,7 @@ test('a reply is written in the compose window beside its thread, kept as a draf
 
   // 「完了」にしないで送る、と決めて閉じる: kept as a draft that knows the message it answers and that choice (its ids
   // only, never the text of the mail).
-  await compose.getByLabel('送ったら、このスレッドを「完了」にする').uncheck();
+  await compose.getByLabel('送信したら、このスレッドを「完了」にする').uncheck();
   await page.getByTestId('compose-dock-close').click();
   await expect(dock).toHaveCount(0);
   await expect(replyButton).toBeFocused();
@@ -520,9 +520,9 @@ test('a reply is written in the compose window beside its thread, kept as a draf
   await again.getByRole('button', { name: '＋ Bot に草案を頼む' }).click();
   await expect(again.getByTestId('compose-bot').getByLabel('相手', { exact: true })).toHaveValue('取引先 様');
   await expect(again.getByTestId('compose-bot-details').locator('summary')).toContainText('返信先のメールあり');
-  await expect(again.getByLabel('送ったら、このスレッドを「完了」にする')).not.toBeChecked();
+  await expect(again.getByLabel('送信したら、このスレッドを「完了」にする')).not.toBeChecked();
   await again.getByRole('button', { name: '送信内容を確認' }).click();
-  await again.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await again.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await again.getByRole('button', { name: '送信する' }).click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
   await expect(page.getByTestId('dock-notice')).not.toContainText('完了');
@@ -623,7 +623,7 @@ test('the reply form says the Bot cannot draft now when its documents are off', 
   await page.goto('/#/all?thread=th_0000000000000001');
   await page.getByRole('button', { name: 'Bot に返信の草案を頼む' }).click();
   const compose = page.getByRole('region', { name: '返信' });
-  await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は頼めません');
+  await expect(compose.getByTestId('compose-bot-off')).toContainText('草案は依頼できません');
   await expect(compose.getByLabel('本文', { exact: true })).toBeVisible();
   await page.getByTestId('compose-dock-close').click();
   await expect(compose).toHaveCount(0);
@@ -645,7 +645,7 @@ test('the checks before sending list a wrong weekday, a missing signature and an
   await expect(checks).toContainText('署名が見当たりません');
   await expect(checks).toContainText('「2026年10月27日(月)」の曜日が違います（2026年10月27日は火曜日）。');
   await expect(checks).toContainText('本文に「添付」とありますが、ファイルが付いていません。');
-  await expect(compose.getByLabel(/注意 3 件を確かめたうえで、この宛先と内容で/)).toBeVisible();
+  await expect(compose.getByLabel(/注意 3 件を確認したうえで、この宛先と内容で/)).toBeVisible();
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-checks.png', fullPage: true });
   await compose.getByRole('button', { name: '編集に戻る' }).click();
@@ -708,7 +708,7 @@ test('with the committee signature: a reply and new mail start with it, another 
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
   await page.screenshot({ path: '.tmp/mail-send-signature.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送ります').check();
+  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(SIGNED_TEXT);

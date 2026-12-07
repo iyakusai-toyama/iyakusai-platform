@@ -798,7 +798,7 @@ describe('a user not confirmed as a friend', () => {
 
     expect((await call('GET', `/api/line/conversations/${old}`, { cookie: chair.cookie })).json.reply.available).toBe(true);
     const first = await reply(chair.cookie, old, '合成の返信');
-    expect(first.preview!.json.notices[0]).toContain('友だちかどうかは確かめられません');
+    expect(first.preview!.json.notices[0]).toContain('友だちかどうかは確認できません');
     expect(first.sent!.status).toBe(200);
     expect(profileAsked).toEqual([USER_A]);
     // A recent sender is not asked and gets no notice.

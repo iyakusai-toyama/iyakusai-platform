@@ -129,7 +129,7 @@ function fromContent(options: MailSendOptions, c: MailDraftContent, answered: Re
     replyToReceiptId: c.reply?.receiptId ?? null,
     ...(again?.quote ? { quote: again.quote } : {}),
     ...(again?.viaGroupAddress ? { viaGroupAddress: again.viaGroupAddress } : {}),
-    ...(allowed ? {} : { notice: '下書きを書いたときの差出人からは、今は送れません。差出人を選び直してください。' }),
+    ...(allowed ? {} : { notice: '下書きを書いたときの差出人からは、今は送信できません。差出人を選び直してください。' }),
   };
   return {
     initial,
@@ -567,7 +567,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       } catch (err) {
         const failure = toFailure(err);
         if (failure.status !== 404) {
-          setSave({ kind: 'error', text: `下書きを消せませんでした。${failure.message}` });
+          setSave({ kind: 'error', text: `下書きを破棄できませんでした。${failure.message}` });
           return;
         }
       }
@@ -596,7 +596,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         setDraftsTick((n) => n + 1);
       }
       hostRef.current?.onChanged();
-      notify({ text: left ? `${text} 下書きは消せませんでした（「下書き」から消せます）。` : text, ...(action ? { action } : {}) });
+      notify({ text: left ? `${text} 下書きは破棄できませんでした（「下書き」から破棄できます）。` : text, ...(action ? { action } : {}) });
     },
     [end, giveBackFocus, notify],
   );
@@ -714,7 +714,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
             )}
             {renewed && (
               <p className="status info" role="status" data-testid="compose-dock-renewed">
-                この下書きは、別の画面か端末で送信されたか破棄されたため、新しい下書きとして残しました。送ると新しいメールとして送られます。
+                この下書きは、別の画面か端末で送信されたか破棄されたため、新しい下書きとして残しました。送信すると新しいメールとして送信されます。
               </p>
             )}
             {save.kind === 'off' && (
@@ -724,7 +724,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
             )}
             {session.savedFiles.length > 0 && !hasFiles && (
               <p className="status info" role="status" data-testid="compose-dock-files">
-                添付ファイルは下書きに残りません。保存したときに付けていたファイル（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を付け直してください。
+                添付ファイルは下書きに残りません。保存したときに添付していたファイル（{session.savedFiles.map((f) => `${f.filename}・${fmtSize(f.size)}`).join('、')}）を添付し直してください。
               </p>
             )}
             <MailCompose

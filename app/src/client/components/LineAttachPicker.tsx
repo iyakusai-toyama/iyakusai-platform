@@ -130,7 +130,7 @@ export function LineAttachPicker({
             <p className="hint">JPEG・PNG。文のあとに LINE の画像として届きます。</p>
           </>
         ) : (
-          <p className="hint">このサーバーでは画像を送れません（公開 URL が設定されていません）。</p>
+          <p className="hint">このサーバーでは画像を送信できません（公開 URL が設定されていません）。</p>
         )}
       </div>
       {filesEnabled && (
@@ -154,7 +154,7 @@ export function LineAttachPicker({
               <input ref={fileInput} type="file" accept={FILE_ACCEPT} multiple className="sr-only" onChange={(e) => void addFiles(e.target.files)} disabled={off} data-testid="line-file-input" />
             </label>
           )}
-          <p className="hint">PDF・Word・Excel・PowerPoint、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。LINE はファイルをそのまま送れないため、本文の末尾にリンクを付けます。リンクを知っている人は誰でも開けます。</p>
+          <p className="hint">PDF・Word・Excel・PowerPoint、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。LINE はファイルをそのまま送信できないため、本文の末尾にリンクを付けます。リンクを知っている人は誰でも開けます。</p>
         </div>
       )}
       {error && (
@@ -190,7 +190,7 @@ export function PreviewAttachments({ images, files, publicUntil }: { images: { p
             <ul className="line-attach-images" data-testid="preview-images">
               {images.map((img, i) => (
                 <li key={img.previewUrl}>
-                  <img className="line-image-thumb" src={img.previewUrl} alt={`送る画像 ${i + 1}`} />
+                  <img className="line-image-thumb" src={img.previewUrl} alt={`送信する画像 ${i + 1}`} />
                 </li>
               ))}
             </ul>

@@ -91,17 +91,17 @@ test('a member without sending opens 送信箱 from the side column and reads wh
   // Cut off: may have gone out; no subject is kept, so the row is not a link.
   await expect(rows.nth(0)).toContainText('新しいメール（件名は残っていません）');
   await expect(rows.nth(0)).toContainText('送信できたか不明');
-  await expect(rows.nth(0)).toContainText('もう一度は送らず');
+  await expect(rows.nth(0)).toContainText('もう一度は送信せず');
   await expect(rows.nth(0)).toContainText('宛先 3 件');
   await expect(rows.nth(0).getByRole('button')).toHaveCount(0);
   // Refused, as a reply: why, and the thread it answers.
   await expect(rows.nth(1)).toContainText('返信: 協賛の件');
   await expect(rows.nth(1)).toContainText('送れなかった');
   await expect(rows.nth(1)).toContainText('宛先が受け付けられませんでした（550）。相手には届いていません。');
-  await expect(rows.nth(1)).toContainText('送った人: 合成 委員長');
+  await expect(rows.nth(1)).toContainText('送信者: 合成 委員長');
   // From a member's own address: no mailbox; the member is named.
   await expect(rows.nth(2)).toContainText('個人のアドレス');
-  await expect(rows.nth(2)).toContainText('送った人: 合成 委員長');
+  await expect(rows.nth(2)).toContainText('送信者: 合成 委員長');
   await expect(rows.nth(3)).toContainText('Gmail から送信');
   await expect(rows.nth(4)).toContainText('宛先: 取引先 ご担当者様 ほか1');
   await expect(rows.nth(4)).toContainText('添付 1');
@@ -126,7 +126,7 @@ test('a member without sending opens 送信箱 from the side column and reads wh
   expect(asked.at(-1)?.get('mailboxId')).toBe('sponsorship');
   expect(asked.at(-1)?.get('state')).toBe('problem');
   await list.getByLabel('送信者').selectOption('1');
-  await expect(list.getByText('条件に一致する送ったメールはありません。')).toBeVisible();
+  await expect(list.getByText('条件に一致する送信済みメールはありません。')).toBeVisible();
   await list.locator('.list-empty').getByRole('button', { name: '条件をクリア' }).click();
   await expect(page).toHaveURL(/#\/all\?sent=1$/);
   await expect(rows).toHaveCount(5);

@@ -319,7 +319,7 @@ export function ThreadDetail({
                 statuses={[...new Set(data.receipts.map((r) => r.triage.status))]}
                 onChanged={onChanged}
               />
-              <p className="hint">{canSend ? '「完了」にしても返信は送信されません。返信は各メールの「返信」から送ります。' : DONE_HINT}</p>
+              <p className="hint">{canSend ? '「完了」にしても返信は送信されません。返信は各メールの「返信」から送信します。' : DONE_HINT}</p>
             </section>
           )}
           {receipts.length > 1 && (

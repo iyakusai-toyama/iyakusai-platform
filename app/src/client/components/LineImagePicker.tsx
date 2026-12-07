@@ -92,7 +92,7 @@ export function LineImagePicker({
     <div className="line-image-picker">
       {image ? (
         <figure className="line-image" data-testid="line-image-chosen">
-          <img src={image.previewUrl} alt="送る画像のプレビュー" />
+          <img src={image.previewUrl} alt="送信する画像のプレビュー" />
           <figcaption>
             <button type="button" className="secondary" onClick={() => onChange(null)} disabled={disabled || busy}>
               画像を削除

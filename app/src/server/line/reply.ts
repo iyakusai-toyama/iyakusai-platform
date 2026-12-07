@@ -192,8 +192,8 @@ export function attachmentNotices(images: number, files: number, until: string |
   if (!until) return [];
   const day = japaneseDay(jstDay(until), jstDay(nowMs));
   const out: string[] = [];
-  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送ります（1 回の送信なので通数は 1 人 1 通です）。画像は推測できない URL で、少なくとも${day}まで公開されます（アップロードから 7 日より短くはなりません）。`);
-  if (files > 0) out.push(`LINE はファイルをそのまま送れないため、本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも（転送された先の人も）${day}まで開けます。`);
+  if (images > 0) out.push(`文字のあとに画像を ${images} 枚送信します（1 回の送信なので通数は 1 人 1 通です）。画像は推測できない URL で、少なくとも${day}まで公開されます（アップロードから 7 日より短くはなりません）。`);
+  if (files > 0) out.push(`LINE はファイルをそのまま送信できないため、本文の末尾にファイルのリンク（${files} 個）を付けます。リンクを知っている人は誰でも（転送された先の人も）${day}まで開けます。`);
   return out;
 }
 
@@ -380,25 +380,25 @@ export function previewReply(
   const used = monthlyUsage(state, account.id, nowMs);
   const notices = mock
     ? [
-        '送信方法はプッシュメッセージです（応答トークンによる返信は使いません）。受信から時間が経った返信は応答メッセージでは送れないためです。',
+        '送信方法はプッシュメッセージです（応答トークンによる返信は使いません）。受信から時間が経った返信は応答メッセージでは送信できないためです。',
         'プッシュメッセージは月間のメッセージ通数（プランの上限）に数えられます。現在のプラン・残り通数・追加料金の可否はこのアプリでは確認していません。',
         '現在は模擬送信です。実際の LINE への送信は接続されていません。',
       ]
     : [
-        `公式アカウント「${account.name}」から、相手の LINE にすぐ届きます。送ったあとで取り消すことはできません。`,
+        `公式アカウント「${account.name}」から、相手の LINE にすぐ届きます。送信したあとで取り消すことはできません。`,
         account.monthlyLimit !== undefined
-          ? `月の通数に数えられます。今月このアプリから送ったのは ${used} 通、上限は ${account.monthlyLimit} 通です（この送信で ${used + check.billableRecipients} 通）。`
-          : `月の通数に数えられます。今月このアプリから送ったのは ${used} 通です。`,
+          ? `月の通数に数えられます。今月このアプリから送信したのは ${used} 通、上限は ${account.monthlyLimit} 通です（この送信で ${used + check.billableRecipients} 通）。`
+          : `月の通数に数えられます。今月このアプリから送信したのは ${used} 通です。`,
         quota
-          ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面から送った分も含みます。`
+          ? `LINE 側の今月の通数：${quota.used} 通${quota.limit !== null ? `／上限 ${quota.limit} 通` : '（上限なしのプラン）'}。公式アカウントの管理画面から送信した分も含みます。`
           : 'LINE 側の今月の残り通数は読み取れませんでした。',
       ];
   notices.push(...attachmentNotices(images.length, files.length, until, nowMs));
   if (check.unconfirmed) {
-    notices.unshift('この相手が友だちかどうかは確かめられません（友だち追加がこのアプリの受け取りより前で、最後の 1:1 メッセージから 7 日を過ぎています）。友だちでなければ、LINE は「受付済み」と返しても相手には届きません。');
+    notices.unshift('この相手が友だちかどうかは確認できません（友だち追加がこのアプリの受け取りより前で、最後の 1:1 メッセージから 7 日を過ぎています）。友だちでなければ、LINE は「受付済み」と返しても相手には届きません。');
   }
   if (conv.target.kind === 'messaging_api' && conv.target.type !== 'user') {
-    notices.unshift(`この返信は${TYPE_LABEL[conv.target.type]}の参加者全員（確認済みの人数: ${check.billableRecipients} 人）に届き、人数分の通数として数えられます。個人宛てには送られません。`);
+    notices.unshift(`この返信は${TYPE_LABEL[conv.target.type]}の参加者全員（確認済みの人数: ${check.billableRecipients} 人）に届き、人数分の通数として数えられます。個人宛てには送信されません。`);
   }
   return {
     consentId: token,
@@ -662,7 +662,7 @@ export function beginRetry(state: LineState, user: User, intentId: string, expec
 
 // ---- views
 
-export const BROADCAST_NO_RETRY = '一斉送信は 1 人ずつの再試行はしません。結果を確かめてから、必要なら新しく送ってください。';
+export const BROADCAST_NO_RETRY = '一斉送信は 1 人ずつの再試行はしません。結果を確認してから、必要なら新しく送信してください。';
 
 export const STATUS_LABEL: Record<OutboxView['status'], string> = {
   pending: '送信処理中（模擬）',
