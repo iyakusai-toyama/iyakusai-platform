@@ -46,12 +46,13 @@ import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
 import { checkThisDevice } from './push';
 import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
+import { DEFAULT_LOGS_ROUTE, LogsView, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/LogsView';
 
 const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_identity', 'unknown_identity']);
 
 export interface Route {
   /** `line` is the official LINE tab (2026-11-03), apart from the mail tab. */
-  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'calendar' | 'bot' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site' | 'print';
+  view: 'home' | 'mail' | 'line' | 'admin' | 'tasks' | 'calendar' | 'bot' | 'logs' | 'settings' | 'contacts' | 'decisions' | 'books' | 'board' | 'vault' | 'site' | 'print';
   mailboxId: string | null;
   lineAccountId: string | null;
   /** Selected email thread (`thread=`) or LINE conversation (`conv=`); at most one is set. */
@@ -85,6 +86,8 @@ export interface Route {
   /** Bot tab: the sub-view (`#/bot/<section>`) and an opened job (`?job=`). */
   botSection: BotSection | null;
   botJobId: string | null;
+  /** ログ (2026-12-08): the part shown (`#/logs/<part>`) and, in the chat logs, a space (`space=`) at a message (`at=`) or a search (`q=`). */
+  logs: LogsRoute | null;
   /** Contacts (inside the mailbox tab): an opened contact (`c=`), the add form (`new=1`) or the import (`import=1`). */
   contactId: string | null;
   contactNew: boolean;
@@ -123,6 +126,7 @@ const EMPTY_ROUTE: Route = {
   lineBroadcast: false,
   botSection: null,
   botJobId: null,
+  logs: null,
   contactId: null,
   contactNew: false,
   contactImport: false,
@@ -169,6 +173,7 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'books') return { ...EMPTY_ROUTE, view: 'books', booksSection: parseBooksSection(parts[1]) };
   if (parts[0] === 'bot') return { ...EMPTY_ROUTE, view: 'bot', botSection: parseBotSection(parts[1]), botJobId: params.get('job') };
+  if (parts[0] === 'logs') return { ...EMPTY_ROUTE, view: 'logs', logs: parseLogsRoute(parts[1], params) };
   if (parts[0] === 'calendar') return { ...EMPTY_ROUTE, view: 'calendar', calendarDate: calendarDateParam(params.get('date')), calendarTaskId: params.get('task') };
   // The calendar was a view of the tasks tab until 2026-12-07; its links (`cal=`) still open it on their day.
   if (parts[0] === 'tasks' && params.has('cal')) return { ...EMPTY_ROUTE, view: 'calendar', calendarDate: calendarDateParam(params.get('cal')) };
@@ -219,6 +224,7 @@ export function toHash(route: Route): string {
     const base = `#/bot/${route.botSection ?? 'ask'}`;
     return route.botJobId ? `${base}?job=${encodeURIComponent(route.botJobId)}` : base;
   }
+  if (route.view === 'logs') return logsHash(route.logs);
   if (route.view === 'calendar') {
     const q = new URLSearchParams();
     if (route.calendarDate) q.set('date', route.calendarDate);
@@ -590,7 +596,7 @@ function AppScreens() {
           : null;
 
   useEffect(() => {
-    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷' };
+    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', logs: 'ログ', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷' };
     document.title = user ? `${names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
   }, [route.view, user]);
 
@@ -639,10 +645,12 @@ function AppScreens() {
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },
+    // ログ (2026-12-08): for every member (the Bot's requests are everyone's); the chat logs inside only for their readers.
+    logs: { href: '#/logs', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'logs' }) },
     settings: { href: '#/settings', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'settings' }) },
   });
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
-  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
+  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'logs' ? 'logs' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.
   const contactsEnabled = !!committeeMail;
   const topNav = <GlobalNav entries={navEntries} current={currentNav} />;
@@ -733,6 +741,27 @@ function AppScreens() {
               canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
               onUseDraft: (draft) => openNewMail({ botDraft: draft }),
               onCompose: () => openNewMail(),
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (route.view === 'logs') {
+    return (
+      <div className="app">
+        {bar}
+        {topNav}
+        <div className="layout logs-layout">
+          <LogsView
+            route={route.logs ?? DEFAULT_LOGS_ROUTE}
+            refresh={refresh}
+            onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
+            onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
+            elsewhere={{
+              sentHref: committeeMail?.canOpen ? '#/all?sent=1' : null,
+              loginHref: discordSession && user?.canManageAccess ? '#/settings/login' : null,
             }}
           />
         </div>

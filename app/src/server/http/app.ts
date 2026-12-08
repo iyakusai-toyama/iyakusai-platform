@@ -16,6 +16,9 @@ import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
 import type { BulletinStore } from '../bulletin/store.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
+import { registerArchiveRoutes } from '../archives/routes.js';
+import type { GchatArchive } from '../archives/gchat.js';
+import type { ArchivesAccessStore } from '../archives/access.js';
 import { registerSiteEditorRoutes, type SiteEditorRuntime } from '../site-editor/routes.js';
 import { registerDecisionRoutes } from '../decisions/routes.js';
 import type { DecisionsStore } from '../decisions/store.js';
@@ -111,6 +114,11 @@ export interface AppOptions {
   demoBooks?: DemoBooks | null;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
+  /**
+   * The ログ tab's past chat logs (2026-12-08): the imported logs (null before the import) and who may read them
+   * (archives-access.json). Absent: the logs are off (meta answers imported: false) and the readers cannot be chosen.
+   */
+  archives?: { gchat: GchatArchive | null; access: ArchivesAccessStore | null } | null;
   /** 部署の割り振り (assignments.sqlite3). Absent: its routes do not exist (404) and the settings part is not listed. */
   assignments?: AssignmentsStore | null;
   /** Push notifications (push.sqlite3 and the key of push.json, 2026-12-04). Absent: off (meta answers enabled: false). */
@@ -695,6 +703,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel) })),
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
+    parse,
+  });
+  // ログ tab's past chat logs (2026-12-08): committee members as for the notice board; the access administrators read
+  // them and choose who else may (archives/routes.ts). Temporary staff and a Discord-less account never.
+  registerArchiveRoutes(app, options.archives?.gchat ?? null, options.archives?.access ?? null, {
+    viewer: (request) => {
+      const user = requireUser(request);
+      if (!isBoardMember(user)) return null;
+      if (discordApi) {
+        const session = discordApi.currentSession(request);
+        if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+      }
+      return { user, departments: departmentsOfLabel(user.roleLabel), manager: user.canManageAccess };
+    },
+    members: () =>
+      (discordApi ? discordApi.listUsers() : store.current.users)
+        .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
+        .map((u) => ({ id: u.id, name: u.displayName })),
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     parse,
   });
   // The website editor (2026-11-23): committee members as for the notice board, then by site-editor.json's editors and
