@@ -26,6 +26,15 @@ test('an administrator searches the past chat logs, opens the space at the messa
   await page.getByTestId('gchat-file').first().click();
   await expect(page.locator('.gchat-image')).toBeVisible();
   await expect.poll(() => page.locator('.gchat-image').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+
+  // A long space, 100 at a time, both ways.
+  await page.goto('/#/logs/gchat?space=demo-space-board');
+  await expect(page.getByTestId('gchat-message')).toHaveCount(100);
+  await page.getByTestId('gchat-after').click();
+  await expect(page.getByTestId('gchat-message')).toHaveCount(50);
+  await expect(page.getByText('合成の連絡 148', { exact: true })).toBeVisible();
+  await page.getByTestId('gchat-before').click();
+  await expect(page.getByTestId('gchat-message')).toHaveCount(100);
 });
 
 test('a member who may not read the chat logs sees only the Bot part, even at the chat address', async ({ page }) => {

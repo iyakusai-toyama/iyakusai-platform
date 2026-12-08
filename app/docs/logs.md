@@ -22,10 +22,10 @@
 ## データ
 
 - 置き場：`<データのフォルダ>/archives/gchat/`（本番は `/data/mailbox/archives/gchat/`。家の側は受信箱のフォルダの下）
-  - `raw/_spaces.json`・`raw/<スペース名>.jsonl`・`attachments/<スペース名>/…`（ドライブの `_目録/gchat/` の `raw/` と `attachments/` をそのまま写す。`raw/_source/` は写さない＝パスワードを伏せていない元の書き出し）
+  - `raw/_spaces.json`・`raw/<スペース名>.jsonl`・`attachments/<スペース名>/…` だけを、ドライブの `_目録/gchat/` から写す。**`raw/_source/`（パスワードを伏せていない元の書き出し）と `raw/_members.json`（アドレス入り）は写さない**。写したら件数を照合する（2026-12-08 の取り込みは 18 スペース・1,644 件・添付 219）
   - jsonl は、ドライブの取り込みの道具（`_目録/gchat/tools/gchat_to_jsonl.py`）が作ったもの。時刻は JST、パスワード・会議の番号は伏せてある
 - サーバーの起動のときに 1 回読む。写したあとはアプリの再起動が要る。無ければ「取り込み前」（管理者には案内、ほかの人には小タブを出さない）。読めなければ Google Chat だけを止める
-- **アプリのバックアップ（`ops/backup`）には入れない**（約 430MB。正本はドライブの `_目録/gchat/`）。本番の家の写し（毎時の export）には入る
+- **ログ本体はアプリのバックアップ（`ops/backup`）に入れない**（約 430MB。正本はドライブの `_目録/gchat/`）。本番の家の写し（毎時の export）には入る。見られる人の `archives-access.json` はバックアップに入る（ほかの状態ファイルと同じく、JSON として読めないとバックアップが止まる）
 - デモ（`SMM_AUTH_MODE=demo`）は合成のスペースと発言（`server/archives/seed.ts`）。本物のログ・スペース名・人名はリポジトリ・試験・公開デモに入れない
 
 ## API

@@ -68,6 +68,15 @@ export function demoArchiveSeed(): ArchiveSeed {
         messages: [
           { ...base, id: 'demo/6', at: '2026-02-01T21:00:00+09:00', author: '委員A', kind: 'message', text: '会計の引き継ぎの進み具合を共有します。' },
           { ...base, id: 'demo/7', at: '2026-02-01T21:10:00+09:00', author: '委員D', kind: 'message', text: '確認しました。来週の定例で報告します。' },
+          // Enough messages to page through (100 at a time).
+          ...Array.from({ length: 148 }, (_, i) => ({
+            ...base,
+            id: `demo/f${i + 1}`,
+            at: `2026-02-${String(2 + Math.floor(i / 6)).padStart(2, '0')}T${String(9 + (i % 6) * 2).padStart(2, '0')}:00:00+09:00`,
+            author: i % 2 === 0 ? '委員A' : '委員D',
+            kind: 'message' as const,
+            text: `合成の連絡 ${i + 1}`,
+          })),
         ],
       },
     ],

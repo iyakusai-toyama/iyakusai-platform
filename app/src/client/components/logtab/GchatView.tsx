@@ -174,6 +174,8 @@ function SpaceMessages({ space, at }: { space: ArchiveSpace; at: number | null }
 
 function MessageItem({ message: m, highlighted }: { message: ArchiveMessage; highlighted: boolean }) {
   const [opened, setOpened] = useState<number | null>(null);
+  // Pictures that could not be shown (a file that is not what its name says, or gone): a link instead.
+  const [broken, setBroken] = useState<number[]>([]);
   if (m.kind === 'empty') return null;
   return (
     <li className={`gchat-message${m.kind === 'system' ? ' gchat-system' : ''}${highlighted ? ' gchat-highlight' : ''}`} data-seq={m.seq} data-testid="gchat-message">
@@ -204,7 +206,7 @@ function MessageItem({ message: m, highlighted }: { message: ArchiveMessage; hig
                   {opened === a.index ? '（閉じる）' : '（開く）'}
                 </button>
               )}
-              {opened === a.index && a.kind === 'image' && <img className="gchat-image" src={fileUrl(m, a)} alt={a.name} />}
+              {opened === a.index && a.kind === 'image' && (broken.includes(a.index) ? <FileLink message={m} attachment={a} reason="画像を読み込めませんでした。" /> : <img className="gchat-image" src={fileUrl(m, a)} alt={a.name} onError={() => setBroken((list) => [...list, a.index])} />)}
               {opened === a.index && a.kind === 'pdf' && (
                 <div className="gchat-pdf">
                   {canShowPdfInPage() ? (

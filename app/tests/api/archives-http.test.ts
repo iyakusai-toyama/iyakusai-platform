@@ -113,6 +113,24 @@ describe('past chat logs: reading', () => {
     expect((await call(OFFICER, 'GET', '/api/archives/gchat/spaces/no-such-space/messages')).status).toBe(404);
   });
 
+  it('pages a long space 100 at a time, both ways, and opens a page around a message near its end', async () => {
+    await build();
+    const url = '/api/archives/gchat/spaces/demo-space-board/messages';
+    const seqs = (page: { messages: { seq: number }[] }) => [page.messages[0]!.seq, page.messages.at(-1)!.seq];
+    const first = (await call(OFFICER, 'GET', url)).json;
+    expect(first.space.messages).toBe(150);
+    expect(seqs(first)).toEqual([1, 100]);
+    expect(first).toMatchObject({ before: null, after: 101 });
+    const second = (await call(OFFICER, 'GET', `${url}?start=101`)).json;
+    expect(seqs(second)).toEqual([101, 150]);
+    expect(second).toMatchObject({ before: 1, after: null });
+    const around = (await call(OFFICER, 'GET', `${url}?around=140`)).json;
+    expect(seqs(around)).toEqual([90, 150]);
+    expect(around).toMatchObject({ before: 1, after: null });
+    // A start past the end shows the last message rather than nothing.
+    expect(seqs((await call(OFFICER, 'GET', `${url}?start=999`)).json)).toEqual([150, 150]);
+  });
+
   it('sends a picture and a PDF as their own types, shown in the page, and never as the page itself', async () => {
     await build();
     const image = await call(OFFICER, 'GET', '/api/archives/gchat/files/demo-space-all/4/0');
