@@ -8,7 +8,7 @@
  * first as menus, then as a second row under the tabs; the chair found a module tucked into a group one press too far.
  */
 
-export type NavKey = 'home' | 'board' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'site' | 'vault' | 'print' | 'settings';
+export type NavKey = 'home' | 'board' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'bot' | 'logs' | 'site' | 'vault' | 'print' | 'settings';
 
 export interface NavLayoutItem {
   key: NavKey;
@@ -43,6 +43,9 @@ export const NAV_LAYOUT: readonly NavLayoutItem[] = [
   // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
   { key: 'print', label: '印刷' },
   { key: 'bot', label: 'Bot' },
+  // ログ (2026-12-08): the records to read back — the Bot's requests, the past chat logs (their readers only) and the
+  // ways to the other records. Beside the Bot, whose requests it lists.
+  { key: 'logs', label: 'ログ' },
   { key: 'settings', label: '設定' },
 ];
 

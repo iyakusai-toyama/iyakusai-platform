@@ -47,6 +47,11 @@ const SEED_ROUTES = [
   '#/books',
   ...BOOKS_SECTIONS.map((s) => `#/books/${s}`),
   ...BOT_SECTIONS.map((s) => `#/bot/${s}`),
+  // ログ (2026-12-08): the Bot's requests and the demo's synthetic chat logs (a picture is an <img>, not a fetch: not recorded).
+  '#/logs',
+  '#/logs/gchat',
+  '#/logs/gchat?space=demo-space-board',
+  `#/logs/gchat?q=${encodeURIComponent('定例')}`,
   '#/settings',
   ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`),
   '#/admin',

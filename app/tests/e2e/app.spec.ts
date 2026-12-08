@@ -332,7 +332,7 @@ test('common tabs and the home screen; on a phone the list and the opened thread
   // Same tabs in the same order on every screen; the current one is marked. Every module is a tab (2026-12-05);
   // the rental tab is a separate page.
   const tabs = page.getByRole('navigation', { name: '機能' });
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', 'ログ', '設定']);
   await expect(tabs.getByRole('link', { name: 'メール', exact: true })).toHaveAttribute('aria-current', 'page');
   await tabs.getByRole('link', { name: 'ホーム' }).click();
   await expect(page).toHaveTitle('ホーム｜医薬祭 委員会アプリ');

@@ -27,6 +27,7 @@ const RENTAL_HREF: Record<NavKey, string> = {
   vault: '/#/vault',
   print: '/#/print',
   bot: '/#/bot',
+  logs: '/#/logs',
   site: '/#/site',
   settings: '/#/settings',
 };
@@ -59,7 +60,7 @@ function rentalShape(path: string): LinkShape[] {
 const markupOf = (item: NavLayoutItem) => (item.labelBreaks ? item.labelBreaks.join('<wbr>') : item.label);
 const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.label, href: RENTAL_HREF[item.key], markup: markupOf(item) }));
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', 'ログ', '設定'];
 
 describe('module tabs on every screen', () => {
   it('every module is a tab of its own, the ways to reach people and the running of the committee each side by side (2026-12-05)', () => {
@@ -178,6 +179,7 @@ describe('module tabs on every screen', () => {
       // The first push of the wording pass 2 (PR branch only).
       'iyakusai-rental-shell-20261207-v35-wording2',
       'iyakusai-rental-shell-20261207-v36-wording',
+      'iyakusai-rental-shell-20261208-v37-wording3',
     ]).not.toContain(cache);
   });
 });

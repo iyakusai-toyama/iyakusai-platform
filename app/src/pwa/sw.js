@@ -15,7 +15,7 @@
 //   subscription.
 //
 // A release that changes the rental screen's files gives CACHE a new name (tests/unit/nav-consistency.test.ts).
-const CACHE = 'iyakusai-rental-shell-20261208-v37-wording3';
+const CACHE = 'iyakusai-rental-shell-20261208-v38-logs';
 const ASSETS = ['/rental', '/rental/app.js', '/rental/nav.js', '/rental/styles.css', '/rental/manifest.webmanifest', '/rental/icon.svg', '/rental/vendor/jsQR.js'];
 const isRentalPage = (path) => path === '/rental' || path === '/rental/' || /^\/i\/IY-[A-Z0-9-]+$/.test(path);
 const APP_CACHE = 'iyakusai-app-shell-v1';

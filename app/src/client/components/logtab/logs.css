@@ -1,0 +1,64 @@
+/* ログ (2026-12-08): the records to read back. Built from the app's parts and colours; nothing new to learn. */
+
+.logs-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 0; }
+.logs-elsewhere ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.logs-elsewhere a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+.logs-kinds { display: flex; gap: 8px; margin: 4px 0 12px; }
+.logs-kinds button { min-height: 44px; }
+
+.gchat-search { margin: 4px 0 16px; }
+.gchat-search label { display: block; font-weight: 700; margin-bottom: 4px; }
+.gchat-search-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.gchat-search-row input { flex: 1 1 260px; min-height: 44px; }
+.gchat-search-row button { min-height: 44px; }
+
+.gchat-columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 20px; align-items: start; }
+.gchat-space-select { display: none; }
+.gchat-space-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--field); border-radius: 6px; background: var(--surface); }
+.gchat-space-list li + li { border-top: 1px solid var(--field); }
+.gchat-space-list a { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; min-height: 44px; color: var(--ink); text-decoration: none; }
+.gchat-space-list a:hover { background: var(--hover-strong); }
+.gchat-space-list a[aria-current='page'] { box-shadow: inset 4px 0 0 var(--navy-fill); font-weight: 700; background: var(--hover-strong); }
+.gchat-space-list a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+.gchat-space-name { overflow-wrap: anywhere; }
+.gchat-space-sub { font-size: 13px; color: var(--muted); font-weight: 400; }
+
+.gchat-title { font-size: 18px; margin: 0 0 8px; overflow-wrap: anywhere; }
+.gchat-title .hint { font-size: 14px; font-weight: 400; }
+.gchat-list { list-style: none; margin: 8px 0; padding: 0; }
+.gchat-message { padding: 10px 0; border-bottom: 1px solid var(--field); }
+.gchat-message.gchat-system { color: var(--muted); font-size: 14px; }
+.gchat-highlight { background: var(--hover-strong); box-shadow: inset 4px 0 0 var(--navy-fill); padding-left: 10px; }
+.gchat-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.gchat-author { font-weight: 700; }
+.gchat-head time { font-size: 13px; color: var(--muted); }
+.gchat-text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.gchat-quote { margin: 6px 0 0; padding: 4px 10px; border-left: 3px solid var(--field); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.gchat-quote-author { display: block; font-weight: 700; }
+.gchat-files, .gchat-links { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.gchat-files a, .gchat-files .link-button, .gchat-links a { min-height: 44px; display: inline-flex; align-items: center; overflow-wrap: anywhere; text-align: left; }
+.gchat-image { display: block; max-width: 100%; max-height: 70vh; margin: 6px 0; border: 1px solid var(--field); }
+.gchat-pdf iframe { width: 100%; height: 70vh; border: 1px solid var(--field); }
+.gchat-reactions { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.gchat-more { min-height: 44px; margin: 4px 0; }
+
+.gchat-hits { list-style: none; margin: 0; padding: 0; }
+.gchat-hits li + li { border-top: 1px solid var(--field); }
+.gchat-hit { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 4px; min-height: 44px; text-align: left; background: none; border: 0; color: var(--ink); cursor: pointer; }
+.gchat-hit:hover { background: var(--hover-strong); }
+.gchat-hit-head { font-size: 13px; color: var(--muted); }
+.gchat-hit-text { overflow-wrap: anywhere; }
+
+.logs-access { margin-top: 24px; border-top: 1px solid var(--field); padding-top: 12px; }
+.logs-access summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.logs-access fieldset { border: 0; margin: 8px 0; padding: 0; }
+.logs-access legend { font-weight: 700; margin-bottom: 4px; }
+.logs-access-actions { display: flex; gap: 8px; margin-top: 8px; }
+.logs-access-actions button { min-height: 44px; }
+
+@media (max-width: 900px) {
+  .gchat-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .gchat-space-list { display: none; }
+  .gchat-space-select { display: flex; flex-direction: column; gap: 4px; font-weight: 700; }
+  .gchat-space-select select { min-height: 44px; font-weight: 400; }
+}

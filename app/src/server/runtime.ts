@@ -48,6 +48,9 @@ import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
+import { GCHAT_ARCHIVE_DIR, GchatArchive } from './archives/gchat.js';
+import { ARCHIVES_ACCESS_FILE, ArchivesAccessStore } from './archives/access.js';
+import { demoArchiveSeed } from './archives/seed.js';
 import { AssignmentsStore } from './assignments/store.js';
 import { PushStore } from './push/store.js';
 import { PushService } from './push/service.js';
@@ -416,6 +419,23 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     if (bulletin && config.auth.mode === 'demo') seedBulletinDemo(bulletin, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
   }
 
+  // ログ tab's past chat logs (2026-12-08): imported once into archives/gchat beside the notice board (the mail folder in
+  // production; not in the app's backup: the drive keeps the original, _目録/gchat). Read once here. Not there = not
+  // imported yet. Logs that cannot be read turn the chat logs off only. The demo has synthetic logs in memory.
+  let archives: { gchat: GchatArchive | null; access: ArchivesAccessStore } | null = null;
+  if (decisionsDir) {
+    let gchat: GchatArchive | null = null;
+    if (config.auth.mode === 'demo') gchat = GchatArchive.fromSeed(demoArchiveSeed());
+    else {
+      try {
+        gchat = GchatArchive.open(path.join(decisionsDir, GCHAT_ARCHIVE_DIR));
+      } catch (err) {
+        console.error(`過去のチャットのログ（${GCHAT_ARCHIVE_DIR}）を読めないため、ログタブの Google Chat だけを止めました（${err instanceof Error ? err.message : String(err)}）。ほかの機能は動きます。`);
+      }
+    }
+    archives = { gchat, access: new ArchivesAccessStore(path.join(decisionsDir, ARCHIVES_ACCESS_FILE)) };
+  }
+
   // 部署の割り振り (2026-12-04): assignments.sqlite3 beside the notice board (the mail folder in production, so its backup
   // carries it; the demo's data folder, empty until 「Discord のロールから取り込む」). A file that cannot be opened turns
   // this part off only.
@@ -548,6 +568,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     demoBooks,
     dayof,
     bulletin,
+    archives,
     assignments,
     vault,
     push,
