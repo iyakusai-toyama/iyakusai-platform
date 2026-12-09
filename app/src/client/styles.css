@@ -215,6 +215,143 @@
   --progress-bg: #d5e8c2;
 }
 :root[data-theme='wakaba'] .masthead { box-shadow: inset 0 -4px 0 #b9d08b; }
+/* ライト（やわらか） (2026-12-10): ライト's navy and blue without the glare. The white panels become a light grey-blue,
+   the ground a step darker, the ink and blue a little softer; every pale ground (hover, selected, the status
+   grounds) is redrawn below the new panel colour so nothing is brighter than the panel it sits on. Text stays at
+   4.5:1 or more on every ground (tests/unit/theme.test.ts measures it). */
+:root[data-theme='light-soft'] {
+  --navy: #1b3a5c;
+  --blue: #2459a3;
+  --blue-dark: #1d4a8a;
+  --ink: #22364a;
+  --muted: #4b5f72;
+  --paper: #dde3ea;
+  --line: #bcc7d3;
+  --field: #74879a;
+  --info-bg: #d6e2f1;
+  --neutral-bg: #dfe5ec;
+  --green-bg: #cfe3d8;
+  --amber-bg: #f0e0bf;
+  --red-bg: #f1d9dd;
+  --surface: #e9edf2;
+  --surface-sunken: #e2e7ed;
+  --hover: #e0e6ed;
+  --hover-strong: #d7dfe8;
+  --selected: #d3e0f0;
+  --selected-hover: #c8d8ed;
+  --line-soft: #d4dbe3;
+  --masthead: #1f4068;
+  --navy-fill: #1f4068;
+  --blue-fill: #2f5f9e;
+  --blue-fill-hover: #284f86;
+  --on-fill-muted: #cddbea;
+  --shadow: rgb(23 44 64 / 16%);
+  --shadow-soft: rgb(23 44 64 / 7%);
+  --blue-soft: #8fb0d8;
+  --link-stroke: #93a6ba;
+  --link-faded: #d3dbe4;
+  --info-line: #a9bfda;
+  --progress-bg: #c3d4ea;
+  --sky-bg: #d2e5f2;
+  --sky-hover: #bcd8ec;
+  --mint-bg: #d0e8d8;
+  --violet-bg: #e0dcf2;
+}
+/* 生成り (2026-12-10): warm, with less blue in the grounds, for evenings and long sessions. The ink is a dark brown
+   and the header a deep sepia; links and buttons keep a quiet blue so they never read as 注意's amber. */
+:root[data-theme='kinari'] {
+  --navy: #2b3d55;
+  --blue: #2c5a94;
+  --blue-dark: #244b7c;
+  --ink: #3a2f24;
+  --muted: #67584a;
+  --paper: #e6dcc8;
+  --line: #cbbda3;
+  --field: #8a7b66;
+  --info-bg: #d8e0e4;
+  --neutral-bg: #e5dccb;
+  --green-bg: #d6e4cc;
+  --amber-bg: #f1dfb6;
+  --red-bg: #f0d6cd;
+  --surface: #f2ead9;
+  --surface-sunken: #ece3d0;
+  --hover: #ebe1cd;
+  --hover-strong: #e3d8c1;
+  --selected: #dbe0dd;
+  --selected-hover: #d0d8d8;
+  --line-soft: #e0d5c0;
+  --masthead: #4a3b2c;
+  --navy-fill: #4a3b2c;
+  --blue-fill: #2f5c92;
+  --blue-fill-hover: #284f7e;
+  --on-fill-muted: #e6d9c3;
+  --shadow: rgb(58 47 36 / 18%);
+  --shadow-soft: rgb(58 47 36 / 8%);
+  --blue-soft: #9db3cc;
+  --link-stroke: #a89a83;
+  --link-faded: #e2d8c4;
+  --info-line: #b3c0c8;
+  --progress-bg: #d3d9da;
+  --sky-bg: #d5e3e4;
+  --sky-hover: #c3d8db;
+  --mint-bg: #d3e5cf;
+  --violet-bg: #e2d9e6;
+}
+/* ダーク（やわらか） (2026-12-10): a dark theme a few steps lighter than ダーク, with a dimmer ink, so the gap between
+   the ground and the letters is smaller. Every name is written, as in ダーク, so no light colour shows through. */
+:root[data-theme='dark-soft'] {
+  --navy: #b0c9e6;
+  --blue: #8ab8f4;
+  --blue-dark: #a8c8f5;
+  --ink: #d3dbe3;
+  --muted: #a8b5c2;
+  --paper: #1f2833;
+  --line: #3e4c5c;
+  --field: #75889c;
+  --info-bg: #253a55;
+  --neutral-bg: #313d4a;
+  --green: #7fd4a8;
+  --green-bg: #1f4034;
+  --amber: #f2c46d;
+  --amber-bg: #463720;
+  --red: #ff9aa4;
+  --red-bg: #4a2a30;
+  --surface: #283340;
+  --surface-sunken: #232d39;
+  --hover: #2f3b49;
+  --hover-strong: #364454;
+  --selected: #2a3f57;
+  --selected-hover: #2d4560;
+  --line-soft: #334050;
+  --masthead: #18222e;
+  --navy-fill: #2f5785;
+  --blue-fill: #2a66b8;
+  --blue-fill-hover: #245aa3;
+  --red-fill: #b8323d;
+  --on-fill-muted: #c3d6ee;
+  --focus-ring: #fff;
+  --shadow: rgb(0 0 0 / 40%);
+  --shadow-soft: rgb(0 0 0 / 28%);
+  --blue-soft: #4673ab;
+  --link-stroke: #6a7e93;
+  --link-faded: #323f4d;
+  --amber-line: #a5752a;
+  --warn-line: #c98a17;
+  --green-line: #3a8463;
+  --red-line: #96444e;
+  --info-line: #3a5a83;
+  --progress-bg: #2a4669;
+  --sky: #8fd0fb;
+  --sky-bg: #1f3b4b;
+  --sky-line: #2a8cc2;
+  --sky-hover: #27495d;
+  --mint: #8fe0ad;
+  --mint-bg: #1f3b2a;
+  --violet: #c9bdfb;
+  --violet-bg: #343050;
+  --violet-line: #6e72c4;
+  color-scheme: dark;
+}
 .card-entry { max-width: 620px; margin: 8vh auto; padding: 24px; }
 .card-brand { color: var(--navy); font-weight: 700; }
 .card-login-block { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 18px; text-align: left; border-top: 5px solid var(--green); background: var(--green-bg); padding: 22px; margin: 0 0 24px; }
@@ -438,7 +575,26 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .theme-dot-wakaba { background: #b9d08b; }
 .theme-dot-light { background: #f3f6fa; }
 .theme-dot-dark { background: #0e151d; }
+.theme-dot-light-soft { background: #dde3ea; }
+.theme-dot-kinari { background: #e6dcc8; }
+.theme-dot-dark-soft { background: #283340; }
 .theme-dot-system { background: linear-gradient(135deg, #f3f6fa 50%, #0e151d 50%); }
+/* The colour menu under the header (2026-12-10): the header's button opens the same list as 設定 › 画面の色; a choice
+   (a click, or the arrow keys) recolours the page at once and the list stays open to compare. It hangs from the
+   header's right edge, so it stays on screen at every width. */
+.masthead { position: relative; }
+.theme-menu-panel { position: absolute; top: calc(100% + 4px); right: max(12px, calc((100vw - 1632px) / 2)); z-index: 40; width: min(340px, calc(100vw - 24px)); max-height: calc(100dvh - 72px); overflow: auto; padding: 10px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px var(--shadow); }
+.theme-menu-title { margin: 2px 8px 6px; font-weight: 700; color: var(--navy); }
+.theme-menu-panel .hint { margin: 6px 8px 2px; }
+.theme-list { display: grid; gap: 2px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.theme-option { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.theme-option:hover { background: var(--hover); }
+.theme-option:has(input:checked) { background: var(--selected); }
+.theme-option input[type='radio'] { width: 18px; height: 18px; margin: 0; }
+.theme-option .theme-dot { width: 22px; height: 22px; border-color: var(--field); }
+.theme-option-name { display: block; font-weight: 700; }
+.theme-option-note { display: block; color: var(--muted); font-size: 0.875rem; line-height: 1.4; }
+.settings-theme-list { max-width: 520px; }
 .global-nav { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
 /* The row of tabs (2026-12-05): one tab for every module, on one line at every width. Fifteen tabs (ログ from
    2026-12-08) need about 1610px as drawn here, so narrower screens close the gaps (1659px and narrower: about 1310px

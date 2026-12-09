@@ -26,7 +26,7 @@ import { Facts } from './books/common';
 import { DayOfSettingsPanel } from './dayof/DayOfSettingsPanel';
 import { SystemStatusPanel } from './SystemStatusPanel';
 import { PushPanel } from './PushPanel';
-import { storeTheme, THEME_LABELS, useTheme, type ThemeChoice } from '../theme';
+import { ThemeChoices } from './ThemeChoices';
 import './payments/payments.css';
 import { HelpText, useHelp } from './Help';
 import { partHelp } from './settingsHelp';
@@ -315,23 +315,16 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
   );
 }
 
-/** The colour theme for this browser (2026-10-28); a choice takes effect at once, with no save. The header's button changes the same choice. */
+/**
+ * The colour theme for this browser (2026-10-28); a choice takes effect at once, with no save. The header's colour
+ * button opens the same list (ThemeChoices, 2026-12-10).
+ */
 function ThemeSection() {
-  const theme = useTheme();
-  const choose = (next: ThemeChoice) => storeTheme(next);
   return (
     <section aria-labelledby="settings-theme-title">
       <h3 id="settings-theme-title">画面の色</h3>
-      <fieldset className="theme-choice">
-        <legend className="sr-only">画面の色</legend>
-        {(Object.keys(THEME_LABELS) as ThemeChoice[]).map((key) => (
-          <label key={key} className="status-option">
-            <input type="radio" name="theme" value={key} checked={theme === key} onChange={() => choose(key)} />
-            {THEME_LABELS[key]}
-          </label>
-        ))}
-      </fieldset>
-      <p className="hint">画面上の名前の横のボタンでも切り替えられます。この端末のこのブラウザーだけに保存されます。</p>
+      <ThemeChoices name="theme" className="settings-theme-list" />
+      <p className="hint">画面の上の色のボタンからも選べます。この端末のこのブラウザーだけに保存されます。</p>
     </section>
   );
 }
