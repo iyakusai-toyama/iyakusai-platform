@@ -52,6 +52,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(report["other_humans_visible"], ["outside-admin"])
         self.assertFalse(report["ready"])
 
+    def test_approved_admin_human_is_counted_not_blocked(self):
+        people = [{"id": BOT, "roles": [], "bot": True},
+                  {"id": "approved-admin", "roles": ["admin"], "bot": False}]
+        report = visibility_report(roles(), people, forum_proposal(roles(), people),
+                                   approved_admin_humans=frozenset({"approved-admin"}))
+        self.assertTrue(report["ready"])
+        self.assertEqual(report["approved_admin_readers"], 1)
+        self.assertEqual(report["other_humans_visible"], [])
+
     def test_simple_acknowledgment_allowed_only_for_verified_org(self):
         plan = plan_event(event(1, text="承知しました。\nありがとうございます！"), registry(), Path("unused"))
         self.assertTrue(content_gate(plan)[0])

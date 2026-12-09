@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import dataclasses
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -16,7 +17,7 @@ import time
 from oa_relay import ACCOUNT, Binding, GUILD, Journal, Plan, Registry, ValidationError, read_store_events
 from content_policy import POLICY_VERSION
 from operating_policy import BOT, CATEGORY, plan_for_committee
-from live_access import ADMIN_BOT_EXCEPTION, inspect_access
+from live_access import ADMIN_BOT_EXCEPTION, AdministratorApprovalRequired, inspect_access
 from credentials import existing_token
 from discord_transport import DiscordAPI, OutcomeUnknown, Rejected
 from delivery import Delivery
@@ -31,6 +32,35 @@ ROOT = Path.home() / "iyakusai/official-line-relay"
 APPROVED_FORUM = SITE["approved_forum"]
 LEGACY_ORGANIZATIONS = SITE["legacy_organizations"]
 THREAD_MAP_FILE = SITE.get("thread_map_file")
+# People waiting for a human to approve them (see live_access). Read by the approval screen.
+PENDING_ADMIN_FILE = ROOT / "pending-admin-approvals.json"
+SNOWFLAKE = re.compile(r"[1-9][0-9]{16,19}")
+
+
+def approved_admin_members(config) -> frozenset:
+    ids = config.get("approved_admin_member_ids", [])
+    if (not isinstance(ids, list) or len(ids) != len(set(ids))
+            or any(not isinstance(x, str) or not SNOWFLAKE.fullmatch(x) for x in ids)):
+        raise ValidationError("approved_admin_members_invalid")
+    return frozenset(ids)
+
+
+def write_pending_admin_approvals(path: Path, pending: list[dict]) -> None:
+    """Replace the file atomically, readable only by this account."""
+    temp = path.with_name(path.name + ".tmp")
+    data = json.dumps({"observed_at": datetime.now(timezone.utc).isoformat(), "pending": pending},
+                      ensure_ascii=False, indent=2)
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(data)
+    os.replace(temp, path)
+
+
+def clear_pending_admin_approvals(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def read_contacts():
@@ -106,6 +136,7 @@ def validate_config(config):
             or config.get("max_attachment_bytes") != 10485760):
         raise ValidationError("live_config_not_explicitly_approved")
     approved_scope(config)
+    approved_admin_members(config)
     return config["destination_forum_id"]
 
 
@@ -167,7 +198,9 @@ def run_once(config, specs, *, activate=False):
     forum_id = validate_config(config)
     api = DiscordAPI(existing_token(), writes_enabled=True)
     _, forum, category, access = inspect_access(api, config["known_member_ids"], forum_id=forum_id,
-        approved_admin_bots=frozenset(config["approved_admin_bot_exceptions"]))
+        approved_admin_bots=frozenset(config["approved_admin_bot_exceptions"]),
+        approved_admin_members=approved_admin_members(config))
+    clear_pending_admin_approvals(PENDING_ADMIN_FILE)
     events = list(read_store_events(STORE))
     contacts = read_contacts()
     approved, cutoffs = approved_scope(config)
@@ -262,5 +295,10 @@ if __name__ == "__main__":
     except (ValidationError, Rejected, OutcomeUnknown, OSError, ValueError, BlockingIOError) as error:
         # Errors contain codes only, never source data or credential values.
         code = str(error) if isinstance(error, (ValidationError, Rejected, OutcomeUnknown)) else type(error).__name__
-        print(json.dumps({"check": "official_line_cycle", "stopped": True, "reason": code}))
+        stopped = {"check": "official_line_cycle", "stopped": True, "reason": code}
+        if isinstance(error, AdministratorApprovalRequired):
+            # Names go to the private file for the approvers, never to the log.
+            write_pending_admin_approvals(PENDING_ADMIN_FILE, error.pending)
+            stopped["pending_admin_approvals"] = len(error.pending)
+        print(json.dumps(stopped))
         raise SystemExit(1)
