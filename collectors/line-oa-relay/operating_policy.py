@@ -65,9 +65,13 @@ def effective_permissions(member: dict, roles: list[dict], overwrites: list[dict
 
 
 def visibility_report(roles: list[dict], members: list[dict], proposal: dict,
-                      *, approved_admin_bots: frozenset[str] = frozenset()) -> dict:
+                      *, approved_admin_bots: frozenset[str] = frozenset(),
+                      approved_admin_humans: frozenset[str] = frozenset()) -> dict:
+    """approved_admin_humans: people a human approved to see the forum without a
+    committee role (an administrator role or the server owner sees every channel)."""
     report = {"committee_readers": 0, "committee_blocked": [], "other_humans_visible": [],
-              "other_bots_visible": [], "bot_can_post": False, "committee_administrative_writers": 0}
+              "other_bots_visible": [], "bot_can_post": False, "committee_administrative_writers": 0,
+              "approved_admin_readers": 0}
     for member in members:
         permissions = effective_permissions(member, roles, proposal["permission_overwrites"])
         visible = bool(permissions & VIEW)
@@ -83,6 +87,8 @@ def visibility_report(roles: list[dict], members: list[dict], proposal: dict,
                     report["committee_administrative_writers"] += 1
             else:
                 report["committee_blocked"].append(member["id"])
+        elif visible and member["id"] in approved_admin_humans:
+            report["approved_admin_readers"] += 1
         elif visible:
             report["other_humans_visible"].append(member["id"])
     # A synthetic new non-committee account verifies @everyone itself is denied.
