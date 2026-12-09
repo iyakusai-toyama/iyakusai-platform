@@ -80,7 +80,7 @@ test('PC: the ? beside an item opens what it is for, without opening the part', 
   await open(page, '/#/settings');
   const help = nav(page).getByRole('button', { name: '「画面の色」の説明' });
   await expect(help).toHaveAttribute('aria-expanded', 'false');
-  const text = nav(page).getByText('アプリの色（若葉・ライト・ダーク）を選びます');
+  const text = nav(page).getByText('アプリの色を選びます。若葉・ライト・ダークのほか、まぶしさを抑えた');
   await expect(text).toHaveCount(0);
 
   await help.click();

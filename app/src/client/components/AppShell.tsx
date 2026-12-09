@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { followHeadRoom } from '../headRoom';
 import type { NavBuiltItem, NavKey } from '../navLayout';
-import { nextTheme, storeTheme, THEME_LABELS, useTheme } from '../theme';
+import { THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
+import { ThemeChoices } from './ThemeChoices';
 
 /**
  * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs, one tab for
@@ -87,27 +88,71 @@ export function Masthead({ children, serverStatus = false }: { children?: ReactN
 }
 
 /**
- * The colour theme in the header (2026-10-28): each press moves 若葉 → ライト → ダーク. 設定 › 画面の色
- * offers the same three and 端末の設定に合わせる. A phone shows only the colour dot.
+ * The colour theme in the header (2026-10-28). Until 2026-12-10 each press stepped 若葉 → ライト → ダーク; with seven
+ * choices the button now opens the same list as 設定 › 画面の色 (ThemeChoices). A choice recolours the page at once
+ * and the list stays open, so themes can be compared; a click outside, Esc or moving the focus away closes it.
+ * A phone shows only the colour dot.
  */
 function ThemeToggle() {
   const theme = useTheme();
-  const next = nextTheme(theme);
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const name = theme === 'system' ? '自動' : THEME_LABELS[theme];
+
+  useEffect(() => {
+    if (!open) return;
+    wrap.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
+    const outside = (target: EventTarget | null) => !(target instanceof Node && wrap.current?.contains(target));
+    const onPointer = (e: PointerEvent) => {
+      if (outside(e.target)) setOpen(false);
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (outside(e.target)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   return (
-    <button
-      type="button"
-      className="theme-toggle"
-      data-testid="theme-toggle"
-      aria-label={`画面の色: ${name}（押すと${THEME_LABELS[next]}）`}
-      title={`押すと${THEME_LABELS[next]}に切り替えます`}
-      onClick={() => storeTheme(next)}
-    >
-      <span className={`theme-dot theme-dot-${theme}`} aria-hidden="true" />
-      <span className="theme-toggle-label" aria-hidden="true">
-        {name}
-      </span>
-    </button>
+    <div className="theme-menu" ref={wrap}>
+      <button
+        ref={button}
+        type="button"
+        className="theme-toggle"
+        data-testid="theme-toggle"
+        aria-label={`画面の色: ${name}`}
+        aria-expanded={open}
+        aria-controls={open ? 'theme-menu-panel' : undefined}
+        title="画面の色を選ぶ"
+        onClick={() => setOpen((was) => !was)}
+      >
+        <span className={`theme-dot theme-dot-${theme}`} aria-hidden="true" />
+        <span className="theme-toggle-label" aria-hidden="true">
+          {name}
+        </span>
+      </button>
+      {open && (
+        <div id="theme-menu-panel" className="theme-menu-panel" data-testid="theme-menu">
+          <p className="theme-menu-title" aria-hidden="true">
+            画面の色
+          </p>
+          <ThemeChoices name="theme-header" />
+          <p className="hint">この端末のこのブラウザーだけに保存されます。</p>
+        </div>
+      )}
+    </div>
   );
 }
 
