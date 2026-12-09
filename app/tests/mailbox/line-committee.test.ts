@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -551,4 +551,22 @@ describe('push notifications of new messages (2026-12-04)', () => {
       pushStore.close();
     }
   }, 20_000);
+});
+
+describe('who reads the official LINE, for the relay (contract D, 2026-12-10)', () => {
+  const readersFile = () => path.join(dir, 'mail', 'line-relay', 'readers.json');
+
+  it('writes the members with a Discord login on start, beside line-state.json', async () => {
+    await register(ctx, MEMBER, '21000002', [ROLE_PLANNING]);
+    await register(ctx, CHAIR, '21000001');
+    await build({}, true);
+    const doc = JSON.parse(readFileSync(readersFile(), 'utf8')) as Record<string, unknown>;
+    expect(doc).toEqual({ version: 1, generatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/), discordUserIds: [CHAIR, MEMBER] });
+  });
+
+  it('writes nothing without line.json', async () => {
+    await register(ctx, CHAIR, '21000001');
+    await build(null);
+    expect(existsSync(path.join(dir, 'mail', 'line-relay'))).toBe(false);
+  });
 });
