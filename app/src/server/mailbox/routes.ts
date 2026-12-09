@@ -30,6 +30,7 @@ import { HttpError } from '../http/http-error.js';
 import { registerLineRoutes } from '../http/line-routes.js';
 import { LineFileRefused, openCommitteeLine, type CommitteeLine } from '../line/committee-runtime.js';
 import { openLineReads } from '../line/reads.js';
+import { LineReadersExport, lineReaderDiscordIds, lineReadersFile } from '../line/readers-export.js';
 import type { LinePushConnector } from '../line/connector.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import type { Fetch } from '../line/messaging-api.js';
@@ -488,7 +489,16 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     opened.history?.start();
     const sweep = setInterval(() => handle.sweepMedia(), 3_600_000);
     sweep.unref();
+    // Contract D (2026-12-10): who reads the official LINE here now, for the relay's Discord forum (readers-export.ts).
+    // The same people as the notices above: the mail screens' trial list and canReadLine.
+    const readersExport = new LineReadersExport({
+      file: lineReadersFile(dirname(lineConfig.dataFile)),
+      readers: () => lineReaderDiscordIds(opened.store.current, lineConfig.account.id, deps.people.list(), deps.discordUserIdOf, opens),
+      now,
+    });
+    readersExport.start();
     app.addHook('onClose', async () => {
+      readersExport.stop();
       clearInterval(sweep);
       opened.history?.stop();
       await opened.feed.stop();
