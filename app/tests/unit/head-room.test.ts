@@ -34,8 +34,15 @@ describe('room under the end of the panes that scroll on their own', () => {
     for (const pane of HEAD_ROOM_PANES) expect(spacers, pane).toContain(`${pane}::after`);
   });
 
+  // Lists that hang over the page from the header (the colour menu, 2026-12-10) are limited to the window too, but
+  // they open below the header and scroll away with it, so nothing sticky ever covers their end.
+  const OVER_THE_PAGE = new Set(['.theme-menu-panel']);
+
   it('measures every pane limited to the window that scrolls by itself', () => {
-    const limited = all.filter((r) => /max-height:\s*calc\(100d?vh/.test(r.body) && /overflow(-y)?:\s*auto/.test(r.body)).flatMap((r) => r.selectors);
+    const limited = all
+      .filter((r) => /max-height:\s*calc\(100d?vh/.test(r.body) && /overflow(-y)?:\s*auto/.test(r.body))
+      .flatMap((r) => r.selectors)
+      .filter((selector) => !OVER_THE_PAGE.has(selector));
     expect(limited.length).toBeGreaterThan(0);
     for (const selector of limited) expect(HEAD_ROOM_PANES.some((pane) => selector === pane || selector.endsWith(` ${pane}`)), selector).toBe(true);
   });

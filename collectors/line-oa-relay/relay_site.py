@@ -22,8 +22,9 @@ _KEYS = frozenset({
     "adminBotExceptionId", "approvedForumId", "storeDirectory",
     "legacyOrganizationIds", "internalSourceFingerprints",
 })
-# Optional. Absent means the relay writes no Discord thread map for the app.
-_OPTIONAL_KEYS = frozenset({"threadMapFile"})
+# Optional. Absent means the relay writes no Discord thread map for the app (threadMapFile),
+# or reads no list of the people the app lets read the official LINE (lineReadersFile).
+_OPTIONAL_KEYS = frozenset({"threadMapFile", "lineReadersFile"})
 
 
 class SiteRefused(RuntimeError):
@@ -53,9 +54,11 @@ def parse_site(raw):
         if type(store) is not str or not store.startswith("/") or "\x00" in store:
             raise ValueError
         thread_map = raw.get("threadMapFile")
-        if "threadMapFile" in raw and (type(thread_map) is not str or not thread_map.startswith("/")
-                                       or thread_map.endswith("/") or "\x00" in thread_map):
-            raise ValueError
+        readers = raw.get("lineReadersFile")
+        for key, value in (("threadMapFile", thread_map), ("lineReadersFile", readers)):
+            if key in raw and (type(value) is not str or not value.startswith("/")
+                               or value.endswith("/") or "\x00" in value):
+                raise ValueError
         site = {
             "guild": _snowflake(raw["guildId"]),
             "bot": _snowflake(raw["botId"]),
@@ -68,6 +71,7 @@ def parse_site(raw):
             "legacy_organizations": _matching(raw["legacyOrganizationIds"], _ORGANIZATION, 64),
             "internal_source_fingerprints": _matching(raw["internalSourceFingerprints"], _FINGERPRINT, 64),
             "thread_map_file": Path(thread_map) if thread_map is not None else None,
+            "line_readers_file": Path(readers) if readers is not None else None,
         }
         singles = [site[name] for name in ("guild", "bot", "category", "myline_forum", "admin_bot_exception", "approved_forum")]
         if len(set(singles)) != len(singles) or site["committee_roles"] & set(singles) - {site["guild"]}:
