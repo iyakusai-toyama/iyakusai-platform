@@ -38,7 +38,7 @@ LINE の転送（`collectors/line-oa-relay/`）は、委員会のロールが無
 
 | 項目 | 内容 |
 | --- | --- |
-| 場所 | `SMM_MAIL_DIR/line-relay/readers.json`（`line-state.json` と同じフォルダの中の `line-relay/`）。本番のコンテナでは `/data/mailbox/line-relay/readers.json`、ホストでは `/data` に当たるフォルダの `mailbox/line-relay/readers.json`。転送の `site.json` の `lineReadersFile` には、このホスト側のパスを書く。設定の項目は足していない（この書き出しの無い版に戻しても、設定で起動が止まらない）。 |
+| 場所 | `SMM_MAIL_DIR/line-relay/readers.json`（`line-state.json` と同じフォルダの中の `line-relay/`）。[`docs/deployment.md`](../../docs/deployment.md) の構成（`SMM_MAIL_DIR: /data/mailbox`）では、コンテナの `/data/mailbox/line-relay/readers.json`、ホストでは `/data` に当たるフォルダの `mailbox/line-relay/readers.json`。転送の `site.json` の `lineReadersFile` には、このホスト側のパスを書く。設定の項目は足していない（この書き出しの無い版に戻しても、設定で起動が止まらない）。 |
 | 形 | `{"version": 1, "generatedAt": "2026-12-10T03:00:00.000Z", "discordUserIds": ["…", "…"]}`。キーはこの 3 つだけ。`generatedAt` は書いた時刻（ISO 8601・UTC）。ID は文字列（Discord のユーザー ID。1〜9 で始まる 17〜20 桁で 2^64 未満。外れる値は載せない）、重複なし、数として昇順、最大 1000 件。読める人がいなければ空の配列を書く。 |
 | 載せる人 | 委員会の公式LINE のアカウント（`line.json` の `account.id`）について `canReadLine`（`access.ts`）が真になるアカウント（無効・臨時スタッフは載らない）のうち、Discord のユーザー ID があり（メールでのログインだけの人などは載らない）、メールの画面の試用名簿（`previewDiscordUserIds`。空なら全員）に入る人。画面で公式LINE を開ける人、新着の通知を受ける人と同じ範囲。 |
 | いつ書くか | 起動時、一覧が変わったとき、変わらなくても 1 時間ごと（判定は 60 秒ごと）。`line.json` が無い（LINE を使わない構成）か、LINE の保存ファイルを読めずに LINE が無効のまま起動したときは書かない（前に書いたファイルは消さない。26 時間たつと転送が使わなくなる）。1000 人を超えたら、数の小さい ID から 1000 人分だけを書き、ログに人数を 1 行出す。 |
