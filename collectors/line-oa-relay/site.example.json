@@ -9,5 +9,6 @@
   "storeDirectory": "/home/<RELAY_USER>/iyakusai/line-oa-store/events",
   "legacyOrganizationIds": ["oa_example_a1b2", "oa_sample_c3d4"],
   "internalSourceFingerprints": ["000000000000"],
-  "threadMapFile": "/home/<RELAY_USER>/app/config/line-threads/threads.json"
+  "threadMapFile": "/home/<RELAY_USER>/app/config/line-threads/threads.json",
+  "lineReadersFile": "/home/<RELAY_USER>/app/state/line-relay/readers.json"
 }

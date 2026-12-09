@@ -68,6 +68,15 @@ class RelaySiteTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.refused(json.dumps({**self.example, "threadMapFile": value}))
 
+    def test_line_readers_file_is_optional(self):
+        site = load(json.dumps(self.example)).SITE
+        self.assertEqual(str(site["line_readers_file"]), self.example["lineReadersFile"])
+        without = {k: v for k, v in self.example.items() if k != "lineReadersFile"}
+        self.assertIsNone(load(json.dumps(without)).SITE["line_readers_file"])
+        for value in ["relative/readers.json", "/var/lib/readers/", "", 7, None]:
+            with self.subTest(value=value):
+                self.refused(json.dumps({**self.example, "lineReadersFile": value}))
+
     def test_unknown_or_missing_keys_are_refused(self):
         self.refused(json.dumps({**self.example, "debug": True}))
         self.refused(json.dumps({k: v for k, v in self.example.items() if k != "approvedForumId"}))

@@ -25,6 +25,7 @@ from review_controls import ReviewApproval, review_candidate, make_approval
 from candidate_proofs import CandidateProofError, validate_candidates
 from relay_site import SITE
 from thread_map import publish_thread_map
+from line_readers import read_line_readers
 
 STORE = SITE["store"]
 MEDIA = STORE.parent / "media"
@@ -32,6 +33,7 @@ ROOT = Path.home() / "iyakusai/official-line-relay"
 APPROVED_FORUM = SITE["approved_forum"]
 LEGACY_ORGANIZATIONS = SITE["legacy_organizations"]
 THREAD_MAP_FILE = SITE.get("thread_map_file")
+LINE_READERS_FILE = SITE.get("line_readers_file")
 # People waiting for a human to approve them (see live_access). Read by the approval screen.
 PENDING_ADMIN_FILE = ROOT / "pending-admin-approvals.json"
 SNOWFLAKE = re.compile(r"[1-9][0-9]{16,19}")
@@ -197,9 +199,16 @@ def summary(journal):
 def run_once(config, specs, *, activate=False):
     forum_id = validate_config(config)
     api = DiscordAPI(existing_token(), writes_enabled=True)
-    _, forum, category, access = inspect_access(api, config["known_member_ids"], forum_id=forum_id,
-        approved_admin_bots=frozenset(config["approved_admin_bot_exceptions"]),
-        approved_admin_members=approved_admin_members(config))
+    # People the app lets read the official LINE may also see the forum (contract D).
+    readers, readers_status = read_line_readers(LINE_READERS_FILE)
+    line_readers = {"status": readers_status, "count": len(readers)}
+    try:
+        _, forum, category, access = inspect_access(api, config["known_member_ids"], forum_id=forum_id,
+            approved_admin_bots=frozenset(config["approved_admin_bot_exceptions"]),
+            approved_admin_members=approved_admin_members(config) | readers)
+    except AdministratorApprovalRequired as error:
+        error.line_readers = line_readers
+        raise
     clear_pending_admin_approvals(PENDING_ADMIN_FILE)
     events = list(read_store_events(STORE))
     contacts = read_contacts()
@@ -222,7 +231,7 @@ def run_once(config, specs, *, activate=False):
                 "forum_id": forum_id, "policy_version": POLICY_VERSION,
                 "verified_organization_count": len({b.org_id for b in registry.bindings.values()}),
                 "mapping_approval_revision": config.get("mapping_approval_revision", "original-four"),
-                "audience": access, "outcomes": outcomes, "state": summary(journal),
+                "audience": access, "line_readers": line_readers, "outcomes": outcomes, "state": summary(journal),
                 "thread_map": thread_map}
     finally:
         journal.close()
@@ -300,5 +309,6 @@ if __name__ == "__main__":
             # Names go to the private file for the approvers, never to the log.
             write_pending_admin_approvals(PENDING_ADMIN_FILE, error.pending)
             stopped["pending_admin_approvals"] = len(error.pending)
+            stopped["line_readers"] = getattr(error, "line_readers", None)
         print(json.dumps(stopped))
         raise SystemExit(1)
