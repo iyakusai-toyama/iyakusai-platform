@@ -13,6 +13,7 @@ The operations platform of a university festival committee in Japan: a web app f
 | [`bot/`](bot/) | IyakusaiBot（Discord Bot）。資料への質問・文書の起草・リマインド・タスク（`/todo`）・タスク候補の抽出。タスクの正本の API（`bot/gateway/`）と、ログイン用の登録（`bot/registration/`）もここにある | Python |
 | [`gas/`](gas/) | 委員会の Gmail を JSONL にして保存する Google Apps Script | Apps Script |
 | [`collectors/`](collectors/) | Discord の記録の収集と、LINE 公式アカウントの受信・Discord への転送 | Python |
+| [`ops/`](ops/vps/README.md) | 本番ホストで統合アプリの版を入れ替える道具（ビルド・確かめ・入れ替え・切り戻し）と試験 | Python |
 | [`docs/`](docs/) | 全体の構成、合成データでの試し方、配置、部品の間の取り決め | — |
 
 統合アプリから Google ドライブへの物品の記録の複製と、メールの取り込みに使う GAS は `app/deploy/unified/gas/` にあります。
