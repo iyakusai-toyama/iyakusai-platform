@@ -18,6 +18,8 @@ test('the manifest and its icons are served from the root', async ({ request }) 
   const worker = await request.get('/sw.js');
   expect(worker.headers()['service-worker-allowed']).toBe('/');
   expect(worker.headers()['cache-control']).toBe('no-cache');
+  // The built worker, with the rental cache name the build made from the rental screen's files (2026-12-11).
+  expect(await worker.text()).toMatch(/^const CACHE = 'iyakusai-rental-shell-[0-9a-f]{16}';$/m);
 });
 
 test('the page registers the app worker and opens without a connection once it is in place', async ({ page, context }) => {

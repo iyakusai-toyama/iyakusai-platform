@@ -14,8 +14,10 @@
 //   its page of this app when pressed. Every push shows a notification: a silent one makes the browser cancel the
 //   subscription.
 //
-// A release that changes the rental screen's files gives CACHE a new name (tests/unit/nav-consistency.test.ts).
-const CACHE = 'iyakusai-rental-shell-20261208-v38-logs';
+// CACHE is named by the build (2026-12-11, src/server/pwa/rental-shell-cache.ts): `vite build` writes a name made from
+// the contents of the files in ASSETS into the built copy, so it changes exactly when they do. Do not change it by hand;
+// this source name is only what tests and the dev server see.
+const CACHE = 'iyakusai-rental-shell-source';
 const ASSETS = ['/rental', '/rental/app.js', '/rental/nav.js', '/rental/styles.css', '/rental/manifest.webmanifest', '/rental/icon.svg', '/rental/vendor/jsQR.js'];
 const isRentalPage = (path) => path === '/rental' || path === '/rental/' || /^\/i\/IY-[A-Z0-9-]+$/.test(path);
 const APP_CACHE = 'iyakusai-app-shell-v1';
