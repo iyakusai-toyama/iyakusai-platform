@@ -41,6 +41,7 @@ async function main(): Promise<void> {
   // settings screen (2026-12-11). The staff range decides whether accounts.json can be read: the two are restored together.
   // mailbox/archives-access.json: who may read the past chat logs (2026-12-08). The logs themselves (mailbox/archives/) are not
   // kept here: about 430MB, and the drive keeps the original (_目録/gchat).
+  // mailbox/watch-deadlines.json and mailbox/watch-state.json: 設定 › 期限と見張り's outside deadlines and notice record (2026-12-11).
   for (const relative of [
     'accounts/accounts.json',
     'accounts/department-roles.json',
@@ -52,6 +53,8 @@ async function main(): Promise<void> {
     'mailbox/line-state.json',
     'mailbox/signatures.json',
     'mailbox/archives-access.json',
+    'mailbox/watch-deadlines.json',
+    'mailbox/watch-state.json',
   ]) {
     const file = path.join(data, relative);
     if (!existsSync(file)) continue;

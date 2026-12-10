@@ -239,7 +239,7 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
 
-export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null } {
+export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
@@ -815,5 +815,6 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
       }
     : null;
   // The year rollover (rollover/) reads these stores; it never opens a second copy of their files.
-  return { service, cases, organizations, line: line?.store ?? null, lineReader };
+  // bank and lineFeed: read by 設定 › 期限と見張り (ops/watch.ts, 2026-12-11).
+  return { service, cases, organizations, line: line?.store ?? null, lineReader, bank, lineFeed: line?.feed.status ?? null };
 }
