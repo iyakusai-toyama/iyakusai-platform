@@ -153,18 +153,32 @@ describe('the real composition', () => {
       });
       return { status: res.statusCode, json: res.json() };
     };
+    // GET /v1/bot/org (2026-12-10): the same key and client, through the same gate, with 部署の割り振り of the mail folder.
+    const org = async (runtime: Awaited<ReturnType<typeof composeServer>>, key: Buffer) => {
+      const res = await runtime.app.inject({
+        method: 'GET',
+        url: '/v1/bot/org',
+        headers: { host: 'app.example.invalid', ...signedHeaders(key, { client: 'iyakusai-bot-datasource', method: 'GET', path: '/v1/bot/org', body: '', actor: '' }) },
+      });
+      return { status: res.statusCode, json: res.json() };
+    };
     const on = await composeServer(loadConfig(env));
     try {
       const ok = await call(on, own.value);
       expect(ok.status).toBe(200);
       expect(ok.json).toMatchObject({ version: 1, rental: { summary: { total: 0 }, items: [] }, mailbox: { mailboxes: [{ id: 'taro', threads: 0, unhandled: 0 }], messages: [] } });
       expect((await call(on, randomBytes(32))).status).toBe(401);
+      const departments = await org(on, own.value);
+      expect(departments.status).toBe(200);
+      expect(departments.json).toMatchObject({ version: 1, departments: [{ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: false }] });
+      expect((await org(on, randomBytes(32))).status).toBe(401);
     } finally {
       await on.app.close();
     }
     const off = await composeServer(loadConfig({ ...env, SMM_BOT_DATASOURCE_KEY_FILE: undefined }));
     try {
       expect((await call(off, own.value)).status).toBe(404);
+      expect((await org(off, own.value)).status).toBe(404);
     } finally {
       await off.app.close();
     }
