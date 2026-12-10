@@ -143,6 +143,17 @@ def parse(data) -> tuple[Table, Table]:
     return active, retired_table
 
 
+def missing_keys(active: Table, retired: Table, known) -> list[str]:
+    """前の表にあったのに、新しい表に(使用中にも廃止にも)無いキー。
+
+    アプリは部署を消さず(廃止にするだけ)、一度付けたキーも変えない。だから前にあったキーが無い表は、
+    空の割り振り・作り直した台帳・別の台帳など取り違えた表とみなし、受け取らない(既存のタスクのタグが
+    一度に表から消えるのを防ぐ)。
+    """
+    have = set(active) | set(retired)
+    return sorted(k for k in set(known) if k not in have)
+
+
 def load_departments(path: "Path | str | None" = None) -> tuple[Table, Table, str]:
     """写しを読んで (使っている部署, 廃止した部署, 出どころ) を返す。
 

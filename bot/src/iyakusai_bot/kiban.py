@@ -725,6 +725,13 @@ class KibanSync:
                 self.org_status, self._org_warned = "未対応", None
                 return
             active, retired = org_departments.parse(data)
+            # 前にあったキー(今動いている表・前の写し・組み込み)が消えた表は受け取らない
+            before_active, before_retired, _ = org_departments.load_departments(self.org_path)
+            known = (set(DEPARTMENTS) | set(RETIRED_DEPARTMENTS) | set(before_active) | set(before_retired)
+                     | set(org_departments.BUILTIN_DEPARTMENTS))
+            missing = org_departments.missing_keys(active, retired, known)
+            if missing:
+                raise org_departments.OrgError("前の表にあった部局が無い: " + "・".join(missing))
             changed = org_departments.write_snapshot(self.org_path, data)
         except org_departments.OrgError as e:
             self.org_status = "断った"

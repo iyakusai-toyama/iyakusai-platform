@@ -163,8 +163,9 @@ class SyncOrgTests(unittest.TestCase):
         with self.assertNoLogs("iyakusai.kiban", logging.INFO):
             s.run_once(NOW)
         self.assertEqual(self.org.stat().st_mtime_ns, before)
-        # 新しい部署が加わった
-        self.org_answer = response(active=BUILTIN_ITEMS + [("seisaku", ("制作部", None))])
+        # 廃止だった制作部を使い直した(前に受け取ったほかの廃止の部署も残っている)
+        self.org_answer = response(active=BUILTIN_ITEMS + [("seisaku", ("制作部", None))],
+                                   retired=[r for r in RETIRED_ROWS if r[0] != "seisaku"])
         with self.assertLogs("iyakusai.kiban", logging.INFO) as logs:
             s.run_once(NOW)
         self.assertIn("使用中に加わった: 制作部", logs.output[-1])
@@ -195,6 +196,29 @@ class SyncOrgTests(unittest.TestCase):
         with self.assertNoLogs("iyakusai.kiban", logging.WARNING):
             s.run_once(NOW)                                    # 同じ理由は毎回は出さない
         self.assertEqual(self.org.read_bytes(), before)
+
+    def test_a_table_that_drops_a_known_key_is_refused(self):
+        # 空の割り振りだとアプリは役員会だけを返す。受け取ると既存のタグが一度に表から消えるので断る。
+        s = self.sync()
+        s.run_once(NOW)
+        before = self.org.read_bytes()
+        self.org_answer = {"version": 1, "departments": [{"key": "yakuin", "name": "役員会", "parent": None,
+                                                           "order": 0, "retired": False}]}
+        with self.assertLogs("iyakusai.kiban", logging.WARNING) as logs:
+            s.run_once(NOW)
+        self.assertEqual(s.org_status, "断った")
+        self.assertIn("前の表にあった部局が無い: gaimu・kaijo・kaikei", logs.output[0])
+        self.assertEqual(self.org.read_bytes(), before)
+        # 廃止に回すのは受け取る(キーは残っている)
+        self.org_answer = response(active=BUILTIN_ITEMS[:4], retired=[(k, n, p) for k, (n, p) in BUILTIN_ITEMS[4:]])
+        s.run_once(NOW)
+        self.assertEqual(s.org_status, "成功")
+        # 一度受け取ったキー(前の写しにあるもの)も、あとで消えたら断る
+        self.org_answer = response(active=BUILTIN_ITEMS + [("seisaku", ("制作部", None))])
+        s.run_once(NOW)
+        self.org_answer = response()
+        s.run_once(NOW)
+        self.assertEqual(s.org_status, "断った")
 
     def test_failures_do_not_stop_the_other_mirrors(self):
         for error in (K.KibanFetchError("接続できない(URLError)"), RuntimeError("synthetic")):
