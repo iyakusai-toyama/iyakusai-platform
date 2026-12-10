@@ -65,6 +65,8 @@ import { discordPeople, rolloverRuntime, statePeople } from '../rollover/compose
 import { registerRolloverRoutes } from '../rollover/routes.js';
 import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
+import { registerWatchRoutes, type WatchService } from '../ops/watch.js';
+import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
@@ -109,6 +111,8 @@ export interface AppOptions {
   availability?: AvailabilityOptions | null;
   /** The server's state for access administrators (設定 › サーバーの状態). Absent: GET /api/system/status answers 404. */
   systemStatus?: SystemStatus | null;
+  /** 設定 › 期限と見張り (2026-12-11, ops/watch.ts). Absent: its routes and POST /v1/bot/watch do not exist (404). */
+  watch?: WatchService | null;
   /** Discord login only: key of the Bot's read-only data source (POST /v1/bot/datasource, and GET /v1/bot/org with 部署の割り振り). Absent: the routes do not exist. */
   botDatasourceKey?: Buffer | null;
   /** The decision register (decisions.sqlite3). Absent: the register is off (its meta route answers enabled: false). */
@@ -428,6 +432,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(mailbox ? [INGEST_PATH] : []),
       ...(options.rental?.driveSyncKey ? [SYNC_ACK_PATH] : []),
       BOT_DATASOURCE_PATH,
+      // 期限と見張り (2026-12-11): the Bot's signed report, exempt like the data source (404 without the key).
+      BOT_WATCH_PATH,
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
     ];
@@ -818,6 +824,40 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       },
     });
   }
+  // 期限と見張り (2026-12-11): the access administrators see it (not the temporary staff); the master administrators
+  // change the outside deadlines. It reads the mail intake, the bank and the official LINE of this server.
+  const watch = options.watch ?? null;
+  if (watch) {
+    watch.sources = {
+      mail: mailbox ? () => mailbox.store.lastCollectedAt() : null,
+      bank: committeeMail?.bank ? () => committeeMail.bank!.status() : null,
+      line: committeeMail?.lineFeed && committeeMail.line
+        ? () => {
+            let lastInboundAt: string | null = null;
+            for (const m of committeeMail.line!.current.messages) {
+              if (m.direction === 'inbound' && m.provenance.source === 'event_feed' && (lastInboundAt === null || m.importedAt > lastInboundAt)) lastInboundAt = m.importedAt;
+            }
+            const feed = committeeMail.lineFeed!;
+            return { lastPollAt: feed.lastPollAt, lastSuccessAt: feed.lastSuccessAt, lastError: feed.lastError, lastInboundAt };
+          }
+        : null,
+    };
+  }
+  registerWatchRoutes(app, watch, {
+    viewer: (request) => {
+      const user = requireUser(request);
+      if (!user.canManageAccess || !isBoardMember(user)) return null;
+      if (discordApi) {
+        const session = discordApi.currentSession(request);
+        if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+      }
+      return user;
+    },
+    canEdit: isMasterManager,
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
+    clock,
+    parse,
+  });
   // Copy to Google Drive: signed requests of the committee's Apps Script, Discord login only (the gate lets its report through).
   if (options.rental?.driveSyncKey) {
     if (auth.mode !== 'discord') throw new ConfigError('物品の Drive 同期は discord モードでだけ使えます。');
@@ -835,6 +875,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       displayName: (userId) => discordApi!.rosterNameOf(userId),
       // GET /v1/bot/org (2026-12-10): the departments of 部署の割り振り for the Bot's task tags; none without it (404).
       assignments: options.assignments ?? null,
+      // POST /v1/bot/watch (2026-12-11): the Bot's AI health and the notices of 期限と見張り; none without it (404).
+      watch: options.watch ?? null,
       now: () => Date.parse(clock()),
     });
   }
