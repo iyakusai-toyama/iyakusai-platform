@@ -6,6 +6,7 @@ import { ACCESS_MANAGER_HISTORY, type AccessManagerChange, type AccessManagerRol
 import { formatStaffNumber, isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId, temporaryStaffDisabled } from './temporary-staff.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
 import { DepartmentRoleConflict, DepartmentRoleTable, type DepartmentRoleTableState } from './department-roles.js';
+import type { SharedLoginEmailCheck } from './shared-email.js';
 import { AuthSettings, AuthSettingsConflict, sharedAccountsProblem, type AuthSettingsState } from './auth-settings.js';
 import { AUTH_SETTINGS_LIMITS } from '../../shared/auth-settings.js';
 import type { CardSettings } from '../../shared/card-login.js';
@@ -139,6 +140,11 @@ export interface AccountServiceOptions {
    * (2026-12-11); none: the first values only (discord-auth.json and the environment), and the screen is not offered.
    */
   authSettings?: AuthSettings;
+  /**
+   * A committee mailbox's or a group's address (shared-email.ts, 2026-12-11): refused as a new login e-mail, since its
+   * codes would land where others read them; one registered before is kept and shown as shared. None: no address refused.
+   */
+  sharedLoginEmail?: SharedLoginEmailCheck;
 }
 
 /**
@@ -149,7 +155,7 @@ export type EmailCodeSender = (message: { to: string; code: string; minutes: num
 
 /** Why a member's change of their own login e-mail was refused (2026-12-01). */
 export class OwnEmailError extends Error {
-  constructor(readonly code: 'unchanged' | 'taken' | 'send_failed' | 'wrong_code') {
+  constructor(readonly code: 'unchanged' | 'shared' | 'taken' | 'send_failed' | 'wrong_code') {
     super(code);
   }
 }
@@ -198,6 +204,8 @@ export interface LoginEmailEntry {
   setBy: string | null;
   /** An access administrator (a master or a setter): changed by masters only. */
   admin: boolean;
+  /** The address is a committee mailbox's or a group's (registered before 2026-12-11, when they began to be refused). */
+  shared: boolean;
 }
 
 /** What a sign-in tells the person about the sign-ins before it. */
@@ -849,6 +857,8 @@ export class DiscordAccountService {
     const uid = account.discordUserId;
     const state = this.o.store.read((s) => ({ current: s.accounts[uid]?.loginEmail ?? null, taken: !!this.findByEmail(s, email!) && this.findByEmail(s, email!)!.discordUserId !== uid }));
     if (state.current === email) throw new OwnEmailError('unchanged');
+    // A committee mailbox or a group (2026-12-11): its codes would land where others read them. Before any mail goes.
+    if (this.o.sharedLoginEmail?.(email!)) throw new OwnEmailError('shared');
     if (state.taken) throw new OwnEmailError('taken');
     const now = this.now();
     const sends = (this.emailSends.get(uid) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
@@ -1350,6 +1360,7 @@ export class DiscordAccountService {
           setAt: a.loginEmailSetAt ?? null,
           setBy: a.loginEmailSetBy ?? null,
           admin: this.isAdmin(s, a.discordUserId),
+          shared: !!a.loginEmail && !!this.o.sharedLoginEmail?.(a.loginEmail),
         })),
     );
   }
@@ -1359,7 +1370,7 @@ export class DiscordAccountService {
    * active committee account by its login ID (student ID or iy- ID) and gives an address, or '' to remove it. Lines
    * with a problem are left out and the others are applied together; `apply` false only says what would happen.
    * Removing or changing an address ends the sessions that were opened with the old one. The address of another
-   * access administrator is changed by masters only.
+   * access administrator is changed by masters only. A committee mailbox's or a group's address is refused (2026-12-11).
    */
   setLoginEmails(actor: string, entries: { loginId: string; email: string }[], apply: boolean): LoginEmailChange[] {
     const run = (s: AccountState): LoginEmailChange[] => {
@@ -1383,6 +1394,8 @@ export class DiscordAccountService {
         accounts.add(target.discordUserId);
         if (email !== null) emails.add(email);
         if ((target.loginEmail ?? null) === email) return { ...found, email: email ?? '', outcome: 'unchanged' };
+        // A committee mailbox or a group (2026-12-11) is not registered; one registered before stays (unchanged above).
+        if (email !== null && this.o.sharedLoginEmail?.(email)) return { ...found, email, outcome: 'shared_address' };
         if (email !== null && Object.values(s.accounts).some((o) => o.discordUserId !== target.discordUserId && o.status !== 'retired' && o.loginEmail === email)) return { ...found, outcome: 'taken' };
         target.loginEmail = email;
         target.loginEmailSetAt = now;

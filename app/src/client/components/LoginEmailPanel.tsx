@@ -11,6 +11,7 @@ const OUTCOME: Record<LoginEmailOutcome, { preview: string; applied: string; pro
   unchanged: { preview: '変更なし（同じアドレスが登録済み）', applied: '変更なし', problem: false },
   unknown_account: { preview: 'このログインIDの委員が見つかりません（利用登録が済んでいない人も含みます）', applied: '登録していません：委員が見つかりません', problem: true },
   invalid_email: { preview: 'メールアドレスの形が正しくありません', applied: '登録していません：アドレスの形が正しくありません', problem: true },
+  shared_address: { preview: '委員会の受信箱かグループのアドレスです（ログインのコードがほかの人も読む受信箱に届くため、登録できません）', applied: '登録していません：委員会の受信箱かグループのアドレスです', problem: true },
   taken: { preview: 'ほかの委員が使っているアドレスです', applied: '登録していません：ほかの委員が使っています', problem: true },
   duplicate_in_input: { preview: '同じ人か同じアドレスが前の行にあります', applied: '登録していません：前の行と重複しています', problem: true },
   protected: { preview: '権限設定者・マスター管理者のアドレスは、マスター管理者だけが変えられます', applied: '登録していません：マスター管理者だけが変えられます', problem: true },
@@ -130,6 +131,7 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
       <p className="hint">
         名簿で確認したアドレスだけを登録し、やめた人のアドレスはすぐに削除してください。権限設定者・マスター管理者のアドレスは、マスター管理者だけが変更できます。
       </p>
+      <p className="hint">委員会の受信箱やグループのアドレスは、ログインのコードがほかの人にも届くため登録できません。</p>
       <LoadStatus loader={loaded} what="ログイン用メール" compact />
       {data && !data.enabled && (
         <p className="status warning" role="status">
@@ -211,6 +213,11 @@ export function LoginEmailPanel({ onAvailable }: { onAvailable?: (available: boo
                   </div>
                   <div className="login-emails-address">
                     {p.email ? <span className="login-emails-email">{p.email}</span> : <span className="hint">未登録</span>}
+                    {p.email && p.shared && (
+                      <span className="login-emails-problem-text" data-testid="login-emails-shared">
+                        ⚠ 共用のアドレス（委員会の受信箱かグループ）：ログインのコードがほかの人にも届きます。本人のアドレスに替えてください
+                      </span>
+                    )}
                     {p.setAt && <span className="hint">{`${fmtDate(p.setAt)}${p.setByName ? `・${p.setByName}` : ''}`}</span>}
                   </div>
                   {p.email && p.editable && (

@@ -24,6 +24,7 @@ Discord のアカウントでのログイン（学籍番号＋パスワード、
   - コードは 10 分・5 回まで、頼んだ画面（同じセッション）でだけ使えます。メールの回数はログインコードと同じく 1 分 1 通・1 時間 5 通まで。
   - 変えると、前のアドレスで入っていたほかの端末はログアウトします。変えた端末は新しいアドレスで続けて使えます。
   - ほかの委員が使っているアドレス、いまと同じアドレスは断ります。
+  - 委員会の受信箱やグループのアドレスも断ります（2026-12-11。§3「共用のアドレス」）。
 
 **権限管理者**（設定 › 委員会の運営 › ログイン用メール）
 
@@ -31,6 +32,7 @@ Discord のアカウントでのログイン（学籍番号＋パスワード、
 - 一覧の「外す」でアドレスを外します。外すと、そのアドレスで入っていた端末もログアウトします。やめた人はすぐに外します。
 - ほかの権限設定者・マスター管理者のアドレスは、マスター管理者だけが登録・変更・外せます（自分のアドレスは自分で変えられます）。
 - 登録できるのは、利用登録（Discord の `/register`）が済んだ委員だけです。まだの人の行は「委員が見つかりません」になります。
+- 委員会の受信箱やグループのアドレスの行は「委員会の受信箱かグループのアドレスです」になり、登録しません（2026-12-11）。それより前に登録されていたものは消さずに残し、一覧に「共用のアドレス」と注意を出します。本人のアドレスに替えるか、削除してください。
 
 ## 3. 作り
 
@@ -43,6 +45,7 @@ Discord のアカウントでのログイン（学籍番号＋パスワード、
 | Bot ホストに届かないとき | アドレスで入るときと、アドレスで始まったセッションは、保存してある登録のまま通す（期限なし）。Bot ホストが「抜けた」と答えれば、これまでどおり退会扱いにして断る。学籍番号で入るときとそのセッションは、これまでどおり（ログインは問い合わせが必須、セッションは 48 時間まで） |
 | セッション | 始まり方（`via`: `email_code`・`email_password`）とアドレスの照合値（`emailRef`）を持つ。アドレスを外すか変えると終わる。パスワードを入れ直しても始まり方は引き継ぐ。メールでのログインを止める（設定を外す）と、アドレスで始まったセッションも使えなくなる |
 | 記録 | ログインの記録に `email_code_issued`・`email_code_failed`・`email_login_ok`・`login_email_changed` を足した。アドレスとコードは書かない |
+| 共用のアドレス（2026-12-11） | 委員会の受信箱やグループのアドレスは、新しく登録できない（本人の変更も、権限管理者の名簿からの登録も）。コードがほかの人も読む受信箱に届き、その人がその委員として入れてしまうため。アプリが知っている委員会のアドレスで判断する（`src/server/discord-auth/shared-email.ts`）：`mailbox.json` の `mailboxes` のアドレス（`domainAliases` の別ドメインの同じローカル部と `+` 付きも同じ扱い）、送信用アカウント（`send.smtpUser`）、記録用の BCC（`draftBccAddress`）、それと `googlegroups.com` のアドレス。アプリに知らされていないグループは個人のアドレスと見分けられない。前から登録されているものは消さず、そのまま入れる（一覧に `shared: true`）。委員会のドメインにある個人のアドレスは断らない |
 
 ### コードのメール
 
@@ -77,15 +80,16 @@ Discord のアカウントでのログイン（学籍番号＋パスワード、
 | `POST /api/auth/email/login` | `{ challengeId, code }`＋結び付けの Cookie → 200 `{ ok, signIn }`＋セッションの Cookie。誤り・期限切れ・別のブラウザは 401 |
 | `POST /api/auth/login` | `loginId` にアドレスも入れられる（有効なときだけ） |
 | `GET /api/auth/admin/login-emails` | 権限管理者：`{ enabled, people }` |
-| `POST /api/auth/admin/login-emails` | 権限管理者：`{ entries: [{ loginId, email }], apply }`。`email` が空なら外す。`apply: false` は結果を見るだけ |
+| `POST /api/auth/admin/login-emails` | 権限管理者：`{ entries: [{ loginId, email }], apply }`。`email` が空なら外す。`apply: false` は結果を見るだけ。委員会の受信箱・グループのアドレスの行は `shared_address`（2026-12-11）。`people` の各人に `shared`（前から登録されている共用のアドレス） |
 | `GET /api/session` | `emailLogin`（有効か）と `account.loginEmail` を足した |
-| `POST /api/auth/login-email/code` | 本人：`{ email, password }` → 202 `{ ok, challengeId, expiresInSeconds }`。新しいアドレスに確認コードを送る。同じアドレス・使用中は 409、送れなければ 503 |
+| `POST /api/auth/login-email/code` | 本人：`{ email, password }` → 202 `{ ok, challengeId, expiresInSeconds }`。新しいアドレスに確認コードを送る。同じアドレス・使用中は 409、委員会の受信箱・グループのアドレスは 400（2026-12-11）、送れなければ 503 |
 | `POST /api/auth/login-email/confirm` | 本人：`{ challengeId, code }`（頼んだのと同じセッション）→ 200 `{ loginEmail }`。誤り・期限切れは 400 |
 
 ## 7. 試験
 
 - `tests/discord-auth/email-login.test.ts`：登録・コード・回数・Bot ホストが止まったとき・外したとき・保存ファイルの形
 - `tests/discord-auth/own-email.test.ts`：本人による登録・変更（2026-12-01）
+- `tests/discord-auth/shared-login-email.test.ts`：委員会の受信箱・グループのアドレスを断る（2026-12-11）
 - `tests/discord-auth/email-login-http.test.ts`：HTTP の経路・Cookie・権限・コードのメールの形
 - `tests/api/email-login-config.test.ts`：`SMM_EMAIL_LOGIN_FROM`
 - `tests/mailbox/http.test.ts`：取り込みでコードのメールを保存しない

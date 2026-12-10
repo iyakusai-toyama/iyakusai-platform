@@ -37,6 +37,7 @@ import { RentalStore } from './rental/store.js';
 import { LoginAudit } from './discord-auth/audit.js';
 import { createBotHostClients } from './discord-auth/bot-host.js';
 import { emailCodeSender } from './discord-auth/email-code.js';
+import { sharedLoginEmailCheck } from './discord-auth/shared-email.js';
 import type { DiscordAuthRuntime } from './discord-auth/http.js';
 import { DepartmentRoleTable } from './discord-auth/department-roles.js';
 import { AuthSettings } from './discord-auth/auth-settings.js';
@@ -194,10 +195,12 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       send && fromMailbox
         ? emailCodeSender({ transport: smtpTransport({ ...send.smtp, ehloHost: config.auth.publicHost }), from: { name: send.fromName, address: fromMailbox.address } })
         : null;
+    // The committee's own mailboxes and groups are refused as new login e-mail addresses (2026-12-11, shared-email.ts).
+    const sharedLoginEmail = sharedLoginEmailCheck(config.mailbox);
     // Discord role -> department (2026-12-07): department-roles.json next to the account file once a master saved it on
     // the settings screen, else the configuration's departmentRoleIds (also while that file cannot be read; the screen says why).
     const departmentRoles = DepartmentRoleTable.besideAccounts(d.stateFile, d.departmentRoleIds);
-    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles, authSettings });
+    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles, authSettings, sharedLoginEmail });
     // A request of `cli.js restore-master` (nobody could open the settings any more) is carried out before anyone is served.
     applyRestoreMasterRequest({ stateFile: d.stateFile, service });
     // Real names (2026-12-07): member-names.json next to the account file once a master saved one on the settings screen,
