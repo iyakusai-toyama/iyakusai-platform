@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { HandlingStatus } from '../../shared/api.js';
+import type { AssignmentsStore } from '../assignments/store.js';
 import { SIGN_IN_MAIL_SUBJECT } from '../mailbox/restricted.js';
 import type { MailboxRuntime } from '../mailbox/routes.js';
 import type { RentalRuntime } from '../rental/routes.js';
@@ -8,6 +9,7 @@ import { MAX_SKEW_MS, verifySignature } from '../tasks/signing.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { botDecisions, type BotDecisionsResponse } from '../decisions/bot.js';
 import type { DecisionsStore } from '../decisions/store.js';
+import { attachBotOrg } from './bot-org.js';
 
 // Read-only data source of IyakusaiBot (../docs/contracts/bot-datasource.md): the Bot host posts a signed
 // request every few minutes and answers /ask from what comes back (the rental ledger, and the handling state of
@@ -15,6 +17,10 @@ import type { DecisionsStore } from '../decisions/store.js';
 // leak reveals no other secret and can only read. Every failure is the same 401, so a caller learns nothing.
 //
 //   POST /v1/bot/datasource    {"sources":["rental","mailbox","decisions"]}    (1 to 3 distinct sources, 1 KB at most)
+//   GET  /v1/bot/org           (no body; the departments for the Bot's task tags, bot-org.ts, 2026-12-10)
+//
+// The two routes share the key, the client, the checks and the memory of nonces, but /v1/bot/org is not a source: an
+// app that has no such route answers it 404, and the Bot's other copies (sources) go on working.
 
 export const BOT_DATASOURCE_PATH = '/v1/bot/datasource';
 export const BOT_DATASOURCE_CLIENT = 'iyakusai-bot-datasource';
@@ -37,8 +43,16 @@ export interface BotDatasourceRuntime {
   origin: string | null;
   /** Roster name of an account, or null (never a student ID or login ID). */
   displayName: (userId: string) => string | null;
+  /** 部署の割り振り (GET /v1/bot/org); null: that route does not exist (404). */
+  assignments?: AssignmentsStore | null;
   now?: () => number;
 }
+
+/**
+ * Checks one signed request of the Bot (svc-auth/v1, client iyakusai-bot-datasource, no actor) for the given method and
+ * path, hands the exact body text to `parse` and spends the nonce only when both passed. Throws on anything else.
+ */
+export type BotRequestVerifier = <T>(request: FastifyRequest, method: 'GET' | 'POST', path: string, parse: (body: string) => T) => T;
 
 export interface BotMailMessage {
   id: string;
@@ -129,11 +143,10 @@ function parseSources(text: string): Set<Source> {
 }
 
 /**
- * Registers the signed, read-only `POST /v1/bot/datasource`. Nonces are remembered in this process only
- * (a restart forgets them; the route changes nothing), for as long as their timestamp is still accepted.
+ * The checks of the Bot's signed requests, with their own memory of nonces (this process only: a restart forgets them;
+ * the routes change nothing), kept for as long as their timestamp is still accepted.
  */
-export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRuntime): void {
-  const now = rt.now ?? Date.now;
+export function botRequestVerifier(key: Buffer, now: () => number): BotRequestVerifier {
   const nonces = new Map<string, number>();
 
   /** Spends a nonce once; false when it was seen or the memory is full. */
@@ -144,9 +157,18 @@ export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRunti
     return true;
   }
 
-  /** Checks the svc-auth/v1 signature and the body, then spends the nonce. Throws on anything else. */
-  function verified(request: FastifyRequest): Set<Source> {
-    if (request.headers.origin !== undefined || request.url !== BOT_DATASOURCE_PATH || !Buffer.isBuffer(request.body)) throw new Error('REJECTED');
+  return (request, method, path, parse) => {
+    if (request.method !== method || request.headers.origin !== undefined || request.url !== path) throw new Error('REJECTED');
+    // POST: the body as bytes (the scope's own parser). GET: no body at all.
+    let body: Buffer;
+    if (method === 'POST') {
+      if (!Buffer.isBuffer(request.body)) throw new Error('REJECTED');
+      body = request.body;
+    } else {
+      const length = request.headers['content-length'];
+      if (request.body !== undefined || request.headers['transfer-encoding'] !== undefined || (length !== undefined && length !== '0')) throw new Error('REJECTED');
+      body = Buffer.alloc(0);
+    }
     const raw = request.raw.rawHeaders;
     const seen = new Set<string>();
     for (let i = 0; i < raw.length; i += 2) {
@@ -171,14 +193,21 @@ export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRunti
     if (client !== BOT_DATASOURCE_CLIENT || actor !== '' || !/^\d{13}$/.test(timestamp) || Math.abs(at - Number(timestamp)) > MAX_SKEW_MS || !/^[-_A-Za-z0-9]{24,128}$/.test(nonce) || [...seen].some((k) => !allowed.includes(k))) {
       throw new Error('REJECTED');
     }
-    const body = request.body;
     const text = body.toString('utf8');
-    if (!Buffer.from(text, 'utf8').equals(body) || !verifySignature(rt.key, { client, method: 'POST', path: BOT_DATASOURCE_PATH, timestamp, nonce, actor: '', body: text }, signature)) throw new Error('REJECTED');
-    const sources = parseSources(text);
+    if (!Buffer.from(text, 'utf8').equals(body) || !verifySignature(key, { client, method, path, timestamp, nonce, actor: '', body: text }, signature)) throw new Error('REJECTED');
+    const parsed = parse(text);
     // Only a signed request reaches the nonce table, so strangers cannot fill it.
     if (!spend(nonce, Number(timestamp), at)) throw new Error('REJECTED');
-    return sources;
-  }
+    return parsed;
+  };
+}
+
+/**
+ * Registers the signed, read-only `POST /v1/bot/datasource`, and `GET /v1/bot/org` when 部署の割り振り is on.
+ */
+export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRuntime): void {
+  const now = rt.now ?? Date.now;
+  const verify = botRequestVerifier(rt.key, now);
 
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -192,7 +221,7 @@ export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRunti
     scope.post(BOT_DATASOURCE_PATH, { bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
       let sources: Set<Source>;
       try {
-        sources = verified(request);
+        sources = verify(request, 'POST', BOT_DATASOURCE_PATH, parseSources);
       } catch {
         return reply.code(401).send(REJECTED);
       }
@@ -206,5 +235,6 @@ export function attachBotDatasource(app: FastifyInstance, rt: BotDatasourceRunti
       // The path is not under /api/, so the app's no-store rule does not cover it.
       return reply.header('Cache-Control', 'no-store').send(response);
     });
+    if (rt.assignments) attachBotOrg(scope, { verify, assignments: rt.assignments, now });
   });
 }
