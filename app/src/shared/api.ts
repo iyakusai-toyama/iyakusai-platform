@@ -35,6 +35,11 @@ export interface SessionUser {
   displayName: string;
   roleLabel: string;
   canManageAccess: boolean;
+  /**
+   * The departments in use, in the committee's order, while 部署の割り振り sets it (2026-12-11, shared/departments.ts).
+   * Absent: the built-in order (no department in use, no 部署の割り振り, or an earlier server).
+   */
+  departmentOrder?: string[];
 }
 
 export interface DemoSessionResponse {

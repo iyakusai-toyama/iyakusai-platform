@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import { TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type TxKind, type TxSource } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxListResponse, TxView } from '../../../../shared/books-ledger-tx';
-import { DEPARTMENT_ORDER } from '../../../../shared/departments';
+import { departmentChoices } from '../../../../shared/departments';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -92,7 +92,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
   const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense'));
   const otherCount = [filters.categoryId, filters.department, filters.source].filter(Boolean).length + (filters.voided ? 1 : 0);
   const filtered = q !== '' || otherCount > 0 || filters.kind !== '' || filters.accountId !== '';
-  const departments = [...new Set([...DEPARTMENT_ORDER, ...(data?.departments ?? [])])];
+  const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])];
   const clear = () => {
     setTyped('');
     setQ('');
