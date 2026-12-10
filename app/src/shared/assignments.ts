@@ -168,6 +168,57 @@ export function orderedUnits(units: readonly AssignmentUnit[]): AssignmentUnit[]
   return out;
 }
 
+/** The department that leads every list of departments (the Bot's key yakuin). Not in either year's organisation. */
+export const LEAD_DEPARTMENT_NAME = '役員会';
+
+/** One department in the committee's order (departmentList). */
+export interface DepartmentPlace {
+  /** The unit; null for the stand-in 役員会 put first when no unit leads. */
+  id: string | null;
+  name: string;
+  /** The unit above it, when that unit is in the list; null for a top unit and for the lead. */
+  parentId: string | null;
+  /** Not in use, or under a 部・局 not in use. The lead never is. */
+  retired: boolean;
+}
+
+/**
+ * The departments in the committee's order (2026-12-11), the one rule for the Bot's list (GET /v1/bot/org,
+ * server/datasource/bot-org.ts) and for the order of the app's screens (departments.ts): the lead (the unit with the
+ * Bot's key yakuin, normally 役員会) first, always, in use and on top, even when it is retired or placed under a unit
+ * (the 2026 and 2027 buttons retire it), and a stand-in 役員会 when no unit leads; then the top units in their order,
+ * each followed by its 課 in their order; the retired ones after all those in use, in the same shape (orderedUnits, as
+ * on the screen); a unit the two levels leave out (none in practice: the store keeps two levels) at the end.
+ */
+export function departmentList(units: readonly AssignmentUnit[], leadId: string | null): DepartmentPlace[] {
+  const byId = new Map(units.map((u) => [u.id, u]));
+  const lead = leadId !== null ? byId.get(leadId) : undefined;
+  const isTop = (u: AssignmentUnit) => u.parentId === null || !byId.has(u.parentId);
+  // The lead placed before every other top unit keeps its 課 (if it ever has any) right after it.
+  const ordered = orderedUnits(units.map((u) => (u === lead && isTop(u) ? { ...u, order: -1 } : u)));
+  const listed = new Set(ordered.map((u) => u.id));
+  ordered.push(...units.filter((u) => !listed.has(u.id)));
+  // Retired or under another unit, the lead still leads.
+  const at = lead ? ordered.findIndex((u) => u.id === lead.id) : -1;
+  if (at > 0) ordered.unshift(...ordered.splice(at, 1));
+  const out = ordered.map((u): DepartmentPlace => {
+    if (u.id === lead?.id) return { id: u.id, name: u.name, parentId: null, retired: false };
+    const parent = u.parentId !== null ? byId.get(u.parentId) : undefined;
+    return { id: u.id, name: u.name, parentId: parent ? parent.id : null, retired: u.retired || parent?.retired === true };
+  });
+  if (!lead) out.unshift({ id: null, name: LEAD_DEPARTMENT_NAME, parentId: null, retired: false });
+  return out;
+}
+
+/**
+ * The names of the departments in use, in the order of departmentList (the order of the app's screens, and their
+ * choices). null when no department is in use (none made yet): the caller keeps the built-in order.
+ */
+export function departmentNamesInUse(units: readonly AssignmentUnit[], leadId: string | null): string[] | null {
+  if (!units.some((u) => !u.retired)) return null;
+  return [...new Set(departmentList(units, leadId).filter((d) => !d.retired).map((d) => d.name))];
+}
+
 /**
  * Whether people can be put in this unit directly (所属). A 部 or 局 with 課 in use under it cannot: its members are in
  * its 課, and its head holds a post (the chair, 2026-12-04: 内務部 and 制作部 have nobody of their own but the 部長).

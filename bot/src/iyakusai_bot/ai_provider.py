@@ -17,9 +17,11 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from . import org
+from .mail_draft import fiscal_year
 
 log = logging.getLogger("iyakusai.ai")
 
@@ -331,7 +333,7 @@ SYSTEM_INSTRUCTIONS = """\
 - 抜粋に書かれていないことを推測で補わない。無ければ「今回の検索で見つかった範囲では
   分かりません(資料自体には存在する可能性があります)」と言う
 - 出典が過去年度の資料(委員会再編前ファイル・2022〜2025)の抜粋は、質問が過去のことを
-  明示しない限り、現行(2026年度)の体制・方針・担当の根拠にしない(旧組織〔ステージ部・物品部等〕は現行と別物)
+  明示しない限り、現行({現行年度}年度)の体制・方針・担当の根拠にしない(旧組織〔ステージ部・物品部等〕は現行と別物)
 - 医薬祭={キャンパス}の学祭。三キャンパスLINE由来の抜粋には他キャンパス({他キャンパス})の
   行事の話も医薬祭への依頼も混在する。行事はどのキャンパスのものか文脈で確認して明示し、
   判別できなければ「原文からは断定できない」と書く。別キャンパスの同名行事(開会式・閉会式等)を混同・合算しない
@@ -457,7 +459,9 @@ def build_neta_block(neta_lines: list[str] | None) -> str:
 
 def build_prompt(question: str, context: str, persona_style: str | None = None,
                  neta_lines: list[str] | None = None,
-                 subject_guard: bool = False) -> str:
+                 subject_guard: bool = False, now: datetime | None = None) -> str:
+    """now は「現行(◯年度)」の年度(4 月始まり)を決める日時(試験用。省略時は今)。
+    ミラーの CLAUDE.md の「現行は◯年度」(mirror.render_claude_md)と同じ年度。"""
     persona = ""
     if persona_style:
         persona = (
@@ -469,7 +473,7 @@ def build_prompt(question: str, context: str, persona_style: str | None = None,
             f"{persona_style}\n"
         )
     return (
-        f"{org.fill(SYSTEM_INSTRUCTIONS)}\n"
+        f"{org.fill(SYSTEM_INSTRUCTIONS).replace('{現行年度}', str(fiscal_year(now)))}\n"
         f"{persona}"
         f"{build_neta_block(neta_lines)}"
         f"{SUBJECT_GUARD if subject_guard else ''}"

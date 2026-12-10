@@ -18,7 +18,7 @@
     受取口座は請求書などで外部にも渡している情報で、委員会アーカイブの本体は
     金の流れの議論そのもの。守りは①7桁以上の数字列 drop(生の口座番号・電話・学籍番号)
     ②認証系の行マスク ③モデルへの指示(口座番号は回答に書かない)の3層で維持する。
-    文書原文(DOC_GLOBS=契約書・請求書などの証憑)だけは振込行マスクを残している。
+    文書原文(doc_globs=契約書・請求書などの証憑)だけは振込行マスクを残している。
 - 増分同期: manifest(mtime+size)で変化したソースだけ書き直し、消えたソースは削除。
 - ミラーは共有ドライブに置かない(既定 ~/.iyakusai/mirror。ホストローカル)。
 
@@ -50,6 +50,7 @@ from .knowledge_search import (
     load_role_names,
     normalize,
 )
+from .mail_draft import fiscal_year
 
 log = logging.getLogger("iyakusai.mirror")
 
@@ -75,7 +76,37 @@ MSG_GLOBS = ["discord/raw/*.jsonl", "line/raw/*.jsonl"]  # 1行=1メッセージ
 # /ask が「部課長の一覧は資料に無い」と答えた)。現行年度+委員会運営のみ
 # 搭載し、過去年度アーカイブ(全体の91%)は入れない(one-shot で2023年の旧部門構成が
 # 現行体制の質問に混入した実測。過去の運営知はプレイブックと perdoc が既に担う)。
-DOC_GLOBS = ["fulltext/text/2026医薬祭/**/*.txt", "fulltext/text/委員会運営/**/*.txt"]
+# 年はコードに書かない(2026-12-11)。年度(4 月始まり・mail_draft.fiscal_year)と前年度の
+# `fulltext/text/<年>医薬祭/` のうち実在するものを載せる(doc_years)。前年度を残すのは、4/1 に
+# 新しい年のフォルダがまだ無い・ほぼ空でも前の年の文書を失わないため。次の年のフォルダは先に
+# できても年度が替わるまで載せない。
+DOC_FIXED_GLOBS = ["fulltext/text/委員会運営/**/*.txt"]
+_YEAR_DOC_RE = re.compile(r"fulltext/text/(\d{4})医薬祭/")
+_ROSTER_EXAMPLE = "新入委員オリエンテーション"   # CLAUDE.md の「部長・課長の一覧」の例にする文書の名前
+
+
+def doc_years(root: Path, now: datetime | None = None) -> list[int]:
+    """文書の原文に載せる年(新しい順)。年度とその前年度のうち、フォルダが実在するもの。"""
+    fy = fiscal_year(now)
+    years = []
+    for y in (fy, fy - 1):
+        try:
+            if (Path(root) / "fulltext" / "text" / f"{y}医薬祭").is_dir():
+                years.append(y)
+        except OSError:
+            pass
+    return years
+
+
+def doc_globs(years: list[int]) -> list[str]:
+    return [f"fulltext/text/{y}医薬祭/**/*.txt" for y in years] + DOC_FIXED_GLOBS
+
+
+def _retired_year_doc(rel: str, fy: int) -> bool:
+    """年度が替わって対象から外れた年(前年度より古い)の文書か。日付だけで決まり、マウント外れでは起きない。"""
+    m = _YEAR_DOC_RE.match(rel)
+    return m is not None and int(m.group(1)) < fy - 1
+
 
 MANIFEST_NAME = "_manifest.json"
 # 変換ロジックを変えたらここを上げる(ソース不変でも再変換させるため署名に含める)
@@ -163,7 +194,7 @@ def _mask_fin_lines(text: str) -> str:
     **Discord/LINE のメッセージとメール原文には適用しない**(金融の文脈語は機微ではない:
     受取口座は請求書などで外部にも渡している情報で、委員会アーカイブの本体は
     金の流れの議論そのもの)。
-    文書原文(DOC_GLOBS = 契約書・請求書のスキャン等)には引き続き適用する
+    文書原文(doc_globs = 契約書・請求書のスキャン等)には引き続き適用する
     ——そちらは「議論」ではなく証憑そのもののため。
     """
     return "\n".join(
@@ -416,7 +447,7 @@ CLAUDE_MD = """\
 委員からの質問に、**ここにある資料だけ**を根拠に日本語で答えます。
 
 ## 基本情報(前提)
-- 医薬祭(医学薬学祭)= **{キャンパス}**(医学部・薬学部)の学祭。主催がこの委員会。現行は **2026年度**。
+- 医薬祭(医学薬学祭)= **{キャンパス}**(医学部・薬学部)の学祭。主催がこの委員会。現行は **{現行年度}年度**。
 - 大学は三キャンパス体制: **{他キャンパス} / {キャンパス}=医薬祭**。
   `line/` の三キャン委員長LINEはキャンパス間の連絡・調整で、**他キャンパスの行事の話も
   医薬祭への依頼・伝達も混在する**(発言者のキャンパスの話とは限らない)。
@@ -426,7 +457,7 @@ CLAUDE_MD = """\
   同じ見出し・同じ話として束ねない。**
 - `委員会再編前ファイル` 由来の資料(2022〜2025)は旧体制の記録(旧組織〔ステージ部・物品部等〕は現行と別物)。
   **質問が過去のことを明示しない限り、現行の体制・方針・担当の根拠にしない。**
-
+{前年度の資料}
 ## 掟(厳守)
 - 資料に無いことを推測で補わない。見つからなければ「検索した範囲では見つからなかった」と正直に言う
   (ミラーには機微除外・過去年度の未搭載があるため、「委員会の資料に存在しない」とまでは断定しない)
@@ -506,7 +537,7 @@ CLAUDE_MD = """\
 | **定例MTG/委員長会議の議事録** | `カタログ/Google文書目録_総務部_議事録.md` | **現行年度の意思決定の原典**(週1定例・約20回分の要約) |
 | 議事録・面談の要約 | `fulltext/summaries/議事録_Sonnet.md` | 会議の決定・論点・担当 |
 | 文書別の要約 | `fulltext/summaries/perdoc/<元パス>.md` | ドライブ上の個々の文書の内容(AI要約=細部落ちあり) |
-| **文書の原文**(現行年度+委員会運営) | `fulltext/text/<元パスと同じ>.txt` | 要約から落ちた細部(名簿・役職・数値・名称)の確認。**事実の最終確認はここ** |
+| **文書の原文**({原文の範囲}) | `fulltext/text/<元パスと同じ>.txt` | 要約から落ちた細部(名簿・役職・数値・名称)の確認。**事実の最終確認はここ** |
 | キーワード→文書の逆引き | `fulltext/summaries/keyword_index.tsv` | 語からどの文書かを探す |
 | 同義語・略語 | `fulltext/summaries/aliases.tsv` | 言い換え(0件時はまずここ) |
 
@@ -525,9 +556,8 @@ CLAUDE_MD = """\
   時間や分量の都合で当てなかったソースがあれば、**回答の末尾に「見ていないソース」として明記する**
 - **digest・perdoc 要約はAI生成物で、名簿・役職一覧・数値などの細部が落ちている/丸まっていることがある**。
   要約や索引で当たりを付けたら、氏名・役職・金額・日付・名称などの「事実」は
-  `fulltext/text/` の原文(現行年度+委員会運営分を搭載)を Read して確認してから答える。
-  例: 部長・課長の一覧は `fulltext/text/2026医薬祭/総務部/新歓/新入委員オリエンテーション2026.pptx.txt`
-- 過去年度資料の扱いは「基本情報」の掟のとおり(現行の質問の根拠にしない)
+  `fulltext/text/` の原文({原文の範囲}分を搭載)を Read して確認してから答える。
+{名簿の例}- 過去年度資料の扱いは「基本情報」の掟のとおり(現行の質問の根拠にしない)
 - 質問の語で0件なら `aliases.tsv` で言い換えを引く(例: 発電機⇔電源、協賛⇔スポンサー)
 - 鮮度: raw は約30分毎更新。**LINE は手動スナップショット**で digest ヘッダの日付より新しい動きは無い。
   `gchat/digest/` は 2026-05 までのチャットの書き出しで、もう増えない。
@@ -543,6 +573,23 @@ CLAUDE_MD = """\
 (自己説明に出典パスは不要)。★線引き: この許可は Bot 自身の説明だけに適用する。委員会の事実
 (決定・日付・金額・担当者など)は、Bot の話題の中でも資料だけを根拠にする。
 """ + ABOUT_ME
+
+
+def render_claude_md(fy: int, years: list[int], rels) -> str:
+    """ミラー直下の CLAUDE.md の本文。年度(fy)と載せた年(years)から年の入る所を埋める。
+    rels はミラーに載せた相対パス(名簿の例は現行年度のフォルダにあるときだけ出す)。"""
+    scope = (["現行年度"] if fy in years else []) + (["前年度"] if fy - 1 in years else []) + ["委員会運営"]
+    prev = ""
+    if fy - 1 in years:
+        prev = (f"- `fulltext/text/{fy - 1}医薬祭/` は前年度({fy - 1}年度)の資料。組織・担当・日程・金額は前年度のもので、"
+                "現行と同じとは限らない。\n"
+                f"  **現行の根拠にせず、使うときは「前年度({fy - 1}年度)の資料では」と明記する。**\n")
+    head = f"fulltext/text/{fy}医薬祭/"
+    found = sorted((r for r in rels if r.startswith(head) and _ROSTER_EXAMPLE in r.rsplit("/", 1)[-1]),
+                   key=lambda r: (len(r), r))
+    example = f"  例: 部長・課長の一覧は `{found[0]}`\n" if found else ""
+    return (org.fill(CLAUDE_MD).replace("{現行年度}", str(fy)).replace("{前年度の資料}", prev)
+            .replace("{原文の範囲}", "+".join(scope)).replace("{名簿の例}", example))
 
 
 # ---- 直近アクション指示の機械抽出(discord/actions_recent.md) ----
@@ -664,6 +711,7 @@ def sync_mirror(
     blocklist: list[str] | None = None,
     raw_blocklist: list[str] | None = None,
     allow_mass_remove: bool = False,
+    now: datetime | None = None,
 ) -> dict:
     """増分同期。戻り値は統計 dict(written/unchanged/removed/dropped/secs、
     removal_held/hold_reason=削除を保留した件数と理由、skipped=同期を見送った理由)。
@@ -671,7 +719,8 @@ def sync_mirror(
     ソースが読めないときは何もしない。走査のあとにソースが読めなくなっていたとき、
     または 1 回で消す数が多すぎるとき(allow_mass_remove=False)は、「ソースに見当たらない」
     分の削除を保留する(manifest に残すので次の同期で判断し直す)。遮断リストに入って
-    消すもの(機微)は保留しない。"""
+    消すもの(機微)と、年度が替わって対象から外れた年の文書は保留しない。
+    now は文書の原文の年を決める日時(試験用。省略時は今)。"""
     if not _source_alive(Path(root)):
         log.warning("ミラー同期を見送り: ソースが読めない(マウントが外れている?): %s", root)
         return {"written": 0, "unchanged": 0, "removed": 0, "dropped": 0, "parse_failed": 0,
@@ -686,6 +735,8 @@ def sync_mirror(
     block_all = [normalize(b) for b in (blocklist or DEFAULT_BLOCKLIST)]
     block_raw = block_all + [normalize(b) for b in (raw_blocklist or DEFAULT_RAW_BLOCKLIST)]
     mirror.mkdir(parents=True, exist_ok=True)
+    fy = fiscal_year(now)
+    years = doc_years(root, now)
 
     manifest_path = mirror / MANIFEST_NAME
     try:
@@ -709,7 +760,7 @@ def sync_mirror(
         for g in MSG_GLOBS:
             for src in root.glob(g):
                 yield src, "msg", block_raw
-        for g in DOC_GLOBS:
+        for g in doc_globs(years):
             for src in root.glob(g):
                 if src.is_file():
                     yield src, "doc", block_all
@@ -777,6 +828,12 @@ def sync_mirror(
     # ただし、走査のあとにソースが読めなくなっていた・1 回で消す数が多すぎるときは、
     # 「見当たらない」分の削除を保留する。遮断リストに入ったもの(機微)は保留しない。
     missing = [r for r in manifest if r not in seen and r not in blocked_now]
+    # 年度が替わって対象から外れた年の文書(毎年 2,000 件ほど)は日付で決まる意図した削除なので、
+    # 大量削除の歯止めに数えずに消す(数えると毎年 4 月に保留が続き、手で流すまで残る)。
+    retired = [r for r in missing if _retired_year_doc(r, fy)]
+    if retired:
+        log.info("ミラー同期: 年度が替わり対象から外れた文書 %d 件を消す", len(retired))
+        missing = [r for r in missing if not _retired_year_doc(r, fy)]
     blocked_old = [r for r in manifest if r in blocked_now]
     hold = None
     if missing:
@@ -791,7 +848,7 @@ def sync_mirror(
         log.warning("ミラー同期: ソースに見当たらない %d 件(ミラー全体 %d 件)の削除を保留(%s)。"
                     "意図した削除なら python -m iyakusai_bot.mirror --allow-mass-remove で流す",
                     len(missing), len(manifest), hold)
-    for rel in blocked_old + ([] if hold else missing):
+    for rel in blocked_old + retired + ([] if hold else missing):
         kind = (manifest[rel][2] if isinstance(manifest[rel], list)
                 and len(manifest[rel]) > 2 else "plain")
         try:
@@ -809,7 +866,7 @@ def sync_mirror(
         stats["actions"] = -1
 
     claude_md = mirror / "CLAUDE.md"
-    claude_md_text = org.fill(CLAUDE_MD)
+    claude_md_text = render_claude_md(fy, years, seen)
     if not claude_md.exists() or claude_md.read_text(encoding="utf-8") != claude_md_text:
         claude_md.write_text(claude_md_text, encoding="utf-8")
 
