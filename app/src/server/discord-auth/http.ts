@@ -540,6 +540,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     if (!(err instanceof OwnEmailError)) return sendError(reply, err);
     const answers = {
       unchanged: [409, 'conflict', 'いま登録されているアドレスと同じです。'],
+      shared: [400, 'validation', 'このアドレスは委員会の受信箱かグループのアドレスです。ログインのコードがほかの人も読む受信箱に届くため、ログイン用には使えません。自分だけが読むアドレスを入力してください。'],
       taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
       send_failed: [503, 'unavailable', '確認コードのメールを送信できませんでした。アドレスを確認して、しばらくしてからやり直してください。'],
       wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。'],
@@ -717,6 +718,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
           setAt: iso(p.setAt),
           setByName: p.setBy ? (byUid.get(p.setBy) ?? rt.names.nameOf(p.setBy) ?? '（登録のない委員）') : null,
           editable: master || !p.admin || p.discordUserId === viewer,
+          shared: p.shared,
         }))
         .sort((x, y) => x.name.localeCompare(y.name, 'ja')),
     };

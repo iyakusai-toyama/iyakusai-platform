@@ -158,7 +158,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
           <h4>ログイン用メール</h4>
           <p className="hint">
             {current ? `いまのアドレス：${current}。` : 'まだ登録していません。'}
-            Discord が止まっているときも、このアドレスでログインできます。
+            Discord が止まっているときも、このアドレスでログインできます。委員会の受信箱やグループのアドレスは使えません。
           </p>
           <label>
             {current ? '新しいメールアドレス' : 'メールアドレス'}

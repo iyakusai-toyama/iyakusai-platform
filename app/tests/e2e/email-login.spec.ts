@@ -30,6 +30,8 @@ interface Person {
   setAt: string | null;
   setByName: string | null;
   editable: boolean;
+  /** A committee mailbox's or a group's address registered before 2026-12-11. */
+  shared?: boolean;
 }
 
 async function serve(page: Page, o: { session: () => unknown; posts?: (path: string, body: Record<string, unknown>, route: Route) => Promise<void> | void; people?: () => Person[]; enabled?: boolean }) {
@@ -234,5 +236,36 @@ test('a member changes their own address: password, then the code sent to the ne
   await expect(own).toContainText('いまのアドレス：member-new@example.invalid');
   await expect(page.locator('.pay-facts')).toContainText('member-new@example.invalid');
   expect(posts.map((p) => p.path)).toEqual(['/api/auth/login-email/code', '/api/auth/login-email/code', '/api/auth/login-email/confirm']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('a committee mailbox or a group: the check says why it is not registered, and one registered before is marked', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const people: Person[] = [
+    { account: 'iy-00000001', name: '合成 委員長', studentId: '21110001', departments: ['総務部'], email: 'chair@example.invalid', setAt: null, setByName: null, editable: true, shared: false },
+    { account: 'iy-00000002', name: '合成 太郎', studentId: '21110002', departments: ['企画部'], email: 'contact@committee.example.invalid', setAt: null, setByName: null, editable: true, shared: true },
+  ];
+  await serve(page, {
+    session: () => signedIn(true, null),
+    people: () => people,
+    posts: async (path, body, route) => {
+      if (path !== '/api/auth/admin/login-emails') return route.fulfill({ status: 404, json: { error: 'not_found' } });
+      const entries = body.entries as { loginId: string; email: string }[];
+      const results = entries.map((e, i) => ({ line: i + 1, loginId: e.loginId, email: e.email, account: 'iy-00000001', name: '合成 委員長', outcome: 'shared_address' }));
+      return route.fulfill({ json: { enabled: true, people, applied: body.apply, results } });
+    },
+  });
+  await page.goto('/#/settings/loginmail');
+  const panel = page.getByTestId('login-emails');
+  await expect(panel).toContainText('委員会の受信箱やグループのアドレスは、ログインのコードがほかの人にも届くため登録できません。');
+  // Registered before such addresses were refused: kept, and marked for the administrator to replace.
+  await expect(panel.getByRole('listitem').filter({ hasText: '合成 太郎' }).getByTestId('login-emails-shared')).toContainText('共用のアドレス');
+  await expect(panel.getByRole('listitem').filter({ hasText: '合成 委員長' }).getByTestId('login-emails-shared')).toHaveCount(0);
+
+  await page.getByTestId('login-emails-text').fill('21110001\tcontact+x@committee.example.invalid\n');
+  await panel.getByRole('button', { name: '内容を確認' }).click();
+  await expect(page.getByTestId('login-emails-results').getByRole('listitem')).toHaveText([/1 行目：合成 委員長 → contact\+x@committee\.example\.invalid\s*⚠ 委員会の受信箱かグループのアドレスです/]);
+  // Nothing to apply.
+  await expect(page.getByTestId('login-emails-apply')).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });

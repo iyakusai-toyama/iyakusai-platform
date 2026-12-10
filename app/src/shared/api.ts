@@ -119,10 +119,12 @@ export interface LoginEmailsResponse {
     setByName: string | null;
     /** The viewer may change it: another access administrator's address is changed by masters only. */
     editable: boolean;
+    /** A committee mailbox's or a group's address, registered before such addresses were refused (2026-12-11). */
+    shared: boolean;
   }[];
 }
 
-export type LoginEmailOutcome = 'set' | 'cleared' | 'unchanged' | 'unknown_account' | 'invalid_email' | 'taken' | 'duplicate_in_input' | 'protected';
+export type LoginEmailOutcome = 'set' | 'cleared' | 'unchanged' | 'unknown_account' | 'invalid_email' | 'shared_address' | 'taken' | 'duplicate_in_input' | 'protected';
 
 /** One line of a registration from the roster: what it would do (preview) or did. */
 export interface LoginEmailResult {

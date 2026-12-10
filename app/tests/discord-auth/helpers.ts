@@ -3,6 +3,7 @@ import { LoginAudit } from '../../src/server/discord-auth/audit.js';
 import type { DiscordAuthConfig } from '../../src/server/discord-auth/config.js';
 import { AuthSettings } from '../../src/server/discord-auth/auth-settings.js';
 import { DepartmentRoleTable } from '../../src/server/discord-auth/department-roles.js';
+import type { SharedLoginEmailCheck } from '../../src/server/discord-auth/shared-email.js';
 import { DiscordAccountService, type EmailCodeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
 import { AccountStore } from '../../src/server/discord-auth/store.js';
 import { LOW_COST_TEST_ONLY, PasswordHasher } from '../../src/server/login/password.js';
@@ -97,6 +98,8 @@ export function setup(
     hasher?: PasswordHasher;
     roster?: Record<string, string>;
     emailLogin?: boolean;
+    /** Addresses refused as login e-mail (shared-email.ts); none: no address refused. */
+    sharedLoginEmail?: SharedLoginEmailCheck;
     /** Where the table of roles and departments is saved (department-roles.json); none: the configuration's only. */
     departmentRolesFile?: string;
     /**
@@ -122,6 +125,7 @@ export function setup(
     rosterStudentId: (uid) => options.roster?.[uid] ?? null,
     audit,
     emailCode: options.emailLogin ? mail.send : null,
+    ...(options.sharedLoginEmail ? { sharedLoginEmail: options.sharedLoginEmail } : {}),
     ...(options.departmentRolesFile ? { departmentRoles: new DepartmentRoleTable(options.departmentRolesFile, config.departmentRoleIds) } : {}),
     ...(options.authSettingsFile ? { authSettings: new AuthSettings(options.authSettingsFile, config) } : {}),
   });
