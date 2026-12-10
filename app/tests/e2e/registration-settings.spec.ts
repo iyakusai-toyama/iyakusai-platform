@@ -99,7 +99,8 @@ test('a shared account is added and deleted on a phone, and the server’s reaso
   await page.goto('/#/settings/registration');
   const part = page.getByTestId('registration-shared');
   await expect(part.locator(`li[data-shared="${SHARED}"]`)).toContainText('（メモなし）');
-  const id = part.getByLabel('Discord ID');
+  // The delete buttons' names start with "Discord ID" too: the box is found as a textbox by its exact name.
+  const id = part.getByRole('textbox', { name: 'Discord ID', exact: true });
   await id.fill('12345');
   await expect(part.getByRole('button', { name: '追加' })).toBeDisabled();
   await expect(part).toContainText('17〜20 桁の数字');

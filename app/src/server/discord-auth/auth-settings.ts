@@ -143,6 +143,25 @@ function parseSaved(text: string, bootstrap: string): Saved | string {
   return saved;
 }
 
+/**
+ * Puts in force the staff range saved beside the account file `stateFile`, the way the app does at start, for the
+ * operator's commands (cli.ts), which read the account file without the app: the file is checked against the range.
+ * Nothing saved, or a file the app could not read either: the environment's range, as in the app. (The command does not
+ * know the first master, so a file the app refuses only for naming the first master among the shared accounts is read
+ * here; that file is refused by the app as a whole, staff range included.)
+ */
+export function applySavedStaffRangeBeside(stateFile: string): void {
+  let text: string;
+  try {
+    text = readFileSync(join(dirname(stateFile), AUTH_SETTINGS_FILE), 'utf8');
+  } catch {
+    setSavedStaffRange(undefined);
+    return;
+  }
+  const saved = parseSaved(text, '');
+  setSavedStaffRange(typeof saved !== 'string' && saved.staff ? saved.staff.range : undefined);
+}
+
 function serialize(s: Saved): string {
   const value = {
     version: s.version,

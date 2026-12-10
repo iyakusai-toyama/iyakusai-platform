@@ -173,6 +173,13 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     try {
       accountStore = AccountStore.open(d.stateFile);
     } catch {
+      // A staff range saved on the screen applies only while auth-settings.json can be read: without it, staff accounts
+      // outside SMM_TEMPORARY_STAFF_RANGE make the account file invalid. Said, so the cause is found.
+      if (authSettings.current().unreadable) {
+        refuse(
+          'アカウントの保存ファイル（stateFile）がないか、形式が正しくありません。auth-settings.json（登録と臨時スタッフ）も読めないため、臨時スタッフの番号帯が SMM_TEMPORARY_STAFF_RANGE に戻っています。臨時スタッフのアカウントがその範囲から外れていないか確かめ、SMM_TEMPORARY_STAFF_RANGE を合わせるか、バックアップの auth-settings.json を戻してください。ファイルは変更していません。',
+        );
+      }
       refuse('アカウントの保存ファイル（stateFile）がないか、形式が正しくありません。ファイルは変更していません。移行または初期化の手順を確認してください。');
     }
     const clients = createBotHostClients(d);

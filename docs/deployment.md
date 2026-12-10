@@ -147,7 +147,7 @@ services:
 
 - `bootstrapDiscordUserId` は最初のマスター管理者（委員長）。マスター管理者は、設定 →「権限設定者」で権限設定者（権限の管理者）とほかのマスター管理者を選ぶ。選んだ内容は `stateFile` に保存され、一度変えたあとは `bootstrapDiscordUserId` の人も画面から外せる（マスター管理者は 0 人にできない）。
 - `adminDiscordUserIds`・`adminRoleIds`（ID・ロールで権限設定者にする。画面から外せなかった）は、2026-12-11 から読まない。キーが残っていても起動し、中身が空でなければ起動のログに 1 行出す。マスター管理者がいなくなって誰も設定を開けないときは、救済のコマンド（下の「権限設定者の救済」）でだれかをマスター管理者に戻す。
-- `excludedSharedDiscordUserIds`（共用の PC などの個人でない Discord アカウント。登録もログインもさせない）と `bulkRegistrationUntil`（一括登録の受付の終わり）は**初めの値**。マスター管理者が設定 →「登録と臨時スタッフ」で一度保存したあとは、`stateFile` と同じフォルダの `auth-settings.json` が効き、ここを変えても効かない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。
+- `excludedSharedDiscordUserIds`（共用の PC などの個人でない Discord アカウント。登録もログインもさせない。Bot ホストの登録の `site.json` の `sharedAccountIds` にも別に同じ役目の一覧がある）と `bulkRegistrationUntil`（一括登録の受付の終わり）は**初めの値**。マスター管理者が設定 →「登録と臨時スタッフ」で一度保存したあとは、`stateFile` と同じフォルダの `auth-settings.json` が効き、ここを変えても効かない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。
 - `departmentRoleIds` は Discord のロール ID → 部署名の**初めの値**。マスター管理者が設定 →「ロールと部署」で一度保存したあとは、`stateFile` と同じフォルダの `department-roles.json` が効き、ここを変えても効かない。`department-roles.json` が壊れて読めないときは、ここの値で動き、画面に理由を出す（[app/docs/department-roles.md](../app/docs/department-roles.md)）。
 - `namesFile` は委員の氏名の名簿の**初めの値**。マスター管理者が設定 →「委員の氏名」で一度保存したあとは、`stateFile` と同じフォルダの `member-names.json` が効き、このファイルを直しても効かない（最初に画面で保存するとき、このファイルの名前をすべて写してから変える）。`member-names.json` が壊れて読めないときは、ここの名前で動き、画面に理由を出す（[app/docs/member-names.md](../app/docs/member-names.md)）。
 - 知らない項目があると起動を断ります。ほかに `sessionDays`・`memberGraceHours`・`memberCacheMinutes` で、ログインの期間・Bot ホストに届かないときの猶予・参加の確認を使い回す時間を変えられます。
@@ -245,7 +245,7 @@ docker exec <コンテナ名> node dist/server/ops/backup.js
 
 `/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
 
-戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。
+戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。`accounts/accounts.json` と `accounts/auth-settings.json` は一緒に戻します（画面で保存した臨時スタッフの番号帯で `accounts.json` を確かめるため）。
 
 ## 6. GAS の設置
 

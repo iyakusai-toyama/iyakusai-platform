@@ -237,7 +237,10 @@ function SharedPart({ data, disabled, busy, error, done, save }: PartProps) {
   return (
     <section className="registration-part" aria-labelledby="registration-shared-title" data-testid="registration-shared">
       <h4 id="registration-shared-title">共用アカウント（登録させない Discord アカウント）</h4>
-      <p className="hint">共用の PC など、個人のものでない Discord アカウントです。ここにあるアカウントは、利用登録もログインもできません。マスター管理者の Discord ID は追加できません。</p>
+      <p className="hint">
+        共用の PC など、個人のものでない Discord アカウントです。ここにあるアカウントは、利用登録もログインもできません。マスター管理者の Discord ID は追加できません。Bot
+        の設定にも共用アカウントの一覧があり、そちらにあるアカウントは、ここで削除しても登録できません。
+      </p>
       <p className="hint registration-source">今の一覧：{savedText(s.source, s.updatedAt, s.updatedByName)}</p>
       {s.accounts.length ? (
         <ul className="rows registration-shared-list">

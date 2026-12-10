@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writeFileDurable } from '../durable-file.js';
+import { applySavedStaffRangeBeside } from './auth-settings.js';
 import { restoreMasterRequestFile, writeRestoreMasterRequest } from './restore-master.js';
 import { emptyAccountState, mergeWithTrial, migrateFromMinimum, validateAccountState, type AccountState, type MergeOutcome } from './store.js';
 
@@ -63,11 +64,14 @@ try {
     writeNew(resolve(a), `${JSON.stringify(state)}\n`);
     console.log('空のアカウントファイルを作りました。');
   } else if (command === 'check' && a) {
+    // Temporary staff accounts are checked against the range in force: the one saved on the settings screen, if any.
+    applySavedStaffRangeBeside(resolve(a));
     const state: unknown = JSON.parse(readFileSync(resolve(a), 'utf8'));
     validateAccountState(state);
     console.log(`形式は正しいです。${counts(state)}。${masters(state)}`);
     if (existsSync(restoreMasterRequestFile(resolve(a)))) console.log('マスター管理者に戻す依頼が、アプリの次の起動を待っています。');
   } else if (command === 'restore-master' && a && b) {
+    applySavedStaffRangeBeside(resolve(a));
     const state: unknown = JSON.parse(readFileSync(resolve(a), 'utf8'));
     validateAccountState(state);
     const { initialLoginId, alreadyMaster } = writeRestoreMasterRequest(resolve(a), state, b.trim(), Date.now());
