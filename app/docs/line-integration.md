@@ -102,7 +102,7 @@ LINE の転送（`collectors/line-oa-relay/`）は、委員会のロールが無
 | ProcessedEvent / Tombstone | イベント ID と内容の指紋、送信取消の墓標。 |
 | LineGrant | 利用者 × アカウントの `read` / `edit` と、別の `reply`（返信）権限。 |
 | ReplyDraft / ReplyConsent / OutboxIntent | 返信の下書き・確認・送信意図（[返信契約](line-reply-contract.md)）。 |
-| 既読の位置（2026-11-13） | 利用者 × 会話ごとに、どこまで読んだか（画面に出ていた最新の行の時刻、UTC）。LINE の状態ファイルとは別の `line-reads.sqlite3`（`line-state.json` と同じフォルダ＝本番は受信箱の保存先なので、そのバックアップに入る）。会話を開くたびに LINE の状態ファイルを書き換えないため。前にだけ進み、会話の最新の行より先には進まない。本人だけが読み書きする（`GET /api/line/conversations/:id` の `lastReadAt`、`PUT /api/line/conversations/:id/read { at }`）。未読の数え始め（meta の `since`、2026-11-13）：位置の無い会話は、この時刻までを既読として扱う（`readSince`）。ファイルを初めて開いた時刻を一度だけ書く（版は 1 のまま）。LINE には送らない。開けないファイルは端末をまたいだ既読だけを止める（ファイルは変更しない）。デモの初期化で消える。 |
+| 既読の位置（2026-11-13） | 利用者 × 会話ごとに、どこまで読んだか（画面に出ていた最新の行の時刻、UTC）。LINE の状態ファイルとは別の `line-reads.sqlite3`（`line-state.json` と同じフォルダ＝本番は受信箱の保存先なので、そのバックアップに入る。アプリのバックアップ（`ops/backup.ts`）にも 2026-12-11 から入る：`mailbox/line-reads.sqlite3`、件数 `lineReads.reads`）。会話を開くたびに LINE の状態ファイルを書き換えないため。前にだけ進み、会話の最新の行より先には進まない。本人だけが読み書きする（`GET /api/line/conversations/:id` の `lastReadAt`、`PUT /api/line/conversations/:id/read { at }`）。未読の数え始め（meta の `since`、2026-11-13）：位置の無い会話は、この時刻までを既読として扱う（`readSince`）。ファイルを初めて開いた時刻を一度だけ書く（版は 1 のまま）。LINE には送らない。開けないファイルは端末をまたいだ既読だけを止める（ファイルは変更しない）。デモの初期化で消える。 |
 
 同じ外部 ID でもアカウントが違えば別の会話・別のメッセージになり、権限も別に判定する。
 メール・LINE・アカウントをまたいで、名前・アドレス・ID で人物を結び付けない。
