@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   ASSIGNMENT_LIMITS,
+  departmentNamesInUse,
   looksLikeDepartment,
   ORGANIZATION_PRESETS,
   takesMembers,
@@ -11,9 +12,9 @@ import {
   type AssignmentUnit,
   type OrganizationPresetKey,
 } from '../../shared/assignments.js';
-import { DEPARTMENT_ORDER } from '../../shared/departments.js';
+import { BUILTIN_DEPARTMENT_ORDER } from '../../shared/departments.js';
 import { DomainError } from '../domain/types.js';
-import { chooseUnitKeys } from './unit-keys.js';
+import { chooseUnitKeys, leadUnitId } from './unit-keys.js';
 
 // 部署の割り振り (2026-12-04): one SQLite file (assignments.sqlite3) beside bulletin.sqlite3, so the backups of the mail
 // folder carry it. Departments (units) and posts (positions) are never deleted, only retired, so the record of who was
@@ -27,6 +28,9 @@ import { chooseUnitKeys } from './unit-keys.js';
 // file (it ignores the table, and the departments it makes get their keys when this version opens the file again).
 // Keys are given when the file is opened, when a department is made and when the Bot reads the list; giving them is
 // not a change of the list, so it moves neither the version nor the history.
+//
+// The order of departments the whole app uses (2026-12-11, departmentOrder, ../../shared/departments.ts) is read from
+// here: whoever follows it (order.ts) is called after every write that was kept (onChange), so no restart is needed.
 
 export const ASSIGNMENTS_FILE = 'assignments.sqlite3';
 const SCHEMA_VERSION = '2';
@@ -123,6 +127,7 @@ export interface PersonChoice {
 
 export class AssignmentsStore {
   readonly db: DatabaseSync;
+  private readonly listeners = new Set<() => void>();
 
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true });
@@ -148,14 +153,29 @@ export class AssignmentsStore {
 
   private tx<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
+    let out: T;
     try {
-      const out = fn();
+      out = fn();
       this.db.exec('COMMIT');
-      return out;
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+    // The write is kept: a listener that fails must not make it look refused.
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // the listener's own business
+      }
+    }
+    return out;
+  }
+
+  /** Calls `listener` after every write that was kept (departments, posts, people, keys). Returns the way to stop. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   version(): number {
@@ -202,6 +222,15 @@ export class AssignmentsStore {
   unitKeys(): Map<string, string> {
     const rows = this.db.prepare('SELECT unit_id, key FROM unit_keys').all() as unknown as { unit_id: string; key: string }[];
     return new Map(rows.map((r) => [r.unit_id, r.key]));
+  }
+
+  /**
+   * The names of the departments in use in the committee's order (departmentNamesInUse: the unit holding yakuin first,
+   * each 部 followed by its 課), the order of the app's screens and their choices; null when none is in use.
+   */
+  departmentOrder(): string[] | null {
+    const units = this.units();
+    return departmentNamesInUse(units, leadUnitId(units, this.unitKeys()));
   }
 
   /** Gives every department without a key its key (unit-keys.ts) and returns how many were given. Safe to repeat. */
@@ -453,16 +482,18 @@ export class AssignmentsStore {
     return this.tx(() => {
       this.begin(expectedVersion);
       const wanted = [...new Set(people.flatMap((p) => p.departments).map((d) => d.normalize('NFKC').trim()).filter(looksLikeDepartment))];
-      const known = DEPARTMENT_ORDER.filter((d) => wanted.includes(d));
+      // The built-in order (2026's organisation) is all that says which 部 a new 課 goes under: the names already here are
+      // not made again.
+      const known = BUILTIN_DEPARTMENT_ORDER.filter((d) => wanted.includes(d));
       const ordered = [...known, ...wanted.filter((d) => !known.includes(d)).sort((a, b) => a.localeCompare(b, 'ja'))];
       let unitsCreated = 0;
       for (const name of ordered) {
         if (this.units().some((u) => u.name === name)) continue;
         let parentId: string | null = null;
-        const at = DEPARTMENT_ORDER.indexOf(name);
+        const at = BUILTIN_DEPARTMENT_ORDER.indexOf(name);
         if (at > 0 && name.endsWith('課')) {
           for (let i = at - 1; i >= 0; i--) {
-            const candidate = DEPARTMENT_ORDER[i]!;
+            const candidate = BUILTIN_DEPARTMENT_ORDER[i]!;
             if (candidate.endsWith('課')) continue;
             parentId = this.units().find((u) => u.name === candidate && u.parentId === null && !u.retired)?.id ?? null;
             break;

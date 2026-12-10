@@ -104,14 +104,16 @@ describe('ロールと部署', () => {
     expect(res.json).toMatchObject({ version: 0, source: 'config', unreadable: null, updatedAt: null, updatedByName: null });
     expect(res.json.departmentRoleIds).toEqual({ [ROLE_GENERAL_AFFAIRS]: '総務部', [ROLE_PLANNING]: '企画部', [ROLE_UNHELD]: '渉外課' });
     // Roles with a department first (in the departments' order), then the others; a role of the table nobody holds stays.
+    // The order is 部署の割り振り's (2026-12-11), which has none of 総務部・渉外課・企画部 here: they come in Japanese order.
     expect(res.json.roles).toEqual([
-      { roleId: ROLE_GENERAL_AFFAIRS, holders: 2, examples: ['合成 総務', '合成 委員長'].sort((a, b) => a.localeCompare(b, 'ja')) },
-      { roleId: ROLE_UNHELD, holders: 0, examples: [] },
       { roleId: ROLE_PLANNING, holders: 0, examples: [] },
+      { roleId: ROLE_UNHELD, holders: 0, examples: [] },
+      { roleId: ROLE_GENERAL_AFFAIRS, holders: 2, examples: ['合成 総務', '合成 委員長'].sort((a, b) => a.localeCompare(b, 'ja')) },
       { roleId: ROLE_NEW, holders: 2, examples: ['合成 企画', '合成 総務'].sort((a, b) => a.localeCompare(b, 'ja')) },
     ]);
     // 部署の割り振り's 会計課 and the table's names; 会場・設備課 cannot be a department here (the app joins names with 「・」).
-    expect(res.json.candidates).toEqual(['総務部', '会計課', '渉外課', '企画部']);
+    // In 部署の割り振り's order (2026-12-11): its 会計課 first, the names it does not have after, in Japanese order.
+    expect(res.json.candidates).toEqual(['会計課', '企画部', '渉外課', '総務部']);
     expect(res.json.unusableCandidates).toEqual(['会場・設備課']);
     expect(res.json.withoutDepartment).toEqual({ count: 1, examples: ['合成 企画'] });
   });
