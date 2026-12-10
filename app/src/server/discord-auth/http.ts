@@ -662,11 +662,11 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
           departments: p.departments,
           status: p.status,
           role: p.role,
-          byConfig: p.byConfig,
           self: p.discordUserId === current.identity.discordUserId,
         }))
         .sort((x, y) => x.name.localeCompare(y.name, 'ja')),
-      history: overview.history.map((h) => ({ at: iso(h.at)!, actorName: nameOfUid(h.actor), targetName: nameOfUid(h.target), before: h.before, after: h.after })),
+      // A master made again by the operator's tool (restore-master, 2026-12-11) is told apart from a change on this screen.
+      history: overview.history.map((h) => ({ at: iso(h.at)!, actorName: h.via === 'restore' ? 'サーバーの救済の道具' : nameOfUid(h.actor), targetName: nameOfUid(h.target), before: h.before, after: h.after })),
     };
   };
 

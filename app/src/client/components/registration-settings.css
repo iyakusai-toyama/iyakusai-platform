@@ -1,0 +1,26 @@
+/* 設定 › 登録と臨時スタッフ (2026-12-11). Three parts one under another, each with its state, the value's source and
+   one row of fields and buttons that wraps on a phone (ui-guidelines.md §4–§7). */
+.registration-settings .status, .registration-part { max-width: 760px; }
+.registration-part { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.registration-part h4 { margin: 0 0 6px; font-size: 16px; }
+.registration-part .registration-source { margin: 4px 0 0; }
+.registration-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
+.registration-row label { display: grid; gap: 4px; font-size: 14px; min-width: 0; }
+.registration-row input[type='text'] { width: 22ch; max-width: 100%; font-variant-numeric: tabular-nums; }
+.registration-row input[type='datetime-local'] { max-width: 100%; }
+.registration-part .field-failed { margin: 6px 0 0; font-size: 14px; }
+.registration-part .status.ok { margin-top: 8px; }
+
+.registration-shared-list { margin: 8px 0 0; }
+.registration-shared-list .registration-shared { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; }
+.registration-shared-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.registration-shared-id { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.registration-shared-warn { font-size: 14px; color: var(--amber); }
+
+@media (max-width: 680px) {
+  .registration-row { align-items: stretch; }
+  .registration-row label, .registration-row input[type='text'], .registration-row input[type='datetime-local'] { width: 100%; }
+  .registration-row button { width: 100%; }
+  .registration-shared-list .registration-shared { grid-template-columns: minmax(0, 1fr); }
+  .registration-shared-list .registration-shared > button { justify-self: start; }
+}

@@ -12,7 +12,7 @@ import { WatchService } from '../../src/server/ops/watch.js';
 import { WATCH_DEADLINES_FILE, WATCH_STATE_FILE } from '../../src/server/ops/watch-store.js';
 import { signRequest } from '../../src/server/tasks/signing.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
-import { CHAIR, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 
 // 設定 › 期限と見張り (2026-12-11) over HTTP: the access administrators see it (404 for the others), the master
 // administrators change the outside deadlines (version, 409, 422), and the Bot's signed report (POST /v1/bot/watch)
@@ -94,7 +94,9 @@ describe('the screen', () => {
   it('is for the access administrators; the outside deadlines are changed by the master administrators only', async () => {
     await start();
     const chair = await register(ctx, CHAIR, '21000001');
+    // An access administrator (a setter), but not a master.
     const setter = await register(ctx, MEMBER, '21000002', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, MEMBER);
     const member = await register(ctx, OTHER, '21000003', [ROLE_PLANNING]);
 
     const seen = await call(chair.sessionToken, 'GET', '/api/system/watch');

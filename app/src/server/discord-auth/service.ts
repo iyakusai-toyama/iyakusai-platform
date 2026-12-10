@@ -3,9 +3,11 @@ import { checkPasswordPolicy, PasswordHasher } from '../login/password.js';
 import { loggableLoginId, type LoginAudit, type LoginEventKind, type LoginEventReason } from './audit.js';
 import type { DiscordAuthConfig } from './config.js';
 import { ACCESS_MANAGER_HISTORY, type AccessManagerChange, type AccessManagerRole, type AccessManagers, type Account, type AccountState, type AccountStore, type SessionVia } from './store.js';
-import { isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId } from './temporary-staff.js';
+import { formatStaffNumber, isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId, temporaryStaffDisabled } from './temporary-staff.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
 import { DepartmentRoleConflict, DepartmentRoleTable, type DepartmentRoleTableState } from './department-roles.js';
+import { AuthSettings, AuthSettingsConflict, sharedAccountsProblem, type AuthSettingsState } from './auth-settings.js';
+import { AUTH_SETTINGS_LIMITS } from '../../shared/auth-settings.js';
 import type { CardSettings } from '../../shared/card-login.js';
 import { compareDepartments } from '../../shared/departments.js';
 import { TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
@@ -21,8 +23,10 @@ import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email.js
 // - a session lasts 14 days on its device (was 1 hour);
 // - a signed-in session keeps working for 48 hours while the Bot host cannot be reached (new logins,
 //   registrations and password changes still need it); a membership answer is reused for 10 minutes;
-// - access administrators are the masters, the setters a master chose in the settings, and listed IDs and roles of
-//   the private configuration (was none); the chair is the first master (2026-11-06);
+// - access administrators are the masters and the setters a master chose in the settings (was none); the chair is the
+//   first master (2026-11-06). The private configuration's lists of setters by ID and by role are no longer read
+//   (2026-12-11): someone the settings screen could not remove stayed after leaving office. When nobody can open the
+//   settings any more, `cli.js restore-master` makes a member a master again (restore-master.ts);
 // - real names come from an operator roster, never from guesses;
 // - `/register` by a registered person resets a forgotten password (was refused);
 // - a committee roster (Discord ID -> student ID, operator file) gives people their student ID login
@@ -130,6 +134,11 @@ export interface AccountServiceOptions {
    * `departmentRoleIds` only, and the screen is not offered.
    */
   departmentRoles?: DepartmentRoleTable;
+  /**
+   * The bulk issue's window, the shared accounts and the temporary staff range saved on the settings screen
+   * (2026-12-11); none: the first values only (discord-auth.json and the environment), and the screen is not offered.
+   */
+  authSettings?: AuthSettings;
 }
 
 /**
@@ -187,7 +196,7 @@ export interface LoginEmailEntry {
   email: string | null;
   setAt: number | null;
   setBy: string | null;
-  /** An access administrator (a master, a setter or one by the configuration): changed by masters only. */
+  /** An access administrator (a master or a setter): changed by masters only. */
   admin: boolean;
 }
 
@@ -234,6 +243,29 @@ export interface DepartmentRoleHolder {
   departments: string[];
 }
 
+/**
+ * Why a save of 登録と臨時スタッフ was refused. `invalid`: the value itself (the reason in `message`); `locks_out`: the
+ * shared accounts would shut out a master or the one who saves; `staff_outside`: temporary staff accounts would fall
+ * outside the range (the account file could no longer be read); `members_inside`: committee accounts would fall inside
+ * it (they would be taken for temporary staff). `reason` is said to the master as it is.
+ */
+export class AuthSettingsError extends Error {
+  constructor(
+    readonly code: 'forbidden' | 'conflict' | 'invalid' | 'locks_out' | 'staff_outside' | 'members_inside',
+    readonly reason: string = code,
+  ) {
+    super(reason);
+  }
+}
+
+/** The temporary staff accounts there are (any status), for the settings screen. */
+export interface TemporaryStaffSummary {
+  total: number;
+  active: number;
+  lowest: string | null;
+  highest: string | null;
+}
+
 /** Why a change of masters or setters was refused. */
 export class AccessManagerError extends Error {
   constructor(readonly code: 'forbidden' | 'conflict' | 'not_found' | 'inactive' | 'last_master') {
@@ -253,8 +285,6 @@ export interface AccessManagerOverview {
     status: Account['status'];
     departments: string[];
     role: AccessManagerRole | 'none';
-    /** A setter by the private configuration (IDs or roles) whatever the role here. */
-    byConfig: boolean;
   }[];
   /** Newest first. */
   history: AccessManagerChange[];
@@ -319,10 +349,13 @@ export class DiscordAccountService {
   private readonly ownEmailChallenges = new Map<string, OwnEmailChallenge>();
   /** Discord role -> department: saved on the settings screen, else the configuration's (2026-12-07). */
   private readonly departmentRoles: DepartmentRoleTable;
+  /** The bulk issue's window, the shared accounts and the staff range: saved on the settings screen, else the first values. */
+  private readonly authSettings: AuthSettings;
 
   constructor(private readonly o: AccountServiceOptions) {
     this.config = o.config;
     this.departmentRoles = o.departmentRoles ?? new DepartmentRoleTable(null, o.config.departmentRoleIds);
+    this.authSettings = o.authSettings ?? new AuthSettings(null, o.config);
     // Two derivations at a time (2 x 144 MiB) and a queue of 16: a sign-in burst on the festival days answers
     // 503 less often (2026-11-03, review L4).
     this.hasher = o.hasher ?? new PasswordHasher({ maxConcurrent: 2, maxQueue: 16 });
@@ -402,8 +435,20 @@ export class DiscordAccountService {
     return call(signal);
   }
 
+  /** A Discord user who may register and sign in: a user ID, and not a shared account (登録と臨時スタッフ). */
   permitsRegistrationSubject(uid: unknown): uid is string {
-    return typeof uid === 'string' && UID.test(uid) && BigInt(uid) < 2n ** 64n && !this.config.excludedSharedDiscordUserIds.includes(uid);
+    return typeof uid === 'string' && UID.test(uid) && BigInt(uid) < 2n ** 64n && !this.authSettings.excludedSharedIds().includes(uid);
+  }
+
+  /** The end of the committee's bulk issue window (epoch ms), or null: closed (登録と臨時スタッフ, else the configuration). */
+  bulkRegistrationUntil(): number | null {
+    return this.authSettings.bulkRegistrationUntil();
+  }
+
+  /** The committee's bulk issue is open now (by this service's clock). */
+  bulkRegistrationOpen(): boolean {
+    const until = this.bulkRegistrationUntil();
+    return until !== null && this.now() < until;
   }
 
   /** Masters and setters as stored, or (before any change) the chair as the only master. */
@@ -411,20 +456,15 @@ export class DiscordAccountService {
     return s.accessManagers ?? { version: 0, masters: [this.config.bootstrapDiscordUserId], setters: [], history: [] };
   }
 
-  /** A setter by the private configuration (Discord IDs or roles), which the settings screen cannot change. */
-  private adminByConfig(uid: string, roleIds: string[]): boolean {
-    return this.config.adminDiscordUserIds.includes(uid) || roleIds.some((r) => this.config.adminRoleIds.includes(r));
-  }
-
   private isMaster(s: Readonly<AccountState>, uid: string): boolean {
     return !isTemporaryStaffId(uid) && this.managersOf(s).masters.includes(uid);
   }
 
-  /** Access administrator (権限設定者): a master, a setter chosen by a master, or one named in the configuration. */
-  private isAdmin(s: Readonly<AccountState>, uid: string, roleIds: string[]): boolean {
+  /** Access administrator (権限設定者): a master, or a setter chosen by a master. */
+  private isAdmin(s: Readonly<AccountState>, uid: string): boolean {
     if (isTemporaryStaffId(uid)) return false;
     const m = this.managersOf(s);
-    return m.masters.includes(uid) || m.setters.includes(uid) || this.adminByConfig(uid, roleIds);
+    return m.masters.includes(uid) || m.setters.includes(uid);
   }
 
   /** The departments of these roles by `table` (the table in use unless another is being tried). */
@@ -478,7 +518,7 @@ export class DiscordAccountService {
     // Temporary staff are not Discord members: their stored account alone decides, and the operator can stop them all.
     if (isTemporaryStaffId(uid)) {
       const account = this.o.store.read((s) => s.accounts[uid]);
-      if (process.env.SMM_TEMPORARY_STAFF_DISABLED === '1' || !isTemporaryStaffAccount(account) || account!.status !== 'active') reject();
+      if (temporaryStaffDisabled() || !isTemporaryStaffAccount(account) || account!.status !== 'active') reject();
       return { roleIds: [], degraded: false, member: null };
     }
     if (!this.permitsRegistrationSubject(uid)) reject();
@@ -964,7 +1004,7 @@ export class DiscordAccountService {
       studentId,
       temporaryStaff: isTemporaryStaffAccount(a),
       departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(roleIds),
-      admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId, roleIds)),
+      admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId)),
       degraded,
       sessionKey: sessionHash,
       passwordAt: session!.passwordAt ?? session!.createdAt,
@@ -1019,7 +1059,7 @@ export class DiscordAccountService {
     return this.o.store.read((s) =>
       Object.values(s.accounts)
         .filter((a) => a.status === 'active')
-        .map((a) => ({ initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId: this.studentIdOf(s, a), temporaryStaff: isTemporaryStaffAccount(a), departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(a.existingRoleIds), admin: this.isAdmin(s, a.discordUserId, a.existingRoleIds) })),
+        .map((a) => ({ initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId: this.studentIdOf(s, a), temporaryStaff: isTemporaryStaffAccount(a), departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(a.existingRoleIds), admin: this.isAdmin(s, a.discordUserId) })),
     );
   }
 
@@ -1028,7 +1068,7 @@ export class DiscordAccountService {
     const a = this.o.store.read((s) => Object.values(s.accounts).find((x) => x.initialLoginId === initialLoginId) ?? null);
     if (!a || a.status !== 'active') return null;
     const studentId = this.o.store.read((s) => this.studentIdOf(s, s.accounts[a.discordUserId]!));
-    return { initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId, temporaryStaff: isTemporaryStaffAccount(a), departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(a.existingRoleIds), admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId, a.existingRoleIds)) };
+    return { initialLoginId: a.initialLoginId, discordUserId: a.discordUserId, studentId, temporaryStaff: isTemporaryStaffAccount(a), departments: isTemporaryStaffAccount(a) ? ['臨時スタッフ'] : this.departments(a.existingRoleIds), admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId)) };
   }
 
   /**
@@ -1107,6 +1147,148 @@ export class DiscordAccountService {
     }
   }
 
+  /** 登録と臨時スタッフ in use (2026-12-11): the bulk issue's window, the shared accounts and the staff range. */
+  authSettingsState(): AuthSettingsState {
+    return this.authSettings.current();
+  }
+
+  /** 登録と臨時スタッフ can be saved here (its file is set); without it the settings screen is not offered. */
+  get authSettingsSavable(): boolean {
+    return this.authSettings.savable;
+  }
+
+  /** The temporary staff accounts there are (any status), with the lowest and highest of their numbers. */
+  temporaryStaffSummary(): TemporaryStaffSummary {
+    return this.o.store.read((s) => {
+      const staff = Object.entries(s.accounts).filter(([uid]) => uid.startsWith('staff:'));
+      const numbers = staff.map(([uid]) => Number(uid.slice(6))).sort((x, y) => x - y);
+      return {
+        total: staff.length,
+        active: staff.filter(([, a]) => a.status === 'active').length,
+        lowest: numbers.length ? formatStaffNumber(numbers[0]!) : null,
+        highest: numbers.length ? formatStaffNumber(numbers.at(-1)!) : null,
+      };
+    });
+  }
+
+  /** Only an active master saves 登録と臨時スタッフ, and only where it has a file. */
+  private requireAuthSettingsMaster(actor: string): void {
+    const ok = this.o.store.read((s) => this.isMaster(s, actor) && s.accounts[actor]?.status === 'active');
+    if (!ok || !this.authSettings.savable) throw new AuthSettingsError('forbidden');
+  }
+
+  private saveAuthSettings(patch: Parameters<AuthSettings['save']>[0], actor: string, expectedVersion: number): AuthSettingsState {
+    try {
+      return this.authSettings.save(patch, actor, new Date(this.now()).toISOString(), expectedVersion);
+    } catch (err) {
+      if (err instanceof AuthSettingsConflict) throw new AuthSettingsError('conflict');
+      throw err;
+    }
+  }
+
+  /**
+   * A master opens the committee's bulk issue until `until` (epoch ms), at most AUTH_SETTINGS_LIMITS.bulkHours from now,
+   * or closes it (null). It applies to the next request of the Bot host.
+   */
+  setBulkRegistration(actor: string, until: number | null, expectedVersion: number): AuthSettingsState {
+    this.requireAuthSettingsMaster(actor);
+    if (until !== null) {
+      const now = this.now();
+      if (!Number.isSafeInteger(until) || until <= now) throw new AuthSettingsError('invalid', '期限は今より後の日時にしてください。');
+      if (until > now + AUTH_SETTINGS_LIMITS.bulkHours * 3_600_000) throw new AuthSettingsError('invalid', `一括登録を開けておけるのは、今から ${AUTH_SETTINGS_LIMITS.bulkHours} 時間までです。`);
+    }
+    return this.saveAuthSettings({ kind: 'bulk', until }, actor, expectedVersion);
+  }
+
+  /**
+   * A master replaces the list of shared Discord accounts, which may never register or sign in; it applies at once.
+   * Refused when it would shut out a master (the first master too) or the one who saves: nobody could undo it here.
+   */
+  setSharedAccounts(actor: string, accounts: { discordUserId: string; note: string }[], expectedVersion: number): AuthSettingsState {
+    this.requireAuthSettingsMaster(actor);
+    const problem = sharedAccountsProblem(accounts, this.config.bootstrapDiscordUserId);
+    if (problem) throw new AuthSettingsError('invalid', problem);
+    const blocked = this.o.store.read((s) => accounts.filter((a) => a.discordUserId === actor || this.managersOf(s).masters.includes(a.discordUserId)).length);
+    if (blocked > 0) {
+      throw new AuthSettingsError('locks_out', 'マスター管理者（自分を含む）の Discord ID は入れられません。入れると、その人はログインできなくなり、この画面から戻せなくなります。');
+    }
+    return this.saveAuthSettings({ kind: 'shared', accounts }, actor, expectedVersion);
+  }
+
+  /**
+   * A master sets the temporary staff range (null: none); it applies at once. Refused when a temporary staff account
+   * would fall outside it (the account file is checked against the range at every write and at start: the app would
+   * stop) and when a committee account would fall inside it — its login ID (iy-<number>, also the next 1,000 to be
+   * given) or its student ID — since it would be taken for temporary staff.
+   */
+  setTemporaryStaffRange(actor: string, range: readonly [number, number] | null, expectedVersion: number): AuthSettingsState {
+    this.requireAuthSettingsMaster(actor);
+    if (range && (range[0] > range[1] || range[1] - range[0] + 1 > AUTH_SETTINGS_LIMITS.staffRangeSize)) {
+      throw new AuthSettingsError('invalid', `番号帯は ${AUTH_SETTINGS_LIMITS.staffRangeSize.toLocaleString('ja-JP')} 個までです。`);
+    }
+    const inRange = (n: number) => range !== null && n >= range[0] && n <= range[1];
+    const found = this.o.store.read((s) => {
+      let outside = 0;
+      let inside = 0;
+      for (const [uid, a] of Object.entries(s.accounts)) {
+        if (uid.startsWith('staff:')) {
+          if (!inRange(Number(uid.slice(6)))) outside += 1;
+          continue;
+        }
+        const login = /^iy-(\d{8})$/.exec(a.initialLoginId);
+        const studentId = a.status === 'retired' ? null : this.studentIdOf(s, a);
+        if ((login && inRange(Number(login[1]))) || (studentId && /^\d{8}$/.test(studentId) && inRange(Number(studentId)))) inside += 1;
+      }
+      return { outside, inside, nextLoginNumber: s.nextInitialId };
+    });
+    if (found.outside > 0) {
+      throw new AuthSettingsError(
+        'staff_outside',
+        range === null
+          ? `臨時スタッフのアカウントが ${found.outside} 件あるため、番号帯を解除できません。`
+          : `今ある臨時スタッフのアカウントのうち ${found.outside} 件が、この番号帯から外れます。外れるアカウントがあるとアプリがアカウントの保存ファイルを読めなくなるため、保存できません。今ある番号をすべて含む番号帯にしてください。`,
+      );
+    }
+    if (found.inside > 0) {
+      throw new AuthSettingsError('members_inside', `この番号帯には、委員のログイン ID か学籍番号が ${found.inside} 件入ります。その委員が臨時スタッフとして扱われてしまうため、保存できません。実在の学籍番号と重ならない番号帯を選んでください。`);
+    }
+    if (range && range[0] < found.nextLoginNumber + 1000) {
+      throw new AuthSettingsError(
+        'members_inside',
+        `この番号帯は、これから登録する委員のログイン ID（iy- のあとの番号。次は ${formatStaffNumber(found.nextLoginNumber)}）に近すぎます。始まりを ${formatStaffNumber(found.nextLoginNumber + 1000)} 以上にしてください。`,
+      );
+    }
+    return this.saveAuthSettings({ kind: 'staff', range }, actor, expectedVersion);
+  }
+
+  /**
+   * Makes the committee member `uid` a master again (2026-12-11), for when nobody can open the settings any more. Only
+   * from the operator's tool (restore-master.ts, at the start of the app), never over HTTP. Refused for an account that
+   * is not there, is temporary staff, or cannot sign in. Recorded in the masters' history as done by the tool.
+   */
+  restoreMaster(uid: string, beforeWrite: () => void = () => undefined): { result: 'restored' | 'already'; initialLoginId: string } {
+    const check = (s: Readonly<AccountState>) => {
+      const target = s.accounts[uid];
+      if (!UID.test(uid) || !target || isTemporaryStaffAccount(target)) throw new AccessManagerError('not_found');
+      if (target.status !== 'active') throw new AccessManagerError('inactive');
+      return { initialLoginId: target.initialLoginId, already: this.isMaster(s, uid) };
+    };
+    const { initialLoginId, already } = this.o.store.read(check);
+    if (already) return { result: 'already', initialLoginId };
+    beforeWrite();
+    this.o.store.transact((s) => {
+      check(s);
+      const m = structuredClone(this.managersOf(s));
+      const before = roleIn(m, uid);
+      m.masters = [...m.masters, uid];
+      m.setters = m.setters.filter((u) => u !== uid);
+      m.version += 1;
+      m.history = [...m.history, { at: this.now(), actor: uid, target: uid, before, after: 'master', via: 'restore' } satisfies AccessManagerChange].slice(-ACCESS_MANAGER_HISTORY);
+      s.accessManagers = m;
+    });
+    return { result: 'restored', initialLoginId };
+  }
+
   /**
    * Who manages access, for the settings screen: every committee account that can sign in, and any other account that
    * still holds a role, with that role. Stored data only (roles of the stored Discord roles), never for authorization.
@@ -1123,7 +1305,6 @@ export class DiscordAccountService {
           status: a.status,
           departments: this.departments(a.existingRoleIds),
           role: roleIn(m, a.discordUserId),
-          byConfig: this.adminByConfig(a.discordUserId, a.existingRoleIds),
         }));
       return { version: m.version, people, history: [...m.history].reverse() };
     });
@@ -1168,7 +1349,7 @@ export class DiscordAccountService {
           email: a.loginEmail ?? null,
           setAt: a.loginEmailSetAt ?? null,
           setBy: a.loginEmailSetBy ?? null,
-          admin: this.isAdmin(s, a.discordUserId, a.existingRoleIds),
+          admin: this.isAdmin(s, a.discordUserId),
         })),
     );
   }
@@ -1183,7 +1364,7 @@ export class DiscordAccountService {
   setLoginEmails(actor: string, entries: { loginId: string; email: string }[], apply: boolean): LoginEmailChange[] {
     const run = (s: AccountState): LoginEmailChange[] => {
       const me = s.accounts[actor];
-      if (!me || me.status !== 'active' || !this.isAdmin(s, actor, me.existingRoleIds)) throw new AccessManagerError('forbidden');
+      if (!me || me.status !== 'active' || !this.isAdmin(s, actor)) throw new AccessManagerError('forbidden');
       const now = this.now();
       const accounts = new Set<string>();
       const emails = new Set<string>();
@@ -1195,7 +1376,7 @@ export class DiscordAccountService {
         const found = { ...base, account: target.initialLoginId, discordUserId: target.discordUserId };
         // Whoever sets an address can sign in as that account: another access administrator's (a master's too) is
         // changed by a master only, so a setter cannot become a master this way.
-        if (target.discordUserId !== actor && this.isAdmin(s, target.discordUserId, target.existingRoleIds) && !this.isMaster(s, actor)) return { ...found, outcome: 'protected' };
+        if (target.discordUserId !== actor && this.isAdmin(s, target.discordUserId) && !this.isMaster(s, actor)) return { ...found, outcome: 'protected' };
         const email = typed === '' ? null : normalizeLoginEmail(typed);
         if (typed !== '' && !email) return { ...found, outcome: 'invalid_email' };
         if (accounts.has(target.discordUserId) || (email !== null && emails.has(email))) return { ...found, outcome: 'duplicate_in_input' };
@@ -1312,7 +1493,7 @@ export class DiscordAccountService {
   private checkCardProof(s: AccountState, proof: { account: Account; sessionHash: string }, admin = false): Account {
     const a = s.accounts[proof.account.discordUserId];
     const se = s.sessions[proof.sessionHash];
-    if (!a || a.status !== 'active' || a.version !== proof.account.version || !se || se.expiresAt <= this.now() || se.version !== a.version || !this.cardSessionValid(s, se) || (admin && !this.isAdmin(s, a.discordUserId, a.existingRoleIds))) throw new CardAuthError('card_forbidden');
+    if (!a || a.status !== 'active' || a.version !== proof.account.version || !se || se.expiresAt <= this.now() || se.version !== a.version || !this.cardSessionValid(s, se) || (admin && !this.isAdmin(s, a.discordUserId))) throw new CardAuthError('card_forbidden');
     return a;
   }
 
@@ -1387,7 +1568,7 @@ export class DiscordAccountService {
       const a = s.accounts[identity.discordUserId]!;
       const se = s.sessions[identity.sessionKey];
       const c = this.cardState(s).cards[id];
-      if (!se || se.version !== a.version || se.expiresAt <= this.now() || !this.cardSessionValid(s, se) || !c || (c.discordUserId !== identity.discordUserId && !this.isAdmin(s, a.discordUserId, a.existingRoleIds))) throw new CardAuthError('card_forbidden');
+      if (!se || se.version !== a.version || se.expiresAt <= this.now() || !this.cardSessionValid(s, se) || !c || (c.discordUserId !== identity.discordUserId && !this.isAdmin(s, a.discordUserId))) throw new CardAuthError('card_forbidden');
       c.revokedAt ??= this.now();
       for (const [key, session] of Object.entries(s.sessions)) if (session.cardId === id) delete s.sessions[key];
       this.cardEvent(s, 'card_revoked', identity.discordUserId, c.discordUserId, id);

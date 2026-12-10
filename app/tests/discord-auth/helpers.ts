@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { LoginAudit } from '../../src/server/discord-auth/audit.js';
 import type { DiscordAuthConfig } from '../../src/server/discord-auth/config.js';
+import { AuthSettings } from '../../src/server/discord-auth/auth-settings.js';
 import { DepartmentRoleTable } from '../../src/server/discord-auth/department-roles.js';
 import { DiscordAccountService, type EmailCodeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
 import { AccountStore } from '../../src/server/discord-auth/store.js';
@@ -21,8 +22,6 @@ export function testConfig(changes: Partial<DiscordAuthConfig> = {}): DiscordAut
     guildId: GUILD,
     bootstrapDiscordUserId: CHAIR,
     excludedSharedDiscordUserIds: [SHARED_PC],
-    adminDiscordUserIds: [],
-    adminRoleIds: [ROLE_GENERAL_AFFAIRS],
     departmentRoleIds: { [ROLE_GENERAL_AFFAIRS]: '総務部', [ROLE_PLANNING]: '企画部' },
     registrationAudience: 'https://task.example.invalid',
     memberUrl: 'https://bot-host.example.invalid/v1/discord/member',
@@ -100,6 +99,11 @@ export function setup(
     emailLogin?: boolean;
     /** Where the table of roles and departments is saved (department-roles.json); none: the configuration's only. */
     departmentRolesFile?: string;
+    /**
+     * Where 登録と臨時スタッフ is saved (auth-settings.json); none: the first values only. With a file the settings put
+     * their staff range in force for the whole test file: put it back with setSavedStaffRange(undefined) after each test.
+     */
+    authSettingsFile?: string;
   } = {},
 ) {
   const clock = { now: 1_760_000_000_000 };
@@ -119,8 +123,20 @@ export function setup(
     audit,
     emailCode: options.emailLogin ? mail.send : null,
     ...(options.departmentRolesFile ? { departmentRoles: new DepartmentRoleTable(options.departmentRolesFile, config.departmentRoleIds) } : {}),
+    ...(options.authSettingsFile ? { authSettings: new AuthSettings(options.authSettingsFile, config) } : {}),
   });
   return { clock, host, config, store, service, audit, mail };
+}
+
+/**
+ * Makes `uids` access administrators (setters) as a master would on the settings screen, written straight into the
+ * account state; the chair stays the master. (Until 2026-12-11 the configuration's role 総務部 made a setter.)
+ */
+export function makeSetters(ctx: { store: AccountStore }, ...uids: string[]): void {
+  ctx.store.transact((s) => {
+    const m = s.accessManagers ?? { version: 0, masters: [CHAIR], setters: [], history: [] };
+    s.accessManagers = { ...m, version: m.version + 1, setters: [...new Set([...m.setters, ...uids])] };
+  });
 }
 
 /** Registers `uid` end to end and returns the session token of the first sign-in. */

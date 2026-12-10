@@ -13,12 +13,11 @@ export interface DiscordAuthConfig {
   guildId: string;
   /** The first account (the chair): the only master until a master changes the masters in the settings (2026-11-06). */
   bootstrapDiscordUserId: string;
-  /** Shared PCs and other non-personal Discord accounts: never registrable. */
+  /**
+   * Shared PCs and other non-personal Discord accounts: never registrable. The first value: once a master saves the
+   * list on the settings screen (登録と臨時スタッフ, 2026-12-11), auth-settings.json's applies.
+   */
   excludedSharedDiscordUserIds: string[];
-  /** Further access administrators (setters) by Discord user ID; the settings screen cannot remove them. */
-  adminDiscordUserIds: string[];
-  /** Access administrators (setters) by Discord role (e.g. a department); the settings screen cannot remove them. */
-  adminRoleIds: string[];
   /** Discord role ID -> department label shown in the app. */
   departmentRoleIds: Record<string, string>;
   /** Origin written into registration-code envelopes; the Bot host's receiver checks it (kept as before). */
@@ -40,10 +39,17 @@ export interface DiscordAuthConfig {
   memberCacheMinutes: number;
   /**
    * The bulk issue of registration codes (/v1/registration/bulk-issue) is accepted only before this time
-   * (epoch ms); null closes it. Set for the evening of a bulk issue, then removed.
+   * (epoch ms); null closes it. The first value: once a master opens or closes it on the settings screen
+   * (登録と臨時スタッフ, 2026-12-11), auth-settings.json's applies.
    */
   bulkRegistrationUntil: number | null;
 }
+
+/**
+ * Keys still accepted but no longer read (2026-12-11): the access administrators by Discord ID and by role, whom the
+ * settings screen could not remove. The masters choose them on the screen (設定 › 権限設定者).
+ */
+const RETIRED_KEYS = ['adminDiscordUserIds', 'adminRoleIds'] as const;
 
 function keyFile(path: unknown, name: string): Buffer {
   if (typeof path !== 'string' || !path) throw new ConfigError(`${name} を指定してください。`);
@@ -93,13 +99,21 @@ export function parseDiscordAuthConfig(file: string | undefined): DiscordAuthCon
   } catch {
     throw new ConfigError('SMM_DISCORD_AUTH_CONFIG を JSON として読み込めません。');
   }
-  const known = new Set([
-    'guildId', 'bootstrapDiscordUserId', 'excludedSharedDiscordUserIds', 'adminDiscordUserIds', 'adminRoleIds', 'departmentRoleIds',
+  const known = new Set<string>([
+    'guildId', 'bootstrapDiscordUserId', 'excludedSharedDiscordUserIds', ...RETIRED_KEYS, 'departmentRoleIds',
     'registrationAudience', 'memberUrl', 'registrationDmUrl', 'stateFile', 'pepperFile', 'bridgeKeyFile', 'namesFile', 'studentIdsFile',
     'sessionDays', 'memberGraceHours', 'memberCacheMinutes', 'bulkRegistrationUntil',
   ]);
   const unknown = Object.keys(raw).filter((k) => !known.has(k));
   if (unknown.length > 0) throw new ConfigError(`SMM_DISCORD_AUTH_CONFIG に不明な項目があります: ${unknown.join(', ')}`);
+  // Read but not used, whatever is in them (a file from before still starts): said once when they hold something.
+  const retired = RETIRED_KEYS.filter((k) => {
+    const value = raw[k];
+    return value !== undefined && !(Array.isArray(value) && value.length === 0);
+  });
+  if (retired.length > 0) {
+    console.warn(`SMM_DISCORD_AUTH_CONFIG の ${retired.join('・')} は使われなくなりました（中身は無視して起動します）。権限設定者は、マスター管理者が 設定 › 権限設定者 で選びます。`);
+  }
   if (typeof raw.guildId !== 'string' || !SNOWFLAKE.test(raw.guildId)) throw new ConfigError('guildId は Discord サーバーの ID で指定してください。');
   if (typeof raw.bootstrapDiscordUserId !== 'string' || !SNOWFLAKE.test(raw.bootstrapDiscordUserId)) throw new ConfigError('bootstrapDiscordUserId は Discord ID で指定してください。');
   const departments = raw.departmentRoleIds ?? {};
@@ -125,8 +139,6 @@ export function parseDiscordAuthConfig(file: string | undefined): DiscordAuthCon
     guildId: raw.guildId,
     bootstrapDiscordUserId: raw.bootstrapDiscordUserId,
     excludedSharedDiscordUserIds: excluded,
-    adminDiscordUserIds: ids(raw.adminDiscordUserIds ?? [], 'adminDiscordUserIds'),
-    adminRoleIds: ids(raw.adminRoleIds ?? [], 'adminRoleIds'),
     departmentRoleIds: Object.fromEntries(Object.entries(departments as Record<string, string>).map(([k, v]) => [k, v.trim()])),
     registrationAudience: audience,
     memberUrl: httpsUrl(raw.memberUrl, 'memberUrl'),

@@ -210,8 +210,6 @@ export interface AccessManagersResponse {
     departments: string[];
     status: 'pending' | 'active' | 'retired';
     role: AccessManagerRole;
-    /** A setter by the server's private configuration, which this screen cannot change. */
-    byConfig: boolean;
     self: boolean;
   }[];
   history: { at: string; actorName: string; targetName: string; before: AccessManagerRole; after: AccessManagerRole }[];
