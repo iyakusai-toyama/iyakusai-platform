@@ -3,6 +3,8 @@
 Bot の `/ask` が、統合アプリの**物品貸出の台帳**と**メールの対応状況**、**決定事項の台帳**（2026-11-03 に追加）を根拠に答えられるようにするための取り決めです。
 タスクは Bot ホストのタスク DB が正本なので、この口では扱いません（Bot が自分のホストで直接読む）。
 
+2026-12-10 から、Bot のタスクの部局（タグ）の表を取る別の口 `GET /v1/bot/org` もあります（§6）。鍵と署名は同じですが、`sources` の仕組みとは別の経路です。
+
 `/ask` の答えは Discord で委員全員に見える前提です。そのうえで、物品は**メモ欄を含めて**、メールは**対応状況（状態・担当・ラベル・メモ・タスクとのつながり）を含めて**渡します。メールの本文とアドレスは渡しません（§3）。
 
 ## 1. 経路と認証
@@ -102,4 +104,72 @@ Bot はそれを Markdown に整え、資料の写し（ミラー）の kiban/ �
 3. Bot：`config.toml` の `[kiban]` に `app_url`・`key_file` を書いて `enabled = true` にし、`sources` に `"decisions"` を足して再起動する。Bot は `kiban/decisions.md` を作る（`kiban.py` の `render_decisions`）。週1回のタスク一覧は、`sources` に関係なく `decisions` だけを別の要求で取る（`weekly_cog.py`）。統合アプリ側だけを先に出しても、Bot の動きは変わらない。この節の形は、統合アプリ（`app/src/server/decisions/bot.ts`）と Bot（`bot/src/iyakusai_bot/decisions_logic.py`）で 2026-11-04 に照合した。
 4. 切り戻し：統合アプリを decisions に対応する前の版へ戻すときは、先に Bot の `sources` から `"decisions"` を外す。旧版は知らない `sources` を 401 で断るので、外さないと物品・受信箱の写しも止まる。
 
-実装：`app/src/server/datasource/bot-datasource.ts`（統合アプリ）、`app/src/server/decisions/bot.ts`（決定事項の応答）、`bot/src/iyakusai_bot/kiban.py`（Bot）。
+## 6. 部局の表 `GET /v1/bot/org`（2026-12-10）
+
+Bot はタスクの部局（タグ）を英字のキーで持ち、表を `bot/src/iyakusai_bot/task_domain.py` の `DEPARTMENTS` にコードで持っています。年度で組織が変わるたびに Bot のコードを直さずに済むよう、統合アプリの「部署の割り振り」（[app/docs/assignments.md](../../app/docs/assignments.md)）から部局の表を取れるようにした口です。Bot 側の読み込みは別に作ります（この口だけを先に出しても Bot の動きは変わらない）。
+
+### 経路と認証
+
+```text
+Bot ホスト ─ GET /v1/bot/org（svc-auth/v1・client "iyakusai-bot-datasource"・本文なし）→ 統合アプリ
+          ← JSON（下記）
+```
+
+- 鍵・client・actor（空）・時刻のずれ（30 秒）・nonce（1 回限り）・`Origin` などの扱いは §1 と同じ。nonce の記憶は `/v1/bot/datasource` と共有する（一方で使った nonce は他方でも使えない）。
+- 正規文字列は `svc-auth/v1\n<client>\nGET\n/v1/bot/org\n<timestamp>\n<nonce>\n\n<sha256("")>`。本文が無いので、最後は空文字列の SHA-256（`e3b0c442…b855`）。
+- 照合用の固定値（試験 `app/tests/api/bot-org.test.ts` と同じ。鍵は 0x01〜0x20 の 32 バイト、timestamp `1760000000000`、nonce `n` × 24）：署名は `41735d8124d62a4e5987f170ca714be34f2c77ff2c3b4f136e9ab98c66870f0a`。
+- 本文・クエリ文字列は付けない。付いていれば、署名の違い・別の client などと同じ 401。`GET` 以外の方法（`HEAD` を含む）では答えない。
+- `/v1/bot/datasource` 用に作った署名はこの口で通らず、逆も通らない（署名に方法とパスが入るため）。
+
+### 応答（200）
+
+```jsonc
+{
+  "version": 1,
+  "generatedAt": "2026-12-10T06:00:00.000Z",   // UTC
+  "departments": [
+    { "key": "yakuin", "name": "役員会", "parent": null,    "order": 0, "retired": false },
+    { "key": "soumu",  "name": "総務部", "parent": null,    "order": 1, "retired": false },
+    { "key": "kaikei", "name": "会計課", "parent": "soumu", "order": 2, "retired": false }
+    // …
+  ]
+}
+```
+
+- `key`：部局のキー（`[a-z]{2,16}`。タスク API の部局の検査と同じ形）。下の「キーの決まり」で一度付けたら変わらない。
+- `name`：割り振りの部署の名前。
+- `parent`：上の部・局のキー。最上位なら `null`。
+- `order`：この表の中の通し番号（0 から）。割り振りの並びの数（`sort_order`）ではない。
+- `retired`：使わない（廃止の）部署なら `true`。廃止の部・局の下にある課も `true`。廃止の部署もキーを残して返す（保存済みのタスクのタグを読めるように）。
+
+### 並び
+
+1. 先頭は必ず `yakuin`（役員会）。割り振りに役員会が無いときも `{"key": "yakuin", "name": "役員会", "parent": null, "retired": false}` を入れる（Bot のコードに `yakuin` の決め打ちが残っているため）。キー `yakuin` の部署が廃止・改名・ほかの部の下へ移されていても先頭に 1 回だけ出す。`name` はその部署のとおりにし、**`retired` はいつも `false`、`parent` はいつも `null`** にする（Bot は部局の分からないタスクを `yakuin` に入れ、`yakuin` が廃止か下の段の表を断って組み込みの表に戻るため。年度の組織のボタンは 2026・2027 年度のどちらでも役員会を「使わない」にするので、これが無いとボタンを押しただけで Bot が表を使わなくなる）。
+2. 次に、使っている最上位の部署を割り振りの並びの順に。それぞれの直後に、その下の使っている課を並びの順に。
+3. 最後に、廃止の部署を同じ規則で（廃止の部・局とその下の課、使っている部の下の廃止の課）。
+
+本番と同じ形の割り振り（2026 年度の組織＋役員会。2027 年度の部署が廃止で残っていてもよい）から作ると、先頭の 10 件は Bot の今の `DEPARTMENTS` とキー・名前・親・並びが同じになる（試験で、2026 年度の組織＋役員会、2027 → 2026 → 役員会の順に作った割り振りの両方を確かめている）。
+
+### キーの決まり
+
+- キーは部署ごとに保存する（`assignments.sqlite3` の表 `unit_keys`）。名前から毎回作らない。
+- キーの無い部署には、統合アプリが自動で付ける（委員に打たせない）。付けるのは、保存ファイルを開いたとき・部署を作ったとき・この口が表を作るとき。何度行っても、付いているキーは変えない。
+  - 名前が Bot の 10 件（役員会 `yakuin`・総務部 `soumu`・会計課 `kaikei`・システム課 `system`・内務部 `naimu`・企画課 `kikaku`・会場課 `kaijo`・外務部 `gaimu`・広報課 `koho`・渉外課 `shogai`）のどれかで、そのキーをまだどの部署も持っていなければ、そのキー。同じ名前の部署が複数あれば、使っているもの、次に並びの小さいものの 1 つだけに付ける。
+  - それ以外は、まだ使われていない英小文字のキー（`u` ＋英小文字 9 文字）。
+- 部署の名前を変えても、ほかの部の下へ動かしても、廃止しても、キーは変わらない。ある名前の部署を改名したあとで同じ名前の部署を作ると、新しい部署には新しいキーが付く（元のキーは改名した部署が持ったまま）。
+
+### 渡さないもの
+
+人（所属・役職・氏名）、アカウント ID・Discord ID・学籍番号、ロール、権限、統合アプリの部署 ID（`du_…`）・役職 ID（`dp_…`）、履歴。試験は、所属・役職・履歴を入れた状態で応答にこれらが無いことを確かめる。
+
+### 無いとき・古い版に戻したとき
+
+- 鍵（`SMM_BOT_DATASOURCE_KEY_FILE`）が無い構成、Discord ログインでない構成、部署の割り振りが動いていない構成（`assignments.sqlite3` を開けないなど）では、この口は無い（404）。
+- 統合アプリをこの口が無い版に戻すと 404 になる。`/v1/bot/datasource` は `sources` を変えないので、物品・受信箱・決定事項の写しは止まらない（§5 の 4. のような先の手当ては要らない）。
+- Bot は 401・404・時間切れのとき、最後に取れた表（無ければ今の定数）で動く前提で作る。`version` が 1 でなければ使わない。
+
+### 有効にする手順
+
+追加の設定は要らない。`SMM_BOT_DATASOURCE_KEY_FILE` があり、部署の割り振りが動いていれば、入れ替えたときから口がある。保存ファイルに `unit_keys` の表が足され、そのとき全部の部署にキーが付く（版番号・履歴は動かない）。古い版に戻しても、この表は読まれないだけで、割り振りはそのまま開ける。
+
+実装：`app/src/server/datasource/bot-datasource.ts`（統合アプリ・署名の検査と `/v1/bot/datasource`）、`app/src/server/datasource/bot-org.ts`（`/v1/bot/org`）、`app/src/server/assignments/unit-keys.ts`・`store.ts`（キー）、`app/src/server/decisions/bot.ts`（決定事項の応答）、`bot/src/iyakusai_bot/kiban.py`（Bot）。

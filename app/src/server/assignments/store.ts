@@ -13,6 +13,7 @@ import {
 } from '../../shared/assignments.js';
 import { DEPARTMENT_ORDER } from '../../shared/departments.js';
 import { DomainError } from '../domain/types.js';
+import { chooseUnitKeys } from './unit-keys.js';
 
 // 部署の割り振り (2026-12-04): one SQLite file (assignments.sqlite3) beside bulletin.sqlite3, so the backups of the mail
 // folder carry it. Departments (units) and posts (positions) are never deleted, only retired, so the record of who was
@@ -20,6 +21,12 @@ import { DomainError } from '../domain/types.js';
 // is not a kind of membership, and one person may hold several (兼任). One version number for the whole file: every
 // write sends the one it read and is refused when it moved (the screen reloads). Every change leaves one line of
 // history in plain words.
+//
+// The Bot's key of each department (2026-12-10, unit-keys.ts) is kept in a table of its own (unit_keys), added with
+// CREATE TABLE IF NOT EXISTS and without moving the schema number, so an earlier version of the app still opens the
+// file (it ignores the table, and the departments it makes get their keys when this version opens the file again).
+// Keys are given when the file is opened, when a department is made and when the Bot reads the list; giving them is
+// not a change of the list, so it moves neither the version nor the history.
 
 export const ASSIGNMENTS_FILE = 'assignments.sqlite3';
 const SCHEMA_VERSION = '2';
@@ -65,6 +72,7 @@ CREATE TABLE IF NOT EXISTS holders(
 );
 CREATE INDEX IF NOT EXISTS holders_position ON holders(position_id);
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor_id TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS unit_keys(unit_id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE);
 `;
 
 const newUnitId = () => `du_${randomBytes(6).toString('hex')}`;
@@ -127,6 +135,7 @@ export class AssignmentsStore {
         this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
         this.db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('version','1')").run();
       } else if (version.value !== SCHEMA_VERSION) throw new Error('assignments schema version');
+      this.ensureUnitKeys();
     } catch (err) {
       this.db.close();
       throw err;
@@ -189,6 +198,27 @@ export class AssignmentsStore {
     return out;
   }
 
+  /** The Bot's key of each department (unit id → key). Every department has one once ensureUnitKeys has run. */
+  unitKeys(): Map<string, string> {
+    const rows = this.db.prepare('SELECT unit_id, key FROM unit_keys').all() as unknown as { unit_id: string; key: string }[];
+    return new Map(rows.map((r) => [r.unit_id, r.key]));
+  }
+
+  /** Gives every department without a key its key (unit-keys.ts) and returns how many were given. Safe to repeat. */
+  ensureUnitKeys(): number {
+    return this.tx(() => this.giveMissingKeys());
+  }
+
+  /** In a transaction: gives the keys. Keys already given are never changed. */
+  private giveMissingKeys(): number {
+    const keys = this.unitKeys();
+    const keyless = this.units().filter((u) => !keys.has(u.id));
+    if (!keyless.length) return 0;
+    const chosen = chooseUnitKeys(keyless, new Set(keys.values()));
+    for (const [unitId, key] of chosen) this.db.prepare('INSERT INTO unit_keys(unit_id, key) VALUES(?,?)').run(unitId, key);
+    return chosen.size;
+  }
+
   history(limit: number = ASSIGNMENT_LIMITS.history): { at: string; actorId: string; text: string }[] {
     const rows = this.db.prepare('SELECT at, actor_id, text FROM history ORDER BY id DESC LIMIT ?').all(limit) as unknown as { at: string; actor_id: string; text: string }[];
     return rows.map((r) => ({ at: r.at, actorId: r.actor_id, text: r.text }));
@@ -232,6 +262,8 @@ export class AssignmentsStore {
     if (this.units().length >= ASSIGNMENT_LIMITS.units) invalid(`部署は ${ASSIGNMENT_LIMITS.units} 個までです。使わない部署を減らしてください。`, 'name');
     const unit: AssignmentUnit = { id: newUnitId(), name, parentId, order: this.nextUnitOrder(parentId), retired: false };
     this.db.prepare('INSERT INTO units(id, name, parent_id, sort_order, retired, created_at, created_by) VALUES(?,?,?,?,0,?,?)').run(unit.id, name, parentId, unit.order, now, actorId);
+    // Every way of making a department passes here (by hand, from the roles, from a year's organisation).
+    this.giveMissingKeys();
     return unit;
   }
 

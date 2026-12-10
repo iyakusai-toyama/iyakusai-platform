@@ -106,7 +106,7 @@ export interface AppOptions {
   availability?: AvailabilityOptions | null;
   /** The server's state for access administrators (設定 › サーバーの状態). Absent: GET /api/system/status answers 404. */
   systemStatus?: SystemStatus | null;
-  /** Discord login only: key of the Bot's read-only data source (POST /v1/bot/datasource). Absent: the route does not exist. */
+  /** Discord login only: key of the Bot's read-only data source (POST /v1/bot/datasource, and GET /v1/bot/org with 部署の割り振り). Absent: the routes do not exist. */
   botDatasourceKey?: Buffer | null;
   /** The decision register (decisions.sqlite3). Absent: the register is off (its meta route answers enabled: false). */
   decisions?: DecisionsStore | null;
@@ -812,6 +812,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       decisions: options.decisions ?? null,
       origin: auth.mode === 'discord' ? auth.publicOrigin : null,
       displayName: (userId) => discordApi!.rosterNameOf(userId),
+      // GET /v1/bot/org (2026-12-10): the departments of 部署の割り振り for the Bot's task tags; none without it (404).
+      assignments: options.assignments ?? null,
       now: () => Date.parse(clock()),
     });
   }
