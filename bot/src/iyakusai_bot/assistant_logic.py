@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from .remind_logic import JST, ParseError, parse_due
-from .task_domain import DEPARTMENTS
+from .task_domain import ALL_DEPARTMENTS
 
 ASK_MODELS = ("auto", "sonnet", "opus")          # gemini は選択肢に出さない(未導入)
 ASK_EFFORTS = ("auto", "low", "medium", "high", "xhigh")
@@ -207,7 +207,7 @@ def _department_keys(value, *, field: str, max_len: int) -> list[str]:
         raise InputError(f"{field} の指定が正しくありません")
     out: list[str] = []
     for key in value:
-        if not isinstance(key, str) or key not in DEPARTMENTS:
+        if not isinstance(key, str) or key not in ALL_DEPARTMENTS:
             raise InputError(f"{field} に知らない部局があります")
         if key not in out:
             out.append(key)

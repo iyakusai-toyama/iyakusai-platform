@@ -142,6 +142,9 @@ def load_modules(source: Path, *, assistant: bool = False):
     if source.resolve() != source or not source.is_dir():
         raise ValueError("unsafe module directory")
     filenames = ["task_domain.py", "task_store.py"] + (list(ASSISTANT_MODULES) if assistant else [])
+    # 2026-12-10: 部局の表(task_domain が読み込む)。古い Bot のフォルダには無いので、あるときだけ確かめる
+    if (source / "org_departments.py").exists():
+        filenames.append("org_departments.py")
     for filename in filenames:
         protected_read(source / filename, 262144, owner_only=False)
     package = types.ModuleType("iyakusai_bot")
@@ -587,6 +590,8 @@ class SqliteGateway:
     def __init__(self, domain, store):
         self.domain, self.store = domain, store
         self.departments = getattr(domain, "DEPARTMENTS", {})
+        # 2026-12-10: 廃止した部署も含めた表(古いタスクのタグの名前を出し、編集で受けるため)。古い Bot には無い
+        self.all_departments = getattr(domain, "ALL_DEPARTMENTS", None) or self.departments
         # 2026-10-25: 親子を保存できる Bot か(親子の前の Bot では parentId を出さず、受け付けない)
         self.parents = "parent" in getattr(domain, "TASK_FIELDS", ())
         # 2026-10-28: 副担当を保存できる Bot か(副担当の前の Bot では helperIds を出さず、受け付けない)
@@ -607,7 +612,7 @@ class SqliteGateway:
         assignee = None if task.assignee_id is None else self.person(task.assignee_id, context)
         helpers = list(getattr(task, "helpers", ()))
         return {
-            "id": task_key(task.number), "workspaceId": department_workspace(tags[0] if tags else "yakuin"),
+            "id": task_key(task.number), "workspaceId": department_workspace(self.home(tags)),
             "title": task.title, "description": task.description,
             "assigneeId": uid(task.assignee_id) if task.assignee_id is not None else None,
             "deadline": task.deadline, "status": task.status,
@@ -619,7 +624,7 @@ class SqliteGateway:
             "creator": self.person(task.created_by, context),
             "missingRequirements": [REVERSE_FIELDS.get(key, key) for key in view.missing],
             # 2026-10-14 追加(共通 Web は未使用): 部局タグ
-            "tags": tags, "tagLabels": [self.departments[t][0] for t in tags if t in self.departments],
+            "tags": tags, "tagLabels": [self.all_departments[t][0] for t in tags if t in self.all_departments],
             # 2026-10-25 追加: 親タスクの ID(親子は 1 段)。親子を保存できない Bot では項目ごと出さない
             **({"parentId": task_key(task.parent) if task.parent is not None else None} if self.parents else {}),
             # 2026-10-28 追加: 副担当(付けた順)。副担当を保存できない Bot では項目ごと出さない
@@ -627,13 +632,21 @@ class SqliteGateway:
                if self.helpers else {}),
         }
 
+    def home(self, tags) -> str:
+        """タスクのワークスペースにする部局: 先頭の使っている部署(無ければ役員会)。
+
+        2026-12-10: 廃止した部署はアプリの所属(/me)に無く、そこを指すと画面で編集できない扱いになるため、
+        廃止した部署だけが付いたタスクは役員会に置く。廃止が無ければ従来どおり先頭のタグ。
+        """
+        return next((t for t in tags if t in self.departments), "yakuin")
+
     def requirements(self, value):
         if not isinstance(value, dict) or set(value) - {"purpose", "deliverable", "completionCriteria", "openQuestions"}:
             invalid()
         return {FIELD_MAP[key]: text for key, text in value.items()}
 
     def tags(self, value):
-        if not isinstance(value, list) or not value or len(value) > 10 or any(t not in self.departments for t in value):
+        if not isinstance(value, list) or not value or len(value) > 10 or any(t not in self.all_departments for t in value):
             invalid()
         return value
 
@@ -845,7 +858,7 @@ class SqliteGateway:
 
                 return 200, [
                     {"id": f"history-{number}-{entry.version}",
-                     "taskId": task_key(number), "workspaceId": department_workspace(tags[0] if tags else "yakuin"),
+                     "taskId": task_key(number), "workspaceId": department_workspace(self.home(tags)),
                      "version": entry.version, "action": entry.action,
                      "actorId": uid(entry.actor_id), "actorName": context.name(entry.actor_id),
                      "at": entry.at, "source": entry.source, "operationId": entry.operation_id,
@@ -1162,6 +1175,10 @@ def main():
     server.officer_role_ids = officer_role_ids(config)
     if not server.officer_role_ids:
         sys.stderr.write("Task API: officer_role_ids が未設定のため、役員の判定はロール名で行います。\n")
+    # 2026-12-10: 部局の表がどこから来たか(Bot が置いた写しか組み込みか)。古い Bot には無い
+    if getattr(domain, "DEPARTMENTS_SOURCE", None):
+        sys.stderr.write(f"Task API: 部局の表: {domain.DEPARTMENTS_SOURCE} (使用中 {len(domain.DEPARTMENTS)} 件・"
+                         f"廃止 {len(getattr(domain, 'RETIRED_DEPARTMENTS', {}))} 件)\n")
     server.assistant = None
     if assistant_config is not None:
         # 同じフォルダの assistant_gateway.py は連携口が有効なときだけ読む(無効なら取り込まない)。

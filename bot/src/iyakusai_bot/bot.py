@@ -60,6 +60,11 @@ class IyakusaiBot(commands.Bot):
         persona = PersonaStore(self.cfg.data_dir)
         # 個人の素材から作った口調はネタ帳と同じフォルダ(ドライブ外)から足す。/persona の選択肢より先に読む
         log.info("ホスト側の口調プリセット %d 件", load_host_presets(self.cfg.neta_dir))
+        # 部局の表(2026-12-10)。統合アプリから受け取った写しか組み込みか。変わったのが効くのは次の起動から
+        from .task_domain import DEPARTMENTS, DEPARTMENTS_SOURCE, RETIRED_DEPARTMENTS
+        log.info("部局の表: %s (使用中 %d 件・廃止 %d 件)", DEPARTMENTS_SOURCE, len(DEPARTMENTS), len(RETIRED_DEPARTMENTS))
+        if len(DEPARTMENTS) > 24:
+            log.warning("部局が 24 件を超えるため、/todo の部局の選択肢には先頭の分だけを出します")
         kb = None
         if self.cfg.knowledge_dir:
             from .knowledge import Knowledge
@@ -225,7 +230,9 @@ class IyakusaiBot(commands.Bot):
             return load_author_aliases(knowledge_dir)["by_id"]
 
         from .kiban_cog import KibanSyncCog
-        sync = KibanSync(settings, mirror, list_tasks=list_tasks, names=names, key=key)
+        # 部局の表の写し(2026-12-10)。アプリ連携があるときだけ毎回のあとに取る。効くのは次の起動から
+        from .org_departments import snapshot_path
+        sync = KibanSync(settings, mirror, list_tasks=list_tasks, names=names, key=key, org_path=snapshot_path())
         await self.add_cog(KibanSyncCog(self, sync, settings.interval_sec))
         log.info("基盤システムの写しを有効化 (タスク=%s, アプリ=%s, 間隔=%d秒)",
                  "あり" if list_tasks else "なし", "/".join(settings.sources) or "なし", settings.interval_sec)

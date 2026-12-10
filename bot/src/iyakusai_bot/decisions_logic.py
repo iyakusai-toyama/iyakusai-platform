@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
-from .task_domain import DEPARTMENTS, md_inline
+from .task_domain import ALL_DEPARTMENTS, md_inline
 
 STATUS_LABELS = {"active": "有効", "changed": "変更された", "revoked": "取り消し"}
 CHANGE_WINDOW_DAYS = 7
@@ -85,7 +85,7 @@ def _departments(value: Any) -> tuple[str, ...]:
         key = _text(item, _SHORT_MAX)
         if not key:
             continue
-        names.append(DEPARTMENTS[key][0] if key in DEPARTMENTS else key)
+        names.append(ALL_DEPARTMENTS[key][0] if key in ALL_DEPARTMENTS else key)
     return tuple(names)
 
 

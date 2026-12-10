@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
+from .org_departments import load_departments
+
 # 未確認(unconfirmed, 2026-12-04 委員長決定): AI が起票し、まだ人が中身を確かめていないタスク。
 # 未着手などと同じ「状態」の 1 つで、未完了として数える。人が確かめたら未着手などに変える。
 TASK_STATUSES = ("unconfirmed", "todo", "in_progress", "blocked", "done")
@@ -46,22 +48,18 @@ FIELD_LABELS = {
 # 部局タグ。タスクはチャンネルではなく部局に属し、複数の部局に付けてよい。
 # 部と課の両方をタグにでき、部の一覧にはその部の課のタスクも出す。委員なら全員が全部局を見て編集できる。
 # キー -> (表示名, 親の部のキー)。並び順は表示・保存の順。
-DEPARTMENTS = {
-    "yakuin": ("役員会", None),
-    "soumu": ("総務部", None),
-    "kaikei": ("会計課", "soumu"),
-    "system": ("システム課", "soumu"),
-    "naimu": ("内務部", None),
-    "kikaku": ("企画課", "naimu"),
-    "kaijo": ("会場課", "naimu"),
-    "gaimu": ("外務部", None),
-    "koho": ("広報課", "gaimu"),
-    "shogai": ("渉外課", "gaimu"),
-}
+# 2026-12-10: 表は統合アプリの「部署の割り振り」から受け取る(org_departments.py)。起動のときに写しを読み、
+# 無い・使えないときは組み込みの表(今までの 10 件)。効くのは次の起動から。
+# DEPARTMENTS は使っている部署(選択肢・AI に見せる部局)。RETIRED_DEPARTMENTS は廃止した部署で、
+# 選択肢には出さないが、古いタスクに付いたタグの表示・編集のために受ける。ALL_DEPARTMENTS は両方(この順)。
+DEPARTMENTS, RETIRED_DEPARTMENTS, DEPARTMENTS_SOURCE = load_departments()
+ALL_DEPARTMENTS = {**DEPARTMENTS, **RETIRED_DEPARTMENTS}
 MAX_TAGS = 5
 # 副担当(2026-10-28)。主担当 1 人(assignee_id)に、補助の委員を何人か付ける。
 MAX_HELPERS = 10
+# 名前からキーを引く表は使っている部署だけ(廃止した部署はキーでだけ受ける)
 _LABEL_TO_KEY = {label: key for key, (label, _) in DEPARTMENTS.items()}
+_TAG_CHOICES_TEXT = "・".join(label for label, _ in DEPARTMENTS.values())
 DEADLINE_FILTERS = ("overdue", "set", "none")
 
 TITLE_MAX = 120
@@ -162,29 +160,37 @@ def clean_status(value: object) -> str:
     return value  # type: ignore[return-value]
 
 
-def department_key(value: object) -> str | None:
-    """部局のキー(naimu)か表示名(内務部)をキーにする。知らないものは None。"""
+def department_key(value: object, *, include_retired: bool = False) -> str | None:
+    """部局のキー(naimu)か表示名(内務部)をキーにする。知らないものは None。
+
+    include_retired のときは廃止した部署のキーも受ける(名前では引かない)。
+    """
     if not isinstance(value, str):
         return None
     value = value.strip()
-    return value if value in DEPARTMENTS else _LABEL_TO_KEY.get(value)
+    if value in DEPARTMENTS or (include_retired and value in RETIRED_DEPARTMENTS):
+        return value
+    return _LABEL_TO_KEY.get(value)
 
 
 def clean_tags(value: object) -> tuple[str, ...]:
-    """部局タグを検証して、決まった並び順のキーの組にする(重複は 1 つに)。1 つ以上必須。"""
+    """部局タグを検証して、決まった並び順のキーの組にする(重複は 1 つに)。1 つ以上必須。
+
+    廃止した部署のキーも受ける(そのタグが付いた古いタスクを編集できるように)。
+    """
     if isinstance(value, str):
         value = [part for part in re.split(r"[,、・\s]+", value) if part]
     if not isinstance(value, (list, tuple)) or not value:
         raise _invalid("部局を 1 つ以上選んでください")
     keys = set()
     for item in value:
-        key = department_key(item)
+        key = department_key(item, include_retired=True)
         if key is None:
-            raise _invalid("部局は 役員会・総務部・会計課・システム課・内務部・企画課・会場課・外務部・広報課・渉外課 から選んでください")
+            raise _invalid(f"部局は {_TAG_CHOICES_TEXT} から選んでください")
         keys.add(key)
     if len(keys) > MAX_TAGS:
         raise _invalid(f"部局は {MAX_TAGS} つまでです")
-    return tuple(k for k in DEPARTMENTS if k in keys)
+    return tuple(k for k in ALL_DEPARTMENTS if k in keys)
 
 
 def clean_parent(value: object) -> int | None:
@@ -238,7 +244,7 @@ def department_from_name(name: str) -> str | None:
 
 
 def format_tags(tags) -> str:
-    return "・".join(DEPARTMENTS[t][0] for t in tags if t in DEPARTMENTS) or "（部局なし）"
+    return "・".join(ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS) or "（部局なし）"
 
 
 _MD_SPECIAL = re.compile(r"([\\*_~`|>\[\]])")

@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import org
-from .task_domain import DEPARTMENTS, department_key
+from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, department_key
 
 JST = timezone(timedelta(hours=9), "Asia/Tokyo")
 
@@ -87,12 +87,12 @@ def route_for_tags(tags, routes: list[Route]) -> Route:
     fallback = by_key.get("yakuin") or routes[0]
     if not tags:
         return fallback
-    parent = DEPARTMENTS.get(tags[0], (None, None))[1]
+    parent = ALL_DEPARTMENTS.get(tags[0], (None, None))[1]
     return by_key.get(parent or tags[0], fallback)
 
 
 def tags_label(tags) -> str:
-    return "・".join(DEPARTMENTS[t][0] for t in tags if t in DEPARTMENTS)
+    return "・".join(ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS)
 
 
 @dataclass(frozen=True)

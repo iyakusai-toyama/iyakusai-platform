@@ -19,7 +19,7 @@ from typing import Any, Collection, Sequence
 
 from .decisions_logic import Decision, changed_within, decision_rows
 from .task_domain import (
-    DEPARTMENTS, JST, STATUS_LABELS, Task, TaskView, format_date_only, md_inline,
+    ALL_DEPARTMENTS, DEPARTMENTS, JST, STATUS_LABELS, Task, TaskView, format_date_only, md_inline,
 )
 
 MESSAGE_LIMIT = 1900          # Discord の 2000 文字上限に余裕を持たせる
@@ -150,7 +150,7 @@ def _person(user_id: int | None) -> str:
 
 
 def _depts(tags: Sequence[str]) -> str:
-    names = [DEPARTMENTS[t][0] for t in tags if t in DEPARTMENTS]
+    names = [ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS]
     return "・".join(names) or "部局なし"
 
 

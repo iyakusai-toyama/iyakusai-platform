@@ -1397,7 +1397,8 @@ class LoadModuleTests(Harness):
         # 既定の呼び方は従来と同じ 2 つの戻り値(Pi の既存の契約試験 test_gateway.py の呼び方)
         self.assertEqual(len(loaded), 2)
         domain, storage = loaded
-        self.assertEqual(sorted(seen), ["task_domain.py", "task_store.py"])
+        # 2026-12-10: task_domain が部局の表(org_departments.py)を読むので、あるときはそれも確かめる
+        self.assertEqual(sorted(seen), ["org_departments.py", "task_domain.py", "task_store.py"])
         self.assertTrue(hasattr(domain, "DEPARTMENTS"))
         self.assertTrue(hasattr(storage, "TaskStore"))
 
