@@ -444,7 +444,7 @@ _INVENTORY_RULES = """【拾う基準(棚卸し表)】
 - 当日の流れの ⚠ は「〇〇の担当を決める」等の決めるべきことを候補にする。食い違いの一覧は「どれが正か決める」を候補にする。
 - 同じ仕事が表の複数の場所(優先順の一覧と T 番号の行など)に出ていたら 1 件にまとめ、refs に全部の番号を書く。T 番号・N 番号は description の先頭に書く(例「T17: …」)。
 - 担当: 担当の列に名前が明示されていればその 1 人(複数なら最初の人。他は description に)。「候補」「未定」と書かれていれば assignee は書いてよいが explicit は false。
-- 期限: 期限の列の日付(10/15 など)は 2026 年として YYYY-MM-DD。「即時」は今日の日付。日付が無ければ null。
+- 期限: 期限の列の日付(10/15 など)は、年が無ければ今日以降で最も近いその日付として YYYY-MM-DD(今日の日付は上の「現在」)。「即時」は今日の日付。日付が無ければ null。
 - explicit: 担当が「候補」でなく明示され、仕事の中身もはっきりしているなら true。
 - 最大 {max} 件。"""
 
@@ -810,7 +810,7 @@ def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: dat
 - コメントで触れられていない部分は元の候補のまま保つ。
 - 根拠とコメントに無いことを作らない。コメントに書かれた事実(日付・担当・数量など)は使ってよい。
 - title: 「〇〇を△△する」の形。120 文字以内、改行なし。
-- assignee: 担当者の呼び名 1 人か null。deadline: YYYY-MM-DD か null(年が無ければ 2026 年)。
+- assignee: 担当者の呼び名 1 人か null。deadline: YYYY-MM-DD か null(年が無ければ、今日以降で最も近いその日付。今日の日付は上の「現在」)。
 - description / purpose / deliverable / completion_criteria / open_questions: 簡潔に(不明なら空文字)。
 - note: どう直したかを 1 文で。
 
