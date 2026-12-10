@@ -374,6 +374,11 @@ export class MailboxStore {
     });
   }
 
+  /** When the collector (GAS) last brought a message in; a backfill does not count (設定 › 期限と見張り, 2026-12-11). */
+  lastCollectedAt(): string | null {
+    return (this.db.prepare("SELECT max(stored_at) AS at FROM sources WHERE source='collector'").get() as { at: string | null }).at;
+  }
+
   ingestSummary(): { messages: number; latestStoredAt: string | null; sources: Record<string, number> } {
     const messages = Number((this.db.prepare('SELECT count(*) AS n FROM messages').get() as { n: number }).n);
     const latest = this.db.prepare('SELECT max(stored_at) AS at FROM sources').get() as { at: string | null };

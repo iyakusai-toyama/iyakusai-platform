@@ -25,6 +25,7 @@ import { BankPanel } from './bank/BankPanel';
 import { Facts } from './books/common';
 import { DayOfSettingsPanel } from './dayof/DayOfSettingsPanel';
 import { SystemStatusPanel } from './SystemStatusPanel';
+import { WatchPanel } from './WatchPanel';
 import { PushPanel } from './PushPanel';
 import { ThemeChoices } from './ThemeChoices';
 import './payments/payments.css';
@@ -36,7 +37,7 @@ import { partHelp } from './settingsHelp';
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'roles', 'names', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'roles', 'names', 'dayof', 'loginmail', 'login', 'system', 'watch', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -168,6 +169,8 @@ export function SettingsView({
     // The server's state (2026-11-21): every member (temporary staff are answered 403). Listed once the server answers (a
     // server from before it answers 404). It asks again only while it is the part opened.
     { key: 'system', group: 'ops', label: 'サーバーの状態', body: <SystemStatusPanel active={section === 'system'} onAvailable={report('system')} />, listedWhenKnown: true },
+    // 期限と見張り (2026-12-11): access administrators (the server answers the others 404 and the part leaves the list).
+    ...(admin ? [{ key: 'watch', group: 'ops', label: '期限と見張り', body: <WatchPanel onAvailable={report('watch')} />, listedWhenKnown: true } as Part] : []),
     // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else).
     ...(discord && committeeMail ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: !admin } as Part] : []),
     ...(admin ? [{ key: 'rollover', group: 'ops', label: '年度の切り替え', body: <RolloverPanel onAvailable={report('rollover')} /> } as Part] : []),

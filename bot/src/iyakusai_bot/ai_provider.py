@@ -938,9 +938,17 @@ class ClaudeCLIProvider:
                 raise AIError(
                     f"AI実行の持ち時間が足りません(残り{left}秒)", kind="busy")
             if on_progress is not None:
-                return await self._run_stream(args, prompt, cwd, left, model, effort,
-                                              on_progress)
-            return await self._run(args, prompt, cwd, left, model, effort)
+                result = await self._run_stream(args, prompt, cwd, left, model, effort,
+                                                on_progress)
+            else:
+                result = await self._run(args, prompt, cwd, left, model, effort)
+            from . import ai_health   # 期限と見張り(2026-12-11)。記録の失敗は外に出ない
+            ai_health.record_ok()
+            return result
+        except AIError as e:
+            from . import ai_health
+            ai_health.record_failure(e)
+            raise
         finally:
             self._cli_sem.release()
 
