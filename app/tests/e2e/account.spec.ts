@@ -87,13 +87,13 @@ test('first registration by mock DM code, own password, protected common entry, 
   await logout(page);
 });
 
-test('nested-group member logs in but sees only the mailboxes granted to them; no demo controls exist', async ({ page }) => {
+test('nested-group member logs in and reads every shared mailbox, as every current member does; no demo controls exist', async ({ page }) => {
   await page.context().clearCookies();
   await register(page, 'viewer-b@staff.invalid', '閲覧担当B');
   await expect(page.getByTestId('current-user')).toContainText('閲覧担当B');
-  await expect(page.locator('[data-mailbox-id="mbx-support"]')).toBeVisible();
-  await expect(page.locator('[data-mailbox-id="mbx-billing"]')).toBeVisible();
-  await expect(page.locator('[data-mailbox-id="mbx-sales"]')).toHaveCount(0);
+  // A current member reads every approved shared mailbox, granted or not; editing still follows the grants
+  // (app/docs/requirements.md R13, the same policy tests/api/account-http.test.ts checks since #139).
+  for (const id of ['mbx-support', 'mbx-billing', 'mbx-sales']) await expect(page.locator(`[data-mailbox-id="${id}"]`)).toBeVisible();
   await expect(page.getByText('デモ用ペルソナ')).toHaveCount(0);
   expect((await page.request.get('/api/personas')).status()).toBe(404);
   await logout(page);
@@ -101,8 +101,10 @@ test('nested-group member logs in but sees only the mailboxes granted to them; n
 
 test('membership loss in the mock directory ends every session of that person', async ({ page, browser }) => {
   await page.context().clearCookies();
+  // '権限なしD' is the person's label in the mock directory and DM outbox; the app shows the user's name, 委員D
+  // (src/server/connector/fixtures.ts: a member who reads the shared mailboxes only).
   await register(page, 'noaccess-d@staff.invalid', '権限なしD');
-  await expect(page.getByTestId('current-user')).toContainText('権限なしD');
+  await expect(page.getByTestId('current-user')).toContainText('委員D');
 
   // A second browser logs in with the password; a later password reset ends it.
   const other = await browser.newContext({ baseURL: BASE });
@@ -111,7 +113,7 @@ test('membership loss in the mock directory ends every session of that person', 
   await second.getByRole('form', { name: 'ログイン' }).getByLabel('メールアドレス').fill('noaccess-d@staff.invalid');
   await second.getByLabel('パスワード', { exact: true }).fill(PASSWORD);
   await second.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(second.getByTestId('current-user')).toContainText('権限なしD');
+  await expect(second.getByTestId('current-user')).toContainText('委員D');
 
   // Membership removed through the (mock-only) directory controls in Settings.
   await page.getByTestId('nav-settings').click();
