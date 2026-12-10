@@ -2,7 +2,7 @@
 """ops/vps の試験（2026-11-10）。Linux で流す（pwd を使うため）：python3 -B -m unittest test_ops -v
 偽の家（配置 new・試験の中だけ足す 2 つ目の形・両方・途中まで・無し）を一時フォルダに作る。docker は偽物に差し替える。
 本番には触らない。"""
-import contextlib, hashlib, importlib.util, io, json, os, pathlib, sqlite3, subprocess, sys, tarfile, tempfile, unittest
+import contextlib, hashlib, importlib.util, io, json, os, pathlib, shlex, shutil, sqlite3, subprocess, sys, tarfile, tempfile, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -259,7 +259,175 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main('build', '--kit', str(self.kit), '--commit', COMMIT, '--tag', TAG, '--src-sha256', sha), 4)
 
 
+# ---- deploy-image.py を偽の docker（fake_docker.py）と偽のアプリのフォルダで流す（2026-12-11） ----
+FAKE_DOCKER = HERE / 'fake_docker.py'
+# 前の版と比べるときだけ：前の deploy-image.py の場所。この PR の最初のコミットの ops/vps/deploy-image.py が本番の 9ffa89ba… と同じ
+OLD_DEPLOY_IMAGE = os.environ.get('OPS_OLD_DEPLOY_IMAGE')
+BEFORE = 'iyakusai-app:before-20261211-bbbbbbbbbbbb'
+CANDIDATE = 'iyakusai-app:candidate-20261211-aaaaaaaaaaaa'
+BEFORE_ID, CANDIDATE_ID = 'sha256:' + 'b' * 64, 'sha256:' + 'c' * 64
+DIST_BEFORE = {'server/index.js': '1' * 64, 'client/index.html': '2' * 64}
+# 前の版は「この版の新しいファイル」server/http/content-disposition.js を見ていた。前の版と比べるときも通るように入れておく
+DIST_CANDIDATE = {'server/index.js': '3' * 64, 'server/http/content-disposition.js': '4' * 64, 'client/index.html': '5' * 64}
+MAIL_SQL = """
+create table meta (key text primary key, value text);
+insert into meta values ('schema', '7');
+create table messages (id text primary key, subject text);
+insert into messages values ('m1', '合成のお知らせ'), ('m2', '合成の返信');
+create table grants (member text, scope text);
+insert into grants values ('u1', 'read'), ('u2', 'read');
+create table send_grants (member text);
+insert into send_grants values ('u1');
+create table outgoing (id text, status text);
+insert into outgoing values ('o1', 'sent');
+"""
+
+# (場合, 偽の docker の仕掛け, この版の判断, 前の版の判断, ほかの条件)。判断は deployed＝切り替えた、rolled_back＝切り替えのあとで
+# 自動で元の版に戻した、stopped＝アプリを止める前に止まった（本番は何も変わらない）。added は結果の mailTablesAdded。
+SCENARIOS = [
+    ('表も config も変わらない', {}, 'deployed', 'deployed', {'added': []}),
+    ('message_due が足される', {'start': [{'sql': 'create table message_due (id text)'}]}, 'deployed', 'deployed',
+     {'added': ['message_due']}),
+    ('reply_targets が足される', {'start': [{'sql': 'create table reply_targets (id text)'}]}, 'deployed', 'deployed',
+     {'added': ['reply_targets']}),
+    ('知らない名前の表が足される', {'start': [{'sql': 'create table future_feature (id text)'}]}, 'deployed', 'rolled_back',
+     {'added': ['future_feature']}),
+    ('件数を見る権限の表が新しく足される',
+     {'start': [{'sql': "create table department_grants (department text); insert into department_grants values ('d1')"}]},
+     'deployed', 'rolled_back', {'added': ['department_grants']}),
+    ('既存の表が消える', {'start': [{'sql': 'drop table messages'}]}, 'rolled_back', 'rolled_back', {}),
+    ('meta の schema が変わる', {'start': [{'sql': "update meta set value = '8' where key = 'schema'"}]},
+     'rolled_back', 'rolled_back', {}),
+    ('権限の件数が変わる', {'start': [{'sql': "insert into grants values ('u3', 'read')"}]}, 'rolled_back', 'rolled_back', {}),
+    ('送信の件数だけ変わる', {'start': [{'sql': "insert into outgoing values ('o2', 'queued')"}]}, 'deployed', 'deployed',
+     {'added': []}),
+    ('中継が入れ替えの間に threads.json を書き直す', {'start': [{'relay': True}]}, 'deployed', 'rolled_back', {'added': []}),
+    ('中継が docker のたびに threads.json を書き直す', {'every': [{'relay': True}]}, 'deployed', 'stopped', {'added': []}),
+    ('中継の一時ファイルが残っている',
+     {'start': [{'write': 'config/line-threads/.threads.json.4242.tmp', 'text': '{}\n'}]}, 'deployed', 'rolled_back',
+     {'added': []}),
+    ('ほかの config が変わる', {'start': [{'write': 'config/mailbox.json', 'text': '{"changed": true}\n'}]},
+     'rolled_back', 'rolled_back', {}),
+    ('line-threads のほかのファイルが増える', {'start': [{'write': 'config/line-threads/threads.json.bak', 'text': '{}\n'}]},
+     'rolled_back', 'rolled_back', {}),
+    ('止めている間に state が変わる', {'create': [{'write': 'state/notes.txt', 'text': 'changed\n'}]},
+     'rolled_back', 'rolled_back', {}),
+    ('作り直したコンテナが別のイメージで動く', {'create': [{'image_id': 'sha256:' + 'e' * 64}]}, 'rolled_back', 'deployed',
+     {'added': []}),
+    ('新しい版に content-disposition.js が無い', {}, 'deployed', 'rolled_back',
+     {'added': [], 'dist': {'server/index.js': '6' * 64, 'client/index.html': '7' * 64}}),
+    ('イメージのラベルのコミットが違う', {}, 'stopped', 'stopped', {'revision': 'd' * 40}),
+]
+
+
+def make_app_folder(app):
+    """compose のフォルダの偽物。.env・compose.yaml・config/・state/（受信箱の DB・アカウント・ほかのファイル）。"""
+    (app / 'config' / 'line-threads').mkdir(parents=True)
+    (app / '.env').write_text(f'SMM_AUTH_MODE=discord\nIYAKUSAI_APP_TAG={BEFORE.split(":", 1)[1]}\n')
+    (app / 'compose.yaml').write_text('services:\n  iyakusai-app:\n    image: iyakusai-app:${IYAKUSAI_APP_TAG}\n')
+    (app / 'config' / 'mailbox.json').write_text('{}\n')
+    (app / 'config' / 'line-threads' / 'threads.json').write_text('{"version": 1, "threads": {}}\n')
+    (app / 'state' / 'mailbox').mkdir(parents=True)
+    db = sqlite3.connect(app / 'state' / 'mailbox' / 'mail.sqlite3')
+    db.executescript(MAIL_SQL)
+    db.commit()
+    db.close()
+    (app / 'state' / 'accounts').mkdir()
+    accounts = {'u1': {'accountType': 'temporary_staff', 'status': 'active'}, 'u2': {'accountType': 'member', 'status': 'active'}}
+    (app / 'state' / 'accounts' / 'accounts.json').write_text(json.dumps({'accounts': accounts}))
+    (app / 'state' / 'notes.txt').write_text('x\n')
+    return app
+
+
+def env_tag(app):
+    return 'iyakusai-app:' + (app / '.env').read_text().split('IYAKUSAI_APP_TAG=')[1].splitlines()[0]
+
+
+class DeployImageTest(unittest.TestCase):
+    """OPS_OLD_DEPLOY_IMAGE に前の版の場所を入れると、同じ場合を前の版でも流し、表の「前の版の判断」と同じかを確かめる。"""
+
+    def deploy(self, tool, hooks, dist=None, revision=COMMIT):
+        root = pathlib.Path(tempfile.mkdtemp(prefix='deploy-image-'))
+        self.addCleanup(shutil.rmtree, root, True)
+        app = make_app_folder(root / 'app')
+        kit = root / 'kit'
+        kit.mkdir()
+        shutil.copy2(tool, kit / 'deploy-image.py')
+        shutil.copy2(HERE / 'rollback-image.py', kit / 'rollback-image.py')
+        bindir = root / 'bin'
+        bindir.mkdir()
+        (bindir / 'docker').write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(FAKE_DOCKER))} "$@"\n')
+        (bindir / 'docker').chmod(0o755)
+        state = root / 'docker.json'
+        state.write_text(json.dumps({
+            'images': {BEFORE: {'id': BEFORE_ID, 'revision': 'b' * 40, 'dist': DIST_BEFORE},
+                       CANDIDATE: {'id': CANDIDATE_ID, 'revision': revision, 'dist': dist or DIST_CANDIDATE}},
+            'running': BEFORE, 'running_id': BEFORE_ID, 'status': 'running', 'hooks': hooks, 'calls': []}))
+        self.env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ.get("PATH", "")}', FAKE_DOCKER_STATE=str(state))
+        p = REAL_RUN([sys.executable, '-B', str(kit / 'deploy-image.py'), str(app), CANDIDATE, COMMIT], env=self.env,
+                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        docker = json.loads(state.read_text())
+        outcome = 'deployed' if p.returncode == 0 else 'rolled_back' if (kit / 'rollback.json').exists() else 'stopped'
+        return outcome, kit, app, docker, p
+
+    def check(self, tool, hooks, want, opts, current=True):
+        outcome, kit, app, docker, p = self.deploy(tool, hooks, opts.get('dist'), opts.get('revision', COMMIT))
+        self.assertEqual(outcome, want, p.stderr[-2000:])
+        compose = [c[1] for c in docker['calls'] if c[0] == 'compose']
+        if want == 'deployed':
+            self.assertEqual((docker['running'], docker['status']), (CANDIDATE, 'running'))
+            self.assertEqual(env_tag(app), CANDIDATE)
+            result = json.loads((kit / 'deployment-result.json').read_text())
+            self.assertTrue(result['deployed'])
+            self.assertEqual(result['mailTablesAdded'], opts['added'])
+            self.assertEqual(result['imageId'], docker['running_id'])
+            if current:  # この版は、ラベルを確かめた候補のイメージで動いているときだけ通す（前の版は別のイメージでも通していた）
+                self.assertEqual(docker['running_id'], CANDIDATE_ID)
+            self.assertEqual(compose, ['stop', 'create', 'start'])
+        elif want == 'rolled_back':
+            self.assertEqual((docker['running'], docker['running_id'], docker['status']), (BEFORE, BEFORE_ID, 'running'))
+            self.assertEqual(env_tag(app), BEFORE)
+            self.assertFalse((kit / 'deployment-result.json').exists())
+            self.assertEqual(compose[-1], 'up')
+        else:
+            self.assertEqual(compose, [])  # アプリを止めていない
+            self.assertEqual((docker['running'], docker['status']), (BEFORE, 'running'))
+            self.assertEqual(env_tag(app), BEFORE)
+
+    def test_scenarios(self):
+        for name, hooks, new, old, opts in SCENARIOS:
+            with self.subTest(name):
+                self.check(HERE / 'deploy-image.py', hooks, new, opts)
+            if OLD_DEPLOY_IMAGE:
+                with self.subTest(name + '（前の版）'):
+                    self.check(pathlib.Path(OLD_DEPLOY_IMAGE), hooks, old, opts, current=False)
+
+    def test_plan_leaves_out_only_the_relay_file(self):
+        outcome, kit, app, docker, p = self.deploy(HERE / 'deploy-image.py', {})
+        self.assertEqual(outcome, 'deployed', p.stderr[-2000:])
+        before = json.loads((kit / 'plan.json').read_text())['configBefore']
+        self.assertEqual(sorted(before), ['mailbox.json'])
+
+    def test_rollback_image_returns_to_the_previous_version(self):
+        # rollback-image.py は変えていない。新しい deploy-image.py の plan.json でも、元の版へ戻せる
+        outcome, kit, app, docker, p = self.deploy(HERE / 'deploy-image.py', {'start': [{'sql': 'create table future_feature (id text)'}]})
+        self.assertEqual(outcome, 'deployed', p.stderr[-2000:])
+        r = REAL_RUN([sys.executable, '-B', str(kit / 'rollback-image.py')], env=self.env, stdin=subprocess.DEVNULL,
+                     capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        docker = json.loads(pathlib.Path(self.env['FAKE_DOCKER_STATE']).read_text())
+        self.assertEqual((docker['running'], docker['running_id']), (BEFORE, BEFORE_ID))
+        self.assertEqual(env_tag(app), BEFORE)
+        self.assertEqual(json.loads((kit / 'rollback.json').read_text())['image'], BEFORE)
+
+
 class ToolsTextTest(unittest.TestCase):
+    def test_pinned_hashes_match_the_tools(self):
+        # app-release.py は写す道具の SHA-256 を固定して照らす（自分で自分を書き換えない歯止め）。道具を直したら同じ PR で TOOLS も直す
+        for name, want in ar.TOOLS.items():
+            got = hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+            self.assertEqual(got, want, f'{name} を変えたら app-release.py の TOOLS を {got} にする')
+
     def test_no_home_written_in_tools(self):
         # 道具に家のパス（利用者名）を直書きしない。置き場所は iyakusai_paths.py が家の形から決める
         for name in ('iyakusai_paths.py', 'app-release.py', 'deploy-image.py', 'rollback-image.py'):

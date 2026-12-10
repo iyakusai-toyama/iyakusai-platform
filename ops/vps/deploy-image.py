@@ -3,9 +3,11 @@
 # 健康確認、失敗時は元の版へ戻す。設定(config/)は変えない。
 # 違い：候補は overlay でなく docker build で作った別のイメージなので「動いているファイルの一致」は見ない。代わりに、
 #   - 候補イメージがローカルにあり、ラベル org.opencontainers.image.revision が指定のコミットであること
-#   - 切り替え後に healthy になり、/app/dist に server/http/content-disposition.js(この版の新しいファイル)があること
+#   - 切り替え後に healthy になり、動いているコンテナのイメージ ID が、ラベルを確かめた候補のイメージ ID と同じであること
 #   - config/ と state/ のデータが切り替えの前後で変わらないこと(受信箱の表・権限の件数も同じ)
 # を見る。切り戻しは rollback-image.py(このスクリプトが書く plan.json を読む)。
+# 2026-12-11(リポジトリの ops/vps/ へ移したとき)：受信箱に足される表は名前を問わず許して結果に名前を残す、
+# config/ の比べから Bot の中継が書く threads.json を外す、「この版の新しいファイル」の確かめをイメージ ID の照合に替える。
 # Usage (app host, compose owner): python3 deploy-image.py <compose folder> iyakusai-app:<tag> <commit sha>
 import pathlib, subprocess, json, hashlib, sqlite3, fcntl, os, time, re, sys
 R = pathlib.Path(__file__).resolve().parent
@@ -21,7 +23,12 @@ def save(name, obj): (R / name).write_text(json.dumps(obj, ensure_ascii=False, i
 def inspect(): return json.loads(run(['docker', 'inspect', 'iyakusai-app']))[0]
 tree = "import fs from'node:fs';import path from'node:path';import{createHash}from'node:crypto';const t={};function walk(d){for(const n of fs.readdirSync(d)){const p=path.join(d,n);if(fs.statSync(p).isDirectory())walk(p);else t[path.relative('/app/dist',p)]=createHash('sha256').update(fs.readFileSync(p)).digest('hex');}}walk('/app/dist');console.log(JSON.stringify(t));"
 def runtime(): return json.loads(run(['docker', 'exec', '-i', 'iyakusai-app', 'node', '--input-type=module'], tree))
-def config_tree(): return {str(p.relative_to(B / 'config')): sha(p) for p in sorted((B / 'config').rglob('*')) if p.is_file()}
+# Bot の公式LINE の中継(collectors/line-oa-relay の threadMapFile)は config/line-threads/threads.json を毎分書き直す
+# (同じフォルダの一時ファイル .threads.json.<pid>.tmp から rename)。アプリの版と関係なく変わるので、config/ の比べから
+# この 2 つの名前だけを外す。一時ファイルは読む前に消えることがあるので、ハッシュを取る前に名前で外す。
+# ほかの config/ のファイルは、今までどおり 1 つでも変われば止まる(置き場を config/ の外へ移すのは設定の変更で別に行う)。
+relay_writes = re.compile(r'line-threads/(threads\.json|\.threads\.json\.[0-9]+\.tmp)')
+def config_tree(): return {str(p.relative_to(B / 'config')): sha(p) for p in sorted((B / 'config').rglob('*')) if not relay_writes.fullmatch(p.relative_to(B / 'config').as_posix()) and p.is_file()}
 
 # 候補イメージ：ローカルにあり、ラベルのコミットが一致すること(main から作った証拠)
 image = json.loads(run(['docker', 'image', 'inspect', TAG]))[0]
@@ -80,16 +87,19 @@ try:
     (B / '.env').write_bytes(new_raw); changed = True
     run(['docker', 'compose', 'create', '--force-recreate', '--no-build', '--pull', 'never', 'iyakusai-app'])
     between = snapshot(); assert before == between, '止めて切り替えている間にデータが変わりました'; save('state-after-create.json', between)
-    assert inspect()['Config']['Image'] == P['tag']
+    made = inspect(); assert made['Config']['Image'] == P['tag'] and made['Image'] == P['tagId'], '作り直したコンテナのイメージが、ラベルを確かめた候補と違います'
     run(['docker', 'compose', 'start', 'iyakusai-app']); c = healthy(P['tag'])
     after = runtime()
-    assert 'server/http/content-disposition.js' in after, 'この版の新しいファイルが動いているイメージにありません(別のイメージ?)'
+    assert c['Image'] == P['tagId'], '動いているコンテナのイメージが、ラベルを確かめた候補と違います(別のイメージ?)'
     assert sha(B / 'compose.yaml') == P['composeHash'] and (B / '.env').read_bytes() == new_raw and config_tree() == P['configBefore']
     names, counts, schema = mail_tables()
-    grants = lambda c: {k: v for k, v in c.items() if k != 'outgoing'}  # 再開直後の送信は失敗ではない
-    # 2026-11-05 新機能の版：mail.sqlite3 に表 message_due、2026-11-27 返信先の版：表 reply_targets が足される(既存の表は変えない)。足されてよいのはこの 2 つだけ。
+    # 再開直後の送信(outgoing)は失敗ではない。比べるのは前からある権限の表だけ(足された表には前の件数が無い)
+    grants = lambda c: {k: v for k, v in c.items() if k != 'outgoing' and k in tables_before[1]}
+    # mail.sqlite3 に足された表は名前を問わず許し、結果の mailTablesAdded に名前を残す(2026-12-11。それまでは message_due・
+    # reply_targets だけを許し、表が増える版のたびに道具を直していた)。既存の表が消えない・meta の schema が同じ・
+    # 前からある権限の表の件数が同じ、は今までどおり確かめる。
     added = set(names) - set(tables_before[0]); missing = set(tables_before[0]) - set(names)
-    assert schema == tables_before[2] and not missing and added <= {'message_due', 'reply_targets'} and grants(counts) == grants(tables_before[1]), '受信箱の表か権限の件数が切り替えで変わりました ' + str(sorted(added)) + str(sorted(missing))
+    assert schema == tables_before[2] and not missing and grants(counts) == grants(tables_before[1]), '受信箱の表か権限の件数が切り替えで変わりました ' + str(sorted(added)) + str(sorted(missing))
     staff_after = staff_count()
     result = {'deployed': True, 'tag': P['tag'], 'imageId': c['Image'], 'commit': COMMIT, 'healthy': True, 'restarts': c['RestartCount'], 'runtimeFiles': len(after), 'changedOrAddedRuntimeFiles': sum(1 for p, h in after.items() if P['runtimeBefore'].get(p) != h), 'removedRuntimeFiles': sorted(set(P['runtimeBefore']) - set(after)), 'grantsKept': counts, 'mailTablesAdded': sorted(set(names) - set(tables_before[0])), 'allStateUnchangedWhileSwitching': True, 'verifiedTables': sum(len(v) for v in before['databases'].values()), 'verifiedOtherFiles': len(before['files']), 'temporaryStaffActiveBefore': staff_before[0], 'temporaryStaffActiveAfter': staff_after[0], 'totalAccounts': staff_after[1], 'backup': m[0], 'rollbackImage': P['baseline']}
     P['runtimeAfter'] = after; save('plan.json', P)

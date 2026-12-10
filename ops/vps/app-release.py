@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """統合アプリの反映の包み（2026-11-10）。毎回手で書いていた build.sh・deploy.sh の代わり。家やフォルダを直書きしない。
 
-今のつなぎの VPS（古い配置）と引っ越しのあと（新しい配置）のどちらでも、本番の利用者で同じコマンドで流せる。
-置き場所は iyakusai_paths.py が家の中の形から決める。反映そのものは、これまでと同じ deploy-image.py・rollback-image.py
-（同じフォルダにある、ハッシュを固定した写し）がする。この包みは、その前の確かめと、道具をキットへ写すことだけをする。
+本番の利用者で流す。置き場所は iyakusai_paths.py が家の中の形から決める。反映そのものは deploy-image.py・rollback-image.py
+（同じフォルダにある、ハッシュを固定した道具）がする。この包みは、その前の確かめと、道具をキットへ写すことだけをする。
+正本はリポジトリの ops/vps/（2026-12-11 から）。ホストへ置くのは承認のあと。
 
 キット＝反映ごとのフォルダ（例 ~/line-tags-app-20261110/）。src.tar.gz（main を git archive したもの）を入れておく。
 
@@ -23,9 +23,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import iyakusai_paths  # noqa: E402
 
-# 反映の道具の写し（11/5 から全キットで同じもの。11/10 に今の VPS の line-tags-app-20261110 の写しと一致を確認）
+# キットへ写す反映の道具と、その SHA-256。道具が知らないうちに変わっていたら写さずに止める（自分で自分を書き換えない歯止め）。
+# 道具を直したら、同じ PR でここも直す（test_ops.py がリポジトリの道具のハッシュと一致するかを確かめる）。
+# deploy-image.py：2026-12-11 に、足される表を名前を問わず許す・threads.json を比べから外す・イメージ ID の照合（前は 9ffa89ba…）
 TOOLS = {
-    'deploy-image.py': '9ffa89ba8c7bd3c0a07b11799607d4978389d67ac599c68ecd51549be0bec9e9',
+    'deploy-image.py': '31bf3f348c7f08a7c44ae24678a5ecc385609a096078fdd560ce273c536ccdd8',
     'rollback-image.py': 'f2a45c1b952d153400ef5a7d41afe5eadd91d2689833d944fdc799856dd6a413',
 }
 TAG_RE = re.compile(r'iyakusai-app:[A-Za-z0-9][A-Za-z0-9._-]{1,120}')
@@ -160,7 +162,7 @@ def cmd_deploy(a, paths, out):
 
 
 def main(argv=None, out=print, resolve=iyakusai_paths.resolve):
-    ap = argparse.ArgumentParser(description='統合アプリの反映の包み（新旧の配置のどちらでも）')
+    ap = argparse.ArgumentParser(description='統合アプリの反映の包み')
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build')
     b.add_argument('--kit', required=True)
