@@ -171,6 +171,29 @@ async function main(): Promise<void> {
     manifest.files['mailbox/mail-drafts.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
   }
 
+  // Where each person last read each official LINE conversation (2026-11-13; kept here from 2026-12-11):
+  // line-reads.sqlite3 beside line-state.json (line/reads.ts). Its meta row "since" is when unread counts began.
+  const lineReadsDb = path.join(data, 'mailbox', 'line-reads.sqlite3');
+  if (existsSync(lineReadsDb)) {
+    const dest = path.join(target, 'mailbox', 'line-reads.sqlite3');
+    mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const source = new DatabaseSync(lineReadsDb, { readOnly: true });
+    try {
+      await backup(source, dest);
+    } finally {
+      source.close();
+    }
+    const copy = new DatabaseSync(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+      if (check.integrity_check !== 'ok') throw new Error('公式LINE の既読の位置の複製の整合性を確認できませんでした。');
+      manifest.counts['lineReads.reads'] = Number((copy.prepare('SELECT count(*) AS n FROM reads').get() as { n: number }).n);
+    } finally {
+      copy.close();
+    }
+    manifest.files['mailbox/line-reads.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
+  }
+
   // Decision register (2026-11-03): decisions.sqlite3 next to mail.sqlite3, with its change history.
   const decisionsDb = path.join(data, 'mailbox', 'decisions.sqlite3');
   if (existsSync(decisionsDb)) {
