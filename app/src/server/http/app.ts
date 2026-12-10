@@ -5,12 +5,14 @@ import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
 import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionUser } from '../../shared/api.js';
 import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
+import { departmentOrderFromAssignments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import { installAccount, type AccountRuntime } from '../account/http.js';
 import { registerDepartmentRoleRoutes } from '../discord-auth/department-roles-routes.js';
 import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
+import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
 import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
@@ -318,7 +320,12 @@ function checkProxyRequest(request: FastifyRequest, proxy: TrustedProxyAuth, loo
   return { ok: true, user };
 }
 
-const sessionUser = (u: User): SessionUser => ({ id: u.id, displayName: u.displayName, roleLabel: u.roleLabel, canManageAccess: u.canManageAccess });
+// Every login's session (the Discord and account logins call this too) carries the order of departments while it
+// comes from 部署の割り振り (2026-12-11); without it the browser keeps its built-in order, as before.
+const sessionUser = (u: User): SessionUser => {
+  const departmentOrder = departmentOrderFromAssignments();
+  return { id: u.id, displayName: u.displayName, roleLabel: u.roleLabel, canManageAccess: u.canManageAccess, ...(departmentOrder ? { departmentOrder: [...departmentOrder] } : {}) };
+};
 
 /**
  * Approval notices (2026-11-11) go to the Bot as one job each, with the acting person as the actor. People without a
@@ -645,6 +652,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return false;
     return options.discord!.service.isMasterAccount(session.discordUserId);
   };
+  // The order of departments (2026-12-11): 部署の割り振り's, kept up to date after every change; the built-in order
+  // without it (set on every build, so an app built without it does not keep another app's order).
+  const stopDepartmentOrder = followDepartmentOrder(options.assignments ?? null);
+  app.addHook('onClose', async () => stopDepartmentOrder());
   registerAssignmentsRoutes(app, options.assignments ?? null, {
     requireUser,
     isManager: isMasterManager,

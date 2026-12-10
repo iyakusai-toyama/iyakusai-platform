@@ -150,6 +150,8 @@ Bot ホスト ─ GET /v1/bot/org（svc-auth/v1・client "iyakusai-bot-datasourc
 
 本番と同じ形の割り振り（2026 年度の組織＋役員会。2027 年度の部署が廃止で残っていてもよい）から作ると、先頭の 10 件は Bot の今の `DEPARTMENTS` とキー・名前・親・並びが同じになる（試験で、2026 年度の組織＋役員会、2027 → 2026 → 役員会の順に作った割り振りの両方を確かめている）。
 
+統合アプリの画面の部署の並び（2026-12-11 から）も同じ規則で、この表の `retired: false` の名前をこの順に並べたものになる（並べる関数は `app/src/shared/assignments.ts` の `departmentList` の 1 つ。[部署の割り振り](../../app/docs/assignments.md)「部署の並び」）。規則を変えると、Bot の表と画面の並びの両方が変わる。
+
 ### キーの決まり
 
 - キーは部署ごとに保存する（`assignments.sqlite3` の表 `unit_keys`）。名前から毎回作らない。
@@ -172,4 +174,4 @@ Bot ホスト ─ GET /v1/bot/org（svc-auth/v1・client "iyakusai-bot-datasourc
 
 追加の設定は要らない。`SMM_BOT_DATASOURCE_KEY_FILE` があり、部署の割り振りが動いていれば、入れ替えたときから口がある。保存ファイルに `unit_keys` の表が足され、そのとき全部の部署にキーが付く（版番号・履歴は動かない）。古い版に戻しても、この表は読まれないだけで、割り振りはそのまま開ける。
 
-実装：`app/src/server/datasource/bot-datasource.ts`（統合アプリ・署名の検査と `/v1/bot/datasource`）、`app/src/server/datasource/bot-org.ts`（`/v1/bot/org`）、`app/src/server/assignments/unit-keys.ts`・`store.ts`（キー）、`app/src/server/decisions/bot.ts`（決定事項の応答）、`bot/src/iyakusai_bot/kiban.py`（Bot）。
+実装：`app/src/server/datasource/bot-datasource.ts`（統合アプリ・署名の検査と `/v1/bot/datasource`）、`app/src/server/datasource/bot-org.ts`（`/v1/bot/org`）・`app/src/shared/assignments.ts`（並びの規則 `departmentList`）、`app/src/server/assignments/unit-keys.ts`・`store.ts`（キー）、`app/src/server/decisions/bot.ts`（決定事項の応答）、`bot/src/iyakusai_bot/kiban.py`（Bot）。

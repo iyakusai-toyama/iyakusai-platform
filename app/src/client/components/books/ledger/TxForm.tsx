@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { BOOKS_LIMITS, type AccountView } from '../../../../shared/books';
 import { LEDGER_LIMITS, type TxKind } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxDraft, TxView } from '../../../../shared/books-ledger-tx';
-import { DEPARTMENT_ORDER } from '../../../../shared/departments';
+import { departmentChoices } from '../../../../shared/departments';
 import { api, apiForm } from '../../../api';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
@@ -340,7 +340,7 @@ export function TxForm({
         部局
         <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} list="ledger-tx-departments" autoComplete="off" data-testid="tx-department" />
         <datalist id="ledger-tx-departments">
-          {DEPARTMENT_ORDER.map((d) => (
+          {departmentChoices().map((d) => (
             <option key={d} value={d} />
           ))}
         </datalist>

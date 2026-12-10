@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, type AccountKind, type AccountView, type EntryForm as Form, type EntryInput, type JournalView } from '../../../shared/books';
-import { DEPARTMENT_ORDER } from '../../../shared/departments';
+import { departmentChoices } from '../../../shared/departments';
 import { api, apiForm } from '../../api';
 import type { FileboxItemView } from '../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from './common';
@@ -278,7 +278,7 @@ export function EntryForm({
         部局
         <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} list="books-entry-departments" autoComplete="off" data-testid="entry-department" />
         <datalist id="books-entry-departments">
-          {DEPARTMENT_ORDER.map((d) => (
+          {departmentChoices().map((d) => (
             <option key={d} value={d} />
           ))}
         </datalist>

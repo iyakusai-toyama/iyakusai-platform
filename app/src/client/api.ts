@@ -1,5 +1,6 @@
 // With the extension, so that the unit tests (Node's module resolution) can import the modules that use this file.
 import type { ApiError } from '../shared/api.js';
+import { setDepartmentOrder } from '../shared/departments.js';
 
 export class ApiFailure extends Error {
   readonly status: number;
@@ -42,7 +43,10 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
     const apiError = json as ApiError | null;
     throw new ApiFailure(res.status, apiError, apiError?.message ?? `サーバーがエラーを返しました（${res.status}）。`);
   }
-  if (url === '/api/session') sendTemporaryStaffToRental(json);
+  if (url === '/api/session') {
+    takeDepartmentOrder(json);
+    sendTemporaryStaffToRental(json);
+  }
   return json as T;
 }
 
@@ -82,6 +86,13 @@ function sendTemporaryStaffToRental(session: unknown) {
     // storage blocked: the rental screen itself
   }
   window.location.replace(target);
+}
+
+// The order of departments (2026-12-11, shared/departments.ts): the session carries 部署の割り振り's; without it (signed
+// out, the demo, an earlier server) the built-in one. Taken before the session reaches the screens, so they are drawn
+// in that order (choices, merged lists). A change made on 部署の割り振り shows here from the next session read.
+export function takeDepartmentOrder(session: unknown): void {
+  setDepartmentOrder((session as { user?: { departmentOrder?: unknown } | null } | null)?.user?.departmentOrder ?? null);
 }
 
 export const fmtDate = (iso: string) =>

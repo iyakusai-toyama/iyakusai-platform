@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import type { AssignmentUnit } from '../../shared/assignments.js';
+import { LEAD_DEPARTMENT_NAME, type AssignmentUnit } from '../../shared/assignments.js';
 
 // The Bot's key of each department (2026-12-10). The Bot tags tasks with a short key of lower-case letters
 // (bot/src/iyakusai_bot/task_domain.py DEPARTMENTS, checked as [a-z]{2,16} by the task API), while the app names its
@@ -12,7 +12,12 @@ export const UNIT_KEY = /^[a-z]{2,16}$/;
 
 /** The key the Bot has always used for 役員会. It leads the Bot's list, and is given even when no department has it. */
 export const YAKUIN_KEY = 'yakuin';
-export const YAKUIN_NAME = '役員会';
+export const YAKUIN_NAME = LEAD_DEPARTMENT_NAME;
+
+/** The unit that leads the lists of departments (departmentList): the one holding yakuin, or null when none does. */
+export function leadUnitId(units: readonly AssignmentUnit[], keys: ReadonlyMap<string, string>): string | null {
+  return units.find((u) => keys.get(u.id) === YAKUIN_KEY)?.id ?? null;
+}
 
 /**
  * The keys of the Bot's departments as of 2026-12 (task_domain.DEPARTMENTS), by name. A department with one of these

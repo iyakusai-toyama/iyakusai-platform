@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { ArchivesAccessAnswer } from '../../../shared/archives';
-import { DEPARTMENT_ORDER, compareDepartments } from '../../../shared/departments';
+import { compareDepartments, departmentChoices } from '../../../shared/departments';
 import { api, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -29,7 +29,7 @@ export function ArchiveAccessEditor() {
   const editing = edit && data && edit.version === data.version ? edit : null;
   const departments = editing?.departments ?? data?.departments ?? [];
   const userIds = editing?.userIds ?? data?.userIds ?? [];
-  const deptChoices = [...new Set([...DEPARTMENT_ORDER, ...(data?.departments ?? [])])].sort(compareDepartments);
+  const deptChoices = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])].sort(compareDepartments);
   const members = data?.members ?? [];
   const peopleChoices = [...members.map((m) => m.id), ...userIds.filter((id) => !members.some((m) => m.id === id))];
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? `（名簿にない人：${id}）`;
