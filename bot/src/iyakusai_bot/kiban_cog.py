@@ -75,12 +75,17 @@ class KibanSyncCog(commands.Cog):
 
     async def watch_once(self) -> None:
         """期限と見張りの知らせを受け取り、送り先があれば投稿する(例外は外に出さない)。"""
+        is_ready = getattr(self.bot, "is_ready", None)
+        if callable(is_ready) and not is_ready():
+            return      # 起動直後はチャンネルがまだ見えない(送り先が無いと報告しない)
         channel = self._watch_channel()
         try:
             notices = await self._report(channel is not None)
         except Exception as e:  # noqa: BLE001  次の回に再試行
             self._watch_warn(f"期限と見張りの報告に失敗: {e if isinstance(e, KibanFetchError) else type(e).__name__}")
             return
+        if channel is not None or not self.sync.settings.watch_channel_id:
+            self._watch_warned = None   # 直ったら、次に同じ失敗が起きたときもログに出す
         if notices is None or channel is None:
             return
         posted = False

@@ -153,7 +153,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
   return (
     <section className="admin watch" aria-labelledby="watch-title" data-testid="watch">
       <h3 id="watch-title">期限と見張り</h3>
-      <p className="hint">止まっても気づきにくいもの・期限で切れるものを 1 か所にまとめています。確かめられないものは「分からない」と表示します（正常という意味ではありません）。</p>
+      <p className="hint">止まっても気づきにくいもの・期限で切れるものを 1 か所にまとめています。確認できないものは「分からない」と表示します（正常という意味ではありません）。</p>
       <LoadStatus loader={loader} what="期限と見張り" compact />
       {data && (
         <>
@@ -177,7 +177,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
                 </div>
                 <p className="watch-item-summary">{item.summary}</p>
                 <p className="hint">
-                  最後に確かめた：{item.checkedAt ? fmtDate(item.checkedAt) : '—'}
+                  最後に確認：{item.checkedAt ? fmtDate(item.checkedAt) : '—'}
                   <br />
                   見るところ：{item.hint}
                 </p>
@@ -220,7 +220,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
                             削除する
                           </button>
                           <button type="button" className="secondary" disabled={busy} onClick={() => setRemoving(null)}>
-                            戻る
+                            キャンセル
                           </button>
                         </div>
                       ) : (
@@ -275,17 +275,17 @@ function Notices({ data }: { data: WatchResponse }) {
   const n = data.notices;
   return (
     <div data-testid="watch-notices">
-      <p className="hint">期限の 30 日前・7 日前・当日（その後は 1 日 1 回）と、Bot の AI が答えられなくなったとき・戻ったときに、Bot が Discord へ 1 通ずつ送ります。</p>
+      <p className="hint">期限の 30 日前・7 日前・当日（その後は 1 日 1 回）と、Bot の AI が答えられなくなったとき・戻ったときに、Bot が Discord へ 1 通ずつ送信します。</p>
       <p data-testid="watch-notices-route">
         {n.botSeenAt === null
-          ? 'Bot からまだ報告がありません（Bot が古い版か、アプリとの連携が無い）。知らせは送られません。'
+          ? 'Bot からまだ報告がありません（Bot が古い版か、アプリとの連携が無い）。知らせは送信されません。'
           : n.posting
-            ? `Bot が送り先に送ります（Bot の最後の報告 ${fmtDate(n.botSeenAt)}）。`
-            : `Bot に送り先が設定されていないため、送りません（Bot の最後の報告 ${fmtDate(n.botSeenAt)}）。Bot の設定 [kiban] の watch_channel_id で決めます。`}
+            ? `Bot が送信先に送信します（Bot の最後の報告 ${fmtDate(n.botSeenAt)}）。`
+            : `Bot に送信先が設定されていないため、送信しません（Bot の最後の報告 ${fmtDate(n.botSeenAt)}）。Bot の設定 [kiban] の watch_channel_id で決めます。`}
       </p>
       {n.pending.length > 0 && (
         <>
-          <p>まだ送っていない知らせ（{n.pending.length} 件）：</p>
+          <p>まだ送信していない知らせ（{n.pending.length} 件）：</p>
           <ul className="watch-notice-list" data-testid="watch-notices-pending">
             {n.pending.map((p) => (
               <li key={p.id}>{p.text}</li>
@@ -294,7 +294,7 @@ function Notices({ data }: { data: WatchResponse }) {
         </>
       )}
       <p className="hint" data-testid="watch-notices-last">
-        {n.lastSent ? `最後に送った知らせ：${fmtDate(n.lastSent.at)}「${n.lastSent.text}」` : 'まだ送った知らせはありません。'}
+        {n.lastSent ? `最後に送信した知らせ：${fmtDate(n.lastSent.at)}「${n.lastSent.text}」` : 'まだ送信した知らせはありません。'}
       </p>
     </div>
   );

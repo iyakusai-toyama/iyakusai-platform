@@ -63,8 +63,13 @@ const FAILURE_WORDS: Record<AiFailureKind, string> = { auth: '認証切れ', lim
 
 export function aiCondition(report: AiHealthReport | null, reportedAt: string | null, now: number): AiCondition {
   const item = (level: WatchLevel, summary: string, checkedAt: string | null = reportedAt): WatchItem => ({ key: 'ai', label: AI_LABEL, level, summary, checkedAt, expires: null, daysLeft: null, hint: AI_HINT });
-  if (!report || !reportedAt) {
+  if (!reportedAt) {
     return { item: item('unknown', 'Bot から報告がありません（Bot が古い版か、アプリとの連携が無い）。', null), down: null, fresh: false, lastOkAt: null };
+  }
+  if (!report) {
+    // The Bot reports, but has not called the AI since it began recording (ai-health.json does not exist yet).
+    const stale = now - Date.parse(reportedAt) > AI_REPORT_STALE_MS;
+    return { item: item('unknown', stale ? `Bot から ${jstClock(reportedAt)} のあと報告がありません（Bot が止まっている可能性）。` : 'Bot に AI の記録がまだありません（Bot が AI を使うと記録が始まります）。'), down: null, fresh: !stale, lastOkAt: null };
   }
   const lastOk = report.lastOkAt;
   const failure = report.lastFailure;
@@ -117,7 +122,7 @@ export const TLS_HINT = '期限が近ければ Bot ホストの内部の証明�
 
 export function tlsItem(key: string, label: string, reading: TlsReading | null, now: number): WatchItem {
   const base = { key, label, hint: TLS_HINT };
-  if (!reading) return { ...base, level: 'unknown', summary: 'まだ確かめていません。', checkedAt: null, expires: null, daysLeft: null };
+  if (!reading) return { ...base, level: 'unknown', summary: 'まだ確認していません。', checkedAt: null, expires: null, daysLeft: null };
   if (reading.error || !reading.validTo || !Number.isFinite(Date.parse(reading.validTo))) {
     return { ...base, level: 'unknown', summary: `証明書を読めません（${reading.error ?? '期限が書かれていない'}）。`, checkedAt: reading.checkedAt, expires: null, daysLeft: null };
   }
@@ -136,7 +141,7 @@ export const MAIL_WARN_MS = 36 * HOUR_MS;
 export const MAIL_ALERT_MS = 7 * DAY_MS;
 
 export function mailItem(lastCollectedAt: string | null, now: number): WatchItem {
-  const base = { key: 'mail', label: '委員会メールの取り込み', hint: '止まっていれば、共用アカウントの Apps Script（collect_mail.gs）のトリガーと認可を確かめる', expires: null, daysLeft: null };
+  const base = { key: 'mail', label: '委員会メールの取り込み', hint: '止まっていれば、共用アカウントの Apps Script（collect_mail.gs）のトリガーと認可を確認する', expires: null, daysLeft: null };
   if (!lastCollectedAt) return { ...base, level: 'unknown', summary: 'まだ取り込んだメールがありません。', checkedAt: null };
   const age = now - Date.parse(lastCollectedAt);
   const level: WatchLevel = age > MAIL_ALERT_MS ? 'alert' : age > MAIL_WARN_MS ? 'warn' : 'ok';
@@ -151,7 +156,7 @@ export const BACKUP_ALERT_MS = 3 * DAY_MS;
 
 /** `dirFound` false: the backup folder is not here; `latest` null: no backup of this app in it. */
 export function backupItem(dirFound: boolean, latest: string | null, now: number): WatchItem {
-  const base = { key: 'backup', label: 'アプリのバックアップ', hint: 'アプリのバックアップ（backup.js）が毎日動いているかを確かめる。ホストの書き出しは別の見張りが知らせる', expires: null, daysLeft: null };
+  const base = { key: 'backup', label: 'アプリのバックアップ', hint: 'アプリのバックアップ（backup.js）が毎日動いているかを確認する。ホストの書き出しは別の見張りが知らせる', expires: null, daysLeft: null };
   if (!dirFound) return { ...base, level: 'unknown', summary: 'バックアップの置き場がこのサーバーから見えません。', checkedAt: null };
   if (!latest) return { ...base, level: 'unknown', summary: 'このアプリのバックアップが見つかりません。', checkedAt: null };
   const age = now - Date.parse(latest);
@@ -201,10 +206,10 @@ export interface LineReading {
 }
 
 export function lineItem(l: LineReading, now: number): WatchItem {
-  const base = { key: 'line', label: '公式LINE の受信', hint: '受け口に届いていなければ、LINE の Webhook と core の受け口（line-receiver）を確かめる', expires: null, daysLeft: null, checkedAt: l.lastPollAt };
+  const base = { key: 'line', label: '公式LINE の受信', hint: '受け口に届いていなければ、LINE の Webhook と core の受け口（line-receiver）を確認する', expires: null, daysLeft: null, checkedAt: l.lastPollAt };
   const received = l.lastInboundAt ? `最後の受信は ${jstClock(l.lastInboundAt)}` : 'まだ受信がありません';
   if (l.lastError) return { ...base, level: 'warn', summary: `受け口から取り込めません（${l.lastError}）。${received}。` };
-  if (!l.lastSuccessAt) return { ...base, level: 'unknown', summary: `起動してから、まだ受け口を確かめていません。${received}。` };
+  if (!l.lastSuccessAt) return { ...base, level: 'unknown', summary: `起動してから、まだ受け口を確認していません。${received}。` };
   const quiet = !l.lastInboundAt || now - Date.parse(l.lastInboundAt) > LINE_QUIET_MS;
   return { ...base, level: quiet ? 'warn' : 'ok', summary: `${received}${quiet ? '（14 日以上ない。届いていないだけのこともある）' : ''}。受け口の確認 ${jstClock(l.lastSuccessAt)}。`, checkedAt: l.lastSuccessAt };
 }
@@ -253,7 +258,7 @@ export function deadlineNotices(items: readonly WatchItem[], delivered: Readonly
     if (delivered[id]) continue;
     const head = stage === '0' ? (item.daysLeft === 0 ? '【今日が期限】' : '【期限切れ】') : `【期限まで ${stage} 日以内】`;
     // An outside deadline's memo stays on the screen (it may say more than the channel should read).
-    const hint = item.key.startsWith('ext:') ? '更新するか手放すかを決め、済んだら画面の期限を直す' : item.hint;
+    const hint = item.key.startsWith('ext:') ? '更新するか手放すかを決め、済んだら画面の期限を編集する' : item.hint;
     out.push({ id, level: stage === '30' ? 'warn' : 'alert', text: `${head}${item.label}：${item.expires}（${daysLeftLabel(item.daysLeft)}）。${hint}。${tail(link)}` });
   }
   return out;

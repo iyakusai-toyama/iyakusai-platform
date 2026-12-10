@@ -26,25 +26,40 @@ def err(message: str = "AI実行エラー: x", kind: str = "other", raw: str = "
     return AIError(message, kind=kind, raw=raw)
 
 
+def parsed(raw: str, err_txt: str = "", returncode: int = 0) -> AIError:
+    """CLI の出力から、Bot が実際に作る AIError(ClaudeCLIProvider._parse_output と同じ経路)。"""
+    try:
+        ClaudeCLIProvider._parse_output(raw, err_txt, returncode, "sonnet")
+    except AIError as e:
+        return e
+    raise AssertionError("失敗にならなかった")
+
+
 class ClassifyTests(unittest.TestCase):
     def test_401_and_403_are_auth(self):
         for status in (401, 403):
             raw = json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": "x"})
-            self.assertEqual(H.classify(err(kind="other", raw=raw)), "auth")
+            self.assertEqual(H.classify(parsed(raw)), "auth")
 
     def test_auth_words_of_a_failure_are_auth(self):
-        raw = json.dumps({"is_error": True, "result": "OAuth token has expired. Please obtain a new token."})
-        self.assertEqual(H.classify(err(raw=raw)), "auth")
-        self.assertEqual(H.classify(err("CLI 異常終了 (code=1): Invalid API key · Please run /login")), "auth")
+        raw = json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "OAuth token has expired. Please obtain a new token."})
+        self.assertEqual(H.classify(parsed(raw)), "auth")
+        # 出力が無く、stderr だけに理由がある異常終了
+        self.assertEqual(H.classify(parsed("", "Invalid API key · Please run /login", returncode=1)), "auth")
 
     def test_words_in_an_answer_are_not_auth(self):
-        # 失敗でない本文(または途中の発言)に「認証」「unauthorized」があっても認証切れにしない
-        raw = json.dumps({"is_error": False, "subtype": "error_during_execution", "result": "unauthorized access の手順は…"})
-        self.assertEqual(H.classify(err(raw=raw)), "other")
+        # 失敗と書かれていない結果の本文や、stream の途中の発言に認証の語があっても認証切れにしない
+        raw = json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": False,
+                          "result": "unauthorized access の手順と OAuth token has expired の説明は…"})
+        self.assertEqual(H.classify(parsed(raw)), "other")
+        tail = "\n".join([json.dumps({"type": "assistant", "text": "資料: Invalid API key · Please run /login の対処"}),
+                          json.dumps({"type": "user", "text": "unauthorized"})])
+        self.assertEqual(H.classify(parsed(tail, returncode=1)), "other")
         self.assertEqual(H.classify(err("AI実行エラー: 認証コードの説明が長すぎる")), "other")
 
     def test_other_kinds(self):
-        self.assertEqual(H.classify(err(kind="limit", raw=json.dumps({"is_error": True, "api_error_status": 429, "result": "limit"}))), "limit")
+        limit = json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429, "result": "usage limit reached"})
+        self.assertEqual(H.classify(parsed(limit)), "limit")
         self.assertEqual(H.classify(err("AI応答がタイムアウト(60秒)", kind="unknown")), "timeout")
         self.assertIsNone(H.classify(err(kind="busy")))
         self.assertIsNone(H.classify(err(kind="max_turns")))
@@ -117,12 +132,28 @@ class ProviderHookTests(unittest.TestCase):
             return asyncio.run(provider._exec(["claude"], "q", self.dir, 120, "sonnet"))
 
     def test_an_answer_and_a_failure_are_recorded(self):
+        (self.dir / "config.toml").write_text("", encoding="utf-8")
         self.run_exec(AIResult(text="ok", model="sonnet"))
         self.assertIsNotNone(H.report()["lastOkAt"])
         with self.assertRaises(AIError):
             self.run_exec(err(raw=json.dumps({"is_error": True, "api_error_status": 401, "result": "x"})))
         self.assertEqual(H.report()["lastFailure"]["kind"], "auth")
         self.assertEqual(H.report()["failures"], 1)
+
+    def test_writes_nothing_where_the_bot_has_no_configuration(self):
+        # 試験や開発の機械: 設定ファイルが無ければ、本物の場所に書かない
+        self.run_exec(AIResult(text="ok", model="sonnet"))
+        with self.assertRaises(AIError):
+            self.run_exec(err())
+        self.assertFalse((self.dir / H.HEALTH_NAME).exists())
+
+    def test_a_missing_or_broken_recorder_never_changes_the_call(self):
+        (self.dir / "config.toml").write_text("", encoding="utf-8")
+        with mock.patch.object(H, "record_ok", side_effect=RuntimeError("synthetic")), \
+                mock.patch.object(H, "record_failure", side_effect=RuntimeError("synthetic")):
+            self.assertEqual(self.run_exec(AIResult(text="ok", model="sonnet")).text, "ok")
+            with self.assertRaises(AIError):
+                self.run_exec(err())
 
 
 if __name__ == "__main__":

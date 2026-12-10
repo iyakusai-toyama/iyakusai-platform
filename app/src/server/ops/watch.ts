@@ -103,7 +103,7 @@ export class WatchService {
         if (kept?.pending) return kept.pending;
         if (kept && this.now() - kept.at < TLS_KEEP_MS) return;
         const pending = this.probe(t.url, TLS_TIMEOUT_MS)
-          .catch((): Omit<TlsReading, 'checkedAt'> => ({ validTo: null, validToIsCa: false, authorized: false, authorizationError: null, error: '確かめられない' }))
+          .catch((): Omit<TlsReading, 'checkedAt'> => ({ validTo: null, validToIsCa: false, authorized: false, authorizationError: null, error: '確認できない' }))
           .then((r) => {
             this.tls.set(t.key, { at: this.now(), reading: { ...r, checkedAt: new Date(this.now()).toISOString() } });
           });
@@ -193,11 +193,14 @@ function readBackup(dir: string | null, now: number): WatchItem {
   if (!dir || !existsSync(dir)) return backupItem(false, null, now);
   let latest: string | null = null;
   try {
-    for (const name of readdirSync(dir)) {
-      const m = /^iyakusai-app-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(name);
-      if (!m || !existsSync(path.join(dir, name, 'manifest.json'))) continue;
+    // Newest first (the names sort by time), stopping at the first finished one: the backups are never deleted.
+    const names = readdirSync(dir).filter((name) => /^iyakusai-app-\d{8}T\d{6}Z$/.test(name)).sort().reverse();
+    for (const name of names) {
+      const m = /^iyakusai-app-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(name)!;
       const at = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`;
-      if (Number.isFinite(Date.parse(at)) && (latest === null || at > latest)) latest = at;
+      if (!Number.isFinite(Date.parse(at)) || !existsSync(path.join(dir, name, 'manifest.json'))) continue;
+      latest = at;
+      break;
     }
   } catch {
     return backupItem(false, null, now);

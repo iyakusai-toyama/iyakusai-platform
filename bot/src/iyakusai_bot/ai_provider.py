@@ -942,12 +942,10 @@ class ClaudeCLIProvider:
                                                 on_progress)
             else:
                 result = await self._run(args, prompt, cwd, left, model, effort)
-            from . import ai_health   # 期限と見張り(2026-12-11)。記録の失敗は外に出ない
-            ai_health.record_ok()
+            _record_health(None)
             return result
         except AIError as e:
-            from . import ai_health
-            ai_health.record_failure(e)
+            _record_health(e)
             raise
         finally:
             self._cli_sem.release()
@@ -1131,6 +1129,21 @@ class ClaudeCLIProvider:
         raw = result_line or "\n".join(tail)
         err_txt = bytes(err_buf).decode("utf-8", "replace").strip()
         return self._parse_output(raw, err_txt, returncode, model, effort)
+
+
+def _record_health(err: "AIError | None") -> None:
+    """期限と見張り(2026-12-11)。AI の呼び出しの結果を ai_health に記録する。
+
+    記録の失敗(ai_health が無い・書けない)で AI の呼び出しを止めず、AIError も別の例外に変えない。
+    """
+    try:
+        from . import ai_health
+        if err is None:
+            ai_health.record_ok()
+        else:
+            ai_health.record_failure(err)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def make_provider(cfg):

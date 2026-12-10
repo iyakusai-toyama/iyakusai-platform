@@ -11,7 +11,9 @@
   (max_turns: AI 自体は答えている)は記録しない。認証切れと「それ以外」が続いた回数を数える(アプリは、認証切れなら
   すぐ、それ以外なら 3 回続いたら「答えられない」とする)。
 - 認証切れの判定は、CLI の結果の api_error_status が 401・403 か、失敗の文言(英語)が認証の誤りを示すとき。
-  答えの本文に出る語(「認証」など)では判定しない(質問の中身で誤って知らせないため)。
+  文言を見るのは失敗と書かれた結果の result と、CLI の出力が無いときのメッセージ(stderr)だけ。答えの本文や
+  stream の途中の発言は見ない(質問や資料の中身で誤って知らせないため)。
+- 書くのは Bot の設定ファイル(IYAKUSAI_CONFIG・既定 ~/.iyakusai/config.toml)があるときだけ(試験で本物の場所に書かない)。
 """
 
 from __future__ import annotations
@@ -40,9 +42,20 @@ _lock = threading.Lock()
 _warned = False
 
 
+def _config_path() -> Path:
+    return Path(os.environ.get("IYAKUSAI_CONFIG") or "~/.iyakusai/config.toml").expanduser()
+
+
 def health_path() -> Path:
     """記録の場所。config.toml と同じフォルダ(org_departments.snapshot_path と同じ流儀)。"""
-    return Path(os.environ.get("IYAKUSAI_CONFIG") or "~/.iyakusai/config.toml").expanduser().parent / HEALTH_NAME
+    return _config_path().parent / HEALTH_NAME
+
+
+def _target(path: Path | None) -> Path | None:
+    """書く場所。渡されなければ、Bot の設定ファイルがあるときだけ health_path()(試験や別の機械で本物の場所に書かない)。"""
+    if path is not None:
+        return path
+    return health_path() if _config_path().is_file() else None
 
 
 def _iso(at: datetime) -> str:
@@ -65,15 +78,19 @@ def classify(err) -> str | None:
     if kind in ("busy", "max_turns"):
         return None
     raw = str(getattr(err, "raw", "") or "")
-    status, text = None, str(err)
     try:
-        data = json.loads(raw) if raw else None
+        data = json.loads(raw) if raw.strip() else None
     except (ValueError, TypeError):
         data = None
-    if isinstance(data, dict):
-        status = data.get("api_error_status")
-        # 失敗の文言だけを見る(成功の本文や途中の発言は見ない)
-        text = str(data.get("result") or "") if data.get("is_error") or status else str(err)
+    status = data.get("api_error_status") if isinstance(data, dict) else None
+    # 文言を見るのは失敗の文言だけ: 失敗と書かれた結果の result か、CLI の出力が無いとき(stderr・起動の失敗)の
+    # メッセージ。それ以外(結果の本文・stream の途中の発言)は答えや資料の語が混ざるので見ない
+    if isinstance(data, dict) and (data.get("is_error") or status):
+        text = str(data.get("result") or "")
+    elif not raw.strip():
+        text = str(err)
+    else:
+        text = ""
     if str(status) in ("401", "403") or _AUTH_TEXT_RE.search(text[:2000]):
         return "auth"
     if kind == "limit":
@@ -114,7 +131,9 @@ def _guarded(fn):
 @_guarded
 def record_ok(now: datetime | None = None, path: Path | None = None) -> None:
     """答えられた。失敗が続いていたら数を戻す。"""
-    p = path or health_path()
+    p = _target(path)
+    if p is None:
+        return
     now = now or datetime.now(timezone.utc)
     data = _load(p)
     last = _parse(data.get("lastOkAt"))
@@ -128,9 +147,9 @@ def record_ok(now: datetime | None = None, path: Path | None = None) -> None:
 def record_failure(err, now: datetime | None = None, path: Path | None = None) -> None:
     """答えられなかった(種類つき)。"""
     kind = classify(err)
-    if kind is None:
+    p = _target(path)
+    if kind is None or p is None:
         return
-    p = path or health_path()
     now = now or datetime.now(timezone.utc)
     data = _load(p)
     data["lastFailure"] = {"at": _iso(now), "kind": kind}
