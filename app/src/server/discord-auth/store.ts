@@ -97,6 +97,11 @@ export interface AccessManagerChange {
   target: string;
   before: AccessManagerRole | 'none';
   after: AccessManagerRole | 'none';
+  /**
+   * 'restore': made a master by the operator's tool `cli.js restore-master` (2026-12-11), not on the settings screen
+   * (`actor` is then the person themselves). Absent otherwise; older versions keep the entry as it is.
+   */
+  via?: 'restore';
 }
 
 /**
@@ -190,7 +195,7 @@ function validAccessManagers(m: AccessManagers): boolean {
   // A master always remains, and nobody is both.
   if (m.masters.length === 0 || m.setters.some((u) => m.masters.includes(u))) return false;
   if (!Array.isArray(m.history) || m.history.length > ACCESS_MANAGER_HISTORY) return false;
-  return m.history.every((h) => h && Number.isSafeInteger(h.at) && SNOWFLAKE.test(h.actor) && SNOWFLAKE.test(h.target) && role(h.before) && role(h.after));
+  return m.history.every((h) => h && Number.isSafeInteger(h.at) && SNOWFLAKE.test(h.actor) && SNOWFLAKE.test(h.target) && role(h.before) && role(h.after) && (h.via === undefined || h.via === 'restore'));
 }
 
 /**

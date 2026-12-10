@@ -37,9 +37,22 @@ async function main(): Promise<void> {
   // mailbox/line-state.json: the committee's official LINE account (2026-10-28). mailbox/signatures.json: the signature's settings (2026-11-10).
   // accounts/department-roles.json: the table of Discord roles and departments saved on the settings screen (2026-12-07).
   // accounts/member-names.json: the members' real names saved on the settings screen (2026-12-07; personal data).
+  // accounts/auth-settings.json: the bulk issue's window, the shared accounts and the temporary staff range saved on the
+  // settings screen (2026-12-11). The staff range decides whether accounts.json can be read: the two are restored together.
   // mailbox/archives-access.json: who may read the past chat logs (2026-12-08). The logs themselves (mailbox/archives/) are not
   // kept here: about 430MB, and the drive keeps the original (_目録/gchat).
-  for (const relative of ['accounts/accounts.json', 'accounts/department-roles.json', 'accounts/member-names.json', 'mail/state.json', 'mail/task-links.json', 'mail/state.line.json', 'mailbox/line-state.json', 'mailbox/signatures.json', 'mailbox/archives-access.json']) {
+  for (const relative of [
+    'accounts/accounts.json',
+    'accounts/department-roles.json',
+    'accounts/member-names.json',
+    'accounts/auth-settings.json',
+    'mail/state.json',
+    'mail/task-links.json',
+    'mail/state.line.json',
+    'mailbox/line-state.json',
+    'mailbox/signatures.json',
+    'mailbox/archives-access.json',
+  ]) {
     const file = path.join(data, relative);
     if (!existsSync(file)) continue;
     const buf = readFileSync(file);

@@ -12,7 +12,7 @@ import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { VaultCipher } from '../../src/server/vault/cipher.js';
 import { VaultStore } from '../../src/server/vault/store.js';
-import { MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from '../discord-auth/helpers.js';
+import { makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { testMailboxConfig } from './helpers.js';
 
@@ -86,8 +86,9 @@ async function signIn(uid: string, studentId: string, roles: string[] = []) {
 
 describe('the password book with the Discord login', () => {
   it('opens entries for 10 minutes after the password, and again after it is typed once more', async () => {
-    // 総務部 holds the access administrators' role in the test configuration.
+    // An access administrator (a setter a master chose).
     const admin = await signIn(OTHER, '21000003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     const member = await signIn(MEMBER, '21000002');
     expect((await call('GET', '/api/vault/meta', { cookie: admin })).json).toMatchObject({ enabled: true, canAdminister: true });
     const section = (await call('POST', '/api/vault/sections', { cookie: admin, body: { name: '合成の区分', note: '' } })).json.section;

@@ -10,7 +10,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
-import { MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, testConfig } from '../discord-auth/helpers.js';
+import { makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, testConfig } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { testMailboxConfig } from './helpers.js';
 
@@ -123,6 +123,7 @@ describe('the website editor with the Discord login', () => {
 
   it('lets an access administrator publish, and refuses a member it does not name', async () => {
     const admin = await signIn(OTHER, '21000003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     expect((await call('POST', '/site-editor/api/pages/top/publish', { cookie: admin, body: '{"revision":1}' })).status).toBe(200);
     const plain = await signIn('1000000000000001004', '21000004');
     expect((await call('GET', '/api/site-editor/meta', { cookie: plain })).json).toMatchObject({ enabled: true, canEdit: false, editorUrl: null });

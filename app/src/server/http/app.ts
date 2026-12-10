@@ -9,6 +9,7 @@ import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mai
 import { installAccount, type AccountRuntime } from '../account/http.js';
 import { registerDepartmentRoleRoutes } from '../discord-auth/department-roles-routes.js';
 import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js';
+import { registerAuthSettingsRoutes } from '../discord-auth/auth-settings-routes.js';
 import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -678,6 +679,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       service: discord.service,
       names: discord.names,
       clock,
+      parse,
+    });
+    // 登録と臨時スタッフ (2026-12-11): the bulk issue's window, the shared accounts and the staff range, for the same masters.
+    registerAuthSettingsRoutes(app, {
+      requireUser,
+      isManager: isMasterManager,
+      discordUserIdOf: (request) => sessions.currentSession(request)?.discordUserId ?? null,
+      service: discord.service,
+      rosterName: (uid) => discord.names.nameOf(uid),
       parse,
     });
   }

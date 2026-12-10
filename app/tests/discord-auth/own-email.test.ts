@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AccountError, EMAIL_CODE_TRIES, EMAIL_SEND_GAP_MS, OwnEmailError } from '../../src/server/discord-auth/service.js';
-import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // A member sets or changes their own login e-mail (2026-12-01): the password, then a code sent to the new address.
 // Synthetic addresses only.
@@ -89,6 +89,7 @@ describe("a member's own login e-mail", () => {
   it("is each access administrator's own too (the master-only rule is about other people's addresses)", async () => {
     const { ctx } = await ready();
     const setter = await register(ctx, OTHER, '21110003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     const asked = await ask(ctx, setter.sessionToken, 'setter@example.invalid');
     await ctx.service.confirmOwnEmail({ sessionToken: setter.sessionToken, challengeId: asked.challengeId, code: asked.sent.code });
     expect(ctx.service.loginEmails().find((p) => p.discordUserId === OTHER)).toMatchObject({ email: 'setter@example.invalid', admin: true });

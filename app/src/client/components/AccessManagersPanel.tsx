@@ -58,7 +58,6 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
     .filter((p) => !needle || `${p.name} ${p.studentId ?? ''} ${p.departments.join(' ')}`.normalize('NFKC').toLowerCase().includes(needle))
     .sort((x, y) => ORDER[x.role] - ORDER[y.role]);
   const count = (role: AccessManagerRole) => data?.people.filter((p) => p.role === role).length ?? 0;
-  const byConfig = data?.people.filter((p) => p.byConfig && p.role === 'none') ?? [];
   const locked = !saved && (loaded.loading || loaded.error !== null);
 
   async function save(person: Person, role: AccessManagerRole): Promise<boolean> {
@@ -108,11 +107,6 @@ export function AccessManagersPanel({ onChanged, onAvailable }: { onChanged: () 
           </div>
           <TermsHelp title="役割の意味" terms={termsOf(ROLES, MANAGER_ROLE_TEXT)} />
           {!data.canEdit && <p className="hint">変更はマスター管理者に依頼してください。</p>}
-          {byConfig.length > 0 && (
-            <p className="hint">
-              この画面では解除できない権限設定者がいます（{byConfig.map((p) => p.name).join('、')}）。
-            </p>
-          )}
           <label className="rental-access-search">
             名前・学籍番号・所属で絞り込み
             <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -188,7 +182,6 @@ function PersonRow({ person, canEdit, disabled, saving, error, onSave }: { perso
         <span className="hint">
           {[person.departments.join('・') || '委員', status].filter(Boolean).join('・')}
         </span>
-        {person.byConfig && <span className="rental-access-effective">設定ファイルでも権限設定者</span>}
       </div>
       <label>
         役割

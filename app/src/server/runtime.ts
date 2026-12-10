@@ -39,6 +39,8 @@ import { createBotHostClients } from './discord-auth/bot-host.js';
 import { emailCodeSender } from './discord-auth/email-code.js';
 import type { DiscordAuthRuntime } from './discord-auth/http.js';
 import { DepartmentRoleTable } from './discord-auth/department-roles.js';
+import { AuthSettings } from './discord-auth/auth-settings.js';
+import { applyRestoreMasterRequest } from './discord-auth/restore-master.js';
 import { NameRoster, StudentIdRoster } from './discord-auth/names.js';
 import { DiscordAccountService, normalizeStudentId } from './discord-auth/service.js';
 import { AccountStore } from './discord-auth/store.js';
@@ -163,6 +165,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   let discord: DiscordAuthRuntime | null = null;
   if (config.auth.mode === 'discord' && config.discord) {
     const d = config.discord;
+    // 登録と臨時スタッフ (2026-12-11): auth-settings.json next to the account file once a master saved one of its values on the
+    // settings screen, else the first values (discord-auth.json and SMM_TEMPORARY_STAFF_RANGE; also while that file cannot
+    // be read: the screen says why). Made first: it puts the staff range in force, which the account file is checked against.
+    const authSettings = AuthSettings.besideAccounts(d.stateFile, d);
     let accountStore: AccountStore;
     try {
       accountStore = AccountStore.open(d.stateFile);
@@ -184,7 +190,9 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // Discord role -> department (2026-12-07): department-roles.json next to the account file once a master saved it on
     // the settings screen, else the configuration's departmentRoleIds (also while that file cannot be read; the screen says why).
     const departmentRoles = DepartmentRoleTable.besideAccounts(d.stateFile, d.departmentRoleIds);
-    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles });
+    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles, authSettings });
+    // A request of `cli.js restore-master` (nobody could open the settings any more) is carried out before anyone is served.
+    applyRestoreMasterRequest({ stateFile: d.stateFile, service });
     // Real names (2026-12-07): member-names.json next to the account file once a master saved one on the settings screen,
     // else the roster file namesFile (also while member-names.json cannot be read; the screen says why).
     const names = NameRoster.besideAccounts(d.stateFile, d.namesFile);

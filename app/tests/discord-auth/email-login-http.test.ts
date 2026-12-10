@@ -10,7 +10,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { parseRawMail } from '../../src/server/mailbox/parse.js';
 import { isSignInMail } from '../../src/server/mailbox/restricted.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
-import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // Login by e-mail over HTTP on loopback (2026-11-30). Synthetic addresses only.
 
@@ -135,6 +135,7 @@ describe('login by e-mail over HTTP', () => {
     await build(true);
     const { chairCookie } = await people();
     const setter = await register(ctx, OTHER, '21110003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     const setterCookie = `__Host-iy_session=${setter.sessionToken}`;
     const editable = (r: { json: { people: { account: string; editable: boolean }[] } }) => Object.fromEntries(r.json.people.map((p) => [p.account, p.editable]));
     expect(editable(await call('GET', '/api/auth/admin/login-emails', { cookie: setterCookie }))).toEqual({ 'iy-00000001': false, 'iy-00000002': true, 'iy-00000003': true });
