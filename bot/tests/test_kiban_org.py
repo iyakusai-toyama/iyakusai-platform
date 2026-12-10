@@ -36,6 +36,12 @@ class SigningTests(unittest.TestCase):
                                "n" * 24, "", hashlib.sha256(b"").hexdigest()])
         self.assertEqual(h["X-Svc-Signature"], hmac.new(KEY, canonical.encode(), hashlib.sha256).hexdigest())
 
+    def test_matches_the_contract_vector(self):
+        # docs/contracts/bot-datasource.md §6 の照合用の固定値(アプリの試験 app/tests/api/bot-org.test.ts と同じ)
+        h = K.signed_headers(bytes(range(1, 33)), b"", path=K.ORG_PATH, now_ms=1760000000000, nonce="n" * 24,
+                             method="GET")
+        self.assertEqual(h["X-Svc-Signature"], "41735d8124d62a4e5987f170ca714be34f2c77ff2c3b4f136e9ab98c66870f0a")
+
     def test_the_default_is_still_post(self):
         body = b'{"sources":["rental"]}'
         self.assertEqual(K.signed_headers(KEY, body, now_ms=1, nonce="n" * 24),

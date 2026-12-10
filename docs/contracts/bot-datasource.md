@@ -106,7 +106,7 @@ Bot はそれを Markdown に整え、資料の写し（ミラー）の kiban/ �
 
 ## 6. 部局の表 `GET /v1/bot/org`（2026-12-10）
 
-Bot はタスクの部局（タグ）を英字のキーで持ち、表を `bot/src/iyakusai_bot/task_domain.py` の `DEPARTMENTS` にコードで持っています。年度で組織が変わるたびに Bot のコードを直さずに済むよう、統合アプリの「部署の割り振り」（[app/docs/assignments.md](../../app/docs/assignments.md)）から部局の表を取れるようにした口です。Bot 側の読み込みは別に作ります（この口だけを先に出しても Bot の動きは変わらない）。
+Bot はタスクの部局（タグ）を英字のキーで持ち、表を `bot/src/iyakusai_bot/task_domain.py` の `DEPARTMENTS` にコードで持っています。年度で組織が変わるたびに Bot のコードを直さずに済むよう、統合アプリの「部署の割り振り」（[app/docs/assignments.md](../../app/docs/assignments.md)）から部局の表を取れるようにした口です。Bot 側の読み込み（写しの場所・効く時期・組み込みの表に倒れる条件）は [bot/docs/org-departments.md](../../bot/docs/org-departments.md) にあります（この口だけを先に出しても Bot の動きは変わらない）。
 
 ### 経路と認証
 
