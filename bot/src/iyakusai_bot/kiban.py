@@ -44,9 +44,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import org_departments
 from .mirror import _JST, _scrub_plain, _to_jst, _transform_doc_text
 from .decisions_logic import parse_decisions
-from .task_domain import DEPARTMENTS, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, STATUS_LABELS, STATUS_ORDER, department_filter, today_jst
+from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, STATUS_LABELS, STATUS_ORDER, department_filter, today_jst
+from .task_domain import RETIRED_DEPARTMENTS  # 部局の表の写しを書いたとき、今動いている表と比べる
 
 log = logging.getLogger("iyakusai.kiban")
 
@@ -59,6 +61,8 @@ STATUS_FILE = "_status.md"
 
 CLIENT = "iyakusai-bot-datasource"
 API_PATH = "/v1/bot/datasource"
+# 部局の表(2026-12-10)。同じ署名と鍵で GET・本文は空。アプリが古い版・割り振りが無効なら 404
+ORG_PATH = "/v1/bot/org"
 # 既定の要求(物品・受信箱)。2026-11-03: 決定・変更(decisions)は KNOWN_SOURCES にだけ入れ、
 # 既定の要求には入れない(アプリが未対応のとき 401 で物品・受信箱まで止まるため)。
 APP_SOURCES = ("rental", "mailbox")
@@ -210,10 +214,10 @@ def canonical_string(client: str, method: str, path: str, timestamp: str, nonce:
 
 
 def signed_headers(key: bytes, body: bytes, *, path: str = API_PATH, now_ms: int | None = None,
-                   nonce: str | None = None) -> dict[str, str]:
+                   nonce: str | None = None, method: str = "POST") -> dict[str, str]:
     timestamp = str(int(time.time() * 1000) if now_ms is None else now_ms)
     nonce = nonce or secrets.token_urlsafe(18)          # 24 文字(アプリは 24〜128 文字の base64url を要求)
-    sig = hmac.new(key, canonical_string(CLIENT, "POST", path, timestamp, nonce, "", body).encode("utf-8"),
+    sig = hmac.new(key, canonical_string(CLIENT, method, path, timestamp, nonce, "", body).encode("utf-8"),
                    hashlib.sha256).hexdigest()
     return {"X-Svc-Client": CLIENT, "X-Svc-Timestamp": timestamp, "X-Svc-Nonce": nonce, "X-Svc-Signature": sig}
 
@@ -257,6 +261,44 @@ def fetch_app(settings: KibanSettings, key: bytes) -> dict:
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise KibanFetchError("応答が JSON ではない") from None
     return check_snapshot(data)
+
+
+def fetch_org(settings: KibanSettings, key: bytes):
+    """アプリの部局の表(GET /v1/bot/org)を取る。2026-12-10
+
+    アプリが未対応・割り振りが無効(404)なら None。ほかの失敗は KibanFetchError(短い理由だけ)。
+    転送に従わない・https・私設 CA・大きさの上限・タイムアウトは fetch_app と同じ。
+    形の検査はしない(呼び出し側が org_departments.parse で検査する)。
+    """
+    headers = {**signed_headers(key, b"", path=ORG_PATH, method="GET"), "Accept": "application/json"}
+    req = urllib.request.Request(settings.app_url + ORG_PATH, method="GET", headers=headers)
+    handlers: list = [_NoRedirect()]
+    if settings.app_url.startswith("https://"):
+        ctx = ssl.create_default_context(cafile=str(settings.ca_file) if settings.ca_file else None)
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        with opener.open(req, timeout=settings.timeout_sec) as resp:
+            if resp.status != 200:
+                raise KibanFetchError(f"応答 {resp.status}")
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    except KibanFetchError:
+        raise
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise KibanFetchError("署名が拒否された(鍵・時刻のずれを確認)" if e.code == 401
+                              else f"応答 {e.code}") from None
+    except (urllib.error.URLError, OSError, ssl.SSLError) as e:
+        raise KibanFetchError(f"接続できない({type(e).__name__})") from None
+    except http.client.HTTPException as e:
+        raise KibanFetchError(f"応答が途中で壊れた({type(e).__name__})") from None
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise KibanFetchError("応答が大きすぎる")
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise KibanFetchError("応答が JSON ではない") from None
 
 
 def check_snapshot(data) -> dict:
@@ -307,7 +349,7 @@ def _person(names: dict[str, str], uid) -> str:
 
 
 def _dept_label(tags: Iterable[str]) -> str:
-    labels = [DEPARTMENTS[t][0] for t in tags if t in DEPARTMENTS]
+    labels = [ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS]
     return "・".join(labels) if labels else "(部局なし)"
 
 
@@ -579,19 +621,27 @@ class KibanSync:
 
     list_tasks: 引数なしで TaskView の一覧を返す関数(Bot の TaskStore を読むだけ)。None ならタスクは写さない。
     names: Discord user ID(文字列) → 実名 を返す関数(_authors.json を毎回読み直す=改名に追随)。
+    org_path: 部局の表の写しの場所(org_departments.snapshot_path())。渡したときだけ、アプリ連携があれば
+        毎回のあとに部局の表を取る(2026-12-10)。None なら取らない。
     """
 
     def __init__(self, settings: KibanSettings, mirror_dir: Path, *,
                  list_tasks: Callable[[], list] | None,
                  names: Callable[[], dict[str, str]],
                  key: bytes | None = None,
-                 fetch: Callable[[KibanSettings, bytes], dict] = fetch_app):
+                 fetch: Callable[[KibanSettings, bytes], dict] = fetch_app,
+                 org_path: Path | None = None,
+                 fetch_org: Callable[[KibanSettings, bytes], "dict | None"] = fetch_org):
         self.settings = settings
         self.dir = Path(mirror_dir) / KIBAN_DIR
         self.list_tasks = list_tasks
         self.names = names
         self.key = key
         self.fetch = fetch
+        self.org_path = Path(org_path) if org_path is not None else None
+        self.fetch_org = fetch_org
+        self.org_status = "未実行"
+        self._org_warned: str | None = None   # 最後にログに出した失敗(同じ失敗を毎回は出さない)
         self.states = {
             "tasks": SourceState("タスク", TASKS_FILE),
             "rental": SourceState("物品貸出", RENTAL_FILE),
@@ -659,7 +709,61 @@ class KibanSync:
                     self._drop(self.states[k], "未設定(アプリ連携が無効)")
 
         self._write_status(now)
+        if self.org_path is not None and self.settings.app_url and self.key is not None:
+            self._sync_org()
         return {k: s.status for k, s in self.states.items()}
+
+    def _sync_org(self) -> None:
+        """部局の表を取り、検査に通れば写しに書く(2026-12-10)。物品・受信箱・決定の写しには影響しない。
+
+        404(アプリが未対応・割り振りが無効)は黙って何もしない。断った・取れないときは写しを変えない。
+        例外は外に出さない。
+        """
+        try:
+            data = self.fetch_org(self.settings, self.key)
+            if data is None:
+                self.org_status, self._org_warned = "未対応", None
+                return
+            active, retired = org_departments.parse(data)
+            # 前にあったキー(今動いている表・前の写し・組み込み)が消えた表は受け取らない
+            before_active, before_retired, _ = org_departments.load_departments(self.org_path)
+            known = (set(DEPARTMENTS) | set(RETIRED_DEPARTMENTS) | set(before_active) | set(before_retired)
+                     | set(org_departments.BUILTIN_DEPARTMENTS))
+            missing = org_departments.missing_keys(active, retired, known)
+            if missing:
+                raise org_departments.OrgError("前の表にあった部局が無い: " + "・".join(missing))
+            changed = org_departments.write_snapshot(self.org_path, data)
+        except org_departments.OrgError as e:
+            self.org_status = "断った"
+            self._org_warn(f"部局の表を受け取れません({e})。写しは変えません")
+            return
+        except KibanFetchError as e:
+            self.org_status = "失敗"
+            self._org_warn(f"部局の表を取得できません: {e}")
+            return
+        except Exception as e:  # noqa: BLE001  写しを書けない(権限・容量)など
+            self.org_status = "失敗"
+            self._org_warn(f"部局の表を写しにできません({type(e).__name__})。写しは前のまま")
+            return
+        self.org_status, self._org_warned = "成功", None
+        if not changed:
+            return
+        counts = f"使用中 {len(active)} 件・廃止 {len(retired)} 件"
+        if (list(active.items()) == list(DEPARTMENTS.items())
+                and list(retired.items()) == list(RETIRED_DEPARTMENTS.items())):
+            log.info("kiban: 部局の表の写しを書きました(今動いている表と同じ・%s)", counts)
+            return
+        running = {label for label, _ in DEPARTMENTS.values()}
+        names = {label for label, _ in active.values()}
+        added = "、".join(n for n in (label for label, _ in active.values()) if n not in running)
+        removed = "、".join(n for n in (label for label, _ in DEPARTMENTS.values()) if n not in names)
+        diff = (f"・使用中に加わった: {added}" if added else "") + (f"・使用中から外れた: {removed}" if removed else "")
+        log.info("kiban: 部局の表が変わりました(%s%s)。Bot とタスク API の次の起動から効きます", counts, diff)
+
+    def _org_warn(self, message: str) -> None:
+        if message != self._org_warned:
+            log.warning("kiban: %s", message)
+            self._org_warned = message
 
     def _drop(self, s: SourceState, why: str) -> None:
         """使わなくなったソースの写しを消す(古い写しが「いまの状態」として読まれないように)。"""

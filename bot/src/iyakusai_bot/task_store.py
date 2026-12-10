@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .task_domain import (
-    CREATE_STATUSES, DEPARTMENTS, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange, HistoryEntry, Scope,
+    ALL_DEPARTMENTS, CREATE_STATUSES, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange, HistoryEntry, Scope,
     Task, TaskError, TaskView, apply_changes, check_assignees, clean_assignee, clean_changes, clean_deadline,
     clean_helpers, clean_operation_id, clean_parent, clean_status, clean_tags, clean_text, clean_title, _invalid,
     creation_changes, department_filter, fingerprint, not_found, to_view, today_jst,
@@ -313,7 +313,7 @@ def _row_to_task(row, tags=(), parent: int | None = None, helpers=()) -> Task:
 
 def _ordered_tags(tags) -> tuple[str, ...]:
     tags = set(tags)
-    return tuple(k for k in DEPARTMENTS if k in tags)
+    return tuple(k for k in ALL_DEPARTMENTS if k in tags)
 
 
 def migrate_v1_to_v2(db_path: Path, channel_tags: dict[int, tuple[str, ...]]) -> dict:
@@ -765,7 +765,7 @@ class TaskStore:
             clean_status(status)
         if deadline not in (None, "overdue", "set", "none"):
             raise TaskError("VALIDATION", "期限の絞り込みは overdue / set / none のいずれかです。")
-        if tag is not None and tag not in DEPARTMENTS:
+        if tag is not None and tag not in ALL_DEPARTMENTS:
             raise TaskError("VALIDATION", "部局の指定が正しくありません。")
         with self._session(write=False, budget=budget) as con:
             if tag is None:

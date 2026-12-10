@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 
 from . import org
 from .screening_logic import department_lines, extract_json_object, parse_tags, scrub
-from .task_domain import DEPARTMENTS, JST, TITLE_MAX
+from .task_domain import ALL_DEPARTMENTS, DEPARTMENTS, JST, TITLE_MAX
 
 MAX_ITEMS = 10            # 1 回の下書きで出す子タスクの上限
 MAX_TAGS = 3              # 1 件あたりの部局(タスク候補と同じ)
@@ -40,7 +40,7 @@ _WEEKDAYS = "月火水木金土日"
 # ---------------------------------------------------------------- 担当の候補の順位
 
 def _parent_of(key: str) -> str | None:
-    return DEPARTMENTS.get(key, (None, None))[1]
+    return ALL_DEPARTMENTS.get(key, (None, None))[1]
 
 
 def relevance(person: dict, tags) -> int:
@@ -74,7 +74,7 @@ def rank_people(roster: list[dict], tags, extra: dict[str, int] | None = None) -
 
 
 def _labels(keys) -> str:
-    return "・".join(DEPARTMENTS[k][0] for k in keys if k in DEPARTMENTS)
+    return "・".join(ALL_DEPARTMENTS[k][0] for k in keys if k in ALL_DEPARTMENTS)
 
 
 def person_facts(person: dict) -> str:

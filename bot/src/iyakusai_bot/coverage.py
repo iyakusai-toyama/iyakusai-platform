@@ -35,17 +35,39 @@ import logging
 import re
 from pathlib import Path
 
+from .org_departments import BUILTIN_DEPARTMENTS
+from .task_domain import DEPARTMENTS
+
 log = logging.getLogger("iyakusai.coverage")
 
 # 3部6課 + 役員会。**スレッド digest(スレッド_*.md)は入れない**: 個人TODO一覧の形を
 # しているのは実質個人名入りの催促スレッドだけで、床に混ぜると主語なしの質問がまたそこへ寄る
 # (別の委員の課題一覧を質問者の分として返す誤答と同型)。個人の分はエージェントが必要に応じて
 # 自分で読めばよく、誰の分かの明示は SUBJECT_GUARD が担当する。
-ORG_DIGESTS: tuple[str, ...] = (
+_BUILTIN_ORG_DIGESTS: tuple[str, ...] = (
     "役員会",
     "総務部", "内務部", "外務部",
     "会計課", "システム課", "会場課", "企画課", "渉外課", "広報課",
 )
+
+
+def org_digests(departments) -> tuple[str, ...]:
+    """読む digest の名前(2026-12-10: 部局の表から作る)。
+
+    使っている部署の名前が組み込みの 10 件と同じなら今のタプルのまま(並びを変えない)。
+    違えば 役員会 → 部(並び順)→ 課(並び順)。
+    """
+    names = {label for label, _parent in departments.values()}
+    if names == {label for label, _parent in BUILTIN_DEPARTMENTS.values()}:
+        return _BUILTIN_ORG_DIGESTS
+    root = [label for key, (label, _parent) in departments.items() if key == "yakuin"]
+    heads = [label for key, (label, parent) in departments.items() if parent is None and key != "yakuin"]
+    sections = [label for _key, (label, parent) in departments.items() if parent is not None]
+    # 名前はファイル名(digest/<名前>.md)になるので、区切りや先頭の「.」を含むものは読まない
+    return tuple(n for n in root + heads + sections if "/" not in n and "\\" not in n and not n.startswith("."))
+
+
+ORG_DIGESTS: tuple[str, ...] = org_digests(DEPARTMENTS)
 
 # digest の節見出し。build_digest 側の書式が変わったら 0 件になるので、
 # そのときは黙って床が消えないよう WARNING を出す(下の build_coverage_note 参照)。

@@ -22,7 +22,7 @@ from discord.ext import commands
 
 from . import access_check
 from .task_domain import (
-    DEPARTMENTS, FIELD_LABELS, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, STATUS_LABELS, Actor, HistoryEntry,
+    ALL_DEPARTMENTS, DEPARTMENTS, FIELD_LABELS, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, STATUS_LABELS, Actor, HistoryEntry,
     Scope, TaskError, TaskView, department_from_name, format_date_only, format_tags, format_timestamp,
     parse_helpers,
 )
@@ -42,8 +42,12 @@ _PAGE = app_commands.Range[int, 1, 1000]
 STATUS_CHOICES = [app_commands.Choice(name=label, value=value) for value, label in STATUS_LABELS.items()]
 FIELD_CHOICES = ([app_commands.Choice(name=REQUIREMENT_LABELS[f], value=f) for f in REQUIREMENT_FIELDS]
                  + [app_commands.Choice(name="説明", value="description")])
-DEPARTMENT_CHOICES = [app_commands.Choice(name=label, value=key) for key, (label, _) in DEPARTMENTS.items()]
-LIST_DEPARTMENT_CHOICES = DEPARTMENT_CHOICES + [app_commands.Choice(name="すべての部局", value="all")]
+# 選択肢は使っている部署だけ(廃止した部署は出さない)。Discord は 1 つの引数に 25 個までで、
+# 超えるとコマンドの同期ごと断られるので、多いときは先頭から切る(切ったことは起動のログに出す)
+CHOICES_MAX = 25
+DEPARTMENT_CHOICES = [app_commands.Choice(name=label, value=key)
+                      for key, (label, _) in DEPARTMENTS.items()][:CHOICES_MAX]
+LIST_DEPARTMENT_CHOICES = DEPARTMENT_CHOICES[:CHOICES_MAX - 1] + [app_commands.Choice(name="すべての部局", value="all")]
 
 HELP_TEXT = "\n".join([
     "**/todo の使い方**(タスクは部局ごと。複数の部局に付けられ、番号は全体の通し番号。返答は自分にだけ見えます)",
@@ -388,7 +392,7 @@ class TaskCog(commands.Cog):
             elif 担当者 is not None:
                 assignee = 担当者.id
             tag = None if 部局 == "all" else (部局 or access.default_tag)
-            where = DEPARTMENTS[tag][0] if tag else "すべての部局"
+            where = ALL_DEPARTMENTS[tag][0] if tag else "すべての部局"
             views = await self._call(self.store.list_tasks, access.scope, status=状態,
                                      assignee=assignee, deadline=期限, tag=tag)
             if not views:
