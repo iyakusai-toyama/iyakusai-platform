@@ -172,7 +172,8 @@ describe('the temporary staff range', () => {
     expect(save([21000000, 21000009])).toBe('members_inside');
     expect(save([1, 99])).toBe('members_inside');
     expect(save([500, 600])).toBe('members_inside');
-    expect(save([99000000, 99010000])).toBe('invalid');
+    // More than ten million numbers (a tenth of the eight-digit ones).
+    expect(save([80000000, 90000000])).toBe('invalid');
     await staffAccount(ctx, STAFF);
     expect(save([99000160, 99000199])).toBe('staff_outside');
     expect(save(null)).toBe('staff_outside');
@@ -203,6 +204,19 @@ describe('the temporary staff range', () => {
     const settings = new AuthSettings(file(), ctx.config);
     expect(settings.current().staff).toMatchObject({ source: 'saved', range: [99000150, 99000150] });
     expect(() => AccountStore.open(stateFile)).not.toThrow();
+  });
+
+  it('saves a range of a million numbers and more, up to ten million', async () => {
+    const ctx = setup({ authSettingsFile: file() });
+    await register(ctx, CHAIR, '21000001');
+    await staffAccount(ctx, STAFF);
+    // 1,000,001 numbers, the staff account inside.
+    ctx.service.setTemporaryStaffRange(CHAIR, [98500000, 99500000], 0);
+    expect(ctx.service.authSettingsState().staff).toMatchObject({ source: 'saved', range: [98500000, 99500000] });
+    // Exactly ten million.
+    ctx.service.setTemporaryStaffRange(CHAIR, [89500000, 99499999], 1);
+    expect(isStaffStudentId('89500000')).toBe(true);
+    expect(refusal(() => ctx.service.setTemporaryStaffRange(CHAIR, [89500000, 99500000], 2))).toBe('invalid');
   });
 
   it('still answers to SMM_TEMPORARY_STAFF_DISABLED=1, whatever was saved', async () => {

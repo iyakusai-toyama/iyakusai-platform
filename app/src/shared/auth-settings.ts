@@ -14,8 +14,11 @@ export const AUTH_SETTINGS_LIMITS = {
   sharedAccounts: 50,
   /** Characters of the note on a shared account. */
   note: 40,
-  /** Numbers in a temporary staff range at most. */
-  staffRangeSize: 10_000,
+  /**
+   * Numbers in a temporary staff range at most: a tenth of the eight-digit numbers. Ranges of a million numbers and more
+   * are in use; what keeps members out is the check of their login IDs and student IDs, not the size.
+   */
+  staffRangeSize: 10_000_000,
   /** Changes kept in the record. */
   history: 30,
 } as const;
