@@ -1,20 +1,49 @@
 // Operator-issued local accounts for item work on the festival days. These IDs are explicitly
-// not Discord identities: the account key is `staff:<student number>` in a reserved number range.
-// The range is the operator's: SMM_TEMPORARY_STAFF_RANGE="first-last", eight digits each (both ends
-// included), chosen so that no real student number falls in it. Unset, no number is a staff number.
+// not Discord identities: the account key is `staff:<student number>` in a reserved number range,
+// eight digits each end (both ends included), chosen so that no real student number falls in it.
+// The range (2026-12-11, ../../../docs/auth-settings.md): the one a master administrator saved on the settings screen
+// (登録と臨時スタッフ, auth-settings.ts) once there is one, else SMM_TEMPORARY_STAFF_RANGE="first-last" (the first
+// value). Neither: no number is a staff number. SMM_TEMPORARY_STAFF_DISABLED=1 still stops every staff sign-in.
 
 const RANGE = /^(\d{8})-(\d{8})$/;
 let parsed: { source: string; range: readonly [number, number] | null } | null = null;
+/** The range saved on the settings screen (null: saved as none); undefined while the environment's applies. */
+let saved: { range: readonly [number, number] | null } | undefined;
 
-function staffRange(): readonly [number, number] | null {
+/** `first-last` as numbers, or null when it is not a range (eight digits each, first not above last). */
+export function parseStaffRange(text: string): readonly [number, number] | null {
+  const m = RANGE.exec(text.trim());
+  return m && Number(m[1]) <= Number(m[2]) ? ([Number(m[1]), Number(m[2])] as const) : null;
+}
+
+export const formatStaffNumber = (n: number): string => String(n).padStart(8, '0');
+
+/** The range of SMM_TEMPORARY_STAFF_RANGE (the first value), read again whenever the variable changes. */
+export function environmentStaffRange(): readonly [number, number] | null {
   const source = process.env.SMM_TEMPORARY_STAFF_RANGE ?? '';
-  if (parsed?.source !== source) {
-    const m = RANGE.exec(source.trim());
-    const range = m && Number(m[1]) <= Number(m[2]) ? ([Number(m[1]), Number(m[2])] as const) : null;
-    parsed = { source, range };
-  }
+  if (parsed?.source !== source) parsed = { source, range: parseStaffRange(source) };
   return parsed.range;
 }
+
+/**
+ * Puts the range saved on the settings screen in force (null: none), or with `undefined` goes back to the environment's.
+ * Called by the settings (auth-settings.ts) at start, before the account file is read, and at each save.
+ */
+export function setSavedStaffRange(range: readonly [number, number] | null | undefined): void {
+  saved = range === undefined ? undefined : { range };
+}
+
+/** The range in force and where it comes from. */
+export function staffRangeInForce(): { range: readonly [number, number] | null; source: 'saved' | 'environment' } {
+  return saved ? { range: saved.range, source: 'saved' } : { range: environmentStaffRange(), source: 'environment' };
+}
+
+function staffRange(): readonly [number, number] | null {
+  return saved ? saved.range : environmentStaffRange();
+}
+
+/** Temporary staff sign-ins are stopped by the operator (SMM_TEMPORARY_STAFF_DISABLED=1), whatever the range. */
+export const temporaryStaffDisabled = (): boolean => process.env.SMM_TEMPORARY_STAFF_DISABLED === '1';
 
 /** A student number in the reserved temporary staff range. */
 export function isStaffStudentId(value: string): boolean {

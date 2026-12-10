@@ -58,8 +58,9 @@ export const BULK_ISSUER_PATH = '/v1/registration/bulk-issue';
 
 /**
  * Signed `/v1/registration/issue`, the way a person's own `/register` issues a code, and the committee's
- * signed `/v1/registration/bulk-issue` (open only before `bulkRegistrationUntil`), which returns a code
- * valid for days to the caller for a member who has not registered. Unsigned callers get 401.
+ * signed `/v1/registration/bulk-issue` (open only before the window's end: 設定 › 登録と臨時スタッフ, else
+ * `bulkRegistrationUntil`), which returns a code valid for days to the caller for a member who has not registered.
+ * Unsigned callers get 401.
  */
 export function attachRegistrationIssuer(app: FastifyInstance, o: { service: DiscordAccountService; store: AccountStore; config: DiscordAuthConfig; now?: () => number }): void {
   const now = o.now ?? Date.now;
@@ -129,7 +130,7 @@ export function attachRegistrationIssuer(app: FastifyInstance, o: { service: Dis
     });
     scope.post(BULK_ISSUER_PATH, async (request, reply) => {
       try {
-        const until = o.config.bulkRegistrationUntil;
+        const until = o.service.bulkRegistrationUntil();
         if (until === null || now() >= until) throw new Error('REJECTED');
         const b = verified(request, BULK_ISSUER_PATH);
         if (

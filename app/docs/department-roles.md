@@ -48,4 +48,4 @@ Discord のロールごとに、このアプリでの部署を決める画面。
 
 - ロールの名前を出すこと（Bot ホストの答えに名前を足す必要がある。Bot は本番の版が main と違うので今回は触らない）。
 - 「・」を含む部署名を使えるようにすること（ひとりの部署のつなぎ方を変える必要がある。2027 年度の「会場・設備課」がこれに当たる）。
-- 権限設定者（`adminDiscordUserIds`・`adminRoleIds`）・一括登録の期間などの、ほかの設定ファイルの値を画面に移すこと（計画の 1-3 以降）。氏名の名簿は 1-2 で画面に移した（[member-names.md](member-names.md)）。
+- 権限設定者（`adminDiscordUserIds`・`adminRoleIds`）・一括登録の期間などの、ほかの設定ファイルの値を画面に移すこと（計画の 1-3 以降）。氏名の名簿は 1-2 で画面に移した（[member-names.md](member-names.md)）。一括登録の期間・共用アカウント・臨時スタッフの番号帯は 1-3 で画面に移し、`adminDiscordUserIds`・`adminRoleIds` は 1-4 で読まなくした（2026-12-11、[auth-settings.md](auth-settings.md)）。

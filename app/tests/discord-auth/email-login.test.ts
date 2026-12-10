@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AccessManagerError, AccountError, EMAIL_CODE_MS, EMAIL_SEND_GAP_MS } from '../../src/server/discord-auth/service.js';
 import { AccountStore, validateAccountState, type AccountState } from '../../src/server/discord-auth/store.js';
 import { normalizeLoginEmail } from '../../src/shared/login-email.js';
-import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from './helpers.js';
 
 // Login by e-mail (2026-11-30): addresses registered by access administrators from the roster, a one-time code sent to
 // the address or the address with the password, and both working on the stored account while the Bot host is down.
@@ -83,8 +83,9 @@ describe('addresses', () => {
 
   it("of another access administrator are changed by masters only, so a setter cannot take a master's account", async () => {
     const { ctx } = await ready();
-    // OTHER is an access administrator by a configured role (a setter), not a master.
+    // OTHER is an access administrator (a setter), not a master.
     await register(ctx, OTHER, '21110003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     const byOther = ctx.service.setLoginEmails(
       OTHER,
       [

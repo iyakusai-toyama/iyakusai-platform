@@ -8,7 +8,7 @@ import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
-import { CHAIR, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 
 // 部署の割り振り under the Discord login, over HTTP: only the master administrators (マスター管理者) may use it; an access
 // administrator who is not a master and a plain member are answered 404. Synthetic Discord IDs, student IDs and names only.
@@ -60,8 +60,9 @@ afterEach(async () => {
 describe('部署の割り振り', () => {
   it('is for the master administrators only', async () => {
     const chair = await register(ctx, CHAIR, '21000001');
-    // An access administrator by the configured role (総務部), but not a master.
+    // An access administrator (a setter), but not a master.
     const setter = await register(ctx, MEMBER, '21000002', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, MEMBER);
     const member = await register(ctx, OTHER, '21000003', [ROLE_PLANNING]);
 
     expect((await call(chair.sessionToken, 'GET', '/api/assignments')).status).toBe(200);

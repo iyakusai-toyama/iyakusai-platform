@@ -6,7 +6,7 @@ import { StudentIdRoster } from '../../src/server/discord-auth/names.js';
 import { ACCESS_RECORD_MS, AccountError, normalizeStudentId } from '../../src/server/discord-auth/service.js';
 import { AccountStore, migrateFromMinimum } from '../../src/server/discord-auth/store.js';
 import { PasswordHasher } from '../../src/server/login/password.js';
-import { CHAIR, GUILD, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, SHARED_PC } from './helpers.js';
+import { CHAIR, GUILD, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup, SHARED_PC } from './helpers.js';
 
 const code = async (p: Promise<unknown>) => {
   try {
@@ -294,14 +294,15 @@ describe('sessions', () => {
 });
 
 describe('administrators and departments', () => {
-  it('are the chair and members of the configured roles', async () => {
+  it('are the chair and the setters a master chose; a department role makes none (2026-12-11)', async () => {
     const ctx = setup();
     const chair = await register(ctx, CHAIR, '20000001');
     const general = await register(ctx, MEMBER, '21123456', [ROLE_GENERAL_AFFAIRS]);
     const planning = await register(ctx, OTHER, '22123456', [ROLE_PLANNING]);
     expect((await ctx.service.authenticate(chair.sessionToken)).admin).toBe(true);
-    expect(await ctx.service.authenticate(general.sessionToken)).toMatchObject({ admin: true, departments: ['総務部'] });
-    expect(await ctx.service.authenticate(planning.sessionToken)).toMatchObject({ admin: false, departments: ['企画部'] });
+    expect(await ctx.service.authenticate(general.sessionToken)).toMatchObject({ admin: false, departments: ['総務部'] });
+    makeSetters(ctx, OTHER);
+    expect(await ctx.service.authenticate(planning.sessionToken)).toMatchObject({ admin: true, departments: ['企画部'] });
   });
 
   it('come in the organisation order, names outside it after (2026-11-05)', async () => {
