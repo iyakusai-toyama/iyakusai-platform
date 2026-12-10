@@ -95,8 +95,8 @@ services:
 | `SMM_EMAIL_LOGIN_FROM` | メールでのログイン（[app/docs/email-login.md](../app/docs/email-login.md)）。ログインコードを送る受信箱の `id`（`mailbox.json` の `send.mailboxes` にあるもの）。無ければメールでのログインは無効（アドレスの登録だけはできる）。有効にする前に、収集の GAS（`gas/mail/collect_mail.gs`）を 2026-11-30 以降の版に入れ替える |
 | `SMM_CALENDAR_ICAL` | 予定の取り込み用 URL（iCal）。`on`・`off` のどちらかで、未設定なら demo だけ `on`、ほかは `off`。それ以外の値では起動しない。`on` にするときは、前段のプロキシで `/api/calendar/ical/<トークン>.ics` をブラウザ向けの認証の外で統合アプリへ通し、URL にトークンが入るので、プロキシのアクセスログの保存期間と見られる人を決める |
 | `SMM_ASSISTANT_MODE` | `on` で Bot タブを使う（[contracts/bot-front.md](contracts/bot-front.md)）。既定 `off` |
-| `SMM_TEMPORARY_STAFF_RANGE` | 当日だけの臨時スタッフの番号の範囲（`先頭-末尾`、8 桁ずつ、両端を含む）。実在の学籍番号と重ならない範囲を選ぶ。**アカウントのファイルに臨時スタッフがいるのに設定しないと、起動しない** |
-| `SMM_TEMPORARY_STAFF_DISABLED` | `1` で臨時スタッフのログインを止める |
+| `SMM_TEMPORARY_STAFF_RANGE` | 当日だけの臨時スタッフの番号の範囲（`先頭-末尾`、8 桁ずつ、両端を含む）。実在の学籍番号と重ならない範囲を選ぶ。**初めの値**で、マスター管理者が設定 →「登録と臨時スタッフ」で番号帯を一度保存したあとは使わない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。**アカウントのファイルに臨時スタッフがいるのに、効いている番号帯（画面で保存したもの、無ければこの値）から外れると、起動しない** |
+| `SMM_TEMPORARY_STAFF_DISABLED` | `1` で臨時スタッフのログインを止める（画面の番号帯によらない） |
 
 設定が足りない・矛盾しているときは、データを作らず・上書きせずに起動を断ります。
 
@@ -133,8 +133,6 @@ services:
   "guildId": "100000000000000001",
   "bootstrapDiscordUserId": "100000000000000002",
   "excludedSharedDiscordUserIds": ["100000000000000003"],
-  "adminDiscordUserIds": [],
-  "adminRoleIds": [],
   "departmentRoleIds": { "100000000000000020": "総務部" },
   "registrationAudience": "https://app.example.org",
   "memberUrl": "https://bot-host.example.internal:8444/v1/discord/member",
@@ -147,11 +145,20 @@ services:
 }
 ```
 
-- `bootstrapDiscordUserId` は最初のマスター管理者（委員長）。マスター管理者は、設定 →「権限設定者」で権限設定者（権限の管理者）とほかのマスター管理者を選ぶ。選んだ内容は `stateFile` に保存され、一度変えたあとは `bootstrapDiscordUserId` の人も画面から外せる（マスター管理者は 0 人にできない）。`excludedSharedDiscordUserIds` は共用の PC などの個人でない Discord アカウントで、登録させない。
-- `adminDiscordUserIds`・`adminRoleIds` に書いた人・ロールも権限設定者になる。画面からは外せないので、画面で選ぶ運用にするときは空にする。
+- `bootstrapDiscordUserId` は最初のマスター管理者（委員長）。マスター管理者は、設定 →「権限設定者」で権限設定者（権限の管理者）とほかのマスター管理者を選ぶ。選んだ内容は `stateFile` に保存され、一度変えたあとは `bootstrapDiscordUserId` の人も画面から外せる（マスター管理者は 0 人にできない）。
+- `adminDiscordUserIds`・`adminRoleIds`（ID・ロールで権限設定者にする。画面から外せなかった）は、2026-12-11 から読まない。キーが残っていても起動し、中身が空でなければ起動のログに 1 行出す。マスター管理者がいなくなって誰も設定を開けないときは、救済のコマンド（下の「権限設定者の救済」）でだれかをマスター管理者に戻す。
+- `excludedSharedDiscordUserIds`（共用の PC などの個人でない Discord アカウント。登録もログインもさせない。Bot ホストの登録の `site.json` の `sharedAccountIds` にも別に同じ役目の一覧がある）と `bulkRegistrationUntil`（一括登録の受付の終わり）は**初めの値**。マスター管理者が設定 →「登録と臨時スタッフ」で一度保存したあとは、`stateFile` と同じフォルダの `auth-settings.json` が効き、ここを変えても効かない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。
 - `departmentRoleIds` は Discord のロール ID → 部署名の**初めの値**。マスター管理者が設定 →「ロールと部署」で一度保存したあとは、`stateFile` と同じフォルダの `department-roles.json` が効き、ここを変えても効かない。`department-roles.json` が壊れて読めないときは、ここの値で動き、画面に理由を出す（[app/docs/department-roles.md](../app/docs/department-roles.md)）。
 - `namesFile` は委員の氏名の名簿の**初めの値**。マスター管理者が設定 →「委員の氏名」で一度保存したあとは、`stateFile` と同じフォルダの `member-names.json` が効き、このファイルを直しても効かない（最初に画面で保存するとき、このファイルの名前をすべて写してから変える）。`member-names.json` が壊れて読めないときは、ここの名前で動き、画面に理由を出す（[app/docs/member-names.md](../app/docs/member-names.md)）。
 - 知らない項目があると起動を断ります。ほかに `sessionDays`・`memberGraceHours`・`memberCacheMinutes` で、ログインの期間・Bot ホストに届かないときの猶予・参加の確認を使い回す時間を変えられます。
+
+権限設定者の救済（2026-12-11）：マスター管理者がいなくなって誰も設定を開けないとき、利用登録を済ませた委員をマスター管理者に戻します（1 行で流す）。
+
+```sh
+docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-master /data/accounts/accounts.json <Discord ID> && docker restart <コンテナ名>
+```
+
+コマンドはアカウントのファイルを読むだけで依頼を置き、アプリが起動のときにアカウントのファイルを写してから戻します（動いているアプリが書くファイルを外から書き換えない）。アカウントが無い・登録の途中・サーバーを抜けた人には理由を出して何もしません。確かめ方と仕組みは [app/docs/auth-settings.md](../app/docs/auth-settings.md) §4。
 
 会計のマスターシート（[app/docs/books.md](../app/docs/books.md) §3）を使うとき：
 
@@ -236,9 +243,9 @@ services:
 docker exec <コンテナ名> node dist/server/ops/backup.js
 ```
 
-`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
+`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
 
-戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。
+戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。`accounts/accounts.json` と `accounts/auth-settings.json` は一緒に戻します（画面で保存した臨時スタッフの番号帯で `accounts.json` を確かめるため）。
 
 ## 6. GAS の設置
 
@@ -281,6 +288,7 @@ GAS は 3 つあります。どれも Gmail・ドライブに対して読むか�
 6. 前の版へ戻すときは、Bot の `config.toml` の `[kiban]` の `sources` に、戻す先の版が知らない値（例：`"decisions"`）が無いかを先に見る。あれば外して Bot を再起動してから戻す。統合アプリは知らない `sources` を 401 で断るので、残したまま戻すと、物品・受信箱の写しまで Bot に届かなくなる。新しい保存ファイルは前の版では使われないが、消さずに残せば、もう一度新しい版にしたときにそのまま使える。
 7. ロールと部署の対応表を画面で保存したあと（2026-12-07〜）に、それより前の版へ戻すと、`department-roles.json` は読まれず、`discord-auth.json` の `departmentRoleIds` で部署が決まる（画面で変えた対応は効かなくなる）。戻す前に画面の対応を `departmentRoleIds` に書き写す。ファイルは消さずに残す（新しい版にしたときにそのまま効く）。
 8. 委員の氏名を画面で保存したあと（2026-12-07〜）に、それより前の版へ戻すと、`member-names.json` は読まれず、`namesFile` の名前に戻る（画面で直した名前は効かなくなる）。戻す前に画面の名前を `namesFile` に書き写す。ファイルは消さずに残す。
+9. 登録と臨時スタッフ（2026-12-11〜）を画面で保存したあとに、それより前の版へ戻すと、`auth-settings.json` は読まれず、一括登録の受付・共用アカウントは `discord-auth.json`、臨時スタッフの番号帯は `SMM_TEMPORARY_STAFF_RANGE` に戻る。`adminDiscordUserIds`・`adminRoleIds` もまた読まれる。**番号帯を画面で変えていて臨時スタッフのアカウントがあるときは、戻す前に `SMM_TEMPORARY_STAFF_RANGE` を画面の番号帯にそろえる**（外れたアカウントがあると前の版は起動しない）。ファイルは消さずに残す。
 
 物品画面のファイルを変えた更新では、Service Worker のキャッシュの名前を新しくしてください。古い画面が端末に残ります。
 
