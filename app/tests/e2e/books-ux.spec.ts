@@ -55,7 +55,9 @@ test('one year across 会計: the payments screen follows the year chosen in the
 
   await page.getByTestId('books-section-payments').click();
   const payments = page.getByTestId('accounting');
-  await expect(payments.getByRole('heading', { level: 2 })).toHaveText('入金確認');
+  // The screen's own title. Once the list is in, the detail side shows its placeholder heading too (請求か入金を選択,
+  // the same h2 as the other lists' placeholders), so the title is the heading of the screen's head.
+  await expect(payments.locator('.pay-head').getByRole('heading', { level: 2 })).toHaveText('入金確認');
   const paymentsYear = payments.locator('.pay-year select');
   await expect(paymentsYear).toHaveValue(String(thisYear - 2));
   await paymentsYear.selectOption(String(thisYear));
