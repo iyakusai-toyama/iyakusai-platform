@@ -51,6 +51,10 @@ export function botOrgDepartments(units: readonly AssignmentUnit[], keys: Readon
   const at = ordered.findIndex((u) => u.id === yakuin?.id);
   if (at > 0) ordered.unshift(...ordered.splice(at, 1));
   const out: Omit<BotOrgDepartment, 'order'>[] = ordered.map((u) => {
+    // The Bot files a task with no department under yakuin and refuses a list where it is retired or placed under a
+    // unit, so 役員会 always goes as in use and on top, even after a year's organisation switched it off (the 2026 and
+    // 2027 buttons do).
+    if (keys.get(u.id) === YAKUIN_KEY) return { key: YAKUIN_KEY, name: u.name, parent: null, retired: false };
     const parent = u.parentId !== null ? byId.get(u.parentId) : undefined;
     return { key: keys.get(u.id)!, name: u.name, parent: parent ? keys.get(parent.id)! : null, retired: u.retired || parent?.retired === true };
   });

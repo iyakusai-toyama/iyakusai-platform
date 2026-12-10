@@ -189,32 +189,32 @@ describe('the list for the Bot', () => {
     expect(botOrgDepartments([], new Map())).toEqual([{ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: false }]);
   });
 
-  it('keeps yakuin first and once when 役員会 is retired, renamed or put under a 部', () => {
+  it('keeps yakuin first, once, in use and on top when 役員会 is retired, renamed or put under a 部', () => {
     preset('2026');
     create('役員会');
     const yakuin = unitNamed('役員会');
     store.updateUnit(yakuin.id, { retired: true }, ACTOR, AT, store.version());
     let all = list();
-    expect(all[0]).toEqual({ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: true });
+    expect(all[0]).toEqual({ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: false });
     expect(all.filter((d) => d.key === 'yakuin')).toHaveLength(1);
     expect(all.slice(1)).toEqual(BOT_DEPARTMENTS.slice(1).map((d, i) => ({ ...d, order: i + 1 })));
 
     store.updateUnit(yakuin.id, { retired: false, name: '役員会議' }, ACTOR, AT, store.version());
     store.updateUnit(yakuin.id, { parentId: unitNamed('総務部').id }, ACTOR, AT, store.version());
     all = list();
-    expect(all[0]).toEqual({ key: 'yakuin', name: '役員会議', parent: 'soumu', order: 0, retired: false });
+    expect(all[0]).toEqual({ key: 'yakuin', name: '役員会議', parent: null, order: 0, retired: false });
     expect(all.filter((d) => d.key === 'yakuin')).toHaveLength(1);
     expect(all).toHaveLength(10);
   });
 
-  it('keeps yakuin (retired) when a year’s organisation is chosen again, since neither list has 役員会', () => {
+  it('still sends yakuin as in use when a year’s organisation switches 役員会 off, since neither list has it', () => {
     preset('2026');
     create('役員会');
     preset('2026');
     expect(unitNamed('役員会').retired).toBe(true);
-    expect(list()[0]).toEqual({ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: true });
+    expect(list()[0]).toEqual({ key: 'yakuin', name: '役員会', parent: null, order: 0, retired: false });
     preset('2027');
-    expect(list()[0]).toMatchObject({ key: 'yakuin', retired: true });
+    expect(list()[0]).toMatchObject({ key: 'yakuin', retired: false });
     expect(keyOf('役員会')).toBe('yakuin');
   });
 
