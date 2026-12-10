@@ -253,7 +253,8 @@ class CoverageTests(unittest.TestCase):
 
     def test_same_names_keep_the_current_tuple(self):
         self.assertEqual(C.org_digests(dict(BUILTIN_ITEMS)), self.BUILTIN_DIGESTS)
-        self.assertEqual(C.ORG_DIGESTS, self.BUILTIN_DIGESTS)      # 写しが無い試験の環境
+        # 名前が同じなら、組み込みのタプルそのもの(並びを変えない)。写しがあるときは子プロセスの試験で見る
+        self.assertIs(C.org_digests(dict(BUILTIN_ITEMS)), C._BUILTIN_ORG_DIGESTS)
 
     def test_a_new_table_is_root_then_heads_then_sections(self):
         table = dict(BUILTIN_ITEMS)

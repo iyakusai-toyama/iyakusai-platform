@@ -16,6 +16,7 @@ import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -112,6 +113,11 @@ class SyncOrgTests(unittest.TestCase):
                                         key_file=Path("/unused"), sources=K.APP_SOURCES)
         self.org_answer = response()
         self.org_calls = 0
+        # 「今動いている表」は組み込みの 10 件に固定する(試験を流す機械に写しがあっても結果を変えない)
+        for name, value in (("DEPARTMENTS", dict(BUILTIN_ITEMS)), ("RETIRED_DEPARTMENTS", {})):
+            patcher = mock.patch.object(K, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
