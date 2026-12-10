@@ -200,7 +200,7 @@ interface Candidate {
 
 ## 5. 画面（アプリ）
 
-- 機能タブの「Bot」。物品画面（`app/src/rental-web/index.html`）のタブも同じにする（[ui-guidelines.md](../ui-guidelines.md) §2・§8）。物品画面を変えたら、Service Worker のキャッシュの名前を新しくし、物品のブラウザの試験も流し直す。
+- 機能タブの「Bot」。物品画面（`app/src/rental-web/index.html`）のタブも同じにする（[ui-guidelines.md](../ui-guidelines.md) §2・§8）。物品画面を変えたら、物品のブラウザの試験も流し直す（Service Worker のキャッシュの名前は、2026-12-11 からビルドが物品画面のファイルの中身から付ける＝手で変えない）。
 - Bot の中は、質問・文書・メール・リマインド・タスク候補。使えないもの（meta の features が false）は理由を表示する（タブは隠さない）。
 - 質問：入力すると先に「似た質問」（§3-3 の similar）を出し、過去の回答を開ける。送ると進み具合（2〜3 秒ごとに取得）→ 回答・出典・Discord へのリンク。下に「最近の質問（全員）」。
 - 文書：種類・内容・形式・資料の参照・モデル → 結果の本文とダウンロード。メールは、文書の種類 `mail` を使う。

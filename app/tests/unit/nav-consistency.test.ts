@@ -4,6 +4,7 @@ import { DomUtils, parseDocument } from 'htmlparser2';
 import type { Element, Node } from 'domhandler';
 import { describe, expect, it } from 'vitest';
 import { buildNav, NAV_LAYOUT, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
+import { rentalShellAssets, rentalShellCacheName } from '../../src/server/pwa/rental-shell-cache.js';
 
 // The modules are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
 // HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, or they drift
@@ -139,13 +140,14 @@ describe('module tabs on every screen', () => {
     }
   });
 
-  it('the rental screen bumps its service worker cache to a name no earlier release or parallel branch used, and keeps nav.js offline', () => {
-    // The app's one worker since 2026-12-04 (it was src/rental-web/sw.js).
+  it('the rental screen keeps nav.js offline, and the build names its cache from the kept files: no name an earlier release used', () => {
+    // The app's one worker since 2026-12-04 (it was src/rental-web/sw.js). Since 2026-12-11 the build names the cache
+    // from the kept files (tests/unit/pwa-rental-shell-cache.test.ts); the names below were given by hand until then.
     const worker = read('src/pwa/sw.js');
-    const cache = /const CACHE = '([^']+)'/.exec(worker)![1];
-    expect(worker).toContain("'/rental/nav.js'");
+    expect(rentalShellAssets(worker)).toContain('/rental/nav.js');
+    const cache = rentalShellCacheName(worker, resolve(ROOT, 'src/rental-web'));
     // The prefix is how sw.js deletes old shells on activate; a reused name would keep phones on the old tabs.
-    expect(cache).toMatch(/^iyakusai-rental-shell-/);
+    expect(cache).toMatch(/^iyakusai-rental-shell-[0-9a-f]{16}$/);
     expect([
       'iyakusai-rental-shell-20261013-v5',
       'iyakusai-rental-shell-20261014-v6',
@@ -180,6 +182,8 @@ describe('module tabs on every screen', () => {
       'iyakusai-rental-shell-20261207-v35-wording2',
       'iyakusai-rental-shell-20261207-v36-wording',
       'iyakusai-rental-shell-20261208-v37-wording3',
+      // The last name given by hand (2026-12-08 to 12-11).
+      'iyakusai-rental-shell-20261208-v38-logs',
     ]).not.toContain(cache);
   });
 });
