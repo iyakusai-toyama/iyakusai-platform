@@ -12,7 +12,7 @@ import { syntheticPng } from '../../src/server/line/inbound-media.js';
 import { SIGN_IN_MAIL_SUBJECT, SIGN_IN_MAIL_TEXT } from '../../src/server/mailbox/restricted.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
-import { CHAIR, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from '../discord-auth/helpers.js';
+import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup } from '../discord-auth/helpers.js';
 import { ADM, COLLECTOR, CONTACT, ingest, ingestHeaders, ingestPath, OUTSIDE, PERSONAL, rawMail, SPONSOR, testMailboxConfig } from './helpers.js';
 
 // The committee mailbox inside the unified app (Discord login), over HTTP on loopback.
@@ -240,6 +240,7 @@ describe('reading and handling mail', () => {
     const chair = await signIn(CHAIR, '21000001');
     const member = await signIn(MEMBER, '21000002');
     const other = await signIn(OTHER, '21000003', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, OTHER);
     await put(rawMail({ messageId: 'c@partner.example', to: SPONSOR, cc: ADM }));
     const id = (await call('GET', '/api/inbox', { cookie: member.cookie })).json.items[0].threadId;
     const receiptId = (await call('GET', `/api/threads/${id}`, { cookie: member.cookie })).json.receipts[0].receiptId;

@@ -15,6 +15,7 @@ import { LoginActivityPanel } from './LoginActivityPanel';
 import { LoginEmailPanel } from './LoginEmailPanel';
 import { MailAccessPanel } from './MailAccessPanel';
 import { MemberNamesPanel } from './MemberNamesPanel';
+import { RegistrationSettingsPanel } from './RegistrationSettingsPanel';
 import { RentalAccessPanel } from './RentalAccessPanel';
 import { RolloverPanel } from './rollover/RolloverPanel';
 import { SignaturePanel } from './SignaturePanel';
@@ -36,7 +37,7 @@ import { partHelp } from './settingsHelp';
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'roles', 'names', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'login', 'system', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -159,6 +160,8 @@ export function SettingsView({
           ...(discord ? [{ key: 'roles', group: 'ops', label: 'ロールと部署', body: <DepartmentRolesPanel onAvailable={report('roles')} />, listedWhenKnown: true } as Part] : []),
           // 委員の氏名 (2026-12-07): the same masters only (names are personal data); others are answered 404 and never see it.
           ...(discord ? [{ key: 'names', group: 'ops', label: '委員の氏名', body: <MemberNamesPanel onAvailable={report('names')} />, listedWhenKnown: true } as Part] : []),
+          // 登録と臨時スタッフ (2026-12-11): the same masters only; others are answered 404 and never see it.
+          ...(discord ? [{ key: 'registration', group: 'ops', label: '登録と臨時スタッフ', body: <RegistrationSettingsPanel onAvailable={report('registration')} />, listedWhenKnown: true } as Part] : []),
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
           // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),

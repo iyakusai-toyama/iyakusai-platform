@@ -9,30 +9,30 @@ const roleOf = (ctx: ReturnType<typeof setup>, loginId: string) => ctx.service.a
 const refused = (fn: () => void, code: AccessManagerError['code']) => expect(fn).toThrow(expect.objectContaining({ code }));
 
 describe('masters and setters', () => {
-  it('start with the chair as the only master; a department role of the configuration still makes a setter', async () => {
+  it('start with the chair as the only master; a department role makes no setter (the configuration lists are not read since 2026-12-11)', async () => {
     const ctx = setup();
     const chair = await register(ctx, CHAIR, '21000001');
     const member = await register(ctx, MEMBER, '21000002');
     const other = await register(ctx, OTHER, '21000003', [ROLE_GENERAL_AFFAIRS]);
     expect((await ctx.service.authenticate(chair.sessionToken)).admin).toBe(true);
     expect((await ctx.service.authenticate(member.sessionToken)).admin).toBe(false);
-    expect((await ctx.service.authenticate(other.sessionToken)).admin).toBe(true);
+    expect((await ctx.service.authenticate(other.sessionToken)).admin).toBe(false);
     expect(ctx.service.isMasterAccount(CHAIR)).toBe(true);
     expect(ctx.service.isMasterAccount(OTHER)).toBe(false);
     const overview = ctx.service.accessManagers();
     expect(overview.version).toBe(0);
-    expect(overview.people.map((p) => [p.initialLoginId, p.role, p.byConfig])).toEqual(
+    expect(overview.people.map((p) => [p.initialLoginId, p.role])).toEqual(
       expect.arrayContaining([
-        [chair.initialLoginId, 'master', false],
-        [member.initialLoginId, 'none', false],
-        [other.initialLoginId, 'none', true],
+        [chair.initialLoginId, 'master'],
+        [member.initialLoginId, 'none'],
+        [other.initialLoginId, 'none'],
       ]),
     );
     expect(ctx.store.read((s) => s.accessManagers)).toBeUndefined();
   });
 
   it('let a master choose setters and masters, who take effect at once', async () => {
-    const ctx = setup({ config: { adminRoleIds: [] } });
+    const ctx = setup();
     const chair = await register(ctx, CHAIR, '21000001');
     const member = await register(ctx, MEMBER, '21000002');
     const other = await register(ctx, OTHER, '21000003');
@@ -81,5 +81,9 @@ describe('masters and setters', () => {
     expect(() => validateAccountState({ ...base, accessManagers: { ...valid.accessManagers, masters: [] } })).toThrow();
     expect(() => validateAccountState({ ...base, accessManagers: { ...valid.accessManagers, setters: [CHAIR] } })).toThrow();
     expect(() => validateAccountState({ ...base, accessManagers: { ...valid.accessManagers, masters: ['chair'] } })).toThrow();
+    // A master made again by the operator's tool is marked so (2026-12-11); nothing else is.
+    const restored = { ...valid.accessManagers, history: [{ at: 1, actor: MEMBER, target: MEMBER, before: 'none' as const, after: 'master' as const, via: 'restore' as const }] };
+    expect(() => validateAccountState({ ...base, accessManagers: restored })).not.toThrow();
+    expect(() => validateAccountState({ ...base, accessManagers: { ...restored, history: [{ ...restored.history[0]!, via: 'screen' }] } })).toThrow();
   });
 });
