@@ -59,6 +59,8 @@ describe('condition 1: the departments of production give the same order as befo
 
     expect(store.departmentOrder()).toEqual(ORDER_2026);
     expect(ORDER_2026).toEqual([...BUILTIN_DEPARTMENT_ORDER]);
+    // The same even if 役員会 held no yakuin: the stand-in leads and the real one is not listed twice.
+    expect(departmentNamesInUse(units, null)).toEqual(ORDER_2026);
 
     stop = followDepartmentOrder(store);
     expect(departmentOrderFromAssignments()).toEqual(ORDER_2026);
