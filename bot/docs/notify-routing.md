@@ -50,6 +50,7 @@ Bot の投稿の箇所は、`grep` で `.send(`・`send_message`・`channel.send
 | リマインドの停止のお知らせ（登録者への DM） | チャンネルではなく本人への DM | `reminders.py` の `_abandon` |
 | コマンド・ボタンへの返事（ephemeral を含む） | 利用者への返事。送り先は応答先そのもの | 各 `*_cog.py`・`task_cog.py` |
 | 編集・削除の記録（`edit_watch`） | 投稿しない（ファイルに書くだけ） | `edit_watch.py` |
+| 期限と見張りの知らせ（2026-12-11） | 送り先は `[kiban] watch_channel_id`（省略なら投稿しない）。`[notify]` に入れると、前の版の Bot に戻したとき知らない種類で起動が止まるため、止まっても kiban の同期だけで済む `[kiban]` に置いた | `kiban_cog.py` の `watch_once` |
 
 ## 試したこと
 

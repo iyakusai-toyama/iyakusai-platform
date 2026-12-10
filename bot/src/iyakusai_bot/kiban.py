@@ -63,6 +63,10 @@ CLIENT = "iyakusai-bot-datasource"
 API_PATH = "/v1/bot/datasource"
 # 部局の表(2026-12-10)。同じ署名と鍵で GET・本文は空。アプリが古い版・割り振りが無効なら 404
 ORG_PATH = "/v1/bot/org"
+# 期限と見張り(2026-12-11)。同じ署名と鍵で POST。AI の健康と投稿した知らせを渡し、今出す知らせを受け取る。
+# アプリが古い版なら 404(何もしない)
+WATCH_PATH = "/v1/bot/watch"
+WATCH_MAX_DELIVERED = 20
 # 既定の要求(物品・受信箱)。2026-11-03: 決定・変更(decisions)は KNOWN_SOURCES にだけ入れ、
 # 既定の要求には入れない(アプリが未対応のとき 401 で物品・受信箱まで止まるため)。
 APP_SOURCES = ("rental", "mailbox")
@@ -95,8 +99,11 @@ class KibanSettings:
     sources: tuple[str, ...] = APP_SOURCES
     interval_sec: int = 300
     timeout_sec: int = 20
+    # 期限と見張りの知らせ(2026-12-11)を投稿するチャンネル(#システム課only)。省略なら投稿しない(AI の健康の報告だけ)
+    watch_channel_id: int | None = None
 
-    _KEYS = {"enabled", "tasks", "app_url", "key_file", "ca_file", "sources", "interval_sec", "timeout_sec"}
+    _KEYS = {"enabled", "tasks", "app_url", "key_file", "ca_file", "sources", "interval_sec", "timeout_sec",
+             "watch_channel_id"}
 
     @classmethod
     def from_mapping(cls, raw, *, shared_roots: Iterable[Path | None] = ()) -> "KibanSettings":
@@ -150,8 +157,11 @@ class KibanSettings:
             raise KibanConfigError("kiban: timeout_sec は 1〜120 の整数で指定してください")
         if not tasks and not app_url:
             raise KibanConfigError("kiban: tasks も app_url も無効です(写すものがありません)")
+        watch_channel = raw.get("watch_channel_id")
+        if watch_channel is not None and (type(watch_channel) is not int or not 1 <= watch_channel < 2**63):
+            raise KibanConfigError("kiban: watch_channel_id は Discord のチャンネル ID(整数)で指定してください")
         return cls(enabled=True, tasks=tasks, app_url=app_url, key_file=key_file, ca_file=ca_file,
-                   sources=sources, interval_sec=interval, timeout_sec=timeout)
+                   sources=sources, interval_sec=interval, timeout_sec=timeout, watch_channel_id=watch_channel)
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -299,6 +309,45 @@ def fetch_org(settings: KibanSettings, key: bytes):
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise KibanFetchError("応答が JSON ではない") from None
+
+
+def fetch_watch(settings: KibanSettings, key: bytes, report: dict):
+    """期限と見張り(POST /v1/bot/watch・2026-12-11)。AI の健康と投稿した知らせの ID を渡し、今出す知らせを受け取る。
+
+    返すのは形の正しい知らせだけ([{id, level, text}])。アプリが未対応(404)なら None。
+    ほかの失敗は KibanFetchError(短い理由だけ)。転送に従わない・https・私設 CA・タイムアウトは fetch_org と同じ。
+    """
+    body = json.dumps(report, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    headers = {**signed_headers(key, body, path=WATCH_PATH), "Content-Type": "application/json", "Accept": "application/json"}
+    req = urllib.request.Request(settings.app_url + WATCH_PATH, data=body, method="POST", headers=headers)
+    handlers: list = [_NoRedirect()]
+    if settings.app_url.startswith("https://"):
+        ctx = ssl.create_default_context(cafile=str(settings.ca_file) if settings.ca_file else None)
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    try:
+        with urllib.request.build_opener(*handlers).open(req, timeout=settings.timeout_sec) as resp:
+            if resp.status != 200:
+                raise KibanFetchError(f"応答 {resp.status}")
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    except KibanFetchError:
+        raise
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise KibanFetchError("署名が拒否された(鍵・時刻のずれを確認)" if e.code == 401 else f"応答 {e.code}") from None
+    except (urllib.error.URLError, OSError, ssl.SSLError) as e:
+        raise KibanFetchError(f"接続できない({type(e).__name__})") from None
+    except http.client.HTTPException as e:
+        raise KibanFetchError(f"応答が途中で壊れた({type(e).__name__})") from None
+    try:
+        data = json.loads(raw[:MAX_RESPONSE_BYTES].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise KibanFetchError("応答が JSON ではない") from None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("notices"), list):
+        raise KibanFetchError("応答の形式が契約と違う(watch)")
+    return [{"id": n["id"], "level": n.get("level"), "text": n["text"][:1900]} for n in data["notices"][:WATCH_MAX_DELIVERED]
+            if isinstance(n, dict) and isinstance(n.get("id"), str) and re.fullmatch(r"[A-Za-z0-9:._-]{1,160}", n["id"])
+            and isinstance(n.get("text"), str) and n["text"].strip()]
 
 
 def check_snapshot(data) -> dict:
@@ -783,6 +832,21 @@ class KibanSync:
             last = _last_success(path) if path.exists() else "-"
             out.append(f"| {s.label} | `kiban/{s.file}` | {s.status} | {last} | {_one_line(s.note)} |")
         _write(self.dir / STATUS_FILE, "\n".join(out) + "\n")
+
+    # 期限と見張り(2026-12-11)。試験では差し替える
+    fetch_watch = staticmethod(fetch_watch)
+
+    def watch(self, delivered: Iterable[str], posting: bool):
+        """AI の健康(ai_health)と投稿した知らせの ID をアプリに渡し、今出す知らせを受け取る。
+
+        posting: 知らせの送り先がある(アプリの画面に「送る・送らない」を出すため)。
+        アプリ連携が無い・アプリが未対応(404)なら None。失敗は KibanFetchError。
+        """
+        if not self.settings.app_url or self.key is None:
+            return None
+        from . import ai_health
+        report = {"ai": ai_health.report(), "posting": bool(posting), "delivered": list(delivered)[:WATCH_MAX_DELIVERED]}
+        return self.fetch_watch(self.settings, self.key, report)
 
 
 def remove_kiban(mirror_dir: Path) -> bool:

@@ -80,6 +80,7 @@ import { OrganizationsStore } from './organizations/store.js';
 import { defaultSourceYear } from '../shared/rollover.js';
 import { jstDate } from '../shared/calendar.js';
 import { SystemStatus } from './ops/system-status.js';
+import { WatchService, type TlsTarget } from './ops/watch.js';
 
 // Server composition from a validated configuration (used by main.ts and by tests that exercise
 // the real production composition). Nothing here listens or installs signal handlers.
@@ -564,6 +565,15 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     ],
   });
 
+  // 設定 › 期限と見張り (2026-12-11): its files beside the notice board (the mail folder in production, so the app's
+  // backup carries them). The certificates watched are those of the Bot host's routes the app reaches over https.
+  const tlsTargets: TlsTarget[] = [];
+  if (discord) tlsTargets.push({ label: 'ログインの確認', url: discord.config.memberUrl }, { label: 'ログインの確認', url: discord.config.registrationDmUrl });
+  if (config.tasks.mode === 'on') tlsTargets.push({ label: 'タスクと Bot タブ', url: config.tasks.serviceUrl });
+  if (config.mailbox?.line) tlsTargets.push({ label: '公式LINE の受け口', url: config.mailbox.line.receiver.url });
+  const publicOrigin = config.auth.mode === 'discord' && config.auth.publicOrigin.startsWith('https://') ? config.auth.publicOrigin : null;
+  const watch = new WatchService({ dir: decisionsDir, tlsTargets, backupDir: process.env.BACKUP_OUT_DIR ?? '/backups', link: publicOrigin ? `${publicOrigin}/#/settings/watch` : null });
+
   const app = await buildApp({
     store,
     staticDir: config.staticDir,
@@ -578,6 +588,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     calendar,
     availability,
     systemStatus,
+    watch,
     botDatasourceKey: config.botDatasourceKey,
     decisions,
     demoBooks,

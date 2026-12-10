@@ -5,6 +5,8 @@ Bot の `/ask` が、統合アプリの**物品貸出の台帳**と**メール�
 
 2026-12-10 から、Bot のタスクの部局（タグ）の表を取る別の口 `GET /v1/bot/org` もあります（§6）。鍵と署名は同じですが、`sources` の仕組みとは別の経路です。
 
+2026-12-11 から、期限と見張りの口 `POST /v1/bot/watch` もあります（§7）。鍵と署名は同じです。この口だけは、Bot の報告（AI の健康と投稿した知らせの印）をアプリの `watch-state.json` に書きます。ほかのデータは変えません。
+
 `/ask` の答えは Discord で委員全員に見える前提です。そのうえで、物品は**メモ欄を含めて**、メールは**対応状況（状態・担当・ラベル・メモ・タスクとのつながり）を含めて**渡します。メールの本文とアドレスは渡しません（§3）。
 
 ## 1. 経路と認証
@@ -175,3 +177,60 @@ Bot ホスト ─ GET /v1/bot/org（svc-auth/v1・client "iyakusai-bot-datasourc
 追加の設定は要らない。`SMM_BOT_DATASOURCE_KEY_FILE` があり、部署の割り振りが動いていれば、入れ替えたときから口がある。保存ファイルに `unit_keys` の表が足され、そのとき全部の部署にキーが付く（版番号・履歴は動かない）。古い版に戻しても、この表は読まれないだけで、割り振りはそのまま開ける。
 
 実装：`app/src/server/datasource/bot-datasource.ts`（統合アプリ・署名の検査と `/v1/bot/datasource`）、`app/src/server/datasource/bot-org.ts`（`/v1/bot/org`）・`app/src/shared/assignments.ts`（並びの規則 `departmentList`）、`app/src/server/assignments/unit-keys.ts`・`store.ts`（キー）、`app/src/server/decisions/bot.ts`（決定事項の応答）、`bot/src/iyakusai_bot/kiban.py`（Bot）。
+
+## 7. 期限と見張り `POST /v1/bot/watch`（2026-12-11）
+
+統合アプリの「設定 › 期限と見張り」（[app/docs/watch.md](../../app/docs/watch.md)）のための口です。Bot が自分の AI（Claude）の健康と、投稿した知らせの ID を渡し、今出す知らせを受け取って #システム課only に投稿します。アプリは Discord に直接書きません。
+
+### 経路と認証
+
+```text
+Bot ホスト（kiban の同期のたび・5 分ごと）
+  ─ POST /v1/bot/watch（svc-auth/v1・client "iyakusai-bot-datasource"）→ 統合アプリ
+  ← JSON（今出す知らせ）
+Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し、投稿した ID をすぐ同じ口で返す
+```
+
+- 鍵・client・actor（空）・時刻のずれ（30 秒）・nonce（1 回限り。§1・§6 と共有）・`Origin` などの扱いは §1 と同じ。署名の正規文字列は §1 と同じ形で、パスが `/v1/bot/watch`。
+- 本文の上限は 4 KB。形が違う本文は、署名の違いと同じ 401。
+- ログインの関門は、`/v1/bot/datasource` と同じくサーバー間の口として通す（`app/src/server/http/app.ts` の `serverToServerPaths`）。
+
+### 要求
+
+```jsonc
+{
+  "ai": {                                   // まだ記録が無ければ null
+    "lastOkAt": "2026-12-11T01:00:00Z",     // 最後に答えた時刻（無ければ null）
+    "lastFailure": { "at": "2026-12-11T01:03:00Z", "kind": "auth" },  // auth・limit・timeout・other（無ければ null）
+    "failingSince": "2026-12-11T01:02:00Z", // 最後に答えてから、認証切れか種類の分からない失敗が最初に起きた時刻（無ければ null）
+    "failures": 2                           // その回数（0 以上の整数）
+  },
+  "posting": true,                          // 送り先がある（画面に「送る・送らない」を出すため）
+  "delivered": ["dl:ext:d-0123456789ab:2027-01-10:30"]   // 前の報告のあとに投稿した知らせの ID（20 件まで・重複なし）
+}
+```
+
+- キーは `ai`・`posting`・`delivered` の 3 つちょうど。時刻は ISO 8601。アプリより先の時刻は今として扱う。
+- アプリが出していない ID を `delivered` に入れても無視する。
+
+### 応答（200）
+
+```jsonc
+{
+  "version": 1,
+  "generatedAt": "2026-12-11T01:05:00.000Z",
+  "notices": [
+    { "id": "dl:ext:d-0123456789ab:2027-01-10:30", "level": "warn", "text": "【期限まで 30 日以内】…" }
+  ]
+}
+```
+
+- `notices` は今出す知らせ（10 件まで。まだ投稿の報告が無いもの）。`id` は `[A-Za-z0-9:._-]` で 160 文字まで。同じ知らせは同じ ID を持つ。`level` は `ok`・`warn`・`alert`。`text` は 600 文字まで。
+- 知らせの中身（いつ何を出すか）は [app/docs/watch.md](../../app/docs/watch.md) の「知らせ」。人・メール・Discord ID は入らない。外の期限のメモも入らない。
+
+### 無いとき・古い版に戻したとき
+
+- 鍵が無い構成・Discord ログインでない構成では、この口は無い（404）。アプリをこの口が無い版に戻しても 404 になり、Bot は何もしない（物品・受信箱・決定・部局の表の写しは止まらない）。
+- Bot をこの口に対応する前の版に戻すときは、先に `config.toml` の `[kiban] watch_channel_id` を消す（前の版は知らない項目を断り、kiban の同期を止める）。
+
+実装：`app/src/server/datasource/bot-watch.ts`（口）、`app/src/server/ops/watch.ts`・`watch-checks.ts`・`watch-store.ts`（項目・知らせ・保存）、`bot/src/iyakusai_bot/kiban.py`（`fetch_watch`・`KibanSync.watch`）・`kiban_cog.py`（投稿）・`ai_health.py`（AI の健康）。
