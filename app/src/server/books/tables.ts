@@ -3,6 +3,7 @@ import { CASH_SCHEMA, CASH_TABLES } from './cash/schema.js';
 import { CLAIMS_SCHEMA } from './claims/schema.js';
 import { FILEBOX_SCHEMA, FILEBOX_TABLES } from './filebox/schema.js';
 import { LEDGER_SCHEMA, LEDGER_TABLES } from './ledger/schema.js';
+import { STATEMENTS_SCHEMA, STATEMENTS_TABLES } from './statements/schema.js';
 import { YAYOI_LEDGER_SCHEMA, YAYOI_LEDGER_TABLES } from './yayoi-ledger/schema.js';
 
 // The tables each part of the books adds to books.sqlite3 (2026-12-03, P0a), so a part does not touch store.ts.
@@ -21,6 +22,7 @@ export const BOOKS_MODULE_SCHEMAS: readonly string[] = [
   CASH_SCHEMA, // 現金出納帳・金庫 (cash/, 担当 B)
   YAYOI_LEDGER_SCHEMA, // 弥生との往復・版 '2' (yayoi-ledger/, 担当 P1y)
   ACCOUNT_NOTES_SCHEMA, // 科目の説明 (accounts/, 2026-12-11)
+  STATEMENTS_SCHEMA, // 口座：明細から記帳 (statements/, 第 2 弾・要件 C)
 ];
 
 /**
@@ -40,4 +42,5 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   ...CASH_TABLES, // 現金出納帳・金庫
   ...YAYOI_LEDGER_TABLES, // 弥生との往復・版 '2'
   ...ACCOUNT_NOTES_TABLES, // 科目の説明
+  ...STATEMENTS_TABLES, // 口座：明細から記帳
 ];
