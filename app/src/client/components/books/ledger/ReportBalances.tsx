@@ -46,7 +46,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
               <ReportDayField label="この日の終わり" value={r.asOf} onChange={setAsOf} testId="ledger-rep-asof" />
             </div>
             {r.balances.length === 0 ? (
-              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>
+              <p className="hint">口座（現金・預金）の科目がまだありません。「設定」で口座の印を付けた科目を追加してください。</p>
             ) : (
               <table className="books-table" data-testid="ledger-rep-balances">
                 <caption className="sr-only">{`${r.asOf} の終わりの口座ごとの残高`}</caption>

@@ -19,7 +19,7 @@ import './claims-refund.css';
 // 返金先 (2026-12-03, 担当 A): where a member's claims are paid back — by transfer to one account, or in cash from the
 // safe. One per member, kept in the app encrypted (the chair's decisions), seen by the member and by 会計の確定 only.
 // The fields are those of the bank's bulk transfer file (codes, kind, number, the holder as a transfer writes it).
-// Shown only while the part is switched on (会計 → 科目と設定 → 機能の切り替え).
+// Shown only while the part is switched on (会計 → 設定 → 機能の切り替え).
 
 type Account = NonNullable<RefundAccountResponse['account']>;
 

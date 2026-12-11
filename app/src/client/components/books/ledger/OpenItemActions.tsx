@@ -131,7 +131,7 @@ export function SettleItemForm({ line, id, accounts, onDone, onCancel, onReload 
           ))}
         </select>
       </label>
-      {accounts.length === 0 && <p className="hint">使える口座（現金・預金）がありません。「科目と設定」で口座の印を付けた科目を有効にしてください。</p>}
+      {accounts.length === 0 && <p className="hint">使える口座（現金・預金）がありません。「設定」で口座の印を付けた科目を有効にしてください。</p>}
       <FieldError error={error} field="accountId" />
       <FormFailure error={error} fields={['date', 'accountId']} onReload={onReload} />
       <div className="actions">

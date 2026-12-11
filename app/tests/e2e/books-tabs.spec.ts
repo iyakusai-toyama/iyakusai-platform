@@ -71,18 +71,20 @@ test('on a phone the row is one line inside its own scroll, with the current tab
   expect(sizes.page).toBeLessThanOrEqual(sizes.view);
 });
 
-test('the way of a deposit: 入金確認 then 入金から記帳, side by side, each with the two steps on top', async ({ page }) => {
+test('the way of a deposit: 入金確認 then 入金から記帳, two steps of the tab 請求, each with the two steps on top', async ({ page }) => {
   await loginAs(page, 'u-editor-c');
   await page.goto('/#/books/payments');
   const flow = page.getByTestId('deposits-flow');
   await expect(flow).toBeVisible();
   await expect(page.getByTestId('deposits-flow-payments')).toHaveAttribute('aria-current', 'step');
-  // The tabs: 入金から記帳 right after 入金確認 (before the switch it was a pane of 帳簿).
-  const order = await page.locator('nav[aria-label="会計の画面"] a').evaluateAll((links) => links.map((a) => a.getAttribute('data-testid')));
-  expect(order.indexOf('books-section-deposits')).toBe(order.indexOf('books-section-payments') + 1);
+  // One tab, 請求 (2026-12-11): 入金から記帳 is its second step, not a tab of its own.
+  const tab = page.getByTestId('books-section-payments');
+  await expect(tab).toHaveText('請求');
+  await expect(tab).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('books-section-deposits')).toHaveCount(0);
   await page.getByTestId('deposits-flow-deposits').click();
   await expect(page).toHaveURL(/#\/books\/deposits$/);
-  await expect(page.getByTestId('books-section-deposits')).toHaveAttribute('aria-current', 'page');
+  await expect(tab).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('deposits-flow-deposits')).toHaveAttribute('aria-current', 'step');
   await expect(page.getByTestId('deposits-journals')).toBeVisible();
   // 帳簿 keeps the way to it, as a link to the tab.
@@ -123,9 +125,9 @@ test('a deposit confirmed in 入金確認 waits at ② at once, is booked there,
   const invoice = page.getByTestId('accounting-invoice');
   await invoice.getByRole('checkbox', { name: new RegExp(yen) }).first().check();
   await invoice.getByTestId('accounting-confirm').click();
-  // The strip and the tab count it without opening 会計 again.
+  // The strip and the tab (請求, which carries the count of its step) count it without opening 会計 again.
   await expect(step2).toContainText(`記帳待ち ${before + 1}`);
-  await expect(page.getByTestId('books-section-deposits')).toContainText(`記帳待ち ${before + 1}`);
+  await expect(page.getByTestId('books-section-payments')).toContainText(`記帳待ち ${before + 1}`);
   // ② Booked from its own tab.
   await step2.click();
   const pane = page.getByTestId('deposits-pane');
@@ -133,11 +135,11 @@ test('a deposit confirmed in 入金確認 waits at ② at once, is booked there,
   await page.getByTestId('deposits-book').click();
   await expect(page.getByTestId('deposits-journals').getByRole('status')).toBeVisible();
   if (before === 0) {
-    await expect(page.getByTestId('books-section-deposits')).not.toContainText('記帳待ち');
+    await expect(page.getByTestId('books-section-payments')).not.toContainText('記帳待ち');
     await page.getByTestId('books-section-todo').click();
     await expect(page.getByTestId('books-todo-figures')).toBeVisible();
     await expect(page.getByTestId('books-todo-deposits')).toHaveCount(0);
   } else {
-    await expect(page.getByTestId('books-section-deposits')).toContainText(`記帳待ち ${before}`);
+    await expect(page.getByTestId('books-section-payments')).toContainText(`記帳待ち ${before}`);
   }
 });

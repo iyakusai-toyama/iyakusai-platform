@@ -3,24 +3,23 @@ import type { BooksMe } from '../../../../shared/books';
 import { YearSelect } from '../common';
 import { CashbookPane } from './CashbookPane';
 import { ReportBalances } from './ReportBalances';
-import { ReportOpenings } from './ReportOpenings';
 import { ReportBalanceSheet, ReportOpenItems } from './ReportPosition';
 import './report-screens.css';
 
-// 残高と予算 after the switch to the single-entry book (版 '2', P1-5, 2026-12-04), at the same place as before
-// (#/books/reports). Its views, most used first: the money in each account and the budget against what was spent
-// (残高と予算), one account's book by day (出納帳, printable), what is owed on a day (未収・未払, where 会計の確定 marks
-// an item of 移行・弥生 清算済 or withdraws it: P1-9), the balance sheet of a
-// day with the year's check (貸借対照表), and each account's starting balance with the day the books are closed
-// through (期首と締め). One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with
-// ledger/read.ts only; the screens never count. No 借方・貸方 here.
+// レポート (残高と予算 until 2026-12-11) after the switch to the single-entry book (版 '2', P1-5, 2026-12-04), at the
+// same place as before (#/books/reports). Its views, most used first: the money in each account and the budget against
+// what was spent (残高と予算), one account's book by day (出納帳, printable; the one 出納帳 of 会計 since 2026-12-11, also
+// for the cash, and where 口座's cards lead: cashbookHandoff.ts), what is owed on a day (未収・未払, where 会計の確定 marks an
+// item of 移行・弥生 清算済 or withdraws it: P1-9), and the balance sheet of a day with the year's check (貸借対照表).
+// Each account's starting balance and the day the books are closed through (期首と締め) moved to 設定 on 2026-12-11.
+// One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with ledger/read.ts only;
+// the screens never count. No 借方・貸方 here.
 
 const VIEWS = [
   { key: 'balances', label: '残高と予算' },
   { key: 'cashbook', label: '出納帳' },
   { key: 'open', label: '未収・未払' },
   { key: 'sheet', label: '貸借対照表' },
-  { key: 'openings', label: '期首と締め' },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 
@@ -49,14 +48,14 @@ export function LedgerReportSection({ me, year, onYear, onChanged }: { me: Books
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
       <div className="pay-head">
         <div className="pane-title">
-          <h2>残高と予算</h2>
-          <span className="pane-sub">{shown.label === '残高と予算' ? `${year}年度` : `${year}年度・${shown.label}`}</span>
+          <h2>レポート</h2>
+          <span className="pane-sub">{`${year}年度・${shown.label}`}</span>
         </div>
         <div className="actions">
           <YearSelect year={year} onChange={onYear} />
         </div>
       </div>
-      <nav className="ledger-rep-tabs" aria-label="残高と予算の画面">
+      <nav className="ledger-rep-tabs" aria-label="レポートの画面">
         {VIEWS.map((v) => (
           <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => choose(v.key)} data-testid={`ledger-rep-view-${v.key}`}>
             {v.label}
@@ -67,7 +66,6 @@ export function LedgerReportSection({ me, year, onYear, onChanged }: { me: Books
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
       {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
       {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
-      {view === 'openings' && <ReportOpenings me={me} year={year} onChanged={onChanged} />}
     </div>
   );
 }

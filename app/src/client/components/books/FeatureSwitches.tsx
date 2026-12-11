@@ -6,7 +6,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf } from './common';
 
-// 機能の切り替え (2026-12-03, P0a), under 科目と設定: each part of 会計 that is made one by one is off until 会計の確定
+// 機能の切り替え (2026-12-03, P0a), under 設定 (科目と設定 until 2026-12-11): each part of 会計 that is made one by one is off until 会計の確定
 // turns it on here. 会計を見る reads the switches. With no part in BOOKS_FEATURES this shows nothing and asks nothing.
 
 export function FeatureSwitches({ me, onChanged }: { me: BooksMe; onChanged: () => void }) {

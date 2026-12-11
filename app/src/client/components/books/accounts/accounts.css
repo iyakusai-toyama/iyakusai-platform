@@ -1,0 +1,22 @@
+/* 口座 (2026-12-11): a card for each money account, the whole card the link to its 出納帳 (as the cards of やること).
+   On a PC the cards stand in a row; on a phone each is one line (name, balance, ›), so that 現金's form below stays
+   near the top: at the safe the form is what is used. */
+.money-accounts-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 0 0 8px; padding: 0; list-style: none; }
+.money-accounts-card a { display: grid; gap: 2px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; }
+.money-accounts-card a:hover { border-color: var(--blue); box-shadow: 0 1px 3px var(--shadow-soft); }
+.money-accounts-card a:hover .money-accounts-go { text-decoration: underline; }
+.money-accounts-name { font-weight: 700; overflow-wrap: anywhere; }
+.money-accounts-amount { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.money-accounts-go { font-size: 14px; color: var(--blue); }
+.money-accounts-total { margin: 0 0 16px; font-size: 14px; color: var(--muted); }
+.money-accounts-total strong { color: var(--ink); }
+.money-accounts .cash { margin-top: 8px; }
+
+@media (max-width: 600px) {
+  .money-accounts-cards { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--line); }
+  .money-accounts-card a { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+  .money-accounts-card a:hover { box-shadow: none; }
+  .money-accounts-amount { font-size: 1rem; }
+  .money-accounts-go { font-size: 1.1rem; }
+  .money-accounts-go-text { display: none; }
+}

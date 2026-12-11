@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
-import { CashSection } from './cash/CashSection';
+import { AccountsSection } from './accounts/AccountsSection';
 import { ClaimsSection } from './ClaimsSection';
 import { FileboxSection } from './filebox/FileboxSection';
 import { CurrentYearContext } from './common';
@@ -25,7 +25,8 @@ import '../payments/payments.css';
 import './books.css';
 
 // 会計 (2026-11-05). Every member: their reimbursement claims (立替精算). The accounting section (会計を見る / 会計の確定):
-// the books (帳簿), the balances and the budget, the payments screen (入金確認), 弥生 and the settings. A member
+// the accounts and the cash (口座), the receipts (証憑), the invoices and their deposits (請求), the books (帳簿), the
+// reports (レポート), the settings and 弥生. A member
 // without the accounting permission sees the claims only, without the switch. The counts on the switch are the things
 // waiting for the accounting section (claims to check, deposits to book, entries not yet sent to 弥生).
 // One year for the whole tab (2026-12-03): the payments screen takes it too, and every year picker lists the years
@@ -77,6 +78,12 @@ export interface BooksSectionDef {
   group?: BooksGroup;
   /** One line on what the screen is for (the hover text on its tab). */
   description?: string;
+  /**
+   * A step of another tab's work (2026-12-11): the key of the tab it is shown under. It has no tab of its own; that tab
+   * is the current one while it is shown, and carries its count. Absent: a tab of its own. E.g. 入金から記帳 is the
+   * second step of 請求 (`payments`), whose first step is 入金確認; the strip of steps (DepositsFlow) moves between them.
+   */
+  tab?: BooksSection;
   /** The count on the switch (nothing at 0), and what it counts, for the screen reader. */
   count?: (summary: BooksSummary) => number;
   countMeaning?: string;
@@ -90,7 +97,11 @@ const GROUP_ORDER: readonly BooksGroup[] = ['home', 'work', 'books', 'admin'];
 
 /**
  * The sections in the order of the switch. A part adds one entry, e.g.
- * `{ key: 'cash', label: '現金出納帳', feature: 'cash', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '…', render: (p) => <CashSection {...p} /> },`
+ * `{ key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', visible: (me) => me.canView, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '…', render: (p) => <FileboxSection {...p} /> },`
+ * The tabs by the work done (2026-12-11, 委員長の決定・docs/ui-guidelines.md §11): やること｜口座・証憑・立替精算・請求｜
+ * 帳簿・レポート｜設定・弥生会計連携 (弥生会計連携 until 弥生 is no longer run beside the books). A new part goes into
+ * one of them (明細から記帳 into 口座, 書類 into 請求, 購入申請 into 立替精算), as a view of it or a step (`tab`), not
+ * as a tab of its own.
  */
 const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   {
@@ -101,15 +112,14 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     visible: (me) => me.canView,
     render: (p) => <TodoSection year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} />,
   },
-  { key: 'claims', label: '立替精算', group: 'work', description: '委員が立て替えて払った分の申請を確認して、返金します。', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ちの立替精算', countLabel: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} depositsTab={p.sections.some((s) => s.key === 'deposits')} /> },
-  { key: 'ledger', label: '帳簿', mode: 'ledger', group: 'books', description: 'お金の出入り（取引）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'accounts', label: '口座', mode: 'ledger', group: 'work', description: '口座（銀行・現金）ごとの残高を見て、現金の出し入れと実査をします。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', description: '領収書・請求書の写真をアップロードしておき、帳簿に付けます。', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', countLabel: '未処理', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
+  { key: 'claims', label: '立替精算', group: 'work', description: '委員が立て替えて払った分の申請を確認して、返金します。', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ちの立替精算', countLabel: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'payments',
-    label: '入金確認',
+    label: '請求',
     group: 'work',
-    description: '出店料などの請求と、銀行の入金を照らし合わせます。',
+    description: '協賛・出店料などの請求と銀行の入金を照らし合わせ、確定した入金を帳簿に登録します。',
     visible: (me, payments) => me.canView && payments?.canView === true,
     render: (p) =>
       p.payments && (
@@ -119,18 +129,17 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
         </>
       ),
   },
-  { key: 'deposits', label: '入金から記帳', mode: 'journals', group: 'work', description: '入金確認で確定した入金を、帳簿に登録します。', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に登録する入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsJournalsSection me={p.me} onChanged={p.onChanged} /></> },
-  { key: 'deposits', label: '入金から記帳', mode: 'ledger', group: 'work', description: '入金確認で確定した入金を、帳簿に登録します。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に登録する入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsLedgerSection me={p.me} onChanged={p.onChanged} /></> },
-  { key: 'reports', label: '残高と予算', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
-  { key: 'reports', label: '残高と予算', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、未収と未払を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'cash', label: '現金', mode: 'ledger', feature: 'cash', group: 'books', description: '現金の出し入れを記録し、金庫の現金を数えて合わせます。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <CashSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'yayoi', label: '弥生会計連携', mode: 'journals', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計の仕訳と期首残高を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', countLabel: '未反映', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
-  { key: 'yayoi', label: '弥生会計連携', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '未反映', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'deposits', label: '入金から記帳', mode: 'journals', tab: 'payments', group: 'work', description: '入金確認で確定した入金を、帳簿に登録します。', visible: (me) => me.canView, count: (s) => s.depositsToBook, countMeaning: '帳簿に登録する入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsJournalsSection me={p.me} onChanged={p.onChanged} /></> },
+  { key: 'deposits', label: '入金から記帳', mode: 'ledger', tab: 'payments', group: 'work', description: '入金確認で確定した入金を、帳簿に登録します。', visible: (me, payments) => me.canView && payments?.canView === true, count: (s) => s.sectionCounts.deposits ?? 0, countMeaning: '帳簿に登録する入金', countLabel: '記帳待ち', render: (p) => <><DepositsFlow current="deposits" sections={p.sections} summary={p.summary} onSection={p.onSection} /><DepositsLedgerSection me={p.me} onChanged={p.onChanged} /></> },
+  { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} depositsTab={p.sections.some((s) => s.key === 'deposits')} /> },
+  { key: 'ledger', label: '帳簿', mode: 'ledger', group: 'books', description: 'お金の出入り（取引）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'reports', label: 'レポート', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
+  { key: 'reports', label: 'レポート', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、出納帳、未収と未払、貸借対照表を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
     key: 'settings',
-    label: '科目と設定',
+    label: '設定',
     group: 'admin',
-    description: '科目・期首残高・記帳の決まり・スプレッドシート・機能の入り切りを設定します。',
+    description: '科目・期首と締め・記帳の決まり・スプレッドシート・機能の切り替えを設定します。',
     visible: (me) => me.canView,
     render: (p) => (
       <>
@@ -139,11 +148,30 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       </>
     ),
   },
+  { key: 'yayoi', label: '弥生会計連携', mode: 'journals', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計の仕訳と期首残高を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.yayoi.unexported + s.yayoi.changedAfterExport, countMeaning: '弥生へ書き出す・直す仕訳', countLabel: '未反映', render: (p) => <YayoiSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'yayoi', label: '弥生会計連携', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '未反映', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'conversion', label: '単式への切り替えのプレビュー', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '単式に切り替える前に、今の仕訳がどう移るかをプレビューし、合わない仕訳の扱いを決めます。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
 ];
 
+/** Keys of screens that moved into another tab (2026-12-11): the links to them (Discord, bookmarks) still open it. */
+const MOVED_SECTIONS: Readonly<Record<string, BooksSection>> = {
+  cash: 'accounts',
+};
+
 export function parseBooksSection(value: string | undefined): BooksSection | null {
-  return BOOKS_SECTIONS.some((s) => s.key === value) ? (value as BooksSection) : null;
+  const key = value !== undefined && Object.hasOwn(MOVED_SECTIONS, value) ? MOVED_SECTIONS[value] : value;
+  return BOOKS_SECTIONS.some((s) => s.key === key) ? (key as BooksSection) : null;
+}
+
+/** The tabs of a list of sections: every section but a step whose tab is in the list (a step without it stands alone). */
+function tabsOf(sections: readonly BooksSectionDef[]): BooksSectionDef[] {
+  return sections.filter((s) => !s.tab || !sections.some((t) => t.key === s.tab));
+}
+
+/** The tab a section is shown under, among these sections. */
+function tabOf(sections: readonly BooksSectionDef[], key: BooksSection): BooksSection {
+  const s = sections.find((x) => x.key === key);
+  return s?.tab && sections.some((t) => t.key === s.tab) ? s.tab : key;
 }
 
 /** Whether a part is switched on for this person's screens (an answer without the switches: off). */
@@ -160,9 +188,12 @@ function inGroups(sections: readonly BooksSectionDef[]): { group: BooksGroup; se
  * bare numbers whose meaning only the hover text and the screen reader gave. Now: links shown as tabs
  * (the current one underlined, aria-current), the groups split by a line, and each count with its word (未処理 3). On a
  * phone the row is one line that scrolls sideways (it took four lines), kept with the current tab in view.
+ * A step of a tab's work (`tab`, 2026-12-11) has no tab of its own: its tab is the current one while it is shown, and
+ * carries its count (請求 記帳待ち 2).
  */
 function BooksTabs({ sections, current, summary, onSection }: { sections: readonly BooksSectionDef[]; current: BooksSection; summary: BooksSummary | null; onSection: (section: BooksSection) => void }) {
   const rowRef = useRef<HTMLElement>(null);
+  const currentTab = tabOf(sections, current);
   useEffect(() => {
     const row = rowRef.current;
     const tab = row?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -170,7 +201,7 @@ function BooksTabs({ sections, current, summary, onSection }: { sections: readon
     const left = tab.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
     if (left < row.scrollLeft || left + tab.offsetWidth > row.scrollLeft + row.clientWidth) row.scrollLeft = Math.max(0, left - 24);
     // Again when the counts come in: they widen the tabs before the current one.
-  }, [current, summary]);
+  }, [currentTab, summary]);
   const select = (key: BooksSection) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -178,20 +209,21 @@ function BooksTabs({ sections, current, summary, onSection }: { sections: readon
   };
   return (
     <nav className="books-tabs" aria-label="会計の画面" ref={rowRef}>
-      {inGroups(sections).map(({ group, sections: items }) => (
+      {inGroups(tabsOf(sections)).map(({ group, sections: items }) => (
         <ul key={group} className="books-tabs-group" data-group={group}>
           {items.map((s) => {
-            const count = summary && s.count ? s.count(summary) : 0;
+            // The tab's own count and its steps' (請求: the deposits waiting at 入金から記帳).
+            const counts = summary ? sections.filter((x) => tabOf(sections, x.key) === s.key).map((x) => ({ x, n: x.count ? x.count(summary) : 0 })).filter((c) => c.n > 0) : [];
             return (
               <li key={s.key}>
-                <a href={`#/books/${s.key}`} aria-current={current === s.key ? 'page' : undefined} onClick={select(s.key)} title={s.description} data-testid={`books-section-${s.key}`}>
+                <a href={`#/books/${s.key}`} aria-current={currentTab === s.key ? 'page' : undefined} onClick={select(s.key)} title={s.description} data-testid={`books-section-${s.key}`}>
                   {s.label}
-                  {count ? (
-                    <span className="books-tab-count">
-                      <span aria-hidden="true">{s.countLabel ? `${s.countLabel} ${count}` : count}</span>
-                      <span className="sr-only">（{s.countMeaning} {count} 件）</span>
+                  {counts.map(({ x, n }) => (
+                    <span key={x.key} className="books-tab-count">
+                      <span aria-hidden="true">{x.countLabel ? `${x.countLabel} ${n}` : n}</span>
+                      <span className="sr-only">（{x.countMeaning} {n} 件）</span>
                     </span>
-                  ) : null}
+                  ))}
                 </a>
               </li>
             );

@@ -5,6 +5,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { money, Num, ReportDayField } from './ReportParts';
+import { takeCashbookAccount } from './cashbookHandoff';
 
 // 出納帳 (版 '2'): one money account between two days, as the paper book reads: by 日付 (the day the money moved), then
 // the order the transactions were put in, with the money in or out and the balance after each row, from the balance
@@ -12,7 +13,8 @@ import { money, Num, ReportDayField } from './ReportParts';
 // day its money moved. 印刷する prints the same rows on paper, nothing else of the app (a sheet under <body>).
 
 export function CashbookPane({ year }: { year: number }) {
-  const [accountId, setAccountId] = useState<string | null>(null);
+  // The account a card of 口座 asked for (once); else the server's first account.
+  const [accountId, setAccountId] = useState<string | null>(takeCashbookAccount);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -56,7 +58,7 @@ export function CashbookPane({ year }: { year: number }) {
         </div>
       )}
       <LoadStatus loader={loader} what="出納帳" />
-      {b && !b.account && <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>}
+      {b && !b.account && <p className="hint">口座（現金・預金）の科目がまだありません。「設定」で口座の印を付けた科目を追加してください。</p>}
       {b && b.account && (
         <>
           <table className="books-table ledger-rep-stack ledger-rep-cashbook" data-testid="ledger-rep-cashbook-table">

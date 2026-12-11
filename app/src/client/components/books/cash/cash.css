@@ -6,10 +6,6 @@
 .cash button, .cash select, .cash input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
 .cash h3 { font-size: 1.05rem; margin: 0; }
 
-.cash-balances { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; margin: 0; font-size: 15px; }
-.cash-balances strong { font-variant-numeric: tabular-nums; }
-.cash-balances .hint { margin: 0; }
-
 /* The views of the section: tabs under the switch of 会計, a line under the one shown. */
 .cash-tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 4px; border-bottom: 1px solid var(--line); }
 .cash-tabs button { min-height: 44px; padding: 6px 12px; background: transparent; color: var(--ink); border: 0; border-bottom: 3px solid transparent; border-radius: 0; font-weight: 400; }
@@ -73,8 +69,8 @@
 
 .cash-tools { display: grid; gap: 4px; }
 .cash-tools label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; max-width: 360px; }
-.cash-book-head { font-size: 1rem; }
-.cash-book-closing { margin: 0; text-align: right; }
+/* 現金 under 口座's cards (2026-12-11): its heading, a little apart from the cards. */
+.cash .cash-head { margin-top: 8px; font-size: 1.1rem; }
 .cash-accounts { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .cash-accounts legend { font-size: 14px; font-weight: 700; padding: 0; }
 

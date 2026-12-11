@@ -80,7 +80,7 @@ export function ReportOpenings({ me, year, onChanged }: { me: BooksMe; year: num
             <h3 id="rep-openings-head">期首（口座の起点の残高）</h3>
             <p className="ledger-rep-note">口座ごとに、ある日の始まりの残高を通帳や金庫と合わせて入力します。この日より前の日付の取引は登録できません。</p>
             {o.accounts.length === 0 ? (
-              <p className="hint">口座（現金・預金）の科目がまだありません。「科目と設定」で口座の印を付けた科目を追加してください。</p>
+              <p className="hint">口座（現金・預金）の科目がまだありません。「設定」で口座の印を付けた科目を追加してください。</p>
             ) : (
               <ul className="ledger-rep-openings">
                 {o.accounts.map((a) => (
