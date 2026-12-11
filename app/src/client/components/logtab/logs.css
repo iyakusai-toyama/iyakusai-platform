@@ -49,12 +49,34 @@
 .gchat-hit-head { font-size: 13px; color: var(--muted); }
 .gchat-hit-text { overflow-wrap: anywhere; }
 
+/* システムの更新 (2026-12-12): the time on the left, the change on the right; one column on a phone. */
+.update-targets { flex-wrap: wrap; }
+.update-list { list-style: none; margin: 8px 0 12px; padding: 0; }
+.update-item { display: grid; grid-template-columns: 13.5em minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
+.update-item:first-child { border-top: 0; }
+.update-when { font-variant-numeric: tabular-nums; color: var(--muted); padding-top: 2px; }
+.update-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; }
+.update-title { font-weight: 700; overflow-wrap: anywhere; }
+.update-main .row-sub { margin: 2px 0 0; }
+.update-versions { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.update-detail { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-prs { margin: 4px 0 0; padding-left: 1.2em; }
+.update-prs li { overflow-wrap: anywhere; }
+.update-prs a { display: inline-block; min-height: 24px; min-width: 24px; font-weight: 700; }
+.update-prs-more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; color: var(--accent); }
+.chip.update-result-failed { background: var(--red-bg); color: var(--red); }
+.chip.update-result-rollback { background: var(--amber-bg); color: var(--amber); }
+
 .logs-access { margin-top: 24px; border-top: 1px solid var(--field); padding-top: 12px; }
 .logs-access summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
 .logs-access fieldset { border: 0; margin: 8px 0; padding: 0; }
 .logs-access legend { font-weight: 700; margin-bottom: 4px; }
 .logs-access-actions { display: flex; gap: 8px; margin-top: 8px; }
 .logs-access-actions button { min-height: 44px; }
+
+@media (max-width: 640px) {
+  .update-item { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 900px) {
   .gchat-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
