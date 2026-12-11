@@ -35,7 +35,7 @@
 | 起動できずに停止中 | 設定ファイルは読めたが、保存ファイル（`vault.sqlite3`・`push.sqlite3`・`availability.sqlite3`・`minutes.sqlite3`・`line-state.json`・`books.sqlite3`）を開けない、または公開アドレスが https でない（通知） | 警告 |
 | 分からない | 設定ファイルは読めたが、起動したかの知らせが無い | 分からない |
 
-- 対象は `line.json`・`minutes.json`・`books-sheets.json`・`books-refund.json`・`books-filebox-ingest.json`・`bank.json`・`availability.json`・`vault.json`・`site-editor.json`・`push.json`。会計のスプレッドシート・返金先・証憑の取り込みは会計の一部なので、`books.sqlite3` を開けないと一緒に止まる。
+- 対象は `line.json`・`minutes.json`・`books-sheets.json`・`books-refund.json`・`books-filebox-ingest.json`・`bank.json`・`availability.json`・`vault.json`・`site-editor.json`・`push.json`・`tag-manager.json`。会計のスプレッドシート・返金先・証憑の取り込みは会計の一部なので、`books.sqlite3` を開けないと一緒に止まる。
 - 見られる人はこの画面と同じ（権限管理者。臨時スタッフを除く）。メールの設定が無いサーバー（デモ）では欄ごと出さない（デモの一部の機能は合成データで動くため）。
 - **起動時に 1 回読んだ結果を覚えて出す**。設定ファイルの再読み込みの仕組みは無いので、修正したらアプリの再起動が要る（画面にも書く）。
 - 理由は、設定の誤り（`ConfigError`）の文を出してよい形に整えたもの（`src/server/ops/feature-status.ts` の `safeConfigReason`）。キー名と期待する形までで、値・鍵の中身・トークン・ホスト名・パス・メールアドレスは出さない。設定の誤りの文はもともと値やパスを含めないように書いてあり、整える処理は念のための二重の歯止め。文の側も、値が入りうる 3 か所を直した：知らない項目の名前（キーらしい名前を 5 件まで。`src/server/config-names.ts`）、銀行の `scopes` の値（同じ）、銀行の `redirectUri` のホスト名（出さずに「ホスト名を小文字に・既定のポートを付けずに」と書く）。鍵のファイルを読めないときの文には、キー名（`keyFile` など）と「無いか、読み込めません」を足した。

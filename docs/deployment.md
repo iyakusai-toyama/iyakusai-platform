@@ -123,6 +123,7 @@ services:
 | `push.key` | 上のサーバーの鍵（P-256 の EC 秘密鍵・PEM。名前は例。権限 600） |
 | `site-editor.json` | Webサイトの編集（`mailbox.json` と同じフォルダ。任意）。あれば上のタブに「Webサイト」が、書ける委員と権限管理者に出る。説明は [site-editor.md](site-editor.md) |
 | `site-editor.key` | 上の編集サーバー（WebGenEngine）と共有する署名の鍵（32 バイト以上の乱数。名前は例。権限 600。ほかの鍵とは別の値） |
+| `tag-manager.json` | アクセス解析（Google タグ マネージャー。`mailbox.json` と同じフォルダ。任意）。あれば画面が GTM のコンテナを読み込み、CSP が Google アナリティクス 4 の送信先を許す。下の「アクセス解析」 |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
 
@@ -228,6 +229,17 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 - 鍵はバックアップに入れない。鍵を替えると、すべての端末の登録が使えなくなる（委員が通知を入れ直す）。
 - ログアウトすると、その端末には届かなくなる。「すべての端末からログアウト」では、その人のすべての端末に届かなくなる。別の人がその端末でログインすると、前の人の通知は止まる。
 - iPhone・iPad は、ホーム画面に追加したアプリでだけ通知を受け取れる（iOS 16.4 以降）。
+
+アクセス解析（Google タグ マネージャー、2026-12-11）を使うとき：
+
+1. `tag-manager.json` を置いてアプリを再起動する（例は [`app/deploy/unified/tag-manager.example.json`](../app/deploy/unified/tag-manager.example.json)。`containerId` は GTM の管理画面に出る `GTM-` で始まる ID）。鍵は要らない。
+2. 設定 › 期限と見張り の「任意の機能の設定」に「アクセス解析（Google タグ マネージャー）」が「有効」と出る。外すときはファイルを消して再起動する。
+
+- 画面（共通の画面・物品貸出・数の物品）は `/tag-manager.js` を読む。サーバーがこのファイルから Google の設置コード（2026 年 10 月の形）を書き、ファイルが無いときは何もしないファイルを返す。ページの中にインラインのスクリプトは書かない。
+- CSP に足すのは Google アナリティクス 4 に要るものだけ：`script-src` に `https://www.googletagmanager.com`、`connect-src` に同じものと `https://*.google-analytics.com`・`https://*.analytics.google.com`、`img-src` に `https://www.googletagmanager.com`・`https://*.google-analytics.com`。コンテナの「カスタム HTML」タグ（インライン）、「カスタム JavaScript」変数（eval）、Google シグナル・広告の機能（`*.google.com`・`*.g.doubleclick.net`）、GTM のプレビュー モードは CSP で止まる。使うなら CSP を足す変更が要る（委員長の決定は「GA4 だけ」）。
+- アドレスに一時的な資格情報が乗るページ（ログインカードの `/card`、銀行からの戻り `/bank/callback`）と、クエリ（`?…`）の付いたアドレスでは読み込まない。Google に送られるのはページのアドレスと画面の名前（タブの名前だけ）。`#` より後ろ（画面の道）が送られるかは GA4 の設定しだいで、ここでは確かめていない。
+- GTM の管理画面でコンテナを公開できる人は、ログイン中の委員の画面で Google のスクリプトを動かせる。コンテナの権限（特に「公開」）は絞る。
+- 説明は [tag-manager.md](../app/docs/tag-manager.md)。
 
 鍵の決まり：
 

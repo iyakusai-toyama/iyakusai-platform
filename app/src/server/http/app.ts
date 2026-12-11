@@ -75,6 +75,8 @@ import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
 import { APP_CSP } from './csp.js';
+import type { TagManagerConfig } from '../tag-manager/config.js';
+import { registerTagManagerRoute, withTagManager } from '../tag-manager/routes.js';
 
 export const SESSION_COOKIE = 'smm_demo_persona';
 
@@ -151,6 +153,11 @@ export interface AppOptions {
   dayof?: DayOfStore | null;
   /** The year rollover (rollover.sqlite3 beside the mail, or the demo's), with the demo's organizations file. Absent: no rollover routes. */
   rollover?: { store: RolloverStore; organizations: OrganizationsStore | null } | null;
+  /**
+   * Google Tag Manager on the app's pages (tag-manager.json, 2026-12-11). Absent: /tag-manager.js does nothing and the
+   * policy is APP_CSP as it was; present: the pages load the container and the policy lets in Google Analytics 4.
+   */
+  tagManager?: TagManagerConfig | null;
 }
 
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -375,6 +382,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (auth.mode === 'discord' && !options.discord) throw new ConfigError('discord モードのログイン構成がありません。');
   const mailbox = options.mailbox ?? null;
   const push = options.push ?? null;
+  const tagManager = options.tagManager ?? null;
+  // The app's policy, with Google Tag Manager's sources when its container is on (tag-manager/routes.ts).
+  const appCsp = tagManager ? withTagManager(APP_CSP) : APP_CSP;
   const minutesOn = !!mailbox?.config.minutes;
   if (mailbox && (auth.mode !== 'discord' || options.line)) throw new ConfigError('委員会の受信箱は discord モードでだけ使えます（LINE の模擬受信とは併用できません）。');
   const botDatasourceKey = options.botDatasourceKey ?? null;
@@ -402,7 +412,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(cookie);
 
   app.addHook('onSend', async (request, reply, payload) => {
-    if (!reply.hasHeader('Content-Security-Policy')) reply.header('Content-Security-Policy', APP_CSP);
+    if (!reply.hasHeader('Content-Security-Policy')) reply.header('Content-Security-Policy', appCsp);
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'no-referrer');
     const pagePath = request.url.split('?')[0];
@@ -609,7 +619,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // The app's one service worker (2026-12-04), for the common app and the rental screen alike: before the rental routes,
   // and whether or not the rental screen is configured.
   registerPwaRoutes(app, { staticDir: options.staticDir ?? null });
-  await registerRentalRoutes(app, { rental: options.rental ?? null, requireUser, lookupUser: (userId) => (discordApi ? discordApi.lookupUser(userId) : findUser(store.current, userId)), listUsers: () => discordApi ? discordApi.listUsers() : store.current.users.filter((u) => !u.disabled) });
+  // /tag-manager.js (2026-12-11): asked for by the common app's page and the rental screen's, with or without the container.
+  registerTagManagerRoute(app, tagManager);
+  await registerRentalRoutes(app, { rental: options.rental ?? null, tagManager: tagManager !== null, requireUser, lookupUser: (userId) => (discordApi ? discordApi.lookupUser(userId) : findUser(store.current, userId)), listUsers: () => discordApi ? discordApi.listUsers() : store.current.users.filter((u) => !u.disabled) });
   // Decision register (2026-11-03): committee members only. Temporary staff and a Discord-less account are refused, reads too.
   registerDecisionRoutes(app, options.decisions ?? null, {
     viewer: (request) => {

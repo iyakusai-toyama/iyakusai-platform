@@ -15,6 +15,7 @@ import { ItemEditor } from './item-editor.js';
 import { OperationCorrections } from './corrections.js';
 import { registerSupplyRoutes } from './supplies/routes.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
+import { withTagManager } from '../tag-manager/routes.js';
 
 // Rental API and phone screen inside the common app. Identity is the common login (requireUser); what a
 // person may do is the explicit rental permission of that account: rental.loan for loans and returns,
@@ -42,6 +43,11 @@ export interface RentalRouteContext {
   requireUser: (request: FastifyRequest) => User;
   lookupUser: (userId: string) => User | undefined;
   listUsers?: () => User[];
+  /**
+   * Google Tag Manager's container is on (tag-manager.json, 2026-12-11): the screens that load it (index.html and
+   * supplies.html, which ask for /tag-manager.js) get the policy with its sources. The print sheet keeps RENTAL_CSP.
+   */
+  tagManager?: boolean;
 }
 
 const PREFIX = '/api/rental';
@@ -111,6 +117,7 @@ function jsonObject(body: unknown): Record<string, unknown> {
 
 export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRouteContext): Promise<void> {
   const rental = ctx.rental;
+  const screenCsp = ctx.tagManager ? withTagManager(RENTAL_CSP) : RENTAL_CSP;
   const itemEditor = rental ? new ItemEditor(rental.store) : null;
   const corrections = rental ? new OperationCorrections(rental.store) : null;
   const cards = rental ? new CardHistory(rental.store) : null;
@@ -359,7 +366,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
   });
 
   // Counted supplies, attachments and the 団体 collection board (supplies/): their own tables and screen, the same access.
-  if (rental) registerSupplyRoutes(app, { store: rental.store, access, respond, webDir: rental.webDir, csp: RENTAL_CSP, permissionsPolicy: RENTAL_PERMISSIONS_POLICY });
+  if (rental) registerSupplyRoutes(app, { store: rental.store, access, respond, webDir: rental.webDir, csp: screenCsp, permissionsPolicy: RENTAL_PERMISSIONS_POLICY });
 
   // ---- phone screen
   const webDir = rental?.webDir;
@@ -392,7 +399,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
   function send(request: FastifyRequest, reply: FastifyReply, name: string) {
     const file = files.get(name);
     if (!file) return reply.code(404).send({ error: 'ファイルが見つかりません。', code: 'not_found' });
-    reply.header('Content-Security-Policy', RENTAL_CSP).header('Permissions-Policy', RENTAL_PERMISSIONS_POLICY).header('Cache-Control', 'no-cache').header('ETag', file.etag);
+    reply.header('Content-Security-Policy', name === 'index.html' ? screenCsp : RENTAL_CSP).header('Permissions-Policy', RENTAL_PERMISSIONS_POLICY).header('Cache-Control', 'no-cache').header('ETag', file.etag);
     if (request.headers['if-none-match'] === file.etag) return reply.code(304).send();
     return reply.type(file.type).send(file.data);
   }
