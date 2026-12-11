@@ -1225,8 +1225,17 @@ function AppScreens() {
                   <span className="mailbox-name">{allMailTitle}</span>
                   {mailUnhandled > 0 && <span className="count-badge" aria-label={`未対応 ${mailUnhandled} 件`}>{mailUnhandled}</span>}
                 </button>
-                <LoadStatus loader={mailboxes} what="受信箱" compact />
-                {mailboxes.data && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
+                {/* The trusted-proxy mode has no mail (app/docs/requirements.md H-R05): the refusal is the design, not a
+                    failure to retry, and the list is never filled. One sentence instead of the load error (with the
+                    placeholder [] taken for an earlier answer) and the empty list under it. */}
+                {proxyMode ? (
+                  <p className="hint">この認証方式ではメールを閲覧できません（現役委員であることを確認できないため）。</p>
+                ) : (
+                  <>
+                    <LoadStatus loader={mailboxes} what="受信箱" compact />
+                    {mailboxes.data && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
+                  </>
+                )}
                 <ul className="mailbox-list">
                   {mailboxList.map((m) => (
                     <li key={m.id}>
