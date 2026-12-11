@@ -205,21 +205,26 @@ export interface CategoryTotal {
 }
 
 /**
- * The surplus effect of a transaction on its 科目 (+ income, − spending; a 付け替え moves the amount). 預り金・仮受金
- * are not income or spending: their side counts nothing here (heldFlow counts it).
+ * The surplus effect of a transaction on its 科目 (+ income, − spending; a 付け替え moves the amount). Only a 科目 of
+ * income or spending counts: 預り金・仮受金 are not (heldFlow counts them), and a 科目 that is neither — one renamed or
+ * made another kind since — counts nowhere, so the year's check (検算) shows it instead of a figure quietly moving.
+ * An account the book no longer has counts as before (「不明な科目」).
  */
 function effects(t: Tx, accounts: Map<string, AccountRow>): [string, number][] {
-  const held = (id: string | null) => id !== null && isHeldAccount(accounts.get(id));
-  if ((t.kind === 'income' || t.kind === 'expense') && held(t.categoryId)) return [];
+  const pl = (id: string) => {
+    const a = accounts.get(id);
+    return !a || (a.money !== 1 && (a.kind === 'income' || a.kind === 'expense'));
+  };
+  if ((t.kind === 'income' || t.kind === 'expense') && t.categoryId && !pl(t.categoryId)) return [];
   if (t.kind === 'income' && t.categoryId) return [[t.categoryId, t.amountYen]];
   if (t.kind === 'expense' && t.categoryId) return [[t.categoryId, -t.amountYen]];
-  if (t.kind === 'reclass' && t.categoryId && t.toCategoryId && (held(t.categoryId) || held(t.toCategoryId))) {
+  if (t.kind === 'reclass' && t.categoryId && t.toCategoryId && (!pl(t.categoryId) || !pl(t.toCategoryId))) {
     // Each side alone: an amount leaving a 収入 lowers it, reaching one raises it (a 支出 the other way round).
     const out: [string, number][] = [];
     const from = accounts.get(t.categoryId);
     const to = accounts.get(t.toCategoryId);
-    if (!held(t.categoryId)) out.push([t.categoryId, from?.kind === 'income' ? -t.amountYen : t.amountYen]);
-    if (!held(t.toCategoryId)) out.push([t.toCategoryId, to?.kind === 'income' ? t.amountYen : -t.amountYen]);
+    if (pl(t.categoryId)) out.push([t.categoryId, from?.kind === 'income' ? -t.amountYen : t.amountYen]);
+    if (pl(t.toCategoryId)) out.push([t.toCategoryId, to?.kind === 'income' ? t.amountYen : -t.amountYen]);
     return out;
   }
   if (t.kind === 'reclass' && t.categoryId && t.toCategoryId) {

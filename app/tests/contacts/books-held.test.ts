@@ -26,7 +26,7 @@ import {
   yearCheck,
 } from '../../src/server/books/ledger/index.js';
 import { conversionPreview, switchToLedger } from '../../src/server/books/ledger/switch.js';
-import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
+import { BooksRefused, BooksStore, type NewJournal } from '../../src/server/books/store.js';
 import { encodeShiftJis } from '../../src/server/books/yayoi.js';
 import { entryOf, importPreviewOf, planLedgerImport, recordLedgerImport } from '../../src/server/books/yayoi-ledger/index.js';
 
@@ -203,6 +203,39 @@ describe('money held for another', () => {
   });
 });
 
+describe('an account of 預り金 that stops being one', () => {
+  const input = (over: Partial<AccountInput> = {}): AccountInput => ({ name: '預り金', sub: '', kind: 'liability', group: '負債', money: false, label: '', taxClass: '対象外', active: true, ...over });
+  const refusedWhy = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (err) {
+      if (err instanceof BooksRefused) return err.reason;
+      throw err;
+    }
+    return 'none';
+  };
+  const version = () => books.accounts().find((x) => x.id === a.held)!.version;
+
+  it('is not renamed or made another kind once a transaction holds money on it (a 補助科目 may change)', () => {
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input({ sub: '前の名前' }), W.actor, NOW))).toBe('none');
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input(), W.actor, NOW))).toBe('none');
+    make();
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input({ name: '合成負債' }), W.actor, NOW))).toBe('not_editable');
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input({ kind: 'income', group: '収入' }), W.actor, NOW))).toBe('not_editable');
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input({ sub: '拾得物' }), W.actor, NOW))).toBe('none');
+    expect(refusedWhy(() => books.updateAccount(a.held, version(), input({ sub: '拾得物', active: false }), W.actor, NOW))).toBe('none');
+  });
+
+  it("is caught by the year's check when changed behind the screens: its money does not quietly become 支出", () => {
+    make();
+    books.db.prepare("UPDATE accounts SET name='合成負債' WHERE id=?").run(a.held);
+    // Neither income nor spending: counted nowhere, and the check shows the difference.
+    expect(surplus(ledger, 2026).surplusYen).toBe(0);
+    expect(balanceSheet(ledger, '2026-12-31').heldYen).toBe(0);
+    expect(yearCheck(ledger, 2026).unexplainedYen).toBe(2_400);
+  });
+});
+
 describe('what is refused', () => {
   it('a 発生日 apart from the day, an item paid onto 預り金, a 付け替え with a 支出, an item of 預り金', () => {
     expect(stop(() => make({ accrualDate: '2026-09-30' }))).toBe('held_accrual');
@@ -291,10 +324,10 @@ describe('弥生', () => {
     expect([inEntry.debitId, inEntry.creditId]).toEqual(['c', 's']);
   });
 
-  it('imports 現金／預り金 and 仮受金／収入 after the switch as the same transactions, with nothing to decide', () => {
-    // A small old book switched to the single-entry book, then 弥生's file of the two journals.
-    const ids = { cash: a.cash, eq: account('繰越利益', 'equity') };
-    books.setOpenings(2026, [{ accountId: ids.cash, amountYen: 10_000 }, { accountId: ids.eq, amountYen: -10_000 }], W.actor, NOW);
+  /** A small old book switched to the single-entry book, then 弥生's file: 現金／預り金, 現金／仮受金, 仮受金／出展料. */
+  function switchAndImport(store: BooksStore, ids: { cash: string; supplies: string }) {
+    const eq = store.createAccount({ name: '繰越利益', sub: '', kind: 'equity', group: '', money: false, label: '', taxClass: '対象外', active: true }, W.actor, NOW).id;
+    store.setOpenings(2026, [{ accountId: ids.cash, amountYen: 10_000 }, { accountId: eq, amountYen: -10_000 }], W.actor, NOW);
     const nj = (date: string, debit: string, credit: string, yen: number): NewJournal => ({
       date,
       fiscalYear: 2026,
@@ -314,22 +347,25 @@ describe('弥生', () => {
         { side: 'credit', accountId: credit, amountYen: yen, taxClass: '対象外', department: '', partner: '' },
       ],
     });
-    books.insertJournal(nj('2026-03-01', a.supplies, a.cash, 1_000), null, W.actor, NOW);
-    const p = conversionPreview(books);
+    store.insertJournal(nj('2026-03-01', ids.supplies, ids.cash, 1_000), null, W.actor, NOW);
+    const p = conversionPreview(store);
     expect(p.blockers).toEqual([]);
-    switchToLedger(books, { planHash: p.planHash, reason: '試験', actor: W.actor, now: NOW });
+    switchToLedger(store, { planHash: p.planHash, reason: '試験', actor: W.actor, now: NOW });
     const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const row = (no: string, date: string, debit: string, credit: string, yen: number, memo: string) =>
       ['2000', no, '', date, debit, '', '', '対象外', String(yen), '0', credit, '', '', '対象外', String(yen), '0', memo, '', '', '0', '', '', '', '', 'no', '', ''].map(cell).join(',');
     const file = encodeShiftJis(
       [row('11', '2026/09/12', '現金', '預り金', 2_400, '合成の拾得'), row('12', '2026/09/12', '現金', '仮受金', 1_800, '合成の仮受'), row('13', '2026/11/10', '仮受金', '出展料', 1_800, '合成の確定')].map((r) => `${r}\r\n`).join(''),
     );
-    const plan = planLedgerImport(books, file);
-    const preview = importPreviewOf(plan, { dryRun: true, importId: null });
-    expect(preview.mismatches).toEqual([]);
-    recordLedgerImport(books, { data: file, label: 'yayoi.csv', choices: {}, planToken: plan.token }, W.actor, NOW);
-    const after = LedgerStore.of(books);
-    const made = after.txs("source='yayoi'").map((t) => [t.kind, t.categoryId, t.toCategoryId, t.amountYen]);
+    const plan = planLedgerImport(store, file);
+    expect(importPreviewOf(plan, { dryRun: true, importId: null }).mismatches).toEqual([]);
+    recordLedgerImport(store, { data: file, label: 'yayoi.csv', choices: {}, planToken: plan.token }, W.actor, NOW);
+    const after = LedgerStore.of(store);
+    return { after, made: after.txs("source='yayoi'").map((t) => [t.kind, t.categoryId, t.toCategoryId, t.amountYen]) };
+  }
+
+  it('imports 現金／預り金 and 仮受金／収入 after the switch as the same transactions, with nothing to decide', () => {
+    const { after, made } = switchAndImport(books, { cash: a.cash, supplies: a.supplies });
     expect(made).toEqual([
       ['income', a.held, null, 2_400],
       ['income', a.suspense, null, 1_800],
@@ -338,5 +374,29 @@ describe('弥生', () => {
     expect(balanceSheet(after, '2026-11-30').heldYen).toBe(2_400);
     expect(categoryTotals(after, 2026).find((c) => c.categoryId === a.fee)?.actualYen).toBe(1_800);
     expect(yearCheck(after, 2026).unexplainedYen).toBe(0);
+  });
+
+  it('makes 預り金・仮受金 itself when 弥生 names them and the book has none (the second way they come in)', () => {
+    const other = mkdtempSync(path.join(tmpdir(), 'books-held-import-'));
+    const store = new BooksStore(other);
+    try {
+      const mk = (name: string, kind: AccountInput['kind'], money = false) =>
+        store.createAccount({ name, sub: '', kind, group: '', money, label: '', taxClass: '対象外', active: true }, W.actor, NOW).id;
+      const ids = { cash: mk('現金', 'asset', true), supplies: mk('消耗品費', 'expense') };
+      mk('出展料', 'income');
+      expect(store.accounts().some((x) => isHeldAccount(x))).toBe(false);
+      const { after, made } = switchAndImport(store, ids);
+      const held = store.accounts().filter((x) => isHeldAccount(x));
+      expect(held.map((x) => [x.name, x.kind]).sort()).toEqual([
+        ['仮受金', 'liability'],
+        ['預り金', 'liability'],
+      ]);
+      expect(made.map((m) => m[0])).toEqual(['income', 'income', 'reclass']);
+      expect(balanceSheet(after, '2026-11-30').heldYen).toBe(2_400);
+      expect(yearCheck(after, 2026).unexplainedYen).toBe(0);
+    } finally {
+      store.close();
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 });
