@@ -278,6 +278,19 @@ describe('the days the recordings are kept', () => {
     expect((await call(member, 'GET', '/api/minutes/meta')).json).toMatchObject({ audioRetentionDays: 7, consentText: expect.stringContaining('確定から7日で消します') });
     expect((await call(chair, 'PUT', '/api/feature-settings/minutes-retention', { value: null, expectedVersion: 1 })).json.minutes.retention).toMatchObject({ source: 'file', value: 14 });
   });
+
+  it('are what the deletion uses: fewer days remove the older recordings at the next run (here the start)', async () => {
+    await build();
+    const { chair } = await people();
+    const older = confirmedMeeting(10);
+    const newer = confirmedMeeting(3);
+    expect((await call(chair, 'PUT', '/api/feature-settings/minutes-retention', { value: 7, expectedVersion: 0 })).status).toBe(200);
+    // The run every hour reads the same days; a new start runs it at once.
+    await app.close();
+    await build();
+    expect(minutes.get(older)?.audioDeletedAt).not.toBeNull();
+    expect(minutes.get(newer)?.audioDeletedAt).toBeNull();
+  });
 });
 
 describe('the calendar check', () => {

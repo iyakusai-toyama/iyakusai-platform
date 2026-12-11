@@ -201,9 +201,23 @@ describe('a file that cannot be used', () => {
     expect(featureSettingsLevel(s.status())).toBe('warn');
     expect(featureWatchLevels({ readAt: AT, items: [], screen: s.status() })).toEqual(['warn']);
     expect(s.state().history).toHaveLength(1);
-    // Saving that value again puts it right.
+    // The next save writes what could be read, keeping the file before under another name.
     s.save({ kind: 'lineMonthlyLimit', value: 180 }, ACTOR, AT, 2);
-    expect(s.problem('lineMonthlyLimit')).toBeNull();
+    expect(s.status().problems).toEqual([]);
+    expect(readdirSync(dir).filter((n) => n.startsWith('feature-settings.unreadable-'))).toHaveLength(1);
+    const again = new FeatureSettings(dir, BASE);
+    expect(again.status().problems).toEqual([]);
+    expect(again.effective()).toEqual({ line: { monthlyLimit: 180, allowGroups: true }, minutes: { audioRetentionDays: 7 }, restrictedSenderDomains: ['bank.example.jp', 'pay.example.net'] });
+  });
+
+  it('is put right by saving a value that is already in force (nothing else to change)', () => {
+    writeFileSync(file(), '{ broken');
+    const s = new FeatureSettings(dir, BASE);
+    s.save({ kind: 'lineMonthlyLimit', value: 200 }, ACTOR, AT, 0);
+    expect(s.status().unreadable).toBeNull();
+    expect(s.effective().line?.monthlyLimit).toBe(200);
+    // It is the screen's value from now on (the record says so, with the same number).
+    expect(s.state().history.map((h) => [h.item, h.before, h.after])).toEqual([['lineMonthlyLimit', '200', '200']]);
   });
 
   it('without a version or as another shape is unreadable', () => {

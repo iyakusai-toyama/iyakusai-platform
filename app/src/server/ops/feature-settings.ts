@@ -26,8 +26,9 @@ import { safeConfigReason } from './feature-status.js';
 // limit) still wins over a looser value saved before.
 // The file is read once at start and replaced in memory by each save, so a save applies at once (the listeners carry it
 // to the official LINE's account and the mailbox). A file that cannot be read is not used at all: the files' values
-// apply and 期限と見張り says why. One value that cannot be used is left out by itself (the others apply). Saving again
-// replaces an unreadable file, keeping it under another name.
+// apply and 期限と見張り says why. One value that cannot be used is left out by itself (the others apply). The next save
+// writes what could be read (a value saved again, or the same value when the whole file was unreadable), keeping the
+// file before under another name.
 
 export const FEATURE_SETTINGS_FILE = 'feature-settings.json';
 
@@ -340,9 +341,11 @@ export class FeatureSettings {
       change = { item: 'restrictedSenderDomains', before: null, after: domain, reset: false };
     }
 
-    if (change === null && !this.unreadable) return before;
-    if (this.unreadable) {
-      // Kept for whoever wants to see what was there; a file of the same name is never overwritten.
+    const broken = Object.keys(this.problems).length > 0;
+    if (change === null && !this.unreadable && !broken) return before;
+    if (this.unreadable || broken) {
+      // The file is replaced by what could be read (a part that could not is dropped): what was there is kept for whoever
+      // wants to see it. A file of the same name is never overwritten.
       const aside = this.file.replace(/\.json$/, `.unreadable-${at.replace(/[-:.]/g, '')}.json`);
       try {
         copyFileSync(this.file, aside, constants.COPYFILE_EXCL);
@@ -355,8 +358,8 @@ export class FeatureSettings {
     writeFileDurable(this.file, serialize(next));
     this.saved = next;
     this.unreadable = null;
-    // The part saved is checked again by its new value; the others keep what the start found.
-    delete this.problems[patch.kind];
+    // The file now holds only what could be read: nothing in it is broken any more.
+    this.problems = {};
     const effective = this.effective();
     for (const listener of this.listeners) {
       try {

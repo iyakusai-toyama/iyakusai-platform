@@ -110,7 +110,7 @@ export function FeatureSettingsPanel({ onAvailable }: { onAvailable?: (available
         <>
           {data.unreadable && (
             <p className="status error" role="alert" data-testid="feature-settings-unreadable">
-              保存した値を読み込めません（{data.unreadable}）。今はすべて設定ファイルの値で動いています。どれかを保存すると、この画面の値に切り替わります（読み込めないファイルは別名で残ります）。
+              保存した値を読み込めません（{data.unreadable}）。今はすべて設定ファイルの値で動いています。どれかの値を保存すると（同じ値をもう一度入力して保存してもかまいません）、この画面の値に切り替わります（読み込めないファイルは別名で残ります）。
             </p>
           )}
           {data.line && (
@@ -182,8 +182,10 @@ function LineLimitPart({ data, line, disabled, busy, error, done, save }: PartPr
   const value = text ?? String(l.value);
   const typed = typedNumber(value);
   const problem = text === null ? null : typed === null ? '上限は整数で入力してください。' : monthlyLimitProblem(typed, l.max);
+  // The same value is saved only to put an unreadable file right.
+  const same = typed === l.value && !data.unreadable;
   const submit = async () => {
-    if (typed === null || problem || typed === l.value) return;
+    if (typed === null || problem || same) return;
     if (await save('limit', 'PUT', '/api/feature-settings/line-monthly-limit', { value: typed, expectedVersion: data.version }, `月の送信の上限を ${typed} 通にしました。`)) setText(null);
   };
   return (
@@ -204,7 +206,7 @@ function LineLimitPart({ data, line, disabled, busy, error, done, save }: PartPr
             上限（通）
             <input type="number" inputMode="numeric" min={1} max={l.max} step={1} value={value} aria-invalid={problem ? true : undefined} onChange={(e) => setText(e.target.value)} />
           </label>
-          <button type="button" disabled={disabled || text === null || problem !== null || typed === l.value} onClick={() => void submit()}>
+          <button type="button" disabled={disabled || text === null || problem !== null || same} onClick={() => void submit()}>
             {busy ? '保存中…' : '保存'}
           </button>
           {l.source === 'saved' && (
@@ -278,10 +280,12 @@ function MinutesPart({ data, minutes, disabled, busy, error, done, setError, sav
       setConfirm(null);
     }
   };
+  // The same value is saved only to put an unreadable file right.
+  const same = typed === r.value && !data.unreadable;
   /** Fewer days than now: first say how many recordings the next deletion removes. */
   const submit = async () => {
-    if (typed === null || problem || typed === r.value) return;
-    if (typed > r.value) return void store(typed);
+    if (typed === null || problem || same) return;
+    if (typed >= r.value) return void store(typed);
     setAsking(true);
     setError(undefined);
     try {
@@ -311,7 +315,7 @@ function MinutesPart({ data, minutes, disabled, busy, error, done, setError, sav
             日数
             <input type="number" inputMode="numeric" min={r.min} max={r.max} step={1} value={value} aria-invalid={problem ? true : undefined} onChange={(e) => (setText(e.target.value), setConfirm(null))} />
           </label>
-          <button type="button" disabled={disabled || asking || confirm !== null || text === null || problem !== null || typed === r.value} onClick={() => void submit()}>
+          <button type="button" disabled={disabled || asking || confirm !== null || text === null || problem !== null || same} onClick={() => void submit()}>
             {busy ? '保存中…' : asking ? '確認中…' : '保存'}
           </button>
           {r.source === 'saved' && (

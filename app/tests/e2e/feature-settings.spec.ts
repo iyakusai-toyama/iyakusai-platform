@@ -21,7 +21,8 @@ const session = {
 type Sent = { method: string; path: string; body: Record<string, unknown> | null };
 
 /** A tiny stand-in for the server: the values, a version that moves with every save, the previews and the refusals. */
-async function serve(page: Page, options: { absent?: boolean } = {}) {
+/** `asked`: filled with every path of this screen's server that the page asked for. */
+async function serve(page: Page, options: { absent?: boolean; noMail?: boolean; asked?: string[] } = {}) {
   const sent: Sent[] = [];
   let version = 0;
   let limit: number | null = null;
@@ -48,6 +49,9 @@ async function serve(page: Page, options: { absent?: boolean } = {}) {
     const path = url.pathname;
     const method = request.method();
     if (path === '/api/session') return route.fulfill({ json: session });
+    // The committee mailbox is there (the part is offered only with it).
+    if (path === '/api/mail/status') return route.fulfill(options.noMail ? { json: { enabled: false } } : { json: { enabled: true, canOpen: true, reauthRequired: false, idleHours: 12, unhandledTotal: 0 } });
+    if (path.startsWith('/api/feature-settings')) options.asked?.push(path);
     if (path.startsWith('/api/feature-settings') && options.absent) return route.fulfill({ status: 404, json: { error: 'not_found', message: '対象が見つからないか、閲覧権限がありません。' } });
     if (path === '/api/feature-settings' && method === 'GET') return route.fulfill({ json: view() });
     if (path === '/api/feature-settings/minutes-retention/preview') return route.fulfill({ json: { days: Number(url.searchParams.get('days')), deleted: 1 } });
@@ -165,6 +169,16 @@ test('a server without it leaves the part out of the list', async ({ page }) => 
   await expect(page.getByTestId('settings-section-account')).toBeVisible();
   await expect(page.getByTestId('settings-section-features')).toBeVisible();
   await expect(page.getByTestId('settings-section-featureconfig')).toHaveCount(0);
+});
+
+test('without the committee mailbox the part is not offered, and nothing is asked', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const asked: string[] = [];
+  await serve(page, { noMail: true, asked });
+  await page.goto('/#/settings/account');
+  await expect(page.getByTestId('settings-section-features')).toBeVisible();
+  await expect(page.getByTestId('settings-section-featureconfig')).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 test('期限と見張り says when the values saved on the screen cannot be read', async ({ page }) => {

@@ -158,8 +158,8 @@ export function SettingsView({
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
-          // 機能の設定 (2026-12-11): with the committee mailbox only; a server without it (or from before) answers 404.
-          { key: 'featureconfig', group: 'ops', label: '機能の設定', body: <FeatureSettingsPanel onAvailable={report('featureconfig')} />, listedWhenKnown: true },
+          // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.
+          ...(committeeMail ? [{ key: 'featureconfig', group: 'ops', label: '機能の設定', body: <FeatureSettingsPanel onAvailable={report('featureconfig')} />, listedWhenKnown: true } as Part] : []),
           // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
           { key: 'assignments', group: 'ops', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} rolesListed={usable.roles === true} />, listedWhenKnown: true },
           // ロールと部署 (2026-12-07): masters only, with the Discord login; others are answered 404 and never see it.
