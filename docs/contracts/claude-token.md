@@ -116,7 +116,7 @@
   "version": 1,
   "requestId": "0123456789abcdef0123456789abcdef",
   "phase": "done",
-  "message": "新しい長期トークンに入れ替え、試しの問い合わせで確かめました（答えたモデル：claude-opus-5）。",
+  "message": "新しい長期トークンに入れ替え、試しの問い合わせで確認しました（答えたモデル：claude-opus-5）。",
   "token": { "length": 108, "sha256": "0123abcd" },
   "model": "claude-opus-5",
   "requestedBy": { "userId": "discord-0001", "name": "表示名" },
@@ -131,7 +131,7 @@
 | `accepted` | 受け取った。開いて形を確かめ、設定に書いている | |
 | `verifying` | 新しいトークンを設定に書いた。core の中で試しの問い合わせをしている（最長 4 分） | |
 | `done` | 入れ替えて、試しの問い合わせが通った | 終わり |
-| `failed` | 入れ替えられなかった。`message` が「前の設定に戻した」「設定は変わっていない」「戻せなかった（すぐに担当者が確かめる）」のどれかを言う | 終わり |
+| `failed` | 入れ替えられなかった。`message` が「前の設定に戻した」「設定は変わっていない」「戻せなかった（すぐに担当者が確認する）」のどれかを言う | 終わり |
 | `refused` | 依頼を断った（形が違う・古い・鍵が違う・開けない・今と同じ・Bot の設定に `ANTHROPIC_*` か `.credentials.json` がある）。Bot の設定は変わっていない | 終わり |
 
 - `message` は利用者に見せてよい日本語の 1〜2 文。**外のコマンド（openssl・docker・claude）の出力は入れない**（決まった文から選ぶ）。
@@ -156,7 +156,7 @@
 3. 控える：今の `settings.json` の中身（無ければ「無かった」）と、これから書く中身の SHA-256 を `attempt.json` に書く（`0600`）。
 4. 書く：`settings.json` の `env.CLAUDE_CODE_OAUTH_TOKEN` だけを替え（ほかのキーはそのまま）、同じフォルダの一時ファイル（`0600`）→ rename で置き換える。`status.json` を `verifying`。
 5. 確かめる：`docker exec -i iyakusai-core claude -p --model opus --output-format json …`（道具を使わせない設定）に合成の短い文を渡す。240 秒で時間切れ。終了コード 0・JSON・`is_error` が偽・答えがある・使ったモデルがある、のすべてで通る。
-6. 通った：`attempt.json` を `previous.json`（1 世代の控え）へ移し、`done`。通らなかった・止められた・思わぬ失敗：**前の設定へ戻す**。戻す前に、設定がまだ自分の書いた中身か確かめ、違えば（Bot など別の変更が入った）上書きせずに `failed`（「担当者が確かめて」）。戻したら `attempt.json` を消し、`failed`（「前の設定に戻しました」）。
+6. 通った：`attempt.json` を `previous.json`（1 世代の控え）へ移し、`done`。通らなかった・止められた・思わぬ失敗：**前の設定へ戻す**。戻す前に、設定がまだ自分の書いた中身か確かめ、違えば（Bot など別の変更が入った）上書きせずに `failed`（「担当者が確認して」）。戻したら `attempt.json` を消し、`failed`（「前の設定に戻しました」）。
 7. 1 件ごとに `history.jsonl` に 1 行。`request.json` が残っていれば 1 から（最大 10 件）。最後に `host.json` を書き直す。
 
 ## 8. 錠

@@ -345,7 +345,7 @@ class ReplaceTest(Base):
         s = self.h.read('status.json')
         self.assertEqual(s['phase'], 'failed')
         self.assertIn('別の変更で書き換わっていた', s['message'])
-        self.assertIn('担当者が確かめて', s['message'])
+        self.assertIn('担当者が確認して', s['message'])
         data = json.loads(self.h.settings.read_text())
         self.assertEqual(data['env']['OTHER_SETTING'], 'changed-during-verify')  # 上書きしていない
         # 手で戻せるよう、書く前の設定は 1 世代の控えに

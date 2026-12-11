@@ -84,6 +84,7 @@ import { SystemStatus } from './ops/system-status.js';
 import { WatchService, type TlsTarget } from './ops/watch.js';
 import { FeatureStatusBoard } from './ops/feature-status.js';
 import { AppUpdateService, DEFAULT_APP_UPDATE_DIR } from './ops/app-update.js';
+import { ClaudeTokenService, DEFAULT_CLAUDE_TOKEN_DIR } from './ops/claude-token.js';
 
 // Server composition from a validated configuration (used by main.ts and by tests that exercise
 // the real production composition). Nothing here listens or installs signal handlers.
@@ -600,10 +601,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     backupDir: process.env.BACKUP_OUT_DIR ?? '/backups',
     link: publicOrigin ? `${publicOrigin}/#/settings/watch` : null,
     updateLink: publicOrigin ? `${publicOrigin}/#/settings/update` : null,
+    claudeTokenLink: publicOrigin ? `${publicOrigin}/#/settings/claude` : null,
   });
   // 設定 › システムの更新 (2026-12-11): the folder the host's updater prepares (~/app/state/updates/ on the host, under
   // the /data mount, so the compose file does not change). Never created here: without it the screen says so.
   const appUpdate = discord ? new AppUpdateService({ dir: process.env.SMM_APP_UPDATE_DIR || DEFAULT_APP_UPDATE_DIR }) : null;
+  // 設定 › Bot の AI（Claude）(2026-12-11): the folder the host's claude-token tool prepares (~/app/state/claude-token/,
+  // under the /data mount). Never created here: without its host.json the part is not shown and nothing is written.
+  const claudeToken = discord ? new ClaudeTokenService({ dir: process.env.SMM_CLAUDE_TOKEN_DIR || DEFAULT_CLAUDE_TOKEN_DIR }) : null;
 
   const app = await buildApp({
     store,
@@ -621,6 +626,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     systemStatus,
     watch,
     appUpdate,
+    claudeToken,
     botDatasourceKey: config.botDatasourceKey,
     decisions,
     demoBooks,

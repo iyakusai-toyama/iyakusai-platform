@@ -77,7 +77,7 @@ B64_RE = re.compile(r'[A-Za-z0-9+/]+={0,2}')
 TIME_RE = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})')
 MODEL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,79}')
 SECRET_RE = re.compile(r'sk-ant-[A-Za-z0-9_\-]+')
-CONTROLS_RE = re.compile(r'[\x00-\x1f\x7f-\x9f  ]')
+CONTROLS_RE = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]')
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # 開く（取り決め §6）。OAEP と MGF1 のハッシュはどちらも SHA-256（Node の publicEncrypt の oaepHash と同じ）
 OPEN_OPTS = ('-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256', '-pkeyopt', 'rsa_mgf1_md:sha256')
@@ -160,7 +160,7 @@ def open_dir_at(parent, name, create, mode=0o700):
             os.mkdir(name, mode, dir_fd=pfd)
             fd = os.open(name, DIR_FLAGS, dir_fd=pfd)
         except OSError as e:  # リンク（ELOOP）・ファイル（ENOTDIR）
-            raise Stop(f'{name} がフォルダではありません（リンクなど）。担当者が確かめてください') from e
+            raise Stop(f'{name} がフォルダではありません（リンクなど）。担当者が確認してください') from e
     finally:
         os.close(pfd)
     st = os.fstat(fd)
@@ -362,7 +362,7 @@ def settings_refusal(data, claude_dir):
         return 'Bot の設定のフォルダに別のログイン（.credentials.json）があります。担当者が片付けるまで、画面からは入れ替えられません'
     tok = env.get(TOKEN_KEY)
     if tok is not None and not isinstance(tok, str):
-        return 'Bot の設定の長期トークンの形が違います。担当者が確かめてください'
+        return 'Bot の設定の長期トークンの形が違います。担当者が確認してください'
     return None
 
 
@@ -607,7 +607,7 @@ class Tool:
                     job.status.update(phase='refused', finishedAt=job.status['startedAt'],
                                       message=f'依頼を断りました（{problem}）。Bot の設定は変わっていません。')
                 else:
-                    job.status['message'] = '依頼を受け付けました。開いて形を確かめています。'
+                    job.status['message'] = '依頼を受け付けました。開いて形を確認しています。'
                 write_at(fd, 'status.json', json_bytes(job.status))
                 return job
             finally:
@@ -682,27 +682,27 @@ class Tool:
         write_settings(self.claude_dir, new)
         self.log(f'Bot の設定に新しいトークン（{fingerprint(token)}）を書きました。試しの問い合わせをします')
         del token, new
-        self.set_phase(job, 'verifying', '新しいトークンを Bot の設定に書きました。試しの問い合わせで確かめています（最長 4 分）。')
+        self.set_phase(job, 'verifying', '新しいトークンを Bot の設定に書きました。試しの問い合わせで確認しています（最長 4 分）。')
         ok, model, why = self.verify()
         if self.stop_requested:
             raise Interrupted()
         if not ok:
             return self.restore(why)
         os.replace(self.record / 'attempt.json', self.record / 'previous.json')
-        return 'done', f'新しい長期トークンに入れ替え、試しの問い合わせで確かめました（答えたモデル：{model}）。', model
+        return 'done', f'新しい長期トークンに入れ替え、試しの問い合わせで確認しました（答えたモデル：{model}）。', model
 
     def restore(self, why):
         """前の設定へ戻す（取り決め §7 の 6）。設定がまだ自分の書いた中身のときだけ。(phase, message, None)。"""
         attempt = self.record_read('attempt.json')
         if not isinstance(attempt, dict) or not isinstance(attempt.get('wrote'), str):
-            return 'failed', f'{why}ので前の設定に戻そうとしましたが、控えを読めませんでした。すぐに担当者が確かめてください。', None
+            return 'failed', f'{why}ので前の設定に戻そうとしましたが、控えを読めませんでした。すぐに担当者が確認してください。', None
         try:
             raw, _, _ = settings_snapshot(self.claude_dir)
             if raw is None or sha256_hex(raw) != attempt['wrote']:
                 # Bot などが途中で書き換えた。上書きしない。控えは手で戻せるよう 1 世代の控えへ
                 os.replace(self.record / 'attempt.json', self.record / 'previous.json')
                 return 'failed', (f'{why}ので前の設定に戻そうとしましたが、Bot の設定が途中で別の変更で書き換わっていたので、'
-                                  '戻していません。すぐに担当者が確かめてください。'), None
+                                  '戻していません。すぐに担当者が確認してください。'), None
             original = attempt.get('original')
             if original is None:
                 remove_settings(self.claude_dir)
@@ -711,7 +711,7 @@ class Tool:
             self.record_remove('attempt.json')
         except Exception:  # noqa: BLE001 attempt.json は残す（次の回がもう一度戻す）
             self.log('前の設定に戻すときに思わぬ失敗:\n' + traceback.format_exc())
-            return 'failed', f'{why}ので前の設定に戻そうとしましたが、戻せませんでした。すぐに担当者が確かめてください。', None
+            return 'failed', f'{why}ので前の設定に戻そうとしましたが、戻せませんでした。すぐに担当者が確認してください。', None
         self.log('前の設定に戻しました')
         return 'failed', f'{why}ので、前の設定に戻しました。Bot は前のトークンのままです。', None
 
@@ -768,7 +768,7 @@ class Tool:
         attempt = self.record_read('attempt.json')
         if attempt is None:
             if (self.record / 'attempt.json').exists():
-                self.log('attempt.json を読めません。担当者が確かめてください（設定は触っていません）')
+                self.log('attempt.json を読めません。担当者が確認してください（設定は触っていません）')
             return
         self.log('前の回が、書いたあと確かめの前に終わっていました。前の設定へ戻します')
         phase, message, _ = self.restore('前の回が途中で終わった')
