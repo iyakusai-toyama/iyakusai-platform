@@ -95,13 +95,22 @@ export function yearMoney(ledger: LedgerStore, fiscalYear: number, through?: str
     checkDay(through, 'through');
     if (through < from || through > to) throw new BooksValidationError('through', `${fiscalYear}年度（${from}〜${to}）の日を指定してください。`);
   }
-  const end = through ?? to;
-  const start = addDays(from, -1);
-  const opening = new Map(moneyBalances(ledger, start).map((r) => [r.accountId, r.balanceYen]));
-  const closing = moneyBalances(ledger, end);
+  return periodMoney(ledger, from, through ?? to);
+}
+
+/**
+ * Each money account between two days (by 日付): the balance at the end of the day before, money in, money out and
+ * the balance at the end of the last day (opening + in − out = closing). A 移動 counts on both of its accounts. The
+ * year's figures (yearMoney) and a month's (月の締め's sheet, 2026-12-12) are both this.
+ */
+export function periodMoney(ledger: LedgerStore, from: string, to: string): YearMoneyRow[] {
+  checkDay(from, 'from');
+  checkDay(to, 'to');
+  const opening = new Map(moneyBalances(ledger, addDays(from, -1)).map((r) => [r.accountId, r.balanceYen]));
+  const closing = moneyBalances(ledger, to);
   const ins = new Map<string, number>();
   const outs = new Map<string, number>();
-  for (const t of ledger.txs('voided=0 AND date>=? AND date<=?', from, end)) {
+  for (const t of ledger.txs('voided=0 AND date>=? AND date<=?', from, to)) {
     for (const id of new Set([t.accountId, t.toAccountId])) {
       if (!id) continue;
       const f = flowOn(t, id);
@@ -192,8 +201,23 @@ function effects(t: Tx, accounts: Map<string, AccountRow>): [string, number][] {
   return [];
 }
 
-/** Income and spending of a fiscal year per 科目 (補助科目 apart), as 数え方の定義 4 says. */
-export function categoryTotals(ledger: LedgerStore, fiscalYear: number, opts: { department?: string } = {}): CategoryTotal[] {
+/**
+ * The days of 発生日 counted (both ends included), inside the fiscal year: 月の締め counts a month (from–through) and
+ * the budget up to a month's end (through). Absent: the whole year.
+ */
+export interface AccrualRange {
+  from?: string;
+  through?: string;
+}
+
+const inRange = (day: string, r: AccrualRange) => (r.from === undefined || day >= r.from) && (r.through === undefined || day <= r.through);
+
+/**
+ * Income and spending of a fiscal year per 科目 (補助科目 apart), as 数え方の定義 4 says. With `from`/`through`, those
+ * of the 発生日 between them only (a payment of an item carries the item's 発生日, so what arose in a month counts
+ * the same before and after it is paid).
+ */
+export function categoryTotals(ledger: LedgerStore, fiscalYear: number, opts: { department?: string } & AccrualRange = {}): CategoryTotal[] {
   const accounts = new Map(ledger.books.accounts().map((a) => [a.id, a]));
   const sums = new Map<string, { tx: number; items: number }>();
   const add = (id: string, n: number, part: 'tx' | 'items') => {
@@ -202,12 +226,12 @@ export function categoryTotals(ledger: LedgerStore, fiscalYear: number, opts: { 
     sums.set(id, s);
   };
   for (const t of ledger.liveTxs()) {
-    if (ledger.yearOf(t.accrualDate) !== fiscalYear) continue;
+    if (ledger.yearOf(t.accrualDate) !== fiscalYear || !inRange(t.accrualDate, opts)) continue;
     if (opts.department !== undefined && t.department !== opts.department) continue;
     for (const [id, n] of effects(t, accounts)) add(id, n, 'tx');
   }
   for (const i of ledger.items()) {
-    if (ledger.yearOf(i.accrualDate) !== fiscalYear || i.openYen <= 0) continue;
+    if (ledger.yearOf(i.accrualDate) !== fiscalYear || !inRange(i.accrualDate, opts) || i.openYen <= 0) continue;
     if (opts.department !== undefined && i.department !== opts.department) continue;
     add(i.categoryId, i.kind === 'receivable' ? i.openYen : -i.openYen, 'items');
   }
@@ -248,8 +272,11 @@ export interface BudgetStatusRow {
   remainingYen: number | null;
 }
 
-/** The budget of each 科目 name (補助科目 together) against the year's actual figures and what is committed. */
-export function budgetStatus(ledger: LedgerStore, fiscalYear: number, opts: { committedByName?: Record<string, number> } = {}): BudgetStatusRow[] {
+/**
+ * The budget of each 科目 name (補助科目 together) against the year's actual figures and what is committed. With
+ * `through`, the actual figures of the 発生日 up to that day (月の締め's sheet: the budget left at a month's end).
+ */
+export function budgetStatus(ledger: LedgerStore, fiscalYear: number, opts: { committedByName?: Record<string, number>; through?: string } = {}): BudgetStatusRow[] {
   const committed = opts.committedByName ?? {};
   const rows = new Map<string, BudgetStatusRow>();
   const named = (name: string): BudgetStatusRow | null => {
@@ -261,7 +288,7 @@ export function budgetStatus(ledger: LedgerStore, fiscalYear: number, opts: { co
     rows.set(name, row);
     return row;
   };
-  for (const t of categoryTotals(ledger, fiscalYear)) {
+  for (const t of categoryTotals(ledger, fiscalYear, { through: opts.through })) {
     const row = named(t.name);
     if (row) row.actualYen += t.actualYen;
   }
@@ -279,11 +306,11 @@ export function budgetStatus(ledger: LedgerStore, fiscalYear: number, opts: { co
   return out.sort((x, y) => order(x) - order(y) || x.group.localeCompare(y.group, 'ja') || x.accountName.localeCompare(y.accountName, 'ja'));
 }
 
-/** A fiscal year's income, spending and surplus (収支差額). */
-export function surplus(ledger: LedgerStore, fiscalYear: number): { incomeYen: number; expenseYen: number; surplusYen: number } {
+/** A fiscal year's income, spending and surplus (収支差額); with a range of 発生日, those of the range (a month's). */
+export function surplus(ledger: LedgerStore, fiscalYear: number, range: AccrualRange = {}): { incomeYen: number; expenseYen: number; surplusYen: number } {
   let incomeYen = 0;
   let expenseYen = 0;
-  for (const t of categoryTotals(ledger, fiscalYear)) {
+  for (const t of categoryTotals(ledger, fiscalYear, range)) {
     if (t.kind === 'income') incomeYen += t.actualYen;
     else expenseYen += t.actualYen;
   }

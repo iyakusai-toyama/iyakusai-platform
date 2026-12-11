@@ -110,7 +110,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'home',
     description: '待っているものと今年度の数字、会計の画面の案内です。',
     visible: (me) => me.canView,
-    render: (p) => <TodoSection year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} />,
+    render: (p) => <TodoSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} onChanged={p.onChanged} />,
   },
   { key: 'accounts', label: '口座', mode: 'ledger', group: 'work', description: '口座（銀行・現金）ごとの残高を見て、現金の出し入れと実査をします。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', description: '領収書・請求書の写真をアップロードしておき、帳簿に付けます。', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', countLabel: '未処理', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },

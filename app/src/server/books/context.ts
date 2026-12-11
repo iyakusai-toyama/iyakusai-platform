@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { FileboxIngestConfig } from './filebox/ingest-config.js';
 import type { AccountView, BooksHistoryView } from '../../shared/books.js';
+import type { CloseCheckKey, CloseCheckResult } from '../../shared/books-month-close.js';
 import type { AccountingPermission } from '../../shared/payments.js';
 import type { ContactRouteDeps } from '../contacts/routes.js';
 import type { User } from '../domain/types.js';
@@ -67,6 +68,14 @@ export interface BooksRouteContext {
   addHistoryText(text: (h: HistoryRow) => string | null): void;
   /** A count on this section's switch (BooksSummary.sectionCounts[key]), for the members who see the summary. */
   addSummaryCount(key: string, count: (fiscalYear: number) => number): void;
+  /**
+   * A part's own check of a month for 月の締め (month-close/, 2026-12-12), in place of the default one: e.g. 残高の一致
+   * (`balances`), which says "まだ確かめられない" until 担当 A's 残高照合 adds its check here. It gets the month's first
+   * and last day and answers its state (null: the default check). It runs inside the close's transaction: read only.
+   */
+  addCloseCheck(key: CloseCheckKey, check: (month: { from: string; to: string }) => CloseCheckResult | null): void;
+  /** The check a part added for a key (month-close/ reads it). */
+  closeCheck(key: CloseCheckKey): ((month: { from: string; to: string }) => CloseCheckResult | null) | undefined;
 }
 
 /** A part's routes: register<Part>Routes(app, ctx). */
