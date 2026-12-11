@@ -27,6 +27,7 @@ import {
 } from './watch-checks.js';
 import { DeadlinesConflict, deadlinesProblem, DeadlinesStore, newDeadlineId, WatchStateStore, type WatchState } from './watch-store.js';
 import { appUpdateNotices } from './app-update.js';
+import type { FeatureStatusBoard } from './feature-status.js';
 import type { AppUpdateFile, AppUpdateStatus } from '../../shared/app-update.js';
 
 // 設定 › 期限と見張り (2026-12-11, ../../../docs/watch.md): reads what each check looks at, when the screen asks and when
@@ -54,6 +55,8 @@ export interface WatchSources {
 export interface WatchServiceOptions {
   /** The folder of watch-deadlines.json and watch-state.json; null: nothing is saved (no outside deadlines). */
   dir: string | null;
+  /** The optional features as the start saw them (ops/feature-status.ts); null or absent without the mail configuration. */
+  features?: FeatureStatusBoard | null;
   tlsTargets: readonly TlsTarget[];
   /** BACKUP_OUT_DIR (ops/backup.ts). */
   backupDir: string | null;
@@ -171,6 +174,7 @@ export class WatchService {
         unreadable: d?.unreadable ?? null,
         canEdit: canEdit && this.deadlines !== null,
       },
+      features: this.options.features?.view() ?? null,
       notices: {
         botSeenAt: state.bot?.seenAt ?? null,
         posting: state.bot ? state.bot.posting : null,

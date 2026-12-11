@@ -11,6 +11,14 @@ import {
   type WatchLevel,
   type WatchResponse,
 } from '../../shared/watch';
+import {
+  featureConfigFix,
+  featureConfigSummary,
+  featureWatchLevel,
+  featureWatchLevels,
+  FEATURE_CONFIG_STATE_LABELS,
+  type FeatureConfigView,
+} from '../../shared/feature-config';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
@@ -20,6 +28,8 @@ import './watch.css';
 // Each check shows its level (正常・注意・警告・分からない — 分からない is never counted as fine), when it was last seen,
 // the days left of a deadline, and what to look at. The master administrators add, edit and delete the deadlines
 // outside the app. Asked when the settings open and with 再読み込み (the server keeps its TLS handshakes a while).
+// Below the checks, the optional features (2026-12-11): on, not set up, or stopped and why, as the server's start saw
+// them; a stopped one counts as 警告 at the top.
 // A server without the route (404) or a person without the grant (404) takes the part off the list.
 
 const URL_WATCH = '/api/system/watch';
@@ -147,7 +157,7 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
     </form>
   );
 
-  const levels = data ? [...data.items.map((i) => i.level), ...data.deadlines.items.map((d) => d.level)] : [];
+  const levels = data ? [...data.items.map((i) => i.level), ...featureWatchLevels(data.features), ...data.deadlines.items.map((d) => d.level)] : [];
   const top = worstWatchLevel(levels);
 
   return (
@@ -184,6 +194,8 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
               </li>
             ))}
           </ul>
+
+          <FeatureConfigs view={data.features} />
 
           <h4 className="watch-heading">外の期限（ドメイン・契約など）</h4>
           {!data.deadlines.available && <p className="hint">このサーバーには外の期限の保存先がありません。</p>}
@@ -267,6 +279,46 @@ export function WatchPanel({ onAvailable }: { onAvailable?: (available: boolean)
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * The optional features (each on with its own file next to mailbox.json): what stopped and why, and what to do. Left
+ * out on a server without the mail configuration (the demo runs some of them on synthetic data) or older than this.
+ */
+function FeatureConfigs({ view }: { view: FeatureConfigView | null | undefined }) {
+  if (!view) return null;
+  const summary = featureConfigSummary(view);
+  return (
+    <>
+      <h4 className="watch-heading" id="watch-features-title">
+        任意の機能の設定
+      </h4>
+      <p className="hint" data-testid="watch-features-read-at">
+        アプリの起動時（{fmtDate(view.readAt)}）に設定ファイルを読み込んだ結果です。設定ファイルを修正したあとは、アプリを再起動するまでこの表示は変わりません。
+      </p>
+      {summary && (
+        <p className="status error" data-testid="watch-features-summary">
+          {summary}
+        </p>
+      )}
+      <ul className="watch-items" aria-labelledby="watch-features-title" data-testid="watch-features">
+        {view.items.map((f) => {
+          const fix = featureConfigFix(f);
+          return (
+            <li key={f.key} className="watch-item" data-key={`feature:${f.key}`} data-state={f.state}>
+              <div className="watch-item-head">
+                <span className={`chip watch-chip ${featureWatchLevel(f.state) ?? 'none'}`}>{FEATURE_CONFIG_STATE_LABELS[f.state]}</span>
+                <strong>{f.label}</strong>
+                <span className="watch-days">{f.file}</span>
+              </div>
+              {f.reason && <p className="watch-item-summary">理由：{f.reason}</p>}
+              {fix && <p className="hint">{f.state === 'off' ? fix : `対処：${fix}`}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 

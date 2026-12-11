@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { pushKeysFromPem, type PushKeys } from './webpush.js';
 
 // Push notifications (2026-12-04): an operator file `push.json` next to the mailbox configuration (SMM_MAIL_CONFIG),
@@ -28,17 +29,17 @@ function readKey(file: unknown): PushKeys {
   let text: string;
   try {
     const stat = statSync(resolve(file));
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('通知の鍵のファイルは所有者だけが読める権限（600 など）にしてください。');
-    if (stat.size > 4096) throw new ConfigError('通知の鍵のファイルが大きすぎます。');
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('通知の鍵のファイル（keyFile）は所有者だけが読める権限（600 など）にしてください。');
+    if (stat.size > 4096) throw new ConfigError('通知の鍵のファイル（keyFile）が大きすぎます。');
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError('通知の鍵のファイルを読み込めません。');
+    throw new ConfigError('通知の鍵のファイル（keyFile）が無いか、読み込めません。');
   }
   try {
     return pushKeysFromPem(text);
   } catch {
-    throw new ConfigError('通知の鍵は P-256 の EC 秘密鍵（PEM）にしてください（scripts/push-vapid-key.mjs で作れます）。');
+    throw new ConfigError('通知の鍵（keyFile のファイルの中身）は P-256 の EC 秘密鍵（PEM）にしてください（scripts/push-vapid-key.mjs で作れます）。');
   }
 }
 
@@ -46,7 +47,7 @@ export function validatePushConfig(raw: unknown): PushConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${PUSH_CONFIG_FILE} はオブジェクトにしてください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${PUSH_CONFIG_FILE} に知らない項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${PUSH_CONFIG_FILE} に知らない項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${PUSH_CONFIG_FILE} の version は 1 にしてください。`);
   return { keys: readKey(o.keyFile) };
 }
