@@ -3,7 +3,7 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 記帳 with its receipts (2026-12-05, after freee's 取引の登録): the photo is chosen in 帳簿's form and sent once the
 // journal is saved; a file that could not be sent leaves one journal, says so, and is added from the opened journal.
-// The demo's synthetic books (版 '1', port 5179); every name is synthetic. The books stay between runs: each run's
+// The demo's synthetic books (版 '1', the demo); every name is synthetic. The books stay between runs: each run's
 // entries carry a memo of their own.
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');

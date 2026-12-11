@@ -2,8 +2,7 @@ import { expect, test } from './fixtures.js';
 
 // Synthetic trusted-proxy smoke: the browser talks to the local test-only proxy
 // harness (tests/e2e/proxy-harness.mjs), which supplies the identity header.
-const PROXY_BASE = 'http://127.0.0.1:5181';
-test.use({ baseURL: PROXY_BASE });
+test.use({ server: 'proxy' });
 
 const as = (identity: string | null): { extraHTTPHeaders: Record<string, string> } => ({ extraHTTPHeaders: identity ? { 'x-harness-user': identity } : {} });
 
@@ -58,7 +57,7 @@ test.describe('mapped administrator', () => {
 
     for (const url of ['/api/personas', '/api/demo/faults']) expect((await page.request.get(url)).status(), url).toBe(404);
     // A write with the (harness-translated) public Origin reaches routing: the demo route does not exist.
-    expect((await page.request.post('/api/demo/reset', { headers: { origin: PROXY_BASE } })).status()).toBe(404);
+    expect((await page.request.post('/api/demo/reset', { headers: { origin: new URL(page.url()).origin } })).status()).toBe(404);
     // A write without Origin is refused before routing.
     expect((await page.request.post('/api/admin/sync', { data: {} })).status()).toBe(403);
   });

@@ -1,8 +1,28 @@
 import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { WorkerServers, type ServerKind } from './servers.js';
 
 // Every browser test records all requests and aborts anything that is not the
 // local demo server, then asserts that no such request was even attempted.
-export const test = base.extend<{ external: string[]; dialogs: string[] }>({
+//
+// The servers (2026-12-11, servers.ts): each worker starts its own on free ports. A test's baseURL is its worker's
+// server of the kind it asks for with test.use({ server }) — 'demo' unless it says otherwise ('ledger' for 版 '2' of
+// the books, 'account', 'proxy'); null keeps the baseURL given with it. In beforeAll and afterAll, where there is no
+// baseURL, `servers.url(kind)` gives the same server.
+export const test = base.extend<{ external: string[]; dialogs: string[]; server: ServerKind | null }, { servers: WorkerServers }>({
+  server: ['demo', { option: true }],
+  servers: [
+    // Playwright reads the fixtures a fixture needs from its first parameter: none here.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const servers = new WorkerServers(workerInfo.parallelIndex);
+      await use(servers);
+      await servers.stop();
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+  baseURL: async ({ baseURL, server, servers }, use) => {
+    await use(server ? await servers.url(server) : baseURL);
+  },
   external: [async ({ context }, use) => {
     const external: string[] = [];
     const isLocal = (url: string) => {

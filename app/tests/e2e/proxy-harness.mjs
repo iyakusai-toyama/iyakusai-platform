@@ -11,12 +11,13 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 
-const PORT = 5181;
-const BACKEND_PORT = 5180;
+// The ports and the data folder come from the worker that starts it (tests/e2e/servers.ts); alone it uses 5181/5180.
+const PORT = Number(process.env.E2E_PROXY_PORT ?? 5181);
+const BACKEND_PORT = Number(process.env.E2E_PROXY_BACKEND_PORT ?? 5180);
 const PUBLIC_ORIGIN = 'https://mail.example.invalid';
 const PUBLIC_HOST = 'mail.example.invalid';
 const SELF_ORIGIN = `http://127.0.0.1:${PORT}`;
-const DATA_DIR = '.tmp/e2e-proxy';
+const DATA_DIR = process.env.E2E_PROXY_DATA_DIR ?? '.tmp/e2e-proxy';
 const DROP = ['x-harness-user', 'x-mail-user', 'authorization', 'cookie', 'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip'];
 
 rmSync(DATA_DIR, { recursive: true, force: true });

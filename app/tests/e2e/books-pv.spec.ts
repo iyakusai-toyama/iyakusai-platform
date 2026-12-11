@@ -3,6 +3,7 @@ import type { AccountView } from '../../src/shared/books.js';
 import type { BooksFeaturesResponse } from '../../src/shared/books-features.js';
 import type { ConversionDecision, ConversionPreview, OldJournal, PlanItem, StoredDecisions } from '../../src/shared/books-conversion.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import type { WorkerServers } from './servers.js';
 
 // 切り替えの下見の画面 (P1-PV, 2026-12-04): choosing the items a settlement pays (only a total equal to it can be
 // chosen), a 科目 for an opening item, confirming a proposed pairing, what the save sends (every decision, the saved
@@ -10,12 +11,11 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // synthetic answer (page.route) built on the demo's own accounts; one test opens the demo's real preview. Every name,
 // number and amount is made up.
 
-const BASE = 'http://127.0.0.1:5179';
 const SWITCH = 'ledger-switch';
 
 /** Turns the part on or off as 会計の確定 (the books stay between runs, so the version is read, not assumed). */
-async function setSwitch(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<import('@playwright/test').APIRequestContext> } }, enabled: boolean): Promise<AccountView[]> {
-  const ctx = await playwright.request.newContext({ baseURL: BASE });
+async function setSwitch(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<import('@playwright/test').APIRequestContext> } }, servers: WorkerServers, enabled: boolean): Promise<AccountView[]> {
+  const ctx = await playwright.request.newContext({ baseURL: await servers.url('demo') });
   expect((await ctx.post('/api/session', { data: { userId: 'u-editor-c' } })).ok()).toBe(true);
   const now = (await (await ctx.get('/api/books/features')).json()) as BooksFeaturesResponse;
   if (now.features.find((f) => f.key === SWITCH)?.enabled !== enabled) {
@@ -26,8 +26,8 @@ async function setSwitch(playwright: { request: { newContext: (o: { baseURL: str
   return accounts;
 }
 
-test.afterAll(async ({ playwright }) => {
-  await setSwitch(playwright, false);
+test.afterAll(async ({ playwright, servers }) => {
+  await setSwitch(playwright, servers, false);
 });
 
 interface Ids {
@@ -179,8 +179,8 @@ test.beforeEach(async ({ page }) => {
   await resetSample(page);
 });
 
-test('deciding the mismatches: a pairing only when the total fits, an opening item’s 科目, a proposal confirmed, then one save of every decision', async ({ page, playwright }) => {
-  const ids = idsOf(await setSwitch(playwright, true));
+test('deciding the mismatches: a pairing only when the total fits, an opening item’s 科目, a proposal confirmed, then one save of every decision', async ({ page, playwright, servers }) => {
+  const ids = idsOf(await setSwitch(playwright, servers, true));
   const api = await fakeApi(page, ids, { conflictOnSecondSave: true });
   await openPreview(page);
   const view = page.getByTestId('books-conversion');
@@ -287,14 +287,14 @@ test('deciding the mismatches: a pairing only when the total fits, an opening it
   await page.screenshot({ path: '.tmp/books-pv/desktop-after-save.png', fullPage: true });
 });
 
-test('the demo’s own preview opens for 会計の確定 only while the part is on', async ({ page, playwright }) => {
-  await setSwitch(playwright, false);
+test('the demo’s own preview opens for 会計の確定 only while the part is on', async ({ page, playwright, servers }) => {
+  await setSwitch(playwright, servers, false);
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
   await expect(page.getByTestId('books-section-settings')).toBeVisible();
   await expect(page.getByTestId('books-section-conversion')).toHaveCount(0);
 
-  await setSwitch(playwright, true);
+  await setSwitch(playwright, servers, true);
   await loginAs(page, 'u-viewer-b');
   await openTab(page, 'books');
   await expect(page.getByTestId('books-section-settings')).toBeVisible();
@@ -310,8 +310,8 @@ test('the demo’s own preview opens for 会計の確定 only while the part is 
 test.describe('on a phone (375px, touch)', () => {
   test.use({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
 
-  test('everything fits the width and every control is 44px high, through a choice and the save', async ({ page, playwright }) => {
-    const ids = idsOf(await setSwitch(playwright, true));
+  test('everything fits the width and every control is 44px high, through a choice and the save', async ({ page, playwright, servers }) => {
+    const ids = idsOf(await setSwitch(playwright, servers, true));
     const api = await fakeApi(page, ids);
     await openPreview(page);
     const view = page.getByTestId('books-conversion');

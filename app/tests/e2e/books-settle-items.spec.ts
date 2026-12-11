@@ -1,15 +1,15 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 未収・未払の項目を片付ける (版 '2', P1-9, 2026-12-07), on the demo of port 5183 (SMM_DEMO_BOOKS_VERSION=2): 会計の
+// 未収・未払の項目を片付ける (版 '2', P1-9, 2026-12-07), on the demo of the ledger demo (server: 'ledger') (SMM_DEMO_BOOKS_VERSION=2): 会計の
 // 確定 marks an item of 移行 清算済 from its line (the form opens under it, Esc closes it and gives the focus back), the
 // line leaves the list and the record says 清算済 (never 返金); the transaction is then withdrawn over HTTP, which puts
 // the item back for the next run (the demo's book stays between runs and is shared with the other specs of this port).
 // 取り消す is opened and refused without a reason only (it cannot be undone here: books-p1-settle-items.test.ts).
 // On a phone (375px, touch) the forms fit the width and every control is 44px high. SMM_E2E_LEDGER_URL points the spec
-// at another server of the same demo (a free port, when 5183 is taken by another run).
+// at another server of the same demo (another run's server).
 
-test.use({ baseURL: process.env.SMM_E2E_LEDGER_URL ?? 'http://127.0.0.1:5183' });
+test.use(process.env.SMM_E2E_LEDGER_URL ? { server: null, baseURL: process.env.SMM_E2E_LEDGER_URL } : { server: 'ledger' });
 
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 
