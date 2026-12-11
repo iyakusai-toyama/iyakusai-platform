@@ -3,6 +3,7 @@ import type { RefundAccountResponse } from '../../../../shared/books-claims';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { failureOf } from '../common';
 import { draftOf, ownRefundText, RefundFields, refundFailure, sameDraft, type Account, type RefundDraft, type RefundError } from './RefundAccount';
 
 // 返金先 in the claim form (2026-12-12, 見直し R6): a member without one registers it here, in the form, instead of
@@ -11,7 +12,8 @@ import { draftOf, ownRefundText, RefundFields, refundFailure, sameDraft, type Ac
 // registered before is the default, shown in one line with [変更]. The claim form calls `stepRef` before it sends the
 // claim: an account typed or changed here is saved first, and a refused save stops the claim with the reason by its
 // field (nothing is sent). A member may still send a claim without one (the accounting sees 未登録), as before.
-// Shown only while 返金先と総合振込 (claims-refund) is switched on, like the rest of that part.
+// Shown only while 返金先と総合振込 (claims-refund) is switched on, like the rest of that part. Without the server's key
+// (or the account not read) the form says so in one line, and the claim is sent as before.
 
 /** Saves what was typed in the claim form's 返金先 (nothing when untouched): false when the save was refused. */
 export type RefundStep = RefObject<(() => Promise<boolean>) | null>;
@@ -20,12 +22,31 @@ export function ClaimRefund({ stepRef, ask, disabled }: { stepRef: RefundStep; a
   const load = useCallback((signal: AbortSignal) => api<RefundAccountResponse>('GET', '/api/books/refund-account', undefined, signal), []);
   const loader = useLoader(load);
   const data = loader.data;
+  // [返金先] at the top while there are no fields to open (not read, no key): the line that says why comes into view.
+  const wrap = useRef<HTMLDivElement>(null);
+  const handledAsk = useRef(ask);
+  useEffect(() => {
+    if (ask === handledAsk.current) return;
+    handledAsk.current = ask;
+    if (!data?.available) wrap.current?.scrollIntoView?.({ block: 'center' });
+  }, [ask, data]);
+  let body = null;
   if (!data) {
     // Not read (yet): the claim is sent without touching the account.
-    return loader.error ? <LoadStatus loader={loader} what="返金先" compact /> : null;
+    if (loader.error) body = <LoadStatus loader={loader} what="返金先" compact />;
+  } else if (!data.available) {
+    body = (
+      <fieldset className="claim-refund" data-testid="claim-refund-box">
+        <legend>返金先</legend>
+        <p className="status warning" data-testid="claim-own-refund">
+          今は返金先を登録できません。システム課に連絡してください（申請はできます）。
+        </p>
+      </fieldset>
+    );
+  } else {
+    body = <Editor start={data.account} version={data.version} unreadable={data.unreadable} stepRef={stepRef} ask={ask} disabled={disabled} />;
   }
-  if (!data.available) return null;
-  return <Editor start={data.account} version={data.version} unreadable={data.unreadable} stepRef={stepRef} ask={ask} disabled={disabled} />;
+  return body && <div ref={wrap}>{body}</div>;
 }
 
 function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start: Account | null; version: number; unreadable: boolean; stepRef: RefundStep; ask: number; disabled: boolean }) {
@@ -36,6 +57,8 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
   const [draft, setDraft] = useState<RefundDraft>(() => draftOf(start));
   const [error, setError] = useState<RefundError>(null);
   const [justSaved, setJustSaved] = useState(false);
+  // Counts the refused saves: each brings the field refused (or the reason) into view, with the keyboard on it.
+  const [refusals, setRefusals] = useState(0);
   const box = useRef<HTMLFieldSetElement>(null);
   const dirty = open && !sameDraft(draft, draftOf(saved.account));
 
@@ -52,11 +75,32 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
       }
       return true;
     } catch (err) {
-      setError(refundFailure(err));
-      box.current?.scrollIntoView?.({ block: 'nearest' });
+      if (failureOf(err).conflict) {
+        // Changed on another screen since this form read it: the latest is read, what was typed stays, and the next
+        // 申請する saves it over the latest.
+        try {
+          const fresh = await api<RefundAccountResponse>('GET', '/api/books/refund-account');
+          setSaved({ account: fresh.account, version: fresh.version, unreadable: fresh.unreadable });
+        } catch {
+          // The words below still say what to do; the next save is refused again until the account is read.
+        }
+        setError({ message: '返金先がほかの画面で変更されていました。最新の返金先を読み込みました。入力した内容で保存するなら、もう一度［申請する］を押してください。', field: null });
+      } else {
+        setError(refundFailure(err));
+      }
+      setRefusals((n) => n + 1);
       return false;
     }
   });
+  const shownRefusal = useRef(0);
+  useEffect(() => {
+    if (disabled || refusals === shownRefusal.current) return;
+    shownRefusal.current = refusals;
+    const field = box.current?.querySelector<HTMLInputElement | HTMLSelectElement>('[aria-invalid="true"]');
+    const reason = field ?? box.current?.querySelector<HTMLElement>('.status.error');
+    reason?.scrollIntoView?.({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  }, [refusals, disabled]);
 
   // The 返金先 button at the top of the screen, pressed while this form is open: the fields open here (the form and
   // what was typed in it stay), brought into view with the keyboard on the way of taking the money.

@@ -112,7 +112,10 @@ test.describe('on a phone', () => {
     await box.getByTestId('refund-holder').fill('ごうせい たろう');
     await form.getByTestId('claim-submit').click();
     await expect(box.locator('.field-error')).toContainText('金融機関コードを 4 桁の数字で入力してください');
-    await expect(form.locator('.status.error')).toContainText('申請はまだ送信していません');
+    // The field refused is brought into view with the keyboard on it (the box is longer than the screen).
+    await expect(box.getByTestId('refund-bank-code')).toBeFocused();
+    await expect(box.locator('.field-error')).toBeInViewport();
+    await expect(form.locator('.status.error').last()).toContainText('申請はまだ送信していません');
     await expect(page.getByTestId('claim-pane')).toHaveCount(0);
     await expect(form.getByTestId('claim-purpose')).toHaveValue(purpose);
     await expect(picture).toBeVisible();
@@ -159,6 +162,21 @@ test.describe('on a phone', () => {
     await form.getByTestId('claim-payee').fill('合成ホームセンター');
     await form.getByTestId('claim-purpose').fill(purpose);
     await noSidewaysScroll(page);
+
+    // Changed on another screen meanwhile: nothing is sent, the latest is read, and what was typed stays.
+    const now = await (await self.get('/api/books/refund-account')).json();
+    expect(
+      (await self.put('/api/books/refund-account', { data: { expectedVersion: now.version, account: { method: 'transfer', bankCode: '0005', bankName: '合成信用金庫', branchCode: '201', branchName: '駅前', accountType: 1, accountNumber: '7654321', holder: 'ｺﾞｳｾｲ ﾊﾅｺ' } } })).ok(),
+    ).toBe(true);
+    await form.getByTestId('claim-submit').click();
+    const refused = box.locator('.status.error');
+    await expect(refused).toContainText('返金先がほかの画面で変更されていました');
+    await expect(refused).toBeInViewport();
+    await expect(page.getByTestId('claim-pane')).toHaveCount(0);
+    await expect(box.getByTestId('refund-method-cash')).toBeChecked();
+    await expect(form.getByTestId('claim-purpose')).toHaveValue(purpose);
+
+    // Sent again: saved over the latest, then the claim.
     await form.getByTestId('claim-submit').click();
     const pane = page.getByTestId('claim-pane');
     await expect(pane.getByRole('heading', { level: 2 })).toHaveText(purpose);
