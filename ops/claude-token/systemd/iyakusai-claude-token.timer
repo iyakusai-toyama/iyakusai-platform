@@ -1,0 +1,12 @@
+# 1 時間ごとに道具を流す：申告（host.json）の時刻を進め、前の回の残りを片付ける（取り決め §5・§7 の 0）。
+[Unit]
+Description=Refresh the declaration of the Claude token tool of the iyakusai Bot every hour
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Unit=iyakusai-claude-token.service
+
+[Install]
+WantedBy=timers.target

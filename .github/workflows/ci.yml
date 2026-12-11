@@ -169,3 +169,8 @@ jobs:
       - name: ボタンで更新する道具
         working-directory: ops/updater
         run: python -B -m unittest test_app_update -v
+      # 画面で Bot の AI の長期トークンを入れ替える道具（docs/contracts/claude-token.md）。同じ理由でこのジョブで流す
+      # （openssl は本物、docker と claude は偽物）。Node で包んでこの道具で開く往復は、統合アプリの試験の側で流す
+      - name: Bot の AI の長期トークンを入れ替える道具
+        working-directory: ops/claude-token
+        run: python -B -m unittest test_claude_token -v
