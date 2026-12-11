@@ -27,7 +27,7 @@ export const LIMITS = {
   pageSizeMax: 100,
 } as const;
 
-/** Rows per page the thread list offers; the first is the default. */
+/** Rows per page the thread list and the sent box offer. Without a remembered choice they show 20 (ThreadList.tsx). */
 export const PAGE_SIZE_CHOICES = [5, 10, 20, 50, 100] as const;
 
 export interface SessionUser {

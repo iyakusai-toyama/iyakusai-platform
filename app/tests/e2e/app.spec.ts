@@ -374,10 +374,14 @@ test('assignment does not grant access', async ({ page }) => {
   await expect(assigned).toContainText('担当者: 編集担当C');
   await expect(assigned).toContainText('閲覧のみの権限です');
   await expect(assigned.getByRole('button', { name: '保存' })).toHaveCount(0);
-  // A, who edits sales, is told the assignee no longer holds a grant there.
+  // A, who edits sales, is told the assignee is no longer a candidate there (no grant). C still reads it, so the
+  // notice does not say that reading was lost.
   await loginAs(page, 'u-editor-a');
   await openThread(page, '見積もりの依頼');
-  await expect(page.locator('article.receipt').first()).toContainText('現在の担当者はこの受信箱の閲覧権限を失っています');
+  const notice = page.locator('article.receipt').first();
+  await expect(notice).toContainText('現在の担当者は担当候補に入っていません（担当対象外）。担当に設定しても権限は付与されません。');
+  await expect(notice.getByLabel('担当者').locator('option:checked')).toHaveText('編集担当C（担当対象外）');
+  await expect(notice).not.toContainText('閲覧権限を失っています');
 });
 
 test('common tabs and the home screen; on a phone the list and the opened thread take turns', async ({ page }) => {

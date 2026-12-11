@@ -29,8 +29,11 @@ test.describe('mapped editor', () => {
     await expect(page.getByTestId('current-user')).toContainText('認証済みの利用者: 編集担当A（編集者（サポート・営業））');
     await expectNoDemoControls(page);
 
+    // The mailbox column says so in one sentence: no load error with a retry, no "earlier answer", no empty list.
     const sidebar = page.getByRole('navigation', { name: '受信箱' });
-    await expect(sidebar).toContainText('受信箱を読み込めませんでした: 現役委員であることを確認できません。');
+    await expect(sidebar).toContainText('この認証方式ではメールを閲覧できません（現役委員であることを確認できないため）。');
+    for (const text of ['受信箱を読み込めませんでした', '前回の内容を表示しています', '閲覧を許可された受信箱はありません。']) await expect(sidebar).not.toContainText(text);
+    await expect(sidebar.getByRole('button', { name: '再試行' })).toHaveCount(0);
     await expect(sidebar.locator('[data-mailbox-id]')).toHaveCount(0);
     await expect(page.locator('button.thread')).toHaveCount(0);
     for (const url of ['/api/mailboxes', '/api/threads', '/api/labels']) {

@@ -183,8 +183,12 @@ export function TriageForm({
         </div>
       </div>
       <LoadStatus loader={candidates} what="担当者候補" compact />
+      {/* `hasMailboxAccess` is false exactly when the assignee is not among the candidates offered above, on every
+          server that sends it: the demo mailbox (no grant on the mailbox; members still read it, R02・R14), the
+          committee mailbox (account disabled or gone) and 公式LINE (no read grant on the account). So the notice says
+          that, and not that reading was lost. */}
       {base.assignee?.hasMailboxAccess === false && (
-        <p className="status warning">現在の担当者はこの受信箱の閲覧権限を失っています。担当を付けても権限は付与されません。</p>
+        <p className="status warning">現在の担当者は担当候補に入っていません（担当対象外）。担当に設定しても権限は付与されません。</p>
       )}
       {canEditStatus && showStatus && doneHint && <p className="hint">{doneHint}</p>}
       {scopeHint && <p className="hint">{scopeHint}</p>}
