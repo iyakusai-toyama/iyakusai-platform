@@ -202,6 +202,36 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
   expect(fake.calls).toContain('POST /candidates/4/return');
 });
 
+// 完了済みとして閉じる (2026-12-12): a waiting candidate whose work is already finished is closed without making a
+// task, and the list of every state says it was closed as finished, not as 不要.
+test('candidates: a waiting candidate can be closed as already finished', async ({ page }) => {
+  const fake = await start(page);
+  await page.goto('/#/bot/candidates');
+  const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', '完了済みとして閉じる', 'コメントして差し戻す']);
+  // The automatic task has no such button: it is closed as a mistake or returned.
+  await expect(page.getByTestId('candidate').filter({ hasText: '看板の掲示を依頼する' }).locator('.bot-actions button')).toHaveText(['誤起票として閉じる', '差し戻す']);
+  await posted.getByRole('button', { name: '完了済みとして閉じる' }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('完了済みとして閉じました。同じ候補は今後出しません。');
+  expect(fake.calls).toContain('POST /candidates/3/done');
+  await expect(page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' })).toHaveCount(0);
+
+  await page.getByLabel('表示', { exact: true }).selectOption('recent');
+  const closed = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  await expect(closed.locator('.bot-tag')).toHaveText('完了済みとして閉じた');
+  await expect(closed.locator('.bot-actions button')).toHaveCount(0);
+});
+
+// The buttons are the Bot's list of actions. An older Bot does not offer 完了済みとして閉じる, and an action this
+// version does not know (a newer Bot) gets no button instead of a wrong word.
+test('candidates: only the actions this version knows get a button', async ({ page }) => {
+  const fake = await start(page);
+  fake.candidates = fake.candidates.map((c) => (c.id === 3 ? { ...c, actions: ['ok', 'ng', 'archive', 'return'] } : c));
+  await page.goto('/#/bot/candidates');
+  const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', 'コメントして差し戻す']);
+});
+
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {
   const fake = await start(page);

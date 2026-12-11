@@ -14,8 +14,10 @@ import { ErrorLine, FeatureOff, isActive, operationFor, type OperationSlots, typ
 import { SCREENING_POLL_MS, ScreeningRunButton, ScreeningRunStatus, useScreeningRun } from './ScreeningRun';
 import { useJobPoll } from './useJobPoll';
 
+type StateWords = { label: string; tone: 'warn' | 'info' | 'none' };
+
 /** The state words of a candidate (the Bot's ledger values); the colour only repeats them. */
-const STATE_WORDS: Record<string, { label: string; tone: 'warn' | 'info' | 'none' }> = {
+const STATE_WORDS: Record<string, StateWords> = {
   posted: { label: '承認待ち', tone: 'warn' },
   created: { label: '自動起票（差し戻し・取り消しできます）', tone: 'info' },
   returned: { label: '差し戻し中', tone: 'none' },
@@ -24,12 +26,27 @@ const STATE_WORDS: Record<string, { label: string; tone: 'warn' | 'info' | 'none
   undone: { label: '誤起票として閉じた', tone: 'none' },
 };
 
-/** The button words follow the Discord buttons: 起票する, 不要, 誤起票として閉じる, and returning with a comment. */
-function actionLabel(candidate: AssistantCandidate, action: CandidateAction): string {
+/**
+ * A closed candidate is one state in the Bot's ledger (rejected); how it was closed comes with it (2026-12-12):
+ * 完了済みとして閉じた when the work was already finished, 不要として閉じた otherwise.
+ */
+function stateWords(candidate: AssistantCandidate): StateWords {
+  if (candidate.state === 'rejected' && candidate.closedAs === 'done') return { label: '完了済みとして閉じた', tone: 'none' };
+  return STATE_WORDS[candidate.state] ?? { label: '処理済み', tone: 'none' };
+}
+
+/**
+ * The button words follow the Discord buttons: 起票する, 不要, 誤起票として閉じる, and returning with a comment.
+ * 完了済みとして閉じる (2026-12-12) is this app's only: the work is already finished, so no task is made and the
+ * candidate is not shown again. An action this version does not know has no word and gets no button (null).
+ */
+function actionLabel(candidate: AssistantCandidate, action: CandidateAction): string | null {
   if (action === 'ok') return '起票する';
   if (action === 'ng') return '不要';
+  if (action === 'done') return '完了済みとして閉じる';
   if (action === 'undo') return '誤起票として閉じる';
-  return candidate.state === 'created' ? '差し戻す' : 'コメントして差し戻す';
+  if (action === 'return') return candidate.state === 'created' ? '差し戻す' : 'コメントして差し戻す';
+  return null;
 }
 
 /**
@@ -194,7 +211,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
         )}
         <ul className="bot-candidate-list">
           {candidates.map((c) => {
-            const words = STATE_WORDS[c.state] ?? { label: '処理済み', tone: 'none' as const };
+            const words = stateWords(c);
             return (
               <li key={c.id} className="bot-candidate" data-testid="candidate" data-id={c.id}>
                 <h3>{c.title}</h3>
@@ -260,7 +277,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
                   </div>
                 ) : (
                   <div className="bot-actions">
-                    {c.actions.map((action) => (
+                    {c.actions.filter((action) => actionLabel(c, action) !== null).map((action) => (
                       <button
                         key={action}
                         type="button"

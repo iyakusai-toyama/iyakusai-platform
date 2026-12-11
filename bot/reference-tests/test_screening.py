@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from iyakusai_bot import screening_logic as L  # noqa: E402
+from iyakusai_bot import screening_store as S  # noqa: E402
 from iyakusai_bot.screening_store import ScreeningStore  # noqa: E402
 
 NOW = datetime(2026, 10, 13, 12, 0, tzinfo=timezone.utc)   # 21:00 JST
@@ -345,6 +346,30 @@ class StoreTests(unittest.TestCase):
         self.store.claim_new(1)
         self.assertEqual(self.store.release_stale(minutes=-1), 1)
         self.assertEqual(self.store.get(cid).state, "new")
+
+    def test_done_mark_lives_in_related_without_new_state_or_action(self):
+        """「完了済みとして閉じる」(2026-12-12)は rejected・ng のまま、related の目印で分ける。"""
+        self.assertEqual(S.related_marks("done, ai-bulk-1"), ["done", "ai-bulk-1"])
+        self.assertEqual(S.related_marks(None), [])
+        self.assertTrue(S.is_done("ng", "ai-bulk-1,done"))
+        self.assertFalse(S.is_done("ng", "undone"))            # 語として一致したときだけ
+        self.assertFalse(S.is_done("ng", ""))
+        self.assertFalse(S.is_done("revised", "done"))         # ng の判定だけ
+        self.assertEqual(S.without_marks("done,ai-bulk-1"), "ai-bulk-1")
+        self.assertEqual(S.without_marks("12,13"), "12,13")    # 修正版の候補番号はそのまま
+        self.assertNotIn("done", S.STATES)
+        self.assertNotIn("done", S.ACTIONS)
+        run = self.store.start_run()
+        done, plain, open_ = (self.store.add(run, self.row(fp)) for fp in ("d1", "d2", "d3"))
+        self.store.claim_new(3)
+        for cid in (done, plain, open_):
+            self.store.transition(cid, "publishing", "posted")
+        self.assertTrue(self.store.transition(done, "posted", "rejected", decided_by=5,
+                                              log=("ng", 5, "", None, S.DONE_MARK)))
+        self.assertTrue(self.store.transition(plain, "posted", "rejected", decided_by=5, log=("ng", 5, "", None, "")))
+        self.assertEqual(self.store.done_ids(), {done})
+        self.assertEqual(self.store.get(done).state, "rejected")
+        self.assertEqual(S.done_ids_of([(1, "done"), (1, ""), (2, ""), (2, "x,done")]), {2})   # 候補ごとに最後の判定
 
     def test_decision_log_and_return_revise(self):
         run = self.store.start_run()

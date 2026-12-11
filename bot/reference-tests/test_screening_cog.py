@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from iyakusai_bot import screening_cog as C  # noqa: E402
-from iyakusai_bot.screening_store import ScreeningStore  # noqa: E402
+from iyakusai_bot.screening_store import DONE_MARK, ScreeningStore  # noqa: E402
 from iyakusai_bot.task_cog import Access  # noqa: E402
 from iyakusai_bot.task_domain import Actor, Scope  # noqa: E402
 from iyakusai_bot.task_store import TaskSettings, TaskStore  # noqa: E402
@@ -277,6 +277,73 @@ class CogFlow(unittest.TestCase):
         cells = rows[1].split("\t")
         self.assertEqual(len(cells), 9)
         self.assertEqual(cells[1:7], [str(cid), "内務部", "タブ を含む タイトル", "差し戻し", "若葉花子", "直して 2行目"])
+
+    def test_done_closes_like_ng_but_is_told_apart_everywhere(self):
+        """「完了済みとして閉じる」(2026-12-12): 台帳は rejected・ng のまま、文・判定記録・AI への一覧は「完了済み」。"""
+        from iyakusai_bot import screening_run as R
+        from iyakusai_bot.screening_logic import NameBook
+        self.cog.post = False
+        run = self.store.start_run()
+        done = self.store.add(run, row("d1", "review", "救護担当を決める"))
+        plain = self.store.add(run, row("d2", "review", "訂正紙の要否を決める"))
+
+        async def go():
+            for c in self.store.claim_new(10):
+                await self.cog._publish(c)
+            text = await self.cog._reject(Itx(None), self.access(USER), self.store.get(done), done=True)
+            self.assertIn("完了済みとして閉じました", text)
+            self.assertIn("今後出しません", text)
+            await self.cog._reject(Itx(None), self.access(OTHER), self.store.get(plain))
+            # 閉じたあとにもう一度押した人には、どちらで閉じたかを伝える
+            again = await self.cog._reject(Itx(None), self.access(OTHER), self.store.get(done))
+            self.assertIn("完了済みとして閉じました", again)
+            other = await self.cog._reject(Itx(None), self.access(USER), self.store.get(plain), done=True)
+            self.assertIn("「不要」にしました", other)
+
+        asyncio.run(go())
+        self.assertEqual((self.store.get(done).state, self.store.get(plain).state), ("rejected", "rejected"))
+        logged = {d.candidate_id: (d.action, d.actor_id, d.related) for d in self.store.decisions()}
+        self.assertEqual(logged, {done: ("ng", USER, DONE_MARK), plain: ("ng", OTHER, "")})
+        self.assertEqual(self.store.done_ids(), {done})
+        # 後続処理(判定記録の書き出し)の起動依頼は、不要と同じ ng で書く
+        lines = self.trigger.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([ln.split("\t")[1:] for ln in lines], [["ng", str(done)], ["ng", str(plain)]])
+        # 判定記録.tsv: 判定の語が変わり、目印は「関連候補」の列に出さない
+        path = R.export_decisions(self.store, NameBook({"people": {}}), self.dir / "rep")
+        cells = {line.split("\t")[1]: line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:]}
+        self.assertEqual((cells[str(done)][4], cells[str(done)][8]), ("完了済み", ""))
+        self.assertEqual((cells[str(plain)][4], cells[str(plain)][8]), ("不要", ""))
+        # 抽出の AI に渡す「既にある候補」: 完了済みは「不要」と言わない
+        status = {k.title: k.status for k in R.known_candidates(self.store, 7)}
+        self.assertEqual(status, {"救護担当を決める": "完了済み", "訂正紙の要否を決める": "不要"})
+
+    def test_done_edits_the_discord_post_when_there_is_one(self):
+        cid = self.store.add(self.store.start_run(), row("d3", "review", "腕章の数を数える"))
+
+        async def go():
+            for c in self.store.claim_new(10):
+                await self.cog._publish(c)
+            msg = Message(1, self.channel.sent[0][0])
+            await self.cog._reject(Itx(msg), self.access(USER), self.store.get(cid), done=True)
+            self.assertIn("完了済みとして閉じました", msg.edits[-1])
+            self.assertNotIn("不要", msg.edits[-1])
+
+        asyncio.run(go())
+
+    def test_handle_refuses_an_unknown_action_instead_of_undoing(self):
+        """知らない操作を「誤起票として閉じる」に落とさない(以前は else がそうだった)。"""
+        a = self.store.add(self.store.start_run(), row("d4", "auto", "サンプル燃料に搬入時刻を連絡する", USER))
+
+        async def go():
+            for c in self.store.claim_new(10):
+                await self.cog._publish(c)
+            itx = Itx(None)
+            await self.cog.handle(itx, "close", a)
+            self.assertIn("操作が正しくありません", itx.response.sent[-1])
+
+        asyncio.run(go())
+        self.assertEqual(self.store.get(a).state, "created")
+        self.assertNotEqual(self.tasks.get_task(Scope(GUILD, CHANNEL), 1).task.status, "done")
 
     def test_auto_disabled_posts_for_review(self):
         self.cog.auto_create = False

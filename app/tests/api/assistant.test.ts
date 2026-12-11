@@ -196,6 +196,11 @@ describe('input checks (contract §3-2, §3-4)', () => {
     expect((await act('return', { comment: 'c'.repeat(1001) })).status).toBe(400);
     expect((await act('return', { comment: '日程を確認してください' })).status).toBe(200);
     expect((await act('ok', {})).status).toBe(200);
+    // 完了済みとして閉じる (2026-12-12) goes to the Bot host as its own action, with nothing else to fill in.
+    const done = await act('done', {});
+    expect(done.status).toBe(200);
+    expect(done.json.job.op).toBe('done');
+    expect(fake.calls.at(-1)).toMatchObject({ method: 'POST', path: expect.stringMatching(/\/candidates\/3\/done$/) });
     expect((await call(EDITOR_A, 'POST', '/api/assistant/candidates/3/merge', { clientOperationId: randomUUID() })).status).toBe(400);
     expect((await call(EDITOR_A, 'POST', '/api/assistant/candidates/abc/ok', { clientOperationId: randomUUID() })).status).toBe(400);
   });
@@ -366,8 +371,29 @@ describe('reminders and candidates', () => {
   it('lists open candidates, with only https Discord links', async () => {
     const res = await call(EDITOR_A, 'GET', '/api/assistant/candidates?state=open');
     expect(res.status).toBe(200);
-    expect(res.json.candidates[0]).toMatchObject({ id: 3, actions: ['ok', 'ng', 'return'], discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012' });
+    expect(res.json.candidates[0]).toMatchObject({ id: 3, actions: ['ok', 'ng', 'done', 'return'], closedAs: null, discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012' });
     expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates?state=all')).status).toBe(400);
+  });
+
+  // 完了済みとして閉じる (2026-12-12): the Bot host offers done on a waiting candidate and says how a closed one was closed.
+  it('passes on only the candidate actions and the closing word this version knows', async () => {
+    try {
+      // A newer Bot host with an action this version has no button for: it is left out, the rest stays in order.
+      fake.candidatePatch = { actions: ['ok', 'ng', 'done', 'archive', 'return'] };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].actions).toEqual(['ok', 'ng', 'done', 'return']);
+      // An older Bot host: no done, no closedAs at all.
+      fake.candidatePatch = { actions: ['ok', 'ng', 'return'], closedAs: undefined };
+      const old = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0];
+      expect(old.actions).toEqual(['ok', 'ng', 'return']);
+      expect(old.closedAs).toBeNull();
+      // A closed candidate: done is passed on, anything else is not a closing word here.
+      fake.candidatePatch = { state: 'rejected', actions: [], closedAs: 'done' };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates?state=recent')).json.candidates[0]).toMatchObject({ state: 'rejected', actions: [], closedAs: 'done' });
+      fake.candidatePatch = { state: 'rejected', actions: 'ok', closedAs: 'merged' };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates?state=recent')).json.candidates[0]).toMatchObject({ actions: [], closedAs: null });
+    } finally {
+      fake.candidatePatch = {};
+    }
   });
 
   it('cancels my queued request through the Bot host; a request that is no longer queued cannot be cancelled', async () => {

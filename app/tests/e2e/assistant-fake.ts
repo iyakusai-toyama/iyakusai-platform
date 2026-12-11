@@ -85,7 +85,9 @@ interface FakeCandidate {
   taskNumber: number | null;
   discordUrl: string | null;
   createdAt: string;
-  actions: ('ok' | 'ng' | 'undo' | 'return')[];
+  /** string: a newer Bot may offer an action this version does not know (it must get no button). */
+  actions: ('ok' | 'ng' | 'done' | 'undo' | 'return' | (string & {}))[];
+  closedAs?: 'done' | null;
 }
 
 export interface BotFake {
@@ -126,7 +128,7 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
       { id: 12, text: '会場の鍵を受け取る', due: `${today}T23:59:00+09:00`, repeat: 'weekly', creator: { id: 'discord-1000000000000000001', name: '編集担当A' }, target: { id: 'discord-1000000000000000001', name: '編集担当A' }, channel: { id: '1000000000000000001', name: 'bot-reminders' }, canComplete: true, canDelete: false },
     ],
     candidates: [
-      { id: 3, state: 'posted', decision: null, title: '会場の備品を確認する', description: '会場課と備品の数を照合する。', deadline: '2026-10-20', departments: ['kaijo'], assigneeName: '編集担当A', sources: [{ label: '議事録（合成）', excerpt: '備品の数を確認する。' }], taskNumber: null, discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012', createdAt: '2026-10-14T05:00:00+09:00', actions: ['ok', 'ng', 'return'] },
+      { id: 3, state: 'posted', decision: null, title: '会場の備品を確認する', description: '会場課と備品の数を照合する。', deadline: '2026-10-20', departments: ['kaijo'], assigneeName: '編集担当A', sources: [{ label: '議事録（合成）', excerpt: '備品の数を確認する。' }], taskNumber: null, discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012', createdAt: '2026-10-14T05:00:00+09:00', actions: ['ok', 'ng', 'done', 'return'], closedAs: null },
       { id: 4, state: 'created', decision: 'auto', title: '看板の掲示を依頼する', description: '看板の位置を決める。', deadline: null, departments: [], assigneeName: null, sources: [], taskNumber: 57, discordUrl: null, createdAt: '2026-10-14T05:00:00+09:00', actions: ['undo', 'return'] },
     ],
     screening: options.screening === undefined ? { ...DEFAULT_SCREENING } : options.screening,
@@ -328,14 +330,17 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
       fake.screening = { ...(run ?? DEFAULT_SCREENING), state: 'requested', requestedAt: new Date().toISOString(), requestedBy: '編集担当A' };
       return json(route, { job: { ...base, kind: 'screening' as never, op: 'run', result: { text: '', files: [], message: 'タスク候補の抽出を依頼しました。新着を読んで候補を作るまで数分かかります。終わるとこの一覧に出ます。', taskNumber: null } } });
     }
-    const candidateAction = /^\/candidates\/(\d+)\/(ok|ng|undo|return)$/.exec(path);
+    const candidateAction = /^\/candidates\/(\d+)\/(ok|ng|done|undo|return)$/.exec(path);
     if (method === 'POST' && candidateAction) {
       const id = Number(candidateAction[1]);
       const action = candidateAction[2]!;
       const body = request.postDataJSON() as { comment?: string };
       if (action === 'return' && !body.comment) return json(route, { error: { code: 'VALIDATION', message: '差し戻すときは理由を入力してください。' } }, 400);
-      fake.candidates = fake.candidates.filter((c) => c.id !== id);
-      const message = action === 'ok' ? '起票しました。' : action === 'ng' ? '不要として閉じました。' : action === 'undo' ? '誤起票として閉じました。' : '差し戻しました。';
+      // 完了済みとして閉じる (2026-12-12) keeps the candidate as a closed one, so the list of every state can show how it was closed.
+      fake.candidates = action === 'done'
+        ? fake.candidates.map((c) => (c.id === id ? { ...c, state: 'rejected', actions: [], closedAs: 'done' as const } : c))
+        : fake.candidates.filter((c) => c.id !== id);
+      const message = action === 'ok' ? '起票しました。' : action === 'ng' ? '不要として閉じました。' : action === 'done' ? '完了済みとして閉じました。同じ候補は今後出しません。' : action === 'undo' ? '誤起票として閉じました。' : '差し戻しました。';
       return json(route, { job: { ...jobView({ ...earlier, id: `j_${String(seq++).padStart(20, '0')}`, kind: 'ask', input: {}, result: null, state: 'done', polls: 0, progress: null, discordUrl: null, error: null, startedAt: null, finishedAt: null, op: null, actor: earlier.actor, createdAt: '2026-10-14T06:00:00+09:00' }), kind: 'screening' as never, op: action, result: { text: '', files: [], message, taskNumber: action === 'ok' ? 58 : null } } });
     }
     return json(route, { error: { code: 'NOT_FOUND', message: 'API が見つかりません。' } }, 404);

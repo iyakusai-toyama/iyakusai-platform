@@ -11,7 +11,8 @@
   posted     部署チャンネルに投稿済み(承認待ち)
   creating   承認ボタンが押され、起票の処理中
   created    起票済み(自動 / 承認)
-  rejected   「不要」が押された
+  rejected   「不要」か「完了済みとして閉じる」が押された(どちらで閉じたかは判定の記録の related の目印。
+             状態と判定の種類は増やさない＝CHECK 制約と台帳の版を変えず、古い版でもそのまま読める)
   returned   コメント付きで差し戻された(次のスクリーニングで AI が修正版を作る)
   revised    差し戻しを反映した修正版を出した(revised_to に修正版の候補番号)
   undoing    自動起票の取り消し処理中
@@ -38,6 +39,25 @@ BUSY_TIMEOUT_MS = 5000
 STATES = ("new", "publishing", "posted", "creating", "created", "rejected", "returned", "revised",
           "undoing", "undone", "failed")
 ACTIONS = ("auto", "ok", "ng", "return", "undo", "revised")
+
+# 「完了済みとして閉じる」(2026-12-12)の目印。判定の記録(decisions)の action は ng のまま、related に入れる。
+# related はコンマ区切り(修正版の候補番号・一括で閉じたときの印と同居できる)。
+DONE_MARK = "done"
+
+
+def related_marks(related) -> list[str]:
+    """related をコンマ・空白で分けた語。"""
+    return [part for part in str(related or "").replace(",", " ").split() if part]
+
+
+def is_done(action, related) -> bool:
+    """この判定が「完了済みとして閉じる」か(ng で、related に目印がある)。"""
+    return action == "ng" and DONE_MARK in related_marks(related)
+
+
+def without_marks(related) -> str:
+    """related から目印を除いたもの(判定記録.tsv の「関連候補」の列に出す形)。"""
+    return ",".join(part for part in related_marks(related) if part != DONE_MARK)
 
 _CANDIDATES = f"""
 CREATE TABLE candidates(
@@ -181,6 +201,14 @@ class DecisionRow:
     comment: str
     task_number: int | None
     related: str
+
+
+def done_ids_of(rows) -> set[int]:
+    """(candidate_id, related) の並び(古い順の ng の判定)から、完了済みとして閉じた候補の番号を作る。"""
+    last = {}
+    for candidate_id, related in rows:
+        last[candidate_id] = related
+    return {cid for cid, related in last.items() if is_done("ng", related)}
 
 
 def _now() -> str:
@@ -434,6 +462,15 @@ class ScreeningStore:
         finally:
             con.close()
         return [DecisionRow(*r) for r in rows]
+
+    def done_ids(self) -> set[int]:
+        """「完了済みとして閉じる」で閉じた候補の番号(候補ごとの最後の ng の判定で決める)。"""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT candidate_id, related FROM decisions WHERE action='ng' ORDER BY id").fetchall()
+        finally:
+            con.close()
+        return done_ids_of(rows)
 
     def candidates_by_id(self) -> dict[int, CandidateRow]:
         con = self._connect()

@@ -20,7 +20,8 @@ DOC_TYPE_IDS = ("request", "notice", "report", "minutes", "mail", "free")
 DOC_FORMATS = ("docx", "md", "txt")
 IMAGE_ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4")
 REMIND_REPEATS = ("none", "daily", "weekly", "monthly")
-SCREENING_ACTIONS = ("ok", "ng", "undo", "return")
+# done(2026-12-12): 承認待ちの候補を「完了済み」として閉じる。台帳では ng と同じ閉じ方に目印を付ける
+SCREENING_ACTIONS = ("ok", "ng", "done", "undo", "return")
 
 # タスクの起票支援(taskdraft・2026-11-09、契約 §9)。名簿と未完了のタスクは統合アプリのサーバーが足す。
 TASKDRAFT_OVERVIEW_MAX = 2000

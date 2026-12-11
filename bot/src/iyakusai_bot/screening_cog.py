@@ -36,7 +36,7 @@ from discord.ext import commands, tasks
 
 from .notify import routed_channel_id
 from . import access_check
-from .screening_store import RUN_REQUEST_META, CandidateRow, ScreeningStore
+from .screening_store import DONE_MARK, RUN_REQUEST_META, CandidateRow, ScreeningStore
 from .task_domain import JST, REQUIREMENT_LABELS, Actor, Scope, TaskError, format_date_only, format_tags
 from .task_store import Budget, TaskSettings, TaskStore
 
@@ -175,7 +175,10 @@ def _can_return(c: CandidateRow) -> bool:
 
 
 # 候補のボタン → 操作の種類の名前（access.COMMAND_KINDS）
-_SCREENING_KEYS = {"ok": "screening.ok", "ng": "screening.ng", "rt": "screening.return", "undo": "screening.undo"}
+# done(完了済みとして閉じる・2026-12-12)は「不要」と同じ閉じ方なので、権限も同じ種類(screening.ng)で見る。
+# Discord のボタンには出さない(統合アプリの Bot タブからだけ届く)。
+_SCREENING_KEYS = {"ok": "screening.ok", "ng": "screening.ng", "done": "screening.ng", "rt": "screening.return",
+                   "undo": "screening.undo"}
 
 
 def _enforce(itx: discord.Interaction, command: str, *, record_accepted: bool = True) -> None:
@@ -417,7 +420,11 @@ class TaskScreening(commands.Cog):
         return access, c
 
     async def handle(self, itx: discord.Interaction, action: str, cid: int):
-        command = _SCREENING_KEYS.get(action, _SCREENING_KEYS["undo"])
+        command = _SCREENING_KEYS.get(action)
+        if command is None:
+            # 知らない操作を別の操作(以前は「誤起票として閉じる」)として通さない
+            await self._reply(itx, "⚠ 候補の操作が正しくありません。")
+            return
         try:
             access, c = await self._authorize(itx, cid)
             # 差し戻しは押下では受付を残さない（送信の submit_return で残す）
@@ -445,6 +452,8 @@ class TaskScreening(commands.Cog):
                 text = await self._approve(itx, access, c)
             elif action == "ng":
                 text = await self._reject(itx, access, c)
+            elif action == "done":
+                text = await self._reject(itx, access, c, done=True)
             else:
                 text = await self._undo(itx, access, c)
         except TaskError as error:
@@ -535,11 +544,12 @@ class TaskScreening(commands.Cog):
             pass
 
     @staticmethod
-    def _already(c: CandidateRow | None) -> str:
+    def _already(c: CandidateRow | None, *, closed_done: bool = False) -> str:
         if c is None:
             return "この候補は見つかりません。"
         who = f"<@{c.decided_by}>" if c.decided_by else "他の人"
-        done = {"created": f"起票済みです（#{c.task_number}）", "rejected": f"{who} が「不要」にしました",
+        closed = f"{who} が完了済みとして閉じました" if closed_done else f"{who} が「不要」にしました"
+        done = {"created": f"起票済みです（#{c.task_number}）", "rejected": closed,
                 "returned": f"{who} が差し戻しました（修正版を準備中）",
                 "revised": f"差し戻されて修正版が出ています（候補 {c.revised_to}）",
                 "undone": "誤起票として閉じられています", "creating": "他の人が処理中です",
@@ -576,11 +586,23 @@ class TaskScreening(commands.Cog):
         note = "" if assignee or not c.assignee_id else "（担当候補がサーバーにいないため未割当）"
         return f"✅ 起票しました: #{number} {_esc(c.title)}{note}\n担当・期限の変更は `/todo assign` `/todo deadline` で。"
 
-    async def _reject(self, itx, access, c: CandidateRow) -> str:
+    async def _reject(self, itx, access, c: CandidateRow, *, done: bool = False) -> str:
+        """承認待ちの候補を閉じる。done は「完了済みとして閉じる」(2026-12-12)。
+
+        どちらも台帳では posted → rejected・判定 ng。完了済みは判定の記録の related に目印を付けるだけで、
+        状態と判定の種類は増やさない(判定記録.tsv・抽出の AI に渡す一覧では「完了済み」と出す)。
+        """
         user = access.actor.user_id
         if not await self._store(self.store.transition, c.id, "posted", "rejected", decided_by=user,
-                                 log=("ng", user, "", None, "")):
-            return self._already(await self._store(self.store.get, c.id))
+                                 log=("ng", user, "", None, DONE_MARK if done else "")):
+            after = await self._store(self.store.get, c.id)
+            closed_done = (after is not None and after.state == "rejected"
+                           and c.id in await self._store(self.store.done_ids))
+            return self._already(after, closed_done=closed_done)
+        if done:
+            await self._edit(itx.message, f"✅ <@{user}> が完了済みとして閉じました")
+            await self._trigger(c.id, "ng")
+            return "完了済みとして閉じました。同じ候補は今後出しません。"
         await self._edit(itx.message, f"🗑 <@{user}> が「不要」にしました")
         await self._trigger(c.id, "ng")
         return "「不要」にしました。同じ候補は今後出しません。"

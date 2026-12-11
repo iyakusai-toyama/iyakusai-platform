@@ -40,6 +40,8 @@ export interface AssistantFake {
   complete: (jobId: string, result: AssistantJobResult) => void;
   /** What the candidate list says about finding candidates (2026-12-07); any value, to test the app's check. */
   screening: unknown;
+  /** Fields laid over the listed candidate (2026-12-12), to test what the app passes on from a newer or older Bot. */
+  candidatePatch: Record<string, unknown>;
   close: () => Promise<void>;
 }
 
@@ -90,7 +92,7 @@ export async function startAssistantFake(): Promise<AssistantFake> {
   const files = new Map<string, FakeFile>();
   const calls: AssistantFakeCall[] = [];
   const nonces = new Set<string>();
-  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0, screening: FAKE_SCREENING as unknown };
+  const state = { seq: 0, fault: null as AssistantFault | null, slowMs: 0, screening: FAKE_SCREENING as unknown, candidatePatch: {} as Record<string, unknown> };
 
   const app: FastifyInstance = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   app.removeContentTypeParser('application/json');
@@ -271,7 +273,9 @@ export async function startAssistantFake(): Promise<AssistantFake> {
         taskNumber: null,
         discordUrl: 'https://discord.com/channels/1000000000000000010/1000000000000000011/1000000000000000012',
         createdAt: '2026-10-14T05:00:00+09:00',
-        actions: ['ok', 'ng', 'return'],
+        actions: ['ok', 'ng', 'done', 'return'],
+        closedAs: null,
+        ...state.candidatePatch,
       },
     ],
     screening: state.screening,
@@ -316,6 +320,12 @@ export async function startAssistantFake(): Promise<AssistantFake> {
     },
     set screening(value: unknown) {
       state.screening = value;
+    },
+    get candidatePatch() {
+      return state.candidatePatch;
+    },
+    set candidatePatch(value: Record<string, unknown>) {
+      state.candidatePatch = value;
     },
     complete: (jobId, result) => {
       const found = jobs.get(jobId);
