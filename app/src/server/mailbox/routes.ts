@@ -51,6 +51,7 @@ import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
 import { MailboxService, type People } from './service.js';
 import { smtpTransport, type MailTransport } from './smtp.js';
 import type { MailboxStore } from './store.js';
+import type { FeatureStatusBoard } from '../ops/feature-status.js';
 
 // Browser routes of the committee mailbox (Discord login). The same paths and answers as the synthetic
 // inbox, so the existing screens work, plus the status, re-entry and edit-grant routes. Every mail route
@@ -84,6 +85,8 @@ export interface MailboxRuntime {
   /** Replace LINE's HTTP (the receiver and the Messaging API) or its push connector (tests). */
   lineFetch?: Fetch;
   lineConnector?: LinePushConnector;
+  /** 設定 › 期限と見張り (2026-12-11): told whether each optional feature built here started. Absent in tests. */
+  features?: FeatureStatusBoard | null;
 }
 
 /** The sign-in of one request, as the Discord login resolved it (server-side only). */
@@ -316,6 +319,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
 
   // The bank connection (bank.json), made here because the payments read the statement from it too.
   const bank = rt.config.bank ? new BankService(rt.config.bank, { fetch: rt.bankFetch ?? fetch, now, clock: deps.clock }) : null;
+  if (bank) rt.features?.started('bank');
   registerPaymentRoutes(app, payments, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, parse: deps.parse, organizations, contacts, now: deps.now ?? Date.now, bank });
 
   // Books (会計の帳簿, 2026-11-05): their own file next to payments.sqlite3, with the payments' accounting permissions,
@@ -330,6 +334,11 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     } catch {
       books = null;
     }
+  }
+  // The spreadsheet, the refund accounts and the 証憑 intake are parts of the books: they start with them.
+  for (const part of ['booksSheets', 'booksRefund', 'booksFileboxIngest'] as const) {
+    if (books) rt.features?.started(part);
+    else rt.features?.stopped(part, '会計の保存ファイル（books.sqlite3）を開けないか、形式が正しくないため、会計と一緒に停止しています。ファイルは変更していません。');
   }
   let booksSheets: SheetsSync | null = null;
   if (books && rt.config.booksSheets) {
@@ -406,6 +415,8 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
         minutes = null;
       }
     }
+    if (minutes) rt.features?.started('minutes');
+    else rt.features?.stopped('minutes', '議事録の保存ファイル（minutes.sqlite3）を開けないか、形式が正しくありません。ファイルは変更していません。');
     registerMinutesRoutes(app, rt.config.minutes, minutes, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, ...(deps.now ? { now: deps.now } : {}), parse: deps.parse, decisions: deps.decisions ?? null });
   }
 
@@ -416,9 +427,11 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   if (rt.config.line) {
     try {
       line = openCommitteeLine(rt.config.line, { ...(rt.lineFetch ? { fetch: rt.lineFetch } : {}), ...(rt.lineConnector ? { connector: rt.lineConnector } : {}), now });
+      rt.features?.started('line');
     } catch (err) {
       if (!(err instanceof LineFileRefused)) throw err;
       console.error(err.message);
+      rt.features?.stopped('line', '公式LINE の保存ファイル（line-state.json）を読み込めないか、書き込めません。ファイルは変更していません。');
     }
   }
   // Where each person last read each conversation, beside line-state.json (2026-11-13): the conversation's line and the

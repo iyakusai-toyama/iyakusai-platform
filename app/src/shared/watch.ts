@@ -4,6 +4,8 @@
 // master administrator enters. Each check says one of four levels. Nothing is ever shown as 正常 that was not seen:
 // a check that cannot tell says 分からない. No host name, address, certificate subject, token or path is sent.
 
+import type { FeatureConfigView } from './feature-config.js';
+
 /** ok: seen and fine. warn: worth a look. alert: act now. unknown: could not be seen (never counted as fine). */
 export type WatchLevel = 'ok' | 'warn' | 'alert' | 'unknown';
 
@@ -70,6 +72,11 @@ export interface WatchResponse {
     /** A master administrator: may add, edit and delete. */
     canEdit: boolean;
   };
+  /**
+   * The optional features (2026-12-11, ./feature-config.ts): on, not set up, or stopped and why, as the server's start
+   * saw them. null without the mail configuration; absent from a server older than this.
+   */
+  features?: FeatureConfigView | null;
   notices: {
     /** The Bot's last report (POST /v1/bot/watch); null when it never reported. */
     botSeenAt: string | null;

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 import type { DiscordLineAuth } from './discord.js';
 
@@ -78,7 +79,7 @@ function readSecret(file: unknown, what: string): string {
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError(`${what}のファイルを読み込めません。`);
+    throw new ConfigError(`${what}のファイルが無いか、読み込めません。`);
   }
   // A BOM or a trailing newline from the editor or the pipe does not count.
   const value = text.replace(/^\uFEFF/, '').trim();
@@ -90,7 +91,7 @@ function object(raw: unknown, where: string, known: Set<string>): Record<string,
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${where} はオブジェクトで指定してください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !known.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${where} に不明な項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${where} に不明な項目があります: ${listedKeys(unknown)}`);
   return o;
 }
 
