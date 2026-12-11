@@ -376,28 +376,29 @@ describe('取り消し: withdrawing a request the host has not taken (§14)', ()
 describe('the notice of a finished run', () => {
   const read = () => readContractFile(path.join(dir, APP_UPDATE_FILES.status), parseStatus);
 
-  it('is given once per request, for done, failed and refused, while the run is recent', () => {
+  it('is given once per request, for done, failed and refused, while the run is recent, always silent', () => {
     put('status', status());
     const [done] = appUpdateNotices(read(), {}, NOW, 'https://app.example.invalid/#/settings/update');
     expect(done).toEqual({
       id: `upd:${REQUEST_ID}:done`,
       level: 'ok',
       text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update',
+      silent: true,
     });
     expect(appUpdateNotices(read(), { [done!.id]: iso(0) }, NOW, null)).toEqual([]);
 
     put('status', status({ phase: 'failed', to: null, message: '合成：起動の確認が通りませんでした。\n前の版に戻しました。' }));
     const [failed] = appUpdateNotices(read(), {}, NOW, null);
-    expect(failed).toMatchObject({ id: `upd:${REQUEST_ID}:failed`, level: 'alert' });
+    expect(failed).toMatchObject({ id: `upd:${REQUEST_ID}:failed`, level: 'alert', silent: true });
     expect(failed!.text).toBe('【アプリの更新に失敗】アプリの更新に失敗しました（合成：起動の確認が通りませんでした。 前の版に戻しました。・合成 委員長）。更新前の版は aaaaaaa。');
 
     put('status', status({ phase: 'refused', to: null, message: '合成：CI が通っていません。' }));
-    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([{ id: `upd:${REQUEST_ID}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：CI が通っていません。・合成 委員長）。' }]);
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([{ id: `upd:${REQUEST_ID}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：CI が通っていません。・合成 委員長）。', silent: true }]);
 
     // A request refused without a readable id: told apart by its time, with what could be read.
     put('status', status({ phase: 'refused', requestId: null, from: { tag: '', commit: '' }, to: null, requestedBy: { userId: '', name: '' }, message: '合成：依頼の形が違います。' }));
     const [unknown] = appUpdateNotices(read(), {}, NOW, null);
-    expect(unknown).toEqual({ id: `upd:t${NOW - 50 * 60_000}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：依頼の形が違います。・不明）。' });
+    expect(unknown).toEqual({ id: `upd:t${NOW - 50 * 60_000}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：依頼の形が違います。・不明）。', silent: true });
     expect(unknown!.id).toMatch(/^[A-Za-z0-9:._-]{1,160}$/);
   });
 

@@ -228,6 +228,11 @@ export interface WatchNotice {
   id: string;
   level: 'ok' | 'warn' | 'alert';
   text: string;
+  /**
+   * Posted without a sound or a push (Discord's silent message): seen in the channel, rung on no one's device. Absent:
+   * an ordinary message. Set on 設定 › システムの更新's results (2026-12-11, 委員長: the one who pressed knows).
+   */
+  silent?: true;
 }
 
 /** What the notices remember (in watch-state.json). */
