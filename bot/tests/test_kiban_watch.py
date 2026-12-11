@@ -99,10 +99,15 @@ class FetchTests(unittest.TestCase):
             {"id": "bad id", "level": "warn", "text": "x"},
             {"id": "ai:x:down", "level": "alert", "text": ""},
             "not a notice",
+            {"id": "upd:0123456789abcdef0123456789abcdef:done", "level": "ok", "text": "【アプリの更新】合成", "silent": True},
+            {"id": "upd:t1:refused", "level": "warn", "text": "【アプリの更新】合成", "silent": "yes"},
         ]
         (self.dir / "ai-health.json").write_text(json.dumps({"lastOkAt": "2026-12-11T00:00:00Z", "failures": 0}), encoding="utf-8")
         notices = self.sync().watch(["dl:old:1"], posting=True)
-        self.assertEqual([n["id"] for n in notices], ["dl:ext:d-000000000001:2027-01-10:30"])
+        self.assertEqual([n["id"] for n in notices],
+                         ["dl:ext:d-000000000001:2027-01-10:30", "upd:0123456789abcdef0123456789abcdef:done", "upd:t1:refused"])
+        # 音なしはアプリが true と書いたものだけ(無い・true 以外は普通の投稿)
+        self.assertEqual([n["silent"] for n in notices], [False, True, False])
         path, good, body = _WatchHandler.seen[-1]
         self.assertEqual(path, "/v1/bot/watch")
         self.assertTrue(good)
@@ -167,6 +172,15 @@ class CogTests(unittest.TestCase):
         self.assertFalse(mentions.roles)
         asyncio.run(cog.watch_once())
         self.assertEqual(len(channel.sent), 2)
+        # 印の無い知らせ(期限・AI)は普通の投稿(音と通知が出る)
+        self.assertEqual([k["silent"] for _, k in channel.sent], [False, False])
+
+    def test_posts_a_silent_notice_without_a_sound(self):
+        channel = _Channel()
+        cog, sync = self.make(1000000000000000003, channel)
+        sync.notices = [{"id": "upd:x:done", "level": "ok", "text": "U", "silent": True}, {"id": "a", "level": "warn", "text": "A", "silent": False}]
+        asyncio.run(cog.watch_once())
+        self.assertEqual([(t, k["silent"]) for t, k in channel.sent], [("U", True), ("A", False)])
 
     def test_posts_nothing_without_a_channel(self):
         channel = _Channel()

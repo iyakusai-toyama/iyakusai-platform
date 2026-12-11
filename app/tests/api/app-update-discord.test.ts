@@ -331,7 +331,7 @@ describe('the notice', () => {
     const first = await bot();
     expect(first.status).toBe(200);
     expect(first.json.notices).toEqual([
-      { id: 'upd:fedcba9876543210fedcba9876543210:done', level: 'ok', text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update' },
+      { id: 'upd:fedcba9876543210fedcba9876543210:done', level: 'ok', text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update', silent: true },
     ]);
     expect((await bot()).json.notices).toHaveLength(1);
     expect((await bot(['upd:fedcba9876543210fedcba9876543210:done'])).json.notices).toEqual([]);

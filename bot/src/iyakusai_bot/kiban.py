@@ -314,7 +314,8 @@ def fetch_org(settings: KibanSettings, key: bytes):
 def fetch_watch(settings: KibanSettings, key: bytes, report: dict):
     """期限と見張り(POST /v1/bot/watch・2026-12-11)。AI の健康と投稿した知らせの ID を渡し、今出す知らせを受け取る。
 
-    返すのは形の正しい知らせだけ([{id, level, text}])。アプリが未対応(404)なら None。
+    返すのは形の正しい知らせだけ([{id, level, text, silent}])。silent はアプリが true と書いたものだけ True
+    (音と通知を出さずに投稿する。システムの更新の結果・2026-12-11)。アプリが未対応(404)なら None。
     ほかの失敗は KibanFetchError(短い理由だけ)。転送に従わない・https・私設 CA・タイムアウトは fetch_org と同じ。
     """
     body = json.dumps(report, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -345,7 +346,8 @@ def fetch_watch(settings: KibanSettings, key: bytes, report: dict):
         raise KibanFetchError("応答が JSON ではない") from None
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("notices"), list):
         raise KibanFetchError("応答の形式が契約と違う(watch)")
-    return [{"id": n["id"], "level": n.get("level"), "text": n["text"][:1900]} for n in data["notices"][:WATCH_MAX_DELIVERED]
+    return [{"id": n["id"], "level": n.get("level"), "text": n["text"][:1900], "silent": n.get("silent") is True}
+            for n in data["notices"][:WATCH_MAX_DELIVERED]
             if isinstance(n, dict) and isinstance(n.get("id"), str) and re.fullmatch(r"[A-Za-z0-9:._-]{1,160}", n["id"])
             and isinstance(n.get("text"), str) and n["text"].strip()]
 

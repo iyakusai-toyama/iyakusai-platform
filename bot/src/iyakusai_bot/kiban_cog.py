@@ -6,7 +6,8 @@ Discord 収集(collector.py)の 30 分間隔とは別に回す: 祭り当日は�
 
 期限と見張り(2026-12-11): 同期のたびに AI の健康をアプリに渡し、アプリが決めた知らせ(期限の 30・7 日前と当日、
 AI が答えられない・戻った)を受け取る。[kiban] の watch_channel_id があればそこへ 1 通ずつ投稿し、投稿した ID を
-アプリに返す(同じ知らせは二度出さない)。無ければ投稿しない。
+アプリに返す(同じ知らせは二度出さない)。無ければ投稿しない。アプリが silent を付けた知らせ(システムの更新の結果)は、
+Discord のサイレントメッセージ(音とプッシュ通知を出さない)で投稿する。
 """
 
 from __future__ import annotations
@@ -93,7 +94,8 @@ class KibanSyncCog(commands.Cog):
             if notice["id"] in self._posted:
                 continue
             try:
-                await channel.send(notice["text"], allowed_mentions=discord.AllowedMentions.none())
+                await channel.send(notice["text"], allowed_mentions=discord.AllowedMentions.none(),
+                                   silent=notice.get("silent") is True)
             except Exception as e:  # noqa: BLE001  権限・一時的な失敗。残りは次の回に
                 self._watch_warn(f"期限と見張りの知らせを投稿できません({type(e).__name__})")
                 break

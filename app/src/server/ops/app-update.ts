@@ -490,7 +490,9 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 /**
  * The notice of a finished run: once per request (its id carries the request's), while the run is younger than
- * noticeDays (status.json stays until the next run, and the record of posted notices forgets after 120 days).
+ * noticeDays (status.json stays until the next run, and the record of posted notices forgets after 120 days). Posted
+ * silently (2026-12-11, 委員長): it stays in #システム課only as the record, but rings no one, since the one who pressed
+ * the button sees the result on the screen.
  */
 export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, delivered: Readonly<Record<string, string>>, now: number, link: string | null): WatchNotice[] {
   if (status.state !== 'ok') return [];
@@ -506,13 +508,13 @@ export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, deliver
   const tail = link ? ` 画面：${link}` : '';
   if (s.phase === 'done') {
     const to = s.to ? shortCommit(s.to.commit) : '不明';
-    return [{ id, level: 'ok', text: `【アプリの更新】アプリを更新しました（${shortCommit(s.from.commit)} → ${to}・${name}）。${tail}` }];
+    return [{ id, level: 'ok', text: `【アプリの更新】アプリを更新しました（${shortCommit(s.from.commit)} → ${to}・${name}）。${tail}`, silent: true }];
   }
   if (s.phase === 'failed') {
     // Whether the app was left as it was, went back, or could not be checked is the host's message (§7).
-    return [{ id, level: 'alert', text: `【アプリの更新に失敗】アプリの更新に失敗しました（${why}・${name}）。更新前の版は ${shortCommit(s.from.commit)}。${tail}` }];
+    return [{ id, level: 'alert', text: `【アプリの更新に失敗】アプリの更新に失敗しました（${why}・${name}）。更新前の版は ${shortCommit(s.from.commit)}。${tail}`, silent: true }];
   }
-  return [{ id, level: 'warn', text: `【アプリの更新】更新の依頼は断られました（${why}・${name}）。${tail}` }];
+  return [{ id, level: 'warn', text: `【アプリの更新】更新の依頼は断られました（${why}・${name}）。${tail}`, silent: true }];
 }
 
 // ---- routes
