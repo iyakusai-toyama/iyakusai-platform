@@ -2,4 +2,4 @@
 # 2026-11-02 に本番ホストで確かめた組み合わせ。faster-whisper 1.1.1 は requests が足りず、
 # 1.2.1 も av 19 とは音声を開けない（metadata_errors 引数が無くなった）ので av を固定する。
 faster-whisper==1.2.1
-av==15.1.0
+av==19.0.2
