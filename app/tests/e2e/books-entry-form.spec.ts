@@ -1,7 +1,7 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 記帳のフォームを短く (R5) と 科目の説明 (R12) of 会計の使いやすさ見直し (2026-12-11), on the demo of port 5183 (版 '2'):
+// 記帳のフォームを短く (R5) と 科目の説明 (R12) of 会計の使いやすさ見直し (2026-12-11), on the ledger demo (server: 'ledger', 版 '2'):
 // the kind is one row of small choices chosen with the keyboard too; the day and the amount share a row on a PC; a
 // 相手先 written before fills the 口座・科目・部局 not touched yet and says so; 記帳して続ける keeps the kind, the day and
 // the account and puts the cursor in the amount; Ctrl+Enter saves; 複製 opens a new entry with an opened transaction's
@@ -9,7 +9,7 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // tapped control at least 44px high. The demo's synthetic book only; it stays between runs, so each run writes its own
 // words and reads nothing as an exact count.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36);
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
