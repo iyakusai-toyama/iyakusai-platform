@@ -160,16 +160,20 @@ export class StatementsStore {
     return (this.db.prepare(`SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE l.import_id=? AND ${LIVE} ${ORDER}`).all(importId) as Raw[]).map(lineOf);
   }
 
-  /** How many lines of the account (not taken back) have each key without its occurrence. */
-  dupCounts(accountId: string, dupKeys: string[]): Map<string, number> {
-    const out = new Map<string, number>();
+  /** The keys of the account's lines (not taken back), by their key without the occurrence. */
+  liveKeys(accountId: string, dupKeys: string[]): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
     const unique = [...new Set(dupKeys)];
     for (let i = 0; i < unique.length; i += CHUNK) {
       const part = unique.slice(i, i + CHUNK);
       const rows = this.db
-        .prepare(`SELECT dup_key, count(*) AS n FROM stmt_lines WHERE account_id=? AND removed_at IS NULL AND dup_key IN (${part.map(() => '?').join(',')}) GROUP BY dup_key`)
+        .prepare(`SELECT dup_key, line_key FROM stmt_lines WHERE account_id=? AND removed_at IS NULL AND dup_key IN (${part.map(() => '?').join(',')})`)
         .all(accountId, ...part) as Raw[];
-      for (const r of rows) out.set(String(r.dup_key), Number(r.n));
+      for (const r of rows) {
+        const keys = out.get(String(r.dup_key)) ?? new Set<string>();
+        keys.add(String(r.line_key));
+        out.set(String(r.dup_key), keys);
+      }
     }
     return out;
   }

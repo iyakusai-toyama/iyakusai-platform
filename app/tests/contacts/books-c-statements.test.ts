@@ -209,6 +209,14 @@ describe('口座：明細の取り込み（A-1）', () => {
     expect(ledger.txs("voided=0 AND source='payments'").map((t) => t.sourceRef)).toEqual([first.id]);
     expect((await linesOf(bank)).lines.find((l: { line: number }) => l.line === 3)).toMatchObject({ state: 'booked', booked: { via: 'statement', sameLine: true, txs: [{ id: mine.id }] } });
     expect((await linesOf(bank)).counts).toEqual({ open: 1, booked: 3, excluded: 0 });
+
+    // 登録済み is read from the book, not kept: 入金から記帳 taken back, the account's line is 未処理 again at once.
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/deposits/unbook', { depositId: first.id, reason: '合成の取り消し' })).json).toEqual({ unbooked: 1 });
+    const back = await linesOf(bank);
+    expect(back.counts).toEqual({ open: 2, booked: 2, excluded: 0 });
+    expect(back.lines.find((l: { line: number }) => l.line === 2)).toMatchObject({ state: 'open', booked: null });
+    const fresh2 = statements.line(line2.id)!;
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/exclude', { lines: [{ id: fresh2.id, expectedVersion: fresh2.version }], note: '試験' })).json).toEqual({ excluded: 1 });
     expect(books.meta('schema')).toBe('2');
   });
 
@@ -339,6 +347,22 @@ describe('口座：明細の取り込み（A-1）', () => {
     expect((await call(EDITOR, 'POST', `/api/books/ledger/statements/imports/${bankImport}/remove`)).json).toEqual({ removed: true });
     // Taken back, the statement can come in again.
     expect((await importInto(bank, cells)).preview.counts).toMatchObject({ new: 2, duplicate: 0 });
+  });
+
+  it('numbers a repeated line with the first free number after an import is taken back (no balance column)', async () => {
+    const { call, importInto, bank, statements } = await demoApp();
+    const k: Cells = ['2026/09/07', 'ﾃｽｳﾘｮｳ', '', '440', ''];
+    const once = await importInto(bank, [k]);
+    const twice = await importInto(bank, [k, k]);
+    expect(twice.preview.counts).toMatchObject({ new: 1, duplicate: 1 });
+    expect((await call(EDITOR, 'POST', `/api/books/ledger/statements/imports/${once.done.importId}/remove`)).json).toEqual({ removed: true });
+    // One of the two is left (#2): the next import of the two adds one, numbered #1, not #2 again.
+    const again = await importInto(bank, [k, k]);
+    expect(again.preview.counts).toMatchObject({ new: 1, duplicate: 1 });
+    const keys = statements.linesOf(bank).map((l) => l.lineKey);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys.filter((key) => key.endsWith('\u001f#2'))).toHaveLength(1);
   });
 
   it('sets lines aside and back, all or nothing, with the version and a note', async () => {

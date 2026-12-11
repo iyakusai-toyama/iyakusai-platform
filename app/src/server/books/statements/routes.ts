@@ -156,10 +156,12 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
   const plan = (ledger: LedgerStore, accountId: string, rows: z.infer<typeof importBody>['rows']): { rows: StatementPlanLine[]; lines: NewStatementLine[] } => {
     const read = rows.map((r) => ({ line: r.line, result: readStatementLine(r) }));
     const dupKeys = read.flatMap((r) => (r.result.kind === 'line' ? [lineKey(r.result)] : []));
-    const stored = statements.dupCounts(accountId, dupKeys);
+    const stored = statements.liveKeys(accountId, dupKeys);
     // Equal rows in one file (a statement without a balance column) are separate lines: the n-th is a duplicate only
-    // when the account has n already, and its key carries n (入金確認's rule, so the keys match).
+    // when the account has n already (入金確認's rule). A new one takes the first number free among the account's
+    // lines and this plan's: n itself, unless an import taken back left a gap (then the keys stay 1…m, as 入金確認's).
     const seen = new Map<string, number>();
+    const used = new Map<string, Set<string>>();
     const out: StatementPlanLine[] = [];
     const lines: NewStatementLine[] = [];
     for (const { line, result } of read) {
@@ -171,12 +173,17 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
       const dupKey = lineKey(result);
       const n = (seen.get(dupKey) ?? 0) + 1;
       seen.set(dupKey, n);
-      if ((stored.get(dupKey) ?? 0) >= n) {
+      if ((stored.get(dupKey)?.size ?? 0) >= n) {
         out.push({ ...base, action: 'duplicate', reason: 'この口座に取り込み済みの行です', booked: false, otherAccount: null });
         continue;
       }
+      const taken = used.get(dupKey) ?? new Set(stored.get(dupKey));
+      let occurrence = 1;
+      while (taken.has(lineKey(result, occurrence))) occurrence += 1;
+      taken.add(lineKey(result, occurrence));
+      used.set(dupKey, taken);
       out.push({ ...base, action: 'new', reason: '', booked: false, otherAccount: null });
-      lines.push({ line, direction: result.direction, date: result.date, description: result.description, amountYen: result.amountYen, balanceYen: result.balanceYen, dupKey, lineKey: lineKey(result, n) });
+      lines.push({ line, direction: result.direction, date: result.date, description: result.description, amountYen: result.amountYen, balanceYen: result.balanceYen, dupKey, lineKey: lineKey(result, occurrence) });
     }
     const keys = lines.map((l) => l.lineKey);
     const links = lineLinks(ledger, keys);
