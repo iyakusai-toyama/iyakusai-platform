@@ -8,6 +8,11 @@ updates:
     directory: /app
     schedule: { interval: weekly, day: monday, time: "09:00", timezone: Asia/Tokyo }
     open-pull-requests-limit: 3
+    ignore:
+      # 型は engines の下限（package.json の node >=22.12）に合わせる。上のメジャーにすると、
+      # 下限の Node に無い API を書いても型検査が通ってしまう。下限を上げるときに手で上げる。
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       app-minor-patch:
         update-types: [minor, patch]
@@ -21,6 +26,12 @@ updates:
     directories: [/bot/src, /app/deploy/minutes-worker, /app/clients/issuer/card]
     schedule: { interval: weekly, day: monday, time: "09:00", timezone: Asia/Tokyo }
     open-pull-requests-limit: 2
+    ignore:
+      # 登録の仕組みは aiohttp の版を 1 つに固定していて（bot/registration の aiohttp_server.py の
+      # SUPPORTED_AIOHTTP_VERSION）、本番で入っている版と食い違うとログインの在籍確認が止まる。
+      # requirements.txt だけを上げる提案は bot/registration/tests/test_aiohttp_version.py で必ず落ちるので、
+      # 自動の提案から外し、本番の Bot の環境を作り直すときに 2 か所を一緒に上げる。
+      - dependency-name: aiohttp
     groups:
       python-minor-patch:
         update-types: [minor, patch]
