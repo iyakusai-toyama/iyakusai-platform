@@ -609,6 +609,10 @@ class Tool:
                 else:
                     job.status['message'] = '依頼を受け付けました。開いて形を確認しています。'
                 write_at(fd, 'status.json', json_bytes(job.status))
+                # 届けられなかった前の回の状態は、この依頼の状態に置き換わった（あとで書くと新しい状態を古いもので上書きする）
+                if (self.record / 'pending-status.json').exists():
+                    self.record_remove('pending-status.json')
+                    self.log('届けられなかった前の回の状態は、新しい依頼の状態に置き換わりました（記録 history.jsonl にあります）')
                 return job
             finally:
                 os.close(fd)

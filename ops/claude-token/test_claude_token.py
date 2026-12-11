@@ -552,6 +552,26 @@ class LockTest(Base):
         self.assertFalse((self.h.record / 'pending-status.json').exists())
         self.assertNoLeak(new, self.h.old)
 
+    def test_a_new_request_supersedes_the_kept_status(self):
+        # 届けられなかった状態が残っている間に次の依頼が来たら、新しい依頼の状態が勝つ（古いもので上書きしない）
+        self.h.request(token('hold'))
+        self.h.tool('run', patience=0.5)
+        self.assertTrue((self.h.record / 'pending-status.json').exists())
+        time.sleep(2.5)
+        second = self.h.request(token('good'))
+        # 次の回の始め（届けられなかった状態を書く所）では錠が取れず、依頼を受け取るときには取れる
+        fd = os.open(self.h.lock_path, os.O_WRONLY | os.O_APPEND)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        proc = self.h.start('run', patience=20)
+        time.sleep(0.5)
+        os.close(fd)
+        self.h.finished(proc)
+        s = self.h.read('status.json')
+        self.assertEqual((s['requestId'], s['phase']), (second['id'], 'done'))
+        self.assertFalse((self.h.record / 'pending-status.json').exists())
+        self.h.tool('run')
+        self.assertEqual(self.h.read('status.json')['requestId'], second['id'])
+
     def test_final_status_waits_for_the_lock(self):
         self.h.request(token('hold'))
         p = self.h.tool('run', patience=20)
