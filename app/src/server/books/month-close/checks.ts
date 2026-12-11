@@ -14,9 +14,12 @@ import {
 import { CashStore } from '../cash/store.js';
 import { claimsStore } from '../claims/store.js';
 import { fileboxStore } from '../filebox/store.js';
-import { addDays, lineLinks, type LedgerStore } from '../ledger/index.js';
+import { addDays, type LedgerStore } from '../ledger/index.js';
+import { StatementsStore } from '../statements/store.js';
 import type { BooksStore } from '../store.js';
-import { fixList, ledgerExports, piecesOfYear, readForYayoi } from '../yayoi-ledger/export.js';
+import { fixList, piecesOfYear, readForYayoi } from '../yayoi-ledger/export.js';
+// When 担当 A's A-2a is in: import { lineStatuses } from '../statements/state.js'; and delete statement-states.ts.
+import { lineStatuses } from './statement-states.js';
 
 // The checks of a month for 月の締め (第 3 弾 R8, 担当 D, 2026-12-12). Each is counted from what the parts keep, read
 // only, and counts what has a day up to the month's last day (what is dated later belongs to a later month): closing
@@ -61,32 +64,18 @@ function worst(parts: CloseCheckPart[]): CloseCheckState {
 
 // ---- 未処理の明細（口座ごと）
 
-interface StatementLineRead {
-  accountId: string;
-  date: string;
-  lineKey: string;
-  excluded: boolean;
-}
-
-/**
- * The lines of 口座：明細から記帳 (担当 A's table stmt_lines, not taken back), read only here so that statements/ is not
- * changed by this part. The state is A-1's rule (statements/routes.ts stateOf): a line whose key the book has a live
- * link of is 登録済み (whichever import made it), else 対象外 when set aside, else 未処理.
- */
-function statementLines(store: BooksStore): StatementLineRead[] {
-  const rows = store.db.prepare('SELECT account_id, date, line_key, excluded_at FROM stmt_lines WHERE removed_at IS NULL').all() as Record<string, unknown>[];
-  return rows.map((r) => ({ accountId: String(r.account_id), date: String(r.date), lineKey: String(r.line_key), excluded: r.excluded_at !== null && r.excluded_at !== undefined }));
-}
-
 function statementsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   if (!d.featureOn('statements')) return { state: 'off', text: '明細の取り込みを使っていません（機能が無効）。' };
-  const lines = statementLines(d.store);
-  const links = lineLinks(d.ledger, lines.map((l) => l.lineKey));
+  // The lines and their states as 口座's own counts read them (GET /api/books/ledger/statements: liveLines, then the
+  // state of each line), only up to the month's last day.
+  const statements = new StatementsStore(d.store);
+  const lines = statements.liveLines();
+  const states = lineStatuses(d.ledger, statements, lines);
   const byAccount = new Map<string, { open: number; last: string | null }>();
   for (const l of lines) {
     const e = byAccount.get(l.accountId) ?? { open: 0, last: null };
     if (e.last === null || l.date > e.last) e.last = l.date;
-    if (l.date <= m.to && !links.has(l.lineKey) && !l.excluded) e.open += 1;
+    if (l.date <= m.to && states.get(l.id)?.state === 'open') e.open += 1;
     byAccount.set(l.accountId, e);
   }
   if (lines.length === 0) return { state: 'unknown', text: '明細をまだ 1 行も取り込んでいません。通帳と帳簿を手で見比べてください。' };
@@ -172,17 +161,15 @@ function cashCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
 // ---- 弥生への未反映（並走中）
 
 function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
+  // 並走中 (AI の案): as long as 会計 has its 弥生会計連携 tab (it stays until 弥生 is no longer run beside the books,
+  // BooksView.tsx), there is no setting of its own; when the tab goes, this check goes with it.
   const r = readForYayoi(d.store);
-  // 並走中 (AI の案): 弥生 has some of the book (a transaction came from it or was sent to it, before or after the
-  // switch), or something was exported from this book. Otherwise 弥生 is not run beside the book.
-  const inUse = ledgerExports(d.store, 1).length > 0 || r.states.some((s) => s.has.accrual || s.has.payment);
-  if (!inUse) return { state: 'off', text: '弥生と並走していません（弥生にある取引も、弥生へ書き出した記録もありません）。' };
   const year = d.ledger.yearOf(m.to);
-  // What 弥生 does not have yet (the same count as the 弥生会計連携 tab's, up to the month's last day): the journals
-  // still to write, of this fiscal year and the one before, and the changes to fix by hand in 弥生. Not a comparison
-  // of 弥生's own figures (no such reading exists yet).
+  // What 弥生 does not have yet, the same count as the 弥生会計連携 tab's but up to the month's last day: the journals
+  // still to write (of this fiscal year and the one before) and the changes to fix by hand in 弥生 dated up to it.
+  // Not a comparison with 弥生's own figures (no such reading exists yet).
   const toWrite = [year - 1, year].reduce((n, y) => n + piecesOfYear(d.store, r, y, m.to).length, 0);
-  const toFix = fixList(d.store, r).length;
+  const toFix = fixList(d.store, r).filter((f) => f.date <= m.to).length;
   if (toWrite + toFix > 0) {
     const what = [toWrite > 0 ? `弥生へ書き出していない仕訳 ${toWrite} 本` : '', toFix > 0 ? `弥生で手で直すもの ${toFix} 件` : ''].filter(Boolean).join('・');
     return { state: 'open', text: `${md(m.to)} までの分で、${what}があります。弥生会計連携で書き出してください。` };

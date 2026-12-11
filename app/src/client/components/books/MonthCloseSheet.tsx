@@ -31,7 +31,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
 
       <section aria-label="口座の残高">
         <Sub>口座の残高（日付で数えた、その月の出入り）</Sub>
-        <table className="books-table books-close-stack books-close-cols-4" data-testid={tid('books-close-sheet-money')}>
+        <table className={print ? undefined : 'books-table books-close-stack books-close-cols-4'} data-testid={tid('books-close-sheet-money')}>
           <thead>
             <tr>
               <th scope="col">口座</th>
@@ -96,7 +96,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
         {s.categories.length === 0 ? (
           <p className="books-close-sheet-note">この月に発生した収入・支出はありません。</p>
         ) : (
-          <table className="books-table books-close-stack books-close-cols-2">
+          <table className={print ? undefined : 'books-table books-close-stack books-close-cols-2'}>
             <thead>
               <tr>
                 <th scope="col">科目</th>
@@ -126,7 +126,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
         {s.budget.length === 0 ? (
           <p className="books-close-sheet-note">この年度の予算はまだ入力されていません。</p>
         ) : (
-          <table className="books-table books-close-stack books-close-cols-3" data-testid={tid('books-close-sheet-budget')}>
+          <table className={print ? undefined : 'books-table books-close-stack books-close-cols-3'} data-testid={tid('books-close-sheet-budget')}>
             <thead>
               <tr>
                 <th scope="col">科目</th>
@@ -161,7 +161,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
         {s.cash === null ? (
           <p className="books-close-sheet-note">現金出納帳を使っていないため、実査の記録はありません。</p>
         ) : (
-          <table className="books-table books-close-stack books-close-cols-3" data-testid={tid('books-close-sheet-cash')}>
+          <table className={print ? undefined : 'books-table books-close-stack books-close-cols-3'} data-testid={tid('books-close-sheet-cash')}>
             <thead>
               <tr>
                 <th scope="col">口座・数えた日</th>
@@ -195,7 +195,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
             </tbody>
           </table>
         )}
-        <p className="books-close-sheet-note">その月に数えた最後の記録です。その月に無いときは、月が明けてから最初に数えた記録を出します。</p>
+        {s.cash !== null && <p className="books-close-sheet-note">その月に数えた最後の記録です。その月に無いときは、月が明けてから最初に数えた記録を出します。</p>}
       </section>
       <p className="books-close-sheet-note">{`作成 ${fmtDate(s.madeAt)}・統合医薬祭システムの会計から`}</p>
     </>

@@ -10,7 +10,7 @@ import { planLedgerExport, recordLedgerExport } from '../../src/server/books/yay
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
-import { monthRange, nextMonth } from '../../src/shared/books-month-close.js';
+import { monthRange, nextMonth, type CloseCheck } from '../../src/shared/books-month-close.js';
 import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
 
 // 月の締め (第 3 弾 R8, 担当 D): /api/books/ledger/month-close on the demo's books after the switch (版 '2'), today
@@ -80,13 +80,18 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
     expect(res.status).toBe(200);
     return res.json;
   };
-  const check = (v: { target: { checks: { key: string }[] } }, key: string) => v.target.checks.find((c) => c.key === key) as { state: string; text: string; parts: { name: string; state: string; text: string }[] };
+  const check = (v: { target: { checks: CloseCheck[] } }, key: string): CloseCheck => v.target.checks.find((c) => c.key === key)!;
   /** Closes the month shown next (as the screen sends it). */
   const closeNext = async (persona = EDITOR) => {
     const v = await view();
     return call(persona, 'POST', BASE, { month: v.target.month, expected: v.closedThrough });
   };
-  return { books, ledger, call, switchOn, view, check, closeNext };
+  /** 弥生会計連携's export up to a day (the journals of 2026 not in 弥生 yet): 弥生 then has the months up to it. */
+  const yayoiUpTo = (to: string) => {
+    const plan = planLedgerExport(books, { fiscalYear: 2026, to });
+    recordLedgerExport(books, { fiscalYear: 2026, to, planHash: plan.hash }, EDITOR, T0, { rows: 10_000 });
+  };
+  return { books, ledger, call, switchOn, view, check, closeNext, yayoiUpTo };
 }
 
 describe('the order of the checks', () => {
@@ -125,7 +130,7 @@ describe('closing month by month', () => {
       ['claims', 'ok'],
       ['balances', 'unknown'],
       ['cash', 'off'],
-      ['yayoi', 'off'],
+      ['yayoi', 'ok'],
     ]);
     expect(v.last).toBeNull();
     expect(v.canEdit).toBe(false);
@@ -159,6 +164,7 @@ describe('closing month by month', () => {
 
   it('stops at a month with something left, and at a month not over yet', async () => {
     const d = await demoApp();
+    d.yayoiUpTo('2026-08-31');
     for (const m of ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07']) {
       const res = await d.closeNext();
       expect(res.status, m).toBe(200);
@@ -178,6 +184,10 @@ describe('closing month by month', () => {
     const claim = claims.json.submitted[0];
     expect((await d.call(EDITOR, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: idOf(d.books, '事務用品費') })).status).toBe(200);
     expect((await d.closeNext()).status).toBe(200);
+    // September: the receivable's money of 09-20 is not in 弥生 yet.
+    v = await d.view();
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open' });
+    d.yayoiUpTo('2026-09-30');
     expect((await d.closeNext()).status).toBe(200);
     // October is not over (today 2026-10-01 is in it).
     v = await d.view();
@@ -283,6 +293,7 @@ describe('the checks of the parts', () => {
 
   it('証憑: the open ones dated up to the month’s end (else the day put in)', async () => {
     const d = await demoApp({ on: ['month-close', 'filebox'] });
+    d.yayoiUpTo('2026-07-31');
     for (let i = 0; i < 7; i += 1) expect((await d.closeNext()).status).toBe(200);
     const v = await d.view();
     expect(v.target.month).toBe('2026-08');
@@ -291,23 +302,26 @@ describe('the checks of the parts', () => {
     expect(d.check(v, 'filebox').text).toContain('日付が 8/31 までの未処理の証憑が 1 件あります（それより後の日付の 2 件は次の月で）');
   });
 
-  it('弥生: off until 弥生 has some of the book; then what is not written up to the month’s end stops it', async () => {
+  it('弥生: what is not written to 弥生 up to the month’s end stops it', async () => {
     const d = await demoApp();
     let v = await d.view();
-    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'off' });
-    const plan = planLedgerExport(d.books, { fiscalYear: 2026, to: '2026-06-30' });
-    recordLedgerExport(d.books, { fiscalYear: 2026, to: '2026-06-30', planHash: plan.hash }, EDITOR, T0, { rows: 10_000 });
-    for (let i = 0; i < 6; i += 1) {
-      const res = await d.closeNext();
-      expect(res.status, String(i)).toBe(200);
-    }
+    // January: nothing of the demo is dated in it.
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });
+    expect((await d.closeNext()).status).toBe(200);
+    // June: the 55,000 of 06-10 is not in 弥生.
+    for (let i = 0; i < 4; i += 1) expect((await d.closeNext()).status).toBe(200);
+    v = await d.view();
+    expect(v.target.month).toBe('2026-06');
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open', text: '6/30 までの分で、弥生へ書き出していない仕訳 1 本があります。弥生会計連携で書き出してください。' });
+    expect((await d.closeNext()).json.message).toContain('「弥生への未反映 0（並走中）」が済んでいないため');
+    d.yayoiUpTo('2026-06-30');
+    expect((await d.closeNext()).status).toBe(200);
     v = await d.view();
     expect(v.target.month).toBe('2026-07');
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open' });
     expect(d.check(v, 'yayoi').text).toContain('弥生へ書き出していない仕訳 2 本');
     expect((await d.closeNext()).status).toBe(409);
-    const july = planLedgerExport(d.books, { fiscalYear: 2026, to: '2026-07-31' });
-    recordLedgerExport(d.books, { fiscalYear: 2026, to: '2026-07-31', planHash: july.hash }, EDITOR, T0, { rows: 10_000 });
+    d.yayoiUpTo('2026-07-31');
     v = await d.view();
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });
     expect((await d.closeNext()).status).toBe(200);
@@ -328,6 +342,7 @@ describe('the sheet of a closed month', () => {
   it('is only for a closed month, and its figures are ledger/read.ts’s', async () => {
     const d = await demoApp();
     expect((await d.call(VIEWER, 'GET', `${BASE}/sheet?month=2026-07`)).status).toBe(409);
+    d.yayoiUpTo('2026-07-31');
     for (let i = 0; i < 7; i += 1) expect((await d.closeNext()).status).toBe(200);
     const res = await d.call(VIEWER, 'GET', `${BASE}/sheet?month=2026-07`);
     expect(res.status).toBe(200);

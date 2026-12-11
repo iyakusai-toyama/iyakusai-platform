@@ -68,7 +68,7 @@
   .books-close-print thead { display: table-header-group; }
   .books-close-print tr { break-inside: avoid; }
   .books-close-print dl { display: flex; gap: 0 18pt; margin: 0 0 3pt; }
-  .books-close-print dt { font-weight: 400; }
+  .books-close-print dt { font-weight: 400; color: #000; }
   .books-close-print dd { margin: 0; font-weight: 700; }
   .books-close-print .books-close-sheet-sub { display: block; font-size: 8.5pt; color: #000; }
 }
@@ -81,17 +81,15 @@
   .books-close-sheet-pick select { width: 100%; }
   .books-close-act .actions button { width: 100%; }
 
-  /* The sheet's tables as lists: each row a block, its name first, its figures side by side under it, each with its
-     label above it. */
+  /* The sheet's tables as lists: each row a block, its name first, then each figure on a line of its own with its
+     label in front (as 残高と予算 on a phone). */
   .books-close-sheet .books-close-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .books-close-sheet .books-close-stack, .books-close-sheet .books-close-stack tbody, .books-close-sheet .books-close-stack tfoot { display: block; }
-  .books-close-sheet .books-close-stack tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
-  .books-close-sheet .books-close-stack.books-close-cols-4 tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .books-close-sheet .books-close-stack.books-close-cols-2 tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .books-close-sheet .books-close-stack tr { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
   .books-close-sheet .books-close-stack tfoot tr { border-top: 1px solid var(--line); border-bottom: 0; }
   .books-close-sheet .books-close-stack th, .books-close-sheet .books-close-stack td { display: block; padding: 0; border: 0; }
-  .books-close-sheet .books-close-stack th { grid-column: 1 / -1; }
-  .books-close-sheet .books-close-stack td.num { display: flex; flex-direction: column; align-items: flex-end; text-align: right; white-space: normal; }
-  .books-close-sheet .books-close-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 14px; font-weight: 400; }
+  .books-close-sheet .books-close-stack th { font-weight: 700; }
+  .books-close-sheet .books-close-stack td.num { display: flex; justify-content: space-between; gap: 12px; }
+  .books-close-sheet .books-close-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; }
   .books-close-sheet .books-close-stack td:empty { display: none; }
 }
