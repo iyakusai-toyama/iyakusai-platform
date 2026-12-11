@@ -49,6 +49,8 @@ export interface ReportCategoryRow {
 
 export interface ReportBudgetRow {
   accountName: string;
+  /** The 科目 (its name opens 帳簿 narrowed to it, 2026-12-11). */
+  categoryId: string;
   kind: 'income' | 'expense';
   group: string;
   budgetYen: number | null;

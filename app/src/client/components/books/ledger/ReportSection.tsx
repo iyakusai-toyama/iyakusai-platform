@@ -3,6 +3,7 @@ import type { BooksMe } from '../../../../shared/books';
 import { YearSelect } from '../common';
 import { CashbookPane } from './CashbookPane';
 import { ReportBalances } from './ReportBalances';
+import type { BooksSection } from '../BooksView';
 import { ReportBalanceSheet, ReportOpenItems } from './ReportPosition';
 import './report-screens.css';
 
@@ -33,7 +34,7 @@ const remembered = (): View => {
   }
 };
 
-export function LedgerReportSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
+export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
   const [view, setView] = useState<View>(remembered);
   const choose = (v: View) => {
     setView(v);
@@ -62,7 +63,7 @@ export function LedgerReportSection({ me, year, onYear, onChanged }: { me: Books
           </button>
         ))}
       </nav>
-      {view === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} />}
+      {view === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
       {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
       {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
@@ -60,8 +61,10 @@ test('the single-entry book: listed newest first, an entry made appears, and it 
   await makeExpense(page, memo, '1,234');
   const made = rows.filter({ hasText: memo });
   await expect(made).toHaveCount(1);
-  await expect(made).toContainText('−1,234円');
-  await expect(made).toContainText('手入力');
+  // The table (a wide screen): 出金 in its column; 手入力 is the usual source and carries no badge.
+  await expect(made.locator('td.num').nth(1)).toHaveText('1,234円');
+  await expect(made.getByTestId('ledger-tx-receipt')).toHaveText('なし');
+  await expect(made).not.toContainText('手入力');
   // Newest first: today's entry is above the demo's rows of earlier days.
   await expect(rows.first()).toContainText(memo);
 
@@ -83,6 +86,82 @@ test('the single-entry book: listed newest first, an entry made appears, and it 
   await pane.getByTestId('tx-revisions').locator('summary').click();
   await expect(pane.getByTestId('tx-revisions')).toContainText('取り消しました（理由: 試験で取り消す）');
   await expect(pane.getByTestId('tx-revisions')).toContainText('記帳しました');
+});
+
+test('the table (2026-12-11): the whole width, totals, one account\'s balance, receipts and the smallest amount, sorting and a CSV file', async ({ page }) => {
+  await openLedger(page);
+  const table = page.getByTestId('ledger-tx-table');
+  await expect(table).toBeVisible();
+  // Nothing at the right until a row is opened.
+  await expect(page.getByText('一覧から選ぶと、取引の中身と変更した記録を見られます。')).toHaveCount(0);
+  await expect(table.getByRole('columnheader', { name: '番号' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: '残高' })).toHaveCount(0);
+  await expect(page.getByTestId('ledger-tx-totals')).toContainText('合計（');
+  // A 移動 without an account chosen is in neither column.
+  await expect(page.getByTestId('ledger-tx-row').filter({ hasText: '小口現金の補充' }).locator('.ledger-tx-transfer')).toHaveText('移動 50,000円');
+
+  // One account: its balance on each row, and the 移動 on its side.
+  await page.getByTestId('ledger-tx-account').selectOption({ label: '普通預金' });
+  await expect(table.getByRole('columnheader', { name: '残高' })).toBeVisible();
+  const move = page.getByTestId('ledger-tx-row').filter({ hasText: '小口現金の補充' });
+  await expect(move.locator('td.num').nth(1)).toHaveText('50,000円');
+  await expect(move.locator('td.num').nth(2)).toHaveText(/^[−\d,]+円$/);
+  await expect(page.getByTestId('ledger-tx-clear')).toBeVisible();
+
+  // 証憑 without, at least 50,000 yen: the receipts the 5万円 rule asks for.
+  await page.getByTestId('ledger-tx-more').click();
+  await page.getByTestId('ledger-tx-receipts').selectOption('without');
+  await page.getByTestId('ledger-tx-min').fill('50,000');
+  await expect(page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' })).toHaveCount(1);
+  // Folded, the button says how many of the other conditions are set.
+  await page.getByTestId('ledger-tx-more').click();
+  await expect(page.getByTestId('ledger-tx-more')).toHaveText('ほかの条件（2）');
+  for (const cell of await page.getByTestId('ledger-tx-receipt').allTextContents()) expect(cell).toBe('なし');
+  await page.getByTestId('ledger-tx-clear').click();
+  await expect(table.getByRole('columnheader', { name: '残高' })).toHaveCount(0);
+
+  // Sorted by 出金, largest first; the header says so.
+  await page.getByTestId('ledger-tx-sort-out').click();
+  await expect(table.getByRole('columnheader', { name: /出金/ })).toHaveAttribute('aria-sort', 'descending');
+  const outs = (await page.getByTestId('ledger-tx-row').evaluateAll((rows) => rows.map((r) => r.querySelectorAll('td.num')[1]?.textContent ?? ''))).filter((t) => /^[\d,]+円$/.test(t)).map((t) => Number(t.replace(/[,円]/g, '')));
+  expect(outs.length).toBeGreaterThan(1);
+  expect([...outs].sort((a, b) => b - a)).toEqual(outs);
+
+  // The CSV file of what is listed.
+  const download = page.waitForEvent('download');
+  await page.getByTestId('ledger-tx-csv').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^帳簿_\d{4}年度\.csv$/);
+  const text = readFileSync((await file.path())!, 'utf8');
+  expect(text.startsWith('\ufeff"日付","発生日","番号","区分"')).toBe(true);
+  expect(text).toContain('"ポスター印刷"');
+
+  // A row opens the transaction at the right; the table keeps its rows, without 番号 and 区分.
+  await page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' }).click();
+  await expect(page.getByTestId('tx-pane').getByRole('heading', { level: 2 })).toHaveText('ポスター印刷');
+  await expect(table).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: '番号' })).toHaveCount(0);
+  await expect(page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' }).getByRole('button')).toHaveAttribute('aria-current', 'true');
+});
+
+test('レポート\'s names open 帳簿 narrowed to their account or 科目 (2026-12-11)', async ({ page }) => {
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await page.getByTestId('books-section-reports').click();
+  await page.getByRole('button', { name: '普通預金の取引を帳簿で見る' }).first().click();
+  await expect(page.getByTestId('ledger-tx')).toBeVisible();
+  await expect(page.getByTestId('ledger-tx-account').locator('option:checked')).toHaveText('普通預金');
+  await expect(page.getByTestId('ledger-tx-table').getByRole('columnheader', { name: '残高' })).toBeVisible();
+
+  await page.getByTestId('books-section-reports').click();
+  await page.getByRole('button', { name: '広告宣伝費の取引を帳簿で見る' }).first().click();
+  await expect(page.getByTestId('ledger-tx-category')).toBeVisible();
+  await expect(page.getByTestId('ledger-tx-category').locator('option:checked')).toHaveText('広告宣伝費');
+  await expect(page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' })).toHaveCount(1);
+  // Read once: 帳簿 opened again from its tab has no conditions.
+  await page.getByTestId('books-section-reports').click();
+  await page.getByTestId('books-section-ledger').click();
+  await expect(page.getByTestId('ledger-tx-account').locator('option:checked')).toHaveText('すべて');
 });
 
 test('a reader sees the list and an opened transaction, without the buttons that write', async ({ page }) => {

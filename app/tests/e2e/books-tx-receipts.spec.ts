@@ -38,7 +38,7 @@ test('a receipt chosen in the form is on the saved transaction and its row', asy
   await expect(page.getByRole('status').filter({ hasText: '領収書 1 枚を付けました' })).toBeVisible();
   await expect(page.getByRole('region', { name: '領収書' }).getByRole('link', { name: `IMG_${RUN}_a.png`, exact: true })).toBeVisible();
   await expect(rows(page, memo)).toHaveCount(1);
-  await expect(rows(page, memo)).toContainText('領収書 1');
+  await expect(rows(page, memo).getByTestId('ledger-tx-receipt')).toHaveText('あり');
 });
 
 test('a receipt that could not be sent: one transaction, the reason, and it is added from the opened transaction', async ({ page }) => {
@@ -55,7 +55,7 @@ test('a receipt that could not be sent: one transaction, the reason, and it is a
   const receipts = page.getByRole('region', { name: '領収書' });
   await receipts.locator('input[type="file"]').setInputFiles({ name: `IMG_${RUN}_b.png`, mimeType: 'image/png', buffer: PNG });
   await expect(receipts.getByRole('link', { name: `IMG_${RUN}_b.png`, exact: true })).toBeVisible();
-  await expect(rows(page, memo)).toContainText('領収書 1');
+  await expect(rows(page, memo).getByTestId('ledger-tx-receipt')).toHaveText('あり');
 });
 
 test.describe('on a phone (375px, touch)', () => {

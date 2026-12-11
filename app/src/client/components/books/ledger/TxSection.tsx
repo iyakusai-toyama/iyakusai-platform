@@ -11,6 +11,9 @@ import { TxForm } from './TxForm';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxPane } from './TxPane';
 import { flowLine, txAmount } from './txText';
+import { TxTable } from './TxTable';
+import { saveText, txCsv } from './txCsv';
+import { clearLedgerFilter, readLedgerFilter } from './ledgerHandoff';
 import './tx.css';
 
 // 帳簿 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04): the year's transactions (by 発生日),
@@ -18,6 +21,9 @@ import './tx.css';
 // on a phone: the list, then the opened one with ← 一覧に戻る). A search and the kind and the account above the list;
 // the 科目, the department, where it came from and the withdrawn ones under ほかの条件. 記帳する opens the form where an
 // opened transaction would be. No 借方・貸方, and no totals of the old journals (残高と予算 counts the new book).
+// 2026-12-11 (R4・R9・委員長の決定 Q2): on a wide screen the list is a table (TxTable.tsx) over the whole width until a row is
+// opened, with the totals of what is listed and a CSV file of it; a phone keeps the cards. 証憑 (with or without) and an
+// amount at least under ほかの条件. レポート's names open it narrowed to their account or 科目 (ledgerHandoff.ts, R7).
 
 /** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
 type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
@@ -29,16 +35,38 @@ interface Filters {
   department: string;
   source: TxSource | '';
   voided: boolean;
+  receipts: '' | 'with' | 'without';
+  /** Yen, as applied (digits only, or empty). */
+  minYen: string;
 }
 
-const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false };
+const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '' };
+
+const WIDE = '(min-width: 901px)';
+/** Whether the screen is wide enough for the table (the cards below, as the rest of the app's lists at 900px). */
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia?.(WIDE).matches ?? true);
+  useEffect(() => {
+    const m = window.matchMedia?.(WIDE);
+    if (!m) return;
+    const changed = () => setWide(m.matches);
+    m.addEventListener('change', changed);
+    return () => m.removeEventListener('change', changed);
+  }, []);
+  return wide;
+}
 
 export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  // The other conditions are folded (the list first); the button says how many are set.
-  const [more, setMore] = useState(false);
+  // レポート may have asked for an account or a 科目 (read once: cleared after the first paint).
+  const [handed] = useState(readLedgerFilter);
+  useEffect(() => clearLedgerFilter(), []);
+  const [filters, setFilters] = useState<Filters>(() => ({ ...NO_FILTERS, accountId: handed.accountId ?? '', categoryId: handed.categoryId ?? '' }));
+  const [minTyped, setMinTyped] = useState('');
+  // The other conditions are folded (the list first); the button says how many are set (open when one came set).
+  const [more, setMore] = useState(handed.categoryId !== undefined);
+  const wide = useWide();
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
   const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -46,6 +74,12 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
     const t = setTimeout(() => setQ(typed.trim()), 250);
     return () => clearTimeout(t);
   }, [typed]);
+  // The smallest amount: digits (commas and 円 left out), applied as the words are.
+  useEffect(() => {
+    const digits = minTyped.normalize('NFKC').replace(/[,円\s]/g, '');
+    const t = setTimeout(() => setFilters((f) => ({ ...f, minYen: /^\d{1,9}$/.test(digits) ? String(Number(digits)) : '' })), 250);
+    return () => clearTimeout(t);
+  }, [minTyped]);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -57,6 +91,8 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
       if (filters.department) p.set('department', filters.department);
       if (filters.source) p.set('source', filters.source);
       if (filters.voided) p.set('voided', '1');
+      if (filters.receipts) p.set('receipts', filters.receipts);
+      if (filters.minYen) p.set('minYen', filters.minYen);
       return api<TxListResponse>('GET', `/api/books/ledger/tx?${p.toString()}`, undefined, signal);
     },
     [year, q, filters, refresh],
@@ -91,13 +127,17 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
   const data = list.data;
   const moneyAccounts = accounts.filter((a) => a.money);
   const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense'));
-  const otherCount = [filters.categoryId, filters.department, filters.source].filter(Boolean).length + (filters.voided ? 1 : 0);
+  const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0);
   const filtered = q !== '' || otherCount > 0 || filters.kind !== '' || filters.accountId !== '';
   const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])];
   const clear = () => {
     setTyped('');
     setQ('');
+    setMinTyped('');
     setFilters(NO_FILTERS);
+  };
+  const saveCsv = () => {
+    if (data) saveText(`帳簿_${data.fiscalYear}年度${filtered ? '_絞り込み' : ''}.csv`, txCsv(data));
   };
 
   const row = (t: TxView) => (
@@ -307,6 +347,18 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
                 ))}
               </select>
             </label>
+            <label className="books-inline-field">
+              証憑
+              <select value={filters.receipts} onChange={(e) => set('receipts', e.target.value as Filters['receipts'])} data-testid="ledger-tx-receipts">
+                <option value="">すべて</option>
+                <option value="with">あり</option>
+                <option value="without">なし</option>
+              </select>
+            </label>
+            <label className="books-inline-field">
+              金額（この額以上）
+              <input type="text" inputMode="numeric" value={minTyped} maxLength={14} onChange={(e) => setMinTyped(e.target.value)} data-testid="ledger-tx-min" />
+            </label>
             <label className="ledger-tx-check">
               <input type="checkbox" checked={filters.voided} onChange={(e) => set('voided', e.target.checked)} data-testid="ledger-tx-voided" />
               取り消した取引も出す
@@ -318,12 +370,27 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
         <LoadStatus loader={list} what="帳簿" />
       </div>
       {data && (
-        <div className={`pay-body ${pane.kind !== 'none' ? 'has-detail' : ''}`}>
+        <div className={`pay-body ${pane.kind !== 'none' ? 'has-detail' : ''} ${wide ? 'ledger-tx-tabled' : ''} ${pane.kind === 'new' || pane.kind === 'edit' ? 'ledger-tx-forming' : ''}`}>
           <div className="pay-list">
-            <p className="hint" data-testid="ledger-tx-total">
-              {data.total} 件{filtered ? '（条件で絞っています）' : ''}
-            </p>
-            {data.txs.length > 0 ? (
+            <div className="ledger-tx-sum">
+              <p className="hint" data-testid="ledger-tx-total">
+                {data.total} 件{filtered ? '（条件で絞っています）' : ''}
+                {!wide && data.total > 0 && `・入金 ${yen(data.totals.inYen)}・出金 ${yen(data.totals.outYen)}`}
+              </p>
+              {filtered && (
+                <button type="button" className="link-button ledger-tx-clear" onClick={clear} data-testid="ledger-tx-clear">
+                  条件を解除
+                </button>
+              )}
+              {data.txs.length > 0 && (
+                <button type="button" className="secondary" onClick={saveCsv} data-testid="ledger-tx-csv">
+                  CSV に書き出す
+                </button>
+              )}
+            </div>
+            {data.txs.length > 0 && wide ? (
+              <TxTable data={data} openId={pane.kind === 'tx' ? pane.id : pane.kind === 'edit' ? pane.detail.tx.id : null} compact={pane.kind !== 'none'} onOpen={(id) => open({ kind: 'tx', id })} />
+            ) : data.txs.length > 0 ? (
               <ul className="rows-list pay-rows" aria-label="取引">
                 {data.txs.map(row)}
               </ul>
@@ -340,9 +407,12 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
               </div>
             )}
           </div>
-          <div className="pay-detail" aria-label="取引の詳細" ref={detailRef}>
-            {detail()}
-          </div>
+          {/* On a wide screen nothing is shown at the right until a row is opened: the table takes the width. */}
+          {(!wide || pane.kind !== 'none') && (
+            <div className="pay-detail" aria-label="取引の詳細" ref={detailRef}>
+              {detail()}
+            </div>
+          )}
         </div>
       )}
     </div>

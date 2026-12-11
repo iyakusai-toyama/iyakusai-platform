@@ -100,6 +100,9 @@
 .books-accounts { max-width: 760px; }
 .books-accounts tr.books-edit-row > td { padding: 4px 0 16px; text-align: left; }
 .books-table .pay-badge { margin-left: 6px; }
+/* レポート's names that open 帳簿 narrowed to them (2026-12-11, R7). */
+.ledger-rep-link { text-align: left; }
+@media (pointer: coarse) { .ledger-rep-link { min-height: 44px; display: inline-flex; align-items: center; } }
 .books-inactive th, .books-inactive td { color: var(--muted); }
 /* The account tables of each kind line up with each other: the same columns in every table. */
 .books-accounts { table-layout: fixed; }

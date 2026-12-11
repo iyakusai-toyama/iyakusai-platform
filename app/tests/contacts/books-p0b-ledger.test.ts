@@ -250,7 +250,7 @@ describe('数え方の定義', () => {
     books.setBudget(2026, [{ accountName: '消耗品費', amountYen: 10_000 }], W.actor, NOW);
     openItem(ledger, item({ accrualDate: '2026-06-01' }), W);
     const [row] = budgetStatus(ledger, 2026, { committedByName: { 消耗品費: 2_000 } });
-    expect(row).toEqual({ accountName: '消耗品費', kind: 'expense', group: '支出', budgetYen: 10_000, actualYen: 3_000, committedYen: 2_000, remainingYen: 5_000 });
+    expect(row).toEqual({ accountName: '消耗品費', categoryId: expect.stringMatching(/^ac_[0-9a-f]{16}$/), kind: 'expense', group: '支出', budgetYen: 10_000, actualYen: 3_000, committedYen: 2_000, remainingYen: 5_000 });
   });
 
   it('lists each money account over a year and its balance day by day', () => {

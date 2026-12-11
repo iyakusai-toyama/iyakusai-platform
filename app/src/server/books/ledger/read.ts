@@ -236,6 +236,8 @@ export function categoryTotals(ledger: LedgerStore, fiscalYear: number, opts: { 
 
 export interface BudgetStatusRow {
   accountName: string;
+  /** The 科目 (帳簿 narrowed to it from レポート, 2026-12-11). */
+  categoryId: string;
   kind: 'income' | 'expense';
   group: string;
   budgetYen: number | null;
@@ -255,7 +257,7 @@ export function budgetStatus(ledger: LedgerStore, fiscalYear: number, opts: { co
     if (row) return row;
     const a = ledger.books.accounts().find((x) => x.name === name && (x.kind === 'income' || x.kind === 'expense') && x.money !== 1);
     if (!a) return null;
-    row = { accountName: name, kind: a.kind as 'income' | 'expense', group: a.grp, budgetYen: null, actualYen: 0, committedYen: 0, remainingYen: null };
+    row = { accountName: name, categoryId: a.id, kind: a.kind as 'income' | 'expense', group: a.grp, budgetYen: null, actualYen: 0, committedYen: 0, remainingYen: null };
     rows.set(name, row);
     return row;
   };
@@ -425,6 +427,40 @@ export interface TxFilter {
   /** Words in 相手先・摘要・部局 or the number. */
   q?: string;
   includeVoided?: boolean;
+}
+
+/**
+ * The money in and out of a list of transactions (帳簿's table, 2026-12-11): with an account, what came into it and left
+ * it (a 移動 counts on its side); without, the 収入 and the 支出 (a 移動 and a 付け替え move nothing in or out of the
+ * committee, and are left out). Withdrawn ones are not counted.
+ */
+export function listTotals(txs: readonly Pick<Tx, 'kind' | 'amountYen' | 'accountId' | 'toAccountId' | 'voided'>[], accountId?: string): { inYen: number; outYen: number; leftOut: number } {
+  let inYen = 0;
+  let outYen = 0;
+  let leftOut = 0;
+  for (const t of txs) {
+    if (t.voided) continue;
+    if (accountId) {
+      const change = flowOn(t, accountId);
+      if (change > 0) inYen += change;
+      else outYen -= change;
+    } else if (t.kind === 'income') inYen += t.amountYen;
+    else if (t.kind === 'expense') outYen += t.amountYen;
+    else leftOut += 1;
+  }
+  return { inYen, outYen, leftOut };
+}
+
+/**
+ * The account's balance after each of these transactions (帳簿's table with one account chosen), as its 出納帳 counts it
+ * between the first and the last of their days. A withdrawn one, or one that does not touch the account, has none.
+ */
+export function balancesAfter(ledger: LedgerStore, accountId: string, txs: readonly Pick<Tx, 'id' | 'date'>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (txs.length === 0) return out;
+  const days = txs.map((t) => t.date).sort();
+  for (const row of cashbook(ledger, accountId, days[0]!, days[days.length - 1]!).rows) out.set(row.tx.id, row.balanceYen);
+  return out;
 }
 
 /** Transactions by 日付, then the order put in. */
