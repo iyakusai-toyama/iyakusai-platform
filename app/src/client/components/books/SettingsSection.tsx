@@ -147,7 +147,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                 </div>
               )}
             </div>
-            <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください。</p>
+            <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください。説明（何に使う科目か・例）は、記帳と立替精算の申請で科目を選んだときに出ます。</p>
             {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を追加しました。`)} />}
             {data.accounts.length === 0 ? (
               <div className="list-empty">
@@ -182,6 +182,11 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                                 {a.label && <span className="hint">（弥生: {a.name}{a.sub ? ` / ${a.sub}` : ''}）</span>}
                                 {a.money && <span className="pay-badge">口座</span>}
                                 {!a.active && <span className="pay-badge">無効</span>}
+                                {a.note && (
+                                  <span className="hint books-account-note" data-testid="account-note">
+                                    {a.note}
+                                  </span>
+                                )}
                               </th>
                               <td>{a.group}</td>
                               <td>{a.taxClass}</td>
@@ -369,6 +374,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       ? { name: editing.name, sub: editing.sub, kind: editing.kind, group: editing.group, money: editing.money, label: editing.label, taxClass: editing.taxClass, active: editing.active }
       : { name: '', sub: '', kind: 'expense', group: '', money: false, label: '', taxClass: DEFAULT_TAX_CLASS, active: true },
   );
+  const [note, setNote] = useState(editing?.note ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const set = <K extends keyof AccountInput>(key: K, value: AccountInput[K]) => setInput({ ...input, [key]: value });
@@ -378,8 +384,8 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
     setBusy(true);
     setError(null);
     try {
-      if (editing) await api('PUT', `/api/books/accounts/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, account: input });
-      else await api('POST', '/api/books/accounts', { account: input });
+      if (editing) await api('PUT', `/api/books/accounts/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, account: input, note });
+      else await api('POST', '/api/books/accounts', { account: input, note });
       onSaved(input.label || `${input.name}${input.sub ? ` / ${input.sub}` : ''}`);
     } catch (err) {
       const f = failureOf(err);
@@ -439,6 +445,15 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
         <input type="text" value={input.taxClass} maxLength={BOOKS_LIMITS.taxClass} onChange={(e) => set('taxClass', e.target.value)} />
       </label>
       {fieldError('taxClass')}
+      {/* 科目の説明 (2026-12-11, R12): shown under the 科目 where it is chosen (記帳・立替精算の申請). */}
+      <label>
+        説明（何に使う科目か・例。空でもよい）
+        <textarea value={note} rows={2} maxLength={BOOKS_LIMITS.accountNote} onChange={(e) => setNote(e.target.value)} aria-invalid={error?.field === 'note'} aria-describedby="account-note-hint" data-testid="account-note-input" />
+        <span className="hint" id="account-note-hint">
+          例: 文具・コピー用紙など。印刷は広告宣伝費。{BOOKS_LIMITS.accountNote} 文字まで。
+        </span>
+      </label>
+      {fieldError('note')}
       <label className="checkbox">
         <input type="checkbox" checked={!input.active} onChange={(e) => set('active', !e.target.checked)} />
         無効（記帳の選択肢に出さない）

@@ -12,6 +12,8 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 import { loadSiteEditorConfig, type SiteEditorConfig } from '../site-editor/config.js';
 import { loadVaultConfig, type VaultConfig } from '../vault/config.js';
 import { loadPushConfig, type PushConfig } from '../push/config.js';
+import { safeConfigReason, type FeatureConfigResult } from '../ops/feature-status.js';
+import type { FeatureConfigKey } from '../../shared/feature-config.js';
 import type { SmtpSettings } from './smtp.js';
 
 // The committee mailbox (SMM_MAIL_DIR + SMM_MAIL_CONFIG, Discord login only). The configuration is an
@@ -77,6 +79,8 @@ export interface MailboxConfig {
   booksFileboxIngest?: FileboxIngestConfig | null;
   /** Push notifications (push.json next to this file, 2026-12-04); absent or null when they are off. */
   push?: PushConfig | null;
+  /** How each optional feature's file was read (2026-12-11, 設定 › 期限と見張り); absent when not read from files (tests). */
+  features?: FeatureConfigResult[];
 }
 
 /**
@@ -256,140 +260,56 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const key = readKey((raw as Record<string, unknown> | null)?.ingestKeyFile);
   const send = (raw as Record<string, unknown> | null)?.send;
   const password = send && typeof send === 'object' ? readPassword((send as Record<string, unknown>).smtpPasswordFile) : null;
-  const bank = bankOrOff(file, resolve(dir));
-  const vault = vaultOrOff(file, [key, ...(bank ? [bank.tokenKey] : [])]);
-  const siteEditor = siteEditorOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : [])]);
-  const booksRefund = booksRefundOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : [])]);
-  const booksFileboxIngest = fileboxIngestOrOff(file, [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : []), ...(booksRefund ? [booksRefund.key] : [])]);
-  return { ...validateMailboxConfig(raw, resolve(dir), key, password), line: lineOrOff(file, resolve(dir)), minutes: minutesOrOff(file, resolve(dir)), booksSheets: booksSheetsOrOff(file), bank, availability: availabilityOrOff(file), vault, siteEditor, booksRefund, booksFileboxIngest, push: pushOrOff(file) };
-}
-
-/** A push.json that cannot be used turns off push notifications only (no secret named). */
-function pushOrOff(file: string): PushConfig | null {
-  try {
-    return loadPushConfig(file);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`通知（プッシュ）は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/**
- * A books-filebox-ingest.json that cannot be used turns off the 証憑 intake only (no secret named). Its keys must differ
- * from each other and from the other keys of the mail configuration.
- */
-function fileboxIngestOrOff(file: string, otherKeys: Buffer[]): FileboxIngestConfig | null {
-  try {
+  // The optional features (each its own file next to this one): a file that cannot be used turns its feature off only,
+  // with a line in the log and the reason on 設定 › 期限と見張り (ops/feature-status.ts). Read in this order, so each
+  // key can be compared with the keys read before it.
+  const features: FeatureConfigResult[] = [];
+  const optional = <T>(feature: FeatureConfigKey, logName: string, load: () => T | null): T | null => optionalFeature(features, feature, logName, load);
+  const bank = optional('bank', '銀行の連携', () => loadBankConfig(file, resolve(dir)));
+  const vault = optional('vault', 'パスワード帳', () => {
+    const config = loadVaultConfig(file);
+    if (config && [key, ...(bank ? [bank.tokenKey] : [])].some((k) => config.key.equals(k))) throw new ConfigError('パスワード帳の鍵が、メールの取り込みか銀行のトークンの鍵と同じです。別のランダム値のファイルにしてください。');
+    return config;
+  });
+  const siteEditor = optional('siteEditor', 'Webサイトの編集', () => {
+    const config = loadSiteEditorConfig(file);
+    if (config && [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : [])].some((k) => config.key.equals(k))) throw new ConfigError('Webサイトの編集の鍵が、メールの取り込み・銀行のトークン・パスワード帳のどれかの鍵と同じです。別のランダム値のファイルにしてください。');
+    return config;
+  });
+  const booksRefund = optional('booksRefund', '立替精算の返金先', () => {
+    const config = loadBooksRefundConfig(file);
+    if (config && [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : [])].some((k) => config.key.equals(k))) throw new ConfigError('返金先の鍵が、メールの取り込み・銀行のトークン・パスワード帳・Webサイトの編集のどれかの鍵と同じです。別のランダム値のファイルにしてください。');
+    return config;
+  });
+  const booksFileboxIngest = optional('booksFileboxIngest', '証憑の取り込み', () => {
     const config = loadFileboxIngestConfig(file);
+    const otherKeys = [key, ...(bank ? [bank.tokenKey] : []), ...(vault ? [vault.key] : []), ...(siteEditor ? [siteEditor.key] : []), ...(booksRefund ? [booksRefund.key] : [])];
     if (config && config.keys.some((k) => otherKeys.some((o) => o.equals(k.key)))) throw new ConfigError('証憑の取り込みの鍵が、メールの設定のほかの鍵（取り込み・銀行・パスワード帳・Webサイトの編集・返金先）のどれかと同じです。別のランダム値のファイルにしてください。');
     return config;
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`証憑の取り込みは無効のまま起動しました: ${err.message}`);
-    return null;
-  }
+  });
+  const mailbox = validateMailboxConfig(raw, resolve(dir), key, password);
+  const line = optional('line', '公式LINE ', () => loadLineConfig(file, resolve(dir)));
+  const minutes = optional('minutes', '議事録', () => loadMinutesConfig(file, resolve(dir)));
+  const booksSheets = optional('booksSheets', '会計のスプレッドシート', () => loadBooksSheetsConfig(file));
+  const availability = optional('availability', '空き具合（Google カレンダー）', () => loadAvailabilityConfig(file));
+  const push = optional('push', '通知（プッシュ）', () => loadPushConfig(file));
+  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, features };
 }
 
 /**
- * A books-refund.json that cannot be used turns off the members' refund accounts only (立替精算 A; no secret named).
- * Its key must differ from the other keys of the mail configuration.
+ * One optional feature's file: its configuration, or null when there is none or it cannot be used. A file that cannot
+ * be used is said in the log (the message names no secret) and recorded with its reason as the screen may show it.
+ * Any other error is not a configuration error and stops the start, as before.
  */
-function booksRefundOrOff(file: string, otherKeys: Buffer[]): BooksRefundConfig | null {
+function optionalFeature<T>(results: FeatureConfigResult[], key: FeatureConfigKey, logName: string, load: () => T | null): T | null {
   try {
-    const config = loadBooksRefundConfig(file);
-    if (config && otherKeys.some((k) => config.key.equals(k))) throw new ConfigError('返金先の鍵が、メールの取り込み・銀行のトークン・パスワード帳・Webサイトの編集のどれかの鍵と同じです。別のランダム値のファイルにしてください。');
+    const config = load();
+    results.push({ key, state: config ? 'read' : 'off', reason: null });
     return config;
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
-    console.error(`立替精算の返金先は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/**
- * A site-editor.json that cannot be used turns off the website editor only (no secret named). Its key is shared with
- * the editor's server, so it must differ from the other keys of the mail configuration.
- */
-function siteEditorOrOff(file: string, otherKeys: Buffer[]): SiteEditorConfig | null {
-  try {
-    const config = loadSiteEditorConfig(file);
-    if (config && otherKeys.some((k) => config.key.equals(k))) throw new ConfigError('Webサイトの編集の鍵が、メールの取り込み・銀行のトークン・パスワード帳のどれかの鍵と同じです。別のランダム値のファイルにしてください。');
-    return config;
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`Webサイトの編集は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/**
- * A vault.json that cannot be used turns off the password book only (no secret named). Its key must differ from the
- * other keys of the mail configuration (the mail collector's, which is also on the collector's side, and the bank's).
- */
-function vaultOrOff(file: string, otherKeys: Buffer[]): VaultConfig | null {
-  try {
-    const vault = loadVaultConfig(file);
-    if (vault && otherKeys.some((k) => vault.key.equals(k))) throw new ConfigError('パスワード帳の鍵が、メールの取り込みか銀行のトークンの鍵と同じです。別のランダム値のファイルにしてください。');
-    return vault;
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`パスワード帳は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/** An availability.json that cannot be used turns off the free/busy only (no secret named). */
-function availabilityOrOff(file: string): AvailabilityConfig | null {
-  try {
-    return loadAvailabilityConfig(file);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`空き具合（Google カレンダー）は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/** A bank.json that cannot be used turns off the bank connection only (no secret named). */
-function bankOrOff(file: string, dir: string): BankConfig | null {
-  try {
-    return loadBankConfig(file, dir);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`銀行の連携は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/** A line.json that cannot be used turns off LINE only: the mailbox starts as before (the message names no secret). */
-function lineOrOff(file: string, dir: string): LineOaConfig | null {
-  try {
-    return loadLineConfig(file, dir);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`公式LINE は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/** A minutes.json that cannot be used turns off the minutes only (the message names no secret). */
-function minutesOrOff(file: string, dir: string): MinutesConfig | null {
-  try {
-    return loadMinutesConfig(file, dir);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`議事録は無効のまま起動しました: ${err.message}`);
-    return null;
-  }
-}
-
-/** A books-sheets.json that cannot be used turns off the spreadsheet only: the books work without it (no secret named). */
-function booksSheetsOrOff(file: string): BooksSheetsConfig | null {
-  try {
-    return loadBooksSheetsConfig(file);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`会計のスプレッドシートは無効のまま起動しました: ${err.message}`);
+    console.error(`${logName}は無効のまま起動しました: ${err.message}`);
+    results.push({ key, state: 'config_error', reason: safeConfigReason(err.message) });
     return null;
   }
 }

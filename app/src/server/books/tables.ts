@@ -1,3 +1,4 @@
+import { ACCOUNT_NOTES_SCHEMA, ACCOUNT_NOTES_TABLES } from './accounts/schema.js';
 import { CASH_SCHEMA, CASH_TABLES } from './cash/schema.js';
 import { CLAIMS_SCHEMA } from './claims/schema.js';
 import { FILEBOX_SCHEMA, FILEBOX_TABLES } from './filebox/schema.js';
@@ -19,6 +20,7 @@ export const BOOKS_MODULE_SCHEMAS: readonly string[] = [
   FILEBOX_SCHEMA, // 証憑 (filebox/, 担当 UI)
   CASH_SCHEMA, // 現金出納帳・金庫 (cash/, 担当 B)
   YAYOI_LEDGER_SCHEMA, // 弥生との往復・版 '2' (yayoi-ledger/, 担当 P1y)
+  ACCOUNT_NOTES_SCHEMA, // 科目の説明 (accounts/, 2026-12-11)
 ];
 
 /**
@@ -37,4 +39,5 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   ...FILEBOX_TABLES, // 証憑
   ...CASH_TABLES, // 現金出納帳・金庫
   ...YAYOI_LEDGER_TABLES, // 弥生との往復・版 '2'
+  ...ACCOUNT_NOTES_TABLES, // 科目の説明
 ];

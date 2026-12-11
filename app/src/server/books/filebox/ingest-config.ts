@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../../auth.js';
+import { listedKeys } from '../../config-names.js';
 import { MIN_KEY_BYTES, parseKeyMaterial } from '../../tasks/signing.js';
 
 // The keys of the 証憑 intake (2026-12-04, the chair's decisions "C" and "①"): an operator file
@@ -56,15 +57,15 @@ function readKey(file: unknown, id: string): Buffer {
   let text: string;
   try {
     const stat = statSync(resolve(file));
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイルは所有者だけが読める権限（600 など）にしてください。`);
-    if (stat.size > 4096) throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイルが大きすぎます。`);
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイル（keyFile）は所有者だけが読める権限（600 など）にしてください。`);
+    if (stat.size > 4096) throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイル（keyFile）が大きすぎます。`);
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイルを読み込めません。`);
+    throw new ConfigError(`証憑の取り込みの鍵「${id}」のファイル（keyFile）が無いか、読み込めません。`);
   }
   const key = parseKeyMaterial(text);
-  if (!key || key.length < MIN_KEY_BYTES) throw new ConfigError(`証憑の取り込みの鍵「${id}」は 32 バイト以上のランダム値（16 進または base64）にしてください。`);
+  if (!key || key.length < MIN_KEY_BYTES) throw new ConfigError(`証憑の取り込みの鍵「${id}」（keyFile のファイルの中身）は 32 バイト以上のランダム値（16 進または base64）にしてください。`);
   return key;
 }
 
@@ -74,7 +75,7 @@ export function validateFileboxIngestConfig(raw: unknown, keyOf: (file: unknown,
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${name} はオブジェクトにしてください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !TOP.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${name} に知らない項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${name} に知らない項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${name} の version は 1 にしてください。`);
   if (!Array.isArray(o.keys) || o.keys.length === 0 || o.keys.length > 16) throw new ConfigError(`${name} の keys は 1〜16 個の配列にしてください。`);
   const keys: FileboxIngestKey[] = [];
@@ -82,7 +83,7 @@ export function validateFileboxIngestConfig(raw: unknown, keyOf: (file: unknown,
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new ConfigError(`${name} の keys の各項目はオブジェクトにしてください。`);
     const e = entry as Record<string, unknown>;
     const extra = Object.keys(e).filter((k) => !ENTRY.has(k));
-    if (extra.length > 0) throw new ConfigError(`${name} の keys に知らない項目があります: ${extra.join(', ')}`);
+    if (extra.length > 0) throw new ConfigError(`${name} の keys に知らない項目があります: ${listedKeys(extra)}`);
     if (typeof e.id !== 'string' || !FILEBOX_INGEST_KEY_ID.test(e.id)) throw new ConfigError(`${name} の keys の id は英小文字・数字・ハイフン（32 文字まで）にしてください。`);
     if (keys.some((k) => k.id === e.id)) throw new ConfigError(`${name} の keys の id「${e.id}」が重なっています。`);
     if (e.as !== null && (typeof e.as !== 'string' || !USER_ID.test(e.as))) throw new ConfigError(`${name} の鍵「${e.id}」の as は委員の利用者 ID か null にしてください。`);

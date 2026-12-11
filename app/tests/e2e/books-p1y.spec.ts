@@ -2,7 +2,7 @@ import type { APIRequestContext, Download, Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 弥生 after the switch to the single-entry book (版 '2', 担当 P1y-4, 2026-12-04), on the demo of port 5183
+// 弥生 after the switch to the single-entry book (版 '2', 担当 P1y-4, 2026-12-04), on the demo of the ledger demo (server: 'ledger')
 // (SMM_DEMO_BOOKS_VERSION=2, playwright.config.ts). The preview says how many 弥生 journals, which transaction goes in
 // two (発生 and 決済) and why the export waits (a bridge account not found: 前受金 is not among the demo's accounts);
 // the bridge is chosen on the screen, the year is written, the file is saved under its name (Shift_JIS, the marks of
@@ -27,7 +27,7 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // items are paid in the same file, so none is left open), 弥生's keys of three files, the "in 弥生" halves of the
 // matched one and three records of imports. The 科目 of unknown kind is left for later, so it is never made.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36);
 const MARK = 'p1y-e2e';

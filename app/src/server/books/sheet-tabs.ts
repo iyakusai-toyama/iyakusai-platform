@@ -1,5 +1,6 @@
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, accountTitle, CLAIM_STATE_LABELS, fiscalRange, JOURNAL_SOURCE_LABELS, normalSide, yen, type AccountKind } from '../../shared/books.js';
 import type { Cell, SheetTab } from './sheets.js';
+import { accountNotes } from './accounts/notes.js';
 import { claimNumber, claimsStore } from './claims/store.js';
 import { featureOn } from './features.js';
 import { bookMode } from './ledger/mode.js';
@@ -168,9 +169,10 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
   }
   const owedYen = claimRows.filter((c) => c.state === 'approved').reduce((s, c) => s + c.amount_yen, 0);
 
-  const accountsTab: Cell[][] = [['区分', '科目', '補助科目', '見出し', '口座（現金・預金）', '税区分', '使うか']];
+  const notes = accountNotes(store);
+  const accountsTab: Cell[][] = [['区分', '科目', '補助科目', '見出し', '口座（現金・預金）', '税区分', '使うか', '説明']];
   for (const a of [...b.accounts.values()].sort((x, y) => KIND_ORDER.get(x.kind)! - KIND_ORDER.get(y.kind)! || x.grp.localeCompare(y.grp, 'ja') || x.name.localeCompare(y.name, 'ja') || x.sub.localeCompare(y.sub, 'ja'))) {
-    accountsTab.push([ACCOUNT_KIND_LABELS[a.kind], a.name, a.sub, a.grp, a.money === 1 ? '口座' : '', a.tax_class, a.active === 1 ? '使う' : '使わない']);
+    accountsTab.push([ACCOUNT_KIND_LABELS[a.kind], a.name, a.sub, a.grp, a.money === 1 ? '口座' : '', a.tax_class, a.active === 1 ? '使う' : '使わない', notes.get(a.id) ?? '']);
   }
 
   const takenBack: Cell[][] = [['番号', '年度', '日付', '金額（円）', '摘要', '取引先', '取り消しの理由', '取り消した日時']];
@@ -204,7 +206,7 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
     [tab('仕訳帳'), '借方・貸方の仕訳（弥生と同じ考え方）。どの行も、その行だけで読めるようにしています。'],
     [tab('残高試算表'), '科目ごとの期首・借方・貸方・期末。年度ごと。期末残高は、その科目が増える側をプラスで書いています。'],
     [tab('期首残高'), '年度の初めの残高（弥生の期首残高と同じ）。'],
-    [tab('科目'), '使っている勘定科目と補助科目、税区分。'],
+    [tab('科目'), '使っている勘定科目と補助科目、税区分、説明（何に使う科目か）。'],
     [tab('取り消した仕訳'), '取り消した仕訳。ほかのタブの合計には入っていません。'],
     ...parts.map((p): Cell[] => [p.tab.title, p.about]),
     ['', ''],

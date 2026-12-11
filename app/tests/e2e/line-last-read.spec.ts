@@ -104,7 +104,7 @@ for (const size of [
   });
 }
 
-test('another device of the same person opens at the place read on the first', async ({ page, request }) => {
+test('another device of the same person opens at the place read on the first', async ({ page, request, baseURL }) => {
   await loginAs(page, 'u-editor-c');
   await openAccount(page);
   await openConversation(page, '顧客サンプルL1');
@@ -117,7 +117,7 @@ test('another device of the same person opens at the place read on the first', a
   expect((await request.post('/api/demo/line/release')).ok()).toBe(true);
 
   // A second browser (nothing kept on it) signed in as the same person.
-  const other = await page.context().browser()!.newContext({ baseURL: test.info().project.use.baseURL! });
+  const other = await page.context().browser()!.newContext({ baseURL });
   try {
     const second = await other.newPage();
     expect(await second.evaluate(() => localStorage.length).catch(() => 0)).toBe(0);

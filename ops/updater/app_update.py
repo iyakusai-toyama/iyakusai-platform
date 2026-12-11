@@ -8,6 +8,16 @@
                                   確認の依頼（state/updates/refresh.json）があれば、先に受け取って消す（取り決め §13）
   python3 app_update.py run       アプリが書いた依頼（state/updates/request.json）を受け取り、main の先頭へ更新する。
                                   始めと、1 件終えるたびに request.json を読み直し、残っていれば続けて処理する
+  python3 app_update.py prune [--dry-run]
+                                  古いキット（~/app-updates/<日付>-<SHA 12 桁>/）を片付ける（refresh の最後にも毎回する。
+                                  取り決め §15）。--dry-run は消すもの・残すものと理由を出すだけ
+
+あとから足した働き（ファイルの version は 1 のまま。古い側は知らないキーを無視する。働きは available.json の
+true のキーで申告し、アプリはそれを見てボタンを出す。取り決めの §12）
+  - 2026-12-11 確認の依頼 refresh.json（画面の［今すぐ確かめる］）。refreshRequests（§13）
+  - 2026-12-11 依頼の取り上げを、request.json を自分だけの名前へ rename する 1 回の操作にした。アプリの取り消し
+    （request.json を消す）とどちらか一方だけが成功する。cancellable（§14）
+  - 2026-12-11 古いキットの片付け（ホストの中だけ。申告なし。§15）
 
 置き場所。本番では反映の道具（app-release.py・iyakusai_paths.py）と同じフォルダに置く。家の中の場所は iyakusai_paths.py が決める。
   依頼・状態・一覧   ~/app/state/updates/            コンテナの /data/updates/。アプリと分け合う
@@ -22,8 +32,8 @@
     握っている間だけ。入れ替え（app-release.py deploy）を流している間は何も書かない。
   - state/updates/ はフォルダの fd を通して扱い、リンクをたどらない（コンテナは state/ の中を自由に書けるため）。
 """
-import argparse, contextlib, datetime, fcntl, hashlib, json, os, pathlib, re, secrets, signal, stat, subprocess, sys, time
-import traceback, urllib.request
+import argparse, contextlib, datetime, fcntl, hashlib, json, os, pathlib, re, secrets, shutil, signal, stat, subprocess, sys
+import time, traceback, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 # 本番では iyakusai_paths.py が同じフォルダにある。リポジトリでは ops/vps/ にある
@@ -63,6 +73,13 @@ REFRESH_GAP = 60             # 直前の確認からこれより短ければ、G
 REFRESH_LOCK_WAIT = 15 * 60  # 確認の依頼を消す前に、入れ替えが終わるのを待つ上限（秒。超えたら残して次に起こされたとき）
 MAX_AVAILABLE_BYTES = 1024 * 1024
 MAX_CHANGES = 200
+# キットの片付け（取り決め §15）。今の版のキット・その戻し先のキット・新しく触った順に直近 KEEP_KITS 個（今の版と
+# 戻し先も数に入る）・KIT_MIN_AGE より新しく触ったキットを残す。キットの名前の形（make_kit が作る
+# <日付>-<SHA 12 桁>[-<番号>]）の実フォルダだけが対象
+KEEP_KITS = 3
+KIT_MIN_AGE = 24 * 3600      # 秒
+KIT_RE = re.compile(r'(\d{8})-([0-9a-f]{12})(?:-\d{1,4})?')
+MAX_PLAN_BYTES = 8 * 1024 * 1024  # キットの plan.json（動いているファイルのハッシュの一覧を含む）
 
 UNFINISHED = ('accepted', 'waiting', 'building', 'deploying')
 FINISHED = ('done', 'failed', 'refused')
@@ -432,7 +449,10 @@ class Updater:
                 'updatable': ok, 'reason': '' if ok else why, 'changes': changes,
                 'rentalChanged': rental, 'swChanged': sw,
                 # この道具は画面の［今すぐ確かめる］（refresh.json）を受け取る（§13）。無い一覧の家では、画面はボタンを出さない
-                'refreshRequests': True}
+                'refreshRequests': True,
+                # この道具は依頼を rename で取り上げる＝アプリは、まだ取り上げていない依頼を取り消してよい（§14）。
+                # 無い一覧の家（この働きより前の道具）では、画面は取り消しを出さない
+                'cancellable': True}
 
     def refresh_available(self):
         """一覧を作り、反映の錠が待たずに取れたときだけ書く。見た main の先頭を返す（取れなければ None）。"""
@@ -497,7 +517,12 @@ class Updater:
 
     # -- 依頼の受け取り --
     def take_request(self):
-        """request.json を 1 つ受け取る。無ければ None。反映の錠を握って、写す → 状態を書く → state/ から消す。"""
+        """request.json を 1 つ受け取る。無ければ None。反映の錠を握って、取り上げる → 写す → 状態を書く → 取り上げたものを消す。
+
+        取り上げは、request.json を自分だけの名前（. で始まる）へ rename する 1 回の操作でする（2026-12-11 から）。
+        アプリの取り消しは request.json を消す 1 回の操作なので、同じ名前に対してどちらか一方だけが成功する：道具が先なら
+        取り消しは「見つからない」で断られ、アプリが先なら道具は何も見つけない（取り決めの §14）。それより前の道具は
+        読んでから消していたので、その間に消されると落ちて、状態が accepted のまま残った（だから cancellable を書かない）。"""
         cur, _ = self.current()
         with flocked(self.deploy_lock, LOCK_WAIT) as got:
             if not got:
@@ -506,8 +531,14 @@ class Updater:
             if fd is None:
                 return None
             try:
-                raw, problem = read_at(fd, 'request.json', MAX_REQUEST_BYTES)
-                if raw is None:
+                taken = f'.request.json.taken-{secrets.token_hex(4)}'
+                try:
+                    # リンクやフォルダでも、名前ごと動かす（先はたどらない）。中身は動かしたあとの名前で読む
+                    os.rename('request.json', taken, src_dir_fd=fd, dst_dir_fd=fd)
+                except FileNotFoundError:
+                    return None  # 依頼が無い（まだ書かれていない・アプリが取り消した）
+                raw, problem = read_at(fd, taken, MAX_REQUEST_BYTES)
+                if raw is None:  # 取り上げた名前はアプリが触らないので、ここへは来ない
                     return None
                 self.run_dir = self.new_run_dir()
                 copy = self.run_dir / 'request.json'
@@ -530,9 +561,9 @@ class Updater:
                     job.problem = problem
                 write_json_at(fd, 'status.json', job.status)
                 try:
-                    os.unlink('request.json', dir_fd=fd)
-                except OSError:  # フォルダなど。消せないものは名前を変えてよける（次の回が同じものを拾わない）
-                    os.rename('request.json', f'.request.json.rejected-{secrets.token_hex(4)}', src_dir_fd=fd, dst_dir_fd=fd)
+                    os.unlink(taken, dir_fd=fd)
+                except OSError as e:  # フォルダなど。取り上げた名前（. で始まる）のまま残す。次の回もアプリも拾わない
+                    self.log(f'取り上げた依頼を消せないので、{taken} のまま残しました（{e.strerror}）')
             finally:
                 os.close(fd)
         self.log(f'依頼を受け取りました: {job.status["requestId"]} commit {job.request["commit"]}'
@@ -782,7 +813,150 @@ class Updater:
                 return 0
             self.resolve_stale(0)
             self.refresh_available()
+            self.prune_quietly()
         return 0
+
+    # -- キットの片付け（§15） --
+    def prune_quietly(self):
+        """refresh の最後の片付け。失敗しても一覧の結果は変えない（記録に残すだけ）。"""
+        try:
+            self.prune(dry_run=False)
+        except Exception:  # noqa: BLE001 片付けの失敗で refresh を失敗にしない
+            self.log('キットの片付けで思わぬ失敗（キットは残っています）:\n' + traceback.format_exc())
+
+    def prune_command(self, dry_run):
+        """python3 app_update.py prune [--dry-run]。消すのは、更新の回が動いていないときだけ。"""
+        if dry_run:
+            self.prune(dry_run=True)
+            return 0
+        with flocked(self.run_lock, 0) as got:
+            if not got:
+                self.log('更新の回が動いているので、キットの片付けを見送りました')
+                return 0
+            self.prune(dry_run=False)
+        return 0
+
+    def plan_prune(self, kfd, cur_tag, now):
+        """~/app-updates/ の中身を見て [(名前, 消すか, 理由)] を返す（何も変えない）。kfd は開いたキットの置き場。"""
+        uid = os.getuid()
+        kits, others = [], []
+        for name in sorted(os.listdir(kfd)):
+            m = KIT_RE.fullmatch(name)
+            try:
+                st = os.stat(name, dir_fd=kfd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not m or not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+                others.append((name, False, 'この道具のキットではない（名前の形・リンク・持ち主）'))
+                continue
+            tag, baseline = self.kit_plan(kfd, name)
+            tags = {f'iyakusai-app:auto-{m[1]}-{m[2]}'} | ({tag} if tag else set())
+            kits.append({'name': name, 'mtime': st.st_mtime, 'tags': tags, 'baseline': baseline})
+        running = [k for k in kits if cur_tag in k['tags']]
+        targets = {k['baseline'] for k in running if k['baseline']}
+        recent = {k['name'] for k in sorted(kits, key=lambda k: (k['mtime'], k['name']), reverse=True)[:KEEP_KITS]}
+        plan = []
+        for k in kits:
+            if cur_tag in k['tags']:
+                why = 'いま動いている版のキット（戻すときの rollback-image.py がある）'
+            elif k['tags'] & targets:
+                why = 'いま動いている版の戻し先の版のキット'
+            elif k['name'] in recent:
+                why = f'直近 {KEEP_KITS} 個のキット'
+            elif now - k['mtime'] < KIT_MIN_AGE:
+                why = f'{duration_text(KIT_MIN_AGE)}以内に触ったキット'
+            else:
+                why = None
+            plan.append((k['name'], why is None, why or '古いキット'))
+        return plan + others
+
+    def kit_plan(self, kfd, name):
+        """キットの plan.json の (tag, baseline)。無い・読めない・形が違う値は None。リンクはたどらない。"""
+        try:
+            fd = os.open(name, DIR_FLAGS, dir_fd=kfd)
+        except OSError:
+            return None, None
+        try:
+            raw, problem = read_at(fd, 'plan.json', MAX_PLAN_BYTES)
+        finally:
+            os.close(fd)
+        try:
+            plan = json.loads(raw) if raw and not problem else None
+        except ValueError:
+            plan = None
+        if not isinstance(plan, dict):
+            return None, None
+        pick = lambda v: v if isinstance(v, str) and TAG_RE.fullmatch(v) else None  # noqa: E731
+        return pick(plan.get('tag')), pick(plan.get('baseline'))
+
+    def prune(self, dry_run):
+        """古いキットを片付ける（取り決め §15）。今の版が読めない・置き場がリンクなど・反映の錠が取れない、なら何もしない。
+        docker のイメージ・記録（history.jsonl・runs/）・アプリの控え（backups/）には触らない。"""
+        try:
+            st = os.lstat(self.kits)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            self.log(f'{self.kits} がこの利用者のフォルダではない（リンクなど）ので、キットは片付けません')
+            return
+        lock = contextlib.nullcontext(True) if dry_run else flocked(self.deploy_lock, 0)
+        with lock as got:
+            if not got:  # 入れ替えの途中か、キットの rollback-image.py を手で流している途中
+                self.log('反映の錠が取れない（入れ替えか戻しの途中）ので、キットの片付けを見送りました')
+                return
+            # 今の版は錠を握ってから読む（錠の外で読むと、その間の反映や戻しで変わった版で計画しうる）
+            cur, _ = self.current()
+            if not cur['tag']:
+                self.log('今の版を読めないので、キットは片付けません')
+                return
+            kfd = os.open(self.kits, DIR_FLAGS)
+            try:
+                now = time.time()
+                plan = self.plan_prune(kfd, cur['tag'], now)
+                for name, remove, why in plan:
+                    if dry_run:
+                        self.out(f'{"消す" if remove else "残す"} {name}（{why}）')
+                    elif remove:
+                        self.remove_kit(kfd, name, cur['tag'], now)
+            finally:
+                os.close(kfd)
+        if dry_run:
+            self.out(f'（--dry-run：何も消していません。今の版 {cur["tag"]}）')
+
+    def remove_kit(self, kfd, name, cur_tag, now):
+        """キットを 1 つ消して、片付けの記録（pruned.jsonl）に 1 行残す。消す直前にもう一度、実フォルダか確かめる。"""
+        try:
+            st = os.stat(name, dir_fd=kfd, follow_symlinks=False)
+            if not stat.S_ISDIR(st.st_mode):
+                return
+            tag, _ = self.kit_plan(kfd, name)
+            size = kit_bytes(kfd, name)
+            if sys.version_info >= (3, 11):
+                shutil.rmtree(name, dir_fd=kfd)  # 中のリンクはたどらない（fd を通して消す）
+            else:
+                shutil.rmtree(self.kits / name)
+        except OSError as e:
+            self.log(f'キット {name} を消せませんでした（{e.strerror or e}）。残っています')
+            return
+        entry = {'version': 1, 'at': now_iso(), 'kit': name, 'tag': tag, 'bytes': size,
+                 'modifiedAt': datetime.datetime.fromtimestamp(st.st_mtime, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                 'current': cur_tag}
+        fd = os.open(self.record / 'pruned.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            os.write(fd, (json.dumps(entry, ensure_ascii=False) + '\n').encode('utf-8'))
+        finally:
+            os.close(fd)
+        self.log(f'古いキット {name} を片付けました（{size} バイト）')
+
+
+def kit_bytes(kfd, name):
+    """キットの中のファイルの大きさの合計（リンクはたどらない）。"""
+    total = 0
+    for _, _, files, dfd in os.fwalk(name, dir_fd=kfd):
+        for f in files:
+            with contextlib.suppress(OSError):
+                total += os.stat(f, dir_fd=dfd, follow_symlinks=False).st_size
+    return total
 
 
 class Job:
@@ -838,7 +1012,8 @@ def parse_changes(text):
 
 def main(argv=None, out=print, resolve=iyakusai_paths.resolve):
     ap = argparse.ArgumentParser(description='統合アプリを画面のボタンで更新する（ホスト側）')
-    ap.add_argument('command', choices=['run', 'refresh'])
+    ap.add_argument('command', choices=['run', 'refresh', 'prune'])
+    ap.add_argument('--dry-run', action='store_true', help='prune：消すもの・残すものと理由を出すだけ（何も消さない）')
     ap.add_argument('--release', default=str(RELEASE), help='app-release.py の場所（既定はこの道具と同じフォルダ）')
     ap.add_argument('--git-url', default=GIT_URL, help=argparse.SUPPRESS)
     ap.add_argument('--api-url', default=API_URL, help=argparse.SUPPRESS)
@@ -867,7 +1042,11 @@ def main(argv=None, out=print, resolve=iyakusai_paths.resolve):
     if a.command == 'run':
         signal.signal(signal.SIGTERM, on_term)
     try:
-        return updater.run() if a.command == 'run' else updater.refresh()
+        if a.command == 'run':
+            return updater.run()
+        if a.command == 'prune':
+            return updater.prune_command(a.dry_run)
+        return updater.refresh()
     except Stop as e:
         updater.log(f'止めました: {e}')
         return 3

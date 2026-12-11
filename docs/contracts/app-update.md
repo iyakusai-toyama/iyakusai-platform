@@ -5,6 +5,8 @@
 
 決まっていること（2026-12-11）：押せるのは**マスター管理者だけ**。新しい版は**本番のサーバーで作る**。**ボタンだけ**で出す（決まった時刻に自動では出さない）。結果は **#システム課only** に知らせる（§11）。**戻すボタンは v1 では作らない**（入れ替えで外れたときの自動の戻しは、今の反映の道具 `deploy-image.py` がする）。
 
+あとから足したこと（2026-12-11）：一覧の**確認の依頼**（§13）、ホストがまだ取り上げていない依頼の**取り消し**（§14）、ホストの中の**キットの片付け**（§15）。ファイルの `version` は 1 のまま、ホストの道具に何ができるかの見分け方は §12。
+
 ## 1. 全体の形
 
 ```text
@@ -39,7 +41,7 @@
 
 | ファイル | 書く | 読む |
 |---|---|---|
-| `request.json` | アプリだけ | ホスト（受け取ると state/ から消す） |
+| `request.json` | アプリだけ（取り消しではアプリが消す。§14） | ホスト（受け取ると state/ から消す。`cancellable` の道具は、自分だけの名前へ rename して取り上げてから読む） |
 | `status.json` | ホストだけ | アプリ |
 | `available.json` | ホストだけ | アプリ |
 | `refresh.json`（§13・2026-12-11） | アプリだけ | ホスト（受け取ると state/ から消す） |
@@ -69,6 +71,7 @@
 - 大きさは 16 KiB まで。知らないキーは、ホストは使わない（無視する）。
 - **アプリが書いてよいのは、`request.json` が無く、`status.json` が無いか phase が終わっている（`done`・`failed`・`refused`）ときだけ**。終わっていない（`accepted`・`waiting`・`building`・`deploying`）あいだは書かない。
 - 押せるのはマスター管理者だけ。押す前にパスワードを入れ直してもらう（画面の決まり。ホストは押した人を確かめない）。
+- ホストがまだ取り上げていない `request.json` を、アプリが消して取り消すことがある（§14）。
 
 ## 4. `status.json`（ホストだけが書く）
 
@@ -127,7 +130,9 @@ accepted ─┬─> refused
     { "commit": "<40 桁>", "pr": null, "title": "PR でないコミットの件名" }
   ],
   "rentalChanged": false,
-  "swChanged": true
+  "swChanged": true,
+  "refreshRequests": true,
+  "cancellable": true
 }
 ```
 
@@ -141,6 +146,7 @@ accepted ─┬─> refused
 | `rentalChanged` | `app/src/rental-web/` が変わる（物品画面。貸出・返却の日を避ける注意に使う） |
 | `swChanged` | `app/src/pwa/sw.js` か `app/src/server/pwa/` が変わる（端末に古い画面が残りうる注意に使う） |
 | `refreshRequests` | この道具が確認の依頼（`refresh.json`・§13）を受け取る。`true` のときだけ、画面は［今すぐ確かめる］を出す（2026-12-11 に足した。無い一覧は `false` と読む） |
+| `cancellable` | この道具が依頼を rename で取り上げる（§7・§14）＝アプリは、まだ取り上げられていない依頼を取り消してよい。`true` のときだけ、画面は［依頼を取り消す］を出す（2026-12-11 に足した。無い一覧は `false` と読む） |
 
 - 書くとき：1 時間ごと（timer）、各回のあと、待っている間は見直すたび。入れ替えの途中（§8 の錠が取れない）は書かずに見送る。
 - GitHub に届かないときは、前に取った main で書き、`updatable: false`・`reason` に「GitHub から main を取れませんでした」。一度も取れていない家では書かない（ファイルが無い）。
@@ -158,7 +164,7 @@ accepted ─┬─> refused
 
 ## 7. ホストの処理の流れ
 
-1. `request.json` を受け取る（§8 の反映の錠を握って：ホストの記録へ写す → `status.json` を `accepted`（形が違えば `refused`）→ `request.json` を消す）。
+1. `request.json` を受け取る（§8 の反映の錠を握って：`request.json` を自分だけの名前 `.request.json.taken-<乱数>` へ rename して取り上げる（`cancellable` の道具。無ければ何もしない）→ 取り上げたものを読み、ホストの記録へ写す → `status.json` を `accepted`（形が違えば `refused`）→ 取り上げたものを消す（消せないフォルダなどは、その名前のまま残す）。それより前の道具は rename せず、読んでから `request.json` を消していた（§14）。
 2. §6 の判定。
 3. 議事録の処理中・録音の送信途中を、`app-release.py check` と同じ確かめで見る。あれば `waiting` にして、**反映の錠を握らずに** 10 分ごとに見直す。6 時間で `failed`。
 4. `git archive` で main の先頭の `src.tar.gz` を作り、キット（`~/app-updates/<日付>-<SHA 12 桁>/`）に置く → `building` → `app-release.py build`（タグは `iyakusai-app:auto-<日付>-<SHA 12 桁>`）。作れなければ `failed`。
@@ -189,21 +195,43 @@ accepted ─┬─> refused
 | `~/.iyakusai/app-updates/history.jsonl` | 1 回 1 行：依頼の写し・判定（`accepted`/`refused`）・最後の phase と message・`from`・`to`・タグ・キット・時刻。途中で終わった回を閉じたときも 1 行（`stale`） |
 | `~/.iyakusai/app-updates/runs/<時刻>-<乱数>/` | 回ごと：受け取った `request.json` の写し・`log.txt`（状態の移り変わり）・`release-check.log`・`release-build.log`・`release-deploy.log`（`app-release.py` の出力）・`result.json` |
 | `~/.iyakusai/app-updates/repo.git` | GitHub の bare clone（`git fetch` だけ） |
-| `~/app-updates/<日付>-<SHA 12 桁>/` | キット。`src.tar.gz`・`commit.txt`・`build.log`・`plan.json`・`deployment-result.json`（戻したときは `rollback.json`）。手で戻すときは `python3 <キット>/rollback-image.py` |
+| `~/app-updates/<日付>-<SHA 12 桁>/` | キット。`src.tar.gz`・`commit.txt`・`build.log`・`plan.json`・`deployment-result.json`（戻したときは `rollback.json`）。手で戻すときは `python3 <キット>/rollback-image.py`。古いものは片付ける（§15） |
+| `~/.iyakusai/app-updates/pruned.jsonl` | 片付けたキット 1 つ 1 行：名前・タグ・大きさ・最後に触った時刻・その時の今の版（§15） |
 
 ## 11. アプリの側がすること
 
 - 設定 › システムの更新（マスター管理者だけ）：`available.json` の今の版・main の先頭・CI・入る変更（`changes`）を見せる。`updatable` が `false` なら `reason` を出してボタンを押せなくする。`checkedAt` が古ければ（例 2 時間より前）その旨を出す。
 - `rentalChanged` なら「貸出・返却の日を避けてください」、`swChanged` なら「端末に古い画面が残ることがあります（開き直してもらう）」を、押す前に出す。
 - 押したら §3 の決まりで `request.json` を書き、`status.json` の `requestId` が自分の `id` になるまで「受け付け待ち」と出す。phase と `message` を見せ、終わりの phase まで数秒ごとに読み直す。`deploying` の間はアプリが止まるので、画面は読み直しに失敗してもよい（戻ってきたら続きを読む）。
+- 待っている依頼（`request.json`）があり、§14 の条件を満たすときは［依頼を取り消す］を出す。満たさないときはボタンを出さず、15 分以上待っている依頼にだけ理由を出す（動いている道具は、どの依頼も数秒で取り上げるため）。
 - **結果の知らせ**：`status.json` が終わりの phase になったら、アプリが #システム課only へ 1 回知らせる（「期限と見張り」の知らせと同じ道：アプリが知らせを作り、Bot が投稿する。知らせの ID に `requestId` を入れて二度出さない）。ホストの道具は Discord に書かない（鍵を増やさない）。
 - 決定の記録（誰がいつ何を頼み、どうなったか）は、ホストの `history.jsonl` が正本。アプリが自分の記録を持つ場合も、ホストの記録とは別物として扱う。
 
 ## 12. 版
 
-- この文書は app-update v1。ファイルの形を変えるときは `version` を上げ、両方の側を同じ PR か、古い版も読める形で出す。
-- v1 で作らないもの：戻すボタン（`kind: "rollback"`）、Bot（core）・WGE の更新。
-- 2026-12-11 に足したもの（v1 のまま。古い側と組み合わせても壊れない）：確認の依頼（§13）と、`available.json` の `refreshRequests`。
+- この文書は app-update v1。**ファイルの `version` は上げない**（`request.json`・`status.json`・`available.json`・`refresh.json` のどれも 1）。あとから足すものは、知らない側が無視するキーと、そのキーで申告する働きにする（下の表）。
+  - `version` を上げると、古い側がファイルを読めなくなる。古いアプリは `version` が 1 でない `available.json`・`status.json` を「読めない」としてボタンを出さず、`status.json` が読めないと依頼もできない。アプリを前の版へ戻したあとにも起きるので、上げない。`status.json` の phase の種類も、同じ理由で増やさない。
+  - 古いアプリは `available.json` の知らないキーを読まず、古いホストは `request.json` の知らないキーを使わない。
+- **見分け方**：ホストの道具に何ができるかは、`available.json` の `true` のキーで見分ける（キーが無い＝その働きより前の道具）。アプリは、キーが `true` のときだけその働きを画面に出し、サーバーでも同じ判定で断る。ホストはアプリの版を見分けない（アプリの版に頼らない作りにする）。
+
+| 足した日 | 働き | 申告のキー | 節 |
+|---|---|---|---|
+| 2026-12-11 | 確認の依頼（画面の［今すぐ確かめる］） | `refreshRequests` | §13 |
+| 2026-12-11 | 依頼の取り消し（ホストの取り上げを rename にした） | `cancellable` | §14 |
+| 2026-12-11 | キットの片付け（ホストの中だけ。アプリから見える違いは無い） | なし | §15 |
+
+- **組み合わせ**：ボタンで出るのはアプリだけで、ホストの道具の入れ替えは別の承認（`install.sh`）。だから次のどれも起きる。取り消しについて：
+
+| アプリ | ホストの道具 | 取り消し |
+|---|---|---|
+| 取り消しのある版 | 最初の道具（`refreshRequests` も `cancellable` も書かない） | 画面に出さず、サーバーも断る（`request.json` は残る）。更新は今までどおり |
+| 取り消しのある版 | 確認の依頼の道具（`refreshRequests` だけ） | 同上（この道具も、読んでから消す） |
+| 取り消しのある版 | 取り消しの道具（`cancellable`） | 使える（§14） |
+| 取り消しの無い版 | 取り消しの道具 | 古いアプリは `cancellable` を無視し、取り消しを出さない。取り上げが rename になっても、古いアプリから見た違いは、取り上げてから `accepted` を書くまでの一瞬に `request.json` も新しい `status.json` も無いことだけで、その間は §11 の「受け付け待ち」と出す |
+
+- ホストの道具を `cancellable` を書かない版へ戻したときは、すぐに一覧（refresh）を 1 回書き直して `cancellable` を消す。書き直すまでの最長 1 時間はアプリが取り消しを出し、§14 の終わりに書いた落ち方がまれに起きうる。
+- ファイルの形を変えるときは、両方の側を同じ PR か、古い版も読める形で出す。
+- まだ作らないもの：戻すボタン（`kind: "rollback"`。「この版はボタンで戻せるか」を機械が読める形にする草案は [app-update-rollback-draft.md](app-update-rollback-draft.md)）、Bot（core）・WGE の更新。
 
 ## 13. 確認の依頼 `refresh.json`（画面の［今すぐ確かめる］・2026-12-11）
 
@@ -218,3 +246,34 @@ accepted ─┬─> refused
 - ホストの systemd の path ユニット `iyakusai-app-update-refresh.path`（`PathExists`）が、1 時間ごとの timer と同じ `iyakusai-app-update-refresh.service`（`app_update.py refresh`）を起こす。
 - `refresh` は、`refresh.json` があれば**反映の錠を握ってから**消す（入れ替えの最中の `state/` を変えない。錠は最長 15 分待ち、取れなければ残して次に起こされたときに受け取る）。そのあと、直前の確認から 60 秒たっていなければ GitHub に問い合わせずに終わる。たっていれば今までの `refresh` と同じ（更新の回が動いていれば見送る＝回の最後に書き直される）。
 - アプリは、押したあと `checkedAt` が変わるまで（最長 3 分）10 秒ごとに読み直す。
+
+## 14. 依頼の取り消し（2026-12-11）
+
+- マスター管理者は、ホストがまだ取り上げていない依頼（`request.json` があるもの）を、画面の［依頼を取り消す］で取り消せる。ホストが取り上げたあと（`accepted` 以降：受け付け・待つ・作る・入れ替え）は、画面からは取り消さない（止め方は [ops/updater/README.md](../../ops/updater/README.md)）。
+- 取り消しは、アプリが `request.json` を消す 1 回の操作（unlink）。`cancellable` を書くホストは、取り上げを「`request.json` を自分だけの名前へ rename する 1 回の操作」でする（§7）。同じ名前に対する 2 つの操作なので、どちらか一方だけが成功する。
+  - アプリが先：ホストは何も見つけず、`status.json` も記録も変えない。
+  - ホストが先：アプリの消す操作は「見つからない」で失敗し、画面は「すでに受け付けたため、取り消せませんでした」と出す。その依頼はふつうに進む。
+- アプリが消すのは、次をすべて満たすときだけ。サーバーはファイルを読んでから消すまで間を置かない（`request.json` を書くのはアプリだけなので、消すものは読んだものと同じか、ホストが取り上げて無いかのどちらか）。
+  1. `available.json` が読めて、`cancellable` が `true`。
+  2. `request.json` が読めて、その `id` が、画面で見せた依頼の `id` と同じ。
+  3. `status.json` が無いか、読めて終わっている（`done`・`failed`・`refused`）。終わっていない間は、アプリは `updates/` に何も書かない（§8）。
+- `available.json` の古さは見ない（ホストの道具が止まって依頼が残ったときこそ取り消したい）。パスワードの入れ直しは求めない（本番の版を変えない操作のため）。押せるのはマスター管理者だけ。
+- 取り消した依頼はホストに届かないので、ホストの `history.jsonl` に残らず、Discord にも知らせない。
+- 取り消したあとは、［今すぐ確かめる］（§13）と［この版に更新］を、ほかの条件どおりに押せる。
+- **`cancellable` を書かない道具に取り消しを出さない理由**：その道具は「`request.json` を読む → `status.json` を `accepted` → `request.json` を消す」の順で、読んだあとにアプリが消すと、消す所で道具が落ちる。依頼は進まないが、`status.json` が `accepted` のまま次の回か 1 時間ごとの refresh まで残り（その間ボタンを押せない）、そのあと「前の回が途中で終わりました」の `failed` になって、Discord に失敗の知らせが出る。
+
+## 15. キットの片付け（ホストの中だけ・2026-12-11）
+
+キット（§10）は更新のたびに 1 つ増える（`src.tar.gz` と展開した `build-src/`、アプリの `.env` の控え `.env.before` を含む）。ホストの道具は、要るものを残して古いものを消す。アプリとのファイルは何も変わらない。
+
+- いつ：`refresh` の最後（1 時間ごとと、確認の依頼のとき）。手で `app_update.py prune`（`--dry-run` は見るだけ）。
+- 錠：実行の錠（§8）を握っている間だけ（`refresh` は握れなければ最初から見送る。`prune` も待たない）。さらに反映の錠を待たずに握れたときだけ消す（入れ替えの途中か、キットの `rollback-image.py` を手で流している途中は見送る。`rollback-image.py` は反映の錠が取れなければ何も変えずに止まるので、握っている一瞬に重なっても流し直せばよい）。
+- 対象：`~/app-updates/` の直下の、`<日付 8 桁>-<SHA 12 桁>`（末尾に `-<番号>` があってもよい）の名前の、この利用者の実フォルダだけ。`~/app-updates` 自体がリンクなら何もしない。リンクはたどらない（消すのもフォルダの fd を通す）。
+- 残す（どれか 1 つに当たれば残す）：
+  1. 今の版のキット：`plan.json` の `tag`、または名前から決まるタグ `iyakusai-app:auto-<日付>-<SHA 12 桁>` が、動いているコンテナのタグと同じ。
+  2. 戻し先の版のキット：1 のキットの `plan.json` の `baseline` と、タグが同じ。
+  3. 新しく触った順（フォルダの更新時刻）に直近 3 個（1・2 も数に入る。ふつうは今の版・戻し先・その前の 1 個）。
+  4. 1 日以内に触ったもの。
+- 今の版のタグを読めないときは何も消さない（1 を見分けられないため）。
+- 消したら `pruned.jsonl`（§10）に 1 行。docker のイメージ・アプリの控え・`history.jsonl`・`runs/` は消さない。
+- 片付けで失敗しても、`refresh` の結果（一覧の書き込み）は変えない。

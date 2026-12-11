@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { BANK_CALLBACK_PATH, BANK_SCOPES, type BankEnvironment, type BankScope } from '../../shared/bank.js';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 
 // The bank connection (GMO あおぞらネット銀行 API, 2026-11-06): an operator file `bank.json` next to the mailbox
@@ -69,15 +70,15 @@ function readSecretFile(file: unknown): string {
   let text: string;
   try {
     const stat = statSync(resolve(file));
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('クライアントシークレットのファイルは所有者だけが読める権限（600 など）にしてください。');
-    if (stat.size > 4096) throw new ConfigError('クライアントシークレットのファイルが大きすぎます。');
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('クライアントシークレットのファイル（clientSecretFile）は所有者だけが読める権限（600 など）にしてください。');
+    if (stat.size > 4096) throw new ConfigError('クライアントシークレットのファイル（clientSecretFile）が大きすぎます。');
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError('クライアントシークレットのファイルを読み込めません。');
+    throw new ConfigError('クライアントシークレットのファイル（clientSecretFile）が無いか、読み込めません。');
   }
   const secret = stripBom(text).trim();
-  if (secret.length < 8 || secret.length > 512 || !PRINTABLE.test(secret)) throw new ConfigError('クライアントシークレットのファイルには、銀行の画面に出た値だけを 1 行で書いてください。');
+  if (secret.length < 8 || secret.length > 512 || !PRINTABLE.test(secret)) throw new ConfigError('クライアントシークレットのファイル（clientSecretFile）には、銀行の画面に出た値だけを 1 行で書いてください。');
   return secret;
 }
 
@@ -92,10 +93,10 @@ function readTokenKey(file: unknown): Buffer {
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError('tokenKeyFile の鍵ファイルを読み込めません。');
+    throw new ConfigError('tokenKeyFile の鍵ファイルが無いか、読み込めません。');
   }
   const key = parseKeyMaterial(text);
-  if (!key) throw new ConfigError('tokenKeyFile の鍵は 32 バイト以上のランダム値（16 進または base64）にしてください。');
+  if (!key) throw new ConfigError('tokenKeyFile の鍵（ファイルの中身）は 32 バイト以上のランダム値（16 進または base64）にしてください。');
   return key;
 }
 
@@ -112,7 +113,7 @@ function parseRedirectUri(value: unknown): string {
   if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopback))) throw new ConfigError('redirectUri は https で指定してください（http は手元の試験の localhost だけ）。');
   if (url.username || url.password || url.search || url.hash || url.pathname !== BANK_CALLBACK_PATH) throw new ConfigError(`redirectUri のパスは ${BANK_CALLBACK_PATH} にしてください（クエリ・認証情報なし）。`);
   // The exact string the bank compares: keep what the operator registered, only checked.
-  if (value !== `${url.origin}${BANK_CALLBACK_PATH}`) throw new ConfigError(`redirectUri は ${url.origin}${BANK_CALLBACK_PATH} と書いてください（銀行に登録した値と 1 文字も違わないように）。`);
+  if (value !== `${url.origin}${BANK_CALLBACK_PATH}`) throw new ConfigError(`redirectUri は「https://ホスト名${BANK_CALLBACK_PATH}」の形で、ホスト名を小文字にし、:443 のような既定のポートを付けずに書いてください（銀行に登録した値と 1 文字も違わないように）。`);
   return value;
 }
 
@@ -120,7 +121,7 @@ function parseScopes(value: unknown): BankScope[] {
   const list = value ?? [...BANK_SCOPES];
   if (!Array.isArray(list) || list.length === 0 || list.some((s) => typeof s !== 'string')) throw new ConfigError('scopes は文字列の配列で指定してください。');
   const refused = (list as string[]).filter((s) => !(BANK_SCOPES as readonly string[]).includes(s));
-  if (refused.length > 0) throw new ConfigError(`scopes に使えないスコープがあります: ${refused.join(', ')}（この基盤は ${BANK_SCOPES.join(' と ')} だけを使います。振込の権限は使いません）。`);
+  if (refused.length > 0) throw new ConfigError(`scopes に使えないスコープがあります: ${listedKeys(refused)}（この基盤は ${BANK_SCOPES.join(' と ')} だけを使います。振込の権限は使いません）。`);
   if (!list.includes('private:account')) throw new ConfigError('scopes には private:account を入れてください（接続の確認に口座の照会を使います）。');
   return [...new Set(list as BankScope[])];
 }
@@ -130,7 +131,7 @@ export function validateBankConfig(raw: unknown, dataDir: string, clientSecret: 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${BANK_CONFIG_FILE} はオブジェクトで指定してください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${BANK_CONFIG_FILE} に不明な項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${BANK_CONFIG_FILE} に不明な項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${BANK_CONFIG_FILE} の version は 1 にしてください。`);
   if (o.environment === 'production') throw new ConfigError('environment の production（本番の銀行）はまだ使えません。sunabar で確かめてから、本番の接続を別に作ります。');
   if (o.environment !== 'sunabar') throw new ConfigError('environment は "sunabar" にしてください。');

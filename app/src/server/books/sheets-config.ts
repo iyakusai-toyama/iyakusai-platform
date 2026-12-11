@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { readServiceAccountKey } from '../google/service-account.js';
 
 // The committee's spreadsheet of the books (2026-11-05): an operator file `books-sheets.json` next to the mailbox
@@ -35,7 +36,7 @@ export function validateBooksSheetsConfig(raw: unknown, key: { clientEmail: stri
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${BOOKS_SHEETS_FILE} はオブジェクトで指定してください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${BOOKS_SHEETS_FILE} に不明な項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${BOOKS_SHEETS_FILE} に不明な項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${BOOKS_SHEETS_FILE} の version は 1 にしてください。`);
   if (typeof o.spreadsheetId !== 'string' || !SPREADSHEET_ID.test(o.spreadsheetId)) throw new ConfigError('spreadsheetId はスプレッドシートの URL の /d/ と /edit の間の文字列で指定してください。');
   const prefix = o.tabPrefix ?? '';

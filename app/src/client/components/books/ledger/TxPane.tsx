@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { yen, type AccountView } from '../../../../shared/books';
 import { LEDGER_LIMITS } from '../../../../shared/books-ledger';
-import type { TxDetailResponse, TxRevisionView } from '../../../../shared/books-ledger-tx';
+import type { TxDetailResponse, TxRevisionView, TxView } from '../../../../shared/books-ledger-tx';
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -12,10 +12,27 @@ import { accountsLine, categoriesLine, txAmount } from './txText';
 // statement line, and what was changed, by whom and why. 直す・取り消す・取り消しを戻す are for what this screen made
 // (手入力) and what the switch converted (移行); a transaction of another screen says where it is changed, with the
 // buttons shown but not pressable. 科目を直す is for any transaction but a 移動. Every change asks for its reason.
+// 複製 (2026-12-11, R5) opens a new entry with its kind, amount, accounts, 科目, 相手先, 摘要 and 部局 (today's date,
+// no receipts), for any transaction, a withdrawn one too.
 
 type Asking = null | 'void' | 'restore' | 'recategorize';
 
-export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: string; accounts: AccountView[]; canEdit: boolean; onChanged: (notice: string) => void; onEdit: (detail: TxDetailResponse) => void }) {
+export function TxPane({
+  id,
+  accounts,
+  canEdit,
+  onChanged,
+  onEdit,
+  onDuplicate,
+}: {
+  id: string;
+  accounts: AccountView[];
+  canEdit: boolean;
+  onChanged: (notice: string) => void;
+  onEdit: (detail: TxDetailResponse) => void;
+  /** 複製: a new entry from this one (absent: no such button). */
+  onDuplicate?: (tx: TxView) => void;
+}) {
   const load = useCallback((signal: AbortSignal) => api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
   const [asking, setAsking] = useState<Asking>(null);
@@ -185,12 +202,18 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
         </div>
       );
     }
+    const duplicate = onDuplicate && (
+      <button type="button" className="secondary" onClick={() => onDuplicate(t)} data-testid="tx-duplicate">
+        複製
+      </button>
+    );
     if (t.voided) {
       return (
         <div className="actions">
           <button type="button" className="secondary" disabled={!t.editableHere} aria-describedby={blockedNote ? 'tx-blocked' : undefined} onClick={() => ask('restore')} data-testid="tx-restore">
             取り消しを戻す…
           </button>
+          {duplicate}
         </div>
       );
     }
@@ -214,6 +237,7 @@ export function TxPane({ id, accounts, canEdit, onChanged, onEdit }: { id: strin
         >
           取り消す…
         </button>
+        {duplicate}
       </div>
     );
   };

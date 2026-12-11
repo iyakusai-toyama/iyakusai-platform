@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of port 5183
+// 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of the ledger demo (server: 'ledger')
 // (SMM_DEMO_BOOKS_VERSION=2, playwright.config.ts): the year's transactions are listed, an entry made by hand appears in
 // the list and can be withdrawn with a reason, and on a phone (375px, touch) the list, the form and the opened
 // transaction fit the width with every tapped control at least 44px high. The demo's synthetic book only; the book
 // stays between runs (the demo reset leaves it), so each run writes its own words and counts nothing exactly.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36);
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
@@ -223,7 +223,7 @@ test.describe('on a phone (375px, touch)', () => {
     const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
     expect(size.content, `${where}: no sideways scroll`).toBeLessThanOrEqual(size.viewport);
     const small = await page.getByTestId('ledger-tx').evaluate((root) =>
-      [...root.querySelectorAll<HTMLElement>('button, select, input:not([type="checkbox"]):not([type="radio"]), .books-form-choice, .ledger-tx-check, summary')]
+      [...root.querySelectorAll<HTMLElement>('button, select, input:not([type="checkbox"]):not([type="radio"]), .books-form-choice, .ledger-tx-kind, .ledger-tx-check, summary')]
         .filter((el) => el.offsetParent !== null && !el.classList.contains('sr-only'))
         .map((el) => ({ what: el.dataset.testid ?? el.textContent?.trim().slice(0, 20) ?? el.tagName, h: el.getBoundingClientRect().height }))
         .filter((r) => r.h < 44),

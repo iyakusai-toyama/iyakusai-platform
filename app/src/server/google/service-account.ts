@@ -25,12 +25,12 @@ export function readServiceAccountKey(file: unknown): ServiceAccountKey {
   let text: string;
   try {
     const stat = statSync(resolve(file));
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('サービスアカウントの鍵のファイルは所有者だけが読める権限（600 など）にしてください。');
-    if (stat.size > 16_384) throw new ConfigError('サービスアカウントの鍵のファイルが大きすぎます。');
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('サービスアカウントの鍵のファイル（serviceAccountKeyFile）は所有者だけが読める権限（600 など）にしてください。');
+    if (stat.size > 16_384) throw new ConfigError('サービスアカウントの鍵のファイル（serviceAccountKeyFile）が大きすぎます。');
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError('サービスアカウントの鍵のファイルを読み込めません。');
+    throw new ConfigError('サービスアカウントの鍵のファイル（serviceAccountKeyFile）が無いか、読み込めません。');
   }
   let raw: Record<string, unknown>;
   try {

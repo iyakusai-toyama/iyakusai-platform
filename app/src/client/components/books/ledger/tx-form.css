@@ -1,0 +1,24 @@
+/* The entry form of 帳簿 after the switch (TxForm, 版 '2'), made shorter (2026-12-11, R5 of 会計の使いやすさ見直し).
+   Built on payments.css (.pay-form) and tx.css; every class starts with ledger-tx-. The kind is one row of four small
+   choices (a radio group: the arrow keys move along it; the dot is hidden, the chosen one is filled and underlined,
+   with its words on the line below); the day and the amount share a row when there is room (one column on a phone);
+   a field and its note sit together. */
+.ledger-tx-kinds { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 4px; }
+.ledger-tx-kinds legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.ledger-tx-kind-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--field); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.pay-form .ledger-tx-kind { position: relative; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 6px; font-size: 16px; font-weight: 700; color: var(--blue); cursor: pointer; text-align: center; }
+.ledger-tx-kind + .ledger-tx-kind { border-left: 1px solid var(--field); }
+.pay-form .ledger-tx-kind input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ledger-tx-kind:hover { background: var(--hover-strong); }
+.ledger-tx-kind:has(input:checked) { background: var(--selected); color: var(--ink); box-shadow: inset 0 -3px 0 var(--blue); }
+.ledger-tx-kind:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--focus), inset 0 -3px 0 var(--blue); z-index: 1; }
+.ledger-tx-kinds .hint { margin: 0; }
+.ledger-tx-kinds:disabled .ledger-tx-kind { color: var(--muted); cursor: not-allowed; }
+.ledger-tx-kinds:disabled .ledger-tx-kind input { cursor: not-allowed; }
+.ledger-tx-kinds:disabled .ledger-tx-kind:has(input:checked) { box-shadow: inset 0 -3px 0 var(--field); }
+.ledger-tx-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 12px; align-items: start; }
+.ledger-tx-cell { display: grid; gap: 4px; min-width: 0; }
+.pay-form .ledger-tx-note { margin: 0; font-weight: 400; }
+@media (pointer: coarse) {
+  .ledger-tx-keys { display: none; }
+}
