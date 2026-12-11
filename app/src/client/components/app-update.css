@@ -1,0 +1,26 @@
+/* 設定 › システムの更新 (2026-12-11). The phase in words on a chip (§4: blue 進行中, green 済み, yellow 断られた, red
+   失敗); the rental warning is the yellow status line, above the button and again in the confirmation. */
+.app-update .status { margin: 10px 0 6px; }
+.app-update-heading { margin: 18px 0 4px; }
+.app-update-chip { flex: 0 0 auto; }
+.app-update-chip.active { background: var(--progress-bg); color: var(--navy); border: 1px solid var(--blue); }
+.app-update-chip.ok { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-line); }
+.app-update-chip.warn { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-line); }
+.app-update-chip.alert { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-line); }
+.app-update-progress { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; margin: 10px 0; max-width: 820px; overflow-wrap: anywhere; }
+.app-update-progress p { margin: 4px 0; }
+.app-update-progress-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.app-update-message { margin: 6px 0 2px; overflow-wrap: anywhere; }
+.app-update-rental { font-weight: 700; }
+.app-update-action { margin: 12px 0; }
+.app-update-confirm { border: 1px solid var(--field); border-radius: 8px; padding: 10px 14px; margin: 12px 0; max-width: 640px; }
+.app-update-confirm h4 { margin: 0 0 6px; }
+.app-update-confirm ul { margin: 0 0 10px; padding-left: 1.2em; }
+.app-update-confirm-warn { color: var(--amber); font-weight: 700; }
+.app-update-form { display: grid; gap: 6px; max-width: 420px; }
+.app-update-form label { display: grid; gap: 2px; }
+.app-update-form input { min-width: 0; }
+.app-update-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.app-update-changes { margin: 4px 0 12px; padding-left: 1.2em; max-width: 820px; overflow-wrap: anywhere; }
+.app-update-changes li { margin: 2px 0; }
+.app-update-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); font-size: 14px; margin: 14px 0 4px; }

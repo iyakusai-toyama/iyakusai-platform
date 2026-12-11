@@ -66,6 +66,7 @@ import { registerRolloverRoutes } from '../rollover/routes.js';
 import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import { registerWatchRoutes, type WatchService } from '../ops/watch.js';
+import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
@@ -113,6 +114,11 @@ export interface AppOptions {
   systemStatus?: SystemStatus | null;
   /** 設定 › 期限と見張り (2026-12-11, ops/watch.ts). Absent: its routes and POST /v1/bot/watch do not exist (404). */
   watch?: WatchService | null;
+  /**
+   * 設定 › システムの更新 (2026-12-11, ops/app-update.ts): the host's update folder. Used with the Discord login only
+   * (the password typed again); absent: its routes do not exist (404) and no update notice is given.
+   */
+  appUpdate?: AppUpdateService | null;
   /** Discord login only: key of the Bot's read-only data source (POST /v1/bot/datasource, and GET /v1/bot/org with 部署の割り振り). Absent: the routes do not exist. */
   botDatasourceKey?: Buffer | null;
   /** The decision register (decisions.sqlite3). Absent: the register is off (its meta route answers enabled: false). */
@@ -824,6 +830,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       },
     });
   }
+  // システムの更新 (2026-12-11): the master administrators only, with the Discord login (the password typed again on
+  // the session); everyone else and the other sign-ins are answered 404. Its finished runs go out with 期限と見張り's notices.
+  const appUpdate = discordApi ? (options.appUpdate ?? null) : null;
+  if (discordApi) {
+    const sessions = discordApi;
+    registerAppUpdateRoutes(app, appUpdate, {
+      viewer: (request) => {
+        const user = requireUser(request);
+        return isMasterManager(user, request) ? user : null;
+      },
+      passwordAt: (request) => sessions.currentSession(request)?.passwordAt ?? null,
+      clock,
+      parse,
+    });
+  }
   // 期限と見張り (2026-12-11): the access administrators see it (not the temporary staff); the master administrators
   // change the outside deadlines. It reads the mail intake, the bank and the official LINE of this server.
   const watch = options.watch ?? null;
@@ -841,6 +862,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             return { lastPollAt: feed.lastPollAt, lastSuccessAt: feed.lastSuccessAt, lastError: feed.lastError, lastInboundAt };
           }
         : null,
+      update: appUpdate ? () => appUpdate.status() : null,
     };
   }
   registerWatchRoutes(app, watch, {

@@ -82,6 +82,7 @@ import { defaultSourceYear } from '../shared/rollover.js';
 import { jstDate } from '../shared/calendar.js';
 import { SystemStatus } from './ops/system-status.js';
 import { WatchService, type TlsTarget } from './ops/watch.js';
+import { AppUpdateService, DEFAULT_APP_UPDATE_DIR } from './ops/app-update.js';
 
 // Server composition from a validated configuration (used by main.ts and by tests that exercise
 // the real production composition). Nothing here listens or installs signal handlers.
@@ -575,7 +576,16 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   if (config.tasks.mode === 'on') tlsTargets.push({ label: 'タスクと Bot タブ', url: config.tasks.serviceUrl });
   if (config.mailbox?.line) tlsTargets.push({ label: '公式LINE の受け口', url: config.mailbox.line.receiver.url });
   const publicOrigin = config.auth.mode === 'discord' && config.auth.publicOrigin.startsWith('https://') ? config.auth.publicOrigin : null;
-  const watch = new WatchService({ dir: decisionsDir, tlsTargets, backupDir: process.env.BACKUP_OUT_DIR ?? '/backups', link: publicOrigin ? `${publicOrigin}/#/settings/watch` : null });
+  const watch = new WatchService({
+    dir: decisionsDir,
+    tlsTargets,
+    backupDir: process.env.BACKUP_OUT_DIR ?? '/backups',
+    link: publicOrigin ? `${publicOrigin}/#/settings/watch` : null,
+    updateLink: publicOrigin ? `${publicOrigin}/#/settings/update` : null,
+  });
+  // 設定 › システムの更新 (2026-12-11): the folder the host's updater prepares (~/app/state/updates/ on the host, under
+  // the /data mount, so the compose file does not change). Never created here: without it the screen says so.
+  const appUpdate = discord ? new AppUpdateService({ dir: process.env.SMM_APP_UPDATE_DIR || DEFAULT_APP_UPDATE_DIR }) : null;
 
   const app = await buildApp({
     store,
@@ -592,6 +602,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     availability,
     systemStatus,
     watch,
+    appUpdate,
     botDatasourceKey: config.botDatasourceKey,
     decisions,
     demoBooks,
