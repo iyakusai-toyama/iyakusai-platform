@@ -12,6 +12,11 @@
  *                  changes nothing of the app. Only a host whose available.json says refreshRequests takes it.
  * A file that is missing (other than status.json before the first request), broken or of another shape counts as
  * 分からない: the button is not shown, and nothing is guessed to be fine.
+ *
+ * 取り消し (2026-12-11, §14): a request the host has not taken yet may be withdrawn by removing request.json, when the
+ * host says in available.json (cancellable) that it takes requests by one rename; with a host from before it the
+ * withdrawal is neither offered nor done. The files keep `version: 1`: each side ignores keys it does not know, and
+ * what a host can do is told by such keys (§12).
  */
 
 /** The phases of status.json. The first four are a run going on (no new request then). */
@@ -61,6 +66,8 @@ export const APP_UPDATE_LIMITS = {
   refreshGapMs: 60_000,
   /** ...and the screen follows a check asked for this long (asking again every pollMs) before it gives up. */
   refreshFollowMs: 3 * 60_000,
+  /** A withdrawn request is told to the other screens this long (as long as a screen follows a request it wrote). */
+  withdrawnShownMs: 15 * 60_000,
 } as const;
 
 export interface AppUpdateVersion {
@@ -92,6 +99,11 @@ export interface AppUpdateAvailable {
   swChanged: boolean;
   /** The host takes refresh.json (今すぐ確かめる, §13). false for a host from before it (the key absent). */
   refreshRequests: boolean;
+  /**
+   * The host takes a request by one rename, so the app may withdraw one the host has not taken (取り消し, §14).
+   * false for a host from before it (the key absent), which read the request before removing it.
+   */
+  cancellable: boolean;
 }
 
 /** status.json as read (its version field left out). */
@@ -150,11 +162,25 @@ export interface AppUpdateResponse {
   canRefresh: boolean;
   /** Why it may not, in one sentence (null when it may). */
   refreshBlocked: string | null;
+  /** The request waiting for the host (request) may be withdrawn now (取り消し, §14 of the contract). */
+  canCancel: boolean;
+  /** Why a waiting request cannot be withdrawn, in one sentence (null when it can, or when none waits). */
+  cancelBlocked: string | null;
+  /**
+   * The id of the request this server withdrew in the last withdrawnShownMs (取り消し, §14), else null: a screen that
+   * follows that request (pressed on another device or tab) stops waiting for it and says it was withdrawn.
+   */
+  withdrawnId: string | null;
 }
 
 /** POST /api/app-update/request: the commit the screen showed as main's head (the server checks it is still so). */
 export interface AppUpdateRequestBody {
   commit: string;
+}
+
+/** POST /api/app-update/cancel: the id of the waiting request the screen showed (the server checks it still waits). */
+export interface AppUpdateCancelBody {
+  id: string;
 }
 
 /** The first 7 digits of a commit, or 不明 for one the host could not read. */

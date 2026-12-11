@@ -8,6 +8,7 @@ import {
   isActiveAppUpdatePhase,
   shortCommit,
   type AppUpdateAvailable,
+  type AppUpdateCancelBody,
   type AppUpdateChange,
   type AppUpdateRequestBody,
   type AppUpdateRequestFile,
@@ -28,9 +29,18 @@ import './app-update.css';
 // again every 10 seconds and says so when the server cannot be reached. A server without the route or a person
 // without the grant (404) takes the part off the list. 今すぐ確かめる (2026-12-11, contract §13) asks the host to check
 // main again now rather than at its next hourly check (no password: nothing of the app changes); the screen then asks
-// again every 10 seconds until the time of the check changes, for 3 minutes at most.
+// again every 10 seconds until the time of the check changes, for 3 minutes at most. A request the host has not taken
+// yet can be withdrawn (依頼を取り消す, contract §14) when the server says so (canCancel: the host's tool takes requests
+// by one rename); with a tool from before it the button is not shown, and only a request left waiting long says why.
 
 const URL_UPDATE = '/api/app-update';
+const URL_CANCEL = '/api/app-update/cancel';
+
+/** Said on a screen whose request was withdrawn on another one. */
+const WITHDRAWN_ELSEWHERE = 'この依頼は取り消されました。本番の版は変わっていません。';
+
+/** A request still waiting after this long is said to be left (the host's tool takes one within seconds). */
+const PENDING_TOO_LONG_MS = 15 * 60_000;
 
 /** When this page was loaded: a run that ended after it left this page on the version from before. */
 const PAGE_LOADED_AT = Date.now();
@@ -85,8 +95,10 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
   const [password, setPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState<string | null>(null);
   // The request this screen wrote, followed until the host says how it ended (the host may take request.json a moment
   // before it writes its state). Given up after a while: the server's own reason then says what is going on.
   const [following, setFollowing] = useState<{ id: string; since: number; requestedAt: string } | null>(null);
@@ -99,6 +111,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
 
   const status = data?.installed && data.status.state === 'ok' ? data.status.value : null;
   const pending = data?.installed && data.request.state === 'ok' ? data.request.value : null;
+  const pendingTooLong = !!data && pending !== null && Date.parse(data.readAt) - Date.parse(pending.requestedAt) > PENDING_TOO_LONG_MS;
   const running = status !== null && isActiveAppUpdatePhase(status.phase);
   // The host's state is about this request: its id, or a refusal of a request whose id it could not read, written after it.
   const followed =
@@ -106,17 +119,26 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     status !== null &&
     !running &&
     (status.requestId === following.id || (status.requestId === null && Date.parse(status.updatedAt) >= Date.parse(following.requestedAt) - 1000));
-  const inFlight = !!data?.installed && (pending !== null || running || (following !== null && !followed));
+  // The request followed here was withdrawn on another screen (another device or tab): no longer waited for.
+  const withdrawnElsewhere = following !== null && !!data?.installed && data.withdrawnId === following.id && pending === null && !running;
+  const waitingForHost = following !== null && !followed && !withdrawnElsewhere;
+  const inFlight = !!data?.installed && (pending !== null || running || waitingForHost);
   const ended = status?.phase === 'done' ? Date.parse(status.finishedAt ?? status.updatedAt) : NaN;
   const pageIsOld = ended > PAGE_LOADED_AT;
 
   // Followed until the host says how it ended, or for 15 minutes at most.
   useEffect(() => {
     if (!following) return;
-    const left = followed ? 0 : following.since + 15 * 60_000 - Date.now();
-    const timer = window.setTimeout(() => setFollowing(null), Math.max(0, left));
+    const left = followed || withdrawnElsewhere ? 0 : following.since + 15 * 60_000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setFollowing(null);
+      if (withdrawnElsewhere) {
+        setSent(null);
+        setCancelled(WITHDRAWN_ELSEWHERE);
+      }
+    }, Math.max(0, left));
     return () => window.clearTimeout(timer);
-  }, [following, followed]);
+  }, [following, followed, withdrawnElsewhere]);
   // A check asked for ends when the host has written a new list (its time of check changed), or is given up.
   const checkedAt = data?.installed && data.available.state === 'ok' ? data.available.value.checkedAt : null;
   const checkDone = checking !== null && checkedAt !== null && checkedAt !== checking.before;
@@ -147,6 +169,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
   const reload = () => {
     setError(null);
     setSent(null);
+    setCancelled(null);
     setRound((n) => n + 1);
   };
 
@@ -175,6 +198,26 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     setPasswordError(null);
     setError(null);
     setSent(null);
+    setCancelled(null);
+  };
+
+  // The request shown as waiting is withdrawn; when the host took it first, the server says so and the screen reads again.
+  const cancel = async (id: string) => {
+    setCancelling(true);
+    setError(null);
+    setSent(null);
+    setCancelled(null);
+    try {
+      const next = await api<AppUpdateResponse>('POST', URL_CANCEL, { id } satisfies AppUpdateCancelBody);
+      setSaved({ value: next, over: loader.data });
+      setFollowing(null);
+      setCancelled('依頼を取り消しました。本番の版は変わっていません。');
+    } catch (err) {
+      setError(toFailure(err).message);
+      setRound((n) => n + 1);
+    } finally {
+      setCancelling(false);
+    }
   };
 
   const submit = async (event: FormEvent) => {
@@ -256,9 +299,14 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
               入れ替え中のため一時的に接続できません。10 秒ごとに読み込み直しています。
             </p>
           )}
-          {sent && (
+          {sent && !withdrawnElsewhere && (
             <p className="status ok" role="status" data-testid="app-update-sent">
               {sent}
+            </p>
+          )}
+          {(cancelled || withdrawnElsewhere) && (
+            <p className="status ok" role="status" data-testid="app-update-cancelled">
+              {cancelled ?? WITHDRAWN_ELSEWHERE}
             </p>
           )}
           {error && (
@@ -266,7 +314,19 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
               {error}
             </p>
           )}
-          <Progress data={data} status={status} pending={pending} following={following !== null && !followed} />
+          <Progress status={status} pending={pending} pendingTooLong={pendingTooLong} following={waitingForHost} />
+          {pending && data.canCancel && (
+            <div className="app-update-action">
+              <button type="button" className="secondary" onClick={() => void cancel(pending.id)} disabled={cancelling || busy} data-testid="app-update-cancel">
+                {cancelling ? '取り消し中…' : '依頼を取り消す'}
+              </button>
+            </div>
+          )}
+          {pending && !data.canCancel && pendingTooLong && data.cancelBlocked && (
+            <p className="hint" data-testid="app-update-cancel-blocked">
+              この依頼は画面から取り消せません：{data.cancelBlocked}
+            </p>
+          )}
           {pageIsOld && !inFlight && (
             <p className="status ok" role="status" data-testid="app-update-reload">
               更新が終わりました。開いているこの画面は前の版のままです。
@@ -356,7 +416,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
 
           <div className="app-update-meta">
             <span data-testid="app-update-read-at">{fmtDate(data.readAt)} 時点</span>
-            <button type="button" className="secondary" onClick={reload} disabled={loader.loading || busy}>
+            <button type="button" className="secondary" onClick={reload} disabled={loader.loading || busy || cancelling}>
               再読み込み
             </button>
           </div>
@@ -367,7 +427,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
 }
 
 /** A request waiting for the host, or a run going on. */
-function Progress({ data, status, pending, following }: { data: AppUpdateResponse; status: AppUpdateStatus | null; pending: AppUpdateRequestFile | null; following: boolean }) {
+function Progress({ status, pending, pendingTooLong, following }: { status: AppUpdateStatus | null; pending: AppUpdateRequestFile | null; pendingTooLong: boolean; following: boolean }) {
   if (status && isActiveAppUpdatePhase(status.phase)) {
     return (
       <div className="app-update-progress" role="status" data-testid="app-update-progress">
@@ -384,13 +444,12 @@ function Progress({ data, status, pending, following }: { data: AppUpdateRespons
     );
   }
   if (pending) {
-    const old = Date.parse(data.readAt) - Date.parse(pending.requestedAt) > 15 * 60_000;
     return (
       <div className="app-update-progress" role="status" data-testid="app-update-progress">
         <p>
           {fmtDate(pending.requestedAt)} に {pending.requestedBy.name || '不明'} さんが {shortCommit(pending.commit)} への更新を依頼しました。サーバーの道具が受け付けるのを待っています。
         </p>
-        {old && <p className="status warning">15 分以上受け付けられていません。サーバーの更新の道具が動いているか確認してください。</p>}
+        {pendingTooLong && <p className="status warning">15 分以上受け付けられていません。サーバーの更新の道具が動いているか確認してください。</p>}
       </div>
     );
   }
