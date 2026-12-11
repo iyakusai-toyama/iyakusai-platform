@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { budgetStatus, categoryTotals, LedgerStore, periodMoney, surplus, yearMoney } from '../../src/server/books/ledger/index.js';
 import { monthChecks } from '../../src/server/books/month-close/checks.js';
+import { StatementsStore } from '../../src/server/books/statements/store.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { planLedgerExport, recordLedgerExport } from '../../src/server/books/yayoi-ledger/index.js';
 import { StateStore } from '../../src/server/domain/store.js';
@@ -52,6 +53,9 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
   const demo = openDemoBooks(path.join(dir, `demo${version}`), seed.users, T0, version === '2' ? { bookVersion: '2' } : {})!;
   expect(demo).not.toBeNull();
   const books = demo.ledger;
+  // The demo's own statement (statements/demo.ts, 口座 A-3) is taken back: the checks start from no statement line.
+  const seeded = new StatementsStore(books);
+  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
