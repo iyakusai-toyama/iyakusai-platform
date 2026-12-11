@@ -149,7 +149,7 @@ async function people() {
 }
 
 describe('who', () => {
-  it('the access administrators see it, only the master administrators change it; everyone else is answered 404', async () => {
+  it('the access administrators see and change it; everyone else is answered 404', async () => {
     await build();
     const { chair, setter, member } = await people();
     const seen = await call(chair, 'GET', '/api/feature-settings');
@@ -164,23 +164,17 @@ describe('who', () => {
       availability: { serviceAccount: 'iyakusai-test@synthetic-project.iam.gserviceaccount.com' },
       history: [],
     });
-    // An access administrator who is not a master sees the values but cannot change them (the master's choice, 2026-12-12).
-    const setterView = await call(setter, 'GET', '/api/feature-settings');
-    expect(setterView.status).toBe(200);
-    expect(setterView.json.canEdit).toBe(false);
-    expect((await call(setter, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 150, expectedVersion: 0 })).status).toBe(403);
-    expect((await call(setter, 'POST', '/api/feature-settings/restricted-senders', { domain: 'pay.example.net', expectedVersion: 0 })).status).toBe(403);
-    expect((await call(chair, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 150, expectedVersion: 0 })).status).toBe(200);
+    // An access administrator who is not a master changes them too (the chair's choice, 2026-12-12).
+    expect((await call(setter, 'GET', '/api/feature-settings')).json.canEdit).toBe(true);
+    expect((await call(setter, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 150, expectedVersion: 0 })).status).toBe(200);
     expect((await call(member, 'GET', '/api/feature-settings')).status).toBe(404);
     expect((await call(member, 'PUT', '/api/feature-settings/line-monthly-limit', { value: 100, expectedVersion: 1 })).status).toBe(404);
     expect((await call(member, 'POST', '/api/feature-settings/restricted-senders', { domain: 'pay.example.net', expectedVersion: 1 })).status).toBe(404);
     expect((await call(member, 'POST', '/api/feature-settings/availability-check', { calendarId: 'someone@example.com' })).status).toBe(404);
     expect((await call(member, 'GET', '/api/feature-settings/restricted-senders/preview?domain=pay.example.net')).status).toBe(404);
     const after = (await call(chair, 'GET', '/api/feature-settings')).json;
-    const chairName = after.line.monthlyLimit.updatedByName;
-    expect(after.line.monthlyLimit).toMatchObject({ source: 'saved', value: 150, saved: 150 });
-    expect(typeof chairName).toBe('string');
-    expect(after.history).toEqual([{ at: expect.any(String), actorName: chairName, item: 'lineMonthlyLimit', before: '200', after: '150', reset: false }]);
+    expect(after.line.monthlyLimit).toMatchObject({ source: 'saved', value: 150, saved: 150, updatedByName: '合成 総務' });
+    expect(after.history).toEqual([{ at: expect.any(String), actorName: '合成 総務', item: 'lineMonthlyLimit', before: '200', after: '150', reset: false }]);
   });
 
   it('does not exist without the settings (no mail configuration)', async () => {
@@ -308,8 +302,8 @@ describe('the calendar check', () => {
     const ok = await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: ' Member@Example.com ' });
     expect(ok.json).toEqual({ outcome: 'ok', busyCount: 1, message: expect.stringMatching(/1 件/), serviceAccount: 'iyakusai-test@synthetic-project.iam.gserviceaccount.com' });
     expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'other@example.com' })).json.outcome).toBe('not_shared');
-    // The check is on the screen of those who change the values (the master administrators).
-    expect((await call(setter, 'POST', '/api/feature-settings/availability-check', { calendarId: 'other@example.com' })).status).toBe(403);
+    // An access administrator who is not a master may run it too.
+    expect((await call(setter, 'POST', '/api/feature-settings/availability-check', { calendarId: 'third@example.com' })).json.outcome).toBe('not_shared');
     failure = new FreeBusyError('forbidden');
     expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'member@example.com' })).json).toMatchObject({ outcome: 'forbidden', busyCount: null, message: expect.stringMatching(/Calendar API/) });
     expect((await call(chair, 'POST', '/api/feature-settings/availability-check', { calendarId: 'not an id' })).status).toBe(422);
