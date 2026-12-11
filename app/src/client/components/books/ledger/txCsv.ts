@@ -1,15 +1,10 @@
 import type { TxListResponse } from '../../../../shared/books-ledger-tx';
+import { csvText } from './csvText';
 import { rowInOut } from './txText';
 
 // 帳簿's list as a CSV file (2026-12-11, R4): the rows as listed (the conditions applied, newest first), for a
-// spreadsheet or to check against 弥生. UTF-8 with a BOM and CRLF, as the other CSV files of the app. A cell that a
-// spreadsheet would run (=, +, -, @ first) is kept as text.
-
-const cell = (value: string | number | null): string => {
-  const text = value === null ? '' : String(value);
-  const safe = typeof value === 'string' && /^[=+\-@\t\r＝＋－＠]/.test(text) ? `'${text}` : text;
-  return `"${safe.replace(/"/g, '""')}"`;
-};
+// spreadsheet or to check against 弥生. The file's form (BOM, CRLF, quotes, a formula kept as text) is csvText.ts's,
+// shared with 出納帳・仕訳帳・総勘定元帳 (bookCsv.ts, 2026-12-12).
 
 export function txCsv(data: TxListResponse): string {
   const withBalance = data.accountId !== null;
@@ -37,7 +32,7 @@ export function txCsv(data: TxListResponse): string {
       t.voided ? '取り消し' : '',
     ];
   });
-  return '﻿' + [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  return csvText(head, rows);
 }
 
 /** Save a text as a file of the browser's downloads. */

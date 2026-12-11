@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import type { BooksMe } from '../../../../shared/books';
+import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
 import { YearSelect } from '../common';
 import { CashbookPane } from './CashbookPane';
+import { GeneralLedgerPane } from './GeneralLedgerPane';
+import { JournalPane } from './JournalPane';
 import { ReportBalances } from './ReportBalances';
 import type { BooksSection } from '../BooksView';
 import { ReportBalanceSheet, ReportOpenItems } from './ReportPosition';
@@ -14,13 +17,16 @@ import './report-screens.css';
 // item of 移行・弥生 清算済 or withdraws it: P1-9), and the balance sheet of a day with the year's check (貸借対照表).
 // Each account's starting balance and the day the books are closed through (期首と締め) moved to 設定 on 2026-12-11.
 // One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with ledger/read.ts only;
-// the screens never count. No 借方・貸方 here.
+// the screens never count. No 借方・貸方 here, but for the two views of the books to hand in (仕訳帳・総勘定元帳,
+// 2026-12-12, behind the switch 'double-entry'): they are the book as debit and credit, and say so.
 
 const VIEWS = [
   { key: 'balances', label: '残高と予算' },
   { key: 'cashbook', label: '出納帳' },
   { key: 'open', label: '未収・未払' },
   { key: 'sheet', label: '貸借対照表' },
+  { key: 'journal', label: '仕訳帳', feature: DOUBLE_ENTRY_FEATURE },
+  { key: 'general', label: '総勘定元帳', feature: DOUBLE_ENTRY_FEATURE },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 
@@ -35,7 +41,7 @@ const remembered = (): View => {
 };
 
 export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
-  const [view, setView] = useState<View>(remembered);
+  const [wanted, setView] = useState<View>(remembered);
   const choose = (v: View) => {
     setView(v);
     try {
@@ -44,7 +50,11 @@ export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: 
       // a private window: the view is not remembered, nothing else changes
     }
   };
-  const shown = VIEWS.find((v) => v.key === view)!;
+  // A view behind a switch is there only while the switch is on (a view remembered from before it was turned off: the first).
+  const features = me.features as Record<string, boolean> | undefined;
+  const views = VIEWS.filter((v) => !('feature' in v) || features?.[v.feature] === true);
+  const shown = views.find((v) => v.key === wanted) ?? views[0]!;
+  const view = shown.key;
   return (
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
       <div className="pay-head">
@@ -57,7 +67,7 @@ export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: 
         </div>
       </div>
       <nav className="ledger-rep-tabs" aria-label="レポートの画面">
-        {VIEWS.map((v) => (
+        {views.map((v) => (
           <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => choose(v.key)} data-testid={`ledger-rep-view-${v.key}`}>
             {v.label}
           </button>
@@ -67,6 +77,8 @@ export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: 
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
       {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
       {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
+      {view === 'journal' && <JournalPane key={year} year={year} />}
+      {view === 'general' && <GeneralLedgerPane key={year} year={year} />}
     </div>
   );
 }

@@ -6,7 +6,8 @@ import { LedgerStore } from '../ledger/index.js';
 import { conversionDecisions } from '../ledger/switch.js';
 import { newId, type AccountRow, type BooksStore } from '../store.js';
 import { encodeShiftJis, exportMemo, unencodable, yayoiCsv, type ExportJournal } from '../yayoi.js';
-import { BRIDGE_SETTING, canBridge, resolveBridges, storedBridges, type ResolvedBridge, type StoredBridges } from './bridges.js';
+import { listAccountIdOf } from './bridge-source.js';
+import { BRIDGE_SETTING, bridgeChoice, canBridge, resolveBridges, storedBridges, type ResolvedBridge, type StoredBridges } from './bridges.js';
 import { bridgeRoleOf, entryDigest, entryOf, exportJournalOf, needsBridge, pieceDigest, piecesToWrite, type YayoiEntry } from './halves.js';
 import { importedListAccounts } from './keys.js';
 import { LEGACY_IN_YAYOI, LegacyJournals } from './legacy.js';
@@ -81,11 +82,8 @@ export function piecesOfYear(books: BooksStore, r: YayoiReading, fiscalYear: num
  * kind (bridges.ts).
  */
 function bridgeOf(s: TxYayoiState, r: YayoiReading, bridges: Record<BridgeRole, ResolvedBridge>): { role: BridgeRole; account: AccountRow | null } {
-  const role = bridgeRoleOf(s.tx, s.item);
-  const imported = s.item?.owner === 'yayoi' ? (r.importedLists.get(s.item.ownerRef) ?? null) : null;
-  const listId = s.itemOrigin?.listAccountId ?? imported;
-  const listed = listId ? r.accounts.get(listId) : undefined;
-  return { role, account: canBridge(listed) ? listed : bridges[role].account };
+  // The same choice as 仕訳帳・総勘定元帳 make (bridge-source.ts).
+  return bridgeChoice(bridgeRoleOf(s.tx, s.item), listAccountIdOf(s.item, s.itemOrigin, r.importedLists), r.accounts, bridges);
 }
 
 export function planLedgerExport(books: BooksStore, q: { fiscalYear: number; to: string | null }, r: YayoiReading = readForYayoi(books)): LedgerExportPlan {
