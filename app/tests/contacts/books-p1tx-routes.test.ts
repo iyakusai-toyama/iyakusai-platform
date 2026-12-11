@@ -164,6 +164,51 @@ describe('after the switch (版 2)', () => {
     expect((await d.call(VIEWER_B, 'GET', '/api/books/ledger/tx?kind=other')).status).toBe(400);
   });
 
+  it('gives the totals of what is listed, each row\'s balance with one account, and narrows by receipts and a smallest amount (2026-12-11)', async () => {
+    const d = await demoApp();
+    const all = await d.list();
+    // Without an account: 収入 in, 支出 out; a 移動 and a 付け替え left out; withdrawn ones not counted.
+    const live = all.txs.filter((t) => !t.voided);
+    expect(all.accountId).toBeNull();
+    expect(all.totals).toEqual({
+      inYen: live.filter((t) => t.kind === 'income').reduce((n, t) => n + t.amountYen, 0),
+      outYen: live.filter((t) => t.kind === 'expense').reduce((n, t) => n + t.amountYen, 0),
+      leftOut: live.filter((t) => t.kind === 'move' || t.kind === 'reclass').length,
+    });
+    expect(all.txs.some((t) => t.balanceYen !== undefined)).toBe(false);
+
+    // One account: a 移動 on its side, and its balance after each row as its 出納帳 has it.
+    const bank = d.id('普通預金');
+    const one = await d.list(`&accountId=${bank}`);
+    expect(one.accountId).toBe(bank);
+    const flow = (t: (typeof one.txs)[number]) =>
+      t.kind === 'income' ? t.amountYen : t.kind === 'expense' ? -t.amountYen : t.kind === 'move' ? (t.toAccountId === bank ? t.amountYen : -t.amountYen) : 0;
+    expect(one.totals.inYen).toBe(one.txs.map(flow).filter((n) => n > 0).reduce((a, b) => a + b, 0));
+    expect(one.totals.outYen).toBe(-one.txs.map(flow).filter((n) => n < 0).reduce((a, b) => a + b, 0));
+    expect(one.totals.leftOut).toBe(0);
+    const days = one.txs.map((t) => t.date).sort();
+    const book = (await d.call(VIEWER_B, 'GET', `/api/books/ledger/cashbook?accountId=${bank}&from=${days[0]}&to=${days[days.length - 1]}`)).json as { rows: { txId: string; balanceYen: number }[] };
+    expect(book.rows.length).toBe(one.txs.length);
+    for (const r of book.rows) expect(one.txs.find((t) => t.id === r.txId)!.balanceYen).toBe(r.balanceYen);
+    // The balance is the row's own: narrowing further keeps it.
+    const big = one.txs.reduce((a, b) => (b.amountYen > a.amountYen ? b : a));
+    const narrowed = await d.list(`&accountId=${bank}&minYen=${big.amountYen}`);
+    expect(narrowed.txs.map((t) => t.id)).toEqual(one.txs.filter((t) => t.amountYen >= big.amountYen).map((t) => t.id));
+    expect(narrowed.txs.find((t) => t.id === big.id)!.balanceYen).toBe(big.balanceYen);
+
+    // 証憑: with and without split the list.
+    const withR = await d.list('&receipts=with');
+    const without = await d.list('&receipts=without');
+    expect(withR.total + without.total).toBe(all.total);
+    expect(withR.txs.every((t) => (t.receiptCount ?? 0) > 0)).toBe(true);
+    expect(without.txs.every((t) => (t.receiptCount ?? 0) === 0)).toBe(true);
+    // The smallest amount: those at least that much, and a bad one refused.
+    expect((await d.list('&minYen=50000')).txs.every((t) => t.amountYen >= 50_000)).toBe(true);
+    expect((await d.list('&minYen=50000')).txs.map((t) => t.memo)).toContain('ポスター印刷');
+    expect((await d.call(VIEWER_B, 'GET', `/api/books/ledger/tx?fiscalYear=${YEAR}&minYen=-1`)).status).toBe(400);
+    expect((await d.call(VIEWER_B, 'GET', `/api/books/ledger/tx?fiscalYear=${YEAR}&receipts=maybe`)).status).toBe(400);
+  });
+
   it('makes the four kinds by hand (手入力), with 発生日 only when it differs, and refuses the fields of another kind', async () => {
     const d = await demoApp();
     const made: TxDetailResponse[] = [];

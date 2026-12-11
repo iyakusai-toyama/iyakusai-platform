@@ -134,7 +134,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'ledger', label: '帳簿', mode: 'journals', group: 'books', description: 'お金の出入り（仕訳）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <LedgerSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} depositsTab={p.sections.some((s) => s.key === 'deposits')} /> },
   { key: 'ledger', label: '帳簿', mode: 'ledger', group: 'books', description: 'お金の出入り（取引）の一覧です。記帳もここからします。', visible: (me) => me.canView, render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'reports', label: 'レポート', mode: 'journals', group: 'books', description: '口座ごとの残高と、科目ごとの予算と実績を見ます。', visible: (me) => me.canView, render: (p) => <ReportsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} /> },
-  { key: 'reports', label: 'レポート', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、出納帳、未収と未払、貸借対照表を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
+  { key: 'reports', label: 'レポート', mode: 'ledger', group: 'books', description: '口座の残高、予算と実績、出納帳、未収と未払、貸借対照表を見ます。', visible: (me) => me.canView, render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
   {
     key: 'settings',
     label: '設定',

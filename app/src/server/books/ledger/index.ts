@@ -45,6 +45,8 @@ export {
   prepaidAt,
   surplus,
   txList,
+  listTotals,
+  balancesAfter,
   yearCheck,
   yearMoney,
   type BalanceSheet,

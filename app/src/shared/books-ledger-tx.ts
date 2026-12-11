@@ -11,6 +11,8 @@ export interface TxView {
   id: string;
   /** The receipts on it, in the list only (2026-12-05: 領収書 N on the row). */
   receiptCount?: number;
+  /** The list narrowed to one account only: that account's balance after it (2026-12-11; none when withdrawn). */
+  balanceYen?: number;
   /** T-2026-000123 (the fiscal year of 発生日). */
   number: string;
   fiscalYear: number;
@@ -69,6 +71,13 @@ export interface TxListResponse {
   departments: string[];
   /** 締めの日: nothing on or before it changes (null: not closed). */
   closedThrough: string | null;
+  /**
+   * What the listed ones moved (2026-12-11, counted by ledger/read.ts listTotals): with one account, into and out of it;
+   * without, 収入 and 支出 (leftOut: the 移動・付け替え listed and not counted). Withdrawn ones are not counted.
+   */
+  totals: { inYen: number; outYen: number; leftOut: number };
+  /** The account the list is narrowed to (its balance on each row), or null. */
+  accountId: string | null;
 }
 
 /** A field changed by one revision, as the screen reads it (口座・科目 by title, amounts in yen). */

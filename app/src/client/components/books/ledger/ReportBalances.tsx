@@ -6,13 +6,15 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
 import { money, Num, ReportDayField } from './ReportParts';
+import { openLedgerWith, type LedgerFilterHandoff } from './ledgerHandoff';
+import type { BooksSection } from '../BooksView';
 
 // 残高と予算 (版 '2'): the money in each account at the end of a day (today, within the year shown), the year's money in
 // and out of each account, the year's income and spending (収支), and the budget of each 科目 against its 実績 with
 // what is left. 実績 is counted by 発生日: the year's transactions and what is still owed of the year's 未収・未払
 // (数え方の定義). The accounting section's editor sets the budget here (the same budget as before the switch).
 
-export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: number; onChanged: () => void }) {
+export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection: (section: BooksSection) => void }) {
   const [asOf, setAsOf] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -62,7 +64,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                   {r.balances.map((b) => (
                     <tr key={b.accountId}>
                       <th scope="row">
-                        {b.title}
+                        <ToLedger onSection={onSection} filter={{ accountId: b.accountId }} what={b.title} />
                         {b.balanceYen < 0 && <span className="ledger-rep-sub ledger-rep-warn">マイナスです。入れ忘れの取引か借越がないか確認してください。</span>}
                       </th>
                       <Num label="残高">
@@ -134,8 +136,8 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                   <p className="hint">収入・支出の取引も予算もまだありません。</p>
                 ) : (
                   <>
-                    <BudgetTable kind="income" rows={r.budget.filter((b) => b.kind === 'income')} />
-                    <BudgetTable kind="expense" rows={r.budget.filter((b) => b.kind === 'expense')} />
+                    <BudgetTable kind="income" rows={r.budget.filter((b) => b.kind === 'income')} onSection={onSection} />
+                    <BudgetTable kind="expense" rows={r.budget.filter((b) => b.kind === 'expense')} onSection={onSection} />
                     <p className="ledger-rep-note">残りは「予算 − 実績」で、支出がマイナスなら予算超過です。補助科目は科目ごとにまとめています。</p>
                   </>
                 )}
@@ -167,7 +169,7 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                   {r.categories.map((c) => (
                     <tr key={c.categoryId}>
                       <th scope="row">
-                        {c.title}
+                        <ToLedger onSection={onSection} filter={{ categoryId: c.categoryId }} what={c.title} />
                         <span className="ledger-rep-sub">{c.kind === 'income' ? '収入' : '支出'}</span>
                       </th>
                       <Num label="取引から">{money(c.fromTxYen)}</Num>
@@ -207,7 +209,9 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
                 <tbody>
                   {r.yearMoney.map((m) => (
                     <tr key={m.accountId}>
-                      <th scope="row">{m.title}</th>
+                      <th scope="row">
+                        <ToLedger onSection={onSection} filter={{ accountId: m.accountId }} what={m.title} />
+                      </th>
                       <Num label="年度の初め">{money(m.openingYen)}</Num>
                       <Num label="入金">{money(m.inYen)}</Num>
                       <Num label="出金">{money(m.outYen)}</Num>
@@ -225,7 +229,25 @@ export function ReportBalances({ me, year, onChanged }: { me: BooksMe; year: num
   );
 }
 
-function BudgetTable({ kind, rows }: { kind: 'income' | 'expense'; rows: ReportBudgetRow[] }) {
+/** A name of レポート that opens 帳簿 narrowed to its account or 科目 (2026-12-11, R7): the figures stay as they are. */
+function ToLedger({ onSection, filter, what }: { onSection: (section: BooksSection) => void; filter: LedgerFilterHandoff; what: string }) {
+  return (
+    <button
+      type="button"
+      className="link-button ledger-rep-link"
+      onClick={() => {
+        openLedgerWith(filter);
+        onSection('ledger');
+      }}
+      aria-label={`${what}の取引を帳簿で見る`}
+      title="この条件で絞った帳簿を開きます"
+    >
+      {what}
+    </button>
+  );
+}
+
+function BudgetTable({ kind, rows, onSection }: { kind: 'income' | 'expense'; rows: ReportBudgetRow[]; onSection: (section: BooksSection) => void }) {
   if (rows.length === 0) return null;
   const committed = rows.some((r) => r.committedYen !== 0);
   return (
@@ -255,7 +277,9 @@ function BudgetTable({ kind, rows }: { kind: 'income' | 'expense'; rows: ReportB
           const over = kind === 'expense' && r.remainingYen !== null && r.remainingYen < 0;
           return (
             <tr key={r.accountName}>
-              <th scope="row">{r.accountName}</th>
+              <th scope="row">
+                <ToLedger onSection={onSection} filter={{ categoryId: r.categoryId }} what={r.accountName} />
+              </th>
               <Num label="予算">{r.budgetYen === null ? '予算なし' : yen(r.budgetYen)}</Num>
               <Num label="実績">{money(r.actualYen)}</Num>
               {committed && <Num label="購入申請（承認済み）">{money(r.committedYen)}</Num>}

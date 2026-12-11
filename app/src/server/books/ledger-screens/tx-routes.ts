@@ -15,7 +15,7 @@ import {
 import { compareDepartments } from '../../../shared/departments.js';
 import { notFound } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
-import { bookMode, createTx, LedgerRefused, LedgerStore, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
+import { balancesAfter, bookMode, createTx, LedgerRefused, LedgerStore, listTotals, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
 import { receiptView, type Books } from '../views.js';
 
 // The books screen after the switch (帳簿・記帳 on the single-entry book, 版 '2', 担当 P1-4, 2026-12-04). The list of
@@ -69,6 +69,10 @@ const listQuery = z.strictObject({
   source: z.enum(TX_SOURCES).optional(),
   q: z.string().max(100).optional(),
   voided: z.enum(['0', '1']).optional(),
+  /** 証憑 (領収書) on it or not (2026-12-11, R9). */
+  receipts: z.enum(['with', 'without']).optional(),
+  /** The smallest amount (yen, 2026-12-11, R9: over 50,000 yen without a receipt). */
+  minYen: z.coerce.number().int().min(0).max(BOOKS_LIMITS.amountMax).optional(),
 });
 
 /**
@@ -238,6 +242,7 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     let rows = txList(l, { fiscalYear, accountId: q.accountId, categoryId: q.categoryId, source: q.source, includeVoided: q.voided === '1' });
     if (q.kind) rows = rows.filter((t) => t.kind === q.kind);
     if (q.department) rows = rows.filter((t) => t.department === q.department);
+    if (q.minYen !== undefined) rows = rows.filter((t) => t.amountYen >= q.minYen!);
     let views = rows.map((t) => view(t, b));
     // The words as on the journals' screen: the number, 相手先・摘要・部局, the 口座・科目 and the amount (NFKC, any case).
     const text = q.q?.normalize('NFKC').trim().toLowerCase();
@@ -249,7 +254,15 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     views.reverse();
     const receipts = store.receiptsOf('tx', views.map((v) => v.id));
     views = views.map((v) => ({ ...v, receiptCount: receipts.get(v.id)?.length ?? 0 }));
-    return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough() };
+    if (q.receipts) views = views.filter((v) => (q.receipts === 'with') === (v.receiptCount ?? 0) > 0);
+    // One account: its balance after each row, as its 出納帳 counts it (a fact of the row, whatever else narrows the list).
+    if (q.accountId) {
+      const after = balancesAfter(l, q.accountId, views.filter((v) => !v.voided));
+      views = views.map((v) => (after.has(v.id) ? { ...v, balanceYen: after.get(v.id)! } : v));
+    }
+    const shown = new Set(views.map((v) => v.id));
+    const totals = listTotals(rows.filter((t) => shown.has(t.id)), q.accountId);
+    return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough(), totals, accountId: q.accountId ?? null };
   });
 
   app.get('/api/books/ledger/tx/:txId', async (request): Promise<TxDetailResponse> => {

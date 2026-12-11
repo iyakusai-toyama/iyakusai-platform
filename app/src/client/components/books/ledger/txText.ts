@@ -30,3 +30,20 @@ export function flowLine(t: Pick<TxView, 'kind' | 'accountTitle' | 'toAccountTit
   if (t.kind === 'move') return `${t.accountTitle ?? ''} → ${t.toAccountTitle ?? ''}`;
   return `${t.categoryTitle ?? ''} → ${t.toCategoryTitle ?? ''}`;
 }
+
+/**
+ * A row's money in and out on 帳簿's table (2026-12-11): with the list narrowed to an account, what came into it or
+ * left it (a 移動 on its side); without, a 収入 in and a 支出 out, and a 移動 or a 付け替え neither (null, null).
+ */
+export function rowInOut(t: Pick<TxView, 'kind' | 'amountYen' | 'accountId' | 'toAccountId'>, accountId: string | null): { inYen: number | null; outYen: number | null } {
+  if (accountId) {
+    if (t.kind === 'income' && t.accountId === accountId) return { inYen: t.amountYen, outYen: null };
+    if (t.kind === 'expense' && t.accountId === accountId) return { inYen: null, outYen: t.amountYen };
+    if (t.kind === 'move' && t.toAccountId === accountId) return { inYen: t.amountYen, outYen: null };
+    if (t.kind === 'move' && t.accountId === accountId) return { inYen: null, outYen: t.amountYen };
+    return { inYen: null, outYen: null };
+  }
+  if (t.kind === 'income') return { inYen: t.amountYen, outYen: null };
+  if (t.kind === 'expense') return { inYen: null, outYen: t.amountYen };
+  return { inYen: null, outYen: null };
+}

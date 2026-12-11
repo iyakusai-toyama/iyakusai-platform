@@ -11,6 +11,37 @@
 .pay-form .ledger-tx-check { display: flex; grid-template-columns: none; font-weight: 400; }
 .ledger-tx-check input { width: 20px; height: 20px; margin: 0; flex: none; }
 
+/* 帳簿's table on a wide screen (2026-12-11, R4): the whole width until a row is opened, then the opened one at the right.
+   The row is the target (a pointer anywhere on it); the date is its button. Figures right, in tabular digits. */
+.pay-body.ledger-tx-tabled { grid-template-columns: minmax(0, 1fr); }
+.pay-body.ledger-tx-tabled.has-detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+.ledger-tx-tabled .pay-list { padding-right: 0; }
+.ledger-tx-tabled.has-detail .pay-list { padding-right: 20px; }
+.ledger-tx-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 6px; }
+.ledger-tx-sum .hint { margin: 0; }
+.ledger-tx-sum .secondary { margin-left: auto; }
+.ledger-tx-scroll { overflow-x: auto; }
+.books-table.ledger-tx-table { max-width: none; }
+/* The names of an account, a 科目 and a kind are short: kept on one line, so 相手先 and 摘要 take the rest. */
+.ledger-tx-table .ledger-tx-short { white-space: nowrap; }
+.ledger-tx-table .ledger-tx-party { min-width: 6em; }
+.ledger-tx-table .ledger-tx-memo { min-width: 10em; }
+.ledger-tx-table .ledger-tx-party-line { display: block; color: var(--muted); }
+.ledger-tx-table tbody tr { cursor: pointer; }
+.ledger-tx-table tbody tr:hover > * { background: var(--hover); }
+.ledger-tx-table tbody tr.is-open > * { background: var(--selected); }
+.ledger-tx-table .ledger-tx-date { white-space: nowrap; }
+.ledger-tx-table .ledger-tx-number { white-space: nowrap; color: var(--muted); }
+.ledger-tx-rowbtn { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 400; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ledger-tx-rowbtn:hover:not(:disabled) { background: transparent; border: 0; color: var(--blue-dark); }
+.ledger-tx-table .ledger-tx-transfer { color: var(--muted); }
+.ledger-tx-table .ledger-tx-none { color: var(--muted); }
+.ledger-tx-table .ledger-rep-sub { display: block; }
+.ledger-tx-table .pay-badge { margin: 2px 6px 0 0; }
+.ledger-tx-voided > * { color: var(--muted); }
+.ledger-tx-sort { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; white-space: nowrap; }
+.ledger-tx-sort:hover:not(:disabled) { background: transparent; border: 0; color: var(--ink); text-decoration: underline; }
+
 /* What cannot change on this transaction (立替・請求で減らした・明細と結び付いた) reads as such, not only by its hint. */
 .ledger-tx-form input:disabled, .ledger-tx-form select:disabled { background: var(--neutral-bg); color: var(--muted); cursor: not-allowed; }
 .ledger-tx-form .books-forms:disabled .books-form-choice { cursor: not-allowed; color: var(--muted); }
@@ -37,5 +68,6 @@
 }
 @media (pointer: coarse) {
   .ledger-tx-toggle { min-height: 44px; }
+  .ledger-tx-rowbtn, .ledger-tx-sort, .ledger-tx-clear { min-height: 44px; display: inline-flex; align-items: center; }
   .ledger-tx-check input { width: 22px; height: 22px; }
 }
