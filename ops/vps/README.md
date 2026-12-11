@@ -9,7 +9,7 @@
 | `rollback-image.py` | `deploy-image.py` が書いた `plan.json` を読み、直前の版へアプリだけ戻す（データは戻さない） |
 | `iyakusai_paths.py` | 家の中のフォルダの形から置き場所（`IY_*`）を決める。形がそろわない・途中まで・流している人が家の持ち主でない、のときは止まる |
 | `test_ops.py` | 試験（Linux で流す） |
-| `fake_docker.py` | 試験用の偽の docker。`test_ops.py` が使う |
+| `fake_docker.py` | 試験用の偽の docker。`test_ops.py` と、画面のボタンで更新する道具の試験（[ops/updater/](../updater/)）が使う |
 
 ## 正本と置き場所
 

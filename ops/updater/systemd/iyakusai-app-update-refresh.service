@@ -1,0 +1,12 @@
+# 新しい版の一覧（state/updates/available.json）を書き直す（app_update.py refresh）。
+# 入れ替えの途中（反映の錠）か、更新の回が動いているときは、何も書かずに見送る。
+[Unit]
+Description=Refresh the list of iyakusai app versions for the update button
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/app_update.py refresh
+TimeoutStartSec=20min
+Nice=10

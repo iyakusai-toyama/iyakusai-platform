@@ -1,0 +1,18 @@
+# 更新の依頼を処理する（app_update.py run）。iyakusai-app-update.path が起こす。@TOOL_DIR@ は install.sh が
+# 道具の置き場（--tool-dir）で埋める（置き場の場所はリポジトリに書かない）。手で流すときも同じ：
+#   systemctl --user start iyakusai-app-update.service
+# 議事録の処理を待つ間（最長 6 時間）も動いたままになる。入れ替えの途中で止めない（下の KillMode・TimeoutStopSec）。
+[Unit]
+Description=Update the iyakusai app to the requested main commit (app-update v1)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/app_update.py run
+# 待つ 6 時間・作る 2 時間・入れ替え・前後の確かめの合計より長く
+TimeoutStartSec=10h
+# 止めるときは道具だけに SIGTERM を送る。道具は入れ替えの途中なら最後まで流してから終わる（deploy-image.py を途中で殺さない）
+KillMode=mixed
+TimeoutStopSec=20min
+Nice=5
