@@ -14,6 +14,7 @@ import {
 import {
   featureConfigFix,
   featureConfigSummary,
+  featureSettingsLevel,
   featureWatchLevel,
   featureWatchLevels,
   FEATURE_CONFIG_STATE_LABELS,
@@ -318,6 +319,29 @@ function FeatureConfigs({ view }: { view: FeatureConfigView | null | undefined }
           );
         })}
       </ul>
+      {view.screen && (view.screen.unreadable || view.screen.problems.length > 0) && (
+        <div className="watch-item" data-testid="watch-feature-settings" data-level={featureSettingsLevel(view.screen) ?? 'ok'}>
+          <div className="watch-item-head">
+            <span className={`chip watch-chip ${featureSettingsLevel(view.screen) ?? 'ok'}`}>{WATCH_LEVEL_LABELS[featureSettingsLevel(view.screen) ?? 'ok']}</span>
+            <strong>機能の設定（画面で変更した値）</strong>
+            <span className="watch-days">{view.screen.file}</span>
+          </div>
+          {view.screen.unreadable ? (
+            <p className="watch-item-summary">
+              理由：保存した値を読み込めません（{view.screen.unreadable}）。公式LINE の送信・録音を残す日数・権限管理者だけに表示する送信元は、設定ファイルの値で動いています。画面で追加した送信元のメールは、件名・本文で認証メールと判定できないものが委員全員に表示されています。
+            </p>
+          ) : (
+            <ul className="watch-item-summary">
+              {view.screen.problems.map((p) => (
+                <li key={p.label}>
+                  {p.label}：{p.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="hint">対処：設定 › 機能の設定 で値を保存し直すと、その値に切り替わります（再起動は不要です）。</p>
+        </div>
+      )}
     </>
   );
 }

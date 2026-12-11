@@ -75,3 +75,5 @@ node dist/server/ops/availability-check.js <カレンダー ID>
 ```
 
 `availability.json` を読み、そのカレンダーの今日から 7 日を 1 回だけ問い合わせて、「読めた（予定ありの件数）」「共有されていない」「失敗の種類」だけを出します。時刻や Google の答えの中身は出しません。
+
+2026-12-11 から、同じ確認を 設定 › 機能の設定 の「スケジュールの共有の接続確認」で、権限管理者が画面から行えます（ssh は要りません。[feature-settings.md](feature-settings.md)）。

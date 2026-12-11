@@ -83,6 +83,7 @@ import { jstDate } from '../shared/calendar.js';
 import { SystemStatus } from './ops/system-status.js';
 import { WatchService, type TlsTarget } from './ops/watch.js';
 import { FeatureStatusBoard } from './ops/feature-status.js';
+import { FeatureSettings } from './ops/feature-settings.js';
 import { AppUpdateService, DEFAULT_APP_UPDATE_DIR } from './ops/app-update.js';
 import { ClaudeTokenService, DEFAULT_CLAUDE_TOKEN_DIR } from './ops/claude-token.js';
 
@@ -378,15 +379,39 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   // then, as each is built below and in mailbox/routes.ts, whether it started. Only with the mail configuration.
   const features = config.mailbox?.features ? new FeatureStatusBoard(config.mailbox.features, now) : null;
 
+  // 設定 › 機能の設定 (2026-12-11, ops/feature-settings.ts): the official LINE's limit and group sending, the recordings'
+  // days and the senders shown to the access administrators only, as saved on the screen (feature-settings.json in the
+  // mail folder), never looser than the files' values. A file that cannot be read leaves the files' values in force.
+  let featureSettings: FeatureSettings | null = null;
+  if (config.mailbox) {
+    const m = config.mailbox;
+    const ownDomains = [...new Set([...m.mailboxes.map((b) => b.address.split('@')[1]!), ...Object.keys(m.domainAliases), ...Object.values(m.domainAliases)])];
+    try {
+      featureSettings = new FeatureSettings(m.dataDir, {
+        line: m.line?.send ? { monthlyLimit: m.line.send.monthlyLimit, allowGroups: m.line.send.allowGroups } : null,
+        minutes: m.minutes ? { audioRetentionDays: m.minutes.audioRetentionDays } : null,
+        restrictedSenderDomains: m.restrictedSenderDomains,
+        ownDomains,
+      });
+    } catch {
+      console.error('機能の設定（feature-settings.json）を読み込めないため、設定ファイルの値で動きます。ほかの機能は動きます。');
+      featureSettings = null;
+    }
+  }
+
   // Committee mailbox (Discord login): its own SQLite file and attachment folder, created on first start.
   let mailbox: MailboxRuntime | null = null;
   if (config.mailbox) {
     if (config.line.mode !== 'off') refuse('委員会の受信箱（SMM_MAIL_DIR）と LINE の模擬受信は同時に使えません。');
     try {
-      mailbox = { store: new MailboxStore(config.mailbox.dataDir, config.mailbox.restrictedSenderDomains), config: config.mailbox, addresses: new CommitteeAddresses(config.mailbox.mailboxes, config.mailbox.domainAliases), features };
+      const senders = featureSettings?.effective().restrictedSenderDomains ?? config.mailbox.restrictedSenderDomains;
+      mailbox = { store: new MailboxStore(config.mailbox.dataDir, senders), config: config.mailbox, addresses: new CommitteeAddresses(config.mailbox.mailboxes, config.mailbox.domainAliases), features, settings: featureSettings };
     } catch {
       refuse('受信箱の保存先（SMM_MAIL_DIR）を開けないか、保存ファイルの形式が正しくありません。ファイルは変更していません。');
     }
+    const opened = mailbox.store;
+    // A sender added on the screen hides that sender's mail at once, the mail already kept included (decided when read).
+    featureSettings?.onChange((effective) => opened.setSignInSenders(effective.restrictedSenderDomains));
   }
 
   // Decision register (2026-11-03): decisions.sqlite3 next to mail.sqlite3 in production (so the mail folder's backup
@@ -597,6 +622,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   const watch = new WatchService({
     dir: decisionsDir,
     features,
+    featureSettings,
     tlsTargets,
     backupDir: process.env.BACKUP_OUT_DIR ?? '/backups',
     link: publicOrigin ? `${publicOrigin}/#/settings/watch` : null,
@@ -625,6 +651,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     availability,
     systemStatus,
     watch,
+    featureSettings,
     appUpdate,
     claudeToken,
     botDatasourceKey: config.botDatasourceKey,

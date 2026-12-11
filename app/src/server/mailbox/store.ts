@@ -220,16 +220,20 @@ export class MailboxStore {
 
   constructor(
     readonly root: string,
-    /** Senders whose every message is sign-in mail (restrictedSenderDomains of the configuration). */
-    private readonly signInSenders: readonly string[] = [],
+    /**
+     * Senders whose every message is sign-in mail (restrictedSenderDomains of the configuration, and since 2026-12-11
+     * those added on 設定 › 機能の設定: setSignInSenders).
+     */
+    private signInSenders: readonly string[] = [],
   ) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     this.attachmentDir = path.join(root, 'attachments');
     mkdirSync(this.attachmentDir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path.join(root, 'mail.sqlite3'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-    // Decided when read, not stored: a changed rule or sender list applies to the mail already kept.
-    this.db.function('sign_in_mail', { deterministic: true }, (subject, from, text) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders) ? 1 : 0));
+    // Decided when read, not stored: a changed rule or sender list applies to the mail already kept. Not deterministic
+    // since 2026-12-11: the sender list may change while the app runs (setSignInSenders); nothing indexes on it.
+    this.db.function('sign_in_mail', (subject, from, text) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders) ? 1 : 0));
     this.db.exec(SCHEMA + DUE_SCHEMA + APPROVAL_SCHEMA);
     const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
     if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
@@ -241,6 +245,17 @@ export class MailboxStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** The senders whose every message is sign-in mail from now on (decided when read, so the mail already kept follows). */
+  setSignInSenders(domains: readonly string[]): void {
+    this.signInSenders = [...domains];
+  }
+
+  /** Messages kept from `domain` or its subdomains (lower case), for the screen that adds a sender. */
+  countFromDomain(domain: string): number {
+    const rows = this.db.prepare("SELECT lower(substr(from_address, instr(from_address, '@') + 1)) AS d, count(*) AS n FROM messages GROUP BY d").all() as { d: string | null; n: number | bigint }[];
+    return rows.reduce((sum, r) => sum + (r.d !== null && (r.d === domain || r.d.endsWith(`.${domain}`)) ? Number(r.n) : 0), 0);
   }
 
   /** Runs `fn` in one write transaction; any error rolls everything back. */

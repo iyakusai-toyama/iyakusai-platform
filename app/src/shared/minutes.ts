@@ -65,8 +65,14 @@ export const MINUTES_AUDIO_TYPES: Record<MinutesAudioExtension, string> = {
   flac: 'audio/flac',
 };
 
-/** Shown where a recording starts (decided 2026-11-02: shown on the screen, not read aloud). */
-export const MINUTES_CONSENT_TEXT = 'この会議は議事録の作成のために録音します。音声は確定から14日で消します。録音を止めたい議題があれば言ってください。';
+/**
+ * Shown where a recording starts (decided 2026-11-02: shown on the screen, not read aloud), with the days the audio is
+ * kept in force (2026-12-11: they may be shortened on 設定 › 機能の設定).
+ */
+export const minutesConsentText = (days: number): string => `この会議は議事録の作成のために録音します。音声は確定から${days}日で消します。録音を止めたい議題があれば言ってください。`;
+
+/** The text with the first value of the days (14). */
+export const MINUTES_CONSENT_TEXT = minutesConsentText(14);
 
 /**
  * How sure the speech model was of a segment (2026-11-06; transcripts made before have none). The numbers are

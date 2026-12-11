@@ -4,6 +4,7 @@
 // (mailbox/config.ts); before, a file that could not be used turned its feature off with one line in the log, and the
 // screens only said 「設定されていません」. Nothing here names a value, a key, a token, a host or a path.
 
+import type { FeatureSettingsStatus } from './feature-settings.js';
 import type { WatchLevel } from './watch.js';
 
 /** In the order of the screen. */
@@ -55,6 +56,21 @@ export interface FeatureConfigView {
   /** When the server read the files (it started). */
   readAt: string;
   items: FeatureConfigItem[];
+  /**
+   * The values saved on 設定 › 機能の設定 (2026-12-11): read at start and at each save, unlike the files. Absent on a
+   * server from before.
+   */
+  screen?: FeatureSettingsStatus | null;
+}
+
+/**
+ * The values saved on 機能の設定, for the top of 期限と見張り: a file that cannot be read is 警告 (a sender added there
+ * is shown to every member again), a value not used is 注意; null when all are in force.
+ */
+export function featureSettingsLevel(status: FeatureSettingsStatus | null | undefined): WatchLevel | null {
+  if (!status) return null;
+  if (status.unreadable) return 'alert';
+  return status.problems.length > 0 ? 'warn' : null;
 }
 
 /** For the line at the top of 期限と見張り: a stopped feature is 警告; one not set up is left out (it is not wrong). */
@@ -64,12 +80,16 @@ export function featureWatchLevel(state: FeatureConfigState): WatchLevel | null 
   return state === 'unknown' ? 'unknown' : 'alert';
 }
 
-/** The levels of the features that count at the top. */
+/** The levels of the features that count at the top (with the values saved on 機能の設定). */
 export function featureWatchLevels(view: FeatureConfigView | null | undefined): WatchLevel[] {
-  return (view?.items ?? []).flatMap((i) => {
-    const level = featureWatchLevel(i.state);
-    return level ? [level] : [];
-  });
+  const screen = featureSettingsLevel(view?.screen);
+  return [
+    ...(view?.items ?? []).flatMap((i) => {
+      const level = featureWatchLevel(i.state);
+      return level ? [level] : [];
+    }),
+    ...(screen ? [screen] : []),
+  ];
 }
 
 /** What to do, and who can, in one line; null when nothing is to be done. */

@@ -29,6 +29,8 @@ import { DeadlinesConflict, deadlinesProblem, DeadlinesStore, newDeadlineId, Wat
 import { appUpdateNotices } from './app-update.js';
 import { claudeTokenNotices } from './claude-token.js';
 import type { FeatureStatusBoard } from './feature-status.js';
+import type { FeatureSettings } from './feature-settings.js';
+import type { FeatureConfigView } from '../../shared/feature-config.js';
 import type { AppUpdateFile, AppUpdateStatus } from '../../shared/app-update.js';
 import type { ClaudeTokenStatus } from '../../shared/claude-token.js';
 
@@ -61,6 +63,8 @@ export interface WatchServiceOptions {
   dir: string | null;
   /** The optional features as the start saw them (ops/feature-status.ts); null or absent without the mail configuration. */
   features?: FeatureStatusBoard | null;
+  /** The values saved on 設定 › 機能の設定 (ops/feature-settings.ts): whether they are in force, and why not. */
+  featureSettings?: FeatureSettings | null;
   tlsTargets: readonly TlsTarget[];
   /** BACKUP_OUT_DIR (ops/backup.ts). */
   backupDir: string | null;
@@ -170,6 +174,13 @@ export class WatchService {
     }
   }
 
+  /** The optional features as the start saw them, and whether the values saved on 機能の設定 are in force. */
+  private featuresView(): FeatureConfigView | null {
+    const view = this.options.features?.view() ?? null;
+    const settings = this.options.featureSettings;
+    return view && settings ? { ...view, screen: settings.status() } : view;
+  }
+
   /** The screen. `canEdit`: a master administrator; `nameOf`: a user's display name. */
   async view(canEdit: boolean, nameOf: (userId: string) => string): Promise<WatchResponse> {
     const state = this.state.current();
@@ -191,7 +202,7 @@ export class WatchService {
         unreadable: d?.unreadable ?? null,
         canEdit: canEdit && this.deadlines !== null,
       },
-      features: this.options.features?.view() ?? null,
+      features: this.featuresView(),
       notices: {
         botSeenAt: state.bot?.seenAt ?? null,
         posting: state.bot ? state.bot.posting : null,
