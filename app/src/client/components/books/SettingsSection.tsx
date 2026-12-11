@@ -4,10 +4,13 @@ import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf, YearSelect } from './common';
+import { ReportOpenings } from './ledger/ReportOpenings';
 
-// 科目と設定 (2026-11-05): the spreadsheet the books are copied to (its state, and a write now), the settings that
-// decide how claims and deposits are booked, the accounts (弥生's 勘定科目 and 補助科目, by the same names), and the
-// opening balances of the year. Viewers read them; the editor changes them.
+// 設定 (2026-11-05, 科目と設定 until 2026-12-11): the spreadsheet the books are copied to (its state, and a write now),
+// the settings that decide how claims and deposits are booked, the accounts (弥生's 勘定科目 and 補助科目, by the same
+// names), and the opening balances. Viewers read them; the editor changes them. After the switch to the single-entry
+// book (版 '2') the opening balances are each account's 期首 and the day the books are closed through (期首と締め,
+// ReportOpenings), which were a view of 残高と予算 until 2026-12-11; the journals' opening balances are not shown.
 
 interface SettingsData {
   settings: BooksSettings;
@@ -64,7 +67,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
     <div className="pay-view" data-testid="books-settings">
       <div className="pay-head">
         <div className="pane-title">
-          <h2>科目と設定</h2>
+          <h2>設定</h2>
         </div>
       </div>
       {notice && (
@@ -113,12 +116,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
             )}
           </section>
           {me.bookMode === 'ledger' ? (
-            <section className="books-report" aria-labelledby="openings-head" data-testid="openings-ledger-note">
-              <div className="books-report-head">
-                <h3 id="openings-head">期首残高</h3>
-              </div>
-              <p className="hint">口座の期首と締めの日は、「残高と予算」の「期首と締め」で修正します。ここにある前の帳簿の期首残高は使いません。</p>
-            </section>
+            <ReportOpenings me={me} year={year} onChanged={onChanged} />
           ) : (
             <section className="books-report" aria-labelledby="openings-head">
               <div className="books-report-head">

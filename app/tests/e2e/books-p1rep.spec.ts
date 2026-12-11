@@ -17,14 +17,22 @@ async function openReports(page: Page, persona = 'u-editor-c') {
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
 }
 
+/** 期首と締め: a part of 設定 since 2026-12-11 (a view of 残高と予算 before). */
+async function openOpenings(page: Page, persona = 'u-editor-c') {
+  await loginAs(page, persona);
+  await openTab(page, 'books');
+  await page.getByTestId('books-section-settings').click();
+  await expect(page.getByTestId('ledger-rep-openings')).toBeVisible();
+}
+
 async function noSideScroll(page: Page, where: string) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(over, `${where}: the page scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
 /** The visible controls of the section lower than 44px (none expected). */
-async function smallControls(page: Page): Promise<string[]> {
-  return page.getByTestId('ledger-reports').evaluate((root) =>
+async function smallControls(page: Page, section = 'ledger-reports'): Promise<string[]> {
+  return page.getByTestId(section).evaluate((root) =>
     [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), summary')]
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -101,8 +109,7 @@ test('版 2 の残高と予算: balances, budget, the cash book with its paper s
 });
 
 test('版 2 の期首: changed with a reason (refused without one), recorded, and put back', async ({ page }) => {
-  await openReports(page);
-  await page.getByTestId('ledger-rep-view-openings').click();
+  await openOpenings(page);
   const cash = page.locator('[data-testid^="ledger-rep-opening-ac_"]').filter({ has: page.locator('strong', { hasText: /^現金$/ }) });
   await expect(cash).toHaveCount(1);
   await cash.getByTestId('ledger-rep-opening-edit').click();
@@ -132,7 +139,8 @@ test('版 2 の残高と予算: 会計を見る reads without the buttons that c
   await openReports(page, 'u-viewer-b');
   await expect(page.getByTestId('ledger-rep-balances')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-budget-edit')).toHaveCount(0);
-  await page.getByTestId('ledger-rep-view-openings').click();
+  await expect(page.getByTestId('ledger-rep-view-openings')).toHaveCount(0);
+  await page.getByTestId('books-section-settings').click();
   await expect(page.locator('[data-testid^="ledger-rep-opening-ac_"]').first()).toBeVisible();
   await expect(page.getByTestId('ledger-rep-opening-edit')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-closed-edit')).toHaveCount(0);
@@ -166,20 +174,21 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(page.getByTestId('ledger-rep-check-result')).toBeVisible();
     await noSideScroll(page, '貸借対照表');
 
-    await page.getByTestId('ledger-rep-view-openings').click();
+    // 期首と締め, in 設定.
+    await page.getByTestId('books-section-settings').click();
     const first = page.locator('[data-testid^="ledger-rep-opening-ac_"]').first();
     await first.getByTestId('ledger-rep-opening-edit').click();
     await first.getByTestId('ledger-rep-opening-save').click(); // no reason: the error is shown under the field
     await expect(first.getByRole('alert')).toBeVisible();
     await noSideScroll(page, '期首（エラーを出した入力欄）');
-    expect(await smallControls(page)).toEqual([]);
+    expect(await smallControls(page, 'ledger-rep-openings')).toEqual([]);
     await first.getByRole('button', { name: 'キャンセル' }).click();
     await page.getByTestId('ledger-rep-closed-edit').click();
     await expect(page.getByTestId('ledger-rep-closed-form')).toBeVisible();
     await page.getByTestId('ledger-rep-closed-save').click(); // no reason: refused on the screen, nothing sent
     await expect(page.getByTestId('ledger-rep-closed-form').getByRole('alert')).toBeVisible();
     await noSideScroll(page, '締めの日（エラー）');
-    expect(await smallControls(page)).toEqual([]);
+    expect(await smallControls(page, 'ledger-rep-openings')).toEqual([]);
     await page.getByTestId('ledger-rep-closed-form').getByRole('button', { name: 'キャンセル' }).click();
   });
 });

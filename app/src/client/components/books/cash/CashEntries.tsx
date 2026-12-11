@@ -156,7 +156,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
   const [saved, setSaved] = useState<CashEntryView | null>(null);
 
   if (usable.length === 0) {
-    return <p className="status warning">現金の口座がありません。「設定」で現金の口座を選ぶか、「科目と設定」で口座（現金・預金）の科目を追加してください。</p>;
+    return <p className="status warning">現金の口座がありません。「現金の設定」で現金の口座を選ぶか、会計の「設定」で口座（現金・預金）の科目を追加してください。</p>;
   }
 
   const amountYen = parseYen(amount);

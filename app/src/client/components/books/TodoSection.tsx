@@ -11,8 +11,8 @@ import { YearSelect } from './common';
 
 const GROUP_HEADS: Record<Exclude<BooksGroup, 'home'>, string> = {
   work: '届いたものを処理する',
-  books: '帳簿と残高',
-  admin: '弥生と設定',
+  books: '帳簿とレポート',
+  admin: '設定と弥生',
 };
 
 export function TodoSection({
@@ -39,6 +39,8 @@ export function TodoSection({
   };
   const waiting = data ? sections.map((s) => ({ s, count: s.count ? s.count(data) : 0 })).filter((w) => w.count > 0) : [];
   const has = (key: BooksSection) => sections.some((s) => s.key === key);
+  // The map shows the tabs: a step of a tab's work (入金から記帳 of 請求) is told by its tab (2026-12-11).
+  const tabs = sections.filter((s) => !s.tab || !sections.some((t) => t.key === s.tab));
   const balance = data ? data.balances.reduce((sum, b) => sum + b.balanceYen, 0) : 0;
 
   return (
@@ -114,7 +116,7 @@ export function TodoSection({
       <section className="books-todo-block" aria-labelledby="todo-map">
         <h3 id="todo-map">会計の画面</h3>
         <div className="books-todo-map">
-          {groups(sections)
+          {groups(tabs)
             .filter((g) => g.group !== 'home')
             .map(({ group, sections: items }) => (
               <section key={group} aria-labelledby={`todo-map-${group}`}>
