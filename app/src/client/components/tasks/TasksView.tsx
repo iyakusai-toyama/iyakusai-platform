@@ -467,8 +467,10 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
                 子タスク {kids.length - open}/{kids.length} 完了
               </span>
             )}
-            <span className={t.assignee ? undefined : 'meta-warn'}>担当: {assigneeText(t)}</span>
-            {others.length > 0 && <span>{others.map((d) => d.label).join('・')}</span>}
+            {/* Beside the status buttons (wider lists) the details keep to one line: 担当 first, the other departments
+                last and shortened with …, and what does not fit is left out whole (styles.css). */}
+            <span className={t.assignee ? 'row-assignee' : 'row-assignee meta-warn'}>担当: {assigneeText(t)}</span>
+            {others.length > 0 && <span className="row-departments">{others.map((d) => d.label).join('・')}</span>}
             {t.missingRequirements.length > 0 && <span>記入不足 {t.missingRequirements.length}</span>}
             <span>更新 {sinceText(t.updatedAt)}</span>
           </span>

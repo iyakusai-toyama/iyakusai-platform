@@ -299,6 +299,27 @@ for (const width of [320, ...WIDTHS]) {
   });
 }
 
+// 2026-12-11: with a coarse pointer the status buttons are 44px (§5 of docs/ui-guidelines.md). Beside the details on a
+// wide list they covered the title and the deadline (2026-12-05 to 12-10, measured on a 1366px touch screen); the line of
+// details is now as tall as the buttons there.
+test.describe('coarse pointer', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1366, height: 1024 } });
+  test('task row status buttons are 44px and keep to their own row on a wide touch screen', async ({ page }) => {
+    const state = await syntheticWorkspace(page);
+    await page.goto(`/#/tasks?ws=${WORKSPACE}`);
+    const rows = page.getByRole('region', { name: 'タスク一覧', exact: true }).locator('.task-row.has-buttons');
+    await expect(rows.first()).toBeVisible();
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await settleAndCheck(page);
+    const measured = await measureTaskRows(page);
+    expect(measured).toEqual(tidyRows(measured));
+    expect(measured.map(r => r.beside)).toEqual(measured.map(() => true));
+    const heights = await rows.locator(':scope > .status-buttons > .status-button').evaluateAll(items => items.map(b => b.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+    expect(state.unexpected).toEqual([]);
+  });
+});
+
 for (const width of [375, 1440]) {
   test(`task status filter shows several statuses at once at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
