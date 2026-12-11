@@ -1,13 +1,17 @@
 import type { MouseEvent } from 'react';
-import { yen, type BooksSummary } from '../../../shared/books';
+import { yen, type BooksMe, type BooksSummary } from '../../../shared/books';
+import { MONTH_CLOSE_FEATURE } from '../../../shared/books-month-close';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksGroup, BooksSection, BooksSectionDef, BooksSummaryState } from './BooksView';
 import { YearSelect } from './common';
+import { MonthCloseBlock } from './MonthCloseBlock';
 
 // やること (2026-12-05, docs/ui-guidelines.md §11): the first screen of 会計 for the accounting section, after freee会計's
 // home. What waits for someone, in words, each with the way to the screen where it is done; the year's figures; and a
 // map of the screens with one line each. Everything comes from the summary the tabs already read and from the sections'
 // own counts (count, countMeaning), so a part that adds a section with a count shows here without a change.
+// 今月の締め (月の締め, 2026-12-12) comes after what waits, while its switch is on and after the switch to the
+// single-entry book: it reads its own answer (/api/books/ledger/month-close), not the summary; off, it asks nothing.
 
 const GROUP_HEADS: Record<Exclude<BooksGroup, 'home'>, string> = {
   work: '届いたものを処理する',
@@ -16,13 +20,16 @@ const GROUP_HEADS: Record<Exclude<BooksGroup, 'home'>, string> = {
 };
 
 export function TodoSection({
+  me,
   year,
   onYear,
   summary,
   sections,
   groups,
   onSection,
+  onChanged,
 }: {
+  me: BooksMe;
   year: number;
   onYear: (year: number) => void;
   summary: BooksSummaryState;
@@ -30,8 +37,11 @@ export function TodoSection({
   sections: readonly BooksSectionDef[];
   groups: (sections: readonly BooksSectionDef[]) => { group: BooksGroup; sections: BooksSectionDef[] }[];
   onSection: (section: BooksSection) => void;
+  /** After a close or its 解除: the summary and the tabs' counts are read again. */
+  onChanged: () => void;
 }) {
   const data: BooksSummary | null = summary.data;
+  const monthClose = me.bookMode === 'ledger' && (me.features as Record<string, boolean> | undefined)?.[MONTH_CLOSE_FEATURE] === true;
   const go = (key: BooksSection) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -79,6 +89,8 @@ export function TodoSection({
           </ul>
         )}
       </section>
+
+      {monthClose && <MonthCloseBlock me={me} sections={sections} onSection={onSection} onChanged={onChanged} />}
 
       {data && (
         <section className="books-todo-block" aria-labelledby="todo-figures">
