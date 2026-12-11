@@ -1,6 +1,7 @@
-import { useCallback, useState, type MouseEvent } from 'react';
-import { yen, type BooksMe } from '../../../../shared/books';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import type { LedgerReport } from '../../../../shared/books-ledger-reports';
+import type { StatementAccountView, StatementsOverview } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -8,17 +9,36 @@ import type { BooksSection } from '../BooksView';
 import { CashSection } from '../cash/CashSection';
 import { YearSelect } from '../common';
 import { openCashbookOf } from '../ledger/cashbookHandoff';
+import { StatementsPanel } from '../statements/StatementsPanel';
 import './accounts.css';
 
 // 口座 (2026-12-11, 委員長の決定・docs/ui-guidelines.md §11): where the money of each account (the bank accounts and the
-// cash) is dealt with, after freee会計's 口座. For now: a card for each money account with its balance at the end of
-// the day レポート shows first (today, or the year's last day), each opening that account's 出納帳 in レポート; and 現金
-// (出し入れ・実査・現金の設定, its switch 'cash' on), which was a tab of its own. The bank statements (明細から記帳,
-// 要件定義 v5 の C) will come into the bank accounts' cards here, not into a tab of their own. The figures come from
+// cash) is dealt with, after freee会計's 口座. A card for each money account with its balance at the end of the day
+// レポート shows first (today, or the year's last day), each opening that account's 出納帳 in レポート; and 現金
+// (出し入れ・実査・現金の設定, its switch 'cash' on), which was a tab of its own. The figures come from
 // GET /api/books/ledger/report, counted by ledger/read.ts as 残高と予算 counts them.
+// 明細から記帳 (A-3, 2026-12-12, its switch 'statements' on): a bank account's card also shows its statement — the
+// statement's balance on its last line and the difference from the book's balance that day, the 未処理 lines and the
+// last import — and selects the account; its statement (StatementsPanel) opens under the cards. 出納帳 is then a link
+// of its own on the card. Cash accounts keep their card as it was (their money is counted at the safe).
 
-export function AccountsSection({ me, year, onYear, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
-  // Read again after a movement of 現金 is written: the cards show its balance.
+export function AccountsSection({
+  me,
+  year,
+  onYear,
+  onChanged,
+  onSection,
+  focus,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  onChanged: () => void;
+  onSection: (section: BooksSection) => void;
+  /** Opened from やること's 未処理の明細 (#/books/statements): the statement comes into view. */
+  focus?: 'statements';
+}) {
+  // Read again after a movement of 現金 or a statement line is written: the cards show the balances.
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -28,12 +48,35 @@ export function AccountsSection({ me, year, onYear, onChanged, onSection }: { me
     [year, refresh],
   );
   const loader = useLoader(load);
-  const cashChanged = () => {
+  const statementsOn = (me.features as Record<string, boolean> | undefined)?.statements === true;
+  const loadOverview = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return statementsOn ? api<StatementsOverview>('GET', '/api/books/ledger/statements', undefined, signal) : Promise.resolve(null);
+    },
+    [statementsOn, refresh],
+  );
+  const overview = useLoader(loadOverview);
+  const loadAccounts = useCallback((signal: AbortSignal) => (statementsOn ? api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal) : Promise.resolve(null)), [statementsOn]);
+  const accountsList = useLoader(loadAccounts).data?.accounts ?? [];
+  const changed = () => {
     setRefresh((n) => n + 1);
     onChanged();
   };
   const r = loader.data;
   const cashOn = (me.features as Record<string, boolean> | undefined)?.cash === true;
+  const stmtOf = new Map((overview.data?.accounts ?? []).filter((a) => !a.cash).map((a) => [a.accountId, a]));
+  const banks = (r?.balances ?? []).map((b) => stmtOf.get(b.accountId)).filter((a): a is StatementAccountView => a !== undefined);
+  // The account whose statement is open: the one chosen, else the first with 未処理 lines, else the first bank account.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const selected = banks.find((a) => a.accountId === chosen) ?? banks.find((a) => a.counts.open > 0) ?? banks[0] ?? null;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focus !== 'statements' || focused.current || !selected) return;
+    focused.current = true;
+    panelRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [focus, selected]);
   const open = (accountId: string) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -53,6 +96,7 @@ export function AccountsSection({ me, year, onYear, onChanged, onSection }: { me
         </div>
       </div>
       <LoadStatus loader={loader} what="口座の残高" />
+      {statementsOn && <LoadStatus loader={overview} what="明細" />}
       {r && r.balances.length === 0 && <p className="hint">口座（現金・預金）の科目がまだありません。「設定」で口座の印を付けた科目を追加してください。</p>}
       {r && r.balances.length > 0 && (
         <section aria-labelledby="accounts-balances-head">
@@ -60,17 +104,49 @@ export function AccountsSection({ me, year, onYear, onChanged, onSection }: { me
             口座ごとの残高
           </h3>
           <ul className="money-accounts-cards">
-            {r.balances.map((b) => (
-              <li key={b.accountId} className="money-accounts-card" data-testid="money-accounts-card">
-                <a href="#/books/reports" onClick={open(b.accountId)} aria-label={`${b.title}：${yen(b.balanceYen)}。出納帳を見る`}>
-                  <span className="money-accounts-name">{b.title}</span>
-                  <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
-                  <span className="money-accounts-go" aria-hidden="true">
-                    <span className="money-accounts-go-text">出納帳を見る</span> ›
-                  </span>
-                </a>
-              </li>
-            ))}
+            {r.balances.map((b) => {
+              const s = stmtOf.get(b.accountId);
+              if (!s) {
+                return (
+                  <li key={b.accountId} className="money-accounts-card" data-testid="money-accounts-card">
+                    <a href="#/books/reports" onClick={open(b.accountId)} aria-label={`${b.title}：${yen(b.balanceYen)}。出納帳を見る`}>
+                      <span className="money-accounts-name">{b.title}</span>
+                      <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
+                      <span className="money-accounts-go" aria-hidden="true">
+                        <span className="money-accounts-go-text">出納帳を見る</span> ›
+                      </span>
+                    </a>
+                  </li>
+                );
+              }
+              const sb = s.statementBalance;
+              const diff = sb ? sb.balanceYen - sb.bookYen : null;
+              const isSelected = selected?.accountId === b.accountId;
+              return (
+                <li key={b.accountId} className="money-accounts-card has-stmt" data-selected={isSelected} data-testid="money-accounts-card">
+                  <button type="button" className="money-accounts-pick" aria-pressed={isSelected} onClick={() => setChosen(b.accountId)} data-testid="money-accounts-pick">
+                    <span className="money-accounts-name">{b.title}</span>
+                    <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
+                    <span className="sr-only">（帳簿の残高）</span>
+                    <span className="money-accounts-stmt">
+                      <span className="money-accounts-k">明細の残高</span>
+                      <span>{sb ? `${yen(sb.balanceYen)}（${sb.date}）` : '—'}</span>
+                      <span className="money-accounts-k">差</span>
+                      <span className={diff ? 'stmt-diff' : ''} data-testid="money-accounts-diff">
+                        {diff === null ? '—' : diff === 0 ? `なし（${sb!.date} の帳簿と同じ）` : `${diff > 0 ? '+' : '−'}${yen(Math.abs(diff))}（${sb!.date} の帳簿との差）`}
+                      </span>
+                      <span className="money-accounts-k">未処理</span>
+                      <span data-testid="money-accounts-open">{`${s.counts.open} 件`}</span>
+                      <span className="money-accounts-k">最後の取り込み</span>
+                      <span>{s.lastImportAt ? s.lastImportAt.slice(0, 10) : 'まだありません'}</span>
+                    </span>
+                  </button>
+                  <a href="#/books/reports" onClick={open(b.accountId)}>
+                    出納帳を見る ›
+                  </a>
+                </li>
+              );
+            })}
           </ul>
           {r.balances.length > 1 && (
             <p className="money-accounts-total" data-testid="money-accounts-total">
@@ -79,8 +155,13 @@ export function AccountsSection({ me, year, onYear, onChanged, onSection }: { me
           )}
         </section>
       )}
+      {selected && overview.data && (
+        <div ref={panelRef}>
+          <StatementsPanel key={selected.accountId} account={selected} accounts={accountsList} imports={overview.data.imports} me={me} closedThrough={r?.closedThrough ?? null} onChanged={changed} />
+        </div>
+      )}
       {cashOn ? (
-        <CashSection me={me} year={year} onChanged={cashChanged} />
+        <CashSection me={me} year={year} onChanged={changed} />
       ) : (
         me.canEdit && <p className="hint">現金の出し入れと実査は、「設定」の「機能の切り替え」で現金出納帳を有効にすると、ここに出ます。</p>
       )}

@@ -1,0 +1,73 @@
+/* 口座 › 銀行の明細 (A-3, 2026-12-12). Built on payments.css (the state chips, the list and the opened line side by side)
+   and tx.css (帳簿's table on a wide screen, the entry form). Every class starts with stmt-. On a phone the list is read
+   only: the checkboxes, the buttons and the form are left to a PC (stmt-pc-only), and the balance and the candidate
+   columns give their room to the description (stmt-wide-only). */
+
+.stmt { margin: 16px 0 24px; border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+.stmt-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.stmt-head h3 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.books-table.stmt-table { max-width: none; }
+.stmt-table .ledger-tx-date { white-space: nowrap; }
+.stmt-table tbody tr { cursor: pointer; }
+.stmt-table tbody tr:hover > * { background: var(--hover); }
+.stmt-table tbody tr.is-open > * { background: var(--selected); }
+.stmt-table .stmt-desc { min-width: 10em; }
+.stmt-table .stmt-what { min-width: 14em; }
+.stmt-table .stmt-what .pay-badge { margin: 0 6px 2px 0; }
+.stmt-table .stmt-check { width: 32px; }
+.stmt-table .stmt-check input { width: 20px; height: 20px; margin: 0; }
+.stmt-row-act { white-space: nowrap; }
+.stmt-row-act button { min-height: 36px; margin: 0 4px 4px 0; padding: 4px 12px; }
+.stmt-table.is-compact .stmt-what { display: none; }
+.stmt-cand-text { overflow-wrap: anywhere; }
+.stmt-tag-match { background: var(--blue-bg, var(--neutral-bg)); }
+.stmt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.stmt-bulk button { min-height: 44px; }
+
+.stmt-pane .pane-title { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.stmt-pane .pane-title h3 { margin: 0; font-size: 17px; }
+.stmt-pane-block { margin: 12px 0; display: grid; gap: 8px; }
+.stmt-pane-block p { margin: 0; }
+.stmt-cands h4 { margin: 12px 0 6px; font-size: 15px; }
+.stmt-cand-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.stmt-cand-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.stmt-cand-act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.stmt-cand-act button, .stmt-cand-act select { min-height: 44px; }
+.stmt-exclude { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.stmt-exclude label { display: grid; gap: 4px; flex: 1 1 14rem; font-size: 14px; font-weight: 700; }
+.stmt-exclude button { min-height: 44px; }
+.stmt-form { margin-top: 16px; border-top: 1px solid var(--line); }
+.stmt-phone-note { display: none; }
+.stmt-import { display: grid; gap: 10px; min-width: 0; }
+.stmt-import h3 { margin: 0; font-size: 17px; }
+.stmt-mapping { border: 0; padding: 0; margin: 0; min-width: 0; }
+.stmt-mapping legend { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.stmt-imports summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.stmt-imports li { display: grid; gap: 4px; }
+
+/* 口座's cards with a statement (A-3): the card selects the account (its statement opens below); 出納帳 is a link of its own. */
+.money-accounts-card.has-stmt { display: grid; grid-column: span 2; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.money-accounts-card.has-stmt[data-selected='true'] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.money-accounts-pick { display: grid; justify-items: start; width: 100%; gap: 2px; min-height: 44px; padding: 10px 12px 4px; border: 0; background: none; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+.money-accounts-pick:hover .money-accounts-name { text-decoration: underline; }
+.money-accounts-stmt { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 10px; margin: 4px 0 0; font-size: 14px; }
+.money-accounts-stmt > * { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.money-accounts-stmt .money-accounts-k { color: var(--muted); }
+.money-accounts-stmt .stmt-diff { font-weight: 700; }
+.money-accounts-card.has-stmt > a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--blue); font-size: 14px; }
+
+@media (max-width: 1100px) {
+  .stmt-table .stmt-what { min-width: 10em; }
+}
+@media (max-width: 680px) {
+  .stmt-pc-only { display: none !important; }
+  .stmt-wide-only { display: none; }
+  .stmt-phone-note { display: block; }
+  .stmt-table .stmt-desc { min-width: 0; }
+  .money-accounts-card.has-stmt { grid-column: auto; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+  .money-accounts-card.has-stmt[data-selected='true'] { box-shadow: none; }
+  .money-accounts-pick { padding: 8px 4px 2px; }
+  .money-accounts-card.has-stmt > a { padding: 0 4px; }
+}
+.stmt-other { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.stmt-other h3 { margin: 0; font-size: 15px; }

@@ -89,6 +89,22 @@ export interface TxPrefill {
  * saved; the form closes whatever the files did (sending again from here would make a second transaction), and one
  * not sent is said and added from the opened transaction. Not when 直す.
  */
+/** A statement line the form registers (口座): what stays as the line has it. */
+export interface StatementLineFixed {
+  date: string;
+  amountYen: number;
+  accountId: string;
+  direction: 'in' | 'out';
+}
+
+/** Values offered by a candidate of 口座 (前例・ルール), or a file of 証憑 to pick; `label` says where they came from. */
+export interface TxOffer {
+  seq: number;
+  label: string;
+  values: { categoryId?: string | null; counterparty?: string; department?: string; memo?: string };
+  picked?: FileboxItemView | null;
+}
+
 export function TxForm({
   accounts,
   editing,
@@ -102,6 +118,9 @@ export function TxForm({
   submitLabel,
   withReceipts = true,
   filebox = false,
+  line,
+  send,
+  offer,
 }: {
   accounts: AccountView[];
   editing: TxView | null;
@@ -124,12 +143,22 @@ export function TxForm({
   withReceipts?: boolean;
   /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). */
   filebox?: boolean;
+  /**
+   * 明細の行から登録 (口座, 2026-12-12 A-3): the day, the amount and this account are the line's and stay; the kind is
+   * the line's way (収入 for money in, 支出 for money out) or a move to or from another account.
+   */
+  line?: StatementLineFixed;
+  /** Sends the form instead of 帳簿's 記帳 (口座 registers the line): answers the saved transaction. */
+  send?: (tx: TxDraft) => Promise<TxDetailResponse>;
+  /** Values a candidate offers (前例・ルール・証憑), put into the fields still empty each time `seq` changes. */
+  offer?: TxOffer | null;
 }) {
-  const [kind, setKind] = useState<TxKind>(editing?.kind ?? initial?.kind ?? 'expense');
-  const [date, setDate] = useState(editing?.date ?? initial?.date ?? todayInJapan());
+  const lineKind: TxKind | null = line ? (line.direction === 'in' ? 'income' : 'expense') : null;
+  const [kind, setKind] = useState<TxKind>(editing?.kind ?? lineKind ?? initial?.kind ?? 'expense');
+  const [date, setDate] = useState(editing?.date ?? line?.date ?? initial?.date ?? todayInJapan());
   const [ownAccrual, setOwnAccrual] = useState(editing ? editing.accrualDate !== editing.date : false);
   const [accrualDate, setAccrualDate] = useState(editing?.accrualDate ?? '');
-  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : '');
+  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : line ? String(line.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : '');
   const [accountId, setAccountId] = useState(editing?.accountId ?? initial?.accountId ?? '');
   const [toAccountId, setToAccountId] = useState(editing?.toAccountId ?? initial?.toAccountId ?? '');
   const [categoryId, setCategoryId] = useState(editing?.categoryId ?? initial?.categoryId ?? '');
@@ -179,7 +208,8 @@ export function TxForm({
   const match = flows ? (written?.[kind] ?? null) : null;
   /** A field's value from the 相手先 written before: only while it is empty and not touched. */
   const auto = (field: Fillable, own: string): string | null => (match && own === '' && !touched.has(field) && match[field] ? match[field] : null);
-  const autoAccount = auto('accountId', accountId);
+  // A line's own account is never filled from a 相手先 written before.
+  const autoAccount = line ? null : auto('accountId', accountId);
   const autoCategory = auto('categoryId', categoryId);
   const autoDepartment = auto('department', department);
   const shownAccountId = autoAccount ?? accountId;
@@ -189,6 +219,41 @@ export function TxForm({
   /** Written before with the other kind only (a 協賛 typed while 支出 is chosen, say): said, nothing filled. */
   const otherKind = flows && !match && written ? (written[kind === 'income' ? 'expense' : 'income'] ?? null) : null;
   const touch = (field: Fillable) => setTouched((t) => (t.has(field) ? t : new Set([...t, field])));
+  // A line's account stays where the line has it: the account of 収入・支出, the side of a move it is on (the money left
+  // it on a line of money out, came into it on a line of money in); the other side of a move is chosen.
+  const moveIn = line !== undefined && kind === 'move' && line.direction === 'in';
+  const fixedFrom = line !== undefined && !moveIn;
+  const fixedTo = moveIn;
+  const formAccountId = line ? (moveIn ? accountId : line.accountId) : shownAccountId;
+  const formToAccountId = moveIn ? line!.accountId : toAccountId;
+
+  // A candidate's values (口座): into the fields still empty, never over what was typed or chosen.
+  const [offered, setOffered] = useState<string | null>(null);
+  useEffect(() => {
+    if (!offer) return;
+    const v = offer.values;
+    const done: string[] = [];
+    if (v.categoryId && categoryId === '' && !touched.has('categoryId')) {
+      setCategoryId(v.categoryId);
+      done.push('科目');
+    }
+    if (v.counterparty && counterparty.trim() === '') {
+      setCounterparty(v.counterparty);
+      done.push('相手先');
+    }
+    if (v.department && department.trim() === '' && !touched.has('department')) {
+      setDepartment(v.department);
+      done.push('部局');
+    }
+    if (v.memo && memo.trim() === '') {
+      setMemo(v.memo);
+      done.push('摘要');
+    }
+    if (offer.picked && picks) pick(offer.picked);
+    if (Object.values(v).some((x) => x)) setOffered(done.length > 0 ? `${offer.label}から${done.join('・')}を入力しました。` : `${offer.label}の値は、入力済みの欄には入れていません。`);
+    // Only when a new candidate is chosen (`seq`); the fields' values are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offer?.seq]);
 
   /** A file of 証憑 chosen: the fields not touched yet take its values (what was typed stays), and the form says which. */
   const pick = (item: FileboxItemView | null) => {
@@ -199,7 +264,7 @@ export function TxForm({
     }
     const f = fieldsOf(item);
     const done: string[] = [];
-    if (f.date && !dateTouched) {
+    if (f.date && !dateTouched && !line) {
       setDate(f.date);
       done.push('日付');
     }
@@ -264,8 +329,8 @@ export function TxForm({
       date,
       accrualDate: flows && ownAccrual ? accrualDate : null,
       amountYen,
-      accountId: kind === 'reclass' ? null : shownAccountId || null,
-      toAccountId: kind === 'move' ? toAccountId || null : null,
+      accountId: kind === 'reclass' ? null : formAccountId || null,
+      toAccountId: kind === 'move' ? formToAccountId || null : null,
       categoryId: kind === 'move' ? null : shownCategoryId || null,
       toCategoryId: kind === 'reclass' ? toCategoryId || null : null,
       counterparty,
@@ -277,7 +342,9 @@ export function TxForm({
     try {
       const saved = editing
         ? await api<TxDetailResponse>('PUT', `/api/books/ledger/tx/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, reason, tx })
-        : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx });
+        : send
+          ? await send(tx)
+          : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx });
       setToken(newClientToken());
       let after: AfterSave | undefined;
       if (takesFiles && (files.length > 0 || picked)) {
@@ -400,10 +467,20 @@ export function TxForm({
       )}
       {itemLocked && <p className="hint">立替・請求の返金や入金でできた取引です。区分・金額・発生日を変更するときは、取り消してもう一度返金・入金してください。</p>}
       {moneyLocked && <p className="hint">明細の行と結び付いています。区分・金額・日付・口座を変更するときは、先に結び付けを解除してください。</p>}
+      {line && (
+        <p className="hint" data-testid="tx-line-fixed">
+          明細の行から登録します。日付・金額・口座は明細のとおりです。口座の間の移動（引き出し・振替）なら「移動」を選びます。
+        </p>
+      )}
+      {offered && (
+        <p className="status info" role="status" data-testid="tx-offered">
+          {offered}
+        </p>
+      )}
       <fieldset className="ledger-tx-kinds" disabled={itemLocked || moneyLocked} aria-describedby={`${ids}-kind-hint`}>
         <legend>区分</legend>
         <div className="ledger-tx-kind-row">
-          {KINDS.map((k) => (
+          {KINDS.filter((k) => !line || k.key === lineKind || k.key === 'move').map((k) => (
             <label key={k.key} className="ledger-tx-kind">
               <input type="radio" name="tx-kind" value={k.key} checked={kind === k.key} onChange={() => setKind(k.key)} data-testid={`tx-kind-${k.key}`} />
               <span>{k.label}</span>
@@ -427,7 +504,7 @@ export function TxForm({
                 setDateTouched(true);
               }}
               aria-invalid={error?.field === 'date'}
-              disabled={moneyLocked}
+              disabled={moneyLocked || line !== undefined}
               data-testid="tx-date"
             />
             <span className="hint">お金が動いた日。出納帳と口座の残高はこの日で数えます。</span>
@@ -437,7 +514,7 @@ export function TxForm({
         <div className="ledger-tx-cell">
           <label>
             金額（円）
-            <input ref={amountRef} type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} disabled={itemLocked || moneyLocked} data-testid="tx-amount" />
+            <input ref={amountRef} type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} disabled={itemLocked || moneyLocked || line !== undefined} data-testid="tx-amount" />
           </label>
           {fieldError('amountYen')}
         </div>
@@ -500,20 +577,20 @@ export function TxForm({
       </div>
       {kind === 'expense' && (
         <>
-          {select('払った口座', shownAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked)}
+          {select('払った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
           {select('科目', shownCategoryId, chooseCategory, 'categoryId', <CategoryOptions categories={categories} first="expense" />, 'tx-category', false, noteOf(shownCategoryId))}
         </>
       )}
       {kind === 'income' && (
         <>
-          {select('入った口座', shownAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked)}
+          {select('入った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
           {select('科目', shownCategoryId, chooseCategory, 'categoryId', <CategoryOptions categories={categories} first="income" />, 'tx-category', false, noteOf(shownCategoryId))}
         </>
       )}
       {kind === 'move' && (
         <>
-          {select('移す元の口座', accountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked)}
-          {select('移す先の口座', toAccountId, setToAccountId, 'toAccountId', moneyOptions, 'tx-to-account', moneyLocked)}
+          {select('移す元の口座', line ? formAccountId : accountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
+          {select('移す先の口座', formToAccountId, setToAccountId, 'toAccountId', moneyOptions, 'tx-to-account', moneyLocked || fixedTo)}
         </>
       )}
       {kind === 'reclass' && (
