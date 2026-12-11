@@ -38,6 +38,9 @@ const unreachable = (f: ApiFailure) => f.status === 0 || f.status === 502 || f.s
 
 const versionText = (v: AppUpdateVersion) => (v.tag ? `${v.tag}（${shortCommit(v.commit)}）` : shortCommit(v.commit));
 
+/** How long the app stops while it is swapped (the host's deploy: stop, check, start, healthy). */
+const OUTAGE = '数十秒〜2 分ほど';
+
 function PhaseChip({ phase }: { phase: AppUpdateStatus['phase'] }) {
   const tone = phase === 'done' ? 'ok' : phase === 'failed' ? 'alert' : phase === 'refused' ? 'warn' : 'active';
   return <span className={`chip app-update-chip ${tone}`}>{APP_UPDATE_PHASE_LABELS[phase]}</span>;
@@ -84,12 +87,17 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
   const [sent, setSent] = useState<string | null>(null);
   // The request this screen wrote, followed until the host says how it ended (the host may take request.json a moment
   // before it writes its state). Given up after a while: the server's own reason then says what is going on.
-  const [following, setFollowing] = useState<{ id: string; since: number } | null>(null);
+  const [following, setFollowing] = useState<{ id: string; since: number; requestedAt: string } | null>(null);
 
   const status = data?.installed && data.status.state === 'ok' ? data.status.value : null;
   const pending = data?.installed && data.request.state === 'ok' ? data.request.value : null;
   const running = status !== null && isActiveAppUpdatePhase(status.phase);
-  const followed = following !== null && status?.requestId === following.id && !running;
+  // The host's state is about this request: its id, or a refusal of a request whose id it could not read, written after it.
+  const followed =
+    following !== null &&
+    status !== null &&
+    !running &&
+    (status.requestId === following.id || (status.requestId === null && Date.parse(status.updatedAt) >= Date.parse(following.requestedAt) - 1000));
   const inFlight = !!data?.installed && (pending !== null || running || (following !== null && !followed));
   const ended = status?.phase === 'done' ? Date.parse(status.finishedAt ?? status.updatedAt) : NaN;
   const pageIsOld = ended > PAGE_LOADED_AT;
@@ -144,7 +152,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
       const next = await api<AppUpdateResponse>('POST', '/api/app-update/request', { commit: available.main.commit } satisfies AppUpdateRequestBody);
       setSaved({ value: next, over: loader.data });
       setConfirming(false);
-      if (next.request.state === 'ok') setFollowing({ id: next.request.value.id, since: Date.now() });
+      if (next.request.state === 'ok') setFollowing({ id: next.request.value.id, since: Date.now(), requestedAt: next.request.value.requestedAt });
       setSent('更新を依頼しました。サーバーの道具が版を確かめてから入れ替えます。この画面は 10 秒ごとに進み具合を読み込みます。');
     } catch (err) {
       const f = toFailure(err);
@@ -165,7 +173,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     <section className="admin app-update" aria-labelledby="app-update-title" data-testid="app-update">
       <h3 id="app-update-title">システムの更新</h3>
       <p className="hint">
-        統合アプリを、GitHub の main にある新しい版に更新します。押すと、サーバーの道具が版を確かめてから新しい版を作って入れ替えます（入れ替えの間、アプリは数十秒止まります）。結果は Discord の #システム課only にも送信されます。
+        統合アプリを、GitHub の main にある新しい版に更新します。押すと、サーバーの道具が版を確かめてから新しい版を作って入れ替えます（入れ替えの間、アプリは{OUTAGE}止まります）。結果は Discord の #システム課only にも送信されます。
       </p>
       {(!inFlight || !data) && <LoadStatus loader={loader} what="システムの更新" compact />}
       {inFlight && loader.error && !offline && (
@@ -206,7 +214,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
           )}
 
           <h4 className="app-update-heading">今の版と新しい版</h4>
-          {data.available.state === 'missing' && <p className="hint">新しい版の一覧（available.json）がまだありません。サーバーの道具が 1 時間ごとに作ります。</p>}
+          {data.available.state === 'missing' && <p className="hint">新しい版をまだ確かめていません（サーバーの道具が main を一度取ると表示されます）。</p>}
           {data.available.state === 'unreadable' && (
             <p className="status error" data-testid="app-update-unreadable">
               新しい版の一覧（available.json）を読めません（{data.available.reason}）。今は更新できません。
@@ -242,8 +250,9 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
                 <li>
                   main の {shortCommit(available.main.commit)} に更新します。入る変更は {available.changes.length} 件です。
                 </li>
-                <li>入れ替えの間、アプリが数十秒止まります。使っている人の画面は、その間読み込みに失敗します。</li>
+                <li>入れ替えの間、アプリが{OUTAGE}止まります。使っている人の画面は、その間読み込みに失敗します。</li>
                 {(available.rentalChanged || available.swChanged) && <li className="app-update-confirm-warn">物品画面が変わります。貸出・返却の日は避けてください。</li>}
+                {available.swChanged && <li>端末に古い画面が残ることがあります。更新のあと、使う人にアプリを開き直してもらってください。</li>}
                 <li>失敗したときは、サーバーの道具が前の版に戻します。</li>
               </ul>
               <form onSubmit={submit} className="app-update-form">
@@ -304,7 +313,7 @@ function Progress({ data, status, pending, following }: { data: AppUpdateRespons
           <span className="hint">10 秒ごとに読み込み直しています</span>
         </div>
         {status.message && <p className="app-update-message">{status.message}</p>}
-        {status.phase === 'deploying' && <p className="hint">入れ替えの間、アプリは数十秒止まります。</p>}
+        {status.phase === 'deploying' && <p className="hint">入れ替えの間、アプリは{OUTAGE}止まります。</p>}
         <p className="hint">
           {versionText(status.from)} → {status.to ? versionText(status.to) : '—'}・依頼：{status.requestedBy.name || '不明'}・始まり：{fmtDate(status.startedAt)}・最後の更新：{fmtDate(status.updatedAt)}
         </p>
@@ -357,6 +366,11 @@ function Versions({ available, stale }: { available: AppUpdateAvailable; stale: 
           物品画面が変わります。貸出・返却の日は避けてください。
         </p>
       )}
+      {available.swChanged && (
+        <p className="hint" data-testid="app-update-sw">
+          端末に古い画面が残ることがあります。更新のあと、使う人にアプリを開き直してもらってください。
+        </p>
+      )}
     </>
   );
 }
@@ -364,7 +378,7 @@ function Versions({ available, stale }: { available: AppUpdateAvailable; stale: 
 function Changes({ available }: { available: AppUpdateAvailable }) {
   return (
     <>
-      <h4 className="app-update-heading">入る変更（{available.changes.length} 件）</h4>
+      <h4 className="app-update-heading">入る変更（{available.changes.length} 件・新しい順）</h4>
       {available.changes.length === 0 ? (
         <p className="empty">今の版と main の先頭の間に、変更はありません。</p>
       ) : (
@@ -388,6 +402,7 @@ function LastResult({ status }: { status: AppUpdateStatus }) {
       <div className="app-update-progress-head">
         <PhaseChip phase={status.phase} />
       </div>
+      {status.requestId === null && <p className="app-update-message">依頼を受け付けられませんでした（依頼のファイルの形が違いました）。</p>}
       {status.message && <p className="app-update-message">{status.message}</p>}
       <Facts
         items={[

@@ -20,8 +20,8 @@ export const ACTIVE_APP_UPDATE_PHASES: readonly AppUpdatePhase[] = ['accepted', 
 export const isActiveAppUpdatePhase = (phase: AppUpdatePhase): boolean => ACTIVE_APP_UPDATE_PHASES.includes(phase);
 
 /**
- * The phases in words. A failed run is on the version from before either way (the host never left it, or went back
- * to it), and status.json does not say which: the words say what is true in both cases; the host's message says more.
+ * The phases in words. A failed run may have left the app as it was, gone back to it, or not been able to tell
+ * (docs/contracts/app-update.md §7): the words say no more than 失敗; the host's message says which.
  */
 export const APP_UPDATE_PHASE_LABELS: Record<AppUpdatePhase, string> = {
   accepted: '受け付けました',
@@ -29,7 +29,7 @@ export const APP_UPDATE_PHASE_LABELS: Record<AppUpdatePhase, string> = {
   building: '新しい版を作っています',
   deploying: '入れ替えています',
   done: '更新が終わりました',
-  failed: '失敗しました（前の版のまま動いています）',
+  failed: '失敗しました',
   refused: '断られました',
 };
 
@@ -57,8 +57,9 @@ export const APP_UPDATE_LIMITS = {
 } as const;
 
 export interface AppUpdateVersion {
+  /** Empty when the host could not read it. */
   tag: string;
-  /** 40 hex digits. */
+  /** 40 hex digits, or empty when the host could not read it. */
   commit: string;
 }
 
@@ -78,15 +79,16 @@ export interface AppUpdateAvailable {
   /** Why not, when not updatable (empty otherwise). */
   reason: string;
   changes: AppUpdateChange[];
-  /** The rental screen changes: avoid a day of lending and returns. */
+  /** The rental screen changes (app/src/rental-web/): avoid a day of lending and returns. */
   rentalChanged: boolean;
-  /** The service worker changes (the rental screen's offline copy is replaced on the phones). */
+  /** The service worker changes (sw.js or server/pwa/): a phone may keep the old screen until it is opened again. */
   swChanged: boolean;
 }
 
 /** status.json as read (its version field left out). */
 export interface AppUpdateStatus {
-  requestId: string;
+  /** The request's id; null when the host refused a request whose id it could not read (phase refused). */
+  requestId: string | null;
   phase: AppUpdatePhase;
   message: string;
   from: AppUpdateVersion;
@@ -133,7 +135,8 @@ export interface AppUpdateRequestBody {
   commit: string;
 }
 
-export const shortCommit = (commit: string): string => commit.slice(0, 7);
+/** The first 7 digits of a commit, or 不明 for one the host could not read. */
+export const shortCommit = (commit: string): string => (commit ? commit.slice(0, 7) : '不明');
 
 /** The error of POST /api/app-update/request when the password was not typed again just now (401). */
 export const APP_UPDATE_REAUTH_REQUIRED = 'app_update_reauth_required';

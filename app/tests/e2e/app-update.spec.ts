@@ -131,7 +131,7 @@ test('a master checks the changes, types the password and follows the update to 
   await page.getByTestId('app-update-start').click();
   const confirm = page.getByTestId('app-update-confirm');
   await expect(confirm).toContainText('入る変更は 2 件です');
-  await expect(confirm).toContainText('数十秒止まります');
+  await expect(confirm).toContainText('数十秒〜2 分ほど止まります');
   await expect(confirm).toContainText('物品画面が変わります。貸出・返却の日は避けてください。');
   await confirm.getByRole('button', { name: 'キャンセル' }).click();
   await expect(confirm).toHaveCount(0);
@@ -155,7 +155,7 @@ test('a master checks the changes, types the password and follows the update to 
   state.now = 'deploying';
   await page.clock.fastForward(10_000);
   await expect(page.getByTestId('app-update-progress')).toContainText('入れ替えています');
-  await expect(page.getByTestId('app-update-progress')).toContainText('入れ替えの間、アプリは数十秒止まります。');
+  await expect(page.getByTestId('app-update-progress')).toContainText('入れ替えの間、アプリは数十秒〜2 分ほど止まります。');
   state.now = 'down';
   await page.clock.fastForward(10_000);
   await expect(page.getByTestId('app-update-offline')).toHaveText('入れ替え中のため一時的に接続できません。10 秒ごとに読み込み直しています。');

@@ -59,18 +59,20 @@ const shape = (what: string): never => {
   throw new ShapeError(what);
 };
 
+/** A version; the host writes empty strings for one it could not read (§4・§5). */
 function version(v: unknown, what: string): AppUpdateVersion {
   if (!isObject(v)) return shape(what);
-  const tag = cleanText(v.tag, 100);
-  if (tag === null || typeof v.commit !== 'string' || !HEX40.test(v.commit)) return shape(what);
+  const tag = cleanText(v.tag, 200);
+  if (tag === null || typeof v.commit !== 'string' || (v.commit !== '' && !HEX40.test(v.commit))) return shape(what);
   return { tag, commit: v.commit };
 }
 
-function person(v: unknown): { userId: string; name: string } {
+/** Who asked; in status.json the host copies what it could read of the request (empty strings otherwise). */
+function person(v: unknown, required: boolean): { userId: string; name: string } {
   if (!isObject(v)) return shape('requestedBy');
-  const userId = cleanText(v.userId, 100);
-  const name = cleanText(v.name, 100);
-  if (!userId || name === null) return shape('requestedBy');
+  const userId = cleanText(v.userId, 200);
+  const name = cleanText(v.name, 200);
+  if (userId === null || name === null || (required && !userId)) return shape('requestedBy');
   return { userId, name };
 }
 
@@ -78,13 +80,14 @@ function changes(v: unknown): AppUpdateChange[] {
   if (!Array.isArray(v) || v.length > MAX_CHANGES) return shape('changes');
   return v.map((c) => {
     if (!isObject(c) || typeof c.commit !== 'string' || !HEX40.test(c.commit)) return shape('changes');
-    const title = cleanText(c.title, 500);
+    const title = cleanText(c.title, 1000);
     const pr = c.pr === null ? null : typeof c.pr === 'number' && Number.isInteger(c.pr) && c.pr > 0 && c.pr < 10_000_000 ? c.pr : undefined;
     if (title === null || pr === undefined) return shape('changes');
     return { commit: c.commit, pr, title };
   });
 }
 
+/** available.json (§5). Its main is what the request names: that commit must be a real one. */
 export function parseAvailable(raw: unknown): AppUpdateAvailable {
   if (!isObject(raw) || raw.version !== 1) return shape('version');
   if (!isIso(raw.checkedAt)) return shape('checkedAt');
@@ -110,8 +113,10 @@ export function parseAvailable(raw: unknown): AppUpdateAvailable {
 
 export function parseStatus(raw: unknown): AppUpdateStatus {
   if (!isObject(raw) || raw.version !== 1) return shape('version');
-  if (typeof raw.requestId !== 'string' || !HEX32.test(raw.requestId)) return shape('requestId');
   if (!APP_UPDATE_PHASES.includes(raw.phase as AppUpdatePhase)) return shape('phase');
+  // null only for a request refused because its id could not be read (§4).
+  const requestId = raw.requestId === null && raw.phase === 'refused' ? null : typeof raw.requestId === 'string' && HEX32.test(raw.requestId) ? raw.requestId : undefined;
+  if (requestId === undefined) return shape('requestId');
   const message = cleanText(raw.message, 500);
   if (message === null) return shape('message');
   const from = version(raw.from, 'from');
@@ -119,12 +124,12 @@ export function parseStatus(raw: unknown): AppUpdateStatus {
   if (!isIso(raw.startedAt) || !isIso(raw.updatedAt)) return shape('startedAt・updatedAt');
   if (raw.finishedAt !== undefined && raw.finishedAt !== null && !isIso(raw.finishedAt)) return shape('finishedAt');
   return {
-    requestId: raw.requestId,
+    requestId,
     phase: raw.phase as AppUpdatePhase,
     message,
     from,
     to,
-    requestedBy: person(raw.requestedBy),
+    requestedBy: person(raw.requestedBy, false),
     startedAt: raw.startedAt,
     updatedAt: raw.updatedAt,
     finishedAt: typeof raw.finishedAt === 'string' ? raw.finishedAt : null,
@@ -136,7 +141,8 @@ export function parseRequest(raw: unknown): AppUpdateRequestFile {
   if (typeof raw.id !== 'string' || !HEX32.test(raw.id)) return shape('id');
   if (typeof raw.commit !== 'string' || !HEX40.test(raw.commit)) return shape('commit');
   if (!isIso(raw.requestedAt)) return shape('requestedAt');
-  return { version: 1, id: raw.id, kind: 'update', commit: raw.commit, requestedAt: raw.requestedAt, requestedBy: person(raw.requestedBy) };
+  if (typeof raw.requestedAt !== 'string' || raw.requestedAt.length > 64) return shape('requestedAt');
+  return { version: 1, id: raw.id, kind: 'update', commit: raw.commit, requestedAt: raw.requestedAt, requestedBy: person(raw.requestedBy, true) };
 }
 
 /** One file of the folder, read as the contract says; never throws. */
@@ -197,8 +203,8 @@ export function blockedReason(s: Snapshot, now: number, sent: { id: string; at: 
   if (s.status.state === 'unreadable') return `更新の状態（status.json）を読めないため、今は依頼できません（${s.status.reason}）。`;
   if (s.status.state === 'ok' && isActiveAppUpdatePhase(s.status.value.phase)) return `更新が進んでいます（${APP_UPDATE_PHASE_LABELS[s.status.value.phase]}）。終わってから依頼できます。`;
   // The host has taken the request (request.json is gone) but not written its state yet.
-  if (sent && now - sent.at < 10 * 60_000 && (s.status.state !== 'ok' || s.status.value.requestId !== sent.id)) return 'サーバーの道具が依頼を受け付けるのを待っています。';
-  if (s.available.state === 'missing') return '新しい版の一覧（available.json）がまだありません。サーバーの道具が 1 時間ごとに作ります。';
+  if (sent && now - sent.at < 10 * 60_000 && !answered(s.status, sent)) return 'サーバーの道具が依頼を受け付けるのを待っています。';
+  if (s.available.state === 'missing') return '新しい版をまだ確かめていません（サーバーの道具が main を一度取ると、新しい版の一覧 available.json ができます）。';
   if (s.available.state === 'unreadable') return `新しい版の一覧（available.json）を読めません（${s.available.reason}）。`;
   const a = s.available.value;
   if (now - Date.parse(a.checkedAt) > APP_UPDATE_LIMITS.expiredHours * HOUR_MS) {
@@ -208,6 +214,16 @@ export function blockedReason(s: Snapshot, now: number, sent: { id: string; at: 
   if (a.main.ci !== 'success') return `main の先頭の CI が成功していません（${APP_UPDATE_CI_LABELS[a.main.ci]}）。`;
   if (sent && now - sent.at < APP_UPDATE_LIMITS.requestGapMs) return '依頼は 1 分に 1 回までです。少し待ってから再読み込みしてください。';
   return null;
+}
+
+/**
+ * status.json is about the request this process wrote: its id, or a refusal without a readable id written after it
+ * (the app and the host read the same clock: the container runs on the host).
+ */
+function answered(status: AppUpdateFile<AppUpdateStatus>, sent: { id: string; at: number }): boolean {
+  if (status.state !== 'ok') return false;
+  const s = status.value;
+  return s.requestId === sent.id || (s.requestId === null && Date.parse(s.updatedAt) >= sent.at - 1000);
 }
 
 export interface AppUpdateServiceOptions {
@@ -341,10 +357,10 @@ export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, deliver
   if (status.state !== 'ok') return [];
   const s = status.value;
   if (s.phase !== 'done' && s.phase !== 'failed' && s.phase !== 'refused') return [];
-  if (!HEX32.test(s.requestId)) return [];
   const ended = Date.parse(s.finishedAt ?? s.updatedAt);
   if (!Number.isFinite(ended) || now - ended > APP_UPDATE_LIMITS.noticeDays * DAY_MS) return [];
-  const id = `upd:${s.requestId}:${s.phase}`;
+  // A request refused without a readable id is told apart by when it ended.
+  const id = `upd:${s.requestId ?? `t${ended}`}:${s.phase}`;
   if (delivered[id]) return [];
   const name = clip(s.requestedBy.name, 40) || '不明';
   const why = clip(s.message, 200) || '理由は書かれていません';
@@ -354,7 +370,8 @@ export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, deliver
     return [{ id, level: 'ok', text: `【アプリの更新】アプリを更新しました（${shortCommit(s.from.commit)} → ${to}・${name}）。${tail}` }];
   }
   if (s.phase === 'failed') {
-    return [{ id, level: 'alert', text: `【アプリの更新に失敗】アプリの更新に失敗し、前の版（${shortCommit(s.from.commit)}）のまま動いています（${why}・${name}）。${tail}` }];
+    // Whether the app was left as it was, went back, or could not be checked is the host's message (§7).
+    return [{ id, level: 'alert', text: `【アプリの更新に失敗】アプリの更新に失敗しました（${why}・${name}）。更新前の版は ${shortCommit(s.from.commit)}。${tail}` }];
   }
   return [{ id, level: 'warn', text: `【アプリの更新】更新の依頼は断られました（${why}・${name}）。${tail}` }];
 }
