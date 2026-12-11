@@ -130,3 +130,8 @@ export const markYayoi = (line: StatementLineView, note = STATEMENT_YAYOI_NOTE) 
 export const unlinkLine = (line: StatementLineView, reason: string) => api<{ voided: number; fileboxReturned: number }>('POST', `${BASE}/unlink`, { ...one(line), reason });
 export const excludeLines = (lines: StatementLineView[], note: string) => api<{ excluded: number }>('POST', `${BASE}/exclude`, { lines: lines.map((l) => ({ id: l.id, expectedVersion: l.version })), note });
 export const restoreLines = (lines: StatementLineView[]) => api<{ restored: number }>('POST', `${BASE}/restore`, { lines: lines.map((l) => ({ id: l.id, expectedVersion: l.version })) });
+
+/** A time the server keeps (ISO, UTC) as the day and the minute in Japan: 2026-12-12 09:05. */
+export const inJapan = (iso: string) => new Date(iso).toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 16);
+/** The day in Japan of such a time. */
+export const dayInJapan = (iso: string) => inJapan(iso).slice(0, 10);

@@ -7,7 +7,7 @@ import { api } from '../../../api';
 import { Facts, failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxForm, type TxOffer } from '../ledger/TxForm';
-import { candidateText, excludeLines, markYayoi, registerDraft, restoreLines, runRowAction, unlinkLine, type RowAction } from './statementActions';
+import { candidateText, dayInJapan, excludeLines, markYayoi, registerDraft, restoreLines, runRowAction, unlinkLine, type RowAction } from './statementActions';
 
 // A statement line opened at the right of 口座's list (A-3, 見直し_v1 §5.3 (a)): the line, then what can be done with
 // it. 未処理: its candidates (each with its tag and its own button: 照合 ties it at once; 証憑・前例・ルール put their
@@ -123,7 +123,7 @@ export function StatementLinePane({
               : `取引には結び付けず、「${line.booked.note}」として片付けました。`}
             {line.booked.via === 'payments_deposit' ? '（入金確認の「入金から記帳」から）' : ''}
           </p>
-          <p className="hint">{`${line.booked.at.slice(0, 10)}・${line.booked.byName}`}</p>
+          <p className="hint">{`${dayInJapan(line.booked.at)}・${line.booked.byName}`}</p>
           {canEdit && line.booked.sameLine && (
             <form
               className="pay-form stmt-pc-only"
@@ -154,7 +154,7 @@ export function StatementLinePane({
       {line.state === 'excluded' && line.excluded && (
         <div className="stmt-pane-block">
           <p>{`対象外にしました${line.excluded.note ? `（${line.excluded.note}）` : ''}。`}</p>
-          <p className="hint">{`${line.excluded.at.slice(0, 10)}・${line.excluded.byName}`}</p>
+          <p className="hint">{`${dayInJapan(line.excluded.at)}・${line.excluded.byName}`}</p>
           {canEdit && (
             <div className="actions stmt-pc-only">
               <button type="button" className="secondary" disabled={busy} onClick={() => void act(async () => (await restoreLines([line]), { text: '未処理に戻しました。', next: false }))} data-testid="stmt-restore">

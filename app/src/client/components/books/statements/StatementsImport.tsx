@@ -4,6 +4,7 @@ import { guessHeaderRow, guessStatementMapping, PAYMENT_LIMITS, STATEMENT_FIELD_
 import { STATEMENT_LIMITS, type StatementImportResponse, type StatementImportView, type StatementPlanLine } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { failureOf } from '../common';
+import { inJapan } from './statementActions';
 
 // 明細を取り込む for one account (口座, A-3): the bank's 入出金明細 as CSV, read as 入金確認 reads it (the same header
 // guess and columns; only the chosen columns leave the browser), money in and out. The preview sorts every row into a
@@ -195,7 +196,7 @@ export function StatementsImport({ accountId, accountName, imports, onDone, onCa
             {mine.map((i) => (
               <li key={i.id} data-testid="stmt-imports-row">
                 <span className="pay-plan-head">
-                  <span>{i.at.slice(0, 16).replace('T', ' ')}</span>
+                  <span>{inJapan(i.at)}</span>
                   <span>{i.label}</span>
                   <span>{i.added} 行</span>
                   {i.removed && <span className="pay-badge">取り消し済み</span>}

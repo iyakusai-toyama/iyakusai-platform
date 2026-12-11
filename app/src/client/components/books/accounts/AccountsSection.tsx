@@ -9,6 +9,7 @@ import type { BooksSection } from '../BooksView';
 import { CashSection } from '../cash/CashSection';
 import { YearSelect } from '../common';
 import { openCashbookOf } from '../ledger/cashbookHandoff';
+import { dayInJapan } from '../statements/statementActions';
 import { StatementsPanel } from '../statements/StatementsPanel';
 import './accounts.css';
 
@@ -138,7 +139,7 @@ export function AccountsSection({
                       <span className="money-accounts-k">未処理</span>
                       <span data-testid="money-accounts-open">{`${s.counts.open} 件`}</span>
                       <span className="money-accounts-k">最後の取り込み</span>
-                      <span>{s.lastImportAt ? s.lastImportAt.slice(0, 10) : 'まだありません'}</span>
+                      <span>{s.lastImportAt ? dayInJapan(s.lastImportAt) : 'まだありません'}</span>
                     </span>
                   </button>
                   <a href="#/books/reports" onClick={open(b.accountId)}>
