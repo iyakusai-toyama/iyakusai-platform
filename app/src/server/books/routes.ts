@@ -64,6 +64,7 @@ import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
 import { fileboxIngestActorName } from './filebox/ingest-config.js';
 import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
+import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
 import { TX_ID } from '../../shared/books-ledger.js';
@@ -373,13 +374,48 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   // ---- summary
 
+  /**
+   * The year's money, income, spending and budget on the summary (やること, 2026-12-11). 版 '1' counts the journals.
+   * 版 '2' counts the single-entry book the way 残高と予算 does (ledger/read.ts): the balances up to today kept inside
+   * the year, income and spending by 発生日 with what is left of the year's 未収・未払. Until then the summary counted
+   * the journals in both, so after the switch やること showed figures that stopped at the switch.
+   */
+  const yearFigures = (fiscalYear: number, from: string, to: string): Pick<BooksSummary, 'balances' | 'incomeYen' | 'expenseYen' | 'budget'> => {
+    if (bookMode(store) === 'ledger') {
+      const ledger = LedgerStore.of(store);
+      const day = today();
+      const through = day < from ? from : day > to ? to : day;
+      const { incomeYen, expenseYen } = ledgerSurplus(ledger, fiscalYear);
+      return {
+        balances: yearMoney(ledger, fiscalYear, through).map((m) => ({ accountId: m.accountId, title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, balanceYen: m.closingYen })),
+        incomeYen,
+        expenseYen,
+        budget: budgetStatus(ledger, fiscalYear).map((r) => ({
+          accountName: r.accountName,
+          kind: r.kind,
+          group: r.group,
+          budgetYen: r.budgetYen,
+          actualYen: r.actualYen,
+          differenceYen: r.budgetYen === null ? null : r.actualYen - r.budgetYen,
+          rate: r.budgetYen !== null && r.budgetYen > 0 ? Math.round((r.actualYen / r.budgetYen) * 1000) / 10 : null,
+        })),
+      };
+    }
+    const b = books();
+    const totals = accountTotals(store, fiscalYear);
+    const budget = budgetRows(b, totals, store.budget(fiscalYear));
+    return {
+      balances: moneyBalances(b, totals),
+      incomeYen: budget.filter((r) => r.kind === 'income').reduce((s, r) => s + r.actualYen, 0),
+      expenseYen: budget.filter((r) => r.kind === 'expense').reduce((s, r) => s + r.actualYen, 0),
+      budget,
+    };
+  };
+
   app.get('/api/books/summary', async (request): Promise<BooksSummary> => {
     const user = viewer(request);
     const q = deps.parse(yearQuery, request.query);
     const fiscalYear = q.fiscalYear ?? thisYear();
-    const b = books();
-    const totals = accountTotals(store, fiscalYear);
-    const budget = budgetRows(b, totals, store.budget(fiscalYear));
     const { from, to } = fiscalRange(fiscalYear, startMonth());
     const claims = claimsStore(store);
     const owed = claims.owedClaims().reduce((s, c) => s + c.amount_yen, 0);
@@ -388,10 +424,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       fiscalYear,
       from,
       to,
-      balances: moneyBalances(b, totals),
-      incomeYen: budget.filter((r) => r.kind === 'income').reduce((s, r) => s + r.actualYen, 0),
-      expenseYen: budget.filter((r) => r.kind === 'expense').reduce((s, r) => s + r.actualYen, 0),
-      budget,
+      ...yearFigures(fiscalYear, from, to),
       owedYen: owed,
       claimsWaiting: claims.allClaims().filter((c) => c.state === 'submitted').length,
       depositsToBook: depositsToBook().filter((d) => d.journalId === null && !linked().has(d.depositId)).length,
