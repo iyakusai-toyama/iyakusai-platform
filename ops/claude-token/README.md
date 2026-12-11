@@ -43,8 +43,9 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
 
 1. `systemctl --user status iyakusai-claude-token.path iyakusai-claude-token.timer` が active。
 2. `python3 <道具の置き場>/claude_token.py check --verify`：鍵の指紋・申告「受け付ける」・今のトークンの長さと指紋（画面の「今のトークン」と同じ）・試しの問い合わせ「通った（claude-opus-…）」。トークンの値は出ない。
-3. 画面で「Bot の AI（Claude）」を開き、受け付ける・今のトークンの指紋が 2 と同じ・道具の確かめた時刻が新しいこと。
-4. 最初の本物の入れ替えは、`claude setup-token` で作った新しいトークンを画面で貼る。終わったら画面の「最後の結果」・#システム課only の知らせ・`~/.iyakusai/claude-token/history.jsonl` の最後の行を見る。
+3. 秘密鍵がどのコンテナにも見えないこと：`docker inspect iyakusai-app iyakusai-core --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}'` の中に、`~/secrets/host` も、その上の `~/secrets` そのものも無い（`~/secrets/app` などの別の下のフォルダはよい）。あれば鍵を置き直す前に止めて相談する。
+4. 画面で「Bot の AI（Claude）」を開き、受け付ける・今のトークンの指紋が 2 と同じ・道具の確かめた時刻が新しいこと。
+5. 最初の本物の入れ替えは、`claude setup-token` で作った新しいトークンを画面で貼る。終わったら画面の「最後の結果」・#システム課only の知らせ・`~/.iyakusai/claude-token/history.jsonl` の最後の行を見る。
 
 ## 止め方・外し方
 
