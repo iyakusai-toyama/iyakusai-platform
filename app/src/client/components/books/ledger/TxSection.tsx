@@ -19,7 +19,8 @@ import './tx.css';
 // the 科目, the department, where it came from and the withdrawn ones under ほかの条件. 記帳する opens the form where an
 // opened transaction would be. No 借方・貸方, and no totals of the old journals (残高と予算 counts the new book).
 
-type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new' } | { kind: 'edit'; detail: TxDetailResponse };
+/** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
+type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
 
 interface Filters {
   kind: TxKind | '';
@@ -137,14 +138,22 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
     }
     if (pane.kind === 'new' || pane.kind === 'edit') {
       const editing = pane.kind === 'edit' ? pane.detail : null;
+      const from = pane.kind === 'new' ? pane.from : undefined;
       return (
         <>
           {back}
           <TxForm
-            key={editing ? `${editing.tx.id}:${editing.tx.version}` : `new-${refresh}`}
+            // A new form stays mounted across 記帳して続ける (the list reloads under it); a 複製 starts a form of its own.
+            key={editing ? `${editing.tx.id}:${editing.tx.version}` : `new:${from?.id ?? ''}`}
             accounts={accounts}
             editing={editing?.tx ?? null}
             locks={editing ? { item: editing.tx.itemId !== null, linked: editing.link !== null } : undefined}
+            initial={
+              from
+                ? { kind: from.kind, amountYen: from.amountYen, accountId: from.accountId, toAccountId: from.toAccountId, categoryId: from.categoryId, toCategoryId: from.toCategoryId, counterparty: from.counterparty, memo: from.memo, department: from.department }
+                : undefined
+            }
+            copiedFrom={from?.number}
             filebox={me.canEdit && (me.features as Record<string, boolean> | undefined)?.filebox === true}
             onSaved={(saved, after) => {
               reload();
@@ -156,6 +165,11 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
                 again: !editing,
                 ...(failed ? { error: failed } : {}),
               });
+            }}
+            onContinue={() => {
+              // The form says what it saved and stays open for the next one.
+              reload();
+              setNotice(null);
             }}
             onCancel={() => setPane(editing ? { kind: 'tx', id: editing.tx.id } : { kind: 'none' })}
           />
@@ -176,6 +190,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
             if (text) setNotice({ text });
           }}
           onEdit={(d) => open({ kind: 'edit', detail: d })}
+          onDuplicate={me.canEdit ? (tx) => open({ kind: 'new', from: tx }) : undefined}
         />
       </>
     );

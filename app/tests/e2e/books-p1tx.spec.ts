@@ -144,7 +144,7 @@ test.describe('on a phone (375px, touch)', () => {
     const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
     expect(size.content, `${where}: no sideways scroll`).toBeLessThanOrEqual(size.viewport);
     const small = await page.getByTestId('ledger-tx').evaluate((root) =>
-      [...root.querySelectorAll<HTMLElement>('button, select, input:not([type="checkbox"]):not([type="radio"]), .books-form-choice, .ledger-tx-check, summary')]
+      [...root.querySelectorAll<HTMLElement>('button, select, input:not([type="checkbox"]):not([type="radio"]), .books-form-choice, .ledger-tx-kind, .ledger-tx-check, summary')]
         .filter((el) => el.offsetParent !== null && !el.classList.contains('sr-only'))
         .map((el) => ({ what: el.dataset.testid ?? el.textContent?.trim().slice(0, 20) ?? el.tagName, h: el.getBoundingClientRect().height }))
         .filter((r) => r.h < 44),
