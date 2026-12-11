@@ -215,6 +215,58 @@ describe('the request', () => {
   });
 });
 
+describe('今すぐ確かめる (refresh.json, §13)', () => {
+  it('reads whether the host takes it: absent (a host from before) is no, another shape is unreadable', () => {
+    expect(parseAvailable(available()).refreshRequests).toBe(false);
+    expect(parseAvailable(available({ refreshRequests: true })).refreshRequests).toBe(true);
+    put('available', available({ refreshRequests: 'yes' }));
+    expect(service().view().available).toMatchObject({ state: 'unreadable' });
+  });
+
+  it('writes refresh.json as the contract says, 0600, without the password, and nothing else', () => {
+    put('available', available({ refreshRequests: true }));
+    const s = service();
+    expect(s.view()).toMatchObject({ canRefresh: true, refreshBlocked: null, refreshPending: false });
+    const view = s.refresh(by);
+    const file = path.join(dir, APP_UPDATE_FILES.refresh);
+    const written = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(written).toEqual({ version: 1, requestedAt: iso(0), requestedBy: by });
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir).sort()).toEqual(['available.json', 'refresh.json']);
+    // The update's own button is as it was: a check asked for changes nothing of it.
+    expect(view).toMatchObject({ refreshPending: true, canRefresh: false, canRequest: true });
+    expect(view.refreshBlocked).toContain('まだ受け取っていません');
+  });
+
+  it('is not asked when the host does not take it, while one waits or a run goes on, or within a minute', () => {
+    const blocked = (s: AppUpdateService) => s.view().refreshBlocked ?? '';
+    rmSync(dir, { recursive: true });
+    expect(blocked(service())).toContain('まだ置かれていません');
+    expect(() => service().refresh(by)).toThrow(DomainError);
+    mkdirSync(dir, { mode: 0o700 });
+    expect(blocked(service())).toContain('一覧がまだ無いか読めない');
+    put('available', available());
+    expect(blocked(service())).toContain('まだ対応していません');
+    put('available', available({ refreshRequests: true }));
+    put('status', status({ phase: 'building', finishedAt: null }));
+    expect(blocked(service())).toContain('更新の依頼が進んでいます');
+    unlinkSync(path.join(dir, APP_UPDATE_FILES.status));
+    put('available', available({ refreshRequests: true, checkedAt: iso(-30_000) }));
+    expect(blocked(service())).toContain('今確かめたばかり');
+    put('available', available({ refreshRequests: true }));
+    const s = service();
+    s.refresh(by);
+    // The host took it (refresh.json gone) and has not written its list yet: once a minute.
+    unlinkSync(path.join(dir, APP_UPDATE_FILES.refresh));
+    clock += 30_000;
+    expect(blocked(s)).toContain('1 分に 1 回');
+    expect(() => s.refresh(by)).toThrow('1 分に 1 回');
+    clock += APP_UPDATE_LIMITS.refreshGapMs;
+    expect(s.view().canRefresh).toBe(true);
+    expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(false);
+  });
+});
+
 describe('the notice of a finished run', () => {
   const read = () => readContractFile(path.join(dir, APP_UPDATE_FILES.status), parseStatus);
 

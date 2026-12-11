@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   APP_UPDATE_CI_LABELS,
   APP_UPDATE_LIMITS,
@@ -26,7 +26,9 @@ import './app-update.css';
 // to main's head (the password typed again first). The app only writes the request; the host builds and swaps, and
 // the app itself stops for some tens of seconds meanwhile: while a request waits or a run goes on, the screen asks
 // again every 10 seconds and says so when the server cannot be reached. A server without the route or a person
-// without the grant (404) takes the part off the list.
+// without the grant (404) takes the part off the list. 今すぐ確かめる (2026-12-11, contract §13) asks the host to check
+// main again now rather than at its next hourly check (no password: nothing of the app changes); the screen then asks
+// again every 10 seconds until the time of the check changes, for 3 minutes at most.
 
 const URL_UPDATE = '/api/app-update';
 
@@ -88,6 +90,12 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
   // The request this screen wrote, followed until the host says how it ended (the host may take request.json a moment
   // before it writes its state). Given up after a while: the server's own reason then says what is going on.
   const [following, setFollowing] = useState<{ id: string; since: number; requestedAt: string } | null>(null);
+  // 今すぐ確かめる: followed until available.json's time of check changes from the one shown when it was pressed, or
+  // given up after refreshFollowMs. Whether it ended is read from the list itself (not kept), so nothing is set from
+  // an effect but the give-up of its timer.
+  const [checking, setChecking] = useState<{ since: number; before: string } | null>(null);
+  const [checkGaveUp, setCheckGaveUp] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
 
   const status = data?.installed && data.status.state === 'ok' ? data.status.value : null;
   const pending = data?.installed && data.request.state === 'ok' ? data.request.value : null;
@@ -109,12 +117,28 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     const timer = window.setTimeout(() => setFollowing(null), Math.max(0, left));
     return () => window.clearTimeout(timer);
   }, [following, followed]);
+  // A check asked for ends when the host has written a new list (its time of check changed), or is given up.
+  const checkedAt = data?.installed && data.available.state === 'ok' ? data.available.value.checkedAt : null;
+  const checkDone = checking !== null && checkedAt !== null && checkedAt !== checking.before;
+  const checkActive = checking !== null && !checkDone && !checkGaveUp;
+  useEffect(() => {
+    if (!checkActive || !checking) return;
+    const timer = window.setTimeout(() => setCheckGaveUp(true), Math.max(0, checking.since + APP_UPDATE_LIMITS.refreshFollowMs - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [checkActive, checking]);
   // Asked again every 10 seconds while something goes on, whether the last answer came or not.
   useEffect(() => {
-    if (!inFlight || loader.loading) return;
+    if ((!inFlight && !checkActive) || loader.loading) return;
     const timer = window.setTimeout(() => setRound((n) => n + 1), APP_UPDATE_LIMITS.pollMs);
     return () => window.clearTimeout(timer);
-  }, [inFlight, loader.loading, round]);
+  }, [inFlight, checkActive, loader.loading, round]);
+  const checkNote: { tone: 'ok' | 'warning' | 'error'; text: string } | null = checkError
+    ? { tone: 'error', text: checkError }
+    : checkDone && checkedAt
+      ? { tone: 'ok', text: `確かめ直しました（${fmtDate(checkedAt)}）。` }
+      : checking && checkGaveUp
+        ? { tone: 'warning', text: 'サーバーの道具がまだ確かめ直していません。しばらくしてから再読み込みしてください。' }
+        : null;
 
   if (absent) return null;
 
@@ -124,6 +148,25 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     setError(null);
     setSent(null);
     setRound((n) => n + 1);
+  };
+
+  const askCheck = async () => {
+    const before = data?.installed && data.available.state === 'ok' ? data.available.value.checkedAt : null;
+    if (!before) return;
+    setBusy(true);
+    setCheckError(null);
+    setChecking(null);
+    setCheckGaveUp(false);
+    try {
+      const next = await api<AppUpdateResponse>('POST', '/api/app-update/refresh', {});
+      setSaved({ value: next, over: loader.data });
+      setChecking({ since: Date.now(), before });
+    } catch (err) {
+      setCheckError(toFailure(err).message);
+      setRound((n) => n + 1);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const open = () => {
@@ -168,6 +211,26 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
   };
 
   const available = data?.installed && data.available.state === 'ok' ? data.available.value : null;
+  // 今すぐ確かめる, right under 確かめた時刻 (only for a host that takes it).
+  const checkBusy = checkActive || data?.refreshPending === true;
+  const checkPart =
+    available?.refreshRequests && data?.installed ? (
+      <div className="app-update-check" data-testid="app-update-check">
+        <button type="button" className="secondary" onClick={() => void askCheck()} disabled={!data.canRefresh || busy || checkBusy} data-testid="app-update-check-now">
+          {checkBusy ? '確かめています…' : '今すぐ確かめる'}
+        </button>
+        <span className="hint">
+          {checkBusy
+            ? 'サーバーの道具が main を確かめ直しています。10 秒ごとに読み込み直しています。'
+            : (data.refreshBlocked ?? '新しい版は 1 時間ごとに確かめています。マージした直後などは、ここから今すぐ確かめられます。')}
+        </span>
+        {checkNote && !checkActive && (
+          <p className={`status ${checkNote.tone}`} role={checkNote.tone === 'error' ? 'alert' : 'status'} data-testid="app-update-check-note">
+            {checkNote.text}
+          </p>
+        )}
+      </div>
+    ) : null;
 
   return (
     <section className="admin app-update" aria-labelledby="app-update-title" data-testid="app-update">
@@ -220,7 +283,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
               新しい版の一覧（available.json）を読めません（{data.available.reason}）。今は更新できません。
             </p>
           )}
-          {available && <Versions available={available} stale={data.stale} />}
+          {available && <Versions available={available} stale={data.stale} check={checkPart} />}
 
           {data.status.state === 'unreadable' && (
             <p className="status error" data-testid="app-update-status-unreadable">
@@ -341,7 +404,7 @@ function Progress({ data, status, pending, following }: { data: AppUpdateRespons
   return null;
 }
 
-function Versions({ available, stale }: { available: AppUpdateAvailable; stale: boolean }) {
+function Versions({ available, stale, check }: { available: AppUpdateAvailable; stale: boolean; check: ReactNode }) {
   return (
     <>
       <Facts
@@ -356,6 +419,7 @@ function Versions({ available, stale }: { available: AppUpdateAvailable; stale: 
           ['確かめた時刻', <span data-testid="app-update-checked-at">{fmtDate(available.checkedAt)}</span>],
         ]}
       />
+      {check}
       {stale && (
         <p className="status warning" data-testid="app-update-stale">
           新しい版を確かめたのが {APP_UPDATE_LIMITS.staleHours} 時間より前です。サーバーの道具が止まっている可能性があります。

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -17,6 +17,7 @@ import {
   type AppUpdateCi,
   type AppUpdateFile,
   type AppUpdatePhase,
+  type AppUpdateRefreshFile,
   type AppUpdateRequestFile,
   type AppUpdateResponse,
   type AppUpdateStatus,
@@ -34,7 +35,7 @@ import type { WatchNotice } from './watch-checks.js';
 // await), so two presses cannot both write. The result of a run is posted to #システム課only through the Bot, once
 // (ops/watch.ts adds it to the notices of 期限と見張り).
 
-export const APP_UPDATE_FILES = { request: 'request.json', status: 'status.json', available: 'available.json' } as const;
+export const APP_UPDATE_FILES = { request: 'request.json', status: 'status.json', available: 'available.json', refresh: 'refresh.json' } as const;
 
 /** The default folder in the container (the host's ~/app/state/updates/). */
 export const DEFAULT_APP_UPDATE_DIR = '/data/updates';
@@ -99,6 +100,8 @@ export function parseAvailable(raw: unknown): AppUpdateAvailable {
   // Only read when the host would not take main: absent or null when it would.
   const reason = raw.reason === undefined || raw.reason === null ? '' : cleanText(raw.reason, 500);
   if (reason === null) return shape('reason');
+  // A host from before 今すぐ確かめる (§13) does not write it.
+  if (raw.refreshRequests !== undefined && typeof raw.refreshRequests !== 'boolean') return shape('refreshRequests');
   return {
     checkedAt: raw.checkedAt,
     current,
@@ -108,6 +111,7 @@ export function parseAvailable(raw: unknown): AppUpdateAvailable {
     changes: changes(raw.changes),
     rentalChanged: raw.rentalChanged,
     swChanged: raw.swChanged,
+    refreshRequests: raw.refreshRequests === true,
   };
 }
 
@@ -190,6 +194,18 @@ interface Snapshot {
   available: AppUpdateFile<AppUpdateAvailable>;
   status: AppUpdateFile<AppUpdateStatus>;
   request: AppUpdateFile<AppUpdateRequestFile>;
+  /** refresh.json is there (whatever it is: the host takes it as it is). */
+  refresh: boolean;
+}
+
+/** Something is at `file` (a link or a folder too: the host takes it away as it is). */
+function present(file: string): boolean {
+  try {
+    lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -217,6 +233,25 @@ export function blockedReason(s: Snapshot, now: number, sent: { id: string; at: 
 }
 
 /**
+ * Why 今すぐ確かめる (§13) may not be pressed now, or null. It asks the host to check main again now, not at its next
+ * hourly check: nothing of the app changes, so no password is asked; it is kept to once a minute (GitHub answers a
+ * host without a key 60 times an hour, and the host skips a check this soon after the last one anyway).
+ */
+export function refreshBlockedReason(s: Snapshot, now: number, sent: number | null): string | null {
+  if (!s.installed) return 'この機能はまだ置かれていません（サーバーに更新の道具が入っていません）。';
+  if (s.available.state !== 'ok') return '新しい版の一覧がまだ無いか読めないため、今は確かめる依頼をできません。';
+  const a = s.available.value;
+  if (!a.refreshRequests) return 'サーバーの道具が「今すぐ確かめる」にまだ対応していません（1 時間ごとに確かめています）。';
+  if (s.refresh) return '確かめる依頼を、サーバーの道具がまだ受け取っていません。';
+  if (s.request.state !== 'missing' || (s.status.state === 'ok' && isActiveAppUpdatePhase(s.status.value.phase))) {
+    return '更新の依頼が進んでいます。終わるとサーバーの道具が確かめ直します。';
+  }
+  if (sent !== null && now - sent < APP_UPDATE_LIMITS.refreshGapMs) return '確かめる依頼は 1 分に 1 回までです。';
+  if (now - Date.parse(a.checkedAt) < APP_UPDATE_LIMITS.refreshGapMs) return '今確かめたばかりです。1 分たってから押せます。';
+  return null;
+}
+
+/**
  * status.json is about the request this process wrote: its id, or a refusal without a readable id written after it
  * (the app and the host read the same clock: the container runs on the host).
  */
@@ -237,6 +272,8 @@ export class AppUpdateService {
   private readonly now: () => number;
   /** The last request this process wrote (the gap between requests, and the host's taking it). */
   private sent: { id: string; at: number } | null = null;
+  /** When this process last wrote refresh.json (the gap between them). */
+  private refreshSent: number | null = null;
 
   constructor(options: AppUpdateServiceOptions) {
     this.dir = options.dir;
@@ -248,17 +285,19 @@ export class AppUpdateService {
   }
 
   private snapshot(): Snapshot {
-    if (!folderExists(this.dir)) return { installed: false, available: { state: 'missing' }, status: { state: 'missing' }, request: { state: 'missing' } };
+    if (!folderExists(this.dir)) return { installed: false, available: { state: 'missing' }, status: { state: 'missing' }, request: { state: 'missing' }, refresh: false };
     return {
       installed: true,
       request: readContractFile(this.file('request'), parseRequest),
       status: readContractFile(this.file('status'), parseStatus),
       available: readContractFile(this.file('available'), parseAvailable),
+      refresh: present(this.file('refresh')),
     };
   }
 
   private respond(s: Snapshot, now: number): AppUpdateResponse {
     const blocked = blockedReason(s, now, this.sent);
+    const refreshBlocked = refreshBlockedReason(s, now, this.refreshSent);
     return {
       readAt: new Date(now).toISOString(),
       installed: s.installed,
@@ -268,6 +307,9 @@ export class AppUpdateService {
       stale: s.available.state === 'ok' && now - Date.parse(s.available.value.checkedAt) > APP_UPDATE_LIMITS.staleHours * HOUR_MS,
       canRequest: blocked === null,
       blocked,
+      refreshPending: s.refresh,
+      canRefresh: refreshBlocked === null,
+      refreshBlocked,
     };
   }
 
@@ -301,6 +343,25 @@ export class AppUpdateService {
       throw new HttpError(503, { error: 'unavailable', message: '依頼のファイルを書けませんでした。サーバーの更新の置き場（権限）を確認してください。' });
     }
     this.sent = { id, at: now };
+    return this.respond(this.snapshot(), now);
+  }
+
+  /**
+   * 今すぐ確かめる (§13): writes refresh.json by `by`, after checking the conditions on the files as they are now.
+   * Throws a DomainError (409) with the reason when one does not hold. Synchronous from the reading to the rename.
+   */
+  refresh(by: { userId: string; name: string }): AppUpdateResponse {
+    const now = this.now();
+    const s = this.snapshot();
+    const blocked = refreshBlockedReason(s, now, this.refreshSent);
+    if (blocked) throw new DomainError('conflict', blocked);
+    const body: AppUpdateRefreshFile = { version: 1, requestedAt: new Date(now).toISOString(), requestedBy: by };
+    try {
+      writeInFolder(this.dir, APP_UPDATE_FILES.refresh, `${JSON.stringify(body, null, 2)}\n`);
+    } catch {
+      throw new HttpError(503, { error: 'unavailable', message: '確かめる依頼のファイルを書けませんでした。サーバーの更新の置き場（権限）を確認してください。' });
+    }
+    this.refreshSent = now;
     return this.respond(this.snapshot(), now);
   }
 }
@@ -388,8 +449,9 @@ export interface AppUpdateRouteDeps {
 }
 
 const requestBody = z.strictObject({ commit: z.string().max(64) });
+const refreshBody = z.strictObject({});
 
-/** GET /api/app-update and POST /api/app-update/request. Without the service, neither exists (404). */
+/** GET /api/app-update, POST /api/app-update/request and /refresh. Without the service, none exists (404). */
 export function registerAppUpdateRoutes(app: FastifyInstance, service: AppUpdateService | null, deps: AppUpdateRouteDeps): void {
   if (!service) return;
   const viewer = (request: FastifyRequest): User => {
@@ -414,5 +476,11 @@ export function registerAppUpdateRoutes(app: FastifyInstance, service: AppUpdate
     if (!HEX40.test(body.commit)) throw new DomainError('validation', 'コミットの形が正しくありません。再読み込みしてからやり直してください。');
     // The contract's limits (§3): an ID of 1 to 200 characters and a name of up to 200.
     return service.request(body.commit, { userId: user.id.slice(0, 200), name: user.displayName.slice(0, 200) });
+  });
+  // 今すぐ確かめる (§13): nothing of the app changes, so the password is not asked again (unlike the request).
+  app.post('/api/app-update/refresh', async (request): Promise<AppUpdateResponse> => {
+    const user = viewer(request);
+    deps.parse(refreshBody, request.body ?? {});
+    return service.refresh({ userId: user.id.slice(0, 200), name: user.displayName.slice(0, 200) });
   });
 }

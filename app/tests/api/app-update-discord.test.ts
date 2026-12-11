@@ -128,8 +128,10 @@ describe('who may use it', () => {
     for (const who of [setter, member]) {
       expect((await call(who.sessionToken, 'GET', '/api/app-update')).status).toBe(404);
       expect((await call(who.sessionToken, 'POST', '/api/app-update/request', { commit: MAIN })).status).toBe(404);
+      expect((await call(who.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(404);
     }
     expect(existsSync(requestFile())).toBe(false);
+    expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(false);
   });
 
   it('does not exist without the service', async () => {
@@ -217,6 +219,44 @@ describe('the request', () => {
     expect(refused.status).toBe(409);
     expect(refused.json.message).toBe('合成：main の CI がまだ終わっていません。');
     expect(existsSync(requestFile())).toBe(false);
+  });
+});
+
+describe('今すぐ確かめる', () => {
+  it('writes refresh.json for a master administrator without the password typed again, once a minute', async () => {
+    await start();
+    mkdirSync(dir);
+    put('available', available({ refreshRequests: true }));
+    const chair = await register(ctx, CHAIR, '21000001');
+    // The sign-in was a while ago: the password is not asked again (nothing of the app changes).
+    ctx.clock.now += 10 * 60_000;
+    put('available', available({ refreshRequests: true }));
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', { extra: 1 })).status).toBe(400);
+    const ok = await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {});
+    expect(ok.status).toBe(200);
+    const file = path.join(dir, APP_UPDATE_FILES.refresh);
+    const written = JSON.parse(readFileSync(file, 'utf8'));
+    expect(written).toMatchObject({ version: 1, requestedBy: { name: '合成 委員長' } });
+    expect(ok.json).toMatchObject({ refreshPending: true, canRefresh: false });
+    expect(existsSync(requestFile())).toBe(false);
+    // Again before the host took it, then within the minute.
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(409);
+    rmSync(file);
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(409);
+    ctx.clock.now += 61_000;
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {})).status).toBe(200);
+  });
+
+  it('is refused while the host does not take it', async () => {
+    await start();
+    mkdirSync(dir);
+    const chair = await register(ctx, CHAIR, '21000001');
+    ctx.clock.now += 10 * 60_000;
+    put('available', available());
+    const res = await call(chair.sessionToken, 'POST', '/api/app-update/refresh', {});
+    expect(res.status).toBe(409);
+    expect(res.json.message).toContain('まだ対応していません');
+    expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(false);
   });
 });
 

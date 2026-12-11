@@ -7,6 +7,9 @@
  * - status.json    written by the host only: how the last request went.
  * - available.json written by the host only (hourly and after each run): the version running, main's head, the
  *                  changes in between and whether the host would take it.
+ * - refresh.json   written by the app only (2026-12-11, §13): 今すぐ確かめる, a request that the host check main again
+ *                  now rather than at its next hourly check. The host takes it (and rewrites available.json); it
+ *                  changes nothing of the app. Only a host whose available.json says refreshRequests takes it.
  * A file that is missing (other than status.json before the first request), broken or of another shape counts as
  * 分からない: the button is not shown, and nothing is guessed to be fine.
  */
@@ -54,6 +57,10 @@ export const APP_UPDATE_LIMITS = {
   pollMs: 10_000,
   /** The result of a run is posted to Discord while it is younger than this (status.json stays until the next run). */
   noticeDays: 7,
+  /** 今すぐ確かめる: at most once in this long, and not this soon after the host's last check (the host skips it too). */
+  refreshGapMs: 60_000,
+  /** ...and the screen follows a check asked for this long (asking again every pollMs) before it gives up. */
+  refreshFollowMs: 3 * 60_000,
 } as const;
 
 export interface AppUpdateVersion {
@@ -83,6 +90,8 @@ export interface AppUpdateAvailable {
   rentalChanged: boolean;
   /** The service worker changes (sw.js or server/pwa/): a phone may keep the old screen until it is opened again. */
   swChanged: boolean;
+  /** The host takes refresh.json (今すぐ確かめる, §13). false for a host from before it (the key absent). */
+  refreshRequests: boolean;
 }
 
 /** status.json as read (its version field left out). */
@@ -109,6 +118,13 @@ export interface AppUpdateRequestFile {
   requestedBy: { userId: string; name: string };
 }
 
+/** refresh.json as the app writes it (§13). The host reads nothing of it but that it is there (and the name for its log). */
+export interface AppUpdateRefreshFile {
+  version: 1;
+  requestedAt: string;
+  requestedBy: { userId: string; name: string };
+}
+
 /** One of the three files: read, missing, or not readable as the contract says (with why). */
 export type AppUpdateFile<T> = { state: 'ok'; value: T } | { state: 'missing' } | { state: 'unreadable'; reason: string };
 
@@ -128,6 +144,12 @@ export interface AppUpdateResponse {
   canRequest: boolean;
   /** Why the button is not shown, in one sentence (null when it is). */
   blocked: string | null;
+  /** A refresh.json the host has not taken yet (今すぐ確かめる asked, the check not begun). */
+  refreshPending: boolean;
+  /** 今すぐ確かめる may be pressed now (the host takes it, and none of the reasons below holds). */
+  canRefresh: boolean;
+  /** Why it may not, in one sentence (null when it may). */
+  refreshBlocked: string | null;
 }
 
 /** POST /api/app-update/request: the commit the screen showed as main's head (the server checks it is still so). */

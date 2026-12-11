@@ -57,7 +57,7 @@ const statusOf = (phase: string, o: Record<string, unknown> = {}) => ({
   },
 });
 
-type State = 'idle' | 'pending' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden';
+type State = 'idle' | 'pending' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden' | 'checkable' | 'checking' | 'checked';
 type Sent = { path: string; body: Record<string, unknown> };
 
 /** A tiny stand-in for the server: the screen's answer follows `state.now`, set by the test. */
@@ -65,8 +65,26 @@ async function serve(page: Page, initial: State) {
   const state = { now: initial };
   const sent: Sent[] = [];
   const view = () => {
-    const base = { readAt: '2026-12-11T03:00:00.000Z', installed: true, available: available(), status: { state: 'missing' }, request: { state: 'missing' }, stale: false, canRequest: false, blocked: null as string | null };
+    const base = {
+      readAt: '2026-12-11T03:00:00.000Z',
+      installed: true,
+      available: available(),
+      status: { state: 'missing' },
+      request: { state: 'missing' },
+      stale: false,
+      canRequest: false,
+      blocked: null as string | null,
+      refreshPending: false,
+      canRefresh: false,
+      refreshBlocked: 'サーバーの道具が「今すぐ確かめる」にまだ対応していません（1 時間ごとに確かめています）。' as string | null,
+    };
     switch (state.now) {
+      case 'checkable':
+        return { ...base, available: available({ refreshRequests: true }), canRequest: true, canRefresh: true, refreshBlocked: null };
+      case 'checking':
+        return { ...base, available: available({ refreshRequests: true }), canRequest: true, refreshPending: true, refreshBlocked: '確かめる依頼を、サーバーの道具がまだ受け取っていません。' };
+      case 'checked':
+        return { ...base, available: available({ refreshRequests: true, checkedAt: '2026-12-11T03:00:15.000Z' }), canRequest: true, refreshBlocked: '今確かめたばかりです。1 分たってから押せます。' };
       case 'absent':
         return { ...base, installed: false, available: { state: 'missing' }, blocked: 'この機能はまだ置かれていません（サーバーに更新の道具が入っていません）。' };
       case 'blocked':
@@ -96,6 +114,11 @@ async function serve(page: Page, initial: State) {
       sent.push({ path, body });
       if (body.password !== '合成のパスワード-0001') return route.fulfill({ status: 401, json: { error: 'rejected', message: 'パスワードが正しくありません。' } });
       return route.fulfill({ json: { ok: true } });
+    }
+    if (path === '/api/app-update/refresh' && method === 'POST') {
+      sent.push({ path, body: request.postDataJSON() as Record<string, unknown> });
+      state.now = 'checking';
+      return route.fulfill({ json: view() });
     }
     if (path === '/api/app-update/request' && method === 'POST') {
       sent.push({ path, body: request.postDataJSON() as Record<string, unknown> });
@@ -168,6 +191,44 @@ test('a master checks the changes, types the password and follows the update to 
   await expect(last).toContainText('更新が終わりました');
   await expect(last).toContainText('合成 委員長');
   await expect(last).toContainText('app-20261210（aaaaaaa） → app-20261211（bbbbbbb）');
+});
+
+test('今すぐ確かめる asks the host to check main now, without the password, and follows it until the check is new', async ({ page }) => {
+  const { state, sent } = await serve(page, 'checkable');
+  await open(page);
+  const check = page.getByTestId('app-update-check-now');
+  await expect(check).toHaveText('今すぐ確かめる');
+  await expect(page.getByTestId('app-update-check')).toContainText('1 時間ごとに確かめています');
+  await check.click();
+  expect(sent).toEqual([{ path: '/api/app-update/refresh', body: {} }]);
+  await expect(check).toHaveText('確かめています…');
+  await expect(check).toBeDisabled();
+  await expect(page.getByTestId('app-update-check')).toContainText('10 秒ごとに読み込み直しています');
+  // The host took it and wrote a new list: the next reading ends it.
+  state.now = 'checked';
+  await page.clock.fastForward(10_000);
+  await expect(page.getByTestId('app-update-check-note')).toContainText('確かめ直しました');
+  await expect(check).toHaveText('今すぐ確かめる');
+  await expect(check).toBeDisabled();
+  await expect(page.getByTestId('app-update-check')).toContainText('今確かめたばかりです');
+  // The update's own button is as it was.
+  await expect(page.getByTestId('app-update-start')).toBeEnabled();
+});
+
+test('今すぐ確かめる says so when the host has not checked again after 3 minutes', async ({ page }) => {
+  await serve(page, 'checkable');
+  await open(page);
+  await page.getByTestId('app-update-check-now').click();
+  await expect(page.getByTestId('app-update-check-now')).toHaveText('確かめています…');
+  await page.clock.fastForward(190_000);
+  await expect(page.getByTestId('app-update-check-note')).toContainText('まだ確かめ直していません');
+});
+
+test('a host from before 今すぐ確かめる shows no button for it', async ({ page }) => {
+  await serve(page, 'idle');
+  await open(page);
+  await expect(page.getByTestId('app-update-start')).toBeVisible();
+  await expect(page.getByTestId('app-update-check')).toHaveCount(0);
 });
 
 test('without the host folder it only says the feature is not set up', async ({ page }) => {

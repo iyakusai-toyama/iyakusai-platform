@@ -1,0 +1,13 @@
+# 統合アプリの画面の［今すぐ確かめる］が確認の依頼（state/updates/refresh.json）を置いたら、新しい版の一覧を書き直す
+# （2026-12-11・app-update v1 §13）。本番の利用者の systemd（~/.config/systemd/user/）に置く。置き方は ops/updater/install.sh。
+# PathExists は「あるあいだ」起こす。道具（app_update.py refresh）は依頼を受け取ると state/ から消す。
+# 1 時間ごとの timer と同じ service を起こす（動いている間に置かれた依頼は、終わったあとにもう一度起こして受け取る）。
+[Unit]
+Description=Watch for a request to check for new versions from the iyakusai app
+
+[Path]
+PathExists=%h/app/state/updates/refresh.json
+Unit=iyakusai-app-update-refresh.service
+
+[Install]
+WantedBy=default.target

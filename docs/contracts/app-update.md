@@ -42,6 +42,7 @@
 | `request.json` | アプリだけ | ホスト（受け取ると state/ から消す） |
 | `status.json` | ホストだけ | アプリ |
 | `available.json` | ホストだけ | アプリ |
+| `refresh.json`（§13・2026-12-11） | アプリだけ | ホスト（受け取ると state/ から消す） |
 
 ## 3. `request.json`（アプリだけが書く）
 
@@ -139,6 +140,7 @@ accepted ─┬─> refused
 | `changes` | 今の版から main の先頭までの、main の first-parent のコミット（**新しい順・最大 200 件**）。GitHub のマージのコミットは PR 番号と PR の題、`題 (#123)` の形の件名は番号と題、ほかは `pr: null` と件名 |
 | `rentalChanged` | `app/src/rental-web/` が変わる（物品画面。貸出・返却の日を避ける注意に使う） |
 | `swChanged` | `app/src/pwa/sw.js` か `app/src/server/pwa/` が変わる（端末に古い画面が残りうる注意に使う） |
+| `refreshRequests` | この道具が確認の依頼（`refresh.json`・§13）を受け取る。`true` のときだけ、画面は［今すぐ確かめる］を出す（2026-12-11 に足した。無い一覧は `false` と読む） |
 
 - 書くとき：1 時間ごと（timer）、各回のあと、待っている間は見直すたび。入れ替えの途中（§8 の錠が取れない）は書かずに見送る。
 - GitHub に届かないときは、前に取った main で書き、`updatable: false`・`reason` に「GitHub から main を取れませんでした」。一度も取れていない家では書かない（ファイルが無い）。
@@ -201,3 +203,18 @@ accepted ─┬─> refused
 
 - この文書は app-update v1。ファイルの形を変えるときは `version` を上げ、両方の側を同じ PR か、古い版も読める形で出す。
 - v1 で作らないもの：戻すボタン（`kind: "rollback"`）、Bot（core）・WGE の更新。
+- 2026-12-11 に足したもの（v1 のまま。古い側と組み合わせても壊れない）：確認の依頼（§13）と、`available.json` の `refreshRequests`。
+
+## 13. 確認の依頼 `refresh.json`（画面の［今すぐ確かめる］・2026-12-11）
+
+新しい版の一覧は 1 時間ごとに書き直すので、マージした直後は最大 1 時間ほど「入る変更」に出ない。画面の［今すぐ確かめる］は、次の 1 時間を待たずに確かめ直すことを頼む。本番は何も変わらない（一覧を書き直すだけ）。
+
+```json
+{ "version": 1, "requestedAt": "2026-12-11T10:00:00.000Z", "requestedBy": { "userId": "discord-0001", "name": "表示名" } }
+```
+
+- **アプリだけが書く**。書き方は §2 と同じ（同じフォルダの一時ファイル → rename、`0600`）。押せるのはマスター管理者だけ。パスワードの入れ直しは求めない（本番が変わらないため）。アプリは、`available.json` の `refreshRequests` が `true` で、`refresh.json` が無く、更新の依頼（`request.json`）も進行中の回も無いときだけ書く。1 分に 1 回まで、直前の確認（`checkedAt`）から 1 分たつまでは書かない。
+- **ホストは中身を信じない**。あることだけを使う（名前は記録の 1 行に写すだけで、行を崩す文字は空白にする）。リンク・フォルダでもたどらずに消す（消せないフォルダは名前を変えてよける）。
+- ホストの systemd の path ユニット `iyakusai-app-update-refresh.path`（`PathExists`）が、1 時間ごとの timer と同じ `iyakusai-app-update-refresh.service`（`app_update.py refresh`）を起こす。
+- `refresh` は、`refresh.json` があれば**反映の錠を握ってから**消す（入れ替えの最中の `state/` を変えない。錠は最長 15 分待ち、取れなければ残して次に起こされたときに受け取る）。そのあと、直前の確認から 60 秒たっていなければ GitHub に問い合わせずに終わる。たっていれば今までの `refresh` と同じ（更新の回が動いていれば見送る＝回の最後に書き直される）。
+- アプリは、押したあと `checkedAt` が変わるまで（最長 3 分）10 秒ごとに読み直す。

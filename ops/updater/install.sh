@@ -6,7 +6,7 @@
 #       root で：app_update.py を道具の置き場 DIR（ops/vps の道具と同じフォルダ）へ置く（前の版は .bak-<日付> に控える）
 #   sh install.sh units --tool-dir DIR [--dry-run]
 #       本番の利用者で：ユニットの雛形の @TOOL_DIR@ を DIR で埋めて ~/.config/systemd/user/ に置き、
-#       依頼の見張り（path）と一覧の timer を有効にする
+#       依頼の見張り（path）・確認の依頼の見張り（path。画面の［今すぐ確かめる］）と一覧の timer を有効にする
 #   sh install.sh uninstall [--dry-run]
 #       本番の利用者で：path と timer を止めてユニットを外す（記録・キット・state/updates・道具の置き場の app_update.py は残す）
 #
@@ -16,8 +16,8 @@ set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 UNIT_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-UNITS="iyakusai-app-update.path iyakusai-app-update.service iyakusai-app-update-refresh.service iyakusai-app-update-refresh.timer"
-ENABLE="iyakusai-app-update.path iyakusai-app-update-refresh.timer"
+UNITS="iyakusai-app-update.path iyakusai-app-update.service iyakusai-app-update-refresh.path iyakusai-app-update-refresh.service iyakusai-app-update-refresh.timer"
+ENABLE="iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer"
 STAMP=$(date +%Y%m%d)
 
 usage() { echo "使い方: sh install.sh tool|units --tool-dir <道具の置き場> [--dry-run] / sh install.sh uninstall [--dry-run]" >&2; exit 2; }
