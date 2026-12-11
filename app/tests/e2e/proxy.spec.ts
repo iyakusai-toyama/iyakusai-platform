@@ -1,4 +1,4 @@
-import { expect, openThread, test } from './fixtures.js';
+import { expect, test } from './fixtures.js';
 
 // Synthetic trusted-proxy smoke: the browser talks to the local test-only proxy
 // harness (tests/e2e/proxy-harness.mjs), which supplies the identity header.
@@ -20,7 +20,10 @@ async function expectNoDemoControls(page: import('@playwright/test').Page) {
 test.describe('mapped editor', () => {
   test.use(as('editor-a@idp.example'));
 
-  test('sees the authenticated user, only permitted mailboxes, and can add a note', async ({ page }) => {
+  // This mode has no mail (app/docs/requirements.md H-R05, 2026-12-04): the proxy's user carries no per-request check of
+  // being a current committee member, so the mail lists are refused (403) even with an edit grant. The same is checked
+  // for every mapped user and every mail path in tests/api/proxy-auth.test.ts.
+  test('sees the authenticated user and no mail: the mail lists are refused without a member check', async ({ page }) => {
     await page.goto('/#/all');
     await expect(page.getByTestId('proxy-auth-banner')).toContainText('合成データ');
     await expect(page.getByTestId('proxy-auth-banner')).toContainText('送信もできません');
@@ -28,17 +31,14 @@ test.describe('mapped editor', () => {
     await expectNoDemoControls(page);
 
     const sidebar = page.getByRole('navigation', { name: '受信箱' });
-    await expect(sidebar).toContainText('サポート窓口');
-    await expect(sidebar).toContainText('営業窓口');
-    await expect(sidebar).not.toContainText('請求窓口');
-
-    await openThread(page, '見積もりの依頼');
-    const card = page.locator('article.receipt').first();
-    const note = `プロキシ経由の合成メモ ${Date.now()}`;
-    await card.getByRole('textbox', { name: '内部メモ' }).fill(note);
-    await card.getByRole('button', { name: 'メモを追加' }).click();
-    await expect(card.locator('.note-body').filter({ hasText: note })).toBeVisible();
-    await expect(card.locator('.note').filter({ hasText: note }).locator('.note-meta')).toContainText('編集担当A');
+    await expect(sidebar).toContainText('受信箱を読み込めませんでした: 現役委員であることを確認できません。');
+    await expect(sidebar.locator('[data-mailbox-id]')).toHaveCount(0);
+    await expect(page.locator('button.thread')).toHaveCount(0);
+    for (const url of ['/api/mailboxes', '/api/threads', '/api/labels']) {
+      const res = await page.request.get(url);
+      expect(res.status(), url).toBe(403);
+      expect(await res.json(), url).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
+    }
   });
 });
 
