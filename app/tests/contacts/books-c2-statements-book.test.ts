@@ -48,6 +48,9 @@ async function demoApp() {
   const seed = await seedState();
   const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, T0, { bookVersion: '2' })!;
   const books = demo.ledger;
+  // The demo's own statement (statements/demo.ts) is taken back: each test starts from an empty statement.
+  const seeded = new StatementsStore(books);
+  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
