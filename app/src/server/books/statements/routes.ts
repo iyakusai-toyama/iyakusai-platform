@@ -21,9 +21,10 @@ import {
 import { PAYMENT_LIMITS } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
-import { lineKey, lineLinks, type LedgerStore } from '../ledger/index.js';
+import { CashStore } from '../cash/store.js';
+import { bookMode, lineKey, lineLinks, LedgerStore, moneyBalance } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
-import { openStatements } from './access.js';
+import { openStatements, STATEMENTS_FEATURE } from './access.js';
 import { lineStatuses, type LineStatus } from './state.js';
 import { StatementsStore, type NewStatementLine, type StatementLineRow } from './store.js';
 
@@ -81,6 +82,18 @@ const emptyCounts = (): Record<StatementLineState, number> => ({ open: 0, booked
 export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
   const statements = new StatementsStore(ctx.store);
+
+  // The 未処理 lines of every account, for 口座's tab and やること (A-3): 0 while the part is off or before the switch.
+  ctx.addSummaryCount('statements', () => {
+    try {
+      if (!ctx.featureOn(STATEMENTS_FEATURE) || bookMode(ctx.store) !== 'ledger') return 0;
+      const lines = statements.liveLines();
+      const statuses = lineStatuses(LedgerStore.of(ctx.store), statements, lines);
+      return lines.filter((l) => statuses.get(l.id)!.state === 'open').length;
+    } catch {
+      return 0;
+    }
+  });
 
   ctx.addHistoryText((h) => {
     if (h.subject !== 'stmt_import' && h.subject !== 'stmt_line') return null;
@@ -214,17 +227,21 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const { ledger } = open(request, 'viewer');
     const lines = statements.liveLines();
     const statuses = lineStatuses(ledger, statements, lines);
-    const byAccount = new Map<string, { counts: Record<StatementLineState, number>; firstDate: string | null; lastDate: string | null }>();
+    type Entry = { counts: Record<StatementLineState, number>; firstDate: string | null; lastDate: string | null; lastBalance: { date: string; balanceYen: number } | null };
+    const byAccount = new Map<string, Entry>();
     const doneByImport = new Set<string>();
+    // Oldest first (the bank's order): the last line with a balance is the statement's balance.
     for (const l of lines) {
       const status = statuses.get(l.id)!;
-      const entry = byAccount.get(l.accountId) ?? { counts: emptyCounts(), firstDate: null, lastDate: null };
+      const entry: Entry = byAccount.get(l.accountId) ?? { counts: emptyCounts(), firstDate: null, lastDate: null, lastBalance: null };
       entry.counts[status.state] += 1;
       if (entry.firstDate === null || l.date < entry.firstDate) entry.firstDate = l.date;
       if (entry.lastDate === null || l.date > entry.lastDate) entry.lastDate = l.date;
+      if (l.balanceYen !== null) entry.lastBalance = { date: l.date, balanceYen: l.balanceYen };
       byAccount.set(l.accountId, entry);
       if (l.excludedAt || status.own) doneByImport.add(l.importId);
     }
+    const cashIds = new Set(new CashStore(ctx.store).cashAccountIds());
     const lastImport = statements.lastImportAt();
     const accounts: StatementAccountView[] = ctx.store
       .accounts()
@@ -239,6 +256,8 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
           firstDate: entry?.firstDate ?? null,
           lastDate: entry?.lastDate ?? null,
           lastImportAt: lastImport.get(a.id) ?? null,
+          cash: cashIds.has(a.id),
+          statementBalance: entry?.lastBalance ? { ...entry.lastBalance, bookYen: moneyBalance(ledger, a.id, entry.lastBalance.date) } : null,
         };
       });
     const imports: StatementImportView[] = statements.imports(STATEMENT_LIMITS.imports).map((i) => ({
