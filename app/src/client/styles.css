@@ -1190,15 +1190,28 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 }
 /* Wider lists: the status buttons sit on one line at the bottom right, beside the details. Five buttons since
    未確認 (2026-12-04) take about 308px; wrapped to two lines they grew upwards over the deadline and the row
-   above (2026-12-05), so they do not wrap and the details keep 324px clear. A one-line detail is as tall as the
-   buttons (30px), centred beside them, so the buttons stay below the title line. */
+   above (2026-12-05), so they do not wrap and the details keep 320px clear (308px and a 12px gap).
+   2026-12-11: the row is the title line and one line of details as tall as the buttons, 63px with 28px buttons
+   (75px or 87px since 2026-12-05, 66px on 2026-12-01 with the buttons over the deadline), so seven rows fit the
+   first screen of 1440×900 again. The details are one line high whatever their length or the fonts: 担当 comes
+   first, the other departments last, shortened with … to the room left; an item that does not fit on the line
+   wraps below it and is not shown (the detail has everything). Nothing is cut under the buttons. With a coarse
+   pointer the buttons are 44px (§5) and the details line is as tall, so they stay clear of the title line too. */
 @container (min-width: 600px) {
-  .task-row.has-buttons > .row-open > :not(.row-line) { padding-right: 324px; min-height: 30px; align-content: center; }
-  .task-row.has-buttons > .status-buttons { position: absolute; right: 12px; bottom: 10px; padding: 0; flex-wrap: nowrap; }
+  .task-row.has-buttons { --row-status-h: 28px; }
+  .task-row.has-buttons > .row-open { padding-block: 7px 5px; gap: 2px; }
+  .task-row.has-buttons > .row-open > :not(.row-line) { margin-right: 320px; height: var(--row-status-h); line-height: var(--row-status-h); overflow: hidden; }
+  .task-row.has-buttons > .row-open > .row-meta { align-content: flex-start; }
+  .task-row.has-buttons > .row-open > .row-meta > .row-assignee { order: -1; }
+  .task-row.has-buttons > .row-open > .row-meta > .row-departments { order: 1; flex: 1 1 0; min-width: 3em; max-width: max-content; }
+  .task-row.has-buttons > .status-buttons { position: absolute; right: 12px; bottom: 5px; padding: 0; flex-wrap: nowrap; }
+  .task-row.has-buttons > .status-buttons > .status-button { min-height: var(--row-status-h); }
   .task-row.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
-  .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
+  .task-row.has-buttons:has(.task-reopen) > .row-open,
+  .task-row.has-buttons:has(> .task-row-error) > .row-open { padding-block: 10px; gap: 3px; }
+  .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line),
+  .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { margin-right: 0; height: auto; line-height: inherit; overflow: visible; }
   .task-row.has-buttons:has(> .task-row-error) > .status-buttons { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
-  .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { padding-right: 0; min-height: 0; }
   /* While a status saves, the pressed button shows it at once and the buttons are disabled; 保存中… is read
      out but takes no room on the line (squeezed in, it wrapped the buttons over the title). */
   .task-row.has-buttons:not(:has(> .task-row-error)) > .status-buttons:not(:has(.task-done-confirm, .status, .task-reopen)) > .hint { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
@@ -1562,6 +1575,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .task-draft-others button, .task-draft-reqs > summary, .task-draft-sources > summary, .task-draft-tags > summary, .task-draft-include label { min-height: 44px; }
   .link-button { display: inline-flex; align-items: center; }
   .status-button { min-height: 44px; }
+  .task-row.has-buttons { --row-status-h: 44px; }
   .label-toggle, .label-suggest { min-height: 44px; }
   .row-open { min-height: 44px; }
 }
