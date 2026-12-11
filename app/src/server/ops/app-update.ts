@@ -412,6 +412,7 @@ export function registerAppUpdateRoutes(app: FastifyInstance, service: AppUpdate
       throw new HttpError(401, { error: APP_UPDATE_REAUTH_REQUIRED, message: '更新するには、パスワードをもう一度入力してください。' });
     }
     if (!HEX40.test(body.commit)) throw new DomainError('validation', 'コミットの形が正しくありません。再読み込みしてからやり直してください。');
-    return service.request(body.commit, { userId: user.id, name: user.displayName });
+    // The contract's limits (§3): an ID of 1 to 200 characters and a name of up to 200.
+    return service.request(body.commit, { userId: user.id.slice(0, 200), name: user.displayName.slice(0, 200) });
   });
 }
