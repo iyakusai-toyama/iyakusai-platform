@@ -4,8 +4,11 @@ import { api, apiForm, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims';
-import { OwnRefund, RefundAccountForm, refundText } from './claims/RefundAccount';
-import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, ReceiptPicker, Receipts, todayInJapan, YearSelect } from './common';
+import { ClaimReceiptPicker } from './claims/ClaimReceiptPicker';
+import { ClaimRefund } from './claims/ClaimRefund';
+import { claimRuleText } from './claims/claimRule';
+import { RefundAccountForm, refundText } from './claims/RefundAccount';
+import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
 
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
 // 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
@@ -23,6 +26,8 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   /** 返金先と総合振込 (担当 A): shown only while 会計の設定 switches it on. */
   const refundOn = me.features?.[CLAIMS_REFUND_FEATURE] === true;
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
+  // [返金先] pressed while a claim is being written (2026-12-12): the form's own 返金先 opens, so what was typed stays.
+  const [refundAsk, setRefundAsk] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   // After a claim of 確認待ち is approved or sent back, the next one opens in its place (2026-12-03): what was decided,
   // how many are left, and the way back to the one decided, shown above the opened claim (on a phone the list's head
@@ -159,6 +164,8 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           {back}
           <ClaimForm
             showRefund={refundOn}
+            refundAsk={refundAsk}
+            rule={claimRuleText(me.fiscalYear, me.fiscalStartMonth)}
             key={pane.kind === 'edit' ? pane.claim.id : 'new'}
             editing={pane.kind === 'edit' ? pane.claim : null}
             accounts={data.accounts}
@@ -229,7 +236,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
             立替精算を申請する
           </button>
           {refundOn && (
-            <button type="button" className="secondary" onClick={() => open({ kind: 'refund' })} data-testid="claim-refund">
+            <button type="button" className="secondary" onClick={() => (pane.kind === 'new' || pane.kind === 'edit' ? setRefundAsk((n) => n + 1) : open({ kind: 'refund' }))} data-testid="claim-refund">
               返金先
             </button>
           )}
@@ -274,9 +281,15 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
 }
 
 // ---- the form (a new claim, or one sent back to fix)
+// The order (2026-12-12, 見直し R6・§5.3 (d)): the year's closing and the payday in one line, the receipts (the camera
+// first on a phone, with small pictures), then 金額・払った日・払った先 read off the receipt, 何を, 部局, 科目, and
+// 返金先 (registered here when there is none). Before, the receipts were last and a member without 返金先 was sent to
+// another screen.
 
 function ClaimForm({
   showRefund,
+  refundAsk,
+  rule,
   editing,
   accounts,
   departments,
@@ -286,6 +299,10 @@ function ClaimForm({
 }: {
   /** 返金先と総合振込 (担当 A) is switched on: the form shows the member's own way of taking the money. */
   showRefund: boolean;
+  /** Counts the presses of [返金先] at the top of the screen while this form is open (the form's 返金先 opens). */
+  refundAsk: number;
+  /** The year's closing and the payday (claims/claimRule.ts). */
+  rule: string;
   editing: ClaimView | null;
   accounts: AccountView[];
   departments: string[];
@@ -304,6 +321,7 @@ function ClaimForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const [token] = useState(newClientToken);
+  const refundStep = useRef<(() => Promise<boolean>) | null>(null);
   const amountYen = parseYen(amount);
   const needsPreapproval = amountYen !== null && amountYen > preapprovalAboveYen;
   // Accounts in 弥生 are grouped (事務費用 › 消耗品費…): the list shows the name and the 補助科目.
@@ -320,6 +338,12 @@ function ClaimForm({
     }
     setBusy(true);
     setError(null);
+    // 返金先 typed or changed in the form is saved first: a refused save leaves the claim unsent and everything typed.
+    if (refundStep.current && !(await refundStep.current())) {
+      setError({ message: '返金先を保存できませんでした。返金先の欄を確認してください（申請はまだ送信していません）。', field: null });
+      setBusy(false);
+      return;
+    }
     const claim = { spentOn, amountYen, payee, purpose, department, accountId: accountId || null, preapproval: needsPreapproval ? preapproval : '' };
     let saved: ClaimView;
     try {
@@ -357,21 +381,30 @@ function ClaimForm({
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="claim-form">
       <h2>{editing ? `${editing.number} を修正して再提出` : '立替精算を申請する'}</h2>
+      <p className="status info claim-rule" data-testid="claim-rule">
+        {rule}
+      </p>
       {editing?.state === 'rejected' && editing.note && (
         <p className="status warning" role="note">
           差し戻しの理由: {editing.note}
         </p>
       )}
-      <label>
-        払った日
-        <input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} required aria-invalid={error?.field === 'spentOn'} />
-      </label>
-      {fieldError('spentOn')}
+      <ClaimReceiptPicker
+        files={files}
+        onFiles={setFiles}
+        max={Math.max(0, BOOKS_LIMITS.receipts - (editing?.receipts.length ?? 0))}
+        hint={editing ? '添付済みの領収書はそのまま残ります。追加するものだけ選んでください。' : undefined}
+      />
       <label>
         金額（円）
         <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={error?.field === 'amountYen'} data-testid="claim-amount" />
       </label>
       {fieldError('amountYen')}
+      <label>
+        払った日
+        <input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} required aria-invalid={error?.field === 'spentOn'} />
+      </label>
+      {fieldError('spentOn')}
       <label>
         払った先（店・サービス）
         <input type="text" value={payee} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setPayee(e.target.value)} required aria-invalid={error?.field === 'payee'} data-testid="claim-payee" />
@@ -421,14 +454,7 @@ function ClaimForm({
           {fieldError('preapproval')}
         </>
       )}
-      {showRefund && <OwnRefund />}
-      <ReceiptPicker
-        files={files}
-        onFiles={setFiles}
-        max={Math.max(0, BOOKS_LIMITS.receipts - (editing?.receipts.length ?? 0))}
-        hint={editing ? '付いている領収書はそのまま残ります。追加するものだけ選んでください。' : undefined}
-        testId="claim-files"
-      />
+      {showRefund && <ClaimRefund stepRef={refundStep} ask={refundAsk} disabled={busy} />}
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
