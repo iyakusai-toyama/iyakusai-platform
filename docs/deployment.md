@@ -113,7 +113,7 @@ services:
 | `line.json` | LINE 公式アカウント（`mailbox.json` と同じフォルダ）。あれば LINE をメールの画面に出す。`send` とチャネルのアクセストークンが無ければ読むだけ。Bot からの返信（`discord`）は `"auth": "signed"`（svc-auth/v1、鍵 32 バイト以上）にする |
 | `books-sheets.json` | 会計のマスターシート（`mailbox.json` と同じフォルダ。任意）。あれば帳簿の写しをスプレッドシートに書く。下の「会計のマスターシート」 |
 | `books-sheets-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。所有者だけが読める権限 600） |
-| `availability.json` | 空き具合（委員の Google カレンダーの「予定あり」。`mailbox.json` と同じフォルダ。任意）。あれば設定 →「空き具合の共有」と、担当の欄・カレンダーの表示が出る。下の「空き具合」 |
+| `availability.json` | 空き具合（委員の Google カレンダーの「予定あり」。`mailbox.json` と同じフォルダ。任意）。あれば設定 →「スケジュールの共有」と、担当の欄・カレンダーの表示が出る。下の「空き具合」 |
 | `availability-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。会計のマスターシートと同じ鍵でもよい。権限 600） |
 | `bank.json` | 銀行の連携（GMOあおぞらネット銀行 API。`mailbox.json` と同じフォルダ。任意）。あれば設定の画面から銀行とつなげる。下の「銀行の連携」 |
 | `bank-client-secret`・`bank-token.key` | 上のクライアントシークレット（銀行の画面の値を 1 行）と、トークンを暗号化する鍵（32 バイト以上の乱数）。名前は例。どちらも権限 600 |
@@ -182,7 +182,7 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 空き具合（[app/docs/availability.md](../app/docs/availability.md)）を使うとき：
 
 1. Google Cloud のプロジェクトで Google Calendar API を有効にする（会計のマスターシートと同じプロジェクト・同じサービスアカウントでよい）。サービスアカウントにほかの権限は付けない。
-2. `availability.json` を置いてアプリを再起動する。委員は設定 →「空き具合の共有」で、自分のカレンダーをサービスアカウントのアドレスに「予定の表示（時間枠のみ、詳細は非表示）」で共有してからつなぐ。
+2. `availability.json` を置いてアプリを再起動する。委員は設定 →「スケジュールの共有」で、自分のカレンダーをサービスアカウントのアドレスに「予定の表示（時間枠のみ、詳細は非表示）」で共有してからつなぐ。
 3. アプリのコンテナから `oauth2.googleapis.com` と `www.googleapis.com` へ HTTPS で出られること（外への通信を絞っている環境では足す）。
 
 ```json

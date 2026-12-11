@@ -13,7 +13,7 @@ import { LoadStatus } from '../LoadStatus';
 import { forgetAvailability } from './useAvailability';
 import './availability.css';
 
-// 設定 › 空き具合の共有 (2026-11-20): the signed-in member connects their own Google calendar, chooses who may see the
+// 設定 › スケジュールの共有 (2026-11-20; named 空き具合の共有 until 2026-12-11): the signed-in member connects their own Google calendar, chooses who may see the
 // busy periods and how coarse, or stops. Connecting is three steps: share the calendar with the committee's account
 // in Google, type the calendar's ID here and get a time, put an event at that time in Google and press 確かめる.
 // A server without the feature answers enabled: false: the part leaves the list.
@@ -50,7 +50,7 @@ export function AvailabilityPanel({ onAvailable }: { onAvailable?: (available: b
 
   return (
     <section className="admin avail-settings" aria-labelledby="avail-title" data-testid="availability-settings">
-      <h3 id="avail-title">空き具合の共有</h3>
+      <h3 id="avail-title">スケジュールの共有</h3>
       <p className="hint">
         自分の Google カレンダーの「予定あり」の時間だけを、タスクの担当を選ぶ欄とカレンダーに表示します。予定の題名・場所・メモはアプリに入りません。
       </p>
@@ -272,7 +272,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
         <div className="actions">
           <p className="hint">アプリから空き具合が消えます。もう一度つなぐときは、確認の手順からやり直しです。Google カレンダーの共有も解除してください。</p>
           <button type="button" className="danger" disabled={busy} onClick={() => void run('DELETE', ME, undefined, '共有を停止しました。Google カレンダーの共有も解除してください。')} data-testid="availability-disconnect">
-            空き具合の共有を停止
+            スケジュールの共有を停止
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
             続ける
@@ -280,7 +280,7 @@ function Connected({ me, onChanged }: { me: AvailabilityMeResponse; onChanged: C
         </div>
       ) : (
         <button type="button" className="secondary" onClick={() => setConfirming(true)}>
-          空き具合の共有を停止…
+          スケジュールの共有を停止…
         </button>
       )}
     </div>
