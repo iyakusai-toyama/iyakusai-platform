@@ -124,11 +124,16 @@ export interface StatementLineView {
   version: number;
   excluded: { at: string; byName: string; note: string } | null;
   /**
-   * How the bank line is tied to the book: from this line (`via` statement, `sameLine`), from 入金確認's deposit of the
-   * same bank line (`via` payments_deposit), or from another account's line with the same key (a statement without a
-   * balance column can repeat a line in two accounts: `sameLine` false).
+   * How the bank line is tied to the book (登録済み): from this line (`via` statement, `sameLine` true), or from
+   * 入金確認's deposit of the same bank line (`via` payments_deposit).
    */
   booked: { via: 'statement' | 'payments_deposit'; sameLine: boolean; txs: { id: string; number: string }[]; note: string; at: string; byName: string } | null;
+  /**
+   * Another account's line with the same key is tied to the book (a statement without a balance column can repeat a
+   * line in two accounts, or the statement went into the wrong account). This line stays 未処理 and cannot be tied: it
+   * can be set aside, or its import taken back.
+   */
+  conflict: { lineId: string; accountId: string | null; accountName: string } | null;
 }
 
 /** GET /api/books/ledger/statements/lines?accountId=…&state=…: one account's lines, oldest first. */
@@ -169,4 +174,108 @@ export interface StatementImportView {
 export interface StatementsOverview {
   accounts: StatementAccountView[];
   imports: StatementImportView[];
+}
+
+// ---- 候補と登録・照合 (A-2a) ---------------------------------------------------------------------------
+
+/**
+ * How far candidates reach (AI の案): an existing transaction within a day of the line (並走中に弥生から入ったものは日が
+ * ずれることがある), a 証憑 within a week, and how many of each kind are offered.
+ */
+export const STATEMENT_CANDIDATE_LIMITS = {
+  txDays: 1,
+  fileboxDays: 7,
+  txs: 5,
+  fileboxes: 3,
+  /** Earlier lines of the same 摘要 looked at for 前例 (newest first). */
+  precedentLines: 30,
+  /** Open lines one candidates answer covers (oldest first). */
+  lines: 200,
+  /** Lines registered together (まとめて登録). */
+  register: 50,
+} as const;
+
+/** The tag (札) a candidate shows: where it came from. Stronger first (AI の案). */
+export const STATEMENT_CANDIDATE_SOURCES = ['match', 'filebox', 'precedent', 'rule'] as const;
+export type StatementCandidateSource = (typeof STATEMENT_CANDIDATE_SOURCES)[number];
+export const STATEMENT_CANDIDATE_SOURCE_LABELS: Record<StatementCandidateSource, string> = { match: '照合', filebox: '証憑', precedent: '前例', rule: 'ルール' };
+
+/** The note of a line marked as booked in 弥生 (並走中。入金確認の「別に記帳済み」と同じ扱い). */
+export const STATEMENT_YAYOI_NOTE = '弥生で記帳済み';
+
+export interface StatementCandidateTx {
+  id: string;
+  number: string;
+  date: string;
+  kind: 'income' | 'expense' | 'move';
+  amountYen: number;
+  counterparty: string;
+  memo: string;
+  /** The 科目 (収入・支出) or, for a move, the other account. */
+  title: string;
+  /** Where it came from (手入力・弥生から・立替精算…). */
+  sourceLabel: string;
+}
+
+export type StatementCandidate =
+  /** Tie the line to these existing transactions (one, or several of one source on one day adding up to it). */
+  | { kind: 'tx'; source: 'match'; txs: StatementCandidateTx[]; dayDiff: number; reasons: string[] }
+  /** The other side of a move between two accounts, tied to the other account's line already: mark this line with `note`. */
+  | { kind: 'transfer'; source: 'match'; tx: StatementCandidateTx; note: string; reasons: string[] }
+  /** 入金確認's deposit of the same bank line, confirmed against an invoice and not in the books yet: book it from here. */
+  | { kind: 'deposit'; source: 'match'; depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null; reasons: string[] }
+  /** An open 証憑 of the same amount near the day: register the line and attach it. */
+  | { kind: 'filebox'; source: 'filebox'; fileboxId: string; no: number; version: number; date: string | null; partner: string; memo: string; dayDiff: number }
+  /** The 科目・相手先・部局 of the latest line of the same 摘要 registered before. */
+  | { kind: 'precedent'; source: 'precedent'; categoryId: string; categoryName: string; counterparty: string; department: string; fromNumber: string; fromDate: string }
+  /** A rule of the settings (A-4): a candidate only, never registered without a person. */
+  | { kind: 'rule'; source: 'rule'; name: string; categoryId: string | null; counterparty: string; department: string };
+
+/** The values the screen starts the 登録 form with (from the 前例, else a rule, else a 証憑); never written by itself. */
+export interface StatementDraft {
+  kind: 'income' | 'expense';
+  categoryId: string | null;
+  counterparty: string;
+  memo: string;
+  department: string;
+  fileboxId: string | null;
+}
+
+export interface StatementLineCandidates {
+  lineId: string;
+  version: number;
+  candidates: StatementCandidate[];
+  draft: StatementDraft;
+}
+
+/** GET /api/books/ledger/statements/candidates?accountId=…(&lineId=…): the open lines' candidates, oldest first. */
+export interface StatementCandidatesResponse {
+  accountId: string;
+  lines: StatementLineCandidates[];
+  /** More open lines than STATEMENT_CANDIDATE_LIMITS.lines: the newest are left for the next call. */
+  truncated: boolean;
+}
+
+/** One line of POST /api/books/ledger/statements/register: the values the person checked. */
+export interface StatementRegisterItem {
+  lineId: string;
+  expectedVersion: number;
+  /** 収入・支出 (by the line's way): the 科目. Leave it out for a move. */
+  categoryId?: string | null;
+  /** A move between this account and another (現金の引き出し・口座の間の振替): the other account. */
+  otherAccountId?: string | null;
+  counterparty: string;
+  memo: string;
+  department: string;
+  /** 発生日 when it is not the day of the line (収入・支出 only). */
+  accrualDate?: string | null;
+  /** A 証憑 to attach once registered (its version as the screen read it). */
+  fileboxId?: string | null;
+  fileboxVersion?: number | null;
+}
+
+export interface StatementRegisterResponse {
+  registered: { lineId: string; txId: string; number: string }[];
+  /** 証憑 that could not be attached (the registration stays): why, for each. */
+  fileboxFailed: { lineId: string; fileboxId: string; message: string }[];
 }
