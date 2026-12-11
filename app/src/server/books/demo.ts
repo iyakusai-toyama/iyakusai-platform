@@ -3,6 +3,7 @@ import type { User } from '../domain/types.js';
 import { setAccountNote } from './accounts/notes.js';
 import { seedClaimsDemo } from './claims/demo.js';
 import { seedFileboxDemo } from './filebox/demo.js';
+import { seedStatementsDemo } from './statements/demo.js';
 import type { BooksStore } from './store.js';
 import { entryJournal } from './views.js';
 
@@ -27,6 +28,7 @@ export type BooksDemoSeed = (store: BooksStore, demo: BooksDemoContext) => void;
 const BOOKS_DEMO_SEEDS: readonly BooksDemoSeed[] = [
   seedClaimsDemo, // 立替精算 (claims/demo.ts)
   seedFileboxDemo, // 証憑 (filebox/demo.ts)
+  seedStatementsDemo, // 口座：明細から記帳 (statements/demo.ts)
 ];
 
 /** 科目の説明 of some accounts (accounts/notes.ts): made-up examples of what each is for. */

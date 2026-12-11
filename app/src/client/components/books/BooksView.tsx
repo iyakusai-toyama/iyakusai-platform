@@ -113,6 +113,9 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => <TodoSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} onChanged={p.onChanged} />,
   },
   { key: 'accounts', label: '口座', mode: 'ledger', group: 'work', description: '口座（銀行・現金）ごとの残高を見て、現金の出し入れと実査をします。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
+  // 明細から記帳 (2026-12-12, A-3): a step of 口座 (no tab of its own) — 口座's tab carries its 未処理 count, and
+  // やること links #/books/statements, which opens 口座 at the statement.
+  { key: 'statements', label: '明細', mode: 'ledger', feature: 'statements', tab: 'accounts', group: 'work', description: '銀行の明細を取り込み、1 行ずつ帳簿に登録・照合します。', visible: (me) => me.canView, count: (s) => s.sectionCounts.statements ?? 0, countMeaning: '未処理の明細', countLabel: '未処理', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} focus="statements" /> },
   { key: 'filebox', label: '証憑', feature: 'filebox', group: 'work', description: '領収書・請求書の写真をアップロードしておき、帳簿に付けます。', visible: (me) => me.canView || me.canFilebox === true, count: (s) => s.sectionCounts.filebox ?? 0, countMeaning: '未処理の証憑', countLabel: '未処理', render: (p) => <FileboxSection me={p.me} onChanged={p.onChanged} /> },
   { key: 'claims', label: '立替精算', group: 'work', description: '委員が立て替えて払った分の申請を確認して、返金します。', visible: () => true, count: (s) => s.claimsWaiting, countMeaning: '確認待ちの立替精算', countLabel: '確認待ち', render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   {
