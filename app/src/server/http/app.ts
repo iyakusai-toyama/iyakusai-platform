@@ -926,13 +926,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clock,
     parse,
   });
-  // 機能の設定 (2026-12-11, ops/feature-settings-routes.ts): the access administrators see and change the values, as they
-  // grant the official LINE's sending (only stricter than the files' values). To leave the changes to the master
-  // administrators only, `canEdit` becomes isMasterManager. Not behind the mail's password re-entry (the grants' screen
-  // is not either). The calendar check uses スケジュールの共有's own source.
+  // 機能の設定 (2026-12-11, ops/feature-settings-routes.ts): the access administrators see the values; only the master
+  // administrators change them, as the external deadlines of 期限と見張り above (shortening the recordings and adding a
+  // sender cannot be undone from the screen). To let every access administrator change them, `canEdit` becomes
+  // `(user) => user.canManageAccess`. Not behind the mail's password re-entry (the grants' screen is not either). The
+  // calendar check uses スケジュールの共有's own source.
   registerFeatureSettingsRoutes(app, options.featureSettings ?? null, {
     viewer: opsViewer,
-    canEdit: (user) => user.canManageAccess,
+    canEdit: isMasterManager,
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,
