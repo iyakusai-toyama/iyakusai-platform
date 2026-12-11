@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, accountTitle, oneLine } from '../../../shared/books.js';
 import {
@@ -19,10 +19,12 @@ import {
   type StatementsOverview,
 } from '../../../shared/books-statements.js';
 import { PAYMENT_LIMITS } from '../../../shared/payments.js';
-import { DomainError, notFound, type User } from '../../domain/types.js';
+import { DomainError, notFound } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
-import { bookMode, LedgerRefused, LedgerStore, lineKey, lineLinks, type LineLinkView } from '../ledger/index.js';
+import { lineKey, lineLinks, type LedgerStore } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
+import { openStatements } from './access.js';
+import { lineStatuses, type LineStatus } from './state.js';
 import { StatementsStore, type NewStatementLine, type StatementLineRow } from './store.js';
 
 // 口座：明細から記帳 (第 2 弾 A-1, 2026-12-12, 要件 C), after the switch to the single-entry book (版 '2'). The routes
@@ -33,15 +35,13 @@ import { StatementsStore, type NewStatementLine, type StatementLineRow } from '.
 //   and money out. The preview and the import send the same rows; the import is written only when its plan is the one
 //   previewed (planToken), in one SQLite transaction. A line already in the account (the same key) is not added again.
 // - Each line has the key the book ties bank lines by (ledger/line-key.ts), the one 入金確認's deposits have: a line is
-//   登録済み as soon as the book has a live link of its key, whichever import made it (入金から記帳, its mark, or
-//   this account's line), the same rule as the write gate (ledger/write.ts refuses a second link of the key). So the
-//   same bank line imported by 入金確認 and here is counted and tied once. 対象外 is this part's own mark, kept with a
-//   note and put back on request; a line in the books cannot be set aside.
+//   登録済み when the book has a live link of its key from the line itself or from 入金確認's deposit of the same bank
+//   line (入金から記帳, its mark). So the same bank line imported by 入金確認 and here is counted and tied once. A key
+//   tied by another account's line leaves the line 未処理 with a conflict (state.ts). 対象外 is this part's own mark,
+//   kept with a note and put back on request; a line in the books cannot be set aside.
 // - An import nothing was done with yet (no line tied by itself, none set aside) can be taken back: its rows stay,
 //   marked, and the statement can be imported again (into the right account).
 // Nothing here logs a description or an amount; the history keeps the account, the counts and the days only.
-
-const FEATURE = 'statements';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const cell = z.string().max(PAYMENT_LIMITS.statementCell * 2);
@@ -78,9 +78,6 @@ const LABEL_CONTROL = /[\u0000-\u001f\u007f]/g;
 
 const emptyCounts = (): Record<StatementLineState, number> => ({ open: 0, booked: 0, excluded: 0 });
 
-/** 登録済み wins: a line set aside whose bank line was then booked (by 入金確認) is in the books. */
-const stateOf = (l: StatementLineRow, link: LineLinkView | undefined): StatementLineState => (link ? 'booked' : l.excludedAt ? 'excluded' : 'open');
-
 export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
   const statements = new StatementsStore(ctx.store);
@@ -104,16 +101,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     }
   });
 
-  /** The part is on, the person may, and the books are after the switch: the book to read the links from. */
-  const open = (request: FastifyRequest, who: 'viewer' | 'editor'): { user: User; ledger: LedgerStore } => {
-    ctx.requireFeature(FEATURE);
-    const user = who === 'editor' ? ctx.editor(request) : ctx.viewer(request);
-    const ledger = ctx.checked(() => {
-      if (bookMode(ctx.store) !== 'ledger') throw new LedgerRefused('ledger_inactive');
-      return LedgerStore.of(ctx.store);
-    });
-    return { user, ledger };
-  };
+  const open = (request: Parameters<typeof openStatements>[1], who: 'viewer' | 'editor') => openStatements(ctx, request, who);
 
   const moneyAccount = (id: string, forImport: boolean): AccountRow => {
     const a = ctx.store.account(id);
@@ -127,7 +115,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     return a ? accountTitle(a) : '（不明な口座）';
   };
 
-  const lineView = (ledger: LedgerStore, l: StatementLineRow, link: LineLinkView | undefined): StatementLineView => ({
+  const lineView = (ledger: LedgerStore, l: StatementLineRow, status: LineStatus): StatementLineView => ({
     id: l.id,
     accountId: l.accountId,
     importId: l.importId,
@@ -137,19 +125,20 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     description: l.description,
     amountYen: l.amountYen,
     balanceYen: l.balanceYen,
-    state: stateOf(l, link),
+    state: status.state,
     version: l.version,
     excluded: l.excludedAt ? { at: l.excludedAt, byName: ctx.nameOf(l.excludedBy ?? ''), note: l.excludeNote } : null,
-    booked: link
+    booked: status.link
       ? {
-          via: link.lineKind,
-          sameLine: link.lineKind === 'statement' && link.lineId === l.id,
-          txs: link.txIds.map((id) => ({ id, number: ledger.tx(id)?.number ?? '' })),
-          note: link.note,
-          at: link.linkedAt,
-          byName: ctx.nameOf(link.linkedBy),
+          via: status.link.lineKind,
+          sameLine: status.own,
+          txs: status.link.txIds.map((id) => ({ id, number: ledger.tx(id)?.number ?? '' })),
+          note: status.link.note,
+          at: status.link.linkedAt,
+          byName: ctx.nameOf(status.link.linkedBy),
         }
       : null,
+    conflict: status.conflict ? { ...status.conflict, accountName: status.conflict.accountId ? nameOfAccount(status.conflict.accountId) : '（不明な口座）' } : null,
   });
 
   /** Each row: a new line (with its key), one the account has already, or unreadable. Read only. */
@@ -192,7 +181,9 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     for (const row of out) {
       const l = row.action === 'new' ? byLine.get(row.line) : undefined;
       if (!l) continue;
-      row.booked = links.has(l.lineKey);
+      // In the books already through 入金確認 (入金から記帳 or its mark). A key tied by another account's line shows as
+      // otherAccount instead (state.ts: the line comes in 未処理 with a conflict).
+      row.booked = links.get(l.lineKey)?.lineKind === 'payments_deposit';
       const other = others.get(l.lineKey);
       row.otherAccount = other ? nameOfAccount(other) : null;
     }
@@ -222,17 +213,17 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
   app.get('/api/books/ledger/statements', async (request): Promise<StatementsOverview> => {
     const { ledger } = open(request, 'viewer');
     const lines = statements.liveLines();
-    const links = lineLinks(ledger, lines.map((l) => l.lineKey));
+    const statuses = lineStatuses(ledger, statements, lines);
     const byAccount = new Map<string, { counts: Record<StatementLineState, number>; firstDate: string | null; lastDate: string | null }>();
     const doneByImport = new Set<string>();
     for (const l of lines) {
-      const link = links.get(l.lineKey);
+      const status = statuses.get(l.id)!;
       const entry = byAccount.get(l.accountId) ?? { counts: emptyCounts(), firstDate: null, lastDate: null };
-      entry.counts[stateOf(l, link)] += 1;
+      entry.counts[status.state] += 1;
       if (entry.firstDate === null || l.date < entry.firstDate) entry.firstDate = l.date;
       if (entry.lastDate === null || l.date > entry.lastDate) entry.lastDate = l.date;
       byAccount.set(l.accountId, entry);
-      if (l.excludedAt || (link && link.lineKind === 'statement' && link.lineId === l.id)) doneByImport.add(l.importId);
+      if (l.excludedAt || status.own) doneByImport.add(l.importId);
     }
     const lastImport = statements.lastImportAt();
     const accounts: StatementAccountView[] = ctx.store
@@ -269,18 +260,18 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const q = deps.parse(linesQuery, request.query);
     moneyAccount(q.accountId, false);
     const all = statements.linesOf(q.accountId);
-    const links = lineLinks(ledger, all.map((l) => l.lineKey));
+    const statuses = lineStatuses(ledger, statements, all);
     const counts = emptyCounts();
     const matched: StatementLineRow[] = [];
     for (const l of all) {
-      const state = stateOf(l, links.get(l.lineKey));
+      const state = statuses.get(l.id)!.state;
       counts[state] += 1;
       if (q.state !== 'all' && state !== q.state) continue;
       if ((q.from && l.date < q.from) || (q.to && l.date > q.to)) continue;
       matched.push(l);
     }
     const shown = matched.length > STATEMENT_LIMITS.shown ? matched.slice(-STATEMENT_LIMITS.shown) : matched;
-    return { accountId: q.accountId, counts, lines: shown.map((l) => lineView(ledger, l, links.get(l.lineKey))), truncated: shown.length < matched.length };
+    return { accountId: q.accountId, counts, lines: shown.map((l) => lineView(ledger, l, statuses.get(l.id)!)), truncated: shown.length < matched.length };
   });
 
   // ---- the import (the preview with dryRun, then the same rows with the plan token)
@@ -324,11 +315,8 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
       if (!imp) throw notFound();
       if (imp.removedAt) throw new DomainError('conflict', 'この取り込みは、もう取り消されています。再読み込みしてください。');
       const lines = statements.linesOfImport(importId);
-      const links = lineLinks(ledger, lines.map((l) => l.lineKey));
-      const done = lines.some((l) => {
-        const link = links.get(l.lineKey);
-        return l.excludedAt !== null || (link !== undefined && link.lineKind === 'statement' && link.lineId === l.id);
-      });
+      const statuses = lineStatuses(ledger, statements, lines);
+      const done = lines.some((l) => l.excludedAt !== null || statuses.get(l.id)!.own);
       if (done) throw new DomainError('conflict', 'この取り込みの行に、登録したもの・対象外にしたものがあります。先にそれを未処理に戻してから取り消してください。');
       const now = deps.clock();
       statements.removeImport(importId, user.id, now);
@@ -359,8 +347,8 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const note = ctx.checked(() => oneLine(body.note ?? '', STATEMENT_LIMITS.note, 'メモ', 'note'));
     const excluded = ctx.store.tx(() => {
       const rows = linesOfBody(body);
-      const links = lineLinks(ledger, rows.map((r) => r.lineKey));
-      if (rows.some((r) => links.has(r.lineKey))) throw new DomainError('conflict', '帳簿に登録済みの行は対象外にできません。再読み込みしてください。');
+      const statuses = lineStatuses(ledger, statements, rows);
+      if (rows.some((r) => statuses.get(r.id)!.state === 'booked')) throw new DomainError('conflict', '帳簿に登録済みの行は対象外にできません。再読み込みしてください。');
       if (rows.some((r) => r.excludedAt !== null)) throw new DomainError('conflict', '選んだ行の一部は、もう対象外です。再読み込みしてください。');
       const now = deps.clock();
       for (const r of rows) {

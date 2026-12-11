@@ -192,6 +192,20 @@ export class StatementsStore {
     return out;
   }
 
+  /** Earlier lines (not taken back) of the same 摘要 and way, newest first: where 前例 are looked for. */
+  sameDescription(description: string, direction: 'in' | 'out', exceptId: string, limit: number): StatementLineRow[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM stmt_lines WHERE description=? AND direction=? AND id<>? AND removed_at IS NULL ORDER BY date DESC, created_at DESC, line DESC LIMIT ?')
+        .all(description, direction, exceptId, limit) as Raw[]
+    ).map(lineOf);
+  }
+
+  /** A line's tie to the book changed (registered, matched, marked, untied): its version moves, as a screen's check. */
+  touch(id: string): void {
+    this.db.prepare('UPDATE stmt_lines SET version=version+1 WHERE id=?').run(id);
+  }
+
   setExcluded(id: string, note: string, actor: string, now: string): void {
     this.db.prepare('UPDATE stmt_lines SET excluded_at=?, excluded_by=?, exclude_note=?, version=version+1 WHERE id=?').run(now, actor, note, id);
   }
