@@ -85,15 +85,23 @@ export interface YearMoneyRow {
   closingYen: number;
 }
 
-/** Each money account over a fiscal year (残高と予算): the year's opening, money in, money out and closing. */
-export function yearMoney(ledger: LedgerStore, fiscalYear: number): YearMoneyRow[] {
+/**
+ * Each money account over a fiscal year (残高と予算): the year's opening, money in, money out and closing — up to the
+ * year's last day, or up to `through`, a day of the year (やること counts up to today, the day 残高と予算 shows first).
+ */
+export function yearMoney(ledger: LedgerStore, fiscalYear: number, through?: string): YearMoneyRow[] {
   const { from, to } = fiscalRange(fiscalYear, ledger.startMonth());
+  if (through !== undefined) {
+    checkDay(through, 'through');
+    if (through < from || through > to) throw new BooksValidationError('through', `${fiscalYear}年度（${from}〜${to}）の日を指定してください。`);
+  }
+  const end = through ?? to;
   const start = addDays(from, -1);
   const opening = new Map(moneyBalances(ledger, start).map((r) => [r.accountId, r.balanceYen]));
-  const closing = moneyBalances(ledger, to);
+  const closing = moneyBalances(ledger, end);
   const ins = new Map<string, number>();
   const outs = new Map<string, number>();
-  for (const t of ledger.txs('voided=0 AND date>=? AND date<=?', from, to)) {
+  for (const t of ledger.txs('voided=0 AND date>=? AND date<=?', from, end)) {
     for (const id of new Set([t.accountId, t.toAccountId])) {
       if (!id) continue;
       const f = flowOn(t, id);

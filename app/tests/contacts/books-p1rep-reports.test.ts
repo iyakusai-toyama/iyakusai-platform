@@ -168,6 +168,28 @@ describe('after the switch (version 2)', () => {
     expect((await call(VIEWER, 'GET', '/api/books/ledger/report?fiscalYear=2026&asOf=2026-02-30')).status).toBe(422);
   });
 
+  it('puts the same figures on the summary (やること) as 残高と予算, not the journals of before the switch', async () => {
+    const { books, call } = await demoApp();
+    const { ledger } = addRows(books);
+    const report = (await call(VIEWER, 'GET', '/api/books/ledger/report?fiscalYear=2026')).json;
+    const res = await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026');
+    expect(res.status).toBe(200);
+    const s = res.json;
+    // Income and spending by 発生日, with what is left of the year's 未収・未払.
+    expect({ incomeYen: s.incomeYen, expenseYen: s.expenseYen }).toEqual({ incomeYen: report.surplus.incomeYen, expenseYen: report.surplus.expenseYen });
+    // Each money account at the end of the day 残高と予算 shows first, and their total.
+    const balance = (rows: { accountId: string; balanceYen: number }[]) => Object.fromEntries(rows.map((b) => [b.accountId, b.balanceYen]));
+    expect(balance(s.balances)).toEqual(balance(report.balances));
+    expect(s.balances.reduce((sum: number, b: { balanceYen: number }) => sum + b.balanceYen, 0)).toBe(report.balancesTotalYen);
+    for (const b of s.balances) expect(b.openingYen + b.inYen - b.outYen, b.title).toBe(b.balanceYen);
+    expect(s.balances).toEqual(yearMoney(ledger, 2026, report.asOf).map((m) => ({ accountId: m.accountId, title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, balanceYen: m.closingYen })));
+    // The budget's actual figures are the single-entry book's.
+    const actual = (rows: { accountName: string; actualYen: number }[]) => Object.fromEntries(rows.map((r) => [r.accountName, r.actualYen]));
+    expect(actual(s.budget)).toEqual(actual(budgetStatus(ledger, 2026)));
+    // A day outside the year is refused.
+    expect(() => yearMoney(ledger, 2026, '2027-01-01')).toThrow();
+  });
+
   it('gives the cash book of an account by 日付 with the balance after each row, as read.ts counts it', async () => {
     const { books, call } = await demoApp();
     const { ledger, bank, refund, prepaid } = addRows(books);
