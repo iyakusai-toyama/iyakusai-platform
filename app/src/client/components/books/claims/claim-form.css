@@ -1,0 +1,31 @@
+/* The claim form (立替精算を申請する, 2026-12-12, 見直し R6): the receipts first with small pictures, the camera on a
+   touch screen, the year's closing and the payday in one line, and 返金先 in the form. Built on payments.css
+   (.pay-form) and books.css (.books-picker, .books-upload). */
+
+/* The closing and the payday, under the form's title. */
+.pay-form .claim-rule { margin: -4px 0 0; }
+
+/* The picked receipts: small pictures in rows (3 on a phone), each with its name and 削除. A receipt is long: shown
+   whole (contain), not cut to the square. */
+.claim-thumbs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.claim-thumb { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.claim-thumb img, .claim-thumb-mark { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: var(--neutral-bg); }
+.claim-thumb-mark { display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--muted); background: var(--neutral-bg); }
+.claim-thumb .books-picked-name { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.claim-thumb button { width: 100%; }
+
+/* [レシートを撮る] opens the camera: only where the screen is touched (a computer opens a file dialog for it). */
+.books-upload.claim-upload label.button.claim-camera { display: none; }
+.claim-camera-icon { flex: none; }
+@media (pointer: coarse) {
+  .books-upload.claim-upload label.button.claim-camera { display: inline-flex; min-height: 56px; padding: 8px 18px; font-size: 16px; border-width: 2px; border-color: var(--blue); }
+}
+@media (pointer: coarse) and (max-width: 680px) {
+  .books-upload.claim-upload label.button { flex: 1 1 100%; justify-content: center; }
+}
+
+/* 返金先 in the form: a box of its own, the account's fields inside it. */
+.pay-form .claim-refund { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.pay-form .claim-refund > legend { font-size: 14px; font-weight: 700; padding: 0 4px; }
+.pay-form .claim-refund .hint, .pay-form .claim-refund .status { margin: 0; }
+.pay-form .claim-refund .actions { display: flex; flex-wrap: wrap; gap: 8px; }

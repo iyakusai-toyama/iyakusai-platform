@@ -18,9 +18,9 @@ import { addDays, type LedgerStore } from '../ledger/index.js';
 import { StatementsStore } from '../statements/store.js';
 import type { BooksStore } from '../store.js';
 import { fixList, piecesOfYear, readForYayoi } from '../yayoi-ledger/export.js';
-// A stand-in for 担当 A's statements/state.ts (A-2a): when that file is in, import lineStatuses from it and delete
-// statement-states.ts (tests/contacts/books-d-month-close.test.ts fails until then).
-import { lineStatuses } from './statement-states.js';
+// The state of each statement line is 担当 A's one rule (statements/state.ts, A-2a): a line whose key another
+// account's line ties is 未処理 there.
+import { lineStatuses } from '../statements/state.js';
 
 // The checks of a month for 月の締め (第 3 弾 R8, 担当 D, 2026-12-12). Each is counted from what the parts keep, read
 // only, and counts what has a day up to the month's last day (what is dated later belongs to a later month): closing

@@ -53,6 +53,7 @@ import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
 import { accountNotes, setAccountNote } from './accounts/notes.js';
 import { registerCashRoutes } from './cash/routes.js';
+import { registerStatementBookRoutes } from './statements/book-routes.js';
 import { registerStatementRoutes } from './statements/routes.js';
 import { registerMonthCloseRoutes } from './month-close/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
@@ -109,6 +110,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)
   registerYayoiLedgerRoutes, // 版 '2' の弥生への書き出し (yayoi-ledger/routes.ts, 担当 P1y)
   registerStatementRoutes, // 口座：明細から記帳 (statements/, 第 2 弾・要件 C)
+  registerStatementBookRoutes, // 口座：明細から記帳の候補と登録・照合 (statements/book-routes.ts, 第 2 弾 A-2a)
   registerMonthCloseRoutes, // 月の締め (month-close/, 第 3 弾 R8, 担当 D)
 ];
 

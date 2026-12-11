@@ -1,0 +1,311 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { ACCOUNT_ID, accountTitle, oneLine } from '../../../shared/books.js';
+import { LEDGER_LIMITS, TX_ID, validateReason, type TxInput } from '../../../shared/books-ledger.js';
+import { FILEBOX_ID } from '../../../shared/books-filebox.js';
+import {
+  STATEMENT_CANDIDATE_LIMITS,
+  STATEMENT_LINE_ID,
+  STATEMENT_YAYOI_NOTE,
+  type StatementCandidatesResponse,
+  type StatementLineCandidates,
+  type StatementRegisterResponse,
+} from '../../../shared/books-statements.js';
+import { DomainError } from '../../domain/types.js';
+import { historyDetail, type BooksRouteContext } from '../context.js';
+import { returnToFilebox } from '../filebox/routes.js';
+import { fileboxStore } from '../filebox/store.js';
+import { createTx, linkLine, unlinkLine, voidTx, type LedgerStore } from '../ledger/index.js';
+import { openStatements } from './access.js';
+import { candidateSources, lineCandidates } from './candidates.js';
+import { lineStatus, lineStatuses, statementLineRef } from './state.js';
+import { StatementsStore, type StatementLineRow } from './store.js';
+
+// 口座：明細から記帳 A-2a (2026-12-12, 見直し_v1 §5.3 (a)・§10 Q3/Q4): the candidates of the open lines and the ways a line
+// goes into the book, under /api/books/ledger/statements (the same switch, permission and version as A-1: access.ts).
+// - 登録 (register): a 収入・支出 (or a move to or from another account) made from the line through the book's write
+//   gate (createTx, source 'statement', its record the line) and tied to the line in the same write. One line or many,
+//   all or nothing. The values are the ones the screen sends (Q4: a candidate or a rule never registers by itself). A
+//   証憑 is attached after the registration is kept, as 帳簿's 記帳 form does (its failure leaves the registration).
+// - 照合 (match): the line tied to existing transactions (their amounts add up to it), or to 入金確認's deposit of the
+//   same bank line, confirmed and not in the books yet: then its 収入 is made here as 入金から記帳 makes it (source
+//   'payments', the deposit's id, the same 相手先 and 摘要), tied to this line. 入金確認 and 入金から記帳 are not
+//   changed: this is a second way, and the line's key stops the second of the two ways (the write gate refuses a second
+//   tie of the key; 入金から記帳 lists the deposit as booked).
+// - 弥生で記帳済み (mark): the line tied to no transaction with a note (並走中; 入金確認's 別に記帳済み).
+// - 解除 (unlink): only this line's own tie, with the reason. A transaction made from the line (source 'statement') or a
+//   deposit booked from it (source 'payments') is withdrawn with it, in the same SQLite transaction; transactions it
+//   was only matched to stay. A 証憑 on a withdrawn transaction goes back to the box afterwards. A tie made by
+//   入金から記帳 is taken back there.
+// The line's version moves with each of these (a screen's check), and every write is refused for a line set aside,
+// already in the books, or whose key another account's line holds (state.ts), with its own words before the write gate.
+
+const version = z.number().int().min(1);
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const lineRef = { lineId: z.string().regex(STATEMENT_LINE_ID), expectedVersion: version };
+const registerBody = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        ...lineRef,
+        categoryId: z.string().regex(ACCOUNT_ID).nullable().optional(),
+        otherAccountId: z.string().regex(ACCOUNT_ID).nullable().optional(),
+        counterparty: z.string().max(400),
+        memo: z.string().max(800),
+        department: z.string().max(200),
+        accrualDate: day.nullable().optional(),
+        fileboxId: z.string().regex(FILEBOX_ID).nullable().optional(),
+        fileboxVersion: version.nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(STATEMENT_CANDIDATE_LIMITS.register),
+});
+const matchBody = z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) });
+const depositBody = z.strictObject({ ...lineRef, depositId: z.string().regex(/^dp_[0-9a-f]{16}$/), categoryId: z.string().regex(ACCOUNT_ID) });
+const markBody = z.strictObject({ ...lineRef, note: z.string().max(LEDGER_LIMITS.note * 2).optional() });
+const unlinkBody = z.strictObject({ ...lineRef, reason: z.string().max(LEDGER_LIMITS.reason * 2) });
+const candidatesQuery = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID), lineId: z.string().regex(STATEMENT_LINE_ID).optional() });
+
+const conflict = (message: string): never => {
+  throw new DomainError('conflict', message);
+};
+
+export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
+  const { deps } = ctx;
+  const statements = new StatementsStore(ctx.store);
+  const w = (actor: string) => ({ actor, now: deps.clock() });
+
+  ctx.addHistoryText((h) => {
+    if (h.subject !== 'stmt_line') return null;
+    const { s, n, withNote } = historyDetail(h);
+    switch (h.action) {
+      case 'statement_registered':
+        return `明細の行から登録しました（${s('number')}）`;
+      case 'statement_matched':
+        return `明細の行を照合しました（${s('numbers')}）`;
+      case 'statement_marked':
+        return withNote('明細の行に「帳簿に別に記帳済み」の印を付けました');
+      case 'statement_unlinked':
+        return n('voided') > 0 ? `明細の行の登録を解除し、取引 ${n('voided')} 件を取り消しました（${s('reason')}）` : `明細の行の照合を解除しました（${s('reason')}）`;
+      default:
+        return null;
+    }
+  });
+
+  const nameOfAccount = (id: string | null) => {
+    const a = id ? ctx.store.account(id) : null;
+    return a ? accountTitle(a) : '（不明な口座）';
+  };
+
+  /** A line the writes may tie: it exists, the screen read its version, and it is 未処理 without a conflict. */
+  const openLine = (ledger: LedgerStore, lineId: string, expectedVersion: number): StatementLineRow => {
+    const row = statements.line(lineId);
+    if (!row || row.removedAt) return conflict('この明細の行が見つかりません（取り込みが取り消されたなど）。再読み込みしてください。');
+    if (row.version !== expectedVersion) conflict('ほかの人が先に明細の行を変更しました。再読み込みしてから、もう一度操作してください。');
+    if (row.excludedAt) conflict('対象外の行です。登録・照合するときは、先に未処理に戻してください。');
+    const status = lineStatus(ledger, statements, row);
+    if (status.state === 'booked') {
+      conflict(status.link?.lineKind === 'payments_deposit' ? 'この行は、入金確認の「入金から記帳」で帳簿に入っています。二重に記帳しないよう、そちらを確認してください。' : 'この行は、もう帳簿に登録済みです。再読み込みしてください。');
+    }
+    if (status.conflict) {
+      conflict(
+        `別の口座（${nameOfAccount(status.conflict.accountId)}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています（残高の列が無い明細では見分けられません）。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、この行は帳簿に手で記帳して、対象外にしてメモを残してください。`,
+      );
+    }
+    return row;
+  };
+
+  const stmtTxInput = (row: StatementLineRow, item: z.infer<typeof registerBody>['items'][number]): TxInput => {
+    const base = { counterparty: item.counterparty, memo: item.memo, department: item.department, source: 'statement' as const, sourceRef: row.id, amountYen: row.amountYen };
+    if (item.otherAccountId) {
+      if (item.categoryId) throw new DomainError('validation', '口座の移動には科目を入力しません。', { field: 'categoryId' });
+      // The money leaves this account on an out line, and comes in from the other one on an in line.
+      const [from, to] = row.direction === 'out' ? [row.accountId, item.otherAccountId] : [item.otherAccountId, row.accountId];
+      return { ...base, kind: 'move', date: row.date, accrualDate: row.date, accountId: from, toAccountId: to, categoryId: null, toCategoryId: null };
+    }
+    return {
+      ...base,
+      kind: row.direction === 'in' ? 'income' : 'expense',
+      date: row.date,
+      accrualDate: item.accrualDate ?? row.date,
+      accountId: row.accountId,
+      toAccountId: null,
+      categoryId: item.categoryId ?? null,
+      toCategoryId: null,
+    };
+  };
+
+  // ---- candidates (会計を見る)
+
+  app.get('/api/books/ledger/statements/candidates', async (request): Promise<StatementCandidatesResponse> => {
+    const { ledger } = openStatements(ctx, request, 'viewer');
+    const q = deps.parse(candidatesQuery, request.query);
+    const account = ctx.store.account(q.accountId);
+    if (!account || account.money !== 1) throw new DomainError('validation', '口座には「口座（現金・預金）」の印がある科目を選んでください。', { field: 'accountId' });
+    const rows = q.lineId ? [statements.line(q.lineId)].filter((r): r is StatementLineRow => r !== null && r.removedAt === null && r.accountId === q.accountId) : statements.linesOf(q.accountId);
+    const statuses = lineStatuses(ledger, statements, rows);
+    const open = rows.filter((r) => statuses.get(r.id)!.state === 'open' && statuses.get(r.id)!.conflict === null);
+    const shown = open.slice(0, STATEMENT_CANDIDATE_LIMITS.lines);
+    const sources = candidateSources(ctx);
+    const lines: StatementLineCandidates[] = shown.map((r) => ({ lineId: r.id, version: r.version, ...lineCandidates(ctx, ledger, statements, sources, r) }));
+    return { accountId: q.accountId, lines, truncated: shown.length < open.length };
+  });
+
+  // ---- 登録 (one line or many)
+
+  app.post('/api/books/ledger/statements/register', async (request): Promise<StatementRegisterResponse> => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(registerBody, request.body);
+    if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw new DomainError('validation', '同じ行が 2 回あります。', { field: 'items' });
+    const boxes = body.items.filter((i) => i.fileboxId);
+    if (boxes.length > 0 && !ctx.featureOn('filebox')) throw new DomainError('validation', '証憑の機能が有効になっていないので、証憑を添付できません。', { field: 'fileboxId' });
+    if (boxes.some((i) => !i.fileboxVersion)) throw new DomainError('validation', '証憑の版がありません。再読み込みしてください。', { field: 'fileboxVersion' });
+    if (new Set(boxes.map((i) => i.fileboxId)).size !== boxes.length) throw new DomainError('validation', '同じ証憑が 2 回あります。', { field: 'fileboxId' });
+    const opts = w(user.id);
+    const registered = ctx.checked(() =>
+      ctx.store.tx(() =>
+        body.items.map((item) => {
+          const row = openLine(ledger, item.lineId, item.expectedVersion);
+          const tx = createTx(ledger, stmtTxInput(row, item), { ...opts, by: 'statement', line: statementLineRef(row) });
+          statements.touch(row.id);
+          ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: tx.number });
+          return { lineId: row.id, txId: tx.id, number: tx.number };
+        }),
+      ),
+    );
+    // The 証憑 after the registration is kept (its own transaction; 帳簿's 記帳 form does the same).
+    const files = fileboxStore(ctx.store);
+    const fileboxFailed: StatementRegisterResponse['fileboxFailed'] = [];
+    for (const item of boxes) {
+      const made = registered.find((r) => r.lineId === item.lineId)!;
+      try {
+        if (!files.attach(item.fileboxId!, item.fileboxVersion!, { kind: 'tx', id: made.txId }, user.id, deps.clock())) throw new Error('missing');
+      } catch {
+        fileboxFailed.push({ lineId: item.lineId, fileboxId: item.fileboxId!, message: `${made.number} は登録しましたが、証憑を添付できませんでした（ほかの人が先に添付した・対象外にしたなど）。証憑の画面で確かめてください。` });
+      }
+    }
+    ctx.changed();
+    return { registered, fileboxFailed };
+  });
+
+  // ---- 照合: existing transactions, or 入金確認's confirmed deposit of the same bank line
+
+  app.post('/api/books/ledger/statements/match', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(matchBody, request.body);
+    const opts = w(user.id);
+    ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = openLine(ledger, body.lineId, body.expectedVersion);
+        linkLine(ledger, statementLineRef(row), body.txIds, '', opts);
+        statements.touch(row.id);
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_matched', { numbers: body.txIds.map((id) => ledger.tx(id)?.number ?? '').join('・') });
+      }),
+    );
+    ctx.changed();
+    return { matched: body.txIds.length };
+  });
+
+  app.post('/api/books/ledger/statements/match-deposit', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(depositBody, request.body);
+    if (!deps.payments) conflict('入金確認が使えないので、入金を照合できません。');
+    const opts = w(user.id);
+    const tx = ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = openLine(ledger, body.lineId, body.expectedVersion);
+        if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金に照合できるのは、入金の行だけです。', { field: 'lineId' });
+        const d = candidateSources(ctx).deposits.get(row.lineKey);
+        if (!d || d.depositId !== body.depositId) conflict('この入金は、この明細の行と同じ銀行の行の「確定済みで、まだ帳簿にない入金」ではありません。再読み込みしてください。');
+        // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's account and tied to this line.
+        const made = createTx(
+          ledger,
+          {
+            kind: 'income',
+            date: row.date,
+            accrualDate: row.date,
+            amountYen: row.amountYen,
+            accountId: row.accountId,
+            toAccountId: null,
+            categoryId: body.categoryId,
+            toCategoryId: null,
+            counterparty: d!.orgName,
+            memo: `入金 ${d!.orgName}（請求 ${d!.invoiceNumber}）`.slice(0, 200),
+            department: '',
+            source: 'payments',
+            sourceRef: d!.depositId,
+          },
+          { ...opts, by: 'payments', line: statementLineRef(row) },
+        );
+        statements.touch(row.id);
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: made.number });
+        return made;
+      }),
+    );
+    ctx.changed();
+    return { txId: tx.id, number: tx.number };
+  });
+
+  // ---- 弥生で記帳済み (並走中)
+
+  app.post('/api/books/ledger/statements/mark', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(markBody, request.body);
+    const note = ctx.checked(() => oneLine(body.note ?? '', LEDGER_LIMITS.note, 'メモ', 'note')) || STATEMENT_YAYOI_NOTE;
+    const opts = w(user.id);
+    ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = openLine(ledger, body.lineId, body.expectedVersion);
+        linkLine(ledger, statementLineRef(row), [], note, opts);
+        statements.touch(row.id);
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_marked', { note });
+      }),
+    );
+    ctx.changed();
+    return { marked: true };
+  });
+
+  // ---- 解除: this line's own tie, with the reason
+
+  app.post('/api/books/ledger/statements/unlink', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(unlinkBody, request.body);
+    const reason = ctx.checked(() => validateReason(body.reason));
+    const opts = w(user.id);
+    const withdrawn = ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = statements.line(body.lineId);
+        if (!row || row.removedAt) return conflict('この明細の行が見つかりません（取り込みが取り消されたなど）。再読み込みしてください。');
+        if (row.version !== body.expectedVersion) conflict('ほかの人が先に明細の行を変更しました。再読み込みしてから、もう一度操作してください。');
+        const status = lineStatus(ledger, statements, row);
+        if (!status.own || !status.link) {
+          conflict(status.link?.lineKind === 'payments_deposit' ? 'この行は、入金確認の「入金から記帳」で帳簿に入っています。取り消すときは、入金から記帳の画面で取り消してください。' : 'この行は帳簿に結び付いていません。再読み込みしてください。');
+        }
+        const made = status.link!.txIds
+          .map((id) => ledger.tx(id)!)
+          .filter((t) => !t.voided && ((t.source === 'statement' && t.sourceRef === row.id) || t.source === 'payments'));
+        unlinkLine(ledger, row.lineKey, reason, opts);
+        for (const t of made) voidTx(ledger, t.id, t.version, reason, { ...opts, by: t.source });
+        statements.touch(row.id);
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_unlinked', { reason, voided: made.length });
+        return made.map((t) => t.id);
+      }),
+    );
+    // A 証憑 attached to a withdrawn transaction goes back to the box (未処理), so the line can be registered again with
+    // it: from 口座 the way to correct a registration is to untie and register again (its transaction is changed
+    // nowhere else). After the commit, as attaching is (FileboxStore opens its own transaction).
+    let fileboxReturned = 0;
+    for (const txId of withdrawn) {
+      for (const receipt of ctx.store.receipts('tx', txId)) {
+        try {
+          if (returnToFilebox(ctx, receipt.id, user.id)) fileboxReturned += 1;
+        } catch {
+          // Left on the withdrawn transaction: 証憑 shows it there, and it can be taken off by hand.
+        }
+      }
+    }
+    ctx.changed();
+    return { unlinked: true, voided: withdrawn.length, fileboxReturned };
+  });
+}

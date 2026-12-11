@@ -21,7 +21,35 @@ import './claims-refund.css';
 // The fields are those of the bank's bulk transfer file (codes, kind, number, the holder as a transfer writes it).
 // Shown only while the part is switched on (会計 → 設定 → 機能の切り替え).
 
-type Account = NonNullable<RefundAccountResponse['account']>;
+export type Account = NonNullable<RefundAccountResponse['account']>;
+
+/** What the member types: the way of taking the money and the account's fields, as the PUT takes them. */
+export interface RefundDraft {
+  method: RefundMethod;
+  bankCode: string;
+  bankName: string;
+  branchCode: string;
+  branchName: string;
+  accountType: RefundAccountType;
+  accountNumber: string;
+  holder: string;
+}
+
+/** The fields filled with a saved account (empty for none: transfer, 普通). */
+export function draftOf(start: Account | null): RefundDraft {
+  return {
+    method: start?.method ?? 'transfer',
+    bankCode: start?.bankCode ?? '',
+    bankName: start?.bankName ?? '',
+    branchCode: start?.branchCode ?? '',
+    branchName: start?.branchName ?? '',
+    accountType: start?.accountType ?? 1,
+    accountNumber: start?.accountNumber ?? '',
+    holder: start?.holder ?? '',
+  };
+}
+
+export const sameDraft = (a: RefundDraft, b: RefundDraft) => (Object.keys(a) as (keyof RefundDraft)[]).every((k) => a[k] === b[k]);
 
 export function RefundAccountForm({ onSaved, onCancel }: { onSaved: (account: Account) => void; onCancel: () => void }) {
   const load = useCallback((signal: AbortSignal) => api<RefundAccountResponse>('GET', '/api/books/refund-account', undefined, signal), []);
@@ -46,17 +74,9 @@ export function RefundAccountForm({ onSaved, onCancel }: { onSaved: (account: Ac
 }
 
 function Form({ start, version, unreadable, onSaved, onCancel }: { start: Account | null; version: number; unreadable: boolean; onSaved: (account: Account) => void; onCancel: () => void }) {
-  const [method, setMethod] = useState<RefundMethod>(start?.method ?? 'transfer');
-  const [bankCode, setBankCode] = useState(start?.bankCode ?? '');
-  const [bankName, setBankName] = useState(start?.bankName ?? '');
-  const [branchCode, setBranchCode] = useState(start?.branchCode ?? '');
-  const [branchName, setBranchName] = useState(start?.branchName ?? '');
-  const [accountType, setAccountType] = useState<RefundAccountType>(start?.accountType ?? 1);
-  const [accountNumber, setAccountNumber] = useState(start?.accountNumber ?? '');
-  const [holder, setHolder] = useState(start?.holder ?? '');
+  const [draft, setDraft] = useState<RefundDraft>(() => draftOf(start));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
-  const shown = zenginName(holder);
+  const [error, setError] = useState<RefundError>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -64,35 +84,14 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
     setBusy(true);
     setError(null);
     try {
-      const res = await api<RefundAccountResponse>('PUT', '/api/books/refund-account', {
-        expectedVersion: version,
-        account: { method, bankCode, bankName, branchCode, branchName, accountType, accountNumber, holder },
-      });
+      const res = await api<RefundAccountResponse>('PUT', '/api/books/refund-account', { expectedVersion: version, account: draft });
       if (res.account) onSaved(res.account);
     } catch (err) {
-      const f = failureOf(err);
-      setError({ message: f.conflict ? `${f.message}（別の画面で変更されています。開き直してください）` : f.message, field: f.field });
+      setError(refundFailure(err));
     } finally {
       setBusy(false);
     }
   };
-
-  const fieldError = (field: string) =>
-    error?.field === field ? (
-      <p className="field-error" role="alert">
-        {error.message}
-      </p>
-    ) : null;
-  const text = (label: string, value: string, set: (v: string) => void, field: string, props: { inputMode?: 'numeric'; maxLength?: number; hint?: string; testId?: string } = {}) => (
-    <>
-      <label>
-        {label}
-        <input type="text" value={value} onChange={(e) => set(e.target.value)} inputMode={props.inputMode} maxLength={props.maxLength} autoComplete="off" aria-invalid={error?.field === field} data-testid={props.testId} />
-        {props.hint && <span className="hint">{props.hint}</span>}
-      </label>
-      {fieldError(field)}
-    </>
-  );
 
   return (
     <form className="pay-form" onSubmit={(e) => void submit(e)} noValidate data-testid="refund-form">
@@ -103,51 +102,7 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
           前に登録した口座を読み込めませんでした。もう一度入力してください。
         </p>
       )}
-      <fieldset className="books-forms">
-        <legend>受け取り方</legend>
-        {(['transfer', 'cash'] as const).map((m) => (
-          <label key={m} className="books-form-choice">
-            <input type="radio" name="refund-method" value={m} checked={method === m} onChange={() => setMethod(m)} data-testid={`refund-method-${m}`} />
-            <span>
-              <strong>{REFUND_METHOD_LABELS[m]}</strong>
-              <span className="hint">{m === 'transfer' ? '下の口座に振り込んでもらう' : '金庫の現金で受け取る'}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      {fieldError('method')}
-      {method === 'transfer' && (
-        <>
-          <p className="hint">
-            金融機関コード（4 桁）と支店コード（3 桁）は、通帳や銀行のアプリで確認できます。ゆうちょ銀行は「振込用」の店番と口座番号を使い、金融機関コードは 9900 です。
-          </p>
-          <div className="books-refund-pair">
-            {text('金融機関コード', bankCode, setBankCode, 'bankCode', { inputMode: 'numeric', maxLength: 4, testId: 'refund-bank-code' })}
-            {text('金融機関名', bankName, setBankName, 'bankName', { maxLength: REFUND_LIMITS.bankName, testId: 'refund-bank-name' })}
-          </div>
-          <div className="books-refund-pair">
-            {text('支店コード', branchCode, setBranchCode, 'branchCode', { inputMode: 'numeric', maxLength: 3, testId: 'refund-branch-code' })}
-            {text('支店名', branchName, setBranchName, 'branchName', { maxLength: REFUND_LIMITS.branchName, testId: 'refund-branch-name' })}
-          </div>
-          <label>
-            預金の種類
-            <select value={accountType} onChange={(e) => setAccountType(Number(e.target.value) as RefundAccountType)} aria-invalid={error?.field === 'accountType'}>
-              {REFUND_ACCOUNT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {REFUND_ACCOUNT_TYPE_LABELS[t]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {fieldError('accountType')}
-          {text('口座番号', accountNumber, setAccountNumber, 'accountNumber', { inputMode: 'numeric', maxLength: 8, testId: 'refund-number' })}
-          {text('口座の名義（カナ）', holder, setHolder, 'holder', {
-            maxLength: 60,
-            hint: shown ? `振込では「${shown}」と書きます。` : '通帳やキャッシュカードの名義をカナで（例: イヤク タロウ）。',
-            testId: 'refund-holder',
-          })}
-        </>
-      )}
+      <RefundFields draft={draft} onDraft={setDraft} error={error} />
       {error && error.field === null && (
         <p className="status error" role="alert">
           {error.message}
@@ -165,6 +120,100 @@ function Form({ start, version, unreadable, onSaved, onCancel }: { start: Accoun
   );
 }
 
+export type RefundError = { message: string; field: string | null } | null;
+
+/** A refused save in words: a conflict says the account was changed elsewhere. */
+export function refundFailure(err: unknown): NonNullable<RefundError> {
+  const f = failureOf(err);
+  return { message: f.conflict ? `${f.message}（別の画面で変更されています。開き直してください）` : f.message, field: f.field };
+}
+
+/**
+ * The fields of a refund account (受け取り方 and, for a transfer, the account), without a form of their own: the 返金先
+ * screen puts them in its form, and the claim form (ClaimRefund.tsx, 2026-12-12) puts them in its own. The test ids
+ * are the same in both.
+ */
+export function RefundFields({ draft, onDraft, error, disabled = false }: { draft: RefundDraft; onDraft: (next: RefundDraft) => void; error: RefundError; disabled?: boolean }) {
+  const set = <K extends keyof RefundDraft>(key: K, value: RefundDraft[K]) => onDraft({ ...draft, [key]: value });
+  const shown = zenginName(draft.holder);
+  const fieldError = (field: string) =>
+    error?.field === field ? (
+      <p className="field-error" role="alert">
+        {error.message}
+      </p>
+    ) : null;
+  const text = (label: string, field: 'bankCode' | 'bankName' | 'branchCode' | 'branchName' | 'accountNumber' | 'holder', props: { inputMode?: 'numeric'; maxLength?: number; hint?: string; testId?: string } = {}) => (
+    <>
+      <label>
+        {label}
+        <input
+          type="text"
+          value={draft[field]}
+          onChange={(e) => set(field, e.target.value)}
+          inputMode={props.inputMode}
+          maxLength={props.maxLength}
+          autoComplete="off"
+          disabled={disabled}
+          aria-invalid={error?.field === field}
+          data-testid={props.testId}
+        />
+        {props.hint && <span className="hint">{props.hint}</span>}
+      </label>
+      {fieldError(field)}
+    </>
+  );
+
+  return (
+    <>
+      <fieldset className="books-forms">
+        <legend>受け取り方</legend>
+        {(['transfer', 'cash'] as const).map((m) => (
+          <label key={m} className="books-form-choice">
+            <input type="radio" name="refund-method" value={m} checked={draft.method === m} disabled={disabled} onChange={() => set('method', m)} data-testid={`refund-method-${m}`} />
+            <span>
+              <strong>{REFUND_METHOD_LABELS[m]}</strong>
+              <span className="hint">{m === 'transfer' ? '下の口座に振り込んでもらう' : '金庫の現金で受け取る'}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {fieldError('method')}
+      {draft.method === 'transfer' && (
+        <>
+          <p className="hint">
+            金融機関コード（4 桁）と支店コード（3 桁）は、通帳や銀行のアプリで確認できます。ゆうちょ銀行は「振込用」の店番と口座番号を使い、金融機関コードは 9900 です。
+          </p>
+          <div className="books-refund-pair">
+            {text('金融機関コード', 'bankCode', { inputMode: 'numeric', maxLength: 4, testId: 'refund-bank-code' })}
+            {text('金融機関名', 'bankName', { maxLength: REFUND_LIMITS.bankName, testId: 'refund-bank-name' })}
+          </div>
+          <div className="books-refund-pair">
+            {text('支店コード', 'branchCode', { inputMode: 'numeric', maxLength: 3, testId: 'refund-branch-code' })}
+            {text('支店名', 'branchName', { maxLength: REFUND_LIMITS.branchName, testId: 'refund-branch-name' })}
+          </div>
+          <label>
+            預金の種類
+            <select value={draft.accountType} disabled={disabled} onChange={(e) => set('accountType', Number(e.target.value) as RefundAccountType)} aria-invalid={error?.field === 'accountType'}>
+              {REFUND_ACCOUNT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {REFUND_ACCOUNT_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {fieldError('accountType')}
+          {text('口座番号', 'accountNumber', { inputMode: 'numeric', maxLength: 8, testId: 'refund-number' })}
+          {text('口座の名義（カナ）', 'holder', {
+            maxLength: 60,
+            hint: shown ? `振込では「${shown}」と書きます。` : '通帳やキャッシュカードの名義をカナで（例: イヤク タロウ）。',
+            testId: 'refund-holder',
+          })}
+        </>
+      )}
+    </>
+  );
+}
+
 /** A claim's refund account in words: the line for those who may see it, otherwise only whether there is one. */
 export function refundText(summary: RefundSummary | null | undefined): string {
   if (!summary || !summary.method) return '未登録（申請した人が「返金先」で登録します）';
@@ -174,17 +223,7 @@ export function refundText(summary: RefundSummary | null | undefined): string {
   return summary.line ? `振込：${summary.line}` : '振込（口座は登録済み）';
 }
 
-/** In the claim form: how this member takes the money back, read from their refund account. */
-export function OwnRefund() {
-  const load = useCallback((signal: AbortSignal) => api<RefundAccountResponse>('GET', '/api/books/refund-account', undefined, signal), []);
-  const data = useLoader(load).data;
-  if (!data || !data.available) return null;
-  const account = data.account;
-  return (
-    <p className={account ? 'hint' : 'status warning'} data-testid="claim-own-refund">
-      {account
-        ? `返金の受け取り方：${account.method === 'cash' ? '現金' : `振込（${account.bankName || account.bankCode} ${account.branchName || account.branchCode} ${REFUND_ACCOUNT_TYPE_LABELS[account.accountType]} ${account.accountNumber}）`}。`
-        : '返金先がまだ登録されていません。上の「返金先」から登録してください。'}
-    </p>
-  );
+/** The member's own account in one line (the claim form): 現金, or the transfer's bank, branch, kind and number. */
+export function ownRefundText(account: Account): string {
+  return account.method === 'cash' ? '現金' : `振込（${account.bankName || account.bankCode} ${account.branchName || account.branchCode} ${REFUND_ACCOUNT_TYPE_LABELS[account.accountType]} ${account.accountNumber}）`;
 }
