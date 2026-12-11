@@ -54,6 +54,7 @@ import { HttpError } from '../http/http-error.js';
 import { accountNotes, setAccountNote } from './accounts/notes.js';
 import { registerCashRoutes } from './cash/routes.js';
 import { registerStatementRoutes } from './statements/routes.js';
+import { registerMonthCloseRoutes } from './month-close/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
 import { registerLedgerTxRoutes } from './ledger-screens/tx-routes.js';
@@ -72,6 +73,7 @@ import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
 import { TX_ID } from '../../shared/books-ledger.js';
+import type { CloseCheckKey, CloseCheckResult } from '../../shared/books-month-close.js';
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type JournalRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
@@ -107,6 +109,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerCashRoutes, // 現金出納帳・金庫 (cash/, 担当 B)
   registerYayoiLedgerRoutes, // 版 '2' の弥生への書き出し (yayoi-ledger/routes.ts, 担当 P1y)
   registerStatementRoutes, // 口座：明細から記帳 (statements/, 第 2 弾・要件 C)
+  registerMonthCloseRoutes, // 月の締め (month-close/, 第 3 弾 R8, 担当 D)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
@@ -232,6 +235,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   const historyTexts: ((h: HistoryRow) => string | null)[] = [];
   /** The parts' counts on their sections' switches (ctx.addSummaryCount). */
   const summaryCounts = new Map<string, (fiscalYear: number) => number>();
+  /** The parts' own checks of a month for 月の締め (ctx.addCloseCheck). */
+  const closeChecks = new Map<CloseCheckKey, (month: { from: string; to: string }) => CloseCheckResult | null>();
 
   const historyText = (h: HistoryRow): string => {
     const { d, n, s, withNote } = historyDetail(h);
@@ -322,6 +327,8 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     },
     addHistoryText: (text) => void historyTexts.push(text),
     addSummaryCount: (key, count) => void summaryCounts.set(key, count),
+    addCloseCheck: (key, check) => void closeChecks.set(key, check),
+    closeCheck: (key) => closeChecks.get(key),
   };
 
   app.get('/api/books/settings', async (request) => {

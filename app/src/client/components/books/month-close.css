@@ -1,0 +1,97 @@
+/* 今月の締め on やること and the sheet for the 役員会 (月の締め, 担当 D, 2026-12-12). Built on books.css (.books-todo-block,
+   .books-table), payments.css (.pay-badge, .pay-form) and styles.css (.status, .actions, .hint). Every control is 44px
+   high; on a phone the checks are one column and the sheet's tables become lists (the label in front of each figure).
+   The sheet prints alone (only the copy under <body>, nothing of the app around it), as the 出納帳 does. */
+
+.books-close h3 { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.books-close-month { font-size: 14px; font-weight: 700; color: var(--muted); }
+.books-close button, .books-close select, .books-close input:not([type='checkbox']):not([type='radio']) { min-height: 44px; }
+.books-close-note { margin: 8px 0; font-size: 14px; color: var(--muted); max-width: 760px; }
+.books-close-wait { margin: 0; font-weight: 700; color: var(--amber); }
+.books-close-act { display: grid; gap: 8px; margin: 8px 0 0; }
+.books-close-act .books-close-note { margin: 0; }
+
+/* The checks: the badge, what it is with its line (and an account a line), the way to the screen where it is done. */
+.books-close-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); max-width: 960px; }
+.books-close-item { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 8px; border-bottom: 1px solid var(--line-soft); }
+.books-close-item > .pay-badge { justify-self: start; text-align: center; }
+.books-close-body { display: grid; gap: 2px; min-width: 0; }
+.books-close-text { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.books-close-parts { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; font-size: 14px; }
+.books-close-parts li { display: flex; flex-wrap: wrap; gap: 0 8px; overflow-wrap: anywhere; }
+.books-close-parts li[data-state='open'] { color: var(--amber); font-weight: 700; }
+.books-close-part-name { font-weight: 700; }
+.books-close-go { display: inline-flex; align-items: center; min-height: 44px; color: var(--blue); font-size: 14px; font-weight: 700; white-space: nowrap; text-decoration: none; }
+.books-close-go:hover { text-decoration: underline; }
+/* 手で確認: not something left (amber fill), not nothing (neutral fill): the neutral badge with a dashed line. */
+.pay-badge.books-close-unknown { border-style: dashed; border-color: var(--amber-line); background: var(--surface); color: var(--amber); }
+
+.books-close-done { display: grid; gap: 8px; margin: 16px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line-soft); max-width: 960px; }
+.books-close-done h4 { margin: 0; font-size: 14px; color: var(--muted); }
+.books-close-done p { margin: 0; }
+.books-close-who { color: var(--muted); font-size: 14px; }
+.books-close-sheet-pick { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.books-close-sheet-pick .books-inline-field select { min-width: 160px; }
+.books-close-reopen { max-width: 520px; margin: 0; }
+.books-close-reopen .hint { font-weight: 400; }
+
+/* The sheet on screen. */
+.books-close-sheet { display: grid; gap: 12px; margin: 16px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); max-width: 960px; min-width: 0; }
+.books-close-sheet-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.books-close-sheet-tools .hint { margin: 0; }
+.books-close-sheet h4 { margin: 0; font-size: 1.05rem; }
+.books-close-sheet h5 { margin: 4px 0 6px; font-size: 15px; }
+.books-close-sheet section { min-width: 0; }
+.books-close-sheet-meta { margin: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.books-close-sheet-note { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.books-close-sheet-sub { display: block; font-size: 14px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.books-close-sheet-figures { display: flex; flex-wrap: wrap; gap: 4px 32px; margin: 0 0 8px; }
+.books-close-sheet-figures > div { display: grid; }
+.books-close-sheet-figures dt { font-size: 14px; color: var(--muted); }
+.books-close-sheet-figures dd { margin: 0; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.books-close-sheet .books-table { width: 100%; }
+.books-close-sheet .books-table th[scope='row'] { font-weight: 400; overflow-wrap: anywhere; }
+.books-close-sheet .books-table tfoot th, .books-close-sheet .books-table tfoot td { font-weight: 700; }
+
+/* The sheet on paper: never on screen; printed alone while it is open. */
+.books-close-print { display: none; }
+@media print {
+  html:has(> body > .books-close-print), body:has(> .books-close-print) { background: #fff !important; }
+  body:has(> .books-close-print) > *:not(.books-close-print) { display: none !important; }
+  .books-close-print { display: block; color: #000; background: #fff; font-size: 9.5pt; }
+  .books-close-print h1 { font-size: 14pt; margin: 0 0 2pt; }
+  .books-close-print h2 { font-size: 11pt; margin: 8pt 0 3pt; }
+  .books-close-print p { margin: 0 0 3pt; color: #000; }
+  .books-close-print table { width: 100%; border-collapse: collapse; }
+  .books-close-print th, .books-close-print td { border: 0.5pt solid #000; padding: 1.5pt 4pt; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #000; background: #fff; }
+  .books-close-print .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .books-close-print thead { display: table-header-group; }
+  .books-close-print tr { break-inside: avoid; }
+  .books-close-print dl { display: flex; gap: 0 18pt; margin: 0 0 3pt; }
+  .books-close-print dt { font-weight: 400; }
+  .books-close-print dd { margin: 0; font-weight: 700; }
+  .books-close-print .books-close-sheet-sub { display: block; font-size: 8.5pt; color: #000; }
+}
+
+@media (max-width: 680px) {
+  .books-close-item { grid-template-columns: minmax(0, 1fr); }
+  .books-close-item > .pay-badge { grid-row: 1; }
+  .books-close-sheet { padding: 12px; }
+  .books-close-sheet-pick > * { flex: 1 1 100%; }
+  .books-close-sheet-pick select { width: 100%; }
+  .books-close-act .actions button { width: 100%; }
+
+  /* The sheet's tables as lists: each row a block, its name first, its figures side by side under it, each with its
+     label above it. */
+  .books-close-sheet .books-close-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .books-close-sheet .books-close-stack, .books-close-sheet .books-close-stack tbody, .books-close-sheet .books-close-stack tfoot { display: block; }
+  .books-close-sheet .books-close-stack tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+  .books-close-sheet .books-close-stack.books-close-cols-4 tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .books-close-sheet .books-close-stack.books-close-cols-2 tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .books-close-sheet .books-close-stack tfoot tr { border-top: 1px solid var(--line); border-bottom: 0; }
+  .books-close-sheet .books-close-stack th, .books-close-sheet .books-close-stack td { display: block; padding: 0; border: 0; }
+  .books-close-sheet .books-close-stack th { grid-column: 1 / -1; }
+  .books-close-sheet .books-close-stack td.num { display: flex; flex-direction: column; align-items: flex-end; text-align: right; white-space: normal; }
+  .books-close-sheet .books-close-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 14px; font-weight: 400; }
+  .books-close-sheet .books-close-stack td:empty { display: none; }
+}
