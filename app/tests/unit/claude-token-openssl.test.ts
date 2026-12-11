@@ -55,7 +55,8 @@ if (process.env.CI && !RUNNABLE) {
   });
 }
 
-describe.skipIf(!RUNNABLE)('the app seals, the host tool opens (real openssl)', () => {
+// The key (RSA 3072) is made for each test by the tool, and the tool runs as a process: more time than the default.
+describe.skipIf(!RUNNABLE)('the app seals, the host tool opens (real openssl)', { timeout: 60_000 }, () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'iyakusai-claude-token-openssl-'));
     home = path.join(root, 'home');
@@ -79,7 +80,7 @@ describe.skipIf(!RUNNABLE)('the app seals, the host tool opens (real openssl)', 
     };
     const keygen = tool('keygen');
     expect(keygen.status, keygen.stdout + keygen.stderr).toBe(0);
-  });
+  }, 60_000);
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   const service = () => new ClaudeTokenService({ dir: path.join(home, 'app', 'state', 'claude-token') });

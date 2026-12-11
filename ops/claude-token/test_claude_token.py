@@ -403,6 +403,72 @@ class ReplaceTest(Base):
         self.assertTrue(self.h.history()[-1]['recovered'])
 
 
+class LeftoversTest(Base):
+    """前の回が途中で落ちた残り（取り決め §7 の 0）。画面が「進んでいます」で塞がったままにならない。"""
+
+    def status(self, phase):
+        s = {'version': 1, 'requestId': 'b' * 32, 'phase': phase, 'message': '', 'token': {'length': 100, 'sha256': '00000000'},
+             'model': None, 'requestedBy': {'userId': 'discord-0001', 'name': '合成'}, 'startedAt': iso(-60), 'updatedAt': iso(-60),
+             'finishedAt': None}
+        (self.h.folder / 'status.json').write_text(json.dumps(s))
+
+    def test_stale_accepted_is_failed_without_change(self):
+        before = self.h.settings.read_bytes()
+        self.status('accepted')
+        self.assertEqual(self.h.tool('run').returncode, 0)
+        s = self.h.read('status.json')
+        self.assertEqual((s['requestId'], s['phase']), ('b' * 32, 'failed'))
+        self.assertIn('Bot の設定は変わっていません', s['message'])
+        self.assertEqual(self.h.settings.read_bytes(), before)
+        self.assertEqual(self.h.history()[-1]['stale'], 'accepted')
+
+    def test_stale_verifying_asks_to_check(self):
+        self.status('verifying')
+        self.h.tool('run')
+        s = self.h.read('status.json')
+        self.assertEqual(s['phase'], 'failed')
+        self.assertIn('担当者が確認してください', s['message'])
+
+    def test_stale_status_waits_for_the_lock(self):
+        self.status('accepted')
+        with self.h.deploy_lock():
+            self.h.tool('run')
+        self.assertEqual(self.h.read('status.json')['phase'], 'accepted')  # 錠が取れない間は書かない
+        self.h.tool('run')
+        self.assertEqual(self.h.read('status.json')['phase'], 'failed')
+
+    def test_taken_request_left_behind_is_removed(self):
+        (self.h.folder / '.request.json.taken-0a1b2c3d').write_text('{"sealed": "AAAA"}')
+        self.h.tool('run')
+        self.assertEqual(self.h.leftovers(), [])
+
+    def test_crash_before_writing_is_not_misreported(self):
+        """控えを書いた直後、設定を書く前に落ちた：設定は元のまま。「別の変更」とは言わず、1 世代の控えも上書きしない。"""
+        before = self.h.settings.read_bytes()
+        status = {'version': 1, 'requestId': 'c' * 32, 'phase': 'accepted', 'message': '', 'token': None, 'model': None,
+                  'requestedBy': {'userId': 'discord-0001', 'name': '合成'}, 'startedAt': iso(-60), 'updatedAt': iso(-60),
+                  'finishedAt': None}
+        (self.h.record / 'attempt.json').write_text(json.dumps({'version': 1, 'requestId': 'c' * 32, 'original': before.decode(),
+                                                                 'wrote': '0' * 64, 'status': status}))
+        self.h.tool('run')
+        s = self.h.read('status.json')
+        self.assertEqual((s['requestId'], s['phase']), ('c' * 32, 'failed'))
+        self.assertIn('Bot の設定は変わっていません', s['message'])
+        self.assertNotIn('別の変更', s['message'])
+        self.assertEqual(self.h.settings.read_bytes(), before)
+        self.assertFalse((self.h.record / 'previous.json').exists())
+        self.assertFalse((self.h.record / 'attempt.json').exists())
+
+    def test_answer_without_model_names_passes(self):
+        new = token('nomodel')
+        self.h.request(new)
+        self.h.tool('run')
+        s = self.h.read('status.json')
+        self.assertEqual((s['phase'], s['model']), ('done', None))
+        self.assertTrue(s['message'].endswith('試しの問い合わせで確認しました。'), s['message'])
+        self.assertEqual(self.h.current(), new)
+
+
 class RefuseTest(Base):
     """断る：Bot の設定は 1 バイトも変えない（取り決め §7 の 2）。"""
 

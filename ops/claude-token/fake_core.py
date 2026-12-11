@@ -11,6 +11,7 @@ Bot の設定（環境変数 FAKE_CORE_SETTINGS の settings.json）の env.CLAU
   echo    トークンを標準出力・標準エラーにそのまま出して失敗する（道具が出力を状態・記録に写さないことの試験）
   mutate  確かめの最中に settings.json を別の中身へ書き換えてから、認証の誤りを返す（Bot などが書いた場合の試験）
   hold    反映の錠を FAKE_CORE_HOLD 秒握る子を残してから通る（終わりの状態の書き込みを待たせる試験）
+  nomodel 通るが、答えに使ったモデルの一覧（modelUsage）が無い（CLI の出力の形が変わった場合の試験）
   目印なし（とトークンが無い）は認証の誤り。
 呼ばれるたびに FAKE_CORE_LOG へ 1 行：見たトークンの長さと SHA-256 の先頭 8 桁、反映の錠が空いていたか（確かめの間は
 道具が錠を握らないことの試験）、引数（トークンは入らない）。
@@ -79,6 +80,9 @@ def main(argv):
             if ready.exists():
                 break
             time.sleep(0.05)
+    if 'nomodel' in tok:
+        print(json.dumps({k: v for k, v in OK.items() if k != 'modelUsage'}, ensure_ascii=False))
+        return 0
     if 'good' in tok or 'slow' in tok or 'hold' in tok:
         print(json.dumps(OK, ensure_ascii=False))
         return 0

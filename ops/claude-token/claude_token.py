@@ -693,7 +693,8 @@ class Tool:
         if not ok:
             return self.restore(why)
         os.replace(self.record / 'attempt.json', self.record / 'previous.json')
-        return 'done', f'新しい長期トークンに入れ替え、試しの問い合わせで確認しました（答えたモデル：{model}）。', model
+        said = f'（答えたモデル：{model}）' if model else ''
+        return 'done', f'新しい長期トークンに入れ替え、試しの問い合わせで確認しました{said}。', model
 
     def restore(self, why):
         """前の設定へ戻す（取り決め §7 の 6）。設定がまだ自分の書いた中身のときだけ。(phase, message, None)。"""
@@ -702,12 +703,16 @@ class Tool:
             return 'failed', f'{why}ので前の設定に戻そうとしましたが、控えを読めませんでした。すぐに担当者が確認してください。', None
         try:
             raw, _, _ = settings_snapshot(self.claude_dir)
+            original = attempt.get('original')
+            if (raw is None and original is None) or (raw is not None and isinstance(original, str) and raw == original.encode('utf-8')):
+                # 書く前に終わった（控えを書いた直後に落ちた・書けなかった）。設定は元のまま
+                self.record_remove('attempt.json')
+                return 'failed', f'{why}ので、入れ替えを取りやめました。Bot の設定は変わっていません。', None
             if raw is None or sha256_hex(raw) != attempt['wrote']:
                 # Bot などが途中で書き換えた。上書きしない。控えは手で戻せるよう 1 世代の控えへ
                 os.replace(self.record / 'attempt.json', self.record / 'previous.json')
                 return 'failed', (f'{why}ので前の設定に戻そうとしましたが、Bot の設定が途中で別の変更で書き換わっていたので、'
                                   '戻していません。すぐに担当者が確認してください。'), None
-            original = attempt.get('original')
             if original is None:
                 remove_settings(self.claude_dir)
             else:
@@ -753,11 +758,12 @@ class Tool:
         if p.returncode != 0:
             return False, None, 'Claude の終了コードが 0 ではなかった'
         result = j.get('result')
+        if not isinstance(result, str) or not result.strip():
+            return False, None, '試しの問い合わせの答えが空だった'
+        # 答えたモデルの名前は、取れたら出すだけ（CLI の出力の形が少し変わっても、確かめを落とさない）
         usage = j.get('modelUsage')
         models = [m for m in (usage if isinstance(usage, dict) else {}) if isinstance(m, str) and MODEL_RE.fullmatch(m)]
-        if not isinstance(result, str) or not result.strip() or not models:
-            return False, None, '試しの問い合わせの答えが空だった'
-        return True, next((m for m in models if 'opus' in m), models[0]), ''
+        return True, next((m for m in models if 'opus' in m), models[0] if models else None), ''
 
     def finish(self, job):
         s = job.status
@@ -785,6 +791,53 @@ class Tool:
                                  'requestedBy': status.get('requestedBy'), 'token': status.get('token'), 'phase': phase,
                                  'message': message, 'model': None, 'finishedAt': now, 'recovered': True})
 
+    def tidy_state(self):
+        """前の回が途中で落ちた残り（取り決め §7 の 0）を、反映の錠が待たずに取れたときだけ片付ける（取れなければ次の回）。
+        - 取り上げた依頼の名前（.request.json.taken-*）：取り上げた直後に落ちると暗号文が残るので消す。
+        - 終わっていない状態（accepted・verifying）なのに、回の途中の控えも届けられなかった状態も無い：控えを書く前に
+          落ちた（accepted）か、控えを片付けたあと状態を書く前に落ちた（verifying）。動いている回は無い（実行の錠を
+          握っている）ので failed にして、画面が「進んでいます」で塞がったままにならないようにする。"""
+        if (self.record / 'attempt.json').exists() or (self.record / 'pending-status.json').exists():
+            return
+
+        def do():
+            fd = self.folder(create=False)
+            if fd is None:
+                return None
+            try:
+                for name in os.listdir(fd):
+                    if name.startswith('.request.json.taken-'):
+                        try:
+                            os.unlink(name, dir_fd=fd)
+                        except OSError:
+                            with contextlib.suppress(OSError):
+                                os.rmdir(name, dir_fd=fd)
+                        self.log(f'前の回が取り上げたまま残した依頼 {name} を消しました')
+                raw, problem = read_at(fd, 'status.json', 1 << 20)
+                try:
+                    status = json.loads(raw) if raw and not problem else None
+                except ValueError:
+                    status = None
+                if not isinstance(status, dict) or status.get('phase') not in UNFINISHED:
+                    return None
+                was, now = status['phase'], now_iso()
+                message = ('前の回が途中で終わりました（ホストの再起動など）。Bot の設定は変わっていません。' if was == 'accepted' else
+                           '前の回が途中で終わりました（ホストの再起動など）。Bot の設定がどうなったか、担当者が確認してください。')
+                status.update(phase='failed', message=message, model=None, updatedAt=now, finishedAt=now)
+                write_at(fd, 'status.json', json_bytes(status))
+                return status, was
+            finally:
+                os.close(fd)
+
+        done = self.under_deploy_lock(do, 0)
+        if done is NOT_DONE or done is None:
+            return
+        status, was = done
+        self.log(f'途中で終わっていた回（{was}）を failed にしました')
+        self.append_history({'version': 1, 'requestId': status.get('requestId'), 'receivedAt': status.get('startedAt'),
+                             'requestedBy': status.get('requestedBy'), 'token': status.get('token'), 'phase': 'failed',
+                             'message': status['message'], 'model': None, 'finishedAt': status['finishedAt'], 'stale': was})
+
     # -- 入口 --
     def run(self):
         with try_lock(self.record / 'run.lock') as got:
@@ -793,6 +846,7 @@ class Tool:
                 return 0
             self.recover()
             self.flush_pending()
+            self.tidy_state()
             for _ in range(MAX_REQUESTS_PER_RUN):
                 if self.stop_requested:
                     break
