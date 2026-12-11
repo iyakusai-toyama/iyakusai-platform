@@ -53,11 +53,12 @@
 | 指示 | 足すもの |
 |---|---|
 | `script-src` | `https://www.googletagmanager.com` |
-| `connect-src` | `https://www.googletagmanager.com` `https://*.google-analytics.com` `https://*.analytics.google.com` |
+| `connect-src` | `https://www.googletagmanager.com` `https://*.google-analytics.com` `https://*.analytics.google.com` `https://www.google.com` |
 | `img-src` | `https://www.googletagmanager.com` `https://*.google-analytics.com` |
 
 - ワイルドカードは地域ごとの送信先（`region1.google-analytics.com` など）のため
-- 足さないもの（GA4 だけの決定のため）: `'unsafe-inline'`（コンテナのカスタム HTML タグ）、`'unsafe-eval'`（カスタム JavaScript 変数）、`*.google.com`・`*.g.doubleclick.net`・`pagead2.googlesyndication.com`・`frame-src`（Google シグナル・広告）、GTM のプレビュー モードのホスト（`tagmanager.google.com`・`ssl.gstatic.com` など）。コンテナに GA4 以外を入れる・Google シグナルを有効にするときは、CSP を足す変更が要る（入れないと、その送信がブラウザで止まり、コンソールに CSP の違反が出る）
+- `connect-src` の `https://www.google.com`（2026-12-12 に足した）: 委員会のコンテナの GA4 は、ページビューをまず `https://www.google.com/g/collect` へ送る。止めると `www.google-analytics.com` へ送り直すので数は届くが、開くたびに CSP の違反が出て、予備の道に頼ることになる（§5 の本物のコンテナでの確認）
+- 足さないもの（GA4 だけの決定のため）: `'unsafe-inline'`（コンテナのカスタム HTML タグ）、`'unsafe-eval'`（カスタム JavaScript 変数）、ほかの `*.google.com`・`*.g.doubleclick.net`・`pagead2.googlesyndication.com`・`frame-src`（Google シグナル・広告）、GTM のプレビュー モードのホスト（`tagmanager.google.com`・`ssl.gstatic.com` など）。コンテナに GA4 以外を入れる・Google シグナルを有効にするときは、CSP を足す変更が要る（入れないと、その送信がブラウザで止まり、コンソールに CSP の違反が出る）
 - `default-src` は変えない。足す先の指示が CSP に無いときは起動で止まる（`default-src` に足すと、頼んだ以上を許すため）
 
 ## 4. 気をつけること
@@ -76,9 +77,17 @@
   - `/bank/callback?code=…&state=…`: その画面では読み込まず、画面が `/#/settings/bank` へ移ってから読み込んだ（外への要求にコードは無い）
   - `script-src eval` の違反が 1 件出るが、`tag-manager.json` が無いときも同じ所で出る（今までからあるもの。GTM とは関係ない）
 
+### 5.1 本物のコンテナで（2026-12-12・手元）
+
+委員会のコンテナ（アプリの分。中身は GA4 だけ）の本物の `gtm.js` を Google から読み、GA4 の送信先への要求はすべて手元で記録して止めた（Google Analytics には何も届いていない）。デモの合成データ、Chromium（headless）。
+
+- 送ろうとしたのは、アプリを開いたときのページビュー 1 回だけ。URL（`dl`）は `#` より前だけ（`http://127.0.0.1/`）、画面の名前（`dt`）はタブの名前（「メール｜医薬祭 委員会アプリ」）
+- そのあと `#/decisions?new=1&title=…&label=…`（件名と出典に目印の文字列）・`#/contacts?section=organizations`・`#/books` へ移っても、新しい送信は無く、目印の文字列はどこにも出なかった。**`#` より後ろ（画面の道・決裁の件名など）は送られない**。画面ごとの数は GA4 に出ない（出すには GTM の設定を変える。そのときは `#` より後ろが送られうるので、ここを確かめ直す）
+- 最初の送信は `https://www.google.com/g/collect` へで、`connect-src` に無かったため止まり、`www.google-analytics.com` へ送り直した → `connect-src` に `https://www.google.com` を足した（§3）
+- 読んだスクリプトは `gtm.js?id=…` の 1 本だけ（GA4 の本体はコンテナの中にある）
+
 ## 6. 確かめていないこと
 
-- 本物の Google（本物の `gtm.js`・GA4 のレポートに数が出るか、GTM のプレビュー モード）
+- GA4 のレポートに数が出るか（送信は止めたので）、GTM のプレビュー モード
 - Chromium 以外のブラウザ、スマートフォンの実機、ホーム画面に追加したアプリ
-- `#` より後ろ（画面の道）が GA4 に送られるか（GA4 の設定しだい）
 - 本番（`tag-manager.json` はまだ置いていない）

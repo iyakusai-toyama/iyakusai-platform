@@ -61,7 +61,7 @@ describe('the policy with the container on', () => {
     const after = directives(withTagManager(APP_CSP));
     expect([...after.keys()]).toEqual([...before.keys()]);
     expect(after.get('script-src')).toEqual(["'self'", 'https://www.googletagmanager.com']);
-    expect(after.get('connect-src')).toEqual([...before.get('connect-src')!, 'https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com']);
+    expect(after.get('connect-src')).toEqual([...before.get('connect-src')!, 'https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://www.google.com']);
     expect(after.get('img-src')).toEqual([...before.get('img-src')!, 'https://www.googletagmanager.com', 'https://*.google-analytics.com']);
     for (const [name, sources] of before) if (!(name in TAG_MANAGER_SOURCES)) expect(after.get(name), name).toEqual(sources);
     // No inline scripts, no eval: the container's Custom HTML tags and Custom JavaScript variables stay refused.
