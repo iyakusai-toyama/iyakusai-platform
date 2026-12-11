@@ -23,6 +23,7 @@ export const BOOKS_FEATURES: readonly BooksFeature[] = [
   { key: 'cash', label: '現金出納帳・金庫（現金の出し入れ・2 人目の確認・実査。単式の帳簿に切り替えたあとに出る）', owner: 'B' },
   { key: 'statements', label: '口座：銀行の明細から記帳（準備中。有効にしても、まだ画面は出ません）', owner: 'C' },
   { key: 'month-close', label: '月の締め（やることに「今月の締め」の段と、役員会に出す 1 枚。単式の帳簿に切り替えたあとに出る）', owner: 'D' },
+  { key: 'double-entry', label: '仕訳帳・総勘定元帳（レポートに、借方・貸方の形の帳簿と印刷・CSV。単式の帳簿に切り替えたあとに出る）', owner: 'E' },
 ];
 
 export const BOOKS_FEATURE_KEY = /^[a-z][a-z0-9-]{0,39}$/;
