@@ -309,6 +309,7 @@ function ClaimForm({
   // Accounts in 弥生 are grouped (事務費用 › 消耗品費…): the list shows the name and the 補助科目.
   const choices = useMemo(() => accounts.filter((a) => a.active).sort((a, b) => a.title.localeCompare(b.title, 'ja')), [accounts]);
   const departmentChoices = useMemo(() => [...new Set([...departments, ...(editing?.department ? [editing.department] : [])])], [departments, editing]);
+  const accountNote = accountId ? (accounts.find((a) => a.id === accountId)?.note ?? '') : '';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -395,7 +396,7 @@ function ClaimForm({
       </label>
       <label>
         科目（分かれば）
-        <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-describedby={accountNote ? 'claim-account-note' : undefined} data-testid="claim-account">
           <option value="">分からない（会計課が決めます）</option>
           {choices.map((a) => (
             <option key={a.id} value={a.id}>
@@ -404,6 +405,12 @@ function ClaimForm({
           ))}
         </select>
       </label>
+      {/* 科目の説明 (2026-12-11, R12): what the 科目 chosen is for, as 設定 › 科目 says. */}
+      {accountNote && (
+        <p className="hint" id="claim-account-note" data-testid="claim-account-note">
+          {accountNote}
+        </p>
+      )}
       {needsPreapproval && (
         <>
           <label>
@@ -468,6 +475,7 @@ function ClaimPane({
   if (!data) return <LoadStatus loader={loader} what="申請" />;
   const c = data.claim;
   const chosenAccount = accountId ?? c.accountId ?? '';
+  const chosenNote = chosenAccount ? (accounts.find((a) => a.id === chosenAccount)?.note ?? '') : '';
   const ownOpen = c.mine && (c.state === 'submitted' || c.state === 'rejected');
   // The single-entry book (版 '2') keeps why an approval or a payment was taken back: the reason is required there.
   const ledger = me.bookMode === 'ledger';
@@ -560,7 +568,7 @@ function ClaimPane({
           {c.receipts.length === 0 && <p className="status warning">領収書が付いていません。付けてもらうなら差し戻してください。</p>}
           <label className="books-inline-field">
             科目
-            <select value={chosenAccount} onChange={(e) => setAccountId(e.target.value)} data-testid="claim-approve-account">
+            <select value={chosenAccount} onChange={(e) => setAccountId(e.target.value)} aria-describedby={chosenNote ? 'claim-approve-note' : undefined} data-testid="claim-approve-account">
               <option value="">選んでください</option>
               {accounts
                 .filter((a) => a.active)
@@ -571,6 +579,11 @@ function ClaimPane({
                 ))}
             </select>
           </label>
+          {chosenNote && (
+            <p className="hint" id="claim-approve-note" data-testid="claim-approve-note">
+              {chosenNote}
+            </p>
+          )}
           {asking === 'reject' ? (
             reasonForm('差し戻しの理由（申請した人に見えます）', '差し戻す', 'reject', `${c.number} を差し戻しました。`, true)
           ) : (

@@ -21,6 +21,7 @@ import {
   sniffReceiptType,
   tokyoDate,
   validateAccount,
+  validateAccountNote,
   validateBudget,
   validateEntry,
   validateNote,
@@ -50,10 +51,12 @@ import { committeeMember } from '../contacts/routes.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import { accountNotes, setAccountNote } from './accounts/notes.js';
 import { registerCashRoutes } from './cash/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
 import { registerLedgerTxRoutes } from './ledger-screens/tx-routes.js';
+import { registerTxSuggestRoutes } from './ledger-screens/tx-suggest-routes.js';
 import { registerLedgerReportRoutes } from './ledger-screens/report-routes.js';
 import { registerLedgerDepositRoutes } from './ledger-screens/deposit-routes.js';
 import { registerLedgerItemRoutes } from './ledger-screens/item-routes.js';
@@ -95,6 +98,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerClaimRefundRoutes, // 立替精算の返金先と総合振込 (claims/refund-routes.ts, 担当 A)
   registerConversionRoutes, // 単式の帳簿への切り替えのプレビュー (ledger/switch-routes.ts, 担当 P1)
   registerLedgerTxRoutes, // 版 '2' の帳簿と記帳 (ledger-screens/tx-routes.ts, 担当 P1-4)
+  registerTxSuggestRoutes, // 版 '2' の記帳の「前回の相手先」 (ledger-screens/tx-suggest-routes.ts, 2026-12-11)
   registerFileboxRoutes, // 証憑 (filebox/, 担当 UI)
   registerLedgerReportRoutes, // 版 '2' の残高と予算・出納帳・期首 (ledger-screens/report-routes.ts, 担当 P1-5)
   registerLedgerDepositRoutes, // 版 '2' の入金から記帳 (ledger-screens/deposit-routes.ts, 担当 P1-6)
@@ -280,7 +284,15 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   const accountViews = (): AccountView[] => {
     const used = store.usedAccountIds();
-    return store.accounts().map((a) => accountView(a, used));
+    const notes = accountNotes(store);
+    return store.accounts().map((a) => accountView(a, used, notes));
+  };
+  /** 科目の説明 sent with the account (設定 › 科目): absent leaves it as it is. Written after the account, with the revision. */
+  const saveNote = (accountId: string, note: string | undefined, actor: string) => {
+    if (note === undefined) return;
+    store.tx(() => {
+      if (setAccountNote(store, accountId, note, actor, deps.clock())) store.bumpRevision();
+    });
   };
 
   // ---- what each part's routes get (context.ts)
@@ -337,20 +349,24 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   app.post('/api/books/accounts', async (request, reply) => {
     const user = editor(request);
-    const body = deps.parse(z.strictObject({ account: z.unknown() }), request.body);
+    const body = deps.parse(z.strictObject({ account: z.unknown(), note: z.unknown().optional() }), request.body);
     const input = checked(() => validateAccount(body.account));
+    const note = body.note === undefined ? undefined : checked(() => validateAccountNote(body.note));
     const row = checked(() => store.createAccount(input, user.id, deps.clock()));
+    saveNote(row.id, note, user.id);
     changed();
-    return reply.code(201).send({ account: accountView(row, new Set()), accounts: accountViews() });
+    return reply.code(201).send({ account: accountView(row, new Set(), accountNotes(store)), accounts: accountViews() });
   });
 
   app.put('/api/books/accounts/:accountId', async (request) => {
     const user = editor(request);
     const { accountId } = deps.parse(accountParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, account: z.unknown() }), request.body);
+    const body = deps.parse(z.strictObject({ expectedVersion: version, account: z.unknown(), note: z.unknown().optional() }), request.body);
     const input = checked(() => validateAccount(body.account));
+    const note = body.note === undefined ? undefined : checked(() => validateAccountNote(body.note));
     const row = checked(() => store.updateAccount(accountId, body.expectedVersion, input, user.id, deps.clock()));
     if (!row) throw notFound();
+    saveNote(accountId, note, user.id);
     changed();
     return { accounts: accountViews() };
   });

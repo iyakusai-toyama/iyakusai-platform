@@ -7,6 +7,8 @@
 export const BOOKS_LIMITS = {
   accountName: 24,
   accountLabel: 40,
+  /** 科目の説明 (what the 科目 is for, with an example; 2026-12-11). */
+  accountNote: 200,
   taxClass: 32,
   memo: 200,
   counterparty: 60,
@@ -251,6 +253,11 @@ export function validateAccount(input: unknown): AccountInput {
   return { name, sub, kind, group, money, label, taxClass, active };
 }
 
+/** 科目の説明: one line, at most 200 characters; empty clears it. */
+export function validateAccountNote(value: unknown): string {
+  return oneLine(value, BOOKS_LIMITS.accountNote, '説明', 'note');
+}
+
 /** The name an account shows: its label, else the name and the sub-account. */
 export function accountTitle(a: { name: string; sub: string; label: string }): string {
   return a.label || (a.sub ? `${a.name}（${a.sub}）` : a.name);
@@ -461,6 +468,11 @@ export interface AccountView {
   /** Journals use it (it can then only be turned off, not renamed into another account's name). */
   used: boolean;
   version: number;
+  /**
+   * 科目の説明 (2026-12-11): what it is for, with an example (「文具・コピー用紙など。印刷は広告宣伝費」), shown where a
+   * 科目 is chosen. Empty: none. Written by 会計の確定 in 設定 › 科目; kept beside the account (account_notes).
+   */
+  note?: string;
 }
 
 export interface JournalLineView {

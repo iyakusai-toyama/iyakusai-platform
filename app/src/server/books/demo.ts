@@ -1,5 +1,6 @@
 import { DEFAULT_ACCOUNTS, fiscalYearOf, tokyoDate, type EntryInput } from '../../shared/books.js';
 import type { User } from '../domain/types.js';
+import { setAccountNote } from './accounts/notes.js';
 import { seedClaimsDemo } from './claims/demo.js';
 import { seedFileboxDemo } from './filebox/demo.js';
 import type { BooksStore } from './store.js';
@@ -28,6 +29,17 @@ const BOOKS_DEMO_SEEDS: readonly BooksDemoSeed[] = [
   seedFileboxDemo, // 証憑 (filebox/demo.ts)
 ];
 
+/** 科目の説明 of some accounts (accounts/notes.ts): made-up examples of what each is for. */
+const DEMO_ACCOUNT_NOTES: readonly [string, string][] = [
+  ['事務用品費', '文具・コピー用紙・プリンターのインクなど。ポスター・チラシの印刷は広告宣伝費。'],
+  ['消耗品費', '当日の運営で使い切るもの（養生テープ・ゴミ袋・電池など）。文具は事務用品費。'],
+  ['広告宣伝費', 'ポスター・チラシ・パンフレットの印刷、Web の広告など。'],
+  ['賃借料', '機材・テント・会場を借りた代金。'],
+  ['旅費交通費', '打ち合わせ・買い出しの電車・バスの運賃。'],
+  ['支払手数料', '振込の手数料など。'],
+  ['協賛金', '企業・団体からの協賛。パンフレットへの広告の掲載の代金もここ。'],
+];
+
 export function seedDemoLedger(store: BooksStore, users: User[], now: string): void {
   if (store.accounts().length > 0) return;
   const actor = users.find((u) => u.canManageAccess)?.id ?? users[0]?.id ?? 'system';
@@ -45,6 +57,7 @@ export function seedDemoLedger(store: BooksStore, users: User[], now: string): v
     store.setSetting('claimAccountId', ids.get('立替金'));
     store.setSetting('depositMoneyAccountId', ids.get('普通預金'));
     store.setSetting('depositAccountByKind', { sponsor: ids.get('協賛金'), exhibitor: ids.get('出展料'), donor: ids.get('寄付金収入') });
+    for (const [name, note] of DEMO_ACCOUNT_NOTES) setAccountNote(store, ids.get(name)!, note, actor, now);
     store.bumpRevision();
   });
   const id = (name: string) => ids.get(name)!;
