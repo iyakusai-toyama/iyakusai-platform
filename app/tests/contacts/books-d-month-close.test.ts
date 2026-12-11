@@ -149,7 +149,7 @@ describe('closing month by month', () => {
     // The same record as a 締めの日 set in 設定 › 期首と締め, with the month and what the app could not check.
     const rev = d.ledger.revisions('closed', 'ledger', 1)[0]!;
     expect(rev).toMatchObject({ actorId: EDITOR, action: 'closed', before: { closedThrough: null }, after: { closedThrough: '2026-01-31' } });
-    expect(rev.reason).toBe('2026年1月の締め（やること・月の締め）。アプリで確かめていない項目：口座ごとに残高が一致');
+    expect(rev.reason).toBe('2026年1月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致');
     const openings = await d.call(VIEWER, 'GET', '/api/books/ledger/openings');
     expect(openings.json.closedThrough).toBe('2026-01-31');
     expect(openings.json.closedHistory[0].text).toBe('2026-01-31 まで締めました');
@@ -185,10 +185,10 @@ describe('closing month by month', () => {
     const claim = claims.json.submitted[0];
     expect((await d.call(EDITOR, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: idOf(d.books, '事務用品費') })).status).toBe(200);
     expect((await d.closeNext()).status).toBe(200);
-    // September: the receivable's money of 09-20 is not in 弥生 yet.
+    // September: the receivable's money of 09-20 is not in 弥生 yet, which does not stop it (手で確認).
     v = await d.view();
-    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open' });
-    d.yayoiUpTo('2026-09-30');
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown' });
+    expect(v.target.ready).toBe(true);
     expect((await d.closeNext()).status).toBe(200);
     // October is not over (today 2026-10-01 is in it).
     v = await d.view();
@@ -303,7 +303,7 @@ describe('the checks of the parts', () => {
     expect(d.check(v, 'filebox').text).toContain('日付が 8/31 までの未処理の証憑が 1 件あります（それより後の日付の 2 件は次の月で）');
   });
 
-  it('弥生: what is not written to 弥生 up to the month’s end stops it', async () => {
+  it('弥生: what is not written to 弥生 up to the month’s end is 手で確認 and does not stop it (the chair, 2026-12-12)', async () => {
     const d = await demoApp();
     let v = await d.view();
     // January: nothing of the demo is dated in it.
@@ -313,15 +313,17 @@ describe('the checks of the parts', () => {
     for (let i = 0; i < 4; i += 1) expect((await d.closeNext()).status).toBe(200);
     v = await d.view();
     expect(v.target.month).toBe('2026-06');
-    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open', text: '6/30 までの分で、弥生へ書き出していない仕訳 1 本があります。弥生会計連携で書き出してください。' });
-    expect((await d.closeNext()).json.message).toContain('「弥生への未反映 0（並走中）」が済んでいないため');
-    d.yayoiUpTo('2026-06-30');
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown', text: '6/30 までの分で、弥生へ書き出していない仕訳 1 本があります。締めは止めません。弥生会計連携で書き出してから締めると、弥生とそろいます。' });
+    expect(v.target.ready).toBe(true);
+    // It closes, and the record names what was left to check by hand (the label without its 「 0」).
     expect((await d.closeNext()).status).toBe(200);
+    const rev = d.ledger.revisions('closed', 'ledger', 1)[0]!;
+    expect(rev.reason).toBe('2026年6月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致・弥生への未反映（並走中）');
+    // July: June's piece (closed without writing it to 弥生) and July's two are left; written to 弥生, it is done again.
     v = await d.view();
     expect(v.target.month).toBe('2026-07');
-    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'open' });
-    expect(d.check(v, 'yayoi').text).toContain('弥生へ書き出していない仕訳 2 本');
-    expect((await d.closeNext()).status).toBe(409);
+    expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown' });
+    expect(d.check(v, 'yayoi').text).toContain('弥生へ書き出していない仕訳 3 本');
     d.yayoiUpTo('2026-07-31');
     v = await d.view();
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });

@@ -19,8 +19,9 @@ export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
  * - ok: done;
  * - open: something is left (counted by the app): stops the close;
  * - off: the part is not used (its switch is off, or there is nothing it applies to): does not stop;
- * - unknown: the app cannot check it yet (残高の一致 until 担当 A's 残高照合): does not stop; the screen asks the person
- *   to check it by hand, and the close's reason (the record of the 締めの日) names it.
+ * - unknown: the app cannot check it yet (残高の一致 until 担当 A's 残高照合), or what is left does not stop the close
+ *   (弥生への未反映: the chair, 2026-12-12): does not stop; the screen asks the person to check it by hand, and the
+ *   close's reason (the record of the 締めの日) names it.
  */
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
 

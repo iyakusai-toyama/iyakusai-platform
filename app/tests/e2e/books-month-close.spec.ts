@@ -133,7 +133,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-balances').getByRole('link', { name: 'レポートを開く' })).toBeVisible();
     for (const key of ['statements', 'filebox', 'cash']) await expect(page.getByTestId(`books-close-${key}`)).toHaveAttribute('data-state', 'off');
     await expect(page.getByTestId('books-close-yayoi')).toHaveAttribute('data-state', 'ok');
-    await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの）は締めを止めません');
+    await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映）は締めを止めません');
     const submit = page.getByTestId('books-close-submit');
     await expect(submit).toHaveText(`${t.shortLabel}を締める`);
     await expect(submit).toBeEnabled();
@@ -201,7 +201,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
       text: start === null ? `締めを解除しました（前は ${t.to} まで）` : `締めの日を ${t.to} から ${start} に変えました`,
       reason: `${t.label}の締めを解除（合成の理由：${t.shortLabel}の証憑の入れ忘れ）`,
     });
-    expect(history[1]).toMatchObject({ text: start === null ? `${t.to} まで締めました` : `締めの日を ${start} から ${t.to} に変えました`, reason: `${t.label}の締め（やること・月の締め）。アプリで確かめていない項目：口座ごとに残高が一致` });
+    expect(history[1]).toMatchObject({ text: start === null ? `${t.to} まで締めました` : `締めの日を ${start} から ${t.to} に変えました`, reason: `${t.label}の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致` });
 
     // 現金出納帳 on (put back by withBook): without a count since the month began, 実査 has something left and the
     // button waits. The picture of a month that cannot be closed yet (the other specs of the worker may have counted).
