@@ -1,0 +1,13 @@
+# 統合アプリが更新の依頼（state/updates/request.json）を書いたら、更新の道具を起こす（2026-12-11・app-update v1）。
+# 本番の利用者の systemd（~/.config/systemd/user/）に置く。置き方は ops/updater/install.sh。
+# PathExists は「あるあいだ」起こす。道具は依頼を受け取ると state/ から消し、終わる前にもう一度読み直す。
+# アプリの compose のフォルダは ~/app（ops/vps/iyakusai_paths.py の配置 new）。
+[Unit]
+Description=Watch for an update request from the iyakusai app
+
+[Path]
+PathExists=%h/app/state/updates/request.json
+Unit=iyakusai-app-update.service
+
+[Install]
+WantedBy=default.target

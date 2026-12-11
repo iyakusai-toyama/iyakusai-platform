@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""試験用の偽の docker（2026-12-11）。test_ops.py の DeployImageTest が、PATH の先頭の docker からこれを呼ぶ。本物には触らない。
+"""試験用の偽の docker（2026-12-11）。test_ops.py の DeployImageTest と ops/updater/test_app_update.py が、PATH の先頭の
+docker からこれを呼ぶ。本物には触らない。
 
-deploy-image.py・rollback-image.py が使うコマンドだけを真似る。知らないコマンドは終了コード 99 で止まる。
+deploy-image.py・rollback-image.py が使うコマンドと、app-release.py の build・check・deploy が使うコマンド（2026-12-11、
+ops/updater の試験のために足した：build・inspect -f・image inspect -f）だけを真似る。知らないコマンドは終了コード 99 で止まる。
 状態は環境変数 FAKE_DOCKER_STATE の JSON に持つ：
   images     {タグ: {"id": イメージ ID, "revision": ラベルのコミット, "dist": {/app/dist の中のファイル: ハッシュ}}}
   running    動いているコンテナのタグ。running_id はそのイメージ ID、status は running・exited・created
   hooks      {"every"|"stop"|"create"|"start"|"up": [仕掛け, ...]}。compose のフォルダ（今のフォルダ）に対して、
              そのコマンドのあとに行う。every はどのコマンドのあとにも行う。仕掛けは下の apply を見る
   calls      受けたコマンドの記録
+  exec_results  仕掛け exec で流したコマンドの終了コードと出力
 """
-import hashlib, json, os, pathlib, sqlite3, sys
+import hashlib, json, os, pathlib, sqlite3, subprocess, sys
 
 STATE = pathlib.Path(os.environ['FAKE_DOCKER_STATE'])
 BACKUP = 'iyakusai-app-20261211T000000Z'
@@ -40,6 +43,13 @@ def apply(state, hook, base):
         os.replace(temp, folder / 'threads.json')
     if 'image_id' in hook:  # 作り直したコンテナが、タグの指すイメージと別のイメージで動く
         state['running_id'] = hook['image_id']
+    if 'exec' in hook:  # ほかの道具をこの時点で流す（止めている間に更新の道具の refresh が走る、など）。中で偽の docker を
+        # 呼んでも食い違わないよう、状態を書き出してから流し、流したあとに読み直す
+        STATE.write_text(json.dumps(state, ensure_ascii=False))
+        p = subprocess.run(hook['exec'], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        state.clear()
+        state.update(json.loads(STATE.read_text()))
+        state.setdefault('exec_results', []).append({'argv': hook['exec'], 'rc': p.returncode, 'out': (p.stdout + p.stderr)[-4000:]})
 
 
 def recreate(state, base):
@@ -52,7 +62,26 @@ def main(argv):
     state['calls'].append(argv)
     base = pathlib.Path.cwd()
     out, event = '', None
-    if argv[:2] == ['image', 'inspect']:
+    if argv[:3] == ['image', 'inspect', '-f'] and 'org.opencontainers.image.revision' in argv[3]:  # app-release.py
+        image = state['images'].get(argv[4])
+        if image is None:
+            print(f'Error: No such image: {argv[4]}', file=sys.stderr)
+            return 1
+        out = image['revision']
+    elif argv == ['inspect', '-f', '{{.Config.Image}}', 'iyakusai-app']:  # app-release.py の今の版
+        out = state['running']
+    elif argv[:1] == ['build']:  # app-release.py build（-q -f <Dockerfile> --build-arg GIT_COMMIT=<sha> -t <tag> .）
+        if not pathlib.Path(argv[argv.index('-f') + 1]).is_file():
+            print('Dockerfile が無い', file=sys.stderr)
+            return 1
+        tag = argv[argv.index('-t') + 1]
+        commit = next(a.split('=', 1)[1] for a in argv if a.startswith('GIT_COMMIT='))
+        image_id = 'sha256:' + hashlib.sha256(f'{tag} {commit}'.encode()).hexdigest()
+        state['images'][tag] = {'id': image_id, 'revision': commit,
+                                'dist': {'server/index.js': hashlib.sha256(commit.encode()).hexdigest()}}
+        state.setdefault('built', []).append(tag)
+        out = image_id
+    elif argv[:2] == ['image', 'inspect']:
         image = state['images'].get(argv[2])
         if image is None:
             print(f'Error: No such image: {argv[2]}', file=sys.stderr)
@@ -60,8 +89,9 @@ def main(argv):
         out = json.dumps([{'Id': image['id'], 'Config': {'Labels': {'org.opencontainers.image.revision': image['revision']}}}])
     elif argv == ['inspect', 'iyakusai-app']:
         health = 'healthy' if state['status'] == 'running' else 'starting'
-        out = json.dumps([{'Config': {'Image': state['running']}, 'Image': state['running_id'], 'RestartCount': 0,
-                           'State': {'Status': state['status'], 'Health': {'Status': health}}}])
+        labels = {'org.opencontainers.image.revision': state['images'][state['running']]['revision']}
+        out = json.dumps([{'Config': {'Image': state['running'], 'Labels': labels}, 'Image': state['running_id'],
+                           'RestartCount': 0, 'State': {'Status': state['status'], 'Health': {'Status': health}}}])
     elif argv[:3] == ['exec', '-i', 'iyakusai-app']:  # /app/dist のファイルの一覧（渡されるスクリプトは読み捨てる）
         sys.stdin.read()
         out = json.dumps(state['images'][state['running']]['dist'])

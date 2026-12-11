@@ -1,0 +1,12 @@
+# 1 時間ごとに新しい版の一覧を書き直す。GitHub の API は 1 回あたり 1 回だけ呼ぶ（未認証の上限は 1 時間 60 回）。
+[Unit]
+Description=Refresh the list of iyakusai app versions every hour
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Unit=iyakusai-app-update-refresh.service
+
+[Install]
+WantedBy=timers.target
