@@ -164,6 +164,23 @@ test('レポート\'s names open 帳簿 narrowed to their account or 科目 (202
   await expect(page.getByTestId('ledger-tx-account').locator('option:checked')).toHaveText('すべて');
 });
 
+test('on a PC the list scrolls on its own: a row far down opens with its pane in view (2026-12-12)', async ({ page }) => {
+  // A short window, so the list is longer than it (the list sticks under the tabs and scrolls by itself, payments.css).
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await openLedger(page);
+  const list = page.locator('.pay-list');
+  await expect(page.getByTestId('ledger-tx-row').first()).toBeVisible();
+  expect(await list.evaluate((el) => ({ scrolls: el.scrollHeight > el.clientHeight, position: getComputedStyle(el).position, overflow: getComputedStyle(el).overflowY }))).toEqual({ scrolls: true, position: 'sticky', overflow: 'auto' });
+  // The list is scrolled to its end, not the page; the last row opens, and the opened one is at the top, in view.
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.getByTestId('ledger-tx-row').last().click();
+  await expect(page.getByTestId('tx-pane').getByRole('heading', { level: 2 })).toBeInViewport();
+  // The list kept its place (it did not jump back to its first rows when the row opened beside it).
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+});
+
 test('a reader sees the list and an opened transaction, without the buttons that write', async ({ page }) => {
   await openLedger(page, 'u-viewer-b');
   await expect(page.getByTestId('ledger-tx-new')).toHaveCount(0);
