@@ -81,7 +81,7 @@
 
 | 口 | 答え |
 |---|---|
-| GET `/api/update-log` | `{items, record: {state, reason, count, updatedAt}, buttonRecorded, buttonProblem, repositoryUrl}`。`items` は新しい順の全件（画面が 100 件ずつ出す） |
+| GET `/api/update-log` | `{items, record: {state, reason, count, updatedAt}, buttonRecorded, buttonProblem}`。`items` は新しい順の全件（画面が 100 件ずつ出す）。PR のリンク先のリポジトリは画面のコードの定数（応答に URL を入れない＝公開デモの録画の検査 `scripts/pages-demo/screen.mjs` に当たらない） |
 
 書く口は無い。
 

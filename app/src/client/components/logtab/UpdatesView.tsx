@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { APP_UPDATE_REPOSITORY_URL } from '../../../shared/app-update';
 import {
   matchesUpdateSearch,
   UPDATE_HOW_LABELS,
@@ -34,7 +35,11 @@ export function updateWhen(item: Pick<UpdateLogItem, 'at' | 'precision'>): strin
 /** The PRs shown open: a few; more are folded under their count. */
 const OPEN_PRS = 5;
 
-function UpdateRow({ item, repositoryUrl }: { item: UpdateLogItem; repositoryUrl: string }) {
+// The repository's address lives in the screen's code, not in the answer (the public demo's recordings carry no
+// address outside the reserved names; scripts/pages-demo/screen.mjs).
+const repositoryUrl = APP_UPDATE_REPOSITORY_URL;
+
+function UpdateRow({ item }: { item: UpdateLogItem }) {
   const versions = item.from || item.to ? `${item.from ?? '？'} → ${item.to ?? '？'}` : null;
   const how = `${UPDATE_HOW_LABELS[item.how]}${item.by ? `（${item.by}）` : ''}`;
   const prList = (
@@ -195,7 +200,7 @@ export function UpdatesView({ refresh }: { refresh: number }) {
           </p>
           <ol className="update-list" data-testid="update-list">
             {visible.slice(0, shown).map((item) => (
-              <UpdateRow key={item.id} item={item} repositoryUrl={data.repositoryUrl} />
+              <UpdateRow key={item.id} item={item} />
             ))}
           </ol>
           {visible.length > shown && (

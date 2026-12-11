@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { APP_UPDATE_REPOSITORY_URL, shortCommit, type AppUpdateChange, type AppUpdateFile, type AppUpdateStatus, type AppUpdateVersion } from '../../shared/app-update.js';
+import { shortCommit, type AppUpdateChange, type AppUpdateFile, type AppUpdateStatus, type AppUpdateVersion } from '../../shared/app-update.js';
 import {
   UPDATE_HOWS,
   UPDATE_LOG_LIMITS,
@@ -323,7 +323,6 @@ export class UpdateLogService {
       record: { state: curated.state, reason: curated.reason, count: entries.length, updatedAt: curated.file?.updatedAt ?? null },
       buttonRecorded: this.status !== null,
       buttonProblem,
-      repositoryUrl: APP_UPDATE_REPOSITORY_URL,
     };
   }
 }

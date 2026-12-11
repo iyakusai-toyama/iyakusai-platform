@@ -80,8 +80,6 @@ export interface UpdateLogResponse {
   buttonRecorded: boolean;
   /** Why the app's own record of the button's runs (update-runs.json) cannot be read, else null. */
   buttonProblem: string | null;
-  /** The pull requests' repository (links). */
-  repositoryUrl: string;
 }
 
 /** Folds the text for a search: NFKC, lower case (as the chat logs' search). */
