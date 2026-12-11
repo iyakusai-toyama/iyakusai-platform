@@ -15,6 +15,8 @@
    The row is the target (a pointer anywhere on it); the date is its button. Figures right, in tabular digits. */
 .pay-body.ledger-tx-tabled { grid-template-columns: minmax(0, 1fr); }
 .pay-body.ledger-tx-tabled.has-detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+/* The entry form (記帳・直す) wants its day and amount side by side (tx-form.css): its column is wider while it is open. */
+.pay-body.ledger-tx-tabled.has-detail.ledger-tx-forming { grid-template-columns: minmax(0, 1fr) minmax(440px, 560px); }
 .ledger-tx-tabled .pay-list { padding-right: 0; }
 .ledger-tx-tabled.has-detail .pay-list { padding-right: 20px; }
 .ledger-tx-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 6px; }

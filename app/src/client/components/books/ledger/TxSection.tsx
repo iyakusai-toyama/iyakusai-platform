@@ -370,7 +370,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
         <LoadStatus loader={list} what="帳簿" />
       </div>
       {data && (
-        <div className={`pay-body ${pane.kind !== 'none' ? 'has-detail' : ''} ${wide ? 'ledger-tx-tabled' : ''}`}>
+        <div className={`pay-body ${pane.kind !== 'none' ? 'has-detail' : ''} ${wide ? 'ledger-tx-tabled' : ''} ${pane.kind === 'new' || pane.kind === 'edit' ? 'ledger-tx-forming' : ''}`}>
           <div className="pay-list">
             <div className="ledger-tx-sum">
               <p className="hint" data-testid="ledger-tx-total">

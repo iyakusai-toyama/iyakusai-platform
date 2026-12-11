@@ -65,6 +65,8 @@
 .pay-form { display: grid; gap: 12px; max-width: 640px; }
 .pay-form label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; min-width: 0; }
 .pay-form input, .pay-form select, .pay-form textarea { width: 100%; min-width: 0; font-weight: 400; }
+/* A hidden input (the file input of ReceiptPicker, .sr-only) keeps its 1px: at 100% it widened the page sideways (2026-12-11). */
+.pay-form input.sr-only { width: 1px; min-width: 0; }
 .pay-form .field-error { margin: 0; color: var(--red); font-size: 14px; font-weight: 700; }
 .pay-form .checkbox { display: flex; gap: 10px; align-items: center; min-height: 44px; }
 .pay-hints { display: flex; flex-wrap: wrap; gap: 6px; }
