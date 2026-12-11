@@ -73,8 +73,9 @@ REFRESH_GAP = 60             # 直前の確認からこれより短ければ、G
 REFRESH_LOCK_WAIT = 15 * 60  # 確認の依頼を消す前に、入れ替えが終わるのを待つ上限（秒。超えたら残して次に起こされたとき）
 MAX_AVAILABLE_BYTES = 1024 * 1024
 MAX_CHANGES = 200
-# キットの片付け（取り決め §15）。今の版のキットと、その戻し先のキットのほかに、直近 KEEP_KITS 個と、KIT_MIN_AGE より
-# 新しく触ったキットを残す。キットの名前の形（make_kit が作る <日付>-<SHA 12 桁>[-<番号>]）の実フォルダだけが対象
+# キットの片付け（取り決め §15）。今の版のキット・その戻し先のキット・新しく触った順に直近 KEEP_KITS 個（今の版と
+# 戻し先も数に入る）・KIT_MIN_AGE より新しく触ったキットを残す。キットの名前の形（make_kit が作る
+# <日付>-<SHA 12 桁>[-<番号>]）の実フォルダだけが対象
 KEEP_KITS = 3
 KIT_MIN_AGE = 24 * 3600      # 秒
 KIT_RE = re.compile(r'(\d{8})-([0-9a-f]{12})(?:-\d{1,4})?')
@@ -891,10 +892,6 @@ class Updater:
     def prune(self, dry_run):
         """古いキットを片付ける（取り決め §15）。今の版が読めない・置き場がリンクなど・反映の錠が取れない、なら何もしない。
         docker のイメージ・記録（history.jsonl・runs/）・アプリの控え（backups/）には触らない。"""
-        cur, _ = self.current()
-        if not cur['tag']:
-            self.log('今の版を読めないので、キットは片付けません')
-            return
         try:
             st = os.lstat(self.kits)
         except FileNotFoundError:
@@ -906,6 +903,11 @@ class Updater:
         with lock as got:
             if not got:  # 入れ替えの途中か、キットの rollback-image.py を手で流している途中
                 self.log('反映の錠が取れない（入れ替えか戻しの途中）ので、キットの片付けを見送りました')
+                return
+            # 今の版は錠を握ってから読む（錠の外で読むと、その間の反映や戻しで変わった版で計画しうる）
+            cur, _ = self.current()
+            if not cur['tag']:
+                self.log('今の版を読めないので、キットは片付けません')
                 return
             kfd = os.open(self.kits, DIR_FLAGS)
             try:

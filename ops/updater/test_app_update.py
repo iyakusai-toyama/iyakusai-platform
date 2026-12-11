@@ -741,6 +741,17 @@ class PruneTest(Base):
         self.assertEqual(self.kits(h), self.KEPT)
         self.assertEqual(len((h.record / 'pruned.jsonl').read_text().splitlines()), 3)
 
+    def test_the_usual_shape_keeps_three(self):
+        # いちばん普通の形：今の版がいちばん新しく、戻し先がその次。直近 3 個は今の版と戻し先も数に入るので、残るのは 3 個
+        h = self.host(self.origin.base)
+        self.run_on(h, 'iyakusai-app:auto-20261106-666666666666')
+        for i, days in ((1, 9), (2, 8), (3, 7), (4, 6)):
+            self.kit(h, f'2026110{i}-{str(i) * 12}', days)
+        self.kit(h, '20261105-555555555555', 5)
+        self.kit(h, '20261106-666666666666', 4, baseline='iyakusai-app:auto-20261105-555555555555')
+        self.prune(h)
+        self.assertEqual(self.kits(h), ['20261104-444444444444', '20261105-555555555555', '20261106-666666666666'])
+
     def test_dry_run_only_says(self):
         h = self.host(self.origin.base)
         self.setup_kits(h)

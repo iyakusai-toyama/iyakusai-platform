@@ -73,7 +73,7 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
    - `python3 <道具の置き場>/app_update.py prune --dry-run` で、残すキット（今の版のキット・その戻し先・直近 3 個・1 日以内に触ったもの）と消すキットを見る。今の版のキットが「残す」になっていること。
    - 「置き方」の確かめの 3（今と同じ版の依頼を手で置く）で、`request.json` が消え、`status.json` が `refused` になり、`history.jsonl` に 1 行増える（取り上げが rename になっても、見える結果は前と同じ）。置き場に `.request.json.taken-*` が残っていないこと。
 4. 戻す（道具を前の版へ）：
-   - root で、道具の置き場の `app_update.py.bak-<日付>` を `app_update.py` に戻す（持ち主・モードは `install` が置いたときと同じ）。
+   - root で、道具の置き場の `app_update.py.bak-<日付>` を `app_update.py` に戻す（持ち主・モードは `install` が置いたときと同じ）。控えの名前は日付だけなので、同じ日に 2 回以上入れ直すと、控えは直前の版で上書きされている。それより前の版に戻すときは、リポジトリのその版のコミットの `ops/updater/`（`app_update.py` とユニット）から `install.sh tool`・`units` で置き直す（`units` はユニットの控えも同じ決まり）。
    - 本番の利用者で、`units` が置き直したユニットがあれば `~/.config/systemd/user/<ユニット>.bak-<日付>` を戻し、前の版に無かったユニット（例：`iyakusai-app-update-refresh.path`）は `systemctl --user disable --now <ユニット>` で止めて消し、`systemctl --user daemon-reload`。
    - **すぐに** `systemctl --user start iyakusai-app-update-refresh.service` で一覧を書き直す。前の版の道具は `cancellable` などを書かないので、画面から取り消しなどが消える。書き直すまで（最長 1 時間）は、画面が前の版の道具に取り消しを出しうる（取り決め §14 の終わりの落ち方がまれに起きうる）。
 
@@ -104,7 +104,7 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
 - 残すもの：
   1. いま動いている版のキット（`plan.json` の `tag` か、名前から決まるタグ `iyakusai-app:auto-<日付>-<SHA 12 桁>` が今の版と同じ）。戻すときの `rollback-image.py` と `.env.before` がある。
   2. そのキットの `plan.json` の `baseline`（戻し先）の版のキット（戻したあと、さらに戻せるように）。
-  3. 新しく触った順に直近 3 個（今の版を手で出していて、この置き場にキットが無いときの、戻し先の候補も含む）。
+  3. 新しく触った順に直近 3 個（1・2 も数に入る。ふつうは今の版・戻し先・その前の 1 個。今の版を手で出していて、この置き場にキットが無いときは、戻し先の候補になる）。
   4. 1 日以内に触ったもの。
 - 何も消さないとき：今の版を読めない・`~/app-updates` がリンクなど・反映の錠が待たずに取れない（入れ替えか、キットの `rollback-image.py` を手で流している途中）・更新の回が動いている（`prune` のとき。`refresh` は回が動いていれば最初から見送る）。片付けで失敗しても、一覧の書き込みの結果は変えない。
 - 消したものは `~/.iyakusai/app-updates/pruned.jsonl` に 1 行ずつ残す（名前・タグ・大きさ・最後に触った時刻・その時の今の版）。docker のイメージ・アプリの控え（`~/app/backups/`）・記録（`history.jsonl`・`runs/`）には触らない。
