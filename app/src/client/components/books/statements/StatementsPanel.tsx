@@ -5,7 +5,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
-import { candidateText, excludeLines, register, registeredText, rowAction, runRowAction } from './statementActions';
+import { candidateText, excludeLines, register, registeredText, registerText, rowAction, runRowAction } from './statementActions';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
 import './statements.css';
@@ -112,15 +112,18 @@ export function StatementsPanel({
   const checkedLines = shown.filter((l) => checked.has(l.id));
   const bulkRegister = async () => {
     if (busy || checkedLines.length === 0) return;
-    const ready = checkedLines.map((l) => ({ line: l, c: byLine.get(l.id) }));
-    const missing = ready.filter((r) => !r.c?.draft.categoryId).length;
-    if (missing > 0) {
-      setNotice({ text: '', error: `選んだ行のうち ${missing} 件は科目が決まっていません（前例・ルールがない）。その行を開いて登録するか、選択を外してください。` });
+    // Only lines whose own button is 登録 (the 科目 known, no 照合 ahead of it): one other stops them all, nothing sent.
+    const ready = checkedLines.map((l) => ({ line: l, action: !l.conflict && !isClosed(l) ? rowAction(byLine.get(l.id)) : null }));
+    const matches = ready.filter((r) => r.action && r.action.kind !== 'register').length;
+    const unknown = ready.filter((r) => !r.action).length;
+    if (matches + unknown > 0) {
+      const why = [matches > 0 ? `${matches} 件は照合の候補がある行です（行の「照合」で結んでください）` : '', unknown > 0 ? `${unknown} 件は科目が決まっていない行です（開いて登録してください）` : ''].filter(Boolean).join('。');
+      setNotice({ text: '', error: `まとめて登録できるのは、行のボタンが「登録」の行だけです。選んだ行のうち ${why}。何も登録していません。` });
       return;
     }
     setBusy(true);
     try {
-      const r = await register(ready.map(({ line, c }) => ({ line, draft: c!.draft, filebox: null })));
+      const r = await register(ready.flatMap(({ line, action }) => (action?.kind === 'register' ? [{ line, draft: action.c.draft, filebox: action.filebox }] : [])));
       setNotice({ text: registeredText(r), error: null });
       reload();
     } catch (err) {
@@ -275,11 +278,18 @@ export function StatementsPanel({
                         <td className="stmt-wide-only stmt-what">
                           {l.state === 'open' && l.conflict && <span className="pay-badge short">{`${l.conflict.accountName}の行と同じ`}</span>}
                           {l.state === 'open' && !l.conflict && isClosed(l) && <span className="hint">締めた期間の行</span>}
-                          {l.state === 'open' && !l.conflict && !isClosed(l) && top && (
+                          {l.state === 'open' && !l.conflict && !isClosed(l) && top && action?.kind !== 'register' && (
                             <>
                               <span className={`pay-badge stmt-tag stmt-tag-${top.source}`}>{STATEMENT_CANDIDATE_SOURCE_LABELS[top.source]}</span>
                               <span className="stmt-cand-text">{candidateText(top, titleOf)}</span>
                               {c!.candidates.length > 1 && <span className="hint">{` ほか ${c!.candidates.length - 1} 件`}</span>}
+                            </>
+                          )}
+                          {action?.kind === 'register' && (
+                            // What 登録 writes, before it is pressed (Q4): the 科目 from the 前例 or a rule, the 相手先, the 部局, the 証憑.
+                            <>
+                              <span className={`pay-badge stmt-tag stmt-tag-${c!.candidates.some((x) => x.kind === 'precedent') ? 'precedent' : 'rule'}`}>{c!.candidates.some((x) => x.kind === 'precedent') ? '前例' : 'ルール'}</span>
+                              <span className="stmt-cand-text" data-testid="stmt-row-register-what">{`登録：${registerText(action.c, titleOf, action.filebox)}`}</span>
                             </>
                           )}
                           {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">候補なし</span>}

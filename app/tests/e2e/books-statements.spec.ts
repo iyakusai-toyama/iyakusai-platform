@@ -50,26 +50,33 @@ function csv(rows: [date: string, description: string, deposit: string, withdraw
 }
 
 const row = (page: Page, text: string): Locator => page.getByTestId('stmt-row').filter({ hasText: text });
+/** This run's line of a day (the fees share their 摘要). */
+const on = (page: Page, date: string): Locator => row(page, RUN).filter({ hasText: date });
 
 async function noSidewaysScroll(page: Page) {
   const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
   expect(size.content, 'no sideways scroll').toBeLessThanOrEqual(size.viewport);
 }
 
-test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back, together, 解除, a line dealt with meanwhile', async ({ page, playwright, baseURL }) => {
-  test.setTimeout(120_000);
+test('PC: import, 照合 and 登録 in one press, 登録 from the form, まとめて, 対象外 and back, 解除, a line dealt with meanwhile', async ({ page, playwright, baseURL }) => {
+  test.setTimeout(180_000);
   const editor = await as(playwright, baseURL!, 'u-editor-c');
   const settings = await (await editor.get('/api/books/settings')).json();
   const idOf = (name: string) => (settings.accounts as { id: string; name: string; sub: string }[]).find((a) => a.name === name && a.sub === '')!.id;
   const bank = idOf('普通預金');
-  // A transaction put in by hand (as from 弥生): the statement's line of the same amount the next day is tied to it.
-  const made = await editor.post('/api/books/ledger/tx', {
-    data: {
-      clientToken: `stmt-e2e-${RUN}-000001`,
-      tx: { kind: 'expense', date: '2026-11-04', accrualDate: null, amountYen: 1_234, accountId: bank, toAccountId: null, categoryId: idOf('消耗品費'), toCategoryId: null, counterparty: `合成商店${RUN}`, memo: '養生テープ', department: '' },
-    },
-  });
-  expect(made.status()).toBe(201);
+  // Transactions put in by hand (as from 弥生): the statement's lines of the same amounts, a day off, are tied to them.
+  for (const [i, date, amountYen, category] of [
+    [1, '2026-11-04', 1_234, '消耗品費'],
+    [2, '2026-11-08', 550, '支払手数料'],
+  ] as const) {
+    const made = await editor.post('/api/books/ledger/tx', {
+      data: {
+        clientToken: `stmt-e2e-${RUN}-00000${i}`,
+        tx: { kind: 'expense', date, accrualDate: null, amountYen, accountId: bank, toAccountId: null, categoryId: idOf(category), toCategoryId: null, counterparty: `合成商店${RUN}`, memo: '手入力', department: '' },
+      },
+    });
+    expect(made.status()).toBe(201);
+  }
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await loginAs(page, 'u-editor-c');
@@ -88,16 +95,19 @@ test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back,
       ['20261102', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '904560'],
       ['20261103', `ﾘｿｸ${RUN}`, '3', '', '904563'],
       ['20261105', `ｶｲﾓﾉ${RUN}`, '', '1234', '903329'],
+      ['20261106', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902889'],
+      ['20261107', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902449'],
+      ['20261108', `ﾃｽｳﾘｮｳ${RUN}`, '', '550', '901899'],
+      ['20261109', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '901459'],
     ]),
   });
   await expect(page.getByTestId('stmt-map-withdrawal')).toHaveValue('3');
   await page.getByTestId('stmt-import-check').click();
-  await expect(page.getByTestId('stmt-plan-counts')).toContainText('新しい行 4 件（入金 2・出金 2）');
+  await expect(page.getByTestId('stmt-plan-counts')).toContainText('新しい行 8 件（入金 2・出金 6）');
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-1-import.png`, fullPage: true });
   await page.getByTestId('stmt-import-commit').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('明細を 4 行取り込みました');
-  await expect(row(page, RUN)).toHaveCount(4);
-  await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-2-open.png`, fullPage: true });
+  await expect(page.getByTestId('stmt-notice')).toContainText('明細を 8 行取り込みました');
+  await expect(row(page, RUN)).toHaveCount(8);
 
   // 照合 in one press: the candidate (照合) is the transaction put in by hand, a day off.
   const shopping = row(page, `カイモノ${RUN}`);
@@ -108,7 +118,7 @@ test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back,
   await expect(row(page, `カイモノ${RUN}`)).toHaveCount(0);
 
   // 登録 from the form: the line opens at the right; the day, the amount and the account stay as the line has them.
-  await row(page, `テスウリョウ${RUN}`).click();
+  await on(page, '2026-11-02').click();
   const pane = page.getByTestId('stmt-pane');
   await expect(pane).toContainText('出金 440円');
   await expect(pane.getByTestId('tx-date')).toBeDisabled();
@@ -118,10 +128,53 @@ test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back,
   await expect(pane.getByTestId('tx-kind-income')).toHaveCount(0);
   await pane.getByTestId('tx-category').selectOption({ label: '支払手数料' });
   await pane.getByTestId('tx-counterparty').fill(`合成銀行${RUN}`);
+  await pane.getByTestId('tx-department').fill('会計課');
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-3-form.png`, fullPage: true });
   await pane.getByTestId('tx-submit').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('を登録しました（440円）');
-  await expect(row(page, `テスウリョウ${RUN}`)).toHaveCount(0);
+  await expect(on(page, '2026-11-02')).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-2-open.png`, fullPage: true });
+
+  // 前例: the next line of the same 摘要 starts from it. フォームに入力 puts it only into the fields that are empty.
+  await on(page, '2026-11-06').click();
+  await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('支払手数料'));
+  await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
+  await pane.getByTestId('tx-counterparty').fill('');
+  await pane.getByTestId('tx-category').selectOption({ label: '消耗品費' });
+  await pane.getByTestId('stmt-cands').getByTestId('stmt-cand').filter({ hasText: '前例' }).getByTestId('stmt-cand-fill').click();
+  await expect(pane.getByTestId('tx-offered')).toHaveText('前例から相手先を入力しました。');
+  await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
+  await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('消耗品費'));
+  // A move without the other account is stopped before it is sent.
+  await pane.getByTestId('tx-kind-move').check();
+  await pane.getByTestId('tx-submit').click();
+  await expect(pane).toContainText('移す先の口座を選んでください。');
+  await pane.getByTestId('tx-kind-expense').check();
+  await pane.getByTestId('tx-category').selectOption({ label: '支払手数料' });
+  await pane.getByTestId('tx-submit').click();
+  await expect(page.getByTestId('stmt-notice')).toContainText('を登録しました（440円）');
+
+  // 登録 in one press: the row says what it writes (the 前例's 科目・相手先・部局) before it is pressed.
+  const seventh = on(page, '2026-11-07');
+  await expect(seventh.getByTestId('stmt-row-register-what')).toHaveText(`登録：支払手数料・合成銀行${RUN}・会計課`);
+  await seventh.getByTestId('stmt-row-register').click();
+  await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
+  await expect(on(page, '2026-11-07')).toHaveCount(0);
+
+  // まとめて登録 takes only rows whose button is 登録: a row with a 照合 candidate (and a 前例) stops it, nothing written.
+  await expect(on(page, '2026-11-08').getByTestId('stmt-row-match')).toBeVisible();
+  await on(page, '2026-11-08').getByTestId('stmt-check').check();
+  await on(page, '2026-11-09').getByTestId('stmt-check').check();
+  await page.getByTestId('stmt-bulk-register').click();
+  await expect(page.getByTestId('stmt-error')).toContainText('1 件は照合の候補がある行です');
+  await expect(on(page, '2026-11-08')).toHaveCount(1);
+  await expect(on(page, '2026-11-09')).toHaveCount(1);
+  await on(page, '2026-11-08').getByTestId('stmt-check').uncheck();
+  await page.getByTestId('stmt-bulk-register').click();
+  await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
+  await expect(on(page, '2026-11-09')).toHaveCount(0);
+  await on(page, '2026-11-08').getByTestId('stmt-row-match').click();
+  await expect(page.getByTestId('stmt-notice')).toContainText('照合しました');
 
   // 対象外, from the row, and back to 未処理 from its tab.
   await row(page, `リソク${RUN}`).getByTestId('stmt-row-exclude').click();
@@ -132,7 +185,7 @@ test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back,
   await expect(page.getByTestId('stmt-notice')).toContainText('未処理に戻しました');
   await page.getByTestId('stmt-tab-open').click();
 
-  // Together: two lines checked, set aside at once (and put back).
+  // Together: two lines checked, set aside at once.
   await row(page, `リソク${RUN}`).getByTestId('stmt-check').check();
   await row(page, `フリコミ ゴウセイ${RUN}`).getByTestId('stmt-check').check();
   await expect(page.getByTestId('stmt-bulk')).toContainText('2 件を選択中');
@@ -144,21 +197,21 @@ test('PC: import, 照合 in one press, 登録 from the form, 対象外 and back,
 
   // 解除 of the registration: its transaction is withdrawn and the line is 未処理 again.
   await page.getByTestId('stmt-tab-booked').click();
-  await row(page, `テスウリョウ${RUN}`).click();
+  await on(page, '2026-11-02').click();
   await page.getByTestId('stmt-unlink-reason').fill('科目の選び間違い（合成）');
   await page.getByTestId('stmt-unlink').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('登録した取引 1 件を取り消しました');
   await page.getByTestId('stmt-tab-open').click();
-  await expect(row(page, `テスウリョウ${RUN}`)).toHaveCount(1);
+  await expect(on(page, '2026-11-02')).toHaveCount(1);
 
   // Dealt with meanwhile by someone else: the press is refused, the list is read again and says why.
-  await row(page, `テスウリョウ${RUN}`).click();
+  await on(page, '2026-11-02').click();
   const lines = await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=open`)).json();
-  const fee = (lines.lines as { id: string; version: number; description: string }[]).find((l) => l.description === `テスウリョウ${RUN}`)!;
+  const fee = (lines.lines as { id: string; version: number; date: string; description: string }[]).find((l) => l.date === '2026-11-02' && l.description === `テスウリョウ${RUN}`)!;
   expect((await editor.post('/api/books/ledger/statements/exclude', { data: { lines: [{ id: fee.id, expectedVersion: fee.version }], note: 'ほかの人が先に' } })).ok()).toBe(true);
   await page.getByTestId('stmt-mark-yayoi').click();
   await expect(page.getByTestId('stmt-error')).toContainText('最新の内容を読み込みました');
-  await expect(row(page, `テスウリョウ${RUN}`)).toHaveCount(0);
+  await expect(on(page, '2026-11-02')).toHaveCount(0);
 
   // やること: 未処理の明細, and its link opens 口座 at the statement.
   await page.getByTestId('books-section-todo').click();

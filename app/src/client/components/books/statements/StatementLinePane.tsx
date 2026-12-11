@@ -234,7 +234,7 @@ export function StatementLinePane({
                           )}
                           {(c.kind === 'precedent' || c.kind === 'rule') && (
                             <button type="button" className="secondary" disabled={busy} onClick={() => offerOf(c)} data-testid="stmt-cand-fill">
-                              フォームに入れる
+                              フォームに入力
                             </button>
                           )}
                         </span>

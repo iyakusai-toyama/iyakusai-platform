@@ -227,22 +227,25 @@ export function TxForm({
   const formAccountId = line ? (moveIn ? accountId : line.accountId) : shownAccountId;
   const formToAccountId = moveIn ? line!.accountId : toAccountId;
 
-  // A candidate's values (口座): into the fields still empty, never over what was typed or chosen.
+  // A candidate's values (口座): into the fields that show nothing, never over what was typed or chosen (pressed on
+  // purpose, so a field emptied by hand takes it too).
   const [offered, setOffered] = useState<string | null>(null);
   useEffect(() => {
     if (!offer) return;
     const v = offer.values;
     const done: string[] = [];
-    if (v.categoryId && categoryId === '' && !touched.has('categoryId')) {
+    if (v.categoryId && (autoCategory ?? categoryId) === '') {
       setCategoryId(v.categoryId);
+      touch('categoryId');
       done.push('科目');
     }
     if (v.counterparty && counterparty.trim() === '') {
       setCounterparty(v.counterparty);
       done.push('相手先');
     }
-    if (v.department && department.trim() === '' && !touched.has('department')) {
+    if (v.department && (autoDepartment ?? department).trim() === '') {
       setDepartment(v.department);
+      touch('department');
       done.push('部局');
     }
     if (v.memo && memo.trim() === '') {
@@ -250,7 +253,7 @@ export function TxForm({
       done.push('摘要');
     }
     if (offer.picked && picks) pick(offer.picked);
-    if (Object.values(v).some((x) => x)) setOffered(done.length > 0 ? `${offer.label}から${done.join('・')}を入力しました。` : `${offer.label}の値は、入力済みの欄には入れていません。`);
+    if (Object.values(v).some((x) => x)) setOffered(done.length > 0 ? `${offer.label}から${done.join('・')}を入力しました。` : `${offer.label}の値は、入力済みの欄には入力していません（そのままです）。`);
     // Only when a new candidate is chosen (`seq`); the fields' values are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offer?.seq]);
