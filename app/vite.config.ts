@@ -61,6 +61,8 @@ export default defineConfig({
           });
         },
       },
+      // Google Tag Manager's file (2026-12-11): written by the API server from tag-manager.json (off in development).
+      '/tag-manager.js': { target: 'http://127.0.0.1:5178', changeOrigin: true },
     },
   },
 });

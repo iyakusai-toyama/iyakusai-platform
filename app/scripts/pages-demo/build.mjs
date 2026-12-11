@@ -55,6 +55,9 @@ const note = [
 html = html.replace(/<body([^>]*)>/, (m) => `${m}\n    ${note}`);
 // The demo is not an app to install (its manifest names the app's own addresses), and it registers no service worker.
 html = html.replace(/\s*<link rel="manifest"[^>]*>/, '');
+// Nor does it load Google Tag Manager: /tag-manager.js is the server's (src/server/tag-manager/routes.ts), and Pages has none.
+html = html.replace(/\s*<!-- Google Tag Manager[^>]*-->/, '').replace(/\s*<script src="\/tag-manager\.js"[^>]*><\/script>/, '');
+if (html.includes('tag-manager.js')) throw new Error('index.html から /tag-manager.js の読み込みを外せませんでした。');
 await writeFile(htmlPath, html);
 await Promise.all(['manifest.webmanifest', 'sw.js'].map((name) => rm(path.join(OUT, name), { force: true })));
 await copyFile(path.join(HERE, 'web/demo-boot.js'), path.join(OUT, 'demo-boot.js'));

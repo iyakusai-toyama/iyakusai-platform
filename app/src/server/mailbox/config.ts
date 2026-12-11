@@ -12,6 +12,7 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 import { loadSiteEditorConfig, type SiteEditorConfig } from '../site-editor/config.js';
 import { loadVaultConfig, type VaultConfig } from '../vault/config.js';
 import { loadPushConfig, type PushConfig } from '../push/config.js';
+import { loadTagManagerConfig, type TagManagerConfig } from '../tag-manager/config.js';
 import { safeConfigReason, type FeatureConfigResult } from '../ops/feature-status.js';
 import type { FeatureConfigKey } from '../../shared/feature-config.js';
 import type { SmtpSettings } from './smtp.js';
@@ -79,6 +80,8 @@ export interface MailboxConfig {
   booksFileboxIngest?: FileboxIngestConfig | null;
   /** Push notifications (push.json next to this file, 2026-12-04); absent or null when they are off. */
   push?: PushConfig | null;
+  /** Google Tag Manager on the app's pages (tag-manager.json next to this file, 2026-12-11); absent or null when off. */
+  tagManager?: TagManagerConfig | null;
   /** How each optional feature's file was read (2026-12-11, 設定 › 期限と見張り); absent when not read from files (tests). */
   features?: FeatureConfigResult[];
 }
@@ -293,7 +296,8 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const booksSheets = optional('booksSheets', '会計のスプレッドシート', () => loadBooksSheetsConfig(file));
   const availability = optional('availability', '空き具合（Google カレンダー）', () => loadAvailabilityConfig(file));
   const push = optional('push', '通知（プッシュ）', () => loadPushConfig(file));
-  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, features };
+  const tagManager = optional('tagManager', 'アクセス解析（Google タグ マネージャー）', () => loadTagManagerConfig(file));
+  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, features };
 }
 
 /**

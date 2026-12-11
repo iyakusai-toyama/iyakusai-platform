@@ -15,6 +15,7 @@ import { MINUTES_CONFIG_FILE } from '../../src/server/minutes/config.js';
 import { FeatureStatusBoard, safeConfigReason, type FeatureConfigResult } from '../../src/server/ops/feature-status.js';
 import { PUSH_CONFIG_FILE } from '../../src/server/push/config.js';
 import { SITE_EDITOR_CONFIG_FILE } from '../../src/server/site-editor/config.js';
+import { TAG_MANAGER_CONFIG_FILE } from '../../src/server/tag-manager/config.js';
 import { VAULT_CONFIG_FILE } from '../../src/server/vault/config.js';
 import {
   FEATURE_CONFIG_INFO,
@@ -112,6 +113,8 @@ describe('the optional features’ files at the start', () => {
     put(SITE_EDITOR_CONFIG_FILE, { version: 1, upstream: 'http://wge:8080', keyFile: vaultKeyFile });
     put(PUSH_CONFIG_FILE, { version: 1, [pastedSecret]: true, 'someone@mail.example.invalid': 1 });
     put(BOOKS_REFUND_CONFIG_FILE, { version: 1, keyFile: secretFile('short') });
+    // Read: Google Tag Manager's container (2026-12-11).
+    put(TAG_MANAGER_CONFIG_FILE, { version: 1, containerId: 'GTM-TEST0001' });
 
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let features: FeatureConfigResult[];
@@ -121,6 +124,7 @@ describe('the optional features’ files at the start', () => {
       expect(c?.minutes).not.toBeNull();
       expect(c?.vault).not.toBeNull();
       expect(c?.siteEditor).toBeNull();
+      expect(c?.tagManager).toEqual({ containerId: 'GTM-TEST0001' });
       features = c!.features!;
       // The log keeps its lines (one per feature turned off).
       const log = logged.mock.calls.map((call) => String(call[0]));
@@ -140,6 +144,7 @@ describe('the optional features’ files at the start', () => {
       booksSheets: 'off',
       availability: 'config_error',
       push: 'config_error',
+      tagManager: 'read',
     });
     const reason = (key: string) => features.find((f) => f.key === key)!.reason!;
     expect(reason('line')).toMatch(/^receiver\.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。$/);
@@ -211,6 +216,7 @@ describe('the screen’s words and the line at the top', () => {
       VAULT_CONFIG_FILE,
       SITE_EDITOR_CONFIG_FILE,
       PUSH_CONFIG_FILE,
+      TAG_MANAGER_CONFIG_FILE,
     ]);
   });
 

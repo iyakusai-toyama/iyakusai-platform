@@ -591,6 +591,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   const publicOrigin = config.auth.mode === 'discord' && config.auth.publicOrigin.startsWith('https://') ? config.auth.publicOrigin : null;
   // The website editor is built below from site-editor.json (nothing there can fail to open).
   if (config.mailbox?.siteEditor) features?.started('siteEditor');
+  // Google Tag Manager is the file /tag-manager.js and the policy, both made from tag-manager.json (nothing can fail to open).
+  if (config.mailbox?.tagManager) features?.started('tagManager');
   const watch = new WatchService({
     dir: decisionsDir,
     features,
@@ -632,6 +634,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // Who may write and publish, as the access administrators chose: site-editor-access.json in the mail folder.
     siteEditor: config.mailbox?.siteEditor ? { config: config.mailbox.siteEditor, access: new SiteEditorAccessStore(path.join(config.mailbox.dataDir, SITE_EDITOR_ACCESS_FILE)) } : null,
     rollover,
+    // Google Tag Manager (2026-12-11): on with tag-manager.json next to the mail configuration (tag-manager/config.ts).
+    tagManager: config.mailbox?.tagManager ?? null,
     ...(discord ? { discord } : {}),
     ...(account ? { account } : {}),
     ...(line ? { line } : {}),

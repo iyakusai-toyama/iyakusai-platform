@@ -73,6 +73,7 @@ describe('the optional features at the start', () => {
     writeFileSync(join(configDir, 'vault.json'), JSON.stringify({ version: 1, keyFile: keyFile() }));
     writeFileSync(join(configDir, 'books-refund.json'), JSON.stringify({ version: 1, keyFile: keyFile() }));
     writeFileSync(join(configDir, 'line.json'), JSON.stringify({ version: 1, account: { id: 'oa', name: '合成 公式LINE' }, receiver: { url: 'http://line-receiver:8788', pullTokenFile: join(configDir, 'missing.token') } }));
+    writeFileSync(join(configDir, 'tag-manager.json'), JSON.stringify({ version: 1, containerId: 'GTM-TEST0001' }));
     // The password book's file is there, but it is not a database: the password book cannot start (the file is kept).
     mkdirSync(mailDir, { recursive: true });
     const broken = join(mailDir, 'vault.sqlite3');
@@ -88,6 +89,11 @@ describe('the optional features at the start', () => {
       const board = started.mock.contexts[0] as FeatureStatusBoard;
       expect(board).toBeInstanceOf(FeatureStatusBoard);
       view = board.view();
+      // Google Tag Manager's file reaches the app as the server composed it (2026-12-11).
+      const gtm = await runtime.app.inject({ method: 'GET', url: '/tag-manager.js', headers: { host: 'app.example.invalid' }, remoteAddress: '127.0.0.1' });
+      expect(gtm.statusCode).toBe(200);
+      expect(gtm.body).toContain('gtm.js?id=GTM-TEST0001');
+      expect(String(gtm.headers['content-security-policy'])).toContain("script-src 'self' https://www.googletagmanager.com;");
     } finally {
       started.mockRestore();
       said.mockRestore();
@@ -104,6 +110,7 @@ describe('the optional features at the start', () => {
       vault: 'start_error',
       siteEditor: 'off',
       push: 'off',
+      tagManager: 'on',
     });
     expect(view.items.find((i) => i.key === 'vault')?.reason).toMatch(/vault\.sqlite3/);
     expect(view.items.find((i) => i.key === 'line')?.reason).toMatch(/receiver\.pullTokenFile/);
