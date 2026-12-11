@@ -231,7 +231,7 @@ accepted ─┬─> refused
 
 - ホストの道具を `cancellable` を書かない版へ戻したときは、すぐに一覧（refresh）を 1 回書き直して `cancellable` を消す。書き直すまでの最長 1 時間はアプリが取り消しを出し、§14 の終わりに書いた落ち方がまれに起きうる。
 - ファイルの形を変えるときは、両方の側を同じ PR か、古い版も読める形で出す。
-- まだ作らないもの：戻すボタン（`kind: "rollback"`）、Bot（core）・WGE の更新。
+- まだ作らないもの：戻すボタン（`kind: "rollback"`。「この版はボタンで戻せるか」を機械が読める形にする草案は [app-update-rollback-draft.md](app-update-rollback-draft.md)）、Bot（core）・WGE の更新。
 
 ## 13. 確認の依頼 `refresh.json`（画面の［今すぐ確かめる］・2026-12-11）
 
