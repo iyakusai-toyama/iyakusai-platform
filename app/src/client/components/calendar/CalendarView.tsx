@@ -270,7 +270,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
       {mode === 'month' && busyData && showBusy && (
         <div className="cal-busy-people" role="group" aria-label="空き具合を出す人" data-testid="calendar-busy-people">
           {busyData.people.length === 0 ? (
-            <p className="hint">空き具合を見せている委員はいません。自分の予定は「設定 › 空き具合の共有」でつなげます。</p>
+            <p className="hint">空き具合を見せている委員はいません。自分の予定は「設定 › スケジュールの共有」でつなげます。</p>
           ) : (
             <>
               {busyData.people.map((p) => (
