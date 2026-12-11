@@ -1,14 +1,14 @@
 import type { Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 残高と予算 after the switch to the single-entry book (版 '2', P1-5): the demo on port 5183 (SMM_DEMO_BOOKS_VERSION=2,
+// 残高と予算 after the switch to the single-entry book (版 '2', P1-5): the demo on the ledger demo (server: 'ledger') (SMM_DEMO_BOOKS_VERSION=2,
 // synthetic rows of ledger/demo.ts). The balances, the budget, the cash book (and its paper sheet), 未収・未払, the
 // balance sheet and 期首 are shown; a 期首 is changed with a reason and put back. On a phone's width nothing scrolls
 // sideways and every control is 44px high. The demo's book stays between runs and is shared with the other specs of
 // this port: no amount is assumed (each is read from the API), the 期首 changed here is put back, and the books are
 // never left closed (closing is tried over HTTP only: books-p1rep-reports.test.ts).
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 async function openReports(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);

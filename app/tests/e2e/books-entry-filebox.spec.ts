@@ -126,8 +126,8 @@ test.describe('before the switch (版 1)', () => {
   });
 });
 
-test.describe('after the switch (版 2, port 5183)', () => {
-  test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.describe('after the switch (版 2, the ledger demo)', () => {
+  test.use({ server: 'ledger' });
 
   test('a file chosen in the transaction’s form is attached to the transaction', async ({ page, playwright, baseURL }) => {
     const file = await putFile(playwright, baseURL!);

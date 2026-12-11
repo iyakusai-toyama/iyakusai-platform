@@ -5,9 +5,8 @@ import { expect, test } from './fixtures.js';
 // providers): first registration through a mock DM code, own password, protected common entry,
 // logout, normal password login, recovery and revocation - in a real browser.
 
-const BASE = 'http://127.0.0.1:5182';
 const PASSWORD = 'synthetic passphrase 42';
-test.use({ baseURL: BASE });
+test.use({ server: 'account' });
 
 async function readMockCode(page: Page, label: string): Promise<string> {
   const outbox = page.getByTestId('mock-dm-outbox');
@@ -99,7 +98,7 @@ test('nested-group member logs in and reads every shared mailbox, as every curre
   await logout(page);
 });
 
-test('membership loss in the mock directory ends every session of that person', async ({ page, browser }) => {
+test('membership loss in the mock directory ends every session of that person', async ({ page, browser, baseURL }) => {
   await page.context().clearCookies();
   // '権限なしD' is the person's label in the mock directory and DM outbox; the app shows the user's name, 委員D
   // (src/server/connector/fixtures.ts: a member who reads the shared mailboxes only).
@@ -107,7 +106,7 @@ test('membership loss in the mock directory ends every session of that person', 
   await expect(page.getByTestId('current-user')).toContainText('委員D');
 
   // A second browser logs in with the password; a later password reset ends it.
-  const other = await browser.newContext({ baseURL: BASE });
+  const other = await browser.newContext({ baseURL });
   const second = await other.newPage();
   await second.goto('/');
   await second.getByRole('form', { name: 'ログイン' }).getByLabel('メールアドレス').fill('noaccess-d@staff.invalid');
