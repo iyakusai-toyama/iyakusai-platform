@@ -69,6 +69,7 @@ import { registerWatchRoutes, type WatchService } from '../ops/watch.js';
 import type { FeatureSettings } from '../ops/feature-settings.js';
 import { registerFeatureSettingsRoutes } from '../ops/feature-settings-routes.js';
 import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
+import { registerUpdateLogRoutes, type UpdateLogService } from '../ops/update-log.js';
 import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
@@ -126,6 +127,11 @@ export interface AppOptions {
    * (the password typed again); absent: its routes do not exist (404) and no update notice is given.
    */
   appUpdate?: AppUpdateService | null;
+  /**
+   * ログ › システムの更新 (2026-12-12, ops/update-log.ts): the record of changes and the button's runs. Absent: its route
+   * does not exist (404).
+   */
+  updateLog?: UpdateLogService | null;
   /**
    * 設定 › Bot の AI（Claude）(2026-12-11, ops/claude-token.ts): the host tool's folder. Used with the Discord login only
    * (the password typed again); absent: its routes do not exist (404) and no notice is given.
@@ -779,6 +785,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     parse,
   });
+  // ログ › システムの更新 (2026-12-12): every committee member reads it (not temporary staff, and with the Discord login a
+  // Discord-linked account), as the past chat logs' viewers before their departments are looked at. Read-only.
+  registerUpdateLogRoutes(app, options.updateLog ?? null, {
+    viewer: (request) => {
+      const user = requireUser(request);
+      if (!isBoardMember(user) || user.disabled) return null;
+      if (discordApi) {
+        const session = discordApi.currentSession(request);
+        if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+      }
+      return user;
+    },
+  });
   // The website editor (2026-11-23): committee members as for the notice board, then by site-editor.json's editors and
   // publishers (see site-editor/routes.ts). Only with the Discord login or the demo.
   const siteEditor = options.siteEditor ?? null;
@@ -905,7 +924,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             return { lastPollAt: feed.lastPollAt, lastSuccessAt: feed.lastSuccessAt, lastError: feed.lastError, lastInboundAt };
           }
         : null,
-      update: appUpdate ? () => appUpdate.status() : null,
+      // The finished run is also added to ログ › システムの更新 here (every Bot report), not only when the log is opened.
+      update: appUpdate
+        ? () => {
+            const status = appUpdate.status();
+            options.updateLog?.observe(status);
+            return status;
+          }
+        : null,
       claudeToken: claudeToken ? () => claudeToken.status() : null,
     };
   }

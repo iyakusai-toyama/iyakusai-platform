@@ -44,6 +44,8 @@ async function main(): Promise<void> {
   // mailbox/watch-deadlines.json and mailbox/watch-state.json: 設定 › 期限と見張り's outside deadlines and notice record (2026-12-11).
   // mailbox/feature-settings.json: 設定 › 機能の設定's values (the official LINE's limit, the recordings' days, the senders
   // hidden from members) saved on the screen (2026-12-11).
+  // mailbox/update-log.json and mailbox/update-runs.json: ログ › システムの更新's record of changes (placed by the host's
+  // tool) and the button's runs the app recorded (2026-12-12).
   for (const relative of [
     'accounts/accounts.json',
     'accounts/department-roles.json',
@@ -58,6 +60,8 @@ async function main(): Promise<void> {
     'mailbox/watch-deadlines.json',
     'mailbox/watch-state.json',
     'mailbox/feature-settings.json',
+    'mailbox/update-log.json',
+    'mailbox/update-runs.json',
   ]) {
     const file = path.join(data, relative);
     if (!existsSync(file)) continue;

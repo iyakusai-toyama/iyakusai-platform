@@ -290,12 +290,21 @@ export interface AppUpdateServiceOptions {
   now?: () => number;
   /** Removes a file of the folder (removeInFolder; the tests take the request as the host would, just before). */
   remove?: (dir: string, name: string) => void;
+  /**
+   * A request was written (ログ › システムの更新 keeps the changes it brings for its run; ops/update-log.ts). Called after
+   * the rename; whatever it does, the request stands.
+   */
+  onRequested?: (request: { id: string; commit: string; changes: AppUpdateChange[] }) => void;
+  /** The screen read status.json (ログ › システムの更新 adds a finished run once). Whatever it does, the screen is answered. */
+  onStatus?: (status: AppUpdateFile<AppUpdateStatus>) => void;
 }
 
 export class AppUpdateService {
   readonly dir: string;
   private readonly now: () => number;
   private readonly remove: (dir: string, name: string) => void;
+  private readonly onRequested: AppUpdateServiceOptions['onRequested'];
+  private readonly onStatus: AppUpdateServiceOptions['onStatus'];
   /** The last request this process wrote (the gap between requests, and the host's taking it). */
   private sent: { id: string; at: number } | null = null;
   /** When this process last wrote refresh.json (the gap between them). */
@@ -307,6 +316,8 @@ export class AppUpdateService {
     this.dir = options.dir;
     this.now = options.now ?? Date.now;
     this.remove = options.remove ?? removeInFolder;
+    this.onRequested = options.onRequested;
+    this.onStatus = options.onStatus;
   }
 
   private file(name: keyof typeof APP_UPDATE_FILES): string {
@@ -348,7 +359,13 @@ export class AppUpdateService {
 
   /** The screen. */
   view(): AppUpdateResponse {
-    return this.respond(this.snapshot(), this.now());
+    const s = this.snapshot();
+    try {
+      this.onStatus?.(s.status);
+    } catch {
+      // The record is a help; the screen is answered all the same.
+    }
+    return this.respond(s, this.now());
   }
 
   /** status.json for the notices (missing when the folder is not there). */
@@ -376,6 +393,11 @@ export class AppUpdateService {
       throw new HttpError(503, { error: 'unavailable', message: '依頼のファイルを書けませんでした。サーバーの更新の置き場（権限）を確認してください。' });
     }
     this.sent = { id, at: now };
+    try {
+      this.onRequested?.({ id, commit, changes: s.available.value.changes });
+    } catch {
+      // The record of changes is a help; the request is written.
+    }
     return this.respond(this.snapshot(), now);
   }
 

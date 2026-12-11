@@ -85,6 +85,8 @@ import { WatchService, type TlsTarget } from './ops/watch.js';
 import { FeatureStatusBoard } from './ops/feature-status.js';
 import { FeatureSettings } from './ops/feature-settings.js';
 import { AppUpdateService, DEFAULT_APP_UPDATE_DIR } from './ops/app-update.js';
+import { UpdateLogService } from './ops/update-log.js';
+import { demoUpdateLogSeed } from './ops/update-log-seed.js';
 import { ClaudeTokenService, DEFAULT_CLAUDE_TOKEN_DIR } from './ops/claude-token.js';
 
 // Server composition from a validated configuration (used by main.ts and by tests that exercise
@@ -631,7 +633,24 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   });
   // 設定 › システムの更新 (2026-12-11): the folder the host's updater prepares (~/app/state/updates/ on the host, under
   // the /data mount, so the compose file does not change). Never created here: without it the screen says so.
-  const appUpdate = discord ? new AppUpdateService({ dir: process.env.SMM_APP_UPDATE_DIR || DEFAULT_APP_UPDATE_DIR }) : null;
+  // ログ › システムの更新 (2026-12-12): the record of changes the host's tool places (update-log.json) and the button's runs
+  // the app records (update-runs.json), beside the notice board (the mail folder in production, so the backup keeps
+  // them). The demo shows a synthetic record. A request written keeps the changes it brings for its run.
+  let updateLog: UpdateLogService | null = null;
+  const appUpdate = discord
+    ? new AppUpdateService({
+        dir: process.env.SMM_APP_UPDATE_DIR || DEFAULT_APP_UPDATE_DIR,
+        onRequested: (request) => updateLog?.rememberRequest(request),
+        onStatus: (status) => updateLog?.observe(status),
+      })
+    : null;
+  if (decisionsDir) {
+    updateLog = new UpdateLogService({
+      dir: decisionsDir,
+      seed: config.auth.mode === 'demo' ? demoUpdateLogSeed() : null,
+      status: appUpdate ? () => appUpdate.status() : null,
+    });
+  }
   // 設定 › Bot の AI（Claude）(2026-12-11): the folder the host's claude-token tool prepares (~/app/state/claude-token/,
   // under the /data mount). Never created here: without its host.json the part is not shown and nothing is written.
   const claudeToken = discord ? new ClaudeTokenService({ dir: process.env.SMM_CLAUDE_TOKEN_DIR || DEFAULT_CLAUDE_TOKEN_DIR }) : null;
@@ -653,6 +672,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     watch,
     featureSettings,
     appUpdate,
+    updateLog,
     claudeToken,
     botDatasourceKey: config.botDatasourceKey,
     decisions,
