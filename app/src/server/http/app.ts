@@ -67,6 +67,7 @@ import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import { registerWatchRoutes, type WatchService } from '../ops/watch.js';
 import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
+import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
@@ -121,6 +122,11 @@ export interface AppOptions {
    * (the password typed again); absent: its routes do not exist (404) and no update notice is given.
    */
   appUpdate?: AppUpdateService | null;
+  /**
+   * 設定 › Bot の AI（Claude）(2026-12-11, ops/claude-token.ts): the host tool's folder. Used with the Discord login only
+   * (the password typed again); absent: its routes do not exist (404) and no notice is given.
+   */
+  claudeToken?: ClaudeTokenService | null;
   /** Discord login only: key of the Bot's read-only data source (POST /v1/bot/datasource, and GET /v1/bot/org with 部署の割り振り). Absent: the routes do not exist. */
   botDatasourceKey?: Buffer | null;
   /** The decision register (decisions.sqlite3). Absent: the register is off (its meta route answers enabled: false). */
@@ -857,6 +863,27 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       parse,
     });
   }
+  // Bot の AI（Claude）(2026-12-11): who may replace the token is one constant (CLAUDE_TOKEN_EDITORS, the service's
+  // editors): the master administrators, or the access administrators (not temporary staff); everyone else and the
+  // other sign-ins are answered 404. Its finished runs go out with 期限と見張り's notices, as システムの更新's.
+  const claudeToken = discordApi ? (options.claudeToken ?? null) : null;
+  if (discordApi) {
+    const sessions = discordApi;
+    const mayReplace = (user: User, request: FastifyRequest): boolean => {
+      if (claudeToken?.editors !== 'access') return isMasterManager(user, request);
+      if (!user.canManageAccess || !isBoardMember(user)) return false;
+      const session = sessions.currentSession(request);
+      return !!session && session.temporaryStaff !== true && !session.discordUserId.startsWith('staff:');
+    };
+    registerClaudeTokenRoutes(app, claudeToken, {
+      viewer: (request) => {
+        const user = requireUser(request);
+        return mayReplace(user, request) ? user : null;
+      },
+      passwordAt: (request) => sessions.currentSession(request)?.passwordAt ?? null,
+      clock,
+    });
+  }
   // 期限と見張り (2026-12-11): the access administrators see it (not the temporary staff); the master administrators
   // change the outside deadlines. It reads the mail intake, the bank and the official LINE of this server.
   const watch = options.watch ?? null;
@@ -875,6 +902,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           }
         : null,
       update: appUpdate ? () => appUpdate.status() : null,
+      claudeToken: claudeToken ? () => claudeToken.status() : null,
     };
   }
   registerWatchRoutes(app, watch, {

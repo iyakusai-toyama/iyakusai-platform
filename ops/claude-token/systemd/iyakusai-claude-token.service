@@ -1,0 +1,18 @@
+# 長期トークンの入れ替えの依頼を処理する（claude_token.py run）。iyakusai-claude-token.path と毎時の timer が起こす。
+# @TOOL_DIR@ は install.sh が道具の置き場（--tool-dir）で埋める（置き場の場所はリポジトリに書かない）。手で流すときも同じ：
+#   systemctl --user start iyakusai-claude-token.service
+# 毎時の回は、前の回の残り（途中で終わった回・届けられなかった状態）を片付け、申告（host.json）を書き直す。
+[Unit]
+Description=Replace the Claude token of the iyakusai Bot as requested from the app (claude-token v1)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/claude_token.py run
+# 錠を待つ 20 分・確かめ 4 分・終わりの状態を届ける 20 分を、何件か続けても足りる長さ
+TimeoutStartSec=3h
+# 止めるときは道具だけに SIGTERM を送る。道具は試しの問い合わせを打ち切り、前の設定へ戻してから終わる
+KillMode=mixed
+TimeoutStopSec=2min
+Nice=5

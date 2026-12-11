@@ -1,0 +1,13 @@
+# 統合アプリが Bot の AI の長期トークンの入れ替えの依頼（state/claude-token/request.json）を書いたら、道具を起こす
+# （2026-12-11・claude-token v1）。本番の利用者の systemd（~/.config/systemd/user/）に置く。置き方は ops/claude-token/install.sh。
+# PathExists は「あるあいだ」起こす。道具は依頼を受け取ると state/ から消し、終わる前にもう一度読み直す。
+# 反映の錠が取れない間（アプリの入れ替えの途中）は、道具が錠を持たずに間を置いて試し直す（最長 20 分）ので、起こし直しで回り続けない。
+[Unit]
+Description=Watch for a request to replace the Claude token of the iyakusai Bot
+
+[Path]
+PathExists=%h/app/state/claude-token/request.json
+Unit=iyakusai-claude-token.service
+
+[Install]
+WantedBy=default.target
