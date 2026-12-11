@@ -117,10 +117,13 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
     canEdit: ctx.can(user, 'accounting.confirm'),
   });
 
-  /** The reason the 締めの日 keeps for a close: the month, and the checks the app could not make (AI の案). */
+  /**
+   * The reason the 締めの日 keeps for a close: the month, and the checks left to the person (手で確認: what the app
+   * cannot check, and what is left to 弥生, which does not stop it). A label's target (「 0」) is left out (AI の案).
+   */
   const closeReason = (t: MonthCloseTarget): string => {
-    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label);
-    const text = `${t.label}の締め（やること・月の締め）${unchecked.length > 0 ? `。アプリで確かめていない項目：${unchecked.join('・')}` : ''}`;
+    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label.replace(/ 0(?=（|$)/, ''));
+    const text = `${t.label}の締め（やること・月の締め）${unchecked.length > 0 ? `。手で確認の項目：${unchecked.join('・')}` : ''}`;
     return text.slice(0, LEDGER_LIMITS.reason);
   };
 

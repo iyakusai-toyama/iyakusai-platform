@@ -172,8 +172,9 @@ function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const toWrite = [year - 1, year].reduce((n, y) => n + piecesOfYear(d.store, r, y, m.to).length, 0);
   const toFix = fixList(d.store, r).filter((f) => f.date <= m.to).length;
   if (toWrite + toFix > 0) {
+    // Left to 弥生 does not stop the close (the chair, 2026-12-12): 手で確認, named in the close's record.
     const what = [toWrite > 0 ? `弥生へ書き出していない仕訳 ${toWrite} 本` : '', toFix > 0 ? `弥生で手で直すもの ${toFix} 件` : ''].filter(Boolean).join('・');
-    return { state: 'open', text: `${md(m.to)} までの分で、${what}があります。弥生会計連携で書き出してください。` };
+    return { state: 'unknown', text: `${md(m.to)} までの分で、${what}があります。締めは止めません。弥生会計連携で書き出してから締めると、弥生とそろいます。` };
   }
   return { state: 'ok', text: `${md(m.to)} までの分で、弥生へ書き出していない仕訳・弥生で手で直すものはありません（弥生の側の残高は、弥生の画面で確かめてください）。` };
 }
