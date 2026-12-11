@@ -1083,7 +1083,8 @@ class CandidateTests(Harness):
         self.assertEqual(set(open_items), {self.ids["posted"], self.ids["auto"], self.ids["posted-no-message"],
                                            self.ids["auto-no-message"]})
         posted = open_items[self.ids["posted"]]
-        self.assertEqual(posted["actions"], ["ok", "ng", "return"])
+        self.assertEqual(posted["actions"], ["ok", "ng", "done", "return"])
+        self.assertIsNone(posted["closedAs"])
         self.assertEqual(posted["state"], "posted")
         self.assertEqual(posted["discordUrl"], f"https://discord.com/channels/{GUILD}/{CHANNEL_CAND}/{MESSAGE_A}")
         self.assertEqual(posted["departments"], ["naimu"])
@@ -1092,7 +1093,7 @@ class CandidateTests(Harness):
         self.assertEqual(open_items[self.ids["auto"]]["decision"], "auto")
         # Discord に投稿していない候補も、同じボタンをアプリで押せる(投稿へのリンクは無い)
         quiet = open_items[self.ids["posted-no-message"]]
-        self.assertEqual(quiet["actions"], ["ok", "ng", "return"])
+        self.assertEqual(quiet["actions"], ["ok", "ng", "done", "return"])
         self.assertIsNone(quiet["discordUrl"])
         self.assertEqual(open_items[self.ids["auto-no-message"]]["actions"], ["undo", "return"])
         self.assertIsNone(open_items[self.ids["auto-no-message"]]["discordUrl"])
@@ -1105,9 +1106,35 @@ class CandidateTests(Harness):
         recent = self.candidates("recent")
         self.assertEqual(set(recent), set(self.ids.values()))
         self.assertEqual(recent[self.ids["review-created"]]["actions"], [])
-        self.assertEqual(recent[self.ids["posted-no-message"]]["actions"], ["ok", "ng", "return"])
+        self.assertEqual(recent[self.ids["posted-no-message"]]["actions"], ["ok", "ng", "done", "return"])
         self.assertIsNone(recent[self.ids["posted-no-message"]]["discordUrl"])
         self.assertEqual(recent[self.ids["rejected"]]["actions"], [])
+        # 判定の記録に目印が無い rejected は「不要」で閉じたもの
+        self.assertIsNone(recent[self.ids["rejected"]]["closedAs"])
+
+    def test_recent_tells_which_rejected_candidates_were_closed_as_done(self):
+        """「完了済みとして閉じる」(2026-12-12)。台帳の状態は rejected のまま、閉じ方だけ closedAs で分かる。"""
+        ledger = self.make_ledger()
+        mark = self.ns.screening.DONE_MARK
+        done, plain, bulk = self.ids["posted"], self.ids["posted-no-message"], self.ids["auto"]
+        # 一括で閉じる道具は related に印も入れる。目印と同居しても読める
+        ledger.transition(done, "posted", "rejected", decided_by=1, log=("ng", 1, "", None, f"{mark},ai-bulk-x"))
+        ledger.transition(plain, "posted", "rejected", decided_by=1, log=("ng", 1, "", None, ""))
+        recent = self.candidates("recent")
+        self.assertEqual((recent[done]["state"], recent[done]["closedAs"]), ("rejected", "done"))
+        self.assertEqual((recent[plain]["state"], recent[plain]["closedAs"]), ("rejected", None))
+        # 起票済みなど、rejected でないものには付かない
+        self.assertIsNone(recent[bulk]["closedAs"])
+        self.assertEqual(recent[done]["actions"], [])
+
+    def test_done_is_not_offered_when_the_bot_source_does_not_know_it(self):
+        """古い版の Bot のソース(目印を知らない screening_store)では done を出さず、閉じ方も付けない。"""
+        old = types.SimpleNamespace(**{k: getattr(self.ns.screening, k) for k in dir(self.ns.screening)
+                                       if not k.startswith("__") and k not in ("DONE_MARK", "done_ids_of")})
+        with mock.patch.object(self.gateway, "screening", old):
+            items = self.candidates("recent")
+        self.assertEqual(items[self.ids["posted"]]["actions"], ["ok", "ng", "return"])
+        self.assertIsNone(items[self.ids["rejected"]]["closedAs"])
 
     def test_unknown_state_is_400(self):
         self.assertEqual(self.request("GET", self.jobs_path("candidates") + "?state=all").status, 400)
@@ -1147,6 +1174,14 @@ class CandidateTests(Harness):
         self.assertEqual(reply.status, 202)
         job = reply.json()["job"]
         self.assertEqual((job["kind"], job["op"]), ("screening", "ok"))
+        self.assertEqual(job["input"], {"candidateId": self.ids["posted"], "comment": None})
+
+    def test_done_action_enqueues_screening_job(self):
+        reply = self.request("POST", self.jobs_path("candidates", str(self.ids["posted"]), "done"),
+                             body={"clientOperationId": "ui-done-1"})
+        self.assertEqual(reply.status, 202)
+        job = reply.json()["job"]
+        self.assertEqual((job["kind"], job["op"]), ("screening", "done"))
         self.assertEqual(job["input"], {"candidateId": self.ids["posted"], "comment": None})
 
     def test_return_requires_comment_and_unknown_action_is_400(self):

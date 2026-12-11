@@ -71,7 +71,7 @@ type JobState = 'queued' | 'running' | 'done' | 'failed' | 'canceled';
 interface Job {
   id: string;                 // "j_" + 20 文字（[a-z0-9]）
   kind: JobKind;
-  op: string | null;          // remind: create/done/delete、screening: ok/ng/undo/return、ほかは null
+  op: string | null;          // remind: create/done/delete、screening: ok/ng/done/undo/return、ほかは null
   state: JobState;
   actor: { id: string; name: string };     // id は "discord-<ID>"、name は表示名
   input: Record<string, unknown>;          // 受け付けた入力（§3-4 の形）
@@ -125,7 +125,7 @@ interface JobResult {
 | POST `/assistant/reminders/<id>/delete` | `{clientOperationId}`。同上 |
 | POST `/assistant/notices` | 個人あての知らせ（2026-11-11）。`{clientOperationId, targetIds:["discord-<ID>", …], text}` → Bot が `text` を各対象に DM で送る。対象は 1〜30 人で、委員でない人は外して残りに送る（全員が委員でなければ 400）。`text` は 1〜500 字（改行可）。ジョブは `remind` の `op:"notice"`（リマインドは作らない）。最大 8 秒待つ（同上）。Bot が知らせを扱えない版なら 400 `FEATURE_UNAVAILABLE` |
 | GET `/assistant/candidates?state=open\|recent` | `{candidates:[Candidate], screening:ScreeningStatus\|null}`。open は承認待ち（posted）と、自動で起票したもの（created・auto）のうち差し戻せるもの。recent は直近 7 日のすべての状態。`screening` は抽出の今の状態と前回の結果（2026-12-07・§11）。古い Bot・台帳のその部分を読めないときは null |
-| POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・1000 字まで）。最大 8 秒待つ（同上） |
+| POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`done`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・1000 字まで）。最大 8 秒待つ（同上）。`done`（2026-12-12）は承認待ちの候補を「完了済み」として閉じる。台帳では `ng` と同じ閉じ方（posted → rejected・判定 ng）で、判定の記録の related に目印 `done` を付けるだけ（状態と判定の種類は増やさない）。判定記録.tsv と抽出の AI に渡す一覧では「完了済み」と出る。権限は `ng` と同じ種類。Discord のボタンには無い |
 | POST `/assistant/screening/run` | タスク候補の抽出を手で始める（2026-12-07・§11）。`{clientOperationId}` だけ。ジョブは `screening` の `op:"run"`（input は `{}`）。最大 8 秒待つ（同上）。手で始められない Bot なら 400 `FEATURE_UNAVAILABLE` |
 | POST `/assistant/ai-model` | AI のモデルの切り替え（2026-11-21・§10）。`{clientOperationId, model}` → 200 `{change:{id, state:'done', model, previous}}`、Bot がまだなら 202 `{change:{id, state:'pending', model}}`。役員だけ |
 
@@ -147,7 +147,8 @@ interface Candidate {
   taskNumber: number | null;
   discordUrl: string | null;             // 候補の投稿
   createdAt: string;
-  actions: ('ok' | 'ng' | 'undo' | 'return')[];   // いまの状態で押せるもの（Discord のボタンと同じ）
+  actions: ('ok' | 'ng' | 'done' | 'undo' | 'return')[];   // いまの状態で押せるもの。done のほかは Discord のボタンと同じ。done は Bot のソースが目印を知っている版だけが出す
+  closedAs?: 'done' | null;              // 閉じ方（2026-12-12）。rejected のうち「完了済みとして閉じる」で閉じたものだけ 'done'。古い Bot は欄ごと無い
 }
 ```
 
@@ -206,7 +207,7 @@ interface Candidate {
 - 文書：種類・内容・形式・資料の参照・モデル → 結果の本文とダウンロード。メールは、文書の種類 `mail` を使う。
 - メール（2026-12-03 から）：草案は「メール」の送信欄で頼む（新しいメールは「＋ Bot に草案を頼む」、返信はスレッドの「Bot に返信の草案を頼む」）。相手・要件・本人の名前（返信なら引用を除いた届いた本文）を、`/mail` と同じ文書の種類 `mail` のジョブで送り、できた草案は「件名と本文に入れる」で送信欄に入る（委員会の署名と引用を付け、「元に戻す」で戻せる）。Bot タブの「メール」は草案の記録（全員）と、記録から新しいメールを作る入口。メールから送れない人には、今までの入力欄（コピーして各自のアドレスで送る）を残す。
 - リマインド：自分の一覧（期限超過は赤・今日は黄）、追加（期限・内容・対象・繰り返し・通知先）、完了・削除。
-- タスク候補：承認待ちの一覧（部局・期限・担当の候補・根拠の抜粋）→［起票する］［コメントして差し戻す］［不要］。自動で起票したものには［差し戻す］［誤起票として閉じる］。見出しの右に［今すぐ抽出する］、その下に前回の抽出の結果と続きの数（2026-12-07・§11）。表示は「未起票のもの（承認待ち）」「承認待ち・自動起票のもの」（既定）「直近7日の全状態」。未起票はアプリが open の一覧から承認待ち（posted）だけを残す（連携口に新しい条件は足さない・2026-12-07）。
+- タスク候補：承認待ちの一覧（部局・期限・担当の候補・根拠の抜粋）→［起票する］［不要］［完了済みとして閉じる］［コメントして差し戻す］。［完了済みとして閉じる］（2026-12-12）は、もう済んでいる仕事の候補を、タスクを作らずに閉じる。「直近7日の全状態」では「不要として閉じた」と分けて「完了済みとして閉じた」と出す。ボタンは Bot が返す actions のうち、この版が知っているものだけを出す（知らない操作にはボタンを出さない）。自動で起票したものには［差し戻す］［誤起票として閉じる］。見出しの右に［今すぐ抽出する］、その下に前回の抽出の結果と続きの数（2026-12-07・§11）。表示は「未起票のもの（承認待ち）」「承認待ち・自動起票のもの」（既定）「直近7日の全状態」。未起票はアプリが open の一覧から承認待ち（posted）だけを残す（連携口に新しい条件は足さない・2026-12-07）。
 - ホームの「Bot」のカード：承認待ちの候補の数と、自分のリマインド（超過・今日）。0 件なら色を付けない。
 - アプリから出したものには、Discord で何が起きるかを書く（例「回答は共有用のチャンネルにも投稿されます」「通知は Discord の #◯◯ に届きます」）。
 

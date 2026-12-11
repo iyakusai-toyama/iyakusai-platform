@@ -87,6 +87,7 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(L.InputError):
             L.screening_input("return", {"comment": "  "})
         self.assertEqual(L.screening_input("ok", {}), {"comment": None})
+        self.assertEqual(L.screening_input("done", {}), {"comment": None})   # 完了済みとして閉じる(2026-12-12)
         with self.assertRaises(L.InputError):
             L.screening_input("delete", {})
 

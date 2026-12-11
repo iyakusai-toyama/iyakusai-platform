@@ -38,7 +38,7 @@ from .screening_logic import (
     parse_revisions, parse_ts,
     read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
 )
-from .screening_store import BACKLOG_META, ScreeningStore
+from .screening_store import BACKLOG_META, ScreeningStore, is_done, without_marks
 
 log = logging.getLogger("iyakusai.screening")
 
@@ -50,6 +50,8 @@ STATE_LABELS = {"new": "未投稿", "publishing": "投稿中", "posted": "承認
                 "undoing": "取消中", "undone": "誤起票", "failed": "失敗"}
 ACTION_LABELS = {"auto": "自動起票", "ok": "起票", "ng": "不要", "return": "差し戻し",
                  "undo": "誤起票として閉じた", "revised": "修正版を投稿"}
+# 「完了済みとして閉じる」(2026-12-12)。台帳では不要と同じ閉じ方(rejected・ng)で、判定の記録の目印で分ける
+DONE_LABEL = "完了済み"
 DECISIONS_FILE = "判定記録.tsv"
 SOURCE_TEXT_MAX = 400
 RUN_LOCK_WAIT_SEC = 300   # 抽出が差し戻しの処理の終わりを待つ上限(service の TimeoutStartSec 1200 の内側)
@@ -222,6 +224,14 @@ def _cell(value) -> str:
     return "" if value is None else re.sub(r"[\t\r\n]+", " ", str(value)).strip()
 
 
+def known_candidates(store: ScreeningStore, days: int) -> list[KnownTask]:
+    """抽出の AI に渡す「既にある候補」。完了済みとして閉じたものは「不要」ではなく「完了済み」と出す。"""
+    done = store.done_ids()
+    return [KnownTask(tags_label(c.tag_list), c.title,
+                      DONE_LABEL if c.state == "rejected" and c.id in done else STATE_LABELS.get(c.state, c.state),
+                      c.deadline, "candidate") for c in store.recent(days)]
+
+
 def export_decisions(store: ScreeningStore, book: NameBook, report_dir: Path | None) -> Path | None:
     """判定の記録を共有ドライブの判定記録.tsv に書き出す(毎回すべて書き直す。元は候補台帳)。"""
     if report_dir is None:
@@ -239,8 +249,9 @@ def export_decisions(store: ScreeningStore, book: NameBook, report_dir: Path | N
         at = parse_ts(d.at)
         lines.append("\t".join(_cell(v) for v in (
             at.astimezone(JST).strftime("%Y-%m-%d %H:%M") if at else d.at, d.candidate_id,
-            c.route_label if c else "", c.title if c else "", ACTION_LABELS.get(d.action, d.action), who,
-            d.comment, d.task_number, d.related)))
+            c.route_label if c else "", c.title if c else "",
+            DONE_LABEL if is_done(d.action, d.related) else ACTION_LABELS.get(d.action, d.action), who,
+            d.comment, d.task_number, without_marks(d.related))))
     report_dir.mkdir(parents=True, exist_ok=True)
     path = report_dir / DECISIONS_FILE
     tmp = report_dir / f".{DECISIONS_FILE}.tmp"
@@ -322,8 +333,7 @@ def run_inventory(cfg: dict, store: ScreeningStore, inv: dict, routes: list[Rout
     auto_total = review_total = 0
     ok = True
     known = existing_tasks(Path(cfg["task_db"]), guild_id, routes)
-    known += [KnownTask(tags_label(c.tag_list), c.title, STATE_LABELS.get(c.state, c.state), c.deadline, "candidate")
-              for c in store.recent(limits.recent_candidate_days)]
+    known += known_candidates(store, limits.recent_candidate_days)
     report_dir = Path(cfg["dry_run_report_dir"] if dry_run else cfg["report_dir"]) if cfg.get("report_dir") else None
     for n, chunk in enumerate(chunks, 1):
         run_id = None if dry_run else store.start_run()
@@ -426,8 +436,7 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
         return 0
 
     known = existing_tasks(Path(cfg["task_db"]), guild_id, routes)
-    known += [KnownTask(tags_label(c.tag_list), c.title, STATE_LABELS.get(c.state, c.state),
-                        c.deadline, "candidate") for c in store.recent(limits.recent_candidate_days)]
+    known += known_candidates(store, limits.recent_candidate_days)
     prompt = build_prompt(batch, routes, known, now, limits, cfg.get("calendar_note", ""))
     if print_prompt:
         print(prompt)

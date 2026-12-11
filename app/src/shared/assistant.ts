@@ -21,7 +21,12 @@ export const DOC_TYPES = ['request', 'notice', 'report', 'minutes', 'mail', 'fre
 export const DOC_FORMATS = ['docx', 'md', 'txt'] as const;
 export const IMAGE_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4'] as const;
 export const REMINDER_REPEATS = ['none', 'daily', 'weekly', 'monthly'] as const;
-export const CANDIDATE_ACTIONS = ['ok', 'ng', 'undo', 'return'] as const;
+/**
+ * What a member can do with a task candidate. done (2026-12-12): close a waiting candidate because the work is
+ * already finished, as opposed to ng (not needed). The Bot keeps both as the same closed state and tells them
+ * apart in its decision log, so an older Bot simply never offers done.
+ */
+export const CANDIDATE_ACTIONS = ['ok', 'ng', 'done', 'undo', 'return'] as const;
 
 /** taskdraft (2026-11-09): task drafting, read by the person who asked only (contract §9). */
 export type AssistantJobKind = 'ask' | 'doc' | 'image' | 'remind' | 'screening' | 'taskdraft';
@@ -246,6 +251,8 @@ export interface AssistantCandidate {
   discordUrl: string | null;
   createdAt: string;
   actions: CandidateAction[];
+  /** How a closed (rejected) candidate was closed: 'done' for 完了済みとして閉じる, otherwise null (or absent from an older Bot). */
+  closedAs?: 'done' | null;
 }
 
 export const SCREENING_RUN_STATES = ['idle', 'requested', 'running', 'stalled'] as const;

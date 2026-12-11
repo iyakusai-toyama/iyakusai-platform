@@ -656,8 +656,9 @@ class Assistant(commands.Cog):
         # 抽出を手で始める依頼(2026-12-07)は候補を持たないので、候補の操作の道に入る前に分ける
         if job.op == "run":
             return await self._do_screening_run(job)
-        # TaskScreening.handle は知らない操作を「誤起票として閉じる」に落とすので、ここで必ず弾く
-        if job.op not in ("ok", "ng", "undo", "return"):
+        # 知らない操作はここで弾く(TaskScreening.handle も弾くが、Cog が古い版のままだと
+        # 「誤起票として閉じる」に落ちるため)
+        if job.op not in ("ok", "ng", "done", "undo", "return"):
             raise JobError("VALIDATION", "候補の操作が正しくありません")
         screening = self.bot.get_cog("TaskScreening")
         if screening is None:
@@ -684,7 +685,7 @@ class Assistant(commands.Cog):
         if job.op == "return":
             await screening.submit_return(adapter, cid, job.input.get("comment") or "", message)
         else:
-            # ok/ng/undo は TaskScreening.handle が TaskCog.authorize を通してから処理する
+            # ok/ng/done/undo は TaskScreening.handle が TaskCog.authorize を通してから処理する
             await screening.handle(adapter, job.op, cid)
         reply = "\n".join(part for part in [adapter.ephemeral_text(), *adapter.parts] if part)
         if reply.startswith("⚠"):

@@ -167,7 +167,10 @@ export function browserJob(job: AssistantJob): AssistantJob {
 }
 
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
-  return { ...candidate, discordUrl: safeDiscordUrl(candidate.discordUrl) };
+  // The Bot host's list of actions is passed on only in the words this app knows, so a newer Bot cannot put a
+  // button here that this version would label and send wrongly. closedAs likewise: only the known value.
+  const actions = Array.isArray(candidate.actions) ? candidate.actions.filter((a) => (CANDIDATE_ACTIONS as readonly string[]).includes(a)) : [];
+  return { ...candidate, actions, closedAs: candidate.closedAs === 'done' ? 'done' : null, discordUrl: safeDiscordUrl(candidate.discordUrl) };
 }
 
 const screeningCount = z.number().int().min(0).max(1_000_000);

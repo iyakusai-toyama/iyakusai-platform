@@ -614,6 +614,46 @@ class ScreeningTests(AssistantCase):
         self.assertEqual(self.ledger.get(cid).state, "posted")   # 起票されていない
         self.assertEqual(self.tasks.list_tasks(Scope(GUILD, CANDIDATE_CH)), [])
 
+    def test_done_closes_the_candidate_as_done(self):
+        """統合アプリの［完了済みとして閉じる］(2026-12-12)。台帳は rejected・ng のまま、related の目印で分ける。"""
+        cid = self.publish("review", "救護担当を決める")
+        self.bot.cogs["TaskCog"] = FakeTaskCog(self.candidate)
+        job = self.job("screening", {"candidateId": cid, "comment": None}, op="done")
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        done = self.store.get(job.id)
+        self.assertEqual(done.state, "done", done.error_message)
+        self.assertIn("完了済みとして閉じました", done.result["message"])
+        self.assertIsNone(done.result["taskNumber"])
+        self.assertEqual(self.ledger.get(cid).state, "rejected")
+        last = self.ledger.decisions()[-1]
+        self.assertEqual((last.candidate_id, last.action, last.related), (cid, "ng", "done"))
+        self.assertEqual(self.ledger.done_ids(), {cid})
+        self.assertIn("完了済みとして閉じました", self.candidate.sent[0].content)
+        self.assertEqual(self.tasks.list_tasks(Scope(GUILD, CANDIDATE_CH)), [])   # タスクは作らない
+
+    def test_ng_is_not_recorded_as_done(self):
+        cid = self.publish("review", "訂正紙の要否を決める")
+        self.bot.cogs["TaskCog"] = FakeTaskCog(self.candidate)
+        job = self.job("screening", {"candidateId": cid, "comment": None}, op="ng")
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        self.assertEqual(self.store.get(job.id).state, "done")
+        self.assertEqual(self.ledger.get(cid).state, "rejected")
+        self.assertEqual(self.ledger.done_ids(), set())
+
+    def test_done_on_an_auto_created_candidate_does_not_undo_it(self):
+        """起票済み(自動起票)の候補に done が届いても、タスクを閉じない・候補の状態も変えない。"""
+        cid = self.publish("auto", "サンプル燃料に搬入時刻を連絡する")
+        number = self.ledger.get(cid).task_number
+        self.assertIsNotNone(number)
+        self.bot.cogs["TaskCog"] = FakeTaskCog(self.candidate)
+        job = self.job("screening", {"candidateId": cid, "comment": None}, op="done")
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        finished = self.store.get(job.id)
+        self.assertIn("すでに起票済み", finished.result["message"] if finished.result else finished.error_message)
+        self.assertEqual(self.ledger.get(cid).state, "created")
+        self.assertNotEqual(self.tasks.get_task(Scope(GUILD, CANDIDATE_CH), number).task.status, "done")
+        self.assertEqual(self.ledger.done_ids(), set())
+
     def test_unknown_operation_is_refused_and_never_treated_as_undo(self):
         cid = self.publish("review", "無線機を受け取る")   # 承認待ち(取り消し・起票のどちらにも変わりうる)
         self.bot.cogs["TaskCog"] = FakeTaskCog(self.candidate)
