@@ -32,6 +32,16 @@ updates:
       # requirements.txt だけを上げる提案は bot/registration/tests/test_aiohttp_version.py で必ず落ちるので、
       # 自動の提案から外し、本番の Bot の環境を作り直すときに 2 か所を一緒に上げる。
       - dependency-name: aiohttp
+      # 議事録の処理役の faster-whisper 1.2.1 は av 19 で音声を開けない（11/2 に本番ホストで確認・
+      # app/deploy/minutes-worker/requirements.txt）。CI は音声を読まないので、上げても CI では分からない。
+      # av のメジャーは faster-whisper と一緒に、本番の音声で文字起こしを確かめてから手で上げる。
+      - dependency-name: av
+        update-types: ["version-update:semver-major"]
+      # 俳句検出の sudachipy は 0.7 で辞書の形式と API が変わる。本番の Bot と同じ 0.6 の系統と辞書に
+      # 止めている（bot/src/requirements.txt）。上げるときは辞書と一緒に手で。
+      - dependency-name: sudachipy
+        versions: [">=0.7"]
+      - dependency-name: sudachidict-small
     groups:
       python-minor-patch:
         update-types: [minor, patch]

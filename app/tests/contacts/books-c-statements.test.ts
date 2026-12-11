@@ -5,7 +5,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LineRef } from '../../src/shared/books-ledger.js';
 import { readStatementLine } from '../../src/shared/books-statements.js';
-import { readStatementRow } from '../../src/shared/payments.js';
+import { decodeCsvBytes, parseCsvRecords } from '../../src/shared/organizations.js';
+import { guessHeaderRow, guessStatementMapping, readStatementRow } from '../../src/shared/payments.js';
+import { encodeShiftJis } from '../../src/server/books/yayoi.js';
 import { createTx, LedgerRefused, LedgerStore, linkLine } from '../../src/server/books/ledger/index.js';
 import { StatementsStore, type StatementLineRow } from '../../src/server/books/statements/store.js';
 import type { BooksStore } from '../../src/server/books/store.js';
@@ -55,6 +57,9 @@ async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
   const demo = openDemoBooks(path.join(dir, `demo${version}`), seed.users, T0, version === '2' ? { bookVersion: '2' } : {})!;
   expect(demo).not.toBeNull();
   const books = demo.ledger;
+  // The demo's own statement (statements/demo.ts) is taken back: each test starts from an empty statement.
+  const seeded = new StatementsStore(books);
+  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -304,7 +309,7 @@ describe('口座：明細の取り込み（A-1）', () => {
     ]);
     expect((await call(VIEWER, 'GET', `/api/books/ledger/statements/lines?accountId=${bank}&from=2026-09-02&to=2026-09-03`)).json.lines).toHaveLength(2);
     // The history keeps the account, the counts and the days, not the descriptions nor the amounts.
-    const imports = (await call(VIEWER, 'GET', '/api/books/ledger/statements')).json.imports as { id: string; added: number; label: string }[];
+    const imports = ((await call(VIEWER, 'GET', '/api/books/ledger/statements')).json.imports as { id: string; added: number; label: string; removed: boolean }[]).filter((i) => !i.removed);
     expect(imports.map((i) => [i.added, i.label])).toEqual([
       [2, '入出金明細'],
       [2, '入出金明細'],
@@ -394,6 +399,44 @@ describe('口座：明細の取り込み（A-1）', () => {
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/restore', { lines: [{ id: a.id, expectedVersion: 2 }] })).json).toEqual({ restored: 1 });
     expect((await linesOf(bank)).lines[0]).toMatchObject({ state: 'open', version: 3, excluded: null });
     expect(books.history('stmt_line', a.id).map((h) => h.action)).toEqual(['statement_restored', 'statement_excluded']);
+  });
+
+  it('reads a statement in the shape of GMO あおぞらネット銀行’s 入出金明細 CSV (cp932, quoted, CRLF, YYYYMMDD) from the preview to the import', async () => {
+    // The shape only (2026-12-12, checked on the bank's own export by the chair's leave; no value of it is here):
+    // "日付","摘要","入金金額","出金金額","残高","メモ"; the day as 8 digits; amounts without commas, in one of the two
+    // columns, the other empty; the balance on every row; メモ empty. Every name and amount below is made up.
+    const { call, linesOf, bank } = await demoApp();
+    const rows = [
+      ['日付', '摘要', '入金金額', '出金金額', '残高', 'メモ'],
+      ['20260901', 'ﾌﾘｺﾐ ｺﾞｳｾｲｼｮｳｼﾞ(ｶ', '30000', '', '830000', ''],
+      ['20260902', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', '', '440', '829560', ''],
+      ['20260903', 'ﾌﾞﾝｸﾞ ｺﾞｳｾｲﾄﾞｳ', '', '1980', '827580', ''],
+      ['20260904', 'ﾘｿｸ', '12', '', '827592', ''],
+    ];
+    const bytes = encodeShiftJis(rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\r\n') + '\r\n');
+    // What the screen does with the file (StatementsImport.tsx): decode, the header row and the columns guessed.
+    const { text, encoding } = decodeCsvBytes(new Uint8Array(bytes));
+    expect(encoding).toBe('shift_jis');
+    const records = parseCsvRecords(text);
+    const head = guessHeaderRow(records.map((r) => r.cells));
+    expect(head).toBe(0);
+    const mapping = guessStatementMapping(records[head]!.cells);
+    expect(mapping).toEqual({ date: 0, description: 1, deposit: 2, withdrawal: 3, balance: 4 });
+    const cell = (cells: string[], i: number | null | undefined) => (i === undefined || i === null ? '' : (cells[i] ?? ''));
+    const sent = records
+      .slice(head + 1)
+      .map((r) => ({ line: r.line, date: cell(r.cells, mapping.date), description: cell(r.cells, mapping.description), deposit: cell(r.cells, mapping.deposit), withdrawal: cell(r.cells, mapping.withdrawal), balance: cell(r.cells, mapping.balance) }))
+      .filter((r) => `${r.date}${r.description}${r.deposit}${r.withdrawal}${r.balance}`.trim() !== '');
+    expect(sent).toHaveLength(4);
+    const preview = await call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: true, label: 'gmo-synthetic.csv', rows: sent });
+    expect(preview.json.counts).toEqual({ new: 4, duplicate: 0, unreadable: 0, newIn: 2, newOut: 2, booked: 0, otherAccount: 0 });
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: false, label: 'gmo-synthetic.csv', rows: sent, planToken: preview.json.planToken })).status).toBe(200);
+    expect((await linesOf(bank)).lines.map((l: { date: string; direction: string; description: string; amountYen: number; balanceYen: number }) => [l.date, l.direction, l.description, l.amountYen, l.balanceYen])).toEqual([
+      ['2026-09-01', 'in', 'フリコミ ゴウセイショウジ(カ', 30_000, 830_000],
+      ['2026-09-02', 'out', 'フリコミテスウリヨウ', 440, 829_560],
+      ['2026-09-03', 'out', 'ブング ゴウセイドウ', 1_980, 827_580],
+      ['2026-09-04', 'in', 'リソク', 12, 827_592],
+    ]);
   });
 });
 

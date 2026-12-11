@@ -4,13 +4,16 @@ import type { LedgerCashbook } from '../../../../shared/books-ledger-reports';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { cashbookCsv, fileName } from './bookCsv';
 import { money, Num, ReportDayField } from './ReportParts';
 import { takeCashbookAccount } from './cashbookHandoff';
+import { saveText } from './txCsv';
 
 // 出納帳 (版 '2'): one money account between two days, as the paper book reads: by 日付 (the day the money moved), then
 // the order the transactions were put in, with the money in or out and the balance after each row, from the balance
 // at the end of the day before. A transaction that arose in an earlier year (a claim paid back in January) is on the
-// day its money moved. 印刷する prints the same rows on paper, nothing else of the app (a sheet under <body>).
+// day its money moved. 印刷する prints the same rows on paper, nothing else of the app (a sheet under <body>); CSV に
+// 書き出す saves them as a file (2026-12-12: the cash account's is the 現金出納帳 to hand in).
 
 export function CashbookPane({ year }: { year: number }) {
   // The account a card of 口座 asked for (once); else the server's first account.
@@ -54,6 +57,9 @@ export function CashbookPane({ year }: { year: number }) {
           <ReportDayField label="終わりの日" value={b.to} onChange={(to) => setRange({ from: b.from > to ? to : b.from, to })} testId="ledger-rep-cashbook-to" />
           <button type="button" className="secondary" onClick={() => window.print()} disabled={!b.account} data-testid="ledger-rep-cashbook-print">
             印刷する
+          </button>
+          <button type="button" className="secondary" onClick={() => b.account && saveText(fileName('出納帳', b.account.title, b.from, b.to), cashbookCsv(b))} disabled={!b.account} data-testid="ledger-rep-cashbook-csv">
+            CSV に書き出す
           </button>
         </div>
       )}

@@ -31,6 +31,17 @@ export interface ResolvedBridge {
   account: AccountRow | null;
 }
 
+/**
+ * The bridge account of a half: the list account of the item it paid as 弥生 has it, when that account can bridge
+ * (立替金 of an advance from 弥生 in the old books or on an import after the switch, the account of an opening balance);
+ * otherwise the account of the half's kind. One function for the export to 弥生 and for 仕訳帳・総勘定元帳
+ * (bridge-source.ts), so that the same transaction goes through the same account in both.
+ */
+export function bridgeChoice(role: BridgeRole, listAccountId: string | null, accounts: ReadonlyMap<string, AccountRow>, bridges: Record<BridgeRole, ResolvedBridge>): { role: BridgeRole; account: AccountRow | null } {
+  const listed = listAccountId ? accounts.get(listAccountId) : undefined;
+  return { role, account: canBridge(listed) ? listed : bridges[role].account };
+}
+
 export function resolveBridges(books: BooksStore, accounts: AccountRow[] = books.accounts()): Record<BridgeRole, ResolvedBridge> {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const chosen = storedBridges(books).accounts;

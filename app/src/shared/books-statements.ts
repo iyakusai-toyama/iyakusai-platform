@@ -155,6 +155,13 @@ export interface StatementAccountView {
   firstDate: string | null;
   lastDate: string | null;
   lastImportAt: string | null;
+  /** A cash account (現金出納帳's): its money is counted at the safe, not read from a bank statement. */
+  cash: boolean;
+  /**
+   * The statement's balance on its last line with one (明細の残高), and the book's balance at the end of that day
+   * (ledger/read.ts moneyBalance): their difference is what is not in the books yet, or not the same (A-3, 2026-12-12).
+   */
+  statementBalance: { date: string; balanceYen: number; bookYen: number } | null;
 }
 
 export interface StatementImportView {
