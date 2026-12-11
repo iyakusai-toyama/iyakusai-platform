@@ -7,11 +7,12 @@ import type { YayoiLedgerPlan } from '../../src/shared/books-yayoi.js';
 import { DomainError } from '../../src/server/domain/types.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
-import { createTx, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, openItem, recategorizeTx, restoreTx, settleItems, updateItem, updateTx, voidTx } from '../../src/server/books/ledger/index.js';
+import { createTx, doubleEntries, generalLedger, LEDGER_REFUSALS, LedgerRefused, LedgerStore, moneyBalance, openItem, recategorizeTx, restoreTx, settleItems, updateItem, updateTx, voidTx } from '../../src/server/books/ledger/index.js';
 import { conversionPreview, RevertRefused, revertSwitch, saveConversionDecisions, switchToLedger } from '../../src/server/books/ledger/switch.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
 import { BooksStore, type NewJournal } from '../../src/server/books/store.js';
 import { parseYayoiJournals } from '../../src/server/books/yayoi.js';
+import { bridgeSource } from '../../src/server/books/yayoi-ledger/bridge-source.js';
 import { fixList, ledgerExportCsv, markFixed, planLedgerExport, recordLedgerExport, saveBridges } from '../../src/server/books/yayoi-ledger/index.js';
 import { EDITOR_C, NOACCESS_D, seedState, TEST_HOST, TEST_PORT, VIEWER_B } from '../helpers.js';
 
@@ -137,6 +138,34 @@ const refusal = (fn: () => unknown): DomainError => {
   }
   throw new Error('not refused');
 };
+
+describe('仕訳帳・総勘定元帳 of a switched book (ledger/double-entry.ts)', () => {
+  it('goes through the accounts 弥生 has for the same transactions, without a difference from the book', () => {
+    const { a, ledger } = switchedBook();
+    const entries = doubleEntries(ledger, bridgeSource(books));
+    // The advances from 弥生 paid back here: 発生 and 決済 both through 立替金, the account their 発生 sits on in 弥生.
+    const advances = entries.filter((e) => e.tx?.sourceRef?.startsWith('J-000006')).map((e) => [e.piece, e.date, e.debit.key, e.credit.key, e.amountYen]);
+    expect(advances).toEqual([
+      ['accrual', '2026-03-05', a.supp, a.adv, 1_500],
+      ['accrual', '2026-03-06', a.supp, a.adv, 2_500],
+      ['payment', '2026-03-20', a.adv, a.cash, 1_500],
+      ['payment', '2026-03-20', a.adv, a.cash, 2_500],
+    ]);
+    // What is left of the opening 未払金 stays on 未払金 (the account of the opening balance).
+    const opening = entries.filter((e) => e.piece === 'open');
+    expect(opening.map((e) => [e.debit.key, e.credit.key, e.amountYen])).toEqual([[a.supp, a.pay, 50_000]]);
+    // The ledgers of the year before, of the year and of a part of it agree with what read.ts counts.
+    for (const period of [
+      { fiscalYear: ledger.yearOf(opening[0]!.date), from: opening[0]!.date, to: opening[0]!.date },
+      { fiscalYear: 2026, from: '2026-01-01', to: '2026-12-31' },
+      { fiscalYear: 2026, from: '2026-03-06', to: '2026-03-31' },
+    ]) {
+      const g = generalLedger(ledger, entries, period);
+      expect(g.differences, `${period.from}〜${period.to}`).toEqual([]);
+      expect(g.net.endYen - g.net.startYen, `${period.from}〜${period.to}`).toBe(g.net.surplusYen);
+    }
+  });
+});
 
 describe('the old books’ marks through the switch', () => {
   it('writes only what 弥生 does not have, lists what to fix by hand, and the books of 弥生 then match', () => {
