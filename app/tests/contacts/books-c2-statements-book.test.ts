@@ -189,7 +189,7 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
     // (4) 解除 on 口座: the 収入 made from the line is withdrawn with it; the deposit is to book again in 入金から記帳.
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: l1.id, expectedVersion: fresh(l1).version, reason: '' })).status).toBe(422);
     const untie = await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: l1.id, expectedVersion: fresh(l1).version, reason: '科目の選び間違い' });
-    expect(untie.json).toEqual({ unlinked: true, voided: 1 });
+    expect(untie.json).toEqual({ unlinked: true, voided: 1, fileboxReturned: 0 });
     expect(ledger.tx(fromLine.json.txId)).toMatchObject({ voided: true, voidReason: '科目の選び間違い' });
     expect(await lineView(bank, l1.id)).toMatchObject({ state: 'open', booked: null });
     deposits = (await call(EDITOR, 'GET', '/api/books/ledger/deposits')).json;
@@ -295,12 +295,24 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
 
     // 解除: a matched line leaves its transaction as it was; a registered one withdraws the one made from it, and the
     // line can be registered again.
-    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: printLine.id, expectedVersion: fresh(printLine).version, reason: '別の取引だった' })).json).toEqual({ unlinked: true, voided: 0 });
+    // 科目 is changed from 帳簿 on a transaction made from 口座 and tied to its line (the other fields: untie and register again).
+    const recat = await call(EDITOR, 'POST', `/api/books/ledger/tx/${feeTx.id}/recategorize`, { expectedVersion: ledger.tx(feeTx.id)!.version, reason: '科目の修正（合成）', categoryId: printing });
+    expect(recat.status).toBe(200);
+    expect(ledger.tx(feeTx.id)).toMatchObject({ categoryId: printing, voided: false });
+    expect(await lineView(bank, feeLine.id)).toMatchObject({ state: 'booked', booked: { txs: [{ id: feeTx.id }] } });
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: printLine.id, expectedVersion: fresh(printLine).version, reason: '別の取引だった' })).json).toEqual({ unlinked: true, voided: 0, fileboxReturned: 0 });
     expect(ledger.tx(manualId)).toMatchObject({ voided: false });
-    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: feeLine.id, expectedVersion: fresh(feeLine).version, reason: '部局の間違い' })).json).toEqual({ unlinked: true, voided: 1 });
+    // A registration untied: its 支出 is withdrawn and its 証憑 goes back to the box, to come with the new registration.
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: feeLine.id, expectedVersion: fresh(feeLine).version, reason: '部局の間違い' })).json).toEqual({ unlinked: true, voided: 1, fileboxReturned: 1 });
     expect(ledger.tx(feeTx.id)).toMatchObject({ voided: true });
-    const redo = await call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: [{ lineId: feeLine.id, expectedVersion: fresh(feeLine).version, categoryId: expense, counterparty: '合成銀行', memo: '振込手数料', department: '' }] });
-    expect(redo.status).toBe(200);
+    const backInBox = fileboxStore(books).item(box.id)!;
+    expect(backInBox).toMatchObject({ state: 'open', owner_kind: 'box' });
+    expect((await candidatesOf(bank, feeLine.id)).candidates.find((c: { kind: string }) => c.kind === 'filebox')).toMatchObject({ fileboxId: box.id, version: backInBox.version });
+    const redo = await call(EDITOR, 'POST', '/api/books/ledger/statements/register', {
+      items: [{ lineId: feeLine.id, expectedVersion: fresh(feeLine).version, categoryId: expense, counterparty: '合成銀行', memo: '振込手数料', department: '', fileboxId: box.id, fileboxVersion: backInBox.version }],
+    });
+    expect(redo.json.fileboxFailed).toEqual([]);
+    expect(fileboxStore(books).item(box.id)).toMatchObject({ state: 'attached', owner_id: redo.json.registered[0].txId });
     // Only 会計の確定 writes; 会計を見る reads the candidates.
     expect((await call(VIEWER, 'POST', '/api/books/ledger/statements/mark', { lineId: printLine.id, expectedVersion: fresh(printLine).version })).status).toBe(403);
     expect((await call(VIEWER, 'GET', `/api/books/ledger/statements/candidates?accountId=${bank}`)).json.lines.map((l: { lineId: string }) => l.lineId)).toEqual([printLine.id]);

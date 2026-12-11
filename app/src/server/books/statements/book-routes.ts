@@ -13,6 +13,7 @@ import {
 } from '../../../shared/books-statements.js';
 import { DomainError } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
+import { returnToFilebox } from '../filebox/routes.js';
 import { fileboxStore } from '../filebox/store.js';
 import { createTx, linkLine, unlinkLine, voidTx, type LedgerStore } from '../ledger/index.js';
 import { openStatements } from './access.js';
@@ -34,7 +35,8 @@ import { StatementsStore, type StatementLineRow } from './store.js';
 // - 弥生で記帳済み (mark): the line tied to no transaction with a note (並走中; 入金確認's 別に記帳済み).
 // - 解除 (unlink): only this line's own tie, with the reason. A transaction made from the line (source 'statement') or a
 //   deposit booked from it (source 'payments') is withdrawn with it, in the same SQLite transaction; transactions it
-//   was only matched to stay. A tie made by 入金から記帳 is taken back there.
+//   was only matched to stay. A 証憑 on a withdrawn transaction goes back to the box afterwards. A tie made by
+//   入金から記帳 is taken back there.
 // The line's version moves with each of these (a screen's check), and every write is refused for a line set aside,
 // already in the books, or whose key another account's line holds (state.ts), with its own words before the write gate.
 
@@ -271,7 +273,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const body = deps.parse(unlinkBody, request.body);
     const reason = ctx.checked(() => validateReason(body.reason));
     const opts = w(user.id);
-    const voided = ctx.checked(() =>
+    const withdrawn = ctx.checked(() =>
       ctx.store.tx(() => {
         const row = statements.line(body.lineId);
         if (!row || row.removedAt) return conflict('この明細の行が見つかりません（取り込みが取り消されたなど）。再読み込みしてください。');
@@ -287,10 +289,23 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
         for (const t of made) voidTx(ledger, t.id, t.version, reason, { ...opts, by: t.source });
         statements.touch(row.id);
         ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_unlinked', { reason, voided: made.length });
-        return made.length;
+        return made.map((t) => t.id);
       }),
     );
+    // A 証憑 attached to a withdrawn transaction goes back to the box (未処理), so the line can be registered again with
+    // it: from 口座 the way to correct a registration is to untie and register again (its transaction is changed
+    // nowhere else). After the commit, as attaching is (FileboxStore opens its own transaction).
+    let fileboxReturned = 0;
+    for (const txId of withdrawn) {
+      for (const receipt of ctx.store.receipts('tx', txId)) {
+        try {
+          if (returnToFilebox(ctx, receipt.id, user.id)) fileboxReturned += 1;
+        } catch {
+          // Left on the withdrawn transaction: 証憑 shows it there, and it can be taken off by hand.
+        }
+      }
+    }
     ctx.changed();
-    return { unlinked: true, voided };
+    return { unlinked: true, voided: withdrawn.length, fileboxReturned };
   });
 }
