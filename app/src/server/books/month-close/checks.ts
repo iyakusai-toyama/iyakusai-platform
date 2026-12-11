@@ -18,7 +18,8 @@ import { addDays, type LedgerStore } from '../ledger/index.js';
 import { StatementsStore } from '../statements/store.js';
 import type { BooksStore } from '../store.js';
 import { fixList, piecesOfYear, readForYayoi } from '../yayoi-ledger/export.js';
-// When 担当 A's A-2a is in: import { lineStatuses } from '../statements/state.js'; and delete statement-states.ts.
+// A stand-in for 担当 A's statements/state.ts (A-2a): when that file is in, import lineStatuses from it and delete
+// statement-states.ts (tests/contacts/books-d-month-close.test.ts fails until then).
 import { lineStatuses } from './statement-states.js';
 
 // The checks of a month for 月の締め (第 3 弾 R8, 担当 D, 2026-12-12). Each is counted from what the parts keep, read
@@ -174,7 +175,7 @@ function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
     const what = [toWrite > 0 ? `弥生へ書き出していない仕訳 ${toWrite} 本` : '', toFix > 0 ? `弥生で手で直すもの ${toFix} 件` : ''].filter(Boolean).join('・');
     return { state: 'open', text: `${md(m.to)} までの分で、${what}があります。弥生会計連携で書き出してください。` };
   }
-  return { state: 'ok', text: `${md(m.to)} までの分は、弥生へ書き出し済みです（弥生の側の残高は、弥生の画面で確かめてください）。` };
+  return { state: 'ok', text: `${md(m.to)} までの分で、弥生へ書き出していない仕訳・弥生で手で直すものはありません（弥生の側の残高は、弥生の画面で確かめてください）。` };
 }
 
 const DEFAULTS: Record<CloseCheckKey, (d: CloseCheckDeps, m: Month) => CloseCheckResult> = {

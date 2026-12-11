@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { budgetStatus, categoryTotals, LedgerStore, periodMoney, surplus, yearMoney } from '../../src/server/books/ledger/index.js';
@@ -325,6 +326,20 @@ describe('the checks of the parts', () => {
     v = await d.view();
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });
     expect((await d.closeNext()).status).toBe(200);
+  });
+
+  it('counts the statement lines with 担当 A’s lineStatuses as soon as statements/state.ts is there (A-2a)', () => {
+    // The stand-in (month-close/statement-states.ts) keeps A-1's rule; once A-2a brings statements/state.ts, checks.ts
+    // must import lineStatuses from there and the stand-in goes, or the count stays on A-1's rule (a line another
+    // account ties would not be 未処理).
+    const file = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
+    const checks = readFileSync(file('../../src/server/books/month-close/checks.ts'), 'utf8');
+    if (existsSync(file('../../src/server/books/statements/state.ts'))) {
+      expect(checks, 'checks.ts: import { lineStatuses } from ../statements/state.js').toMatch(/^import \{ lineStatuses \} from '\.\.\/statements\/state\.js';\r?$/m);
+      expect(existsSync(file('../../src/server/books/month-close/statement-states.ts')), 'delete month-close/statement-states.ts').toBe(false);
+    } else {
+      expect(checks).toMatch(/^import \{ lineStatuses \} from '\.\/statement-states\.js';\r?$/m);
+    }
   });
 
   it('a part’s own check replaces the default one (残高の一致 from 残高照合)', async () => {

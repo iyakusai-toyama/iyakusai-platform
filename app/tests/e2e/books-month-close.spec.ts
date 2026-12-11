@@ -1,4 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
+import { monthLabel, monthOf, monthRange, nextMonth, type MonthCloseTarget, type MonthCloseView } from '../../src/shared/books-month-close.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 月の締め (第 3 弾 R8, 担当 D) on the demo after the switch to the single-entry book (版 '2', server: 'ledger'): 今月の
@@ -6,8 +7,10 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 // the 役員会 shown and printed, the close taken back with a reason; 会計を見る sees the block without the button; a
 // phone's width (375px, touch). The demo's book is shared with the other specs of this worker and is not reset: the
 // test reads the 締めの日 and the switches it touches first and puts them back at the end, even when it fails. The
-// parts whose checks depend on other specs' rows (明細・証憑・現金) are switched off while it runs, so the month to
-// close is the book's first (2026-01: nothing of the demo is dated in it).
+// parts whose checks depend on other specs' rows (明細・証憑・現金) are switched off while it runs. The demo's book
+// starts on the first day of this year (real time), so the month to close is the book's first; in January, when that
+// month is not over yet, the test sets the 締めの日 by hand to close December of the year before instead (nothing of
+// the demo is dated in either). Months and labels are read from the API, never written here.
 
 test.use({ server: 'ledger' });
 
@@ -42,14 +45,32 @@ async function setClosedThrough(ctx: APIRequestContext, to: string | null) {
   expect((await ctx.put('/api/books/ledger/closed-through', { data: { closedThrough: to, expected: now, reason: '試験の前後で締めの日を戻す（合成）' } })).ok()).toBe(true);
 }
 
-/** Runs a test with the 締めの日 cleared and the switches set, and puts both back afterwards. */
-async function withBook(editor: APIRequestContext, on: Partial<Record<(typeof SWITCHES)[number], boolean>>, run: () => Promise<void>) {
+async function monthClose(ctx: APIRequestContext): Promise<MonthCloseView> {
+  const res = await ctx.get('/api/books/ledger/month-close');
+  expect(res.ok()).toBe(true);
+  return res.json();
+}
+
+/**
+ * Runs a test with the switches set and the 締めの日 cleared (or, while the book's first month is not over, set to the
+ * day before last month), so that the month to close is over and has nothing of the demo; puts both back afterwards.
+ * The test gets that month and the 締めの日 it started from.
+ */
+async function withBook(editor: APIRequestContext, on: Partial<Record<(typeof SWITCHES)[number], boolean>>, run: (t: MonthCloseTarget, start: string | null) => Promise<void>) {
   const was = await flags(editor);
   const through = await closedThrough(editor);
   try {
+    for (const key of SWITCHES) await setSwitch(editor, key, key === 'month-close' ? true : (on[key] ?? false));
     await setClosedThrough(editor, null);
+    let v = await monthClose(editor);
+    if (!v.target.ended) {
+      const last = nextMonth(monthOf(v.today), -1);
+      await setClosedThrough(editor, monthRange(nextMonth(last, -1)).to);
+      v = await monthClose(editor);
+    }
+    expect(v.target.ready, JSON.stringify(v.target.checks)).toBe(true);
     for (const key of SWITCHES) await setSwitch(editor, key, on[key] ?? false);
-    await run();
+    await run(v.target, v.closedThrough);
   } finally {
     await setClosedThrough(editor, through);
     for (const key of SWITCHES) await setSwitch(editor, key, was[key] === true);
@@ -85,7 +106,8 @@ test.beforeEach(async ({ page }) => {
 
 test('今月の締め: shown while switched on, the month closed in order, the sheet printed, the close taken back', async ({ page, playwright, baseURL }) => {
   const editor = await as(playwright, baseURL!, 'u-editor-c');
-  await withBook(editor, {}, async () => {
+  await withBook(editor, {}, async (t, start) => {
+    const next = monthLabel(nextMonth(t.month));
     // Off: やること as before, and nothing asked of the month close.
     const asked: string[] = [];
     page.on('request', (r) => {
@@ -102,8 +124,8 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await page.reload();
     const block = page.getByTestId('books-close');
     await expect(block).toBeVisible();
-    await expect(page.getByTestId('books-close-month')).toHaveText('2026年1月');
-    await expect(block).toContainText('はじめての締めです');
+    await expect(page.getByTestId('books-close-month')).toHaveText(t.label);
+    if (t.first) await expect(block).toContainText(`はじめての締めです。帳簿の始まりの月（${t.label}）から`);
     await expect(page.getByTestId('books-close-claims')).toHaveAttribute('data-state', 'ok');
     await expect(page.getByTestId('books-close-claims')).toContainText('済み');
     await expect(page.getByTestId('books-close-balances')).toHaveAttribute('data-state', 'unknown');
@@ -113,25 +135,25 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-yayoi')).toHaveAttribute('data-state', 'ok');
     await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの）は締めを止めません');
     const submit = page.getByTestId('books-close-submit');
-    await expect(submit).toHaveText('1月を締める');
+    await expect(submit).toHaveText(`${t.shortLabel}を締める`);
     await expect(submit).toBeEnabled();
     await noSideScroll(page, 'PC の やること');
     await page.screenshot({ path: `${SHOTS}/pc-todo.png`, fullPage: true });
 
     // Closed: the 締めの日 at the month's end, the next month shown, the sheet under it.
     await submit.click();
-    await expect(page.getByTestId('books-close-notice')).toContainText('2026年1月を締めました');
-    expect(await closedThrough(editor)).toBe('2026-01-31');
-    await expect(page.getByTestId('books-close-month')).toHaveText('2026年2月');
-    await expect(page.getByTestId('books-close-last')).toContainText('2026年1月まで締めています');
-    await expect(page.getByTestId('books-close-sheet-month')).toHaveValue('2026-01');
+    await expect(page.getByTestId('books-close-notice')).toContainText(`${t.label}を締めました`);
+    expect(await closedThrough(editor)).toBe(t.to);
+    await expect(page.getByTestId('books-close-month')).toHaveText(next);
+    await expect(page.getByTestId('books-close-last')).toContainText(`${t.label}まで締めています`);
+    await expect(page.getByTestId('books-close-sheet-month')).toHaveValue(t.month);
     const sheet = page.getByTestId('books-close-sheet');
     await expect(sheet).toBeVisible();
-    const s = await (await editor.get('/api/books/ledger/month-close/sheet?month=2026-01')).json();
+    const s = await (await editor.get(`/api/books/ledger/month-close/sheet?month=${t.month}`)).json();
     const total = s.money.reduce((n: number, r: { closingYen: number }) => n + r.closingYen, 0);
     await expect(page.getByTestId('books-close-sheet-closing')).toHaveText(`${total.toLocaleString('ja-JP')}円`);
-    await expect(page.getByTestId('books-close-sheet-meta')).toContainText('締めの日 2026-01-31');
-    await expect(sheet).toContainText('予算の残り（2026年度の予算と、2026-01-31 までの実績）');
+    await expect(page.getByTestId('books-close-sheet-meta')).toContainText(`締めの日 ${t.to}`);
+    await expect(sheet).toContainText(`予算の残り（${s.fiscalYear}年度の予算と、${t.to} までの実績）`);
     await expect(sheet).toContainText('現金出納帳を使っていないため、実査の記録はありません。');
     await noSideScroll(page, 'PC の 1 枚');
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -167,17 +189,32 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await page.getByTestId('books-close-reopen').click();
     await page.getByTestId('books-close-reopen-submit').click();
     await expect(page.getByTestId('books-close-error')).toContainText('解除する理由を書いてください');
-    expect(await closedThrough(editor)).toBe('2026-01-31');
-    await page.getByTestId('books-close-reopen-reason').fill('合成の理由：1月の証憑の入れ忘れ');
+    expect(await closedThrough(editor)).toBe(t.to);
+    await page.getByTestId('books-close-reopen-reason').fill(`合成の理由：${t.shortLabel}の証憑の入れ忘れ`);
     await page.getByTestId('books-close-reopen-submit').click();
-    await expect(page.getByTestId('books-close-notice')).toContainText('2026年1月の締めを解除しました');
-    expect(await closedThrough(editor)).toBeNull();
-    await expect(page.getByTestId('books-close-month')).toHaveText('2026年1月');
-    await expect(page.getByTestId('books-close-done')).toHaveCount(0);
+    await expect(page.getByTestId('books-close-notice')).toContainText(`${t.label}の締めを解除しました`);
+    expect(await closedThrough(editor)).toBe(start);
+    await expect(page.getByTestId('books-close-month')).toHaveText(t.label);
     // The record of the 締めの日 (設定 › 期首と締め) has both, with the reasons.
     const history = (await (await editor.get('/api/books/ledger/openings')).json()).closedHistory;
-    expect(history[0]).toMatchObject({ text: '締めを解除しました（前は 2026-01-31 まで）', reason: '2026年1月の締めを解除（合成の理由：1月の証憑の入れ忘れ）' });
-    expect(history[1]).toMatchObject({ text: '2026-01-31 まで締めました', reason: '2026年1月の締め（やること・月の締め）。アプリで確かめていない項目：口座ごとに残高が一致' });
+    expect(history[0]).toMatchObject({
+      text: start === null ? `締めを解除しました（前は ${t.to} まで）` : `締めの日を ${t.to} から ${start} に変えました`,
+      reason: `${t.label}の締めを解除（合成の理由：${t.shortLabel}の証憑の入れ忘れ）`,
+    });
+    expect(history[1]).toMatchObject({ text: start === null ? `${t.to} まで締めました` : `締めの日を ${start} から ${t.to} に変えました`, reason: `${t.label}の締め（やること・月の締め）。アプリで確かめていない項目：口座ごとに残高が一致` });
+
+    // 現金出納帳 on (put back by withBook): without a count since the month began, 実査 has something left and the
+    // button waits. The picture of a month that cannot be closed yet (the other specs of the worker may have counted).
+    await setSwitch(editor, 'cash', true);
+    await page.reload();
+    const cash = page.getByTestId('books-close-cash');
+    await expect(cash).toBeVisible();
+    if ((await cash.getAttribute('data-state')) === 'open') {
+      await expect(cash).toContainText('残りあり');
+      await expect(page.getByTestId('books-close-submit')).toBeDisabled();
+      await expect(page.getByTestId('books-close-wait')).toContainText(`「残りあり」の 1 項目が済むと、${t.shortLabel}を締められます。`);
+      await page.screenshot({ path: `${SHOTS}/pc-blocked.png`, fullPage: true });
+    }
   });
   await editor.dispose();
 });
@@ -187,7 +224,7 @@ test.describe('on a phone (375px, touch)', () => {
 
   test('the block and the sheet fit the width, every control 44px high', async ({ page, playwright, baseURL }) => {
     const editor = await as(playwright, baseURL!, 'u-editor-c');
-    await withBook(editor, { 'month-close': true, filebox: true }, async () => {
+    await withBook(editor, { 'month-close': true, filebox: true }, async (t) => {
       await openTodo(page, 'u-editor-c');
       const block = page.getByTestId('books-close');
       await expect(block).toBeVisible();
@@ -197,7 +234,7 @@ test.describe('on a phone (375px, touch)', () => {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: `${SHOTS}/phone-todo.png`, fullPage: true });
       await page.getByTestId('books-close-submit').tap();
-      await expect(page.getByTestId('books-close-notice')).toContainText('2026年1月を締めました');
+      await expect(page.getByTestId('books-close-notice')).toContainText(`${t.label}を締めました`);
       await expect(page.getByTestId('books-close-sheet')).toBeVisible();
       await page.getByTestId('books-close-reopen').tap();
       await expect(page.getByTestId('books-close-reopen-form')).toBeVisible();
