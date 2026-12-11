@@ -52,6 +52,10 @@ test.describe('mapped administrator', () => {
     await expect(page.getByRole('button', { name: 'モック同期（差分）' })).toBeVisible();
     await expectNoDemoControls(page);
 
+    // A write from the screen goes through the proxy and is done (the mail itself is not readable in this mode).
+    await page.getByRole('button', { name: 'モック同期（差分）' }).click();
+    await expect(page.getByTestId('sync-report')).toContainText(/同期結果: 取り込み \d+ ／ 重複 \d+ ／ 不正 0 ／ 失敗 0/);
+
     for (const url of ['/api/personas', '/api/demo/faults']) expect((await page.request.get(url)).status(), url).toBe(404);
     // A write with the (harness-translated) public Origin reaches routing: the demo route does not exist.
     expect((await page.request.post('/api/demo/reset', { headers: { origin: PROXY_BASE } })).status()).toBe(404);

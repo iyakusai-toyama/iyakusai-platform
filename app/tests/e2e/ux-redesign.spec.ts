@@ -84,8 +84,9 @@ test('tasks: one press for my own, counts beside every filter, and no request to
   await expect(rows.first()).toBeVisible();
   const fetched = lists.length;
   expect(fetched).toBeGreaterThan(0);
-  // Most rows fit the first screen (was two before 2026-10-25). Seven until 2026-12-05, five since: a wide row keeps
-  // its five status buttons on one line and the details wrap beside them (190900b, after 未確認 was added in 7f4ad7e).
+  // Most rows fit the first screen (was two before 2026-10-25). Seven or more in the runs of 2026-12-01, five in those of
+  // 2026-12-05 and since. Likely (from the commits, not measured version by version): a wide row keeps its five status
+  // buttons on one line and the details wrap beside them (190900b, after 未確認 was added in 7f4ad7e).
   const inView = await rows.evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().bottom <= innerHeight).length);
   expect(inView).toBeGreaterThanOrEqual(5);
   // Open tasks first, nearest deadline first; done tasks last.
