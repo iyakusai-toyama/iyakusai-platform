@@ -161,3 +161,7 @@ jobs:
       - name: 議事録の処理役
         working-directory: app/deploy/minutes-worker
         run: python -B -m unittest test_minutes_worker.py
+      # 本番ホストの反映の道具。必須のチェックの名前を増やさないよう、新しいジョブにせずこのジョブで流す（docker は偽物）
+      - name: 反映の道具
+        working-directory: ops/vps
+        run: python -B -m unittest test_ops -v
