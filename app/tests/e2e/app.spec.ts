@@ -1,4 +1,19 @@
+import type { Page } from '@playwright/test';
 import { expect, injectFaults, loginAs, openThread, resetSample, tabRow, test, threadButton, threadIdOf } from './fixtures.js';
+
+// Every current committee member (the synthetic members A〜D) reads every approved shared mailbox; the grants decide
+// who edits the handling and who may be assigned (app/docs/requirements.md 閲覧方針・R02・R13・R14, docs/mail.md; the
+// API tests follow the same policy since #139). The demo administrator is not a member and reads no mail.
+
+/** The marks under a list row (status, assignee, labels): they sit beside the row's button, not inside it. */
+function rowMarks(page: Page, subject: string) {
+  return page.locator('li.thread-row', { has: threadButton(page, subject) }).locator('.row-foot');
+}
+
+/** A mailbox in the side column, with its access mark (編集可・閲覧のみ). */
+function mailboxEntry(page: Page, id: string) {
+  return page.locator(`button[data-mailbox-id="${id}"]`);
+}
 
 test.beforeEach(async ({ page }) => {
   await resetSample(page);
@@ -6,10 +21,10 @@ test.beforeEach(async ({ page }) => {
 
 test('editor triages a receipt: status, assignee, labels, note, history, persistence', async ({ page }) => {
   await loginAs(page, 'u-editor-a');
-  const sidebar = page.getByRole('navigation', { name: '受信箱' });
-  await expect(sidebar).toContainText('サポート窓口');
-  await expect(sidebar).toContainText('営業窓口');
-  await expect(sidebar).not.toContainText('請求窓口');
+  // A edits support and sales (the grants) and reads billing as a member.
+  await expect(mailboxEntry(page, 'mbx-support')).toContainText('編集可');
+  await expect(mailboxEntry(page, 'mbx-sales')).toContainText('編集可');
+  await expect(mailboxEntry(page, 'mbx-billing')).toContainText('閲覧のみ');
 
   await openThread(page, '見積もりの依頼');
   const card = page.locator('article.receipt').first();
@@ -30,10 +45,10 @@ test('editor triages a receipt: status, assignee, labels, note, history, persist
   await expect(card.locator('details.history')).toContainText('メモ追加');
 
   // List chips reflect the change; the change survives a full reload (local demo persistence).
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('対応中');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('対応中');
   await page.reload();
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('担当: 編集担当C');
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('見積');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('担当: 編集担当C');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('見積');
 });
 
 test('page size: chosen from the list, keeps the first row in view, remembered on this device', async ({ page }) => {
@@ -65,15 +80,21 @@ test('page size: chosen from the list, keeps the first row in view, remembered o
 
 test('unified and mailbox views, thread detail, paging and recipient policy', async ({ page }) => {
   await loginAs(page, 'u-editor-a');
-  await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 1–5 件');
+  // The unified view holds the three threads of each of the three shared mailboxes; 20 rows to a page by default.
+  await expect(page.getByTestId('thread-count')).toHaveText('全 9 件中 1–9 件');
+  await page.getByLabel('表示件数').selectOption('5');
+  await expect(page.getByTestId('thread-count')).toHaveText('全 9 件中 1–5 件');
   await page.getByRole('button', { name: '次へ' }).click();
-  await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 6–6 件');
+  await expect(page.getByTestId('thread-count')).toHaveText('全 9 件中 6–9 件');
 
   await page.locator('button[data-mailbox-id="mbx-support"]').click();
   await expect(page.getByTestId('thread-count')).toHaveText('全 3 件中 1–3 件');
   await expect(page.locator('.thread-list h2')).toHaveText('サポート窓口');
   await openThread(page, 'ログインできません');
-  await expect(page.locator('article.receipt')).toHaveCount(2);
+  // Two messages: the newest one open, the earlier one folded to a line (as tests/e2e/ux-redesign.spec.ts checks).
+  await expect(page.locator('.facts-line')).toContainText('2 通');
+  await expect(page.locator('article.receipt')).toHaveCount(1);
+  await expect(page.locator('details.receipt-fold')).toHaveCount(1);
 
   // The two-mailbox contract message shows only this mailbox's address.
   await page.locator('button[data-mailbox-id="mbx-sales"]').click();
@@ -85,21 +106,31 @@ test('unified and mailbox views, thread detail, paging and recipient policy', as
   await expect(card).not.toContainText('請求窓口だけの内部メモ');
 });
 
-test('viewer has read-only access and sees only permitted mailboxes, search and labels', async ({ page }) => {
+test('viewer reads every shared mailbox but edits none; search and labels span the mailboxes, for members only', async ({ page }) => {
   await loginAs(page, 'u-viewer-b');
-  const sidebar = page.getByRole('navigation', { name: '受信箱' });
-  await expect(sidebar).toContainText('請求窓口');
-  await expect(sidebar).not.toContainText('営業窓口');
+  // B holds read grants for support and billing only, and reads all three as a member; nothing is editable.
+  for (const id of ['mbx-support', 'mbx-sales', 'mbx-billing']) await expect(mailboxEntry(page, id), id).toContainText('閲覧のみ');
 
-  await page.locator('button[data-mailbox-id="mbx-support"]').click();
+  await mailboxEntry(page, 'mbx-support').click();
   await openThread(page, 'ログインできません');
-  const card = page.locator('article.receipt').first();
+  // The sample note is on the earlier message, folded under the newest one until its line is pressed.
+  await page.locator('details.receipt-fold > summary').click();
+  const card = page.locator('details.receipt-fold article.receipt');
   await expect(card).toContainText('閲覧のみの権限です');
   await expect(card.getByRole('button', { name: '保存' })).toHaveCount(0);
   await expect(card.getByRole('textbox', { name: '内部メモ' })).toHaveCount(0);
   await expect(card).toContainText('サンプルメモ: 再現手順を確認中です。');
 
-  // The support-only scope excludes billing mail; the unified view finds it.
+  // Sales, where B holds no grant at all: the mail reads, the handling does not change.
+  await mailboxEntry(page, 'mbx-sales').click();
+  await openThread(page, '見積もりの依頼');
+  const salesCard = page.locator('article.receipt').first();
+  await expect(salesCard).toContainText('標準プラン 10 ライセンスの見積もり');
+  await expect(salesCard).toContainText('閲覧のみの権限です');
+  await expect(salesCard.getByRole('button', { name: '保存' })).toHaveCount(0);
+
+  // The support scope excludes billing mail; the unified view finds it.
+  await mailboxEntry(page, 'mbx-support').click();
   await page.getByLabel('検索語').fill('請求限定キーワード');
   await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByTestId('thread-count')).toHaveText('0 件');
@@ -111,17 +142,29 @@ test('viewer has read-only access and sees only permitted mailboxes, search and 
   await expect(page.getByRole('combobox', { name: 'ラベル' })).toContainText('請求限定ラベル');
   const billingThread = await threadIdOf(page, '支払い遅延の連絡');
 
-  // Editor A cannot find it, cannot see its label, and gets "not found" through a direct URL.
+  // Editor A holds no billing grant and finds it too, with its label; a direct URL opens it, read only.
   await loginAs(page, 'u-editor-a');
   await page.getByLabel('検索語').fill('請求限定キーワード');
   await page.getByRole('button', { name: '検索', exact: true }).click();
-  await expect(page.getByTestId('thread-count')).toHaveText('0 件');
-  await expect(page.getByText('条件に一致するスレッドはありません。')).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'ラベル' })).not.toContainText('請求限定ラベル');
+  await expect(page.getByTestId('thread-count')).toHaveText('全 1 件中 1–1 件');
+  await expect(page.getByRole('combobox', { name: 'ラベル' })).toContainText('請求限定ラベル');
   await page.goto(`/#/all?thread=${billingThread}`);
+  await expect(page.locator('.thread-title')).toContainText('支払い遅延の連絡');
+  const billingCard = page.locator('article.receipt').first();
+  await expect(billingCard).toContainText('閲覧のみの権限です');
+  await expect(billingCard.getByRole('button', { name: '保存' })).toHaveCount(0);
+  // A thread or mailbox that does not exist says so through a direct URL.
+  await page.goto('/#/all?thread=th_0000000000000000');
   await expect(page.getByTestId('thread-not-found')).toBeVisible();
-  await page.goto('/#/mailbox/mbx-billing');
+  await page.goto('/#/mailbox/mbx-nothing');
   await expect(page.locator('.status.error')).toContainText('閲覧権限がありません');
+
+  // The demo administrator is not a member: mail reads are refused, and nothing of the mail is in the answer.
+  await loginAs(page, 'u-admin');
+  await expect(page.getByRole('heading', { name: 'デモ管理（権限とモック同期）' })).toBeVisible();
+  const refused = await page.request.get(`/api/threads?q=${encodeURIComponent('請求限定キーワード')}`);
+  expect(refused.status()).toBe(403);
+  expect(await refused.json()).toEqual({ error: 'forbidden', message: '現役委員であることを確認できません。' });
 });
 
 test('malicious synthetic HTML is inert: no scripts, events, forms, remote loads or navigation', async ({ page }) => {
@@ -155,7 +198,7 @@ test('malicious synthetic HTML is inert: no scripts, events, forms, remote loads
 
 test('failure, retry and cancel keep the previous state', async ({ page, request }) => {
   await loginAs(page, 'u-editor-a');
-  await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 1–5 件');
+  await expect(page.getByTestId('thread-count')).toHaveText('全 9 件中 1–9 件');
   // Faults are armed by the demo administrator in a separate API session.
   await expect(page.locator('details.fault-panel')).toHaveCount(0);
 
@@ -176,7 +219,7 @@ test('failure, retry and cancel keep the previous state', async ({ page, request
   await expect(page.getByText('スレッド一覧の読み込みを取り消しました。')).toBeVisible();
   await expect(page.getByTestId('thread-count')).toHaveText('全 1 件中 1–1 件');
   await page.getByRole('button', { name: '再読み込み' }).click();
-  await expect(page.getByTestId('thread-count')).toHaveText('全 6 件中 1–5 件');
+  await expect(page.getByTestId('thread-count')).toHaveText('全 9 件中 1–9 件');
 
   // Mutation failure keeps the draft and the saved state; retry succeeds.
   await openThread(page, '見積もりの依頼');
@@ -186,10 +229,10 @@ test('failure, retry and cancel keep the previous state', async ({ page, request
   await card.getByRole('button', { name: '保存' }).click();
   await expect(card.locator('.status.error')).toContainText('模擬障害');
   await expect(card.getByLabel('対応状況')).toHaveValue('on_hold');
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('未対応');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('未対応');
   await card.getByRole('button', { name: '再試行' }).click();
   await expect(card.getByText('保存しました。')).toBeVisible();
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('保留');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('保留');
 
   // Discarding an unsaved edit restores the saved values.
   await card.getByLabel('対応状況').selectOption('done');
@@ -233,8 +276,8 @@ test('invalid input is rejected with messages and without losing state', async (
   await expect(page.getByText('検索語は 100 文字以内で入力してください。')).toBeVisible();
 });
 
-test('demo admin revokes access, syncs the mock connector idempotently and recovers from a connector failure', async ({ page }) => {
-  // Viewer B can see a billing thread before revocation.
+test('demo admin revokes a grant, syncs the mock connector idempotently and recovers from a connector failure', async ({ page }) => {
+  // Viewer B reads a billing thread before the revocation.
   await loginAs(page, 'u-viewer-b');
   const billingThread = await threadIdOf(page, '支払い遅延の連絡');
 
@@ -259,19 +302,21 @@ test('demo admin revokes access, syncs the mock connector idempotently and recov
   await page.getByRole('button', { name: 'モック同期（全件再取得）' }).click();
   await expect(page.getByTestId('sync-report')).toContainText('取り込み 0 ／');
 
-  // Revocation is effective for B in every UI path; synced mail and handling data appear for A.
+  // The grants govern the handling only: B keeps reading billing as a current member, still without editing it.
   await loginAs(page, 'u-viewer-b');
-  await expect(page.getByRole('navigation', { name: '受信箱' })).not.toContainText('請求窓口');
+  await expect(mailboxEntry(page, 'mbx-billing')).toContainText('閲覧のみ');
   await page.goto(`/#/all?thread=${billingThread}`);
-  await expect(page.getByTestId('thread-not-found')).toBeVisible();
+  await expect(page.locator('.thread-title')).toContainText('支払い遅延の連絡');
+  await expect(page.locator('article.receipt').first()).toContainText('閲覧のみの権限です');
 
+  // Synced mail and handling data appear for A: the new support thread joins the nine.
   await loginAs(page, 'u-editor-a');
-  await expect(page.getByTestId('thread-count')).toHaveText('全 7 件中 1–5 件');
-  await page.locator('button[data-mailbox-id="mbx-support"]').click();
+  await expect(page.getByTestId('thread-count')).toHaveText('全 10 件中 1–10 件');
+  await mailboxEntry(page, 'mbx-support').click();
   await expect(threadButton(page, 'パスワード再設定のお願い')).toBeVisible();
-  await expect(threadButton(page, 'ログインできません')).toContainText('対応中');
-  await expect(threadButton(page, 'ログインできません')).toContainText('要確認');
-  await page.locator('button[data-mailbox-id="mbx-sales"]').click();
+  await expect(rowMarks(page, 'ログインできません')).toContainText('対応中');
+  await expect(rowMarks(page, 'ログインできません')).toContainText('要確認');
+  await mailboxEntry(page, 'mbx-sales').click();
   await expect(threadButton(page, '見積もりの依頼')).toContainText('2 通');
 });
 
@@ -290,6 +335,7 @@ test('sample reset and fault simulation are offered only to the demo administrat
   await card.getByLabel('対応状況').selectOption('on_hold');
   await card.getByRole('button', { name: '保存' }).click();
   await expect(card.getByText('保存しました。')).toBeVisible();
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('保留');
 
   await loginAs(page, 'u-admin');
   await expect(page.getByTestId('demo-controls-policy')).toHaveCount(0);
@@ -302,26 +348,33 @@ test('sample reset and fault simulation are offered only to the demo administrat
   await expect(page.getByText('合成サンプルを初期化しました。')).toBeVisible();
 
   await loginAs(page, 'u-editor-a');
-  await expect(threadButton(page, '見積もりの依頼')).toContainText('未対応');
+  await expect(rowMarks(page, '見積もりの依頼')).toContainText('未対応');
+  await expect(rowMarks(page, '見積もりの依頼')).not.toContainText('保留');
 });
 
 test('assignment does not grant access', async ({ page }) => {
   await loginAs(page, 'u-editor-a');
   await openThread(page, '見積もりの依頼');
   const card = page.locator('article.receipt').first();
-  const options = await card.getByLabel('担当者').locator('option').allTextContents();
-  expect(options).toEqual(['担当なし', '編集担当A', '編集担当C']); // only current readers of 営業窓口
+  // Only the people with a grant on 営業窓口 are offered, not every member who reads it (R14).
+  await expect(card.getByLabel('担当者').locator('option')).toHaveText(['担当なし', '編集担当A', '編集担当C']);
   await card.getByLabel('担当者').selectOption({ label: '編集担当C' });
   await card.getByRole('button', { name: '保存' }).click();
   await expect(card.getByText('保存しました。')).toBeVisible();
 
-  // Revoke C's sales access; C then cannot see the assigned receipt, A sees the warning.
+  // Revoke C's sales grant. C keeps reading the assigned mail as a member, and the assignment lets C edit nothing.
   await loginAs(page, 'u-admin');
   await page.getByLabel('編集担当C の 営業窓口 権限').selectOption('none');
   await expect(page.getByText('編集担当C の「営業窓口」権限を「権限なし」に変更しました。')).toBeVisible();
   await loginAs(page, 'u-editor-c');
-  await expect(page.getByRole('navigation', { name: '受信箱' })).not.toContainText('営業窓口');
-  await expect(threadButton(page, '見積もりの依頼')).toHaveCount(0);
+  await expect(mailboxEntry(page, 'mbx-sales')).toContainText('閲覧のみ');
+  await mailboxEntry(page, 'mbx-sales').click();
+  await openThread(page, '見積もりの依頼');
+  const assigned = page.locator('article.receipt').first();
+  await expect(assigned).toContainText('担当者: 編集担当C');
+  await expect(assigned).toContainText('閲覧のみの権限です');
+  await expect(assigned.getByRole('button', { name: '保存' })).toHaveCount(0);
+  // A, who edits sales, is told the assignee no longer holds a grant there.
   await loginAs(page, 'u-editor-a');
   await openThread(page, '見積もりの依頼');
   await expect(page.locator('article.receipt').first()).toContainText('現在の担当者はこの受信箱の閲覧権限を失っています');

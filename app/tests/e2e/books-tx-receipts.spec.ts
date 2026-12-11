@@ -1,11 +1,11 @@
 import type { Page } from '@playwright/test';
 import { expect, loginAs, openTab, test } from './fixtures.js';
 
-// 記帳 with its receipts after the switch (版 '2', port 5183, 2026-12-05): the photo chosen in the form is sent once the
+// 記帳 with its receipts after the switch (版 '2', the ledger demo (server: 'ledger'), 2026-12-05): the photo chosen in the form is sent once the
 // transaction is saved and shown on it and its row; one that could not be sent leaves one transaction, says so, and
 // is added from the opened transaction. The demo's synthetic book; each run's entries carry a memo of their own.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const RUN = Date.now().toString(36);

@@ -1,16 +1,21 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
 
-const port = 5179;
+// The servers are started by each worker on free ports (tests/e2e/servers.ts, 2026-12-11): the files run in parallel,
+// each worker with its own servers and data, and a second run elsewhere does not clash with this one. The tests of a
+// file stay in order on one worker (they share its server's state). E2E_WORKERS sets how many (default: 4, fewer on
+// a machine of fewer processors); fixed ports 5179–5183 and the webServer list are gone.
+
+const workers = Number(process.env.E2E_WORKERS) || Math.max(1, Math.min(4, availableParallelism() - 2));
 
 export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: false,
-  workers: 1,
+  workers,
   retries: 0,
   reporter: [['list']],
   outputDir: '.tmp/playwright-results',
   use: {
-    baseURL: `http://127.0.0.1:${port}`,
     trace: 'off',
     screenshot: 'off',
     video: 'off',
@@ -18,43 +23,4 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: [
-    {
-      command: 'node dist/server/main.js',
-      url: `http://127.0.0.1:${port}/api/health`,
-      reuseExistingServer: false,
-      env: {
-        SMM_PORT: String(port),
-        SMM_DATA_FILE: '.tmp/e2e/demo-state.json',
-      },
-    },
-    {
-      // Account login, labelled loopback MOCK composition (synthetic providers and mock DM), port 5182.
-      command: 'node dist/server/main.js',
-      url: 'http://127.0.0.1:5182/api/health',
-      reuseExistingServer: false,
-      env: {
-        SMM_AUTH_MODE: 'account-mock',
-        SMM_PORT: '5182',
-        SMM_DATA_FILE: '.tmp/e2e-account/state.json',
-      },
-    },
-    {
-      // The demo's books after the switch to the single-entry book (版 '2'), port 5183: the screens of the ledger.
-      command: 'node dist/server/main.js',
-      url: 'http://127.0.0.1:5183/api/health',
-      reuseExistingServer: false,
-      env: {
-        SMM_PORT: '5183',
-        SMM_DATA_FILE: '.tmp/e2e-ledger/demo-state.json',
-        SMM_DEMO_BOOKS_VERSION: '2',
-      },
-    },
-    {
-      // Test-only synthetic proxy in front of a trusted-proxy-mode server (ports 5180/5181, loopback only).
-      command: 'node tests/e2e/proxy-harness.mjs',
-      url: 'http://127.0.0.1:5181/api/health',
-      reuseExistingServer: false,
-    },
-  ],
 });

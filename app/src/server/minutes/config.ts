@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
 
 // Meeting minutes (α, 2026-11-02): an operator file `minutes.json` next to the mailbox configuration
@@ -26,14 +27,14 @@ function readKey(file: unknown): Buffer {
   let text: string;
   try {
     const stat = statSync(resolve(file));
-    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('議事録の処理役の鍵のファイルは所有者だけが読める権限（600 など）にしてください。');
+    if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) throw new ConfigError('議事録の処理役の鍵のファイル（workerKeyFile）は所有者だけが読める権限（600 など）にしてください。');
     text = readFileSync(resolve(file), 'utf8');
   } catch (err) {
     if (err instanceof ConfigError) throw err;
-    throw new ConfigError('議事録の処理役の鍵のファイルを読み込めません。');
+    throw new ConfigError('議事録の処理役の鍵のファイル（workerKeyFile）が無いか、読み込めません。');
   }
   const key = parseKeyMaterial(text.replace(/^\uFEFF/, ''));
-  if (!key) throw new ConfigError('議事録の処理役の鍵は 32 バイト以上のランダムな値（hex か base64）にしてください。');
+  if (!key) throw new ConfigError('議事録の処理役の鍵（workerKeyFile のファイルの中身）は 32 バイト以上のランダムな値（hex か base64）にしてください。');
   return key;
 }
 
@@ -41,7 +42,7 @@ export function validateMinutesConfig(raw: unknown, dataDir: string): MinutesCon
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError('minutes.json はオブジェクトで指定してください。');
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
-  if (unknown.length > 0) throw new ConfigError(`minutes.json に不明な項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`minutes.json に不明な項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError('minutes.json の version は 1 にしてください。');
   const days = o.audioRetentionDays ?? 14;
   if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 365) throw new ConfigError('audioRetentionDays は 0〜365 の整数にしてください。');

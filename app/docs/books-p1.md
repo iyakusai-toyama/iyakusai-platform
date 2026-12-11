@@ -93,7 +93,7 @@ node dist/server/books/ledger/switch-cli.js revert  <フォルダ> <利用者の
 - 会計タブの区画（`BooksView.tsx` の `BOOKS_SECTIONS`）に `mode`（`'journals'`＝版 `'1'`、`'ledger'`＝版 `'2'`、無し＝両方）を付けられます。画面は `/api/books/me` の `bookMode` で出し分けます。仕訳に依る今の画面（帳簿・残高と予算・弥生）は `mode: 'journals'` です。版 `'2'` の画面は同じキー（同じ URL）で `mode: 'ledger'` の行を足します。
 - 版 `'2'` の経路の頭は `/api/books/ledger/` です。版 `'1'` のあいだは 409（`ledger_inactive`）を返します。
 - 下見の応答の型（`ConversionPreview` ほか）は `app/src/shared/books-conversion.ts` にあります（画面からも使う）。
-- 手元のデモ：`SMM_DEMO_BOOKS_VERSION=2` で起動すると、切り替えのあとの帳簿（合成の取引・未収・未払）で開きます（`ledger/demo.ts`）。e2e ではポート 5183 に立ちます。
+- 手元のデモ：`SMM_DEMO_BOOKS_VERSION=2` で起動すると、切り替えのあとの帳簿（合成の取引・未収・未払）で開きます（`ledger/demo.ts`）。e2e では `test.use({ server: 'ledger' })` の spec が、ワーカーごとに空いているポートで立てます（`tests/e2e/servers.ts`、2026-12-11 までは 5183）。
 - ほかの担当の手順（`BOOKS_SWITCH_STEPS`）は、入金確認のファイル（`payments.sqlite3`）を読むだけ使えます（文脈の `payments`。無ければ null）。`switch-cli.ts` は帳簿のフォルダに `payments.sqlite3` があれば開きます。
 
 ## 8. 入金確認との対応の移し替え（`ledger/payments-links.ts`・切り替えの手順 `payments-links`）

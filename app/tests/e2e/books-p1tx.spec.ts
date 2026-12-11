@@ -1,13 +1,13 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of port 5183
+// 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of the ledger demo (server: 'ledger')
 // (SMM_DEMO_BOOKS_VERSION=2, playwright.config.ts): the year's transactions are listed, an entry made by hand appears in
 // the list and can be withdrawn with a reason, and on a phone (375px, touch) the list, the form and the opened
 // transaction fit the width with every tapped control at least 44px high. The demo's synthetic book only; the book
 // stays between runs (the demo reset leaves it), so each run writes its own words and counts nothing exactly.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36);
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });

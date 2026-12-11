@@ -260,6 +260,58 @@ describe('今すぐ確かめる', () => {
   });
 });
 
+describe('取り消し: withdrawing a waiting request (§14)', () => {
+  const ID = '0123456789abcdef0123456789abcdef';
+  const waitingRequest = () =>
+    writeFileSync(requestFile(), JSON.stringify({ version: 1, id: ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: { userId: 'iy-00000001', name: '合成 委員長' } }));
+
+  it('is for the masters only, needs no password again, and removes request.json when the host says it can', async () => {
+    await start();
+    mkdirSync(dir);
+    put('available', available({ refreshRequests: true, cancellable: true }));
+    const chair = await register(ctx, CHAIR, '21000001');
+    const setter = await register(ctx, MEMBER, '21000002', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, MEMBER);
+    waitingRequest();
+    expect((await call(setter.sessionToken, 'POST', '/api/app-update/cancel', { id: ID })).status).toBe(404);
+    // The sign-in was a while ago: withdrawing changes nothing on the server, so the password is not asked again.
+    ctx.clock.now += 10 * 60_000;
+    put('available', available({ refreshRequests: true, cancellable: true }));
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: 'main' })).status).toBe(422);
+    expect((await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID, extra: 1 })).status).toBe(400);
+    const other = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: 'f'.repeat(32) });
+    expect(other.status).toBe(409);
+    expect(other.json.message).toContain('待っている依頼が変わりました');
+    expect(existsSync(requestFile())).toBe(true);
+
+    const seen = await call(chair.sessionToken, 'GET', '/api/app-update');
+    expect(seen.json).toMatchObject({ canCancel: true, cancelBlocked: null, request: { state: 'ok', value: { id: ID } } });
+    const ok = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toMatchObject({ request: { state: 'missing' }, canCancel: false, canRequest: true, withdrawnId: ID });
+    // Another screen reading now is told which request was withdrawn.
+    expect((await call(chair.sessionToken, 'GET', '/api/app-update')).json.withdrawnId).toBe(ID);
+    expect(existsSync(requestFile())).toBe(false);
+    const again = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID });
+    expect(again.status).toBe(409);
+    expect(again.json.message).toContain('取り消す依頼がありません');
+  });
+
+  it('is not offered with a tool from before it (今すぐ確かめる or not), and the request stays', async () => {
+    await start();
+    mkdirSync(dir);
+    put('available', available({ refreshRequests: true }));
+    const chair = await register(ctx, CHAIR, '21000001');
+    waitingRequest();
+    const seen = await call(chair.sessionToken, 'GET', '/api/app-update');
+    expect(seen.json).toMatchObject({ canCancel: false, available: { state: 'ok', value: { refreshRequests: true, cancellable: false } } });
+    expect(seen.json.cancelBlocked).toContain('取り消しに対応していません');
+    const refused = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID });
+    expect(refused.status).toBe(409);
+    expect(existsSync(requestFile())).toBe(true);
+  });
+});
+
 describe('the notice', () => {
   it('posts the result of a run once through the Bot', async () => {
     await start();

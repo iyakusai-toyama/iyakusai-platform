@@ -8,6 +8,7 @@ import { BOT_WATCH_PATH } from '../../src/server/datasource/bot-watch.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
+import { FeatureStatusBoard } from '../../src/server/ops/feature-status.js';
 import { WatchService } from '../../src/server/ops/watch.js';
 import { WATCH_DEADLINES_FILE, WATCH_STATE_FILE } from '../../src/server/ops/watch-store.js';
 import { signRequest } from '../../src/server/tasks/signing.js';
@@ -64,9 +65,9 @@ async function bot(body: unknown, o: { key?: Buffer; unsigned?: boolean } = {}):
   return parse(res);
 }
 
-async function start(o: { watch?: boolean } = {}) {
+async function start(o: { watch?: boolean; features?: FeatureStatusBoard } = {}) {
   ctx = setup();
-  watch = new WatchService({ dir, tlsTargets: [], backupDir: path.join(dir, 'backups'), link: 'https://app.example.invalid/#/settings/watch', now: () => ctx.clock.now });
+  watch = new WatchService({ dir, features: o.features ?? null, tlsTargets: [], backupDir: path.join(dir, 'backups'), link: 'https://app.example.invalid/#/settings/watch', now: () => ctx.clock.now });
   app = await buildApp({
     store: new StateStore({ ...(await seedState()), users: [], grants: [] }, null),
     listenPort: TEST_PORT,
@@ -111,6 +112,47 @@ describe('the screen', () => {
     expect((await call(setter.sessionToken, 'PUT', '/api/system/deadlines', { items: [item], expectedVersion: 0 })).status).toBe(403);
     expect((await call(member.sessionToken, 'PUT', '/api/system/deadlines', { items: [item], expectedVersion: 0 })).status).toBe(404);
     expect(watch.deadlines!.current().version).toBe(0);
+  });
+
+  it('shows the optional features as the start saw them, to the access administrators only, with no path or value', async () => {
+    const features = new FeatureStatusBoard(
+      [
+        { key: 'line', state: 'config_error', reason: 'receiver.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。' },
+        { key: 'minutes', state: 'read', reason: null },
+        { key: 'vault', state: 'read', reason: null },
+        { key: 'bank', state: 'off', reason: null },
+      ],
+      '2026-12-11T03:00:00.000Z',
+    );
+    features.started('minutes');
+    features.stopped('vault', `パスワード帳の保存ファイル（${path.join(dir, 'vault.sqlite3')}）を開けません。`);
+    await start({ features });
+    const chair = await register(ctx, CHAIR, '21000001');
+    const setter = await register(ctx, MEMBER, '21000002', [ROLE_GENERAL_AFFAIRS]);
+    makeSetters(ctx, MEMBER);
+    const member = await register(ctx, OTHER, '21000003', [ROLE_PLANNING]);
+
+    const seen = await call(chair.sessionToken, 'GET', '/api/system/watch');
+    expect(seen.status).toBe(200);
+    expect(seen.json.features.items.map((i: { key: string; state: string }) => [i.key, i.state])).toEqual([
+      ['line', 'config_error'],
+      ['minutes', 'on'],
+      ['bank', 'off'],
+      ['vault', 'start_error'],
+    ]);
+    expect(seen.json.features.items[0]).toEqual({ key: 'line', label: '公式LINE', file: 'line.json', state: 'config_error', reason: 'receiver.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。' });
+    expect(seen.json.features.items[3].reason).toBe('パスワード帳の保存ファイル（（パス））を開けません。');
+    expect(JSON.stringify(seen.json.features)).not.toContain(path.basename(dir));
+    // The checks of the server are not changed by them (the notices read the checks only).
+    expect(seen.json.items.map((i: { key: string }) => i.key)).toEqual(['ai', 'backup']);
+    expect((await call(setter.sessionToken, 'GET', '/api/system/watch')).json.features.items).toHaveLength(4);
+    expect((await call(member.sessionToken, 'GET', '/api/system/watch')).status).toBe(404);
+  });
+
+  it('has no optional features without the mail configuration', async () => {
+    await start();
+    const chair = await register(ctx, CHAIR, '21000001');
+    expect((await call(chair.sessionToken, 'GET', '/api/system/watch')).json.features).toBeNull();
   });
 
   it('says 分からない for the AI and the backup before anything was seen, and lists only this server’s checks', async () => {

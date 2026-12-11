@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ConfigError } from '../auth.js';
+import { listedKeys } from '../config-names.js';
 import { readServiceAccountKey, type ServiceAccountKey } from '../google/service-account.js';
 
 // Free/busy from members' Google calendars (2026-11-20): an operator file `availability.json` next to the mailbox
@@ -33,7 +34,7 @@ export function validateAvailabilityConfig(raw: unknown, key: ServiceAccountKey)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`${AVAILABILITY_CONFIG_FILE} はオブジェクトで指定してください。`);
   const o = raw as Record<string, unknown>;
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
-  if (unknown.length > 0) throw new ConfigError(`${AVAILABILITY_CONFIG_FILE} に不明な項目があります: ${unknown.join(', ')}`);
+  if (unknown.length > 0) throw new ConfigError(`${AVAILABILITY_CONFIG_FILE} に不明な項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${AVAILABILITY_CONFIG_FILE} の version は 1 にしてください。`);
   return { key, refreshMinutes: intIn(o.refreshMinutes, 15, 5, 120, 'refreshMinutes'), horizonDays: intIn(o.horizonDays, 42, 7, 60, 'horizonDays') };
 }

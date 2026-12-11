@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { APP_UPDATE_LIMITS } from '../../src/shared/app-update.js';
-import { APP_UPDATE_FILES, AppUpdateService, appUpdateNotices, readContractFile, parseAvailable, parseRequest, parseStatus, writeInFolder } from '../../src/server/ops/app-update.js';
+import { APP_UPDATE_FILES, AppUpdateService, appUpdateNotices, readContractFile, parseAvailable, parseRequest, parseStatus, removeInFolder, writeInFolder } from '../../src/server/ops/app-update.js';
 import { DomainError } from '../../src/server/domain/types.js';
 
 // 設定 › システムの更新 (2026-12-11): the files of the contract app-update v1 read strictly (a file of another shape is
@@ -114,6 +114,18 @@ describe('reading the files', () => {
     expect(readContractFile(file, parseRequest).state).toBe('unreadable');
     // available.json's version running may be unknown to the host too.
     expect(read(available({ current: { tag: '', commit: '' } })).state).toBe('ok');
+  });
+
+  it('reads whether the host takes requests by one rename (cancellable, §14): absent (a host from before) is no', () => {
+    expect(parseAvailable(available()).cancellable).toBe(false);
+    expect(parseAvailable(available({ cancellable: true })).cancellable).toBe(true);
+    expect(parseAvailable(available({ cancellable: false })).cancellable).toBe(false);
+    // Keys this app does not know (a later host's) are ignored.
+    expect(parseAvailable(available({ cancellable: true, rollback: { possible: false } })).cancellable).toBe(true);
+    for (const cancellable of ['yes', 1, null]) {
+      put('available', available({ cancellable }));
+      expect(service().view().available, JSON.stringify(cancellable)).toMatchObject({ state: 'unreadable' });
+    }
   });
 });
 
@@ -264,6 +276,100 @@ describe('今すぐ確かめる (refresh.json, §13)', () => {
     clock += APP_UPDATE_LIMITS.refreshGapMs;
     expect(s.view().canRefresh).toBe(true);
     expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(false);
+  });
+});
+
+describe('取り消し: withdrawing a request the host has not taken (§14)', () => {
+  const v2 = (changes: Record<string, unknown> = {}) => available({ refreshRequests: true, cancellable: true, ...changes });
+  const requestPath = () => path.join(dir, APP_UPDATE_FILES.request);
+  const waiting = () => (JSON.parse(readFileSync(requestPath(), 'utf8')) as { id: string }).id;
+
+  it('removes request.json, and the press it answered no longer holds the button', () => {
+    put('available', v2());
+    const s = service();
+    s.request(MAIN, by);
+    const id = waiting();
+    expect(s.view()).toMatchObject({ canRequest: false, canCancel: true, cancelBlocked: null });
+    const view = s.cancel(id);
+    expect(existsSync(requestPath())).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(['available.json']);
+    // Neither the gap of a minute nor the wait for the host holds the button: the request is gone.
+    expect(view).toMatchObject({ request: { state: 'missing' }, canRequest: true, canCancel: false, cancelBlocked: null });
+    expect(() => s.cancel(id)).toThrow('取り消す依頼がありません');
+    // Another screen that follows this request is told it was withdrawn, for as long as a screen follows one.
+    expect(view.withdrawnId).toBe(id);
+    clock += APP_UPDATE_LIMITS.withdrawnShownMs - 1;
+    expect(s.view().withdrawnId).toBe(id);
+    clock += 1;
+    expect(s.view().withdrawnId).toBeNull();
+  });
+
+  it('withdraws a request this process did not write (another press, or one from before a restart)', () => {
+    put('available', v2({ checkedAt: iso(-30 * HOUR) }));
+    put('request', { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(-40 * 60_000), requestedBy: by });
+    // A stopped host leaves both the request and an old list: the withdrawal does not depend on how old the list is.
+    expect(service().view()).toMatchObject({ canRequest: false, canCancel: true });
+    service().cancel(REQUEST_ID);
+    expect(existsSync(requestPath())).toBe(false);
+  });
+
+  it('is neither offered nor done with a tool from before it (with or without 今すぐ確かめる), or when the host cannot be read', () => {
+    put('request', { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: by });
+    const cases: [() => void, string][] = [
+      [() => put('available', available()), '取り消しに対応していません'],
+      [() => put('available', available({ refreshRequests: true })), '取り消しに対応していません'],
+      [() => put('available', available({ refreshRequests: true, cancellable: false })), '取り消しに対応していません'],
+      [() => rmSync(path.join(dir, APP_UPDATE_FILES.available)), 'available.json がありません'],
+      [() => put('available', '{'), 'available.json を読めません'],
+    ];
+    for (const [arrange, words] of cases) {
+      arrange();
+      const view = service().view();
+      expect(view.canCancel).toBe(false);
+      expect(view.cancelBlocked).toContain(words);
+      expect(() => service().cancel(REQUEST_ID)).toThrow(words);
+      expect(existsSync(requestPath())).toBe(true);
+    }
+  });
+
+  it('is not done while a run goes on, with an unreadable state or request, or for another id', () => {
+    put('available', v2());
+    put('request', { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: by });
+    for (const phase of ['accepted', 'waiting', 'building', 'deploying']) {
+      put('status', status({ phase, finishedAt: null }));
+      expect(service().view()).toMatchObject({ canCancel: false });
+      expect(() => service().cancel(REQUEST_ID)).toThrow('更新が進んでいるため');
+    }
+    put('status', '{');
+    expect(() => service().cancel(REQUEST_ID)).toThrow('status.json');
+    put('status', status());
+    expect(() => service().cancel('f'.repeat(32))).toThrow('待っている依頼が変わりました');
+    expect(existsSync(requestPath())).toBe(true);
+    put('request', 'broken');
+    expect(service().view()).toMatchObject({ canCancel: false, cancelBlocked: expect.stringContaining('request.json') });
+    expect(() => service().cancel(REQUEST_ID)).toThrow('request.json');
+    unlinkSync(requestPath());
+    // Nothing waits: nothing to withdraw, and nothing to say.
+    expect(service().view()).toMatchObject({ canCancel: false, cancelBlocked: null });
+    expect(() => service().cancel(REQUEST_ID)).toThrow('取り消す依頼がありません');
+    rmSync(dir, { recursive: true });
+    expect(() => service().cancel(REQUEST_ID)).toThrow('まだ置かれていません');
+  });
+
+  it('says the host took it when the host renames it away just before the removal', () => {
+    put('available', v2());
+    put('request', { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: by });
+    const taken = path.join(dir, '.request.json.taken-0123abcd');
+    const s = new AppUpdateService({
+      dir,
+      now: () => clock,
+      remove: (folder, name) => {
+        renameSync(path.join(folder, name), taken); // the host's one rename wins
+        removeInFolder(folder, name);
+      },
+    });
+    expect(() => s.cancel(REQUEST_ID)).toThrow('すでに受け付けたため、取り消せませんでした');
+    expect(existsSync(taken)).toBe(true);
   });
 });
 

@@ -1,14 +1,14 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 現金出納帳・金庫 (担当 B) on the demo after the switch to the single-entry book (版 '2', port 5183): the part's switch
+// 現金出納帳・金庫 (担当 B) on the demo after the switch to the single-entry book (版 '2', the ledger demo (server: 'ledger')): the part's switch
 // turned on from 設定, shown in 口座 (its own tab until 2026-12-11), a movement out of the safe, one of 100,000 yen or more checked by the person who watched
 // (u-viewer-b, 会計を見る) and another sent back, a count of the safe with the reason of a difference, the cash
 // accounts' book, and a phone's width (375px, touch). The demo's book stays between runs and is shared with the other
 // specs of this port: each run writes its own synthetic memos, amounts are read from the API, money only goes out
 // in small amounts (the 100,000 yen movements come in), and the period is never closed.
 
-test.use({ baseURL: 'http://127.0.0.1:5183' });
+test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36);
 const SMALL = 1_000 + (Date.now() % 500);
