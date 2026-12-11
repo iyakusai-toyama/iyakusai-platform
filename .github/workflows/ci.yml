@@ -174,3 +174,7 @@ jobs:
       - name: Bot の AI の長期トークンを入れ替える道具
         working-directory: ops/claude-token
         run: python -B -m unittest test_claude_token -v
+      # ログ › システムの更新の記録を置く・足す道具（app/docs/update-log.md）。同じ理由でこのジョブで流す
+      - name: システムの更新の記録を置く道具
+        working-directory: ops/update-log
+        run: python -B -m unittest test_update_log -v

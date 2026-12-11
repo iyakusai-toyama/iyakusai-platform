@@ -7,13 +7,15 @@ import { RecentJobs } from '../bot/RecentJobs';
 import { LoadStatus } from '../LoadStatus';
 import { ArchiveAccessEditor } from './ArchiveAccessEditor';
 import { GchatView } from './GchatView';
+import { UpdatesView } from './UpdatesView';
 import './logs.css';
 
 // ログ (2026-12-08; ../../../../docs/logs.md): the records to read back in one place — the Bot's requests (every
-// member's, as the Bot tab lists them), the past chat logs (their readers only) and the ways to the other records,
-// which stay where they are (決定の記録・送信箱・ログインの記録).
+// member's, as the Bot tab lists them), the past chat logs (their readers only), the changes to the system in
+// production (システムの更新, 2026-12-12) and the ways to the other records, which stay where they are
+// (決定の記録・送信箱・ログインの記録).
 
-export type LogsSection = 'bot' | 'gchat';
+export type LogsSection = 'bot' | 'gchat' | 'updates';
 
 export interface LogsRoute {
   section: LogsSection;
@@ -26,6 +28,7 @@ export interface LogsRoute {
 export const DEFAULT_LOGS_ROUTE: LogsRoute = { section: 'bot', space: null, at: null, q: null };
 
 export function parseLogsRoute(part: string | undefined, params: URLSearchParams): LogsRoute {
+  if (part === 'updates') return { ...DEFAULT_LOGS_ROUTE, section: 'updates' };
   if (part !== 'gchat') return DEFAULT_LOGS_ROUTE;
   const space = params.get('space');
   const at = Number(params.get('at'));
@@ -40,6 +43,7 @@ export function parseLogsRoute(part: string | undefined, params: URLSearchParams
 
 export function logsHash(route: LogsRoute | null): string {
   if (!route || route.section === 'bot') return '#/logs';
+  if (route.section === 'updates') return '#/logs/updates';
   const p = new URLSearchParams();
   if (route.q) p.set('q', route.q);
   else {
@@ -77,7 +81,7 @@ export function LogsView({ route, refresh, onNavigate, onOpenBotJob, elsewhere }
 
   // The chat part is offered to its readers, and to the administrators (to choose the readers, also before the import).
   const chatOffered = !!meta.data && (meta.data.canRead || meta.data.canManage);
-  const shown: LogsSection = route.section === 'gchat' && (chatOffered || !meta.data) ? 'gchat' : 'bot';
+  const shown: LogsSection = route.section === 'updates' ? 'updates' : route.section === 'gchat' && (chatOffered || !meta.data) ? 'gchat' : 'bot';
   const select = (target: LogsSection) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
@@ -123,8 +127,19 @@ export function LogsView({ route, refresh, onNavigate, onOpenBotJob, elsewhere }
               </a>
             </li>
           )}
+          <li>
+            <a href="#/logs/updates" data-testid="logs-section-updates" aria-current={shown === 'updates' ? 'page' : undefined} onClick={select('updates')}>
+              システムの更新
+            </a>
+          </li>
         </ul>
       </nav>
+
+      {shown === 'updates' && (
+        <section className="logs-body" aria-label="システムの更新" data-section="updates">
+          <UpdatesView refresh={refresh} />
+        </section>
+      )}
 
       {shown === 'bot' && (
         <section className="logs-body" aria-label="Bot の依頼" data-section="bot">
