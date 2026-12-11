@@ -662,6 +662,169 @@ class CancelTest(Base):
         self.assertEqual([(e['requestId'], e['phase']) for e in h.history()], [('1' * 32, 'done')])
 
 
+class PruneTest(Base):
+    """古いキットの片付け（取り決め §15）。試験の家の ~/app-updates/（偽の置き場）で、残すもの・消すものを確かめる。"""
+
+    def run_on(self, h, tag):
+        """偽の docker で、tag の版が動いていることにする。"""
+        state = h.docker()
+        state['images'][tag] = {'id': 'sha256:' + 'd' * 64, 'revision': self.origin.base, 'dist': vt.DIST_BEFORE}
+        state['running'], state['running_id'] = tag, 'sha256:' + 'd' * 64
+        h.docker_state.write_text(json.dumps(state))
+
+    def kit(self, h, name, days, baseline=None, plan=True):
+        d = h.home / 'app-updates' / name
+        d.mkdir(parents=True)
+        (d / 'src.tar.gz').write_bytes(b'x' * 1000)
+        (d / 'build-src').mkdir()
+        (d / 'build-src' / 'README.md').write_text('合成\n')
+        if plan:
+            (d / 'plan.json').write_text(json.dumps({'tag': f'iyakusai-app:auto-{name[:21]}',
+                                                    'baseline': baseline or 'iyakusai-app:manual-20261101-0123456789ab'}))
+        self.age(d, days)
+        return d
+
+    def age(self, path, days):
+        t = time.time() - days * 86400
+        os.utime(path, (t, t), follow_symlinks=False)
+
+    def kits(self, h):
+        return sorted(p.name for p in (h.home / 'app-updates').iterdir())
+
+    def prune(self, h, *extra):
+        return subprocess.run(h.args('prune') + list(extra), env=h.env, capture_output=True, text=True, timeout=300,
+                              stdin=subprocess.DEVNULL)
+
+    def setup_kits(self, h):
+        """今の版・戻し先・同じ版の 2 つ目・直近 3 個・古いもの 3 個と、キットでないもの。"""
+        self.run_on(h, 'iyakusai-app:auto-20261103-333333333333')
+        self.kit(h, '20261100-000000000000', 50, plan=False)                     # 古い（plan.json も無い）
+        self.kit(h, '20261101-111111111111', 40)                                 # 古い
+        self.kit(h, '20261102-222222222222', 39)                                 # 戻し先
+        self.kit(h, '20261103-333333333333', 38, baseline='iyakusai-app:auto-20261102-222222222222')  # 今の版
+        self.kit(h, '20261103-333333333333-2', 45, plan=False)                   # 今の版と同じ commit の 2 つ目
+        self.kit(h, '20261104-444444444444', 37)                                 # 古い
+        for i, days in ((5, 3), (6, 2.5), (7, 2)):                               # 直近 3 個（1 日より前）
+            self.kit(h, f'2026110{i}-{str(i) * 12}', days)
+        kits = h.home / 'app-updates'
+        (kits / 'notes').mkdir()                                                 # キットの名前の形でない
+        (kits / '20261110-aaaaaaaaaaaa').write_text('ファイル\n')               # フォルダでない
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'keep.txt').write_text('外のファイル\n')
+        os.symlink(outside, kits / '20261111-bbbbbbbbbbbb')                     # リンク（たどらない）
+        for p in kits.iterdir():
+            if p.name in ('notes', '20261110-aaaaaaaaaaaa', '20261111-bbbbbbbbbbbb'):
+                self.age(p, 60)
+        return outside
+
+    KEPT = ['20261102-222222222222', '20261103-333333333333', '20261103-333333333333-2', '20261105-555555555555',
+            '20261106-666666666666', '20261107-777777777777', '20261110-aaaaaaaaaaaa', '20261111-bbbbbbbbbbbb', 'notes']
+    REMOVED = ['20261100-000000000000', '20261101-111111111111', '20261104-444444444444']
+
+    def test_refresh_keeps_the_current_its_rollback_target_and_the_recent(self):
+        h = self.host(self.origin.base)
+        outside = self.setup_kits(h)
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((h.updates / 'available.json').exists())  # 一覧はいつもどおり書く
+        self.assertEqual(self.kits(h), self.KEPT)
+        self.assertEqual((outside / 'keep.txt').read_text(), '外のファイル\n')
+        pruned = [json.loads(line) for line in (h.record / 'pruned.jsonl').read_text().splitlines()]
+        self.assertEqual([e['kit'] for e in pruned], self.REMOVED)
+        self.assertEqual(pruned[1]['tag'], 'iyakusai-app:auto-20261101-111111111111')
+        self.assertIsNone(pruned[0]['tag'])  # plan.json が無かった
+        self.assertTrue(all(e['bytes'] > 1000 and e['current'] == 'iyakusai-app:auto-20261103-333333333333' for e in pruned))
+        self.assertEqual(stat.S_IMODE((h.record / 'pruned.jsonl').stat().st_mode), 0o600)
+        # 2 回目は何も消さない
+        h.tool('refresh')
+        self.assertEqual(self.kits(h), self.KEPT)
+        self.assertEqual(len((h.record / 'pruned.jsonl').read_text().splitlines()), 3)
+
+    def test_dry_run_only_says(self):
+        h = self.host(self.origin.base)
+        self.setup_kits(h)
+        p = self.prune(h, '--dry-run')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('残す 20261103-333333333333（いま動いている版のキット', p.stdout)
+        self.assertIn('残す 20261102-222222222222（いま動いている版の戻し先', p.stdout)
+        self.assertIn('残す 20261107-777777777777（直近 3 個のキット）', p.stdout)
+        self.assertIn('消す 20261101-111111111111（古いキット）', p.stdout)
+        self.assertIn('残す notes（この道具のキットではない', p.stdout)
+        self.assertIn('何も消していません', p.stdout)
+        self.assertEqual(self.kits(h), sorted(self.KEPT + self.REMOVED))
+        self.assertFalse((h.record / 'pruned.jsonl').exists())
+        # dry-run でないものは消す
+        p = self.prune(h)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.kits(h), self.KEPT)
+
+    def test_young_kits_stay(self):
+        h = self.host(self.origin.base)
+        self.run_on(h, 'iyakusai-app:manual-20261201-0123456789ab')  # 手で出した版（この置き場にキットが無い）
+        names = [f'2026120{i}-{str(i) * 12}' for i in range(1, 6)]
+        for i, name in enumerate(names):
+            self.kit(h, name, 0.5 - i * 0.01)
+        self.prune(h)
+        self.assertEqual(self.kits(h), names)  # 1 日以内に触ったものは消さない
+        for i, name in enumerate(names):
+            self.age(h.home / 'app-updates' / name, 2 - i * 0.01)
+        self.prune(h)
+        self.assertEqual(self.kits(h), names[2:])  # 直近 3 個だけ残る
+
+    def test_nothing_is_removed_when_unsure(self):
+        h = self.host(self.origin.base)
+        self.setup_kits(h)
+        everything = sorted(self.KEPT + self.REMOVED)
+        # 反映の錠が取れない（入れ替えか、キットの rollback-image.py を手で流している途中）
+        with au.flocked(h.app / au.DEPLOY_LOCK, 0) as got:
+            self.assertTrue(got)
+            p = self.prune(h)
+        self.assertIn('キットの片付けを見送りました', p.stdout)
+        self.assertEqual(self.kits(h), everything)
+        # 更新の回が動いている
+        h.record.mkdir(parents=True, exist_ok=True)
+        with au.flocked(h.record / 'run.lock', 0) as got:
+            self.assertTrue(got)
+            p = self.prune(h)
+        self.assertIn('更新の回が動いているので、キットの片付けを見送りました', p.stdout)
+        self.assertEqual(self.kits(h), everything)
+        # 今の版が読めない（今の版のキットを見分けられない）
+        state = h.docker()
+        state['images']['other:latest'] = state['images'][state['running']]
+        state['running'] = 'other:latest'
+        h.docker_state.write_text(json.dumps(state))
+        p = self.prune(h)
+        self.assertIn('今の版を読めないので', p.stdout)
+        self.assertEqual(self.kits(h), everything)
+        # 置き場がリンク
+        self.run_on(h, 'iyakusai-app:auto-20261103-333333333333')
+        moved = self.root / 'moved-kits'
+        shutil.move(h.home / 'app-updates', moved)
+        os.symlink(moved, h.home / 'app-updates')
+        p = self.prune(h)
+        self.assertIn('リンクなど', p.stdout)
+        self.assertEqual(sorted(x.name for x in moved.iterdir()), everything)
+
+    def test_the_kit_of_a_button_update_is_kept(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.request(head)
+        h.tool('run')
+        st = h.read('status.json')
+        self.assertEqual(st['phase'], 'done', st)
+        made = pathlib.Path(h.history()[-1]['kit'])
+        self.age(made, 30)  # 本物の plan.json（deploy-image.py が書く）の tag で、今の版と見分ける
+        self.kit(h, '20261101-111111111111', 40)
+        for i, days in ((5, 3), (6, 2.5), (7, 2)):
+            self.kit(h, f'2026110{i}-{str(i) * 12}', days)
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.kits(h), sorted([made.name, '20261105-555555555555', '20261106-666666666666',
+                                               '20261107-777777777777']))
+
+
 class ManualDeployTest(Base):
     """AI が手で流す反映（app-release.py deploy）の途中に refresh の timer が動いても、state/ に書かない。"""
 
