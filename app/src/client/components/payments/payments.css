@@ -17,6 +17,16 @@
 .pay-list { padding: 12px 20px 24px 0; }
 .pay-detail { border-left: 1px solid var(--line); padding: 12px 0 40px 24px; }
 .pay-detail .back-link { display: none; }
+/* On a wide screen the list sticks under the row of tabs and scrolls on its own (2026-12-12, as the lists of メール,
+   タスク and 団体 do: styles.css .list-pane). An item far down the list is picked while the opened one and its form stay
+   at the top of the page; before, the whole page scrolled, and the form was reached only by scrolling back up (委員長).
+   The same while nothing is open at the right (帳簿's table on the whole width): the list does not jump when a row opens.
+   The opened one, when long, scrolls with the page while the list stays where it is. */
+@media (min-width: 901px) {
+  .pay-list { position: sticky; top: var(--tabs-h); align-self: start; max-height: calc(100dvh - var(--tabs-h)); overflow: auto; }
+  /* Room under the end (--head-room, at --tabs-h in styles.css). */
+  .pay-list::after { content: ''; display: block; flex: none; height: var(--head-room, 60px); }
+}
 
 .pay-rows .row-open { min-height: 56px; }
 .pay-row-top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; min-width: 0; }
