@@ -21,7 +21,8 @@ import type { AppUpdateFile } from './app-update.js';
  * The server answers everyone else 404 (docs/contracts/claude-token.md §11).
  */
 export type ClaudeTokenEditors = 'master' | 'access';
-export const CLAUDE_TOKEN_EDITORS: ClaudeTokenEditors = 'master';
+// 2026-12-12 委員長「権限管理者全員に変えましょう」（それまでは 'master'）。
+export const CLAUDE_TOKEN_EDITORS: ClaudeTokenEditors = 'access';
 
 /** The phases of status.json. The first two are a run going on (no new request then). */
 export const CLAUDE_TOKEN_PHASES = ['accepted', 'verifying', 'done', 'failed', 'refused'] as const;

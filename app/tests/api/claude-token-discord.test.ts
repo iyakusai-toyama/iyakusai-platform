@@ -15,8 +15,8 @@ import { signRequest } from '../../src/server/tasks/signing.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 
-// 設定 › Bot の AI（Claude）(2026-12-11) over HTTP: only those CLAUDE_TOKEN_EDITORS names (master administrators by
-// default; access administrators when switched) see it, the others get 404; without host.json the feature is not
+// 設定 › Bot の AI（Claude）(2026-12-11) over HTTP: only those CLAUDE_TOKEN_EDITORS names (access administrators by
+// default since 2026-12-12; master administrators when switched) see it, the others get 404; without host.json the feature is not
 // there (GET says installed: false, every write 409); the password is typed again just before; the token is never in
 // an answer, an error, a file of the app, the console, or a notice (its length and the first 8 digits of its SHA-256
 // only), whatever the body; and a finished run is posted once through the Bot's report. Synthetic IDs, names, keys and
@@ -130,8 +130,8 @@ afterEach(async () => {
 });
 
 describe('who may use it', () => {
-  it('is for the master administrators by default: an access administrator who is not one and a member get 404', async () => {
-    await start();
+  it('is for the master administrators when the constant says so: an access administrator who is not one and a member get 404', async () => {
+    await start({ editors: 'master' });
     mkdirSync(dir);
     put('host', host());
     const chair = await register(ctx, CHAIR, '21000001');
@@ -150,8 +150,8 @@ describe('who may use it', () => {
     expect(existsSync(requestFile())).toBe(false);
   });
 
-  it('is for the access administrators too when the constant says so (not for members)', async () => {
-    await start({ editors: 'access' });
+  it('is for the access administrators by default (2026-12-12, the chair), not for members', async () => {
+    await start();
     mkdirSync(dir);
     put('host', host());
     await register(ctx, CHAIR, '21000001');
