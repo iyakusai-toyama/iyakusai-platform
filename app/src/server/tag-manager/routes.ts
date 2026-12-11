@@ -16,13 +16,15 @@ export const GTM_ORIGIN = 'https://www.googletagmanager.com';
 /**
  * What the policy adds when the container is on: Google's list for Google Analytics 4 under a CSP
  * (developers.google.com/tag-platform/security/guides/csp), without the hosts of Google signals and the ads features
- * (*.google.com, *.g.doubleclick.net, pagead2.googlesyndication.com, frame-src), the inline scripts ('unsafe-inline',
- * the container's Custom HTML tags) and 'unsafe-eval' (its Custom JavaScript variables). The regional collection hosts
- * (region1.google-analytics.com, region1.analytics.google.com) are why the wildcards are there.
+ * (the other *.google.com, *.g.doubleclick.net, pagead2.googlesyndication.com, frame-src), the inline scripts
+ * ('unsafe-inline', the container's Custom HTML tags) and 'unsafe-eval' (its Custom JavaScript variables). The regional
+ * collection hosts (region1.google-analytics.com, region1.analytics.google.com) are why the wildcards are there.
+ * www.google.com in connect-src (2026-12-12): the committee's container sends GA4's page_view to
+ * https://www.google.com/g/collect first, and to www.google-analytics.com only once the policy has refused that.
  */
 export const TAG_MANAGER_SOURCES = {
   'script-src': [GTM_ORIGIN],
-  'connect-src': [GTM_ORIGIN, 'https://*.google-analytics.com', 'https://*.analytics.google.com'],
+  'connect-src': [GTM_ORIGIN, 'https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://www.google.com'],
   'img-src': [GTM_ORIGIN, 'https://*.google-analytics.com'],
 } as const satisfies Record<string, readonly string[]>;
 

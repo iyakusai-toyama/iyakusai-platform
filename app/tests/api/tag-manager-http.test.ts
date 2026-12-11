@@ -94,7 +94,7 @@ describe('with the container on', () => {
       expect(res.body, url).toContain('/tag-manager.js');
       const policy = String(res.headers['content-security-policy']);
       expect(policy, url).toContain("script-src 'self' https://www.googletagmanager.com;");
-      expect(policy, url).toContain("connect-src 'self' http://127.0.0.1:48731 https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com;");
+      expect(policy, url).toContain("connect-src 'self' http://127.0.0.1:48731 https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com;");
     }
     const print = await get('/rental/print');
     expect(print.statusCode).toBe(200);
