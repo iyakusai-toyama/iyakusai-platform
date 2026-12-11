@@ -66,6 +66,8 @@ import { registerRolloverRoutes } from '../rollover/routes.js';
 import type { RolloverStore } from '../rollover/store.js';
 import { registerSystemStatusRoutes, type SystemStatus } from '../ops/system-status.js';
 import { registerWatchRoutes, type WatchService } from '../ops/watch.js';
+import type { FeatureSettings } from '../ops/feature-settings.js';
+import { registerFeatureSettingsRoutes } from '../ops/feature-settings-routes.js';
 import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
 import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
@@ -117,6 +119,8 @@ export interface AppOptions {
   systemStatus?: SystemStatus | null;
   /** 設定 › 期限と見張り (2026-12-11, ops/watch.ts). Absent: its routes and POST /v1/bot/watch do not exist (404). */
   watch?: WatchService | null;
+  /** 設定 › 機能の設定 (2026-12-11): the values saved on the screen; absent without the mail configuration. */
+  featureSettings?: FeatureSettings | null;
   /**
    * 設定 › システムの更新 (2026-12-11, ops/app-update.ts): the host's update folder. Used with the Discord login only
    * (the password typed again); absent: its routes do not exist (404) and no update notice is given.
@@ -905,20 +909,35 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       claudeToken: claudeToken ? () => claudeToken.status() : null,
     };
   }
+  /** An access administrator who is a committee member and not temporary staff (期限と見張り and 機能の設定). */
+  const opsViewer = (request: FastifyRequest): User | null => {
+    const user = requireUser(request);
+    if (!user.canManageAccess || !isBoardMember(user)) return null;
+    if (discordApi) {
+      const session = discordApi.currentSession(request);
+      if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+    }
+    return user;
+  };
   registerWatchRoutes(app, watch, {
-    viewer: (request) => {
-      const user = requireUser(request);
-      if (!user.canManageAccess || !isBoardMember(user)) return null;
-      if (discordApi) {
-        const session = discordApi.currentSession(request);
-        if (!session || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
-      }
-      return user;
-    },
+    viewer: opsViewer,
     canEdit: isMasterManager,
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,
+  });
+  // 機能の設定 (2026-12-11, ops/feature-settings-routes.ts): the access administrators see and change the values, as they
+  // grant the official LINE's sending (only stricter than the files' values). To leave the changes to the master
+  // administrators only, `canEdit` becomes isMasterManager. Not behind the mail's password re-entry (the grants' screen
+  // is not either). The calendar check uses スケジュールの共有's own source.
+  registerFeatureSettingsRoutes(app, options.featureSettings ?? null, {
+    viewer: opsViewer,
+    canEdit: (user) => user.canManageAccess,
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
+    clock,
+    parse,
+    mailFromDomain: mailbox ? (domain) => mailbox.store.countFromDomain(domain) : null,
+    availability: options.availability ? { source: options.availability.source, serviceAccount: options.availability.serviceAccount } : null,
   });
   // Copy to Google Drive: signed requests of the committee's Apps Script, Discord login only (the gate lets its report through).
   if (options.rental?.driveSyncKey) {

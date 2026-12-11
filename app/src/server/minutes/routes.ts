@@ -12,7 +12,7 @@ import {
   draftToMarkdown,
   MINUTES_AUDIO_EXTENSIONS,
   MINUTES_AUDIO_TYPES,
-  MINUTES_CONSENT_TEXT,
+  minutesConsentText,
   MINUTES_LIMITS,
   MINUTES_UPLOAD_HEAD_BYTES,
   MINUTES_VISIBILITIES,
@@ -96,6 +96,11 @@ export interface MinutesRouteDeps {
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
   /** The decision register (decisions.sqlite3), or null when it is off. */
   decisions?: DecisionsStore | null;
+  /**
+   * The days the audio is kept in force (2026-12-11, 設定 › 機能の設定: minutes.json's, or fewer saved on the screen),
+   * read at each use. Absent: minutes.json's.
+   */
+  retentionDays?: () => number;
 }
 
 const meetingParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/) });
@@ -224,6 +229,7 @@ const dayAfter = (iso: string, days: number) => new Date(new Date(iso).getTime()
 export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfig, opened: MinutesStore | null, deps: MinutesRouteDeps): void {
   const now = deps.now ?? Date.now;
   const nameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
+  const retentionDays = deps.retentionDays ?? (() => config.audioRetentionDays);
 
   const temporaryStaff = (user: User) =>
     isTemporaryStaffLoginId(user.id) || deps.discordUserIdOf(user.id) === null || departmentsOfLabel(user.roleLabel).includes(TEMPORARY_STAFF_DEPARTMENT);
@@ -342,7 +348,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
 
   const detail = (row: MeetingRow, user: User): MinutesDetail => {
     // A correction after the confirmation does not keep the audio longer: the days count from the first confirmation.
-    const keeps = row.firstConfirmedAt && !row.audioDeletedAt ? dayAfter(row.firstConfirmedAt, config.audioRetentionDays) : null;
+    const keeps = row.firstConfirmedAt && !row.audioDeletedAt ? dayAfter(row.firstConfirmedAt, retentionDays()) : null;
     const reviews = store.reviews(row.id);
     const versions = store.versions(row.id);
     const revising = reviews.some((r) => r.status === 'pending');
@@ -394,7 +400,8 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
 
   app.get('/api/minutes/meta', async (request): Promise<MinutesMeta> => {
     const user = member(request);
-    return { enabled: true, people: committee(), canAdminister: user.canManageAccess, audioRetentionDays: config.audioRetentionDays, maxAudioBytes: MINUTES_LIMITS.audioBytes, consentText: MINUTES_CONSENT_TEXT };
+    const days = retentionDays();
+    return { enabled: true, people: committee(), canAdminister: user.canManageAccess, audioRetentionDays: days, maxAudioBytes: MINUTES_LIMITS.audioBytes, consentText: minutesConsentText(days) };
   });
 
   app.get('/api/minutes', async (request): Promise<MinutesListResponse> => {
@@ -1120,7 +1127,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   const sweep = () => {
     for (const u of [...uploads.values()]) if (now() - u.touchedAt > UPLOAD_IDLE_MS) dropUpload(u);
     try {
-      const cutoff = new Date(now() - config.audioRetentionDays * 86_400_000).toISOString();
+      const cutoff = new Date(now() - retentionDays() * 86_400_000).toISOString();
       for (const row of store.audioDue(cutoff)) {
         rmSync(store.audioPath(row), { force: true });
         store.markAudioDeleted(row.id, deps.clock());

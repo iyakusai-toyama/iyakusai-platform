@@ -255,7 +255,7 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 docker exec <コンテナ名> node dist/server/ops/backup.js
 ```
 
-`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・期限と見張りの外の期限と知らせの記録（`watch-deadlines.json`・`watch-state.json`）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
+`/backups/iyakusai-app-<UTC の時刻>/` に、状態の JSON（アカウントと、画面で保存したロールと部署の対応表・委員の氏名・登録と臨時スタッフの設定を含む。氏名は個人情報なので、バックアップの置き場と見られる人もそのつもりで扱う）・物品の台帳・メール・連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板・空き具合の設定（予定ありの時間帯は含まない）・期限と見張りの外の期限と知らせの記録（`watch-deadlines.json`・`watch-state.json`）・機能の設定で画面から変えた値（`feature-settings.json`）・会計の帳簿（SQLite のオンラインバックアップ）・それらが指す写真と添付と領収書（記録の SHA-256 と照合したもの）・`manifest.json` を書きます。何も消しません。毎日など定期的に動かしてください。
 
 戻すとき：コンテナを止め、バックアップのフォルダの中身を `/data` に当たるフォルダへ写し戻してから起動します。`accounts/accounts.json` と `accounts/auth-settings.json` は一緒に戻します（画面で保存した臨時スタッフの番号帯で `accounts.json` を確かめるため）。
 
@@ -301,6 +301,7 @@ GAS は 3 つあります。どれも Gmail・ドライブに対して読むか�
 7. ロールと部署の対応表を画面で保存したあと（2026-12-07〜）に、それより前の版へ戻すと、`department-roles.json` は読まれず、`discord-auth.json` の `departmentRoleIds` で部署が決まる（画面で変えた対応は効かなくなる）。戻す前に画面の対応を `departmentRoleIds` に書き写す。ファイルは消さずに残す（新しい版にしたときにそのまま効く）。
 8. 委員の氏名を画面で保存したあと（2026-12-07〜）に、それより前の版へ戻すと、`member-names.json` は読まれず、`namesFile` の名前に戻る（画面で直した名前は効かなくなる）。戻す前に画面の名前を `namesFile` に書き写す。ファイルは消さずに残す。
 9. 登録と臨時スタッフ（2026-12-11〜）を画面で保存したあとに、それより前の版へ戻すと、`auth-settings.json` は読まれず、一括登録の受付・共用アカウントは `discord-auth.json`、臨時スタッフの番号帯は `SMM_TEMPORARY_STAFF_RANGE` に戻る。`adminDiscordUserIds`・`adminRoleIds` もまた読まれる。**番号帯を画面で変えていて臨時スタッフのアカウントがあるときは、戻す前に `SMM_TEMPORARY_STAFF_RANGE` を画面の番号帯にそろえる**（外れたアカウントがあると前の版は起動しない）。ファイルは消さずに残す。
+10. 機能の設定（2026-12-11〜）を画面で保存したあとに、それより前の版へ戻すと、メールのフォルダの `feature-settings.json` は読まれず、公式LINE の月の上限・グループへの送信・録音を残す日数・権限管理者だけに表示する送信元は、黙って設定ファイル（`line.json`・`minutes.json`・`mailbox.json`）の値に戻る。**画面で追加した送信元は、戻すと委員全員にメールが見えるようになるので、戻す前に `mailbox.json` の `restrictedSenderDomains` に書き写す**（上限とグループも、課金や送信先を絞っていたなら `line.json` に写す）。写す値は 設定 › 機能の設定 で確かめる。ファイルは消さずに残す（[app/docs/feature-settings.md](../app/docs/feature-settings.md)）。
 
 委員会の本番ホストでは、2〜4 と切り戻しを [`ops/vps/`](../ops/vps/README.md) の道具で流します（`app-release.py` の `build`・`check`・`deploy` と、キットに残る `rollback-image.py`。2026-12-11 からこのリポジトリが正本で、ホストへ置くのは承認のあと）。入れ替えの途中で、受信箱の既存の表が消える・`meta` の `schema` が変わる・権限の件数が変わる・`config/` のファイルが変わる（Bot の中継が書く `line-threads/threads.json` を除く）・動いているコンテナのイメージが候補と違う、のどれかがあれば、自動で前の版に戻します。受信箱に足される表は名前を問わず許し、結果に名前を残します。
 

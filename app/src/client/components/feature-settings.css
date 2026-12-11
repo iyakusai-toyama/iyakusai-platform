@@ -1,0 +1,27 @@
+/* 設定 › 機能の設定 (2026-12-11). Parts one under another, each with the value in force, where it comes from, and one
+   row of fields and buttons that wraps on a phone (ui-guidelines.md §4–§7), as 登録と臨時スタッフ. */
+.feature-settings .status, .feature-part { max-width: 760px; }
+.feature-part { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+.feature-part h4 { margin: 0 0 6px; font-size: 16px; }
+.feature-part h5 { margin: 14px 0 4px; font-size: 15px; }
+.feature-part .feature-source { margin: 4px 0 0; }
+.feature-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
+.feature-row label { display: grid; gap: 4px; font-size: 14px; min-width: 0; }
+.feature-row input[type='number'] { width: 12ch; max-width: 100%; font-variant-numeric: tabular-nums; }
+.feature-row input[type='text'] { width: 28ch; max-width: 100%; }
+.feature-part .field-failed { margin: 6px 0 0; font-size: 14px; }
+.feature-part .status.ok { margin-top: 8px; }
+.feature-confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--amber-line); background: var(--amber-bg); border-radius: 6px; max-width: 760px; }
+.feature-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.feature-confirm .feature-row { margin-top: 0; }
+.feature-senders { list-style: none; margin: 8px 0 0; padding: 0; max-width: 760px; }
+.feature-senders .feature-sender { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.feature-sender-from { font-size: 14px; color: var(--muted); }
+.feature-history ol { margin: 6px 0 0; padding-left: 1.2em; }
+.feature-history li { display: grid; gap: 2px; margin: 4px 0; overflow-wrap: anywhere; }
+
+@media (max-width: 680px) {
+  .feature-row { align-items: stretch; }
+  .feature-row label, .feature-row input[type='text'], .feature-row input[type='number'] { width: 100%; }
+  .feature-row button { width: 100%; }
+}

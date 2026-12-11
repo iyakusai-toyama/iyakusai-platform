@@ -20,6 +20,7 @@ import { testMailboxConfig } from './helpers.js';
 import type { PushService } from '../../src/server/push/service.js';
 import { PushStore } from '../../src/server/push/store.js';
 import { fakeDevice, fakePushService, type FakeDevice } from '../push-helpers.js';
+import { FeatureSettings } from '../../src/server/ops/feature-settings.js';
 
 // The committee's official LINE account in the unified app (2026-10-28): line.json, the feed from the existing
 // receiver's /export, the Messaging API adapter against a fake LINE, and the routes in committee mode.
@@ -278,6 +279,8 @@ let pushes: { to: string; text: string; retryKey: string | null }[];
 let lineUsed: number;
 let members: number;
 let refuseNextPush: boolean;
+let settings: FeatureSettings | null;
+let lineDataFile: string | null;
 
 /** The receiver and LINE behind one fetch. */
 const network: Fetch = async (input, init) => {
@@ -299,10 +302,20 @@ const network: Fetch = async (input, init) => {
   return new Response('{}', { status: 404 });
 };
 
-async function build(line: Record<string, unknown> | null, send = true, push: PushService | null = null) {
+/** With `withSettings`, 設定 › 機能の設定's values (feature-settings.json in the mail folder) are in force (2026-12-11). */
+async function build(line: Record<string, unknown> | null, send = true, push: PushService | null = null, withSettings = false) {
   const config = testMailboxConfig(path.join(dir, 'mail'));
   mkdirSync(config.dataDir, { recursive: true });
   config.line = line ? lineConfig(config.dataDir, { ...line, ...(send ? { send: { apiBase: 'https://api.example.invalid', ...(line.send as object) } } : {}) }, send) : null;
+  settings = withSettings
+    ? new FeatureSettings(config.dataDir, {
+        line: config.line?.send ? { monthlyLimit: config.line.send.monthlyLimit, allowGroups: config.line.send.allowGroups } : null,
+        minutes: null,
+        restrictedSenderDomains: [],
+        ownDomains: ['committee.example'],
+      })
+    : null;
+  lineDataFile = config.line?.dataFile ?? null;
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
   app = await buildApp({
@@ -312,8 +325,9 @@ async function build(line: Record<string, unknown> | null, send = true, push: Pu
     clock: () => new Date(ctx.clock.now).toISOString(),
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), lineFetch: network },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), lineFetch: network, settings },
     push,
+    featureSettings: settings,
   });
 }
 
@@ -568,5 +582,55 @@ describe('who reads the official LINE, for the relay (contract D, 2026-12-10)', 
     await register(ctx, CHAIR, '21000001');
     await build(null);
     expect(existsSync(path.join(dir, 'mail', 'line-relay'))).toBe(false);
+  });
+});
+
+describe('設定 › 機能の設定: the monthly limit and group sending (2026-12-11)', () => {
+  it('apply at once when saved, are kept in feature-settings.json only, and a version from before puts line.json back', async () => {
+    const now = ctx.clock.now;
+    records = [record(now, 600), record(now, 590, { event_type: 'join', source_type: 'group', group_id: GROUP, user_id: undefined, message_id: undefined }), record(now, 500, { source_type: 'group', group_id: GROUP })];
+    await build({ send: { monthlyLimit: 5, allowGroups: true } }, true, null, true);
+    const chair = await signIn(CHAIR, '21000001');
+    await call('PUT', '/api/line/admin/access', { cookie: chair.cookie, body: { userId: chair.id, mailboxId: 'oa', send: true } });
+    const items = await lineItems(chair.cookie, 2);
+    const one = items.find((i) => i.targetType === 'user')!;
+    const group = items.find((i) => i.targetType === 'group')!;
+    members = 3;
+
+    // Above line.json's 5 is refused; 1 applies to the next send without a restart.
+    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 6, expectedVersion: 0 } })).status).toBe(422);
+    expect((await call('PUT', '/api/feature-settings/line-monthly-limit', { cookie: chair.cookie, body: { value: 1, expectedVersion: 0 } })).status).toBe(200);
+    expect((await sendReply(chair.cookie, one.conversationId, '合成の返信')).sent?.json.outbox.status).toBe('accepted');
+    const refused = await sendReply(chair.cookie, group.conversationId, '全員への合成の連絡');
+    expect(refused.preview.status).toBe(422);
+    expect(refused.preview.json.message).toMatch(/上限（1 通）/);
+
+    // Groups stopped: read-only at once; back to line.json's, they can be sent to again.
+    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: true, expectedVersion: 1 } })).status).toBe(200);
+    expect((await call('GET', `/api/line/conversations/${group.conversationId}`, { cookie: chair.cookie })).json.reply).toMatchObject({ available: false, reason: expect.stringMatching(/設定で止めています/) });
+    const stored = JSON.parse(readFileSync(lineDataFile!, 'utf8'));
+    expect(stored.accounts.find((a: { id: string }) => a.id === 'oa')).toMatchObject({ monthlyLimit: 1, allowGroups: false });
+    // A version from before builds the account from line.json alone (the screen's values are in feature-settings.json).
+    const before = committeeLineState(stored, lineConfig(path.dirname(lineDataFile!), { send: { monthlyLimit: 5, allowGroups: true } }, true));
+    expect(before.accounts.find((a) => a.id === 'oa')).toMatchObject({ monthlyLimit: 5, allowGroups: true });
+    expect(Object.keys(stored).sort()).toEqual(Object.keys(before).sort());
+
+    expect((await call('PUT', '/api/feature-settings/line-groups', { cookie: chair.cookie, body: { stopped: false, expectedVersion: 2 } })).status).toBe(200);
+    expect((await call('GET', `/api/line/conversations/${group.conversationId}`, { cookie: chair.cookie })).json.reply).toMatchObject({ available: true });
+    expect(pushes).toHaveLength(1);
+  });
+
+  it('start with the saved values after a restart', async () => {
+    records = [record(ctx.clock.now, 600)];
+    await build({ send: { monthlyLimit: 5, allowGroups: true } }, true, null, true);
+    settings!.save({ kind: 'lineMonthlyLimit', value: 2 }, 'iy-00000001', new Date(ctx.clock.now).toISOString(), 0);
+    await app.close();
+    mail.close();
+    await build({ send: { monthlyLimit: 5, allowGroups: true } }, true, null, true);
+    const chair = await signIn(CHAIR, '21000001');
+    await call('PUT', '/api/line/admin/access', { cookie: chair.cookie, body: { userId: chair.id, mailboxId: 'oa', send: true } });
+    const [item] = await lineItems(chair.cookie, 1);
+    const sent = await sendReply(chair.cookie, item!.conversationId, '合成の返信');
+    expect(sent.preview.json.notices.join('\n')).toMatch(/上限は 2 通/);
   });
 });

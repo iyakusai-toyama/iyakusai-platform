@@ -52,6 +52,7 @@ import { MailboxService, type People } from './service.js';
 import { smtpTransport, type MailTransport } from './smtp.js';
 import type { MailboxStore } from './store.js';
 import type { FeatureStatusBoard } from '../ops/feature-status.js';
+import type { FeatureSettings } from '../ops/feature-settings.js';
 
 // Browser routes of the committee mailbox (Discord login). The same paths and answers as the synthetic
 // inbox, so the existing screens work, plus the status, re-entry and edit-grant routes. Every mail route
@@ -87,6 +88,11 @@ export interface MailboxRuntime {
   lineConnector?: LinePushConnector;
   /** 設定 › 期限と見張り (2026-12-11): told whether each optional feature built here started. Absent in tests. */
   features?: FeatureStatusBoard | null;
+  /**
+   * 設定 › 機能の設定 (2026-12-11): the official LINE's limit and group sending and the recordings' days in force, saved
+   * on the screen. Absent: the files' values, as before.
+   */
+  settings?: FeatureSettings | null;
 }
 
 /** The sign-in of one request, as the Discord login resolved it (server-side only). */
@@ -417,7 +423,16 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     }
     if (minutes) rt.features?.started('minutes');
     else rt.features?.stopped('minutes', '議事録の保存ファイル（minutes.sqlite3）を開けないか、形式が正しくありません。ファイルは変更していません。');
-    registerMinutesRoutes(app, rt.config.minutes, minutes, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, ...(deps.now ? { now: deps.now } : {}), parse: deps.parse, decisions: deps.decisions ?? null });
+    // The days in force (設定 › 機能の設定, 2026-12-11): read at each use, so a save applies at the next deletion.
+    const settings = rt.settings ?? null;
+    const fileDays = rt.config.minutes.audioRetentionDays;
+    const retentionDays = settings ? () => settings.effective().minutes?.audioRetentionDays ?? fileDays : undefined;
+    if (settings && minutes) {
+      const opened = minutes;
+      const clock = deps.now ?? Date.now;
+      settings.minutesAudioDue = (days) => opened.audioDue(new Date(clock() - days * 86_400_000).toISOString()).length;
+    }
+    registerMinutesRoutes(app, rt.config.minutes, minutes, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, ...(deps.now ? { now: deps.now } : {}), parse: deps.parse, decisions: deps.decisions ?? null, ...(retentionDays ? { retentionDays } : {}) });
   }
 
   // The official LINE account (2026-10-28), when line.json is next to the mail configuration. It shares the mail
@@ -426,7 +441,24 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   let line: CommitteeLine | null = null;
   if (rt.config.line) {
     try {
-      line = openCommitteeLine(rt.config.line, { ...(rt.lineFetch ? { fetch: rt.lineFetch } : {}), ...(rt.lineConnector ? { connector: rt.lineConnector } : {}), now });
+      // The monthly limit and group sending in force (設定 › 機能の設定, 2026-12-11) make the account it starts with.
+      const lineConfig = rt.settings ? rt.settings.lineConfig(rt.config.line) : rt.config.line;
+      line = openCommitteeLine(lineConfig, { ...(rt.lineFetch ? { fetch: rt.lineFetch } : {}), ...(rt.lineConnector ? { connector: rt.lineConnector } : {}), now });
+      const lineStore = line.store;
+      const accountId = lineConfig.account.id;
+      // A save applies at once: the sending checks read the account (reply.ts, broadcast.ts). Nothing new is written in
+      // line-state.json (only these two values of the account), so a version from before still reads it and puts
+      // line.json's values back.
+      rt.settings?.onChange((effective) => {
+        const values = effective.line;
+        if (!values) return;
+        lineStore.transact((draft) => {
+          const account = draft.accounts.find((a) => a.id === accountId && a.kind === 'official_account');
+          if (!account || account.outbound !== 'push') return;
+          account.monthlyLimit = values.monthlyLimit;
+          account.allowGroups = values.allowGroups;
+        });
+      });
       rt.features?.started('line');
     } catch (err) {
       if (!(err instanceof LineFileRefused)) throw err;
