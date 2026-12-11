@@ -140,12 +140,12 @@ class Host:
         self.updates = self.app / 'state' / 'updates'
         self.record = self.home / '.iyakusai' / 'app-updates'
 
-    def args(self, command, wait_max=5):
+    def args(self, command, wait_max=5, extra=()):
         return [sys.executable, '-B', str(TOOL), command, '--release', str(RELEASE), '--git-url', str(self.origin.path),
-                '--api-url', self.github.url, '--wait-interval', '0.2', '--wait-max', str(wait_max)]
+                '--api-url', self.github.url, '--wait-interval', '0.2', '--wait-max', str(wait_max), *extra]
 
-    def tool(self, command, wait_max=5, timeout=300):
-        return subprocess.run(self.args(command, wait_max), env=self.env, capture_output=True, text=True, timeout=timeout,
+    def tool(self, command, wait_max=5, timeout=300, extra=()):
+        return subprocess.run(self.args(command, wait_max, extra), env=self.env, capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL)
 
     def start(self, command, wait_max=5):
@@ -178,6 +178,15 @@ class Host:
         tmp.write_bytes(data)
         tmp.chmod(0o600)
         os.replace(tmp, self.updates / 'request.json')
+
+    def ask_refresh(self, raw=None):
+        """画面の［今すぐ確かめる］：アプリが確認の依頼（refresh.json）を置く（取り決め §13）。"""
+        self.updates.mkdir(mode=0o700, exist_ok=True)
+        body = {'version': 1, 'requestedAt': '2026-12-11T10:00:00.000Z', 'requestedBy': {'userId': 'discord-0001', 'name': '合成の委員'}}
+        tmp = self.updates / '.refresh.json.tmp'
+        tmp.write_bytes(raw if raw is not None else json.dumps(body, ensure_ascii=False).encode())
+        tmp.chmod(0o600)
+        os.replace(tmp, self.updates / 'refresh.json')
 
     def read(self, name):
         return json.loads((self.updates / name).read_text())
@@ -718,6 +727,105 @@ class RefreshTest(Base):
         self.assertEqual(len(h.history()), 1)
 
 
+class RefreshRequestTest(Base):
+    """画面の［今すぐ確かめる］（refresh.json・取り決め §13）。"""
+
+    def test_taken_and_the_list_written(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.ask_refresh()
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('画面から確認の依頼を受け取りました（合成の委員）', p.stdout)
+        self.assertFalse((h.updates / 'refresh.json').exists())
+        av = h.read('available.json')
+        self.assertTrue(av['refreshRequests'])  # この道具は確認の依頼を受け取る（画面はこれを見てボタンを出す）
+        self.assertEqual(av['main']['commit'], head)
+        self.assertTrue(av['updatable'])
+        self.assertEqual(sorted(p.name for p in h.updates.iterdir()), ['available.json'])  # 一時ファイルも残さない
+
+    def test_right_after_a_check_github_is_not_asked(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.tool('refresh')
+        first = h.read('available.json')
+        calls = len(self.github.calls)
+        h.ask_refresh()
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('確かめたばかり', p.stdout)
+        self.assertFalse((h.updates / 'refresh.json').exists())  # 受け取って消す（path ユニットが起こし続けない）
+        self.assertEqual(len(self.github.calls), calls)
+        self.assertEqual(h.read('available.json')['checkedAt'], first['checkedAt'])
+        # 1 分たっていれば確かめ直す
+        first['checkedAt'] = '2026-12-11T00:00:00Z'
+        (h.updates / 'available.json').write_text(json.dumps(first))
+        h.ask_refresh()
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertGreater(len(self.github.calls), calls)
+        self.assertNotEqual(h.read('available.json')['checkedAt'], '2026-12-11T00:00:00Z')
+
+    def test_left_while_the_app_is_being_switched(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.ask_refresh()
+        with au.flocked(h.app / au.DEPLOY_LOCK, 0) as got:
+            self.assertTrue(got)
+            p = h.tool('refresh', extra=('--refresh-lock-wait', '0.5'))
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            self.assertIn('入れ替えが終わらない', p.stdout)
+            self.assertTrue((h.updates / 'refresh.json').exists())  # 入れ替えの最中の state/ は変えない
+            self.assertFalse((h.updates / 'available.json').exists())
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((h.updates / 'refresh.json').exists())
+        self.assertTrue(h.read('available.json')['refreshRequests'])
+
+    def test_taken_while_a_run_goes_on_and_left_to_the_run(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.record.mkdir(parents=True)
+        h.ask_refresh()
+        with au.flocked(h.record / 'run.lock', 0) as got:
+            self.assertTrue(got)
+            p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('更新の回が動いている', p.stdout)  # 一覧は回の最後に書き直される
+        self.assertFalse((h.updates / 'refresh.json').exists())
+
+    def test_a_link_or_a_folder_is_taken_without_following_it(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.updates.mkdir(mode=0o700)
+        outside = self.root / 'outside.txt'
+        outside.write_text('家のほかの場所\n')
+        os.symlink(outside, h.updates / 'refresh.json')
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('名前は読めません', p.stdout)
+        self.assertFalse(os.path.lexists(h.updates / 'refresh.json'))
+        self.assertEqual(outside.read_text(), '家のほかの場所\n')  # リンクの先は触らない
+        self.assertTrue(h.read('available.json')['refreshRequests'])
+        (h.updates / 'refresh.json').mkdir()
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((h.updates / 'refresh.json').exists())
+        self.assertEqual(len(list(h.updates.glob('.refresh.json.rejected-*'))), 1)  # 消せないフォルダはよける
+        # 中身の形が違っても、あることだけを使う（名前は記録の行を崩さない形で写す）
+        h.ask_refresh(raw=json.dumps({'requestedBy': {'name': '合成\n行を崩す'}}).encode())
+        (h.updates / 'available.json').unlink()
+        p = h.tool('refresh')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('（合成 行を崩す）', p.stdout)
+        self.assertTrue(h.read('available.json')['refreshRequests'])
+
+
 class PartsTest(unittest.TestCase):
     def test_parse_request(self):
         good = {'version': 1, 'id': 'a' * 32, 'kind': 'update', 'commit': 'b' * 40, 'requestedAt': '2026-12-11T01:02:03.456Z',
@@ -787,7 +895,11 @@ class FilesTest(unittest.TestCase):
         self.assertIn('ExecStart=/usr/bin/python3 -B @TOOL_DIR@/app_update.py refresh\n',
                       self.read('systemd/iyakusai-app-update-refresh.service'))
         self.assertIn('Unit=iyakusai-app-update-refresh.service\n', self.read('systemd/iyakusai-app-update-refresh.timer'))
-        # ユニットは install.sh が置く 4 つだけ
+        # 画面の［今すぐ確かめる］：確認の依頼があれば、timer と同じ service を起こす（§13）
+        ask = self.read('systemd/iyakusai-app-update-refresh.path')
+        self.assertIn('PathExists=%h/app/state/updates/refresh.json\n', ask)
+        self.assertIn('Unit=iyakusai-app-update-refresh.service\n', ask)
+        # ユニットは install.sh が置く 5 つだけ
         units = next(line.split('=', 1)[1].strip('"') for line in self.read('install.sh').splitlines() if line.startswith('UNITS='))
         self.assertEqual(sorted(units.split()), sorted(u.name for u in (HERE / 'systemd').iterdir()))
         # 道具の置き場の場所（ホストのフォルダの名前）はリポジトリに書かない。置くときに --tool-dir で渡す
@@ -830,13 +942,13 @@ class FilesTest(unittest.TestCase):
             p = self.sh(env, 'units', '--tool-dir', str(tool), '--dry-run')
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn('--dry-run：次のことをします', p.stdout)
-            self.assertIn('+ systemctl --user enable --now iyakusai-app-update.path iyakusai-app-update-refresh.timer', p.stdout)
+            self.assertIn('+ systemctl --user enable --now iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer', p.stdout)
             p = self.sh(env, 'tool', '--tool-dir', str(tool), '--dry-run')
             self.assertEqual(p.returncode, 2)
             self.assertIn('root で流す', p.stderr)
             p = self.sh(env, 'uninstall', '--dry-run')
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertIn('+ systemctl --user disable --now iyakusai-app-update.path iyakusai-app-update-refresh.timer', p.stdout)
+            self.assertIn('+ systemctl --user disable --now iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer', p.stdout)
             self.assertEqual(sorted(p.relative_to(home) for p in home.rglob('*')), before)  # 何も作っていない
             made = calls.read_text().splitlines()
             self.assertTrue(all(c.startswith(('systemctl --user is-active', 'loginctl show-user')) for c in made), made)
@@ -862,7 +974,7 @@ class FilesTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((unit_dir / 'iyakusai-app-update.path').stat().st_mode), 0o644)
             made = calls.read_text().splitlines()
             for c in ('systemctl --user daemon-reload',
-                      'systemctl --user enable --now iyakusai-app-update.path iyakusai-app-update-refresh.timer',
+                      'systemctl --user enable --now iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer',
                       'systemctl --user start iyakusai-app-update-refresh.service'):
                 self.assertIn(c, made)
             # 2 回目は置き直さない
@@ -885,7 +997,7 @@ class FilesTest(unittest.TestCase):
             p = self.sh(env, 'uninstall')
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(list(unit_dir.iterdir()), [])
-            self.assertIn('systemctl --user disable --now iyakusai-app-update.path iyakusai-app-update-refresh.timer',
+            self.assertIn('systemctl --user disable --now iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer',
                           calls.read_text().splitlines())
             self.assertTrue((tool / 'app_update.py').exists())  # 道具は残す
 

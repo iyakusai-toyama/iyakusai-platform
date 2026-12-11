@@ -24,3 +24,7 @@
 .app-update-changes { margin: 4px 0 12px; padding-left: 1.2em; max-width: 820px; overflow-wrap: anywhere; }
 .app-update-changes li { margin: 2px 0; }
 .app-update-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); font-size: 14px; margin: 14px 0 4px; }
+/* 今すぐ確かめる (2026-12-11): under 確かめた時刻, the button and one line of what it does or why not now. */
+.app-update-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 10px; max-width: 820px; }
+.app-update-check .hint { margin: 0; flex: 1 1 260px; }
+.app-update-check .status { flex: 1 0 100%; margin: 2px 0 0; }

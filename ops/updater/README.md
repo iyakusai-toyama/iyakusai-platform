@@ -10,6 +10,7 @@
 | `systemd/iyakusai-app-update.path` | `request.json` が現れたら `iyakusai-app-update.service` を起こす |
 | `systemd/iyakusai-app-update.service` | `app_update.py run`（oneshot）。`ExecStart` の `@TOOL_DIR@` は `install.sh` が道具の置き場で埋める |
 | `systemd/iyakusai-app-update-refresh.timer`・`.service` | 1 時間ごとに `app_update.py refresh` |
+| `systemd/iyakusai-app-update-refresh.path` | 画面の［今すぐ確かめる］が `state/updates/refresh.json` を置いたら、同じ `refresh` を起こす（取り決め §13・2026-12-11） |
 | `install.sh` | 道具とユニットを置く・外す（`--dry-run` あり） |
 | `test_app_update.py` | 試験（Linux で流す） |
 
@@ -39,7 +40,7 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
 
 置いたあとに確かめること：
 
-1. `systemctl --user status iyakusai-app-update.path iyakusai-app-update-refresh.timer` が active。
+1. `systemctl --user status iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer` が active。
 2. `~/app/state/updates/available.json` ができ、`current` が今の本番の版、`main.commit` が GitHub の main の先頭。
 3. 依頼の道（path → 道具 → 状態 → 記録）を、本番を変えずに確かめる：今と同じ版を頼む依頼を手で置くと、`refused`（同じ）になるだけで本番は変わらない（画面では同じ版のボタンは押せない）。入れ替えの途中でないときに、本番の利用者で：
 
@@ -63,8 +64,8 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
 
 ## 止め方・戻し方
 
-- 止める（一時的に）：`systemctl --user stop iyakusai-app-update.path iyakusai-app-update-refresh.timer`。動いている回（`iyakusai-app-update.service`）は止めない。待っている間なら止めてもよい（`failed`「取りやめました」になり、本番は変わらない）。入れ替えの途中に止めても、道具は入れ替えを最後まで流してから終わる（ユニットの `KillMode=mixed`・`TimeoutStopSec=20min`）。
-- 再開：`systemctl --user start iyakusai-app-update.path iyakusai-app-update-refresh.timer`。
+- 止める（一時的に）：`systemctl --user stop iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer`。動いている回（`iyakusai-app-update.service`）は止めない。待っている間なら止めてもよい（`failed`「取りやめました」になり、本番は変わらない）。入れ替えの途中に止めても、道具は入れ替えを最後まで流してから終わる（ユニットの `KillMode=mixed`・`TimeoutStopSec=20min`）。
+- 再開：`systemctl --user start iyakusai-app-update.path iyakusai-app-update-refresh.path iyakusai-app-update-refresh.timer`。
 - 外す：`sh install.sh uninstall`（回が動いていれば止まる）。path と timer を止めてユニットを消す。記録・キット・`state/updates/`・道具の置き場の `app_update.py` は残す（道具も外すなら root で消す）。画面には最後の一覧と状態が残る。
 - 道具を前の版に戻す：道具の置き場の `app_update.py.bak-<日付>` を元の名前に戻す。
 - 更新した版を戻す：v1 にボタンはない。キットの `rollback-image.py`（`ops/vps/README.md`）。
@@ -76,6 +77,7 @@ sh install.sh units --tool-dir <道具の置き場>                 # 本番の�
 - 出すのは、自分で取った `origin/main` の先頭で、その commit の `.github/workflows/ci.yml` の main への push の実行が completed・success で、今の版より新しいものだけ。依頼の commit が先頭と違えば断る。ジョブ名は見ない。
 - 依頼の文字列はパスやコマンドに使わない。`state/updates/` はフォルダの fd を通して扱い、リンクをたどらない。
 - `state/` に書くのは反映の錠（`~/app/.iyakusai-app-deploy.lock`）を握っている間だけ。`app-release.py deploy` を流している間は何も書かない。`refresh` は錠が取れなければ見送る。
+- 確認の依頼（`refresh.json`・取り決め §13）は、反映の錠を握ってから消す（最長 15 分待つ。取れなければ残す）。中身は信じない。直前の確認から 60 秒たっていなければ GitHub に問い合わせない。
 - 議事録の処理中・録音の送信途中は、反映の錠を握らずに 10 分ごとに見直す（最長 6 時間）。作る前と作ったあとに確かめる。
 
 ## 試験
@@ -91,6 +93,7 @@ python3 -B -m unittest test_app_update -v
 |---|---|
 | `JudgeTest` | main の先頭でない・CI が実行中／失敗／ほかの workflow だけ／見つからない／API が 500・今と同じ／古い・今の版が main の流れにない／分からない・依頼の形の誤り（15 通り）・リンクやフォルダの依頼・同じ ID・`updates` がリンク、はどれも本番を変えずに断る（止まる） |
 | `UpdateTest` | 受け取り → 作る → 入れ替え → done。止めている間の `status.json` は deploying のままで、その間の `refresh` は見送る。待つ（反映の錠を握らない）・6 時間で諦める・待つ間に main が進む・入れ替えで外れて自動で戻る・作れない・止められる（待つ間／入れ替えの途中）・動いている間に書かれた依頼を続けて処理する |
+| `RefreshRequestTest` | 確認の依頼：受け取って消し一覧を書く（`refreshRequests`）・直前に確かめたばかりなら GitHub に問い合わせない・入れ替えの途中は残す・回が動いていれば回に任せる・リンクやフォルダもたどらずに片付け、名前は行を崩さずに写す |
 | `ManualDeployTest` | 手で流す反映の途中に `refresh` が動いても書かない。対照として、止めている間に `state/updates/` へ書くと `deploy-image.py` が前の版に戻す |
 | `RefreshTest` | 一覧の中身（PR 番号と題・物品画面と Service Worker の変更・CI）、錠が取れないときの見送り、GitHub に届かないとき、途中で終わった回を閉じる |
 | `FilesTest` | 反映の錠の名前が `deploy-image.py` と同じ、家のパスを書いていない、ユニットと `install.sh` の食い違い、`install.sh --dry-run` が何も変えない |

@@ -4,7 +4,8 @@
 本番の利用者（アプリの compose のフォルダの持ち主）の systemd が流す。標準ライブラリだけで動く。
 
   python3 app_update.py refresh   新しい版の一覧（state/updates/available.json）を書く。
-                                  反映の錠か、この道具の実行の錠が取れないときは見送る
+                                  反映の錠か、この道具の実行の錠が取れないときは見送る。画面の［今すぐ確かめる］が置いた
+                                  確認の依頼（state/updates/refresh.json）があれば、先に受け取って消す（取り決め §13）
   python3 app_update.py run       アプリが書いた依頼（state/updates/request.json）を受け取り、main の先頭へ更新する。
                                   始めと、1 件終えるたびに request.json を読み直し、残っていれば続けて処理する
 
@@ -56,6 +57,11 @@ BUILD_TIMEOUT = 2 * 3600
 DEPLOY_ATTEMPTS = 3          # 入れ替えの直前に議事録の処理が始まって戻されたとき、待ち直す回数
 MAX_REQUESTS_PER_RUN = 20
 MAX_REQUEST_BYTES = 16 * 1024
+# 画面の［今すぐ確かめる］（取り決め §13）：アプリが置く確認の依頼。中身は信じず、あることだけを使う
+REFRESH_REQUEST = 'refresh.json'
+REFRESH_GAP = 60             # 直前の確認からこれより短ければ、GitHub に問い合わせない（秒。アプリも 1 分に 1 回まで）
+REFRESH_LOCK_WAIT = 15 * 60  # 確認の依頼を消す前に、入れ替えが終わるのを待つ上限（秒。超えたら残して次に起こされたとき）
+MAX_AVAILABLE_BYTES = 1024 * 1024
 MAX_CHANGES = 200
 
 UNFINISHED = ('accepted', 'waiting', 'building', 'deploying')
@@ -261,6 +267,7 @@ class Updater:
         self.release_tool = pathlib.Path(args.release)
         self.wait_interval = args.wait_interval
         self.wait_max = args.wait_max
+        self.refresh_lock_wait = args.refresh_lock_wait
         self.out = out
         self.run_dir = None
         self.deploying = False
@@ -423,7 +430,9 @@ class Updater:
         return {'version': 1, 'checkedAt': now_iso(), 'current': cur,
                 'main': {'commit': head, 'committedAt': self.committed_at(head), 'ci': ci},
                 'updatable': ok, 'reason': '' if ok else why, 'changes': changes,
-                'rentalChanged': rental, 'swChanged': sw}
+                'rentalChanged': rental, 'swChanged': sw,
+                # この道具は画面の［今すぐ確かめる］（refresh.json）を受け取る（§13）。無い一覧の家では、画面はボタンを出さない
+                'refreshRequests': True}
 
     def refresh_available(self):
         """一覧を作り、反映の錠が待たずに取れたときだけ書く。見た main の先頭を返す（取れなければ None）。"""
@@ -722,7 +731,51 @@ class Updater:
             self.log(f'依頼が {MAX_REQUESTS_PER_RUN} 件続いたので、この回は止めます（残りは次の回）')
         return 0
 
+    # -- 確認の依頼（§13） --
+    def take_refresh_request(self):
+        """画面の［今すぐ確かめる］が置いた refresh.json を受け取って消す。無ければ None。
+        あれば、直前の確認（available.json の checkedAt）から REFRESH_GAP 秒たったか（True／False）を返す。
+        中身は信じない（記録に名前を写すだけ）。消すのは反映の錠を握っている間だけ（入れ替えの最中の state/ を変えない）。"""
+        try:
+            sfd = os.open(self.state, DIR_FLAGS)
+        except OSError:
+            return None
+        try:  # 錠を取る前の、読むだけの下見（無ければ錠を取らない）
+            os.stat(f'updates/{REFRESH_REQUEST}', dir_fd=sfd, follow_symlinks=False)
+        except OSError:
+            return None
+        finally:
+            os.close(sfd)
+        with flocked(self.deploy_lock, self.refresh_lock_wait) as got:
+            if not got:
+                raise Stop('入れ替えが終わらないので、確認の依頼を受け取れませんでした（残して、次に起こされたときに受け取ります）')
+            fd = open_updates(self.state, create=False)
+            if fd is None:
+                return None
+            try:
+                raw, problem = read_at(fd, REFRESH_REQUEST, MAX_REQUEST_BYTES)
+                if raw is None:
+                    return None
+                try:
+                    os.unlink(REFRESH_REQUEST, dir_fd=fd)
+                except OSError:  # フォルダなど。消せないものは名前を変えてよける（path ユニットが起こし続けないように）
+                    os.rename(REFRESH_REQUEST, f'.{REFRESH_REQUEST}.rejected-{secrets.token_hex(4)}', src_dir_fd=fd, dst_dir_fd=fd)
+                checked, _ = read_at(fd, 'available.json', MAX_AVAILABLE_BYTES)
+            finally:
+                os.close(fd)
+        _, by = loose_fields(raw) if problem is None else (None, {'name': ''})
+        name = re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', by['name'])[:60].strip()  # 記録の行を崩さない
+        self.log(f'画面から確認の依頼を受け取りました（{name or "名前は読めません"}）')
+        last = None
+        with contextlib.suppress(ValueError, TypeError, AttributeError, KeyError):
+            last = datetime.datetime.fromisoformat(json.loads(checked)['checkedAt'].replace('Z', '+00:00')).timestamp()
+        return last is None or time.time() - last >= REFRESH_GAP
+
     def refresh(self):
+        due = self.take_refresh_request()
+        if due is False:
+            self.log(f'{REFRESH_GAP} 秒以内に確かめたばかりなので、GitHub には問い合わせません')
+            return 0
         with flocked(self.run_lock, 0) as got:
             if not got:
                 self.log('更新の回が動いているので、一覧の書き込みを見送りました')
@@ -791,6 +844,7 @@ def main(argv=None, out=print, resolve=iyakusai_paths.resolve):
     ap.add_argument('--api-url', default=API_URL, help=argparse.SUPPRESS)
     ap.add_argument('--wait-interval', type=float, default=WAIT_INTERVAL, help=argparse.SUPPRESS)
     ap.add_argument('--wait-max', type=float, default=WAIT_MAX, help=argparse.SUPPRESS)
+    ap.add_argument('--refresh-lock-wait', type=float, default=REFRESH_LOCK_WAIT, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     try:
         paths = resolve()
