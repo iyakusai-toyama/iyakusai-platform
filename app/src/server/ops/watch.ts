@@ -26,6 +26,8 @@ import {
   type WatchNotice,
 } from './watch-checks.js';
 import { DeadlinesConflict, deadlinesProblem, DeadlinesStore, newDeadlineId, WatchStateStore, type WatchState } from './watch-store.js';
+import { appUpdateNotices } from './app-update.js';
+import type { AppUpdateFile, AppUpdateStatus } from '../../shared/app-update.js';
 
 // 設定 › 期限と見張り (2026-12-11, ../../../docs/watch.md): reads what each check looks at, when the screen asks and when
 // the Bot reports (every 5 minutes). Nothing runs in the background here: the Bot's report is the clock of the notices.
@@ -45,6 +47,8 @@ export interface WatchSources {
   mail: (() => string | null) | null;
   bank: (() => BankReading) | null;
   line: (() => LineReading) | null;
+  /** 設定 › システムの更新's status.json (ops/app-update.ts): a finished run is posted once. Absent: no such notice. */
+  update?: (() => AppUpdateFile<AppUpdateStatus>) | null;
 }
 
 export interface WatchServiceOptions {
@@ -55,6 +59,8 @@ export interface WatchServiceOptions {
   backupDir: string | null;
   /** The settings part's address for the notices (https://…/#/settings/watch), or null. */
   link: string | null;
+  /** システムの更新's address for its notices (https://…/#/settings/update), or null. */
+  updateLink?: string | null;
   probe?: TlsProbe;
   now?: () => number;
 }
@@ -129,7 +135,19 @@ export class WatchService {
   }
 
   private due(state: WatchState, c: Awaited<ReturnType<WatchService['checks']>>): WatchNotice[] {
-    return [...aiNotices(state, c.ai, c.now, this.options.link), ...deadlineNotices([...c.items, ...c.external], state.delivered, this.options.link)].slice(0, NOTICE_LIMITS.pending);
+    // The result of an update first: at most one, and never pushed out by a long list of deadlines.
+    return [...this.updateNotices(state, c.now), ...aiNotices(state, c.ai, c.now, this.options.link), ...deadlineNotices([...c.items, ...c.external], state.delivered, this.options.link)].slice(0, NOTICE_LIMITS.pending);
+  }
+
+  /** The notice of a finished update; a file that cannot be read gives none (the Bot's report goes on). */
+  private updateNotices(state: WatchState, now: number): WatchNotice[] {
+    const read = this.sources.update;
+    if (!read) return [];
+    try {
+      return appUpdateNotices(read(), state.delivered, now, this.options.updateLink ?? null);
+    } catch {
+      return [];
+    }
   }
 
   /** The screen. `canEdit`: a master administrator; `nameOf`: a user's display name. */

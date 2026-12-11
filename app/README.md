@@ -105,4 +105,5 @@ npm run test:e2e    # ブラウザの試験（Playwright の Chromium。ビル�
 - 年度の切り替え：[docs/rollover.md](docs/rollover.md)（団体と毎年の予定を次の年度へ写す・未完了のタスク・権限の棚卸し・引き継ぎの資料）
 - サーバーの状態：[docs/system-status.md](docs/system-status.md)（委員全員。設定の項目と PC のヘッダー。CPU・メモリ・ディスク・負荷・稼働時間と、注意の目安）
 - 期限と見張り：[docs/watch.md](docs/watch.md)（権限管理者。Bot の AI・内部の証明書・メールの取り込み・バックアップ・銀行・公式LINE と外の期限。期限の 30・7 日前と当日、AI が答えられないときに Bot が Discord へ知らせる）
+- システムの更新：[docs/app-update.md](docs/app-update.md)（マスター管理者。今の版・main の先頭・入る変更を見て、パスワードを入れ直して［この版に更新］。アプリは依頼のファイルを書くだけで、入れ替えはサーバーの道具がする。結果は Bot が Discord へ知らせる）
 - 2026-11-04 の新機能を本番に出すとき：[docs/rollout-20261104.md](docs/rollout-20261104.md)（新しい保存ファイル・設定・Bot の突き合わせ・入れ替えと切り戻しの順番）

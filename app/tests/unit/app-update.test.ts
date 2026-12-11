@@ -1,0 +1,255 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { APP_UPDATE_LIMITS } from '../../src/shared/app-update.js';
+import { APP_UPDATE_FILES, AppUpdateService, appUpdateNotices, readContractFile, parseAvailable, parseRequest, parseStatus, writeInFolder } from '../../src/server/ops/app-update.js';
+import { DomainError } from '../../src/server/domain/types.js';
+
+// 設定 › システムの更新 (2026-12-11): the files of the contract app-update v1 read strictly (a file of another shape is
+// 分からない, never fine), every condition checked before request.json is written, the request's shape and mode, the
+// folder never created, and the notice of a finished run given once. Synthetic commits, names and times only.
+
+const NOW = Date.parse('2026-12-11T03:00:00.000Z');
+const HOUR = 3_600_000;
+const CURRENT = 'a'.repeat(40);
+const MAIN = 'b'.repeat(40);
+const REQUEST_ID = '0123456789abcdef0123456789abcdef';
+
+let root: string;
+let dir: string;
+let clock: number;
+
+const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
+
+function available(changes: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    checkedAt: iso(-10 * 60_000),
+    current: { tag: 'app-20261210', commit: CURRENT },
+    main: { commit: MAIN, committedAt: iso(-2 * HOUR), ci: 'success' },
+    updatable: true,
+    reason: '',
+    changes: [
+      { commit: 'c'.repeat(40), pr: 230, title: '合成の変更 その 1' },
+      { commit: 'd'.repeat(40), pr: null, title: '合成の変更 その 2' },
+    ],
+    rentalChanged: false,
+    swChanged: false,
+    ...changes,
+  };
+}
+
+function status(changes: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    requestId: REQUEST_ID,
+    phase: 'done',
+    message: '更新しました。',
+    from: { tag: 'app-20261210', commit: CURRENT },
+    to: { tag: 'app-20261211', commit: MAIN },
+    requestedBy: { userId: 'iy-00000001', name: '合成 委員長' },
+    startedAt: iso(-HOUR),
+    updatedAt: iso(-50 * 60_000),
+    finishedAt: iso(-50 * 60_000),
+    ...changes,
+  };
+}
+
+const put = (name: keyof typeof APP_UPDATE_FILES, value: unknown) => writeFileSync(path.join(dir, APP_UPDATE_FILES[name]), typeof value === 'string' ? value : JSON.stringify(value));
+const service = () => new AppUpdateService({ dir, now: () => clock });
+const by = { userId: 'iy-00000001', name: '合成 委員長' };
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), 'iyakusai-app-update-'));
+  dir = path.join(root, 'updates');
+  mkdirSync(dir, { mode: 0o700 });
+  clock = NOW;
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe('reading the files', () => {
+  it('reads files of the contract', () => {
+    put('available', available());
+    put('status', status());
+    const s = service().view();
+    expect(s.installed).toBe(true);
+    expect(s.available).toMatchObject({ state: 'ok', value: { current: { commit: CURRENT }, main: { commit: MAIN, ci: 'success' }, updatable: true } });
+    expect(s.status).toMatchObject({ state: 'ok', value: { phase: 'done', requestId: REQUEST_ID } });
+    expect(s.request).toEqual({ state: 'missing' });
+  });
+
+  it('says why a file of another shape cannot be read, and never takes it as fine', () => {
+    const file = path.join(dir, 'x.json');
+    const read = (value: unknown) => {
+      writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+      return readContractFile(file, parseAvailable);
+    };
+    expect(read('{')).toEqual({ state: 'unreadable', reason: 'JSON として読めません。' });
+    expect(read(available({ version: 2 })).state).toBe('unreadable');
+    expect(read(available({ main: { commit: MAIN.toUpperCase(), committedAt: iso(0), ci: 'success' } })).state).toBe('unreadable');
+    expect(read(available({ main: { commit: MAIN, committedAt: iso(0), ci: 'passed' } })).state).toBe('unreadable');
+    expect(read(available({ rentalChanged: undefined })).state).toBe('unreadable');
+    expect(read(available({ updatable: 'yes' })).state).toBe('unreadable');
+    expect(read(available({ changes: {} })).state).toBe('unreadable');
+    expect(read(available({ changes: [{ commit: MAIN, pr: 0, title: 'x' }] })).state).toBe('unreadable');
+    expect(read(available({ checkedAt: 'きのう' })).state).toBe('unreadable');
+    writeFileSync(file, ' '.repeat(300 * 1024));
+    expect(readContractFile(file, parseAvailable)).toEqual({ state: 'unreadable', reason: 'ファイルが大きすぎます。' });
+    expect(readContractFile(path.join(dir, 'none.json'), parseAvailable)).toEqual({ state: 'missing' });
+
+    const st = (value: unknown) => {
+      writeFileSync(file, JSON.stringify(value));
+      return readContractFile(file, parseStatus);
+    };
+    expect(st(status({ phase: 'paused' })).state).toBe('unreadable');
+    expect(st(status({ requestId: 'r-1' })).state).toBe('unreadable');
+    expect(st(status({ from: null })).state).toBe('unreadable');
+    expect(st(status({ to: null, finishedAt: null })).state).toBe('ok');
+    // What the host could not read it writes as empty strings, and a request without a readable id as null (refused only).
+    expect(st(status({ phase: 'refused', requestId: null, from: { tag: '', commit: '' }, to: null, requestedBy: { userId: '', name: '' } }))).toMatchObject({ state: 'ok', value: { requestId: null, from: { commit: '' } } });
+    expect(st(status({ phase: 'failed', requestId: null })).state).toBe('unreadable');
+    expect(st(status({ from: { tag: '', commit: 'abc' } })).state).toBe('unreadable');
+    writeFileSync(file, JSON.stringify({ version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: { userId: '', name: 'x' } }));
+    expect(readContractFile(file, parseRequest).state).toBe('unreadable');
+    // available.json's version running may be unknown to the host too.
+    expect(read(available({ current: { tag: '', commit: '' } })).state).toBe('ok');
+  });
+});
+
+describe('the conditions', () => {
+  it('says the feature is not set up when the folder is missing, and never creates it', () => {
+    rmSync(dir, { recursive: true });
+    const s = service().view();
+    expect(s).toMatchObject({ installed: false, canRequest: false });
+    expect(s.blocked).toContain('まだ置かれていません');
+    expect(() => service().request(MAIN, by)).toThrow(DomainError);
+    expect(() => writeInFolder(dir, 'request.json', '{}')).toThrow();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('allows a request when main is updatable, its CI passed and nothing is going on (no status.json yet)', () => {
+    put('available', available());
+    expect(service().view()).toMatchObject({ canRequest: true, blocked: null, stale: false });
+  });
+
+  it('refuses while a request waits, a run goes on, or a file cannot be read', () => {
+    put('available', available());
+    const blocked = () => service().view().blocked;
+
+    put('request', { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: by });
+    expect(blocked()).toContain('まだ受け付けていません');
+    put('request', 'broken');
+    expect(blocked()).toContain('request.json');
+    unlinkSync(path.join(dir, APP_UPDATE_FILES.request));
+
+    for (const phase of ['accepted', 'waiting', 'building', 'deploying']) {
+      put('status', status({ phase, finishedAt: null }));
+      expect(blocked()).toContain('更新が進んでいます');
+    }
+    put('status', status({ phase: 'unknown-phase' }));
+    expect(blocked()).toContain('status.json');
+    for (const phase of ['done', 'failed', 'refused']) {
+      put('status', status({ phase }));
+      expect(blocked()).toBeNull();
+    }
+  });
+
+  it('refuses when main cannot be taken: missing or broken list, not updatable, CI not passed, check too old', () => {
+    const blocked = () => service().view().blocked;
+    expect(blocked()).toContain('まだ確かめていません');
+    put('available', '[]');
+    expect(blocked()).toContain('available.json');
+    put('available', available({ updatable: false, reason: '合成の理由：main の CI が終わっていません。' }));
+    expect(blocked()).toBe('合成の理由：main の CI が終わっていません。');
+    put('available', available({ main: { commit: MAIN, committedAt: iso(0), ci: 'pending' } }));
+    expect(blocked()).toContain('CI が成功していません');
+    put('available', available({ checkedAt: iso(-4 * HOUR) }));
+    expect(service().view()).toMatchObject({ canRequest: true, stale: true });
+    put('available', available({ checkedAt: iso(-25 * HOUR) }));
+    expect(blocked()).toContain('24 時間以上止まっています');
+  });
+});
+
+describe('the request', () => {
+  it('writes request.json as the contract says, 0600, with no temporary file left', () => {
+    put('available', available());
+    const s = service();
+    const view = s.request(MAIN, by);
+    const file = path.join(dir, APP_UPDATE_FILES.request);
+    const written = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(['commit', 'id', 'kind', 'requestedAt', 'requestedBy', 'version']);
+    expect(written).toMatchObject({ version: 1, kind: 'update', commit: MAIN, requestedAt: iso(0), requestedBy: by });
+    expect(written.id).toMatch(/^[0-9a-f]{32}$/);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir).sort()).toEqual(['available.json', 'request.json']);
+    expect(view).toMatchObject({ canRequest: false, request: { state: 'ok', value: { id: written.id } } });
+  });
+
+  it('writes nothing when a condition does not hold or main moved', () => {
+    put('available', available());
+    expect(() => service().request('e'.repeat(40), by)).toThrow('main の先頭が変わりました');
+    put('available', available({ updatable: false, reason: '合成の理由' }));
+    expect(() => service().request(MAIN, by)).toThrow('合成の理由');
+    expect(existsSync(path.join(dir, APP_UPDATE_FILES.request))).toBe(false);
+  });
+
+  it('writes once: a second press finds the request, then the host taking it, then the gap', () => {
+    put('available', available());
+    const s = service();
+    s.request(MAIN, by);
+    const id = (JSON.parse(readFileSync(path.join(dir, APP_UPDATE_FILES.request), 'utf8')) as { id: string }).id;
+    expect(() => s.request(MAIN, by)).toThrow('まだ受け付けていません');
+    // The host took request.json and has not written its state yet.
+    unlinkSync(path.join(dir, APP_UPDATE_FILES.request));
+    clock += 30_000;
+    expect(() => s.request(MAIN, by)).toThrow('受け付けるのを待っています');
+    // The host refused a request it could not read, after this one: that answers it (the gap of a minute still holds).
+    put('status', status({ requestId: null, phase: 'refused', updatedAt: iso(20_000), finishedAt: iso(20_000) }));
+    expect(() => s.request(MAIN, by)).toThrow('1 分に 1 回');
+    // The host finished that request quickly: the gap of a minute still holds.
+    put('status', status({ requestId: id, phase: 'refused', message: '合成：同じ版です。' }));
+    expect(() => s.request(MAIN, by)).toThrow('1 分に 1 回');
+    clock += APP_UPDATE_LIMITS.requestGapMs;
+    expect(s.view().canRequest).toBe(true);
+  });
+});
+
+describe('the notice of a finished run', () => {
+  const read = () => readContractFile(path.join(dir, APP_UPDATE_FILES.status), parseStatus);
+
+  it('is given once per request, for done, failed and refused, while the run is recent', () => {
+    put('status', status());
+    const [done] = appUpdateNotices(read(), {}, NOW, 'https://app.example.invalid/#/settings/update');
+    expect(done).toEqual({
+      id: `upd:${REQUEST_ID}:done`,
+      level: 'ok',
+      text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update',
+    });
+    expect(appUpdateNotices(read(), { [done!.id]: iso(0) }, NOW, null)).toEqual([]);
+
+    put('status', status({ phase: 'failed', to: null, message: '合成：起動の確認が通りませんでした。\n前の版に戻しました。' }));
+    const [failed] = appUpdateNotices(read(), {}, NOW, null);
+    expect(failed).toMatchObject({ id: `upd:${REQUEST_ID}:failed`, level: 'alert' });
+    expect(failed!.text).toBe('【アプリの更新に失敗】アプリの更新に失敗しました（合成：起動の確認が通りませんでした。 前の版に戻しました。・合成 委員長）。更新前の版は aaaaaaa。');
+
+    put('status', status({ phase: 'refused', to: null, message: '合成：CI が通っていません。' }));
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([{ id: `upd:${REQUEST_ID}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：CI が通っていません。・合成 委員長）。' }]);
+
+    // A request refused without a readable id: told apart by its time, with what could be read.
+    put('status', status({ phase: 'refused', requestId: null, from: { tag: '', commit: '' }, to: null, requestedBy: { userId: '', name: '' }, message: '合成：依頼の形が違います。' }));
+    const [unknown] = appUpdateNotices(read(), {}, NOW, null);
+    expect(unknown).toEqual({ id: `upd:t${NOW - 50 * 60_000}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：依頼の形が違います。・不明）。' });
+    expect(unknown!.id).toMatch(/^[A-Za-z0-9:._-]{1,160}$/);
+  });
+
+  it('is not given while a run goes on, for an old run, or for a file that cannot be read', () => {
+    put('status', status({ phase: 'deploying', finishedAt: null }));
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
+    put('status', status({ finishedAt: iso(-8 * 24 * HOUR) }));
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
+    put('status', '{"version":1}');
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
+    expect(appUpdateNotices({ state: 'missing' }, {}, NOW, null)).toEqual([]);
+  });
+});
