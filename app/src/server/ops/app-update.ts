@@ -34,6 +34,11 @@ import type { WatchNotice } from './watch-checks.js';
 // the files read at that moment, and the files are read and the request written without a pause in between (no
 // await), so two presses cannot both write. The result of a run is posted to #システム課only through the Bot, once
 // (ops/watch.ts adds it to the notices of 期限と見張り).
+// 取り消し (2026-12-11, §14 of the contract): a request the host has not taken is withdrawn by removing request.json,
+// in one operation. A host whose available.json says cancellable takes a request by renaming it in one operation too,
+// so exactly one of the two succeeds. The tools from before it (with or without 今すぐ確かめる) read the file before
+// removing it (a withdrawal in between left their state at accepted until their next hourly check), so without the
+// key the withdrawal is neither offered nor done.
 
 export const APP_UPDATE_FILES = { request: 'request.json', status: 'status.json', available: 'available.json', refresh: 'refresh.json' } as const;
 
@@ -100,8 +105,9 @@ export function parseAvailable(raw: unknown): AppUpdateAvailable {
   // Only read when the host would not take main: absent or null when it would.
   const reason = raw.reason === undefined || raw.reason === null ? '' : cleanText(raw.reason, 500);
   if (reason === null) return shape('reason');
-  // A host from before 今すぐ確かめる (§13) does not write it.
+  // A host from before 今すぐ確かめる (§13) does not write it, nor one from before 取り消し (§14) cancellable.
   if (raw.refreshRequests !== undefined && typeof raw.refreshRequests !== 'boolean') return shape('refreshRequests');
+  if (raw.cancellable !== undefined && typeof raw.cancellable !== 'boolean') return shape('cancellable');
   return {
     checkedAt: raw.checkedAt,
     current,
@@ -112,6 +118,7 @@ export function parseAvailable(raw: unknown): AppUpdateAvailable {
     rentalChanged: raw.rentalChanged,
     swChanged: raw.swChanged,
     refreshRequests: raw.refreshRequests === true,
+    cancellable: raw.cancellable === true,
   };
 }
 
@@ -252,6 +259,22 @@ export function refreshBlockedReason(s: Snapshot, now: number, sent: number | nu
 }
 
 /**
+ * Why the waiting request cannot be withdrawn now, or null (also when none waits: `request` says whether one does).
+ * Not tied to canRequest or to how old available.json is: a request left by a stopped host is the one to withdraw.
+ */
+export function cancelBlockedReason(s: Snapshot): string | null {
+  if (!s.installed || s.request.state === 'missing') return null;
+  if (s.request.state === 'unreadable') return '依頼のファイル（request.json）を読めないため、取り消せません。サーバーの道具を確認してください。';
+  if (s.status.state === 'unreadable') return `更新の状態（status.json）を読めないため、取り消せません（${s.status.reason}）。`;
+  // Never while the host goes on with a run: the app writes nothing in the folder then (§8).
+  if (s.status.state === 'ok' && isActiveAppUpdatePhase(s.status.value.phase)) return `更新が進んでいるため、取り消せません（${APP_UPDATE_PHASE_LABELS[s.status.value.phase]}）。`;
+  if (s.available.state === 'missing') return 'サーバーの更新の道具が取り消しに対応しているか分かりません（新しい版の一覧 available.json がありません）。';
+  if (s.available.state === 'unreadable') return `サーバーの更新の道具が取り消しに対応しているか分かりません（新しい版の一覧 available.json を読めません：${s.available.reason}）。`;
+  if (!s.available.value.cancellable) return 'サーバーの更新の道具が取り消しに対応していません（道具を新しい版に入れ替えると取り消せます）。';
+  return null;
+}
+
+/**
  * status.json is about the request this process wrote: its id, or a refusal without a readable id written after it
  * (the app and the host read the same clock: the container runs on the host).
  */
@@ -265,11 +288,14 @@ export interface AppUpdateServiceOptions {
   /** The host's folder (SMM_APP_UPDATE_DIR, else /data/updates). */
   dir: string;
   now?: () => number;
+  /** Removes a file of the folder (removeInFolder; the tests take the request as the host would, just before). */
+  remove?: (dir: string, name: string) => void;
 }
 
 export class AppUpdateService {
   readonly dir: string;
   private readonly now: () => number;
+  private readonly remove: (dir: string, name: string) => void;
   /** The last request this process wrote (the gap between requests, and the host's taking it). */
   private sent: { id: string; at: number } | null = null;
   /** When this process last wrote refresh.json (the gap between them). */
@@ -278,6 +304,7 @@ export class AppUpdateService {
   constructor(options: AppUpdateServiceOptions) {
     this.dir = options.dir;
     this.now = options.now ?? Date.now;
+    this.remove = options.remove ?? removeInFolder;
   }
 
   private file(name: keyof typeof APP_UPDATE_FILES): string {
@@ -298,6 +325,7 @@ export class AppUpdateService {
   private respond(s: Snapshot, now: number): AppUpdateResponse {
     const blocked = blockedReason(s, now, this.sent);
     const refreshBlocked = refreshBlockedReason(s, now, this.refreshSent);
+    const cancelBlocked = cancelBlockedReason(s);
     return {
       readAt: new Date(now).toISOString(),
       installed: s.installed,
@@ -310,6 +338,8 @@ export class AppUpdateService {
       refreshPending: s.refresh,
       canRefresh: refreshBlocked === null,
       refreshBlocked,
+      canCancel: s.request.state === 'ok' && cancelBlocked === null,
+      cancelBlocked,
     };
   }
 
@@ -363,6 +393,50 @@ export class AppUpdateService {
     }
     this.refreshSent = now;
     return this.respond(this.snapshot(), now);
+  }
+
+  /**
+   * Withdraws the waiting request `id` (取り消し, §14): removes request.json after checking, on the files as they are now, that
+   * it is still that request, the host may be told so and no run goes on. Synchronous from the reading to the removal,
+   * as request(): only this app writes request.json, so what is removed is what was read, unless the host took it
+   * first (then nothing is removed, and the answer says the host took it). Throws a DomainError (409) with the reason.
+   */
+  cancel(id: string): AppUpdateResponse {
+    const now = this.now();
+    const s = this.snapshot();
+    if (!s.installed) throw new DomainError('conflict', 'この機能はまだ置かれていません（サーバーに更新の道具が入っていません）。');
+    if (s.request.state === 'missing') {
+      throw new DomainError('conflict', '取り消す依頼がありません。サーバーの道具がすでに受け付けたか、取り消し済みです。再読み込みしてください。');
+    }
+    const blocked = cancelBlockedReason(s);
+    if (blocked) throw new DomainError('conflict', blocked);
+    if (s.request.state !== 'ok' || s.request.value.id !== id) {
+      throw new DomainError('conflict', '待っている依頼が変わりました。再読み込みしてから、取り消すか確かめ直してください。');
+    }
+    try {
+      this.remove(this.dir, APP_UPDATE_FILES.request);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new DomainError('conflict', 'サーバーの道具がすでに受け付けたため、取り消せませんでした。進み具合を確認してください。');
+      }
+      throw new HttpError(503, { error: 'unavailable', message: '依頼のファイルを削除できませんでした。サーバーの更新の置き場（権限）を確認してください。' });
+    }
+    // The press it answered no longer holds the button (the gap and the wait for the host are about that request).
+    if (this.sent?.id === id) this.sent = null;
+    return this.respond(this.snapshot(), now);
+  }
+}
+
+/** Removes `name` in `dir` in one operation (the host's taking is one rename), the removal synced as writeInFolder. */
+export function removeInFolder(dir: string, name: string): void {
+  unlinkSync(join(dir, name));
+  if (process.platform !== 'win32') {
+    const dirFd = openSync(dir, 'r');
+    try {
+      fsyncSync(dirFd);
+    } finally {
+      closeSync(dirFd);
+    }
   }
 }
 
@@ -450,8 +524,9 @@ export interface AppUpdateRouteDeps {
 
 const requestBody = z.strictObject({ commit: z.string().max(64) });
 const refreshBody = z.strictObject({});
+const cancelBody = z.strictObject({ id: z.string().max(64) });
 
-/** GET /api/app-update, POST /api/app-update/request and /refresh. Without the service, none exists (404). */
+/** GET /api/app-update, POST /api/app-update/request, /refresh and /cancel. Without the service, none exists (404). */
 export function registerAppUpdateRoutes(app: FastifyInstance, service: AppUpdateService | null, deps: AppUpdateRouteDeps): void {
   if (!service) return;
   const viewer = (request: FastifyRequest): User => {
@@ -482,5 +557,12 @@ export function registerAppUpdateRoutes(app: FastifyInstance, service: AppUpdate
     const user = viewer(request);
     deps.parse(refreshBody, request.body ?? {});
     return service.refresh({ userId: user.id.slice(0, 200), name: user.displayName.slice(0, 200) });
+  });
+  // 取り消し (§14): withdrawing changes nothing on the server (the version running stays), so the password is not asked again.
+  app.post('/api/app-update/cancel', async (request): Promise<AppUpdateResponse> => {
+    viewer(request);
+    const body = deps.parse(cancelBody, request.body);
+    if (!HEX32.test(body.id)) throw new DomainError('validation', '依頼の ID の形が正しくありません。再読み込みしてからやり直してください。');
+    return service.cancel(body.id);
   });
 }

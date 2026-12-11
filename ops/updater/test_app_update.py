@@ -4,8 +4,9 @@
 試験の中で、本物の git で小さいリポジトリ（main とマージの PR）を作り、偽の GitHub API（ローカルの HTTP）を立てる。
 docker は ops/vps/fake_docker.py。app-release.py・deploy-image.py は ops/vps の本物を流す（止めている間の state/ の比べも本物）。
 家は ops/vps/test_ops.py と同じ偽の家（配置 new）。本番には触らない。"""
-import contextlib, datetime, http.server, json, os, pathlib, shlex, shutil, signal, sqlite3, stat, subprocess, sys, tempfile
-import threading, time, unittest, urllib.parse
+import argparse, contextlib, datetime, http.server, json, os, pathlib, shlex, shutil, signal, sqlite3, stat, subprocess, sys
+import tempfile, threading, time, unittest, urllib.parse
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 VPS = HERE.parent / 'vps'
@@ -599,6 +600,68 @@ class UpdateTest(Base):
         self.assertEqual(h.read('status.json')['requestId'], '2' * 32)
 
 
+class CancelTest(Base):
+    """取り消し（取り決めの §14）。アプリは、道具がまだ取り上げていない request.json を消して取り消す。道具の取り上げは
+    rename の 1 回なので、アプリの消す操作とどちらか一方だけが成功する。時間に頼らず、同じプロセスで道具を呼んで間に差し込む。"""
+
+    def updater(self, h):
+        a = argparse.Namespace(git_url=str(self.origin.path), api_url=self.github.url, release=str(RELEASE),
+                               wait_interval=0.2, wait_max=5, refresh_lock_wait=5)
+        return au.Updater(a, {'IY_HOME': str(h.home), 'IY_APP': str(h.app)}, lambda line: None)
+
+    def test_withdrawn_before_the_tool_takes_it(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.tool('refresh')
+        h.request(head)
+        os.unlink(h.updates / 'request.json')  # アプリの取り消し
+        # 前の回が取り上げた直後に落ちて残した名前（. で始まる）は、依頼として拾わない
+        leftover = h.updates / '.request.json.taken-0badc0de'
+        leftover.write_text(json.dumps({'version': 1, 'id': '5' * 32, 'kind': 'update', 'commit': head,
+                                        'requestedAt': '2026-12-11T10:00:00Z',
+                                        'requestedBy': {'userId': 'discord-0001', 'name': '合成の委員'}}))
+        p = h.tool('run')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((h.updates / 'status.json').exists())  # 何も受け取っていない
+        self.assertEqual(h.history(), [])
+        self.assertNotIn('built', h.docker())
+        self.assertEqual(h.docker()['running'], vt.BEFORE)
+        self.assertTrue(leftover.exists())
+
+    def test_taken_before_the_app_withdraws_it(self):
+        _, head = self.two_prs()
+        self.github.ci(head)
+        h = self.host(self.origin.base)
+        h.request(head)
+        u = self.updater(h)
+        tried = []
+        real_read_at = au.read_at
+
+        def withdraw_then_read(dfd, name, limit):
+            if name.startswith('.request.json.taken-'):
+                # 道具が取り上げた直後（読む前）に、アプリが取り消そうとする
+                try:
+                    os.unlink(h.updates / 'request.json')
+                    tried.append('消せた')
+                except FileNotFoundError:
+                    tried.append('見つからない')
+            return real_read_at(dfd, name, limit)
+
+        with mock.patch.dict(os.environ, h.env), mock.patch.object(au, 'read_at', withdraw_then_read):
+            job = u.take_request()
+            self.assertEqual(tried, ['見つからない'])  # 取り消しは効かない（アプリは「受け付けられた」と出す）
+            self.assertEqual(job.request['commit'], head)
+            st = h.read('status.json')
+            self.assertEqual((st['phase'], st['requestId']), ('accepted', '1' * 32))
+            self.assertEqual([x.name for x in h.updates.iterdir()], ['status.json'])  # 取り上げた名前も消した
+            # 取り上げた依頼は最後まで進む
+            u.process(job)
+        st = h.read('status.json')
+        self.assertEqual(st['phase'], 'done', st)
+        self.assertEqual([(e['requestId'], e['phase']) for e in h.history()], [('1' * 32, 'done')])
+
+
 class ManualDeployTest(Base):
     """AI が手で流す反映（app-release.py deploy）の途中に refresh の timer が動いても、state/ に書かない。"""
 
@@ -665,6 +728,8 @@ class RefreshTest(Base):
             {'commit': pr1, 'pr': 1, 'title': '物品画面の手直し'}])
         self.assertTrue(av['rentalChanged'])
         self.assertTrue(av['swChanged'])
+        # 依頼を rename で取り上げることを申告する（無い＝それより前の道具。アプリはこれがあるときだけ取り消しを出す）
+        self.assertIs(av['cancellable'], True)
         # 物品画面も Service Worker も変わらない範囲
         h2 = self.host(pr1)
         self.github.ci(head, conclusion='failure')

@@ -4,8 +4,10 @@ import { expect, test } from './fixtures.js';
 // 設定 › システムの更新 (2026-12-11, master administrators): the versions, the changes with their links and the rental
 // warning are shown; the button opens a confirmation that asks for the password, which is typed again
 // (POST /api/auth/reauth) before the request; the progress is read every 10 seconds, the swap's outage is said as
-// such, and the end asks for a reload. The server is answered by the test (synthetic data only); its own rules are in
-// tests/unit/app-update.test.ts and tests/api/app-update-discord.test.ts.
+// such, and the end asks for a reload. A request the host has not taken yet is withdrawn when the server allows it
+// (取り消し, §14), and with a tool from before it only a request left for long says why it cannot be. The server is answered
+// by the test (synthetic data only); its own rules are in tests/unit/app-update.test.ts and
+// tests/api/app-update-discord.test.ts.
 
 const CURRENT = 'a'.repeat(40);
 const MAIN = 'b'.repeat(40);
@@ -37,6 +39,8 @@ const available = (o: Record<string, unknown> = {}) => ({
     ],
     rentalChanged: true,
     swChanged: false,
+    refreshRequests: false,
+    cancellable: false,
     ...o,
   },
 });
@@ -57,7 +61,7 @@ const statusOf = (phase: string, o: Record<string, unknown> = {}) => ({
   },
 });
 
-type State = 'idle' | 'pending' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden' | 'checkable' | 'checking' | 'checked';
+type State = 'idle' | 'pending' | 'withdrawable' | 'left' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden' | 'checkable' | 'checking' | 'checked';
 type Sent = { path: string; body: Record<string, unknown> };
 
 /** A tiny stand-in for the server: the screen's answer follows `state.now`, set by the test. */
@@ -77,7 +81,12 @@ async function serve(page: Page, initial: State) {
       refreshPending: false,
       canRefresh: false,
       refreshBlocked: 'サーバーの道具が「今すぐ確かめる」にまだ対応していません（1 時間ごとに確かめています）。' as string | null,
+      canCancel: false,
+      cancelBlocked: null as string | null,
     };
+    const waiting = { state: 'ok', value: { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: '2026-12-11T03:00:05.000Z', requestedBy: { userId: 'iy-00000001', name: '合成 委員長' } } };
+    const notTaken = '前の依頼を、サーバーの道具がまだ受け付けていません。';
+    const before = 'サーバーの更新の道具が取り消しに対応していません（道具を新しい版に入れ替えると取り消せます）。';
     switch (state.now) {
       case 'checkable':
         return { ...base, available: available({ refreshRequests: true }), canRequest: true, canRefresh: true, refreshBlocked: null };
@@ -90,7 +99,11 @@ async function serve(page: Page, initial: State) {
       case 'blocked':
         return { ...base, available: available({ updatable: false, reason: '合成：main の CI がまだ終わっていません。' }), blocked: '合成：main の CI がまだ終わっていません。' };
       case 'pending':
-        return { ...base, request: { state: 'ok', value: { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: '2026-12-11T03:00:05.000Z', requestedBy: { userId: 'iy-00000001', name: '合成 委員長' } } }, blocked: '前の依頼を、サーバーの道具がまだ受け付けていません。' };
+        return { ...base, request: waiting, blocked: notTaken, cancelBlocked: before };
+      case 'withdrawable':
+        return { ...base, available: available({ refreshRequests: true, cancellable: true }), request: waiting, blocked: notTaken, canCancel: true, refreshBlocked: '更新の依頼が進んでいます。終わるとサーバーの道具が確かめ直します。' };
+      case 'left':
+        return { ...base, readAt: '2026-12-11T03:20:10.000Z', request: waiting, blocked: notTaken, cancelBlocked: before };
       case 'deploying':
         return { ...base, status: statusOf('deploying'), blocked: '更新が進んでいます（入れ替えています）。終わってから依頼できます。' };
       case 'done':
@@ -123,6 +136,11 @@ async function serve(page: Page, initial: State) {
     if (path === '/api/app-update/request' && method === 'POST') {
       sent.push({ path, body: request.postDataJSON() as Record<string, unknown> });
       state.now = 'pending';
+      return route.fulfill({ json: view() });
+    }
+    if (path === '/api/app-update/cancel' && method === 'POST') {
+      sent.push({ path, body: request.postDataJSON() as Record<string, unknown> });
+      state.now = 'idle';
       return route.fulfill({ json: view() });
     }
     return route.fulfill({ status: 404, json: { error: 'not_found', message: 'API が見つかりません。' } });
@@ -231,6 +249,32 @@ test('a host from before 今すぐ確かめる shows no button for it', async ({
   await expect(page.getByTestId('app-update-check')).toHaveCount(0);
 });
 
+test('a master withdraws a request the host has not taken yet', async ({ page }) => {
+  const { sent } = await serve(page, 'withdrawable');
+  await open(page);
+  await expect(page.getByTestId('app-update-progress')).toContainText('bbbbbbb への更新を依頼しました');
+  await expect(page.getByTestId('app-update-start')).toHaveCount(0);
+  await page.getByTestId('app-update-cancel').click();
+  await expect(page.getByTestId('app-update-cancelled')).toHaveText('依頼を取り消しました。本番の版は変わっていません。');
+  expect(sent).toEqual([{ path: '/api/app-update/cancel', body: { id: REQUEST_ID } }]);
+  await expect(page.getByTestId('app-update-progress')).toHaveCount(0);
+  await expect(page.getByTestId('app-update-cancel')).toHaveCount(0);
+  await expect(page.getByTestId('app-update-start')).toBeVisible();
+});
+
+test('with a tool from before it a waiting request has no withdrawal, and one left for long says why', async ({ page }) => {
+  const { state } = await serve(page, 'pending');
+  await open(page);
+  await expect(page.getByTestId('app-update-progress')).toContainText('bbbbbbb への更新を依頼しました');
+  await expect(page.getByTestId('app-update-cancel')).toHaveCount(0);
+  await expect(page.getByTestId('app-update-cancel-blocked')).toHaveCount(0);
+  state.now = 'left';
+  await page.clock.fastForward(10_000);
+  await expect(page.getByTestId('app-update-progress')).toContainText('15 分以上受け付けられていません');
+  await expect(page.getByTestId('app-update-cancel-blocked')).toHaveText('この依頼は画面から取り消せません：サーバーの更新の道具が取り消しに対応していません（道具を新しい版に入れ替えると取り消せます）。');
+  await expect(page.getByTestId('app-update-cancel')).toHaveCount(0);
+});
+
 test('without the host folder it only says the feature is not set up', async ({ page }) => {
   await serve(page, 'absent');
   await open(page);
@@ -273,6 +317,17 @@ test.describe('on a phone', () => {
     await expect(page.getByTestId('app-update-password')).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
     const box = await page.getByTestId('app-update-confirm-submit').boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  });
+
+  test('the withdrawal of a waiting request fits, with a 44px button', async ({ page }) => {
+    await serve(page, 'withdrawable');
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.clock.install({ time: new Date('2026-12-11T03:00:00.000Z') });
+    await page.goto('/#/settings/update');
+    await expect(page.getByTestId('app-update-cancel')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const box = await page.getByTestId('app-update-cancel').boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
   });
 });

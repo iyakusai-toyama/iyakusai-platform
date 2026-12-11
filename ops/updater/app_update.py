@@ -9,6 +9,12 @@
   python3 app_update.py run       アプリが書いた依頼（state/updates/request.json）を受け取り、main の先頭へ更新する。
                                   始めと、1 件終えるたびに request.json を読み直し、残っていれば続けて処理する
 
+あとから足した働き（ファイルの version は 1 のまま。古い側は知らないキーを無視する。働きは available.json の
+true のキーで申告し、アプリはそれを見てボタンを出す。取り決めの §12）
+  - 2026-12-11 確認の依頼 refresh.json（画面の［今すぐ確かめる］）。refreshRequests（§13）
+  - 2026-12-11 依頼の取り上げを、request.json を自分だけの名前へ rename する 1 回の操作にした。アプリの取り消し
+    （request.json を消す）とどちらか一方だけが成功する。cancellable（§14）
+
 置き場所。本番では反映の道具（app-release.py・iyakusai_paths.py）と同じフォルダに置く。家の中の場所は iyakusai_paths.py が決める。
   依頼・状態・一覧   ~/app/state/updates/            コンテナの /data/updates/。アプリと分け合う
   記録              ~/.iyakusai/app-updates/        コンテナから書けない。history.jsonl・runs/<回>/・repo.git・run.lock
@@ -432,7 +438,10 @@ class Updater:
                 'updatable': ok, 'reason': '' if ok else why, 'changes': changes,
                 'rentalChanged': rental, 'swChanged': sw,
                 # この道具は画面の［今すぐ確かめる］（refresh.json）を受け取る（§13）。無い一覧の家では、画面はボタンを出さない
-                'refreshRequests': True}
+                'refreshRequests': True,
+                # この道具は依頼を rename で取り上げる＝アプリは、まだ取り上げていない依頼を取り消してよい（§14）。
+                # 無い一覧の家（この働きより前の道具）では、画面は取り消しを出さない
+                'cancellable': True}
 
     def refresh_available(self):
         """一覧を作り、反映の錠が待たずに取れたときだけ書く。見た main の先頭を返す（取れなければ None）。"""
@@ -497,7 +506,12 @@ class Updater:
 
     # -- 依頼の受け取り --
     def take_request(self):
-        """request.json を 1 つ受け取る。無ければ None。反映の錠を握って、写す → 状態を書く → state/ から消す。"""
+        """request.json を 1 つ受け取る。無ければ None。反映の錠を握って、取り上げる → 写す → 状態を書く → 取り上げたものを消す。
+
+        取り上げは、request.json を自分だけの名前（. で始まる）へ rename する 1 回の操作でする（2026-12-11 から）。
+        アプリの取り消しは request.json を消す 1 回の操作なので、同じ名前に対してどちらか一方だけが成功する：道具が先なら
+        取り消しは「見つからない」で断られ、アプリが先なら道具は何も見つけない（取り決めの §14）。それより前の道具は
+        読んでから消していたので、その間に消されると落ちて、状態が accepted のまま残った（だから cancellable を書かない）。"""
         cur, _ = self.current()
         with flocked(self.deploy_lock, LOCK_WAIT) as got:
             if not got:
@@ -506,8 +520,14 @@ class Updater:
             if fd is None:
                 return None
             try:
-                raw, problem = read_at(fd, 'request.json', MAX_REQUEST_BYTES)
-                if raw is None:
+                taken = f'.request.json.taken-{secrets.token_hex(4)}'
+                try:
+                    # リンクやフォルダでも、名前ごと動かす（先はたどらない）。中身は動かしたあとの名前で読む
+                    os.rename('request.json', taken, src_dir_fd=fd, dst_dir_fd=fd)
+                except FileNotFoundError:
+                    return None  # 依頼が無い（まだ書かれていない・アプリが取り消した）
+                raw, problem = read_at(fd, taken, MAX_REQUEST_BYTES)
+                if raw is None:  # 取り上げた名前はアプリが触らないので、ここへは来ない
                     return None
                 self.run_dir = self.new_run_dir()
                 copy = self.run_dir / 'request.json'
@@ -530,9 +550,9 @@ class Updater:
                     job.problem = problem
                 write_json_at(fd, 'status.json', job.status)
                 try:
-                    os.unlink('request.json', dir_fd=fd)
-                except OSError:  # フォルダなど。消せないものは名前を変えてよける（次の回が同じものを拾わない）
-                    os.rename('request.json', f'.request.json.rejected-{secrets.token_hex(4)}', src_dir_fd=fd, dst_dir_fd=fd)
+                    os.unlink(taken, dir_fd=fd)
+                except OSError as e:  # フォルダなど。取り上げた名前（. で始まる）のまま残す。次の回もアプリも拾わない
+                    self.log(f'取り上げた依頼を消せないので、{taken} のまま残しました（{e.strerror}）')
             finally:
                 os.close(fd)
         self.log(f'依頼を受け取りました: {job.status["requestId"]} commit {job.request["commit"]}'
