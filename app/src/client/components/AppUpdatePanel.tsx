@@ -36,6 +36,9 @@ import './app-update.css';
 const URL_UPDATE = '/api/app-update';
 const URL_CANCEL = '/api/app-update/cancel';
 
+/** Said on a screen whose request was withdrawn on another one. */
+const WITHDRAWN_ELSEWHERE = 'この依頼は取り消されました。本番の版は変わっていません。';
+
 /** A request still waiting after this long is said to be left (the host's tool takes one within seconds). */
 const PENDING_TOO_LONG_MS = 15 * 60_000;
 
@@ -116,17 +119,26 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     status !== null &&
     !running &&
     (status.requestId === following.id || (status.requestId === null && Date.parse(status.updatedAt) >= Date.parse(following.requestedAt) - 1000));
-  const inFlight = !!data?.installed && (pending !== null || running || (following !== null && !followed));
+  // The request followed here was withdrawn on another screen (another device or tab): no longer waited for.
+  const withdrawnElsewhere = following !== null && !!data?.installed && data.withdrawnId === following.id && pending === null && !running;
+  const waitingForHost = following !== null && !followed && !withdrawnElsewhere;
+  const inFlight = !!data?.installed && (pending !== null || running || waitingForHost);
   const ended = status?.phase === 'done' ? Date.parse(status.finishedAt ?? status.updatedAt) : NaN;
   const pageIsOld = ended > PAGE_LOADED_AT;
 
   // Followed until the host says how it ended, or for 15 minutes at most.
   useEffect(() => {
     if (!following) return;
-    const left = followed ? 0 : following.since + 15 * 60_000 - Date.now();
-    const timer = window.setTimeout(() => setFollowing(null), Math.max(0, left));
+    const left = followed || withdrawnElsewhere ? 0 : following.since + 15 * 60_000 - Date.now();
+    const timer = window.setTimeout(() => {
+      setFollowing(null);
+      if (withdrawnElsewhere) {
+        setSent(null);
+        setCancelled(WITHDRAWN_ELSEWHERE);
+      }
+    }, Math.max(0, left));
     return () => window.clearTimeout(timer);
-  }, [following, followed]);
+  }, [following, followed, withdrawnElsewhere]);
   // A check asked for ends when the host has written a new list (its time of check changed), or is given up.
   const checkedAt = data?.installed && data.available.state === 'ok' ? data.available.value.checkedAt : null;
   const checkDone = checking !== null && checkedAt !== null && checkedAt !== checking.before;
@@ -287,14 +299,14 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
               入れ替え中のため一時的に接続できません。10 秒ごとに読み込み直しています。
             </p>
           )}
-          {sent && (
+          {sent && !withdrawnElsewhere && (
             <p className="status ok" role="status" data-testid="app-update-sent">
               {sent}
             </p>
           )}
-          {cancelled && (
+          {(cancelled || withdrawnElsewhere) && (
             <p className="status ok" role="status" data-testid="app-update-cancelled">
-              {cancelled}
+              {cancelled ?? WITHDRAWN_ELSEWHERE}
             </p>
           )}
           {error && (
@@ -302,7 +314,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
               {error}
             </p>
           )}
-          <Progress status={status} pending={pending} pendingTooLong={pendingTooLong} following={following !== null && !followed} />
+          <Progress status={status} pending={pending} pendingTooLong={pendingTooLong} following={waitingForHost} />
           {pending && data.canCancel && (
             <div className="app-update-action">
               <button type="button" className="secondary" onClick={() => void cancel(pending.id)} disabled={cancelling || busy} data-testid="app-update-cancel">

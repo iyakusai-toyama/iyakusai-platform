@@ -61,7 +61,7 @@ const statusOf = (phase: string, o: Record<string, unknown> = {}) => ({
   },
 });
 
-type State = 'idle' | 'pending' | 'withdrawable' | 'left' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden' | 'checkable' | 'checking' | 'checked';
+type State = 'idle' | 'pending' | 'withdrawable' | 'left' | 'withdrawn' | 'deploying' | 'down' | 'done' | 'absent' | 'blocked' | 'forbidden' | 'checkable' | 'checking' | 'checked';
 type Sent = { path: string; body: Record<string, unknown> };
 
 /** A tiny stand-in for the server: the screen's answer follows `state.now`, set by the test. */
@@ -83,6 +83,7 @@ async function serve(page: Page, initial: State) {
       refreshBlocked: 'サーバーの道具が「今すぐ確かめる」にまだ対応していません（1 時間ごとに確かめています）。' as string | null,
       canCancel: false,
       cancelBlocked: null as string | null,
+      withdrawnId: null as string | null,
     };
     const waiting = { state: 'ok', value: { version: 1, id: REQUEST_ID, kind: 'update', commit: MAIN, requestedAt: '2026-12-11T03:00:05.000Z', requestedBy: { userId: 'iy-00000001', name: '合成 委員長' } } };
     const notTaken = '前の依頼を、サーバーの道具がまだ受け付けていません。';
@@ -102,6 +103,8 @@ async function serve(page: Page, initial: State) {
         return { ...base, request: waiting, blocked: notTaken, cancelBlocked: before };
       case 'withdrawable':
         return { ...base, available: available({ refreshRequests: true, cancellable: true }), request: waiting, blocked: notTaken, canCancel: true, refreshBlocked: '更新の依頼が進んでいます。終わるとサーバーの道具が確かめ直します。' };
+      case 'withdrawn':
+        return { ...base, canRequest: true, withdrawnId: REQUEST_ID };
       case 'left':
         return { ...base, readAt: '2026-12-11T03:20:10.000Z', request: waiting, blocked: notTaken, cancelBlocked: before };
       case 'deploying':
@@ -259,6 +262,22 @@ test('a master withdraws a request the host has not taken yet', async ({ page })
   expect(sent).toEqual([{ path: '/api/app-update/cancel', body: { id: REQUEST_ID } }]);
   await expect(page.getByTestId('app-update-progress')).toHaveCount(0);
   await expect(page.getByTestId('app-update-cancel')).toHaveCount(0);
+  await expect(page.getByTestId('app-update-start')).toBeVisible();
+});
+
+test('a request withdrawn on another screen ends the waiting here too', async ({ page }) => {
+  const { state } = await serve(page, 'idle');
+  await open(page);
+  await page.getByTestId('app-update-start').click();
+  await page.getByTestId('app-update-password').fill('合成のパスワード-0001');
+  await page.getByTestId('app-update-confirm-submit').click();
+  await expect(page.getByTestId('app-update-progress')).toContainText('bbbbbbb への更新を依頼しました');
+  // Another master withdrew it before the host took it: request.json is gone, and the server says which it was.
+  state.now = 'withdrawn';
+  await page.clock.fastForward(10_000);
+  await expect(page.getByTestId('app-update-cancelled')).toHaveText('この依頼は取り消されました。本番の版は変わっていません。');
+  await expect(page.getByTestId('app-update-sent')).toHaveCount(0);
+  await expect(page.getByTestId('app-update-progress')).toHaveCount(0);
   await expect(page.getByTestId('app-update-start')).toBeVisible();
 });
 

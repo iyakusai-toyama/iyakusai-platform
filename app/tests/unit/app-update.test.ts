@@ -296,6 +296,12 @@ describe('取り消し: withdrawing a request the host has not taken (§14)', ()
     // Neither the gap of a minute nor the wait for the host holds the button: the request is gone.
     expect(view).toMatchObject({ request: { state: 'missing' }, canRequest: true, canCancel: false, cancelBlocked: null });
     expect(() => s.cancel(id)).toThrow('取り消す依頼がありません');
+    // Another screen that follows this request is told it was withdrawn, for as long as a screen follows one.
+    expect(view.withdrawnId).toBe(id);
+    clock += APP_UPDATE_LIMITS.withdrawnShownMs - 1;
+    expect(s.view().withdrawnId).toBe(id);
+    clock += 1;
+    expect(s.view().withdrawnId).toBeNull();
   });
 
   it('withdraws a request this process did not write (another press, or one from before a restart)', () => {

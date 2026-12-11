@@ -300,6 +300,8 @@ export class AppUpdateService {
   private sent: { id: string; at: number } | null = null;
   /** When this process last wrote refresh.json (the gap between them). */
   private refreshSent: number | null = null;
+  /** The last request this process withdrew (another screen that is following it is told so for a while). */
+  private withdrawn: { id: string; at: number } | null = null;
 
   constructor(options: AppUpdateServiceOptions) {
     this.dir = options.dir;
@@ -340,6 +342,7 @@ export class AppUpdateService {
       refreshBlocked,
       canCancel: s.request.state === 'ok' && cancelBlocked === null,
       cancelBlocked,
+      withdrawnId: this.withdrawn && now - this.withdrawn.at < APP_UPDATE_LIMITS.withdrawnShownMs ? this.withdrawn.id : null,
     };
   }
 
@@ -423,6 +426,7 @@ export class AppUpdateService {
     }
     // The press it answered no longer holds the button (the gap and the wait for the host are about that request).
     if (this.sent?.id === id) this.sent = null;
+    this.withdrawn = { id, at: now };
     return this.respond(this.snapshot(), now);
   }
 }

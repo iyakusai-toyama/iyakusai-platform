@@ -288,7 +288,9 @@ describe('取り消し: withdrawing a waiting request (§14)', () => {
     expect(seen.json).toMatchObject({ canCancel: true, cancelBlocked: null, request: { state: 'ok', value: { id: ID } } });
     const ok = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID });
     expect(ok.status).toBe(200);
-    expect(ok.json).toMatchObject({ request: { state: 'missing' }, canCancel: false, canRequest: true });
+    expect(ok.json).toMatchObject({ request: { state: 'missing' }, canCancel: false, canRequest: true, withdrawnId: ID });
+    // Another screen reading now is told which request was withdrawn.
+    expect((await call(chair.sessionToken, 'GET', '/api/app-update')).json.withdrawnId).toBe(ID);
     expect(existsSync(requestFile())).toBe(false);
     const again = await call(chair.sessionToken, 'POST', '/api/app-update/cancel', { id: ID });
     expect(again.status).toBe(409);
