@@ -1,7 +1,7 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
-// 立替精算の申請 on a phone (2026-12-12, 見直し R6): the year's closing and the payday in one line at the top, the
+// 立替精算の申請 on a phone (2026-12-12, 見直し R6): the year's closing in one line at the top (no payday), the
 // receipts first (the camera on a touch screen) with small pictures, and 返金先 registered or changed inside the form —
 // the claim typed so far stays, and a refused 返金先 sends nothing. The single-entry book (版 '2', as in production),
 // 返金先と総合振込 (claims-refund) switched on for this file and off again after it. Every name and number is synthetic.
@@ -11,7 +11,7 @@ test.use({ server: 'ledger' });
 // A 1×1 PNG for the receipts.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const RUN = Date.now().toString(36);
-const RULE = '12/31 までに払った分は 12/31 までに申請・返金は毎月 15 日ごろにまとめて';
+const RULE = '12/31 までに払った分は 12/31 までに申請';
 
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
