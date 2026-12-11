@@ -194,3 +194,24 @@ test('someone who is not a master never sees the part', async ({ page }) => {
   await expect(page.getByTestId('settings-section-update')).toHaveCount(0);
   await expect(page.getByTestId('app-update')).toHaveCount(0);
 });
+
+test.describe('on a phone', () => {
+  // A touch screen: the app's controls are 44px there (styles.css, pointer: coarse).
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('the part and its confirmation fit without a sideways scroll, with a 44px button', async ({ page }) => {
+    await serve(page, 'idle');
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.clock.install({ time: new Date('2026-12-11T03:00:00.000Z') });
+    await page.goto('/#/settings/update');
+    await expect(page.getByTestId('app-update-current')).toBeVisible();
+    await expect(page.getByRole('link', { name: '← 設定の一覧' })).toBeVisible();
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBeLessThanOrEqual(0);
+    await page.getByTestId('app-update-start').click();
+    await expect(page.getByTestId('app-update-password')).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(0);
+    const box = await page.getByTestId('app-update-confirm-submit').boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  });
+});
