@@ -114,6 +114,11 @@ export interface ServerConfig {
   emailLogin: { mailboxId: string } | null;
   /** Discord login only: key of the Bot's read-only data source (SMM_BOT_DATASOURCE_KEY_FILE), or null for no such route. */
   botDatasourceKey: Buffer | null;
+  /**
+   * Discord login only: the folder of the sign-in provider's keys and client secrets (SMM_OIDC_DIR, 2026-12-12,
+   * src/server/oidc/secrets.ts). Unset: the provider is off (its clients and the website's roles can still be set).
+   */
+  oidcDir: string | null;
   /** Account production only: a missing mail data file may be seeded with the synthetic sample. */
   allowSampleSeed: boolean;
 }
@@ -418,6 +423,8 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
   if (mode !== 'discord' && env.SMM_DISCORD_AUTH_CONFIG !== undefined) throw new ConfigError('SMM_DISCORD_AUTH_CONFIG は SMM_AUTH_MODE=discord でのみ指定できます。');
   if (mode !== 'discord' && env.SMM_BOT_DATASOURCE_KEY_FILE !== undefined) throw new ConfigError('SMM_BOT_DATASOURCE_KEY_FILE は SMM_AUTH_MODE=discord でのみ指定できます。');
   if (mode !== 'discord' && env.SMM_EMAIL_LOGIN_FROM !== undefined) throw new ConfigError('SMM_EMAIL_LOGIN_FROM は SMM_AUTH_MODE=discord でのみ指定できます。');
+  if (mode !== 'discord' && env.SMM_OIDC_DIR !== undefined) throw new ConfigError('SMM_OIDC_DIR は SMM_AUTH_MODE=discord でのみ指定できます。');
+  if (env.SMM_OIDC_DIR === '') throw new ConfigError('SMM_OIDC_DIR には発行元の鍵のフォルダを指定してください。');
   const mailbox = parseMailboxConfig(env, mode === 'discord');
   if (mode !== 'account') {
     const stray = ACCOUNT_VARS.filter((name) => env[name] !== undefined);
@@ -443,6 +450,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       mailbox,
       emailLogin: null,
       botDatasourceKey: null,
+      oidcDir: null,
       allowSampleSeed: true,
     };
   }
@@ -471,6 +479,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       mailbox,
       emailLogin: parseEmailLogin(env.SMM_EMAIL_LOGIN_FROM, mailbox),
       botDatasourceKey: parseBotDatasourceKey(env, [discord.pepper, discord.bridgeKey, tasks.mode === 'on' ? tasks.key : null, mailbox?.ingestKey, rental.mode === 'on' ? rental.driveSyncKey : null]),
+      oidcDir: env.SMM_OIDC_DIR ? resolve(env.SMM_OIDC_DIR) : null,
       allowSampleSeed: false,
     };
   }
@@ -492,6 +501,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       mailbox,
       emailLogin: null,
       botDatasourceKey: null,
+      oidcDir: null,
       allowSampleSeed: seed === 'synthetic-trial',
     };
   }
@@ -517,6 +527,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
     mailbox,
     emailLogin: null,
     botDatasourceKey: null,
+    oidcDir: null,
     allowSampleSeed: true,
   };
 }

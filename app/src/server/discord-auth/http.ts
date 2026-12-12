@@ -13,6 +13,7 @@ import { loggableLoginId, type LoginAudit } from './audit.js';
 import { attachRegistrationIssuer, BULK_ISSUER_PATH, ISSUER_PATH } from './bot-host.js';
 import type { DiscordAuthConfig } from './config.js';
 import type { NameRoster } from './names.js';
+import type { OidcRuntime } from '../oidc/runtime.js';
 import { installMfaRoutes, MFA_DEVICE_COOKIE, MFA_LOGIN_COOKIE } from './mfa-http.js';
 import type { MfaLoginRequired } from '../../shared/mfa.js';
 import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, MfaRequiredError, OwnEmailError, type RelyingParty, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
@@ -52,6 +53,8 @@ export interface DiscordAuthRuntime {
   audit?: LoginAudit;
   /** null only in tests on loopback. */
   publicOrigin: string | null;
+  /** The sign-in provider for other sites (2026-12-12, src/server/oidc/); absent in tests that do not use it. */
+  oidc?: OidcRuntime;
   publicHost: string | null;
   trustedProxies: ReadonlySet<string>;
 }
@@ -85,7 +88,7 @@ function rawHeaderValues(request: FastifyRequest, name: string): string[] {
   return values;
 }
 
-function singleCookie(request: FastifyRequest, name: string): string | null {
+export function singleCookie(request: FastifyRequest, name: string): string | null {
   const found = rawHeaderValues(request, 'cookie')
     .flatMap((h) => h.split(';'))
     .map((p) => p.trim())
@@ -652,6 +655,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
         name: e.account ? (nameOf.get(e.account) ?? null) : null,
         client: e.client,
         reason: e.reason ?? null,
+        site: e.site ?? null,
       })),
       days: ACTIVITY_DAYS,
       limits: {
@@ -798,6 +802,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     currentUser: (request: FastifyRequest): User | null => users.get(request)?.user ?? null,
     /** The request came through a trusted reverse proxy (by the socket address, never a forwarded header). */
     fromTrustedProxy,
+    /** The client address as the sign-in limits count it (the proxy's X-Forwarded-For, an IPv6 /64). */
+    clientKey,
     /** This request's sign-in (session key, password time, Discord ID); server-side only. */
     currentSession: (request: FastifyRequest): SessionIdentity | null => users.get(request)?.identity ?? null,
     /** Discord ID of an active account, from stored data (never for authorization by itself). */

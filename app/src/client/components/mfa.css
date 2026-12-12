@@ -14,3 +14,10 @@
 .second-factor { display: grid; gap: 10px; }
 .second-factor > button { justify-self: start; min-width: 12em; }
 .second-factor h2 { margin: 0; }
+/* ほかのサイトのログイン (2026-12-12): the consent page, the website's roles and the registered sites. */
+.oidc-consent .oidc-target { font-size: 17px; }
+.site-roles, .oidc-clients { display: grid; gap: 10px; max-width: 720px; }
+.site-roles-list, .oidc-client-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.site-roles-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.oidc-client-list li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.oidc-client-list li button { justify-self: start; }

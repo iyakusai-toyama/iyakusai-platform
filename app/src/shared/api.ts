@@ -169,7 +169,10 @@ export type LoginEventKind =
   | 'mfa_asked'
   | 'mfa_failed'
   | 'mfa_ok'
-  | 'mfa_changed';
+  | 'mfa_changed'
+  // Sign-ins to another site through this app (2026-12-12).
+  | 'oidc_ok'
+  | 'oidc_refused';
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {
@@ -196,6 +199,8 @@ export interface LoginActivityResponse {
     name: string | null;
     client: string | null;
     reason: string | null;
+    /** The site signed in to through this app (2026-12-12), its client ID; absent from older servers. */
+    site?: string | null;
   }[];
   days: number;
   limits: { accountTriesPer10Min: number; accountFailuresPerDay: number; clientFailures: number; clientWindowMinutes: number };

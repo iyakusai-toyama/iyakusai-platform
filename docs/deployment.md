@@ -93,6 +93,7 @@ services:
 | `SMM_MAIL_DIR`・`SMM_MAIL_CONFIG` | 委員会のメールの保存先と設定（[mail.md](mail.md)）。2 つ一緒に設定する。連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板の保存ファイル（`*.sqlite3`、起動のときに作る）も `SMM_MAIL_DIR` に置く |
 | `SMM_BOT_DATASOURCE_KEY_FILE` | Bot のデータソースの鍵（[contracts/bot-datasource.md](contracts/bot-datasource.md)）。部局の表の口 `GET /v1/bot/org`（同じ鍵・部署の割り振りが動いているときだけ）にも使う。無ければどちらの口も無い |
 | `SMM_EMAIL_LOGIN_FROM` | メールでのログイン（[app/docs/email-login.md](../app/docs/email-login.md)）。ログインコードを送る受信箱の `id`（`mailbox.json` の `send.mailboxes` にあるもの）。無ければメールでのログインは無効（アドレスの登録だけはできる）。有効にする前に、収集の GAS（`gas/mail/collect_mail.gs`）を 2026-11-30 以降の版に入れ替える |
+| `SMM_OIDC_DIR` | ほかのサイトがこのアプリのアカウントでログインするための発行元（OpenID Connect、[app/docs/oidc.md](../app/docs/oidc.md)）の鍵のフォルダ。署名の鍵（`signing/<kid>.pem` と `signing/active`）・`subject.key`・クライアントの秘密（`clients/<id>.secret`）を `scripts/oidc-keys.mjs` で作り、機械の秘密の置き場に置いて読み取り専用でマウントする。無ければ発行元は無効（クライアントの登録と Web サイトの役割の設定だけはできる）。鍵が使えないときは起動しない |
 | `SMM_CALENDAR_ICAL` | 予定の取り込み用 URL（iCal）。`on`・`off` のどちらかで、未設定なら demo だけ `on`、ほかは `off`。それ以外の値では起動しない。`on` にするときは、前段のプロキシで `/api/calendar/ical/<トークン>.ics` をブラウザ向けの認証の外で統合アプリへ通し、URL にトークンが入るので、プロキシのアクセスログの保存期間と見られる人を決める |
 | `SMM_ASSISTANT_MODE` | `on` で Bot タブを使う（[contracts/bot-front.md](contracts/bot-front.md)）。既定 `off` |
 | `SMM_TEMPORARY_STAFF_RANGE` | 当日だけの臨時スタッフの番号の範囲（`先頭-末尾`、8 桁ずつ、両端を含む）。実在の学籍番号と重ならない範囲を選ぶ。**初めの値**で、マスター管理者が設定 →「登録と臨時スタッフ」で番号帯を一度保存したあとは使わない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。**アカウントのファイルに臨時スタッフがいるのに、効いている番号帯（画面で保存したもの、無ければこの値）から外れると、起動しない** |

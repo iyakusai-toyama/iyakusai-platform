@@ -11,7 +11,8 @@ import { installAccount, type AccountRuntime } from '../account/http.js';
 import { registerDepartmentRoleRoutes } from '../discord-auth/department-roles-routes.js';
 import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js';
 import { registerAuthSettingsRoutes } from '../discord-auth/auth-settings-routes.js';
-import { installDiscordAuth, type DiscordAuthRuntime } from '../discord-auth/http.js';
+import { installDiscordAuth, singleCookie, type DiscordAuthRuntime } from '../discord-auth/http.js';
+import { OIDC_CONSENT_PATH, OIDC_SERVER_PATHS, registerOidcRoutes } from '../oidc/routes.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -468,10 +469,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       BOT_WATCH_PATH,
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
+      // The sign-in provider's token and userinfo (2026-12-12): from a client's server, authenticated there; 404 while off.
+      ...OIDC_SERVER_PATHS,
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.
     discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
+    const oidc = options.discord!.oidc;
+    if (oidc) {
+      const api = discordApi;
+      registerOidcRoutes(app, {
+        ...oidc,
+        service: options.discord!.service,
+        nameOf: (uid) => options.discord!.names.nameOf(uid),
+        identityOf: (request) => api.currentSession(request),
+        clientKey: (request) => api.clientKey(request),
+        singleCookie,
+        audit: options.discord!.audit,
+      });
+    }
   } else {
     // Every request (including reads and static files) must address the loopback
     // server by a loopback name, so a DNS-rebinding origin cannot reach the API at all.
@@ -1198,9 +1214,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await app.register(fastifyStatic, { root: options.staticDir, index: 'index.html' });
     // Sign-in and first registration (the link in the registration DM) open the same screen. The bank sends the browser
     // back to /bank/callback with the one-time code in the query: the same screen, never stored (bank/routes.ts).
-    for (const path of ['/register', '/login', '/card', BANK_CALLBACK_PATH]) app.get(path, async (_request, reply) => {
-      if (path === '/card' || path === BANK_CALLBACK_PATH) reply.header('Cache-Control', 'no-store');
-      return reply.sendFile('index.html');
+    // The sign-in provider's consent page (2026-12-12) opens the same screen too.
+    for (const path of ['/register', '/login', '/card', BANK_CALLBACK_PATH, OIDC_CONSENT_PATH]) app.get(path, async (_request, reply) => {
+      if (path === '/card' || path === BANK_CALLBACK_PATH || path === OIDC_CONSENT_PATH) reply.header('Cache-Control', 'no-store');
+      // The consent page keeps its no-store (the static files' own header would replace it).
+      return path === OIDC_CONSENT_PATH ? reply.sendFile('index.html', { cacheControl: false }) : reply.sendFile('index.html');
     });
   }
 

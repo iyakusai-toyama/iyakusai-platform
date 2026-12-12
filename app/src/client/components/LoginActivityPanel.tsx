@@ -22,6 +22,8 @@ const KIND: Record<LoginEventKind, string> = {
   mfa_failed: '2 段目の誤り',
   mfa_ok: '2 段目の確認',
   mfa_changed: '2 段目の変更',
+  oidc_ok: 'ほかのサイトへのログイン',
+  oidc_refused: 'ほかのサイトへのログインを断った',
 };
 
 const REASON: Record<string, string> = {
@@ -158,6 +160,7 @@ export function LoginActivityPanel() {
                       <td>
                         {KIND[e.kind] ?? e.kind}
                         {e.reason && <small>（{REASON[e.reason] ?? e.reason}）</small>}
+                        {e.site && <small>（サイト：{e.site}）</small>}
                       </td>
                       <td>{e.loginId ?? '—'}</td>
                       <td>{e.account ? `${e.name ?? ''} ${e.account}`.trim() : '—'}</td>

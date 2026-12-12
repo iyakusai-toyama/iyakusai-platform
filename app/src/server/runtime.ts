@@ -44,6 +44,7 @@ import { AuthSettings } from './discord-auth/auth-settings.js';
 import { applyRestoreMasterRequest } from './discord-auth/restore-master.js';
 import { NameRoster, StudentIdRoster } from './discord-auth/names.js';
 import { DiscordAccountService, normalizeStudentId } from './discord-auth/service.js';
+import { createOidcRuntime } from './oidc/runtime.js';
 import { AccountStore } from './discord-auth/store.js';
 import { seedRentalDemo } from './rental/seed.js';
 import { CommitteeAddresses } from './mailbox/addresses.js';
@@ -213,7 +214,16 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // Real names (2026-12-07): member-names.json next to the account file once a master saved one on the settings screen,
     // else the roster file namesFile (also while member-names.json cannot be read; the screen says why).
     const names = NameRoster.besideAccounts(d.stateFile, d.namesFile);
-    discord = { service, store: accountStore, config: d, names, audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies };
+    // The sign-in provider for other sites (2026-12-12): its clients and the website's roles beside the account file, and
+    // the provider itself when SMM_OIDC_DIR gives its keys (keys that cannot be used refuse the start).
+    let oidc;
+    try {
+      oidc = createOidcRuntime({ stateFile: d.stateFile, oidcDir: config.oidcDir, issuer: config.auth.publicOrigin, names });
+    } catch (err) {
+      if (err instanceof ConfigError) refuse(err.message);
+      throw err;
+    }
+    discord = { service, store: accountStore, config: d, names, audit, publicOrigin: config.auth.publicOrigin, publicHost: config.auth.publicHost, trustedProxies: config.auth.trustedProxies, oidc };
   }
 
   // Task gateway: links and pending case->task operations live in their own file.
