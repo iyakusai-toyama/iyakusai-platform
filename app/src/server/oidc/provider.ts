@@ -22,7 +22,7 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 const REQUEST_MS = 10 * 60_000;
 const CODE_MS = 60_000;
 const TOKEN_SECONDS = 300;
-/** Requests kept at most (a few hundred bytes each). */
+/** Requests kept at most (a few KB each at the most, with state, nonce and the redirect URI at their limits: tens of MB). */
 const MAX_PENDING = 10_000;
 /**
  * Requests one client address keeps at most: a new one replaces its oldest. Generous, since a campus network shares one
@@ -30,6 +30,16 @@ const MAX_PENDING = 10_000;
  * someone with many addresses pushes out their own requests before anyone else's.
  */
 const MAX_PENDING_PER_CLIENT = 200;
+
+/**
+ * The bucket a request's cap counts by: the limiters' client key, with an IPv6 /64 widened to its /48 (review) — someone
+ * with a whole /48 gets one bucket here, not 65,536.
+ */
+export function pendingBucket(clientKey: string | null): string {
+  if (!clientKey) return 'unknown';
+  const v6 = /^([0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}):[0-9a-f]{4}::\/64$/.exec(clientKey);
+  return v6 ? `${v6[1]}::/48` : clientKey;
+}
 const REQUEST_ID = /^oa_[a-f0-9]{32}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
@@ -103,6 +113,8 @@ export function signJwt(payload: Record<string, unknown>, key: SigningKey): stri
 
 export class OidcProvider {
   private readonly requests = new Map<string, PendingRequest>();
+  /** bucket -> its requests' IDs, oldest first (so a cap or an eviction never walks the whole table). */
+  private readonly byOwner = new Map<string, string[]>();
   private readonly codes = new Map<string, IssuedCode>();
   /** Codes already presented, for 10 minutes: a second use is refused and ends the access token the first gave. */
   private readonly usedCodes = new Map<string, { tokenHash: string | null; until: number }>();
@@ -133,12 +145,40 @@ export class OidcProvider {
     return createHmac('sha256', this.memoryKey).update(`${kind}\u0000${value}`).digest('hex');
   }
 
+  /**
+   * Drops what expired. Every kind lives a fixed time and a Map keeps insertion order, so each walk stops at the first
+   * one still alive (review: no pass over the whole table per request).
+   */
   private prune(): void {
     const now = this.now();
-    for (const [k, v] of this.requests) if (v.expiresAt <= now) this.requests.delete(k);
-    for (const [k, v] of this.codes) if (v.expiresAt <= now) this.codes.delete(k);
-    for (const [k, v] of this.usedCodes) if (v.until <= now) this.usedCodes.delete(k);
-    for (const [k, v] of this.tokens) if (v.expiresAt <= now) this.tokens.delete(k);
+    for (const [k, v] of this.requests) {
+      if (v.expiresAt > now) break;
+      this.dropRequest(k);
+    }
+    for (const [k, v] of this.codes) {
+      if (v.expiresAt > now) break;
+      this.codes.delete(k);
+    }
+    for (const [k, v] of this.usedCodes) {
+      if (v.until > now) break;
+      this.usedCodes.delete(k);
+    }
+    for (const [k, v] of this.tokens) {
+      if (v.expiresAt > now) break;
+      this.tokens.delete(k);
+    }
+  }
+
+  /** Removes a request and its place in its bucket's list. */
+  private dropRequest(id: string): void {
+    const request = this.requests.get(id);
+    if (!request) return;
+    this.requests.delete(id);
+    const list = this.byOwner.get(request.owner);
+    if (!list) return;
+    const at = list.indexOf(id);
+    if (at >= 0) list.splice(at, 1);
+    if (list.length === 0) this.byOwner.delete(request.owner);
   }
 
   discovery(): Record<string, unknown> {
@@ -207,9 +247,14 @@ export class OidcProvider {
     this.prune();
     // Never refused for being many (review): the address's oldest make room; when the table is full, the oldest of the
     // address that holds the most.
-    const ownerKey = owner ?? 'unknown';
-    const mine = [...this.requests].filter(([, r]) => r.owner === ownerKey);
-    while (mine.length >= MAX_PENDING_PER_CLIENT) this.requests.delete(mine.shift()![0]);
+    const ownerKey = pendingBucket(owner);
+    const mine = this.byOwner.get(ownerKey);
+    while (mine && mine.length >= MAX_PENDING_PER_CLIENT) {
+      const oldest = mine[0]!;
+      this.dropRequest(oldest);
+      // An ID the table no longer has leaves the list too, so this always moves on.
+      if (mine[0] === oldest) mine.shift();
+    }
     if (this.requests.size >= MAX_PENDING) this.evictFromLargest();
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
@@ -228,20 +273,20 @@ export class OidcProvider {
       createdAt: now,
       expiresAt: now + REQUEST_MS,
     });
+    const list = this.byOwner.get(ownerKey);
+    if (list) list.push(requestId);
+    else this.byOwner.set(ownerKey, [requestId]);
     return { kind: 'consent', requestId, binding };
   }
 
   /** Makes room in a full table: the oldest request of the address that holds the most. */
   private evictFromLargest(): void {
-    const counts = new Map<string, number>();
-    for (const r of this.requests.values()) counts.set(r.owner, (counts.get(r.owner) ?? 0) + 1);
-    const largest = [...counts].sort((x, y) => y[1] - x[1])[0]?.[0];
-    for (const [id, r] of this.requests) {
-      if (r.owner === largest) {
-        this.requests.delete(id);
-        return;
-      }
-    }
+    let largest: string[] | null = null;
+    for (const list of this.byOwner.values()) if (!largest || list.length > largest.length) largest = list;
+    const oldest = largest?.[0];
+    if (oldest === undefined) return;
+    this.dropRequest(oldest);
+    if (largest![0] === oldest) largest!.shift();
   }
 
   private withParams(uri: string, params: Record<string, string>): string {
@@ -258,7 +303,7 @@ export class OidcProvider {
     const client = this.o.clients.enabled(request.clientId);
     // The client was turned off or its redirect URI removed meanwhile: nothing goes back.
     if (!client || !client.redirectUris.includes(request.redirectUri)) {
-      this.requests.delete(requestId);
+      this.dropRequest(requestId);
       throw new OidcRequestError('no_request');
     }
     return { request, client };
@@ -304,7 +349,7 @@ export class OidcProvider {
     if (this.refusalOf(identity, client)) throw new OidcRequestError('refused', client.id);
     const fresh = this.freshness(identity, request);
     if (!fresh.password || !fresh.mfa || identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
-    this.requests.delete(requestId);
+    this.dropRequest(requestId);
     const role = client.roles === 'site' ? this.o.siteRoles.roleOf(identity.discordUserId) : null;
     const name = this.o.nameOf(identity);
     const claims: Record<string, unknown> = {
@@ -326,7 +371,7 @@ export class OidcProvider {
   /** The member goes back without signing in (or is refused): access_denied to the client. */
   deny(requestId: string, binding: string | null): { redirect: string } {
     const { request } = this.requestOf(requestId, binding);
-    this.requests.delete(requestId);
+    this.dropRequest(requestId);
     return { redirect: this.withParams(request.redirectUri, { error: 'access_denied', error_description: 'The member did not sign in, or may not use this site.', state: request.state, iss: this.o.issuer }) };
   }
 

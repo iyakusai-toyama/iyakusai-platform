@@ -157,7 +157,7 @@ describe('the second factor over HTTP', () => {
     expect((await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000001', password: PASSWORD, confirmed: true } })).status).toBe(403);
   });
 
-  it('lets an access administrator remove a member\'s lost second factor, with the in-person check ticked', async () => {
+  it('lets an access administrator remove a member\'s lost second factor, with the check that the request is their own ticked', async () => {
     await build();
     const { cookie: memberCookie } = await enrolled();
     const chair = await ctx.service.login({ loginId: '21110001', password: PASSWORD });
