@@ -2,6 +2,13 @@
    On a PC the cards stand in a row; on a phone each is one line (name, balance, ›), so that 現金's form below stays
    near the top: at the safe the form is what is used. */
 .money-accounts-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 0 0 8px; padding: 0; list-style: none; }
+/* The groups (2026-12-12, accountGroups.ts): 現金 on a row of its own, then each bank under its name. Every card has
+   the same width, the groups' columns lined up: wider (has-stmt, on every group) as soon as one card shows a
+   statement, since such a card holds more; the 弥生 name shows small under a 表示名. */
+.money-accounts-cards.has-stmt { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.money-accounts-group + .money-accounts-group { margin-top: 14px; }
+.money-accounts-group-head { margin: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.money-accounts-formal { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .money-accounts-card a { display: grid; gap: 2px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; }
 .money-accounts-card a:hover { border-color: var(--blue); box-shadow: 0 1px 3px var(--shadow-soft); }
 .money-accounts-card a:hover .money-accounts-go { text-decoration: underline; }
@@ -13,7 +20,9 @@
 .money-accounts .cash { margin-top: 8px; }
 
 @media (max-width: 600px) {
-  .money-accounts-cards { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--line); }
+  .money-accounts-cards, .money-accounts-cards.has-stmt { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--line); }
+  /* One line a card on a phone (name, balance, ›): the 弥生 name under a 表示名 is left to the PC. */
+  .money-accounts-formal { display: none; }
   .money-accounts-card a { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
   .money-accounts-card a:hover { box-shadow: none; }
   .money-accounts-amount { font-size: 1rem; }
