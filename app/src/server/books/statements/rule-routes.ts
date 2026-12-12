@@ -102,8 +102,8 @@ export function registerStatementRuleRoutes(app: FastifyInstance, ctx: BooksRout
     }
     if (b.categoryId) {
       const a = ctx.store.account(b.categoryId);
-      // 収入 for money in, 支出 for money out, or 預り金・仮受金 either way (#276).
-      if (!a || !ruleCategoryFits(a, b.direction)) fail('categoryId', `${b.direction === 'in' ? '入金の行には収入' : '出金の行には支出'}の科目か、預り金・仮受金を選んでください。`);
+      // 収入 for money in, 支出 for money out, or 預り金・仮受金・仮払金 either way (#276・#279).
+      if (!a || !ruleCategoryFits(a, b.direction)) fail('categoryId', `${b.direction === 'in' ? '入金の行には収入' : '出金の行には支出'}の科目か、預り金・仮受金・仮払金を選んでください。`);
       if (a!.active !== 1) fail('categoryId', '無効の科目は選べません。科目の設定で有効に戻してください。');
     }
     if (!b.categoryId && !counterparty && !department) fail('categoryId', '候補に出す科目・相手先・部局のどれかを入力してください。');

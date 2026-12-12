@@ -309,7 +309,13 @@ describe('明細のルール (A-4b)', () => {
     expect(other.status).toBe(201);
     const wrong = await d.call(EDITOR, 'POST', RULES, d.rule({ name: 'ほかの負債', text: 'ｺﾞｳｾｲ', direction: 'in', categoryId: idOf(d.books, '合成の負債') }));
     expect(wrong.status).toBe(422);
-    expect(wrong.json.message).toContain('預り金・仮受金');
+    expect(wrong.json.message).toContain('預り金・仮受金・仮払金');
+    // 仮払金 (#279), an 資産 that carries no 収支 either: taken for money out and for what came back.
+    const advance = await d.call(EDITOR, 'POST', '/api/books/accounts', { account: { name: '仮払金', sub: '合成', kind: 'asset', group: 'その他の資産', money: false, label: '', taxClass: '対象外', active: true } });
+    expect(advance.status).toBe(201);
+    const advanceId = d.books.accounts().find((a) => a.name === '仮払金' && a.sub === '合成')!.id;
+    expect((await d.call(EDITOR, 'POST', RULES, d.rule({ name: '合成の仮払', text: 'ｶﾘﾊﾞﾗｲ', direction: 'out', categoryId: advanceId }))).status).toBe(201);
+    expect((await d.call(EDITOR, 'POST', RULES, d.rule({ name: '合成の仮払の戻り', text: 'ｶﾘﾊﾞﾗｲ ﾓﾄﾞﾘ', direction: 'in', categoryId: advanceId }))).status).toBe(201);
     const [taken, back] = (await d.importInto(
       d.bank,
       statementFrom(moneyBalance(d.ledger, d.bank, '2026-08-09'), [

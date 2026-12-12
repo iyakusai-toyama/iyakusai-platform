@@ -4,6 +4,7 @@
 // The design: _目録/設計/会計の使いやすさ見直し_20261211/見直し_v1.md §5.3 (a) (the committee's drive).
 
 import { yen } from './books.js';
+import { isSuspenseAccount } from './books-ledger.js';
 import { PAYMENT_LIMITS, parseStatementAmount, readStatementRow, type StatementRowInput } from './payments.js';
 
 /**
@@ -448,17 +449,12 @@ export const STATEMENT_RULE_LIMITS = { name: 60, note: 200, text: PAYMENT_LIMITS
 export const STATEMENT_RULE_ID = /^sr_[0-9a-f]{16}$/;
 
 /**
- * 預り金・仮受金 (#276, 2026-12-12): a 負債 of one of those names, not a money account — money that is not the
- * committee's income, taken in (money in) and handed back (money out). The same rule as shared/books-ledger.ts
- * isHeldAccount on main; this branch does not have it yet, so it is written here under another name: use isHeldAccount
- * once main is merged in.
+ * Whether a 科目 can be what a line of this way is registered with: 収入 for money in, 支出 for money out, or, either
+ * way, one that carries no 収支 (預り金・仮受金 #276, 仮払金 #279: shared/books-ledger.ts isSuspenseAccount), as a
+ * transaction of 記帳 takes them.
  */
-export const isRuleHeldCategory = (a: { name: string; kind: string; money: number | boolean } | null | undefined): boolean =>
-  !!a && a.kind === 'liability' && a.money !== 1 && a.money !== true && (a.name === '預り金' || a.name === '仮受金');
-
-/** Whether a 科目 can be what a line of this way is registered with: 収入 for money in, 支出 for money out, or 預り. */
 export const ruleCategoryFits = (a: { name: string; kind: string; money: number | boolean } | null | undefined, direction: 'in' | 'out'): boolean =>
-  !!a && a.money !== 1 && a.money !== true && (a.kind === (direction === 'in' ? 'income' : 'expense') || isRuleHeldCategory(a));
+  !!a && a.money !== 1 && a.money !== true && (a.kind === (direction === 'in' ? 'income' : 'expense') || isSuspenseAccount(a));
 
 /** A rule's words as kept: read as a statement's 摘要 is (NFKC, spaces folded), so what is shown is what was matched. */
 export const normalizeRuleText = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();

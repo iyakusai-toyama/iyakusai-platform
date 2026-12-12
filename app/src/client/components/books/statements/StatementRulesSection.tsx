@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, type AccountView, type BooksMe } from '../../../../shared/books';
+import { isSuspenseAccount } from '../../../../shared/books-ledger';
 import {
-  isRuleHeldCategory,
   ruleCategoryFits,
   STATEMENT_RULE_LIMITS,
   STATEMENT_RULE_MATCH_LABELS,
@@ -140,8 +140,8 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
   const kind = input.direction === 'in' ? 'income' : 'expense';
   const fits = (a: AccountView) => ruleCategoryFits(a, input.direction) && (a.active || a.id === input.categoryId);
   const categories = accounts.filter((a) => fits(a) && a.kind === kind);
-  // 預り金・仮受金 (#276): money that is not the committee's income, either way.
-  const held = accounts.filter((a) => fits(a) && isRuleHeldCategory(a));
+  // 預り金・仮受金 (#276) and 仮払金 (#279): money that carries no 収支, either way.
+  const held = accounts.filter((a) => fits(a) && isSuspenseAccount(a));
   const banks = accounts.filter((a) => a.money && (a.active || a.id === input.accountId));
   const run = async (fn: () => Promise<string>) => {
     if (busy) return;
@@ -232,7 +232,7 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
               ))}
             </optgroup>
             {held.length > 0 && (
-              <optgroup label="預り金・仮受金（収支に入らない）">
+              <optgroup label="預り金・仮受金・仮払金（収支に入らない）">
                 {held.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.active ? a.title : `${a.title}（無効）`}
