@@ -268,6 +268,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         moneyYen: s.moneyYen,
         receivableYen: s.receivableYen,
         prepaidYen: s.prepaidYen,
+        advanceYen: s.advanceYen,
         assetsYen: s.assetsYen,
         payableYen: s.payableYen,
         deferredYen: s.deferredYen,
@@ -276,6 +277,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         netYen: s.netYen,
         byAccount: s.byAccount,
         byHeld: s.byHeld,
+        byAdvance: s.byAdvance,
         check: { fiscalYear: c.fiscalYear, from: c.from, to: c.to, netStartYen: c.netStartYen, netEndYen: c.netEndYen, surplusYen: c.surplusYen, differenceYen: c.differenceYen, openingsAddedYen: c.openingsAddedYen, unexplainedYen: c.unexplainedYen },
       };
     });

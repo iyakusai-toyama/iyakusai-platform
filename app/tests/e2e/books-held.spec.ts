@@ -2,7 +2,7 @@ import type { APIRequestContext } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 預り金・仮受金 (2026-12-12) on the ledger demo (server: 'ledger', 版 '2'): a 負債 named 預り金 is offered last among the
-// 科目 of 記帳 as 「預り金・仮受金（収支に入らない）」; chosen for a 収入, the form says it stays out of the 収支 and asks
+// 科目 of 記帳 as 「預り金・仮受金・仮払金（収支に入らない）」; chosen for a 収入, the form says it stays out of the 収支 and asks
 // no 発生日; saved, the 収支 of the year does not move and the balance sheet shows it under 負債 as 預り. Withdrawn at
 // the end. The demo's synthetic book only; the 補助科目 carries the run so that runs never meet.
 
@@ -42,7 +42,7 @@ test('found money comes in as 預り金: no 発生日 asked, the 収支 does not
   await form.getByTestId('tx-account').selectOption({ label: '現金' });
   // Offered last, apart from 収入 and 支出.
   const groups = await form.getByTestId('tx-category').locator('optgroup').evaluateAll((els) => els.map((e) => e.getAttribute('label')));
-  expect(groups[groups.length - 1]).toBe('預り金・仮受金（収支に入らない）');
+  expect(groups[groups.length - 1]).toBe('預り金・仮受金・仮払金（収支に入らない）');
   await expect(form.getByTestId('tx-accrual-toggle')).toBeVisible();
   await form.getByTestId('tx-category').selectOption({ label: account.title });
   await expect(form.getByTestId('tx-held-note')).toContainText('収支に入りません');

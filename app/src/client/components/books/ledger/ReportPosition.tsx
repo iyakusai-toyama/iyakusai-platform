@@ -318,6 +318,12 @@ export function ReportBalanceSheet({ year }: { year: number }) {
                 {s.byAccount.map((a) => line(a.title, a.balanceYen, { indent: 2 }))}
                 {line('未収', s.receivableYen, { indent: true })}
                 {line('前払', s.prepaidYen, { indent: true })}
+                {s.byAdvance.length > 0 && (
+                  <>
+                    {line('仮払（仮払金）', s.advanceYen, { indent: true, testId: 'ledger-rep-advance' })}
+                    {s.byAdvance.map((a) => line(a.title, a.balanceYen, { indent: 2 }))}
+                  </>
+                )}
                 {line('資産の合計', s.assetsYen, { strong: true, testId: 'ledger-rep-assets' })}
                 <tr className="ledger-rep-group">
                   <th scope="rowgroup" colSpan={2}>
@@ -338,7 +344,7 @@ export function ReportBalanceSheet({ year }: { year: number }) {
             </table>
             <Words kinds={['receivable', 'payable', 'prepaid', 'deferred', 'net']} />
             {s.byHeld.length > 0 && <p className="ledger-rep-note">預りは、預かったお金・何のお金か分からない入金（預り金・仮受金の科目）のうち、まだ渡していない・収入に移していない分です。収支には入りません。</p>}
-            <p className="ledger-rep-note">仮払は、ここには出ません。</p>
+            {s.byAdvance.length > 0 && <p className="ledger-rep-note">仮払は、先に渡したお金（仮払金の科目）のうち、まだ精算していない・戻っていない分です。収支には入りません。</p>}
           </section>
           <section className="books-report" aria-labelledby="rep-check-head" data-testid="ledger-rep-check">
             <h3 id="rep-check-head">{`${s.check.fiscalYear}年度の検算`}</h3>
