@@ -2173,8 +2173,8 @@ export class DiscordAccountService {
     const { setup, identity } = await this.setupOf(input.sessionToken, input.setupId, true);
     if (setup.openUntil !== null) return { openUntil: setup.openUntil };
     if (setup.attempts >= MFA_TRIES) throw new MfaError('no_setup');
-    const permitted = this.takeTry(identity.discordUserId, setup.version);
-    if (permitted !== 'ok' || (setup.proof === 'mfa' && this.secondFactorLimited(setup.uid))) throw new AccountError('RATE_LIMITED');
+    const permitted = setup.proof === 'mfa' && this.secondFactorLimited(setup.uid) ? 'account_limit' : this.takeTry(identity.discordUserId, setup.version);
+    if (permitted !== 'ok') throw new AccountError('RATE_LIMITED');
     let ok: boolean;
     if (setup.proof === 'email') {
       const code = (input.code ?? '').normalize('NFKC').trim();
