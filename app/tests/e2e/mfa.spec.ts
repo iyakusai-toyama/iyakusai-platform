@@ -57,6 +57,8 @@ test('a password sign-in asks for the second factor: a code, or a passkey', asyn
     session: () => (signed ? signedIn(true) : signedOut),
     posts: (path, body, route) => {
       if (path === '/api/auth/login') return route.fulfill({ json: { ok: true, mfa: { challengeId: 'mf_' + '1'.repeat(32), expiresInSeconds: 300, methods: ['passkey', 'totp', 'backup'], passkey: passkeyOptions } } });
+      // Each passkey try asks for a new challenge.
+      if (path === '/api/auth/mfa/login/passkey') return route.fulfill({ json: { passkey: passkeyOptions } });
       if (path === '/api/auth/mfa/login') {
         factors.push(body.factor);
         const factor = body.factor as { method: string; code?: string };

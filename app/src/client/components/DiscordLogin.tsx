@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, EmailCodeResponse } from '../../shared/api';
-import type { MfaLoginRequired, SecondFactorInput } from '../../shared/mfa';
+import type { MfaLoginRequired, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email';
 
 /** The server sends an account at most one code mail a minute: asking again sooner would only replace the code. */
@@ -104,7 +104,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
           <SecondFactorForm
             title="2段階認証"
             methods={mfa.methods}
-            passkey={mfa.passkey}
+            passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/login/passkey', { challengeId: mfa.challengeId })).passkey}
             onFactor={finish}
             testId="login-second-factor"
             intro={<p className="hint">パスワードを確認しました。登録したパスキーか認証アプリで、本人であることを確かめてください。確かめたこのブラウザでは、30 日間は 2 段目を求めません。</p>}

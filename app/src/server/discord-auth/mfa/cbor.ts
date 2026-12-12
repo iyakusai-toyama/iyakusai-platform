@@ -52,7 +52,11 @@ export function decodeCbor(bytes: Buffer, offset = 0, depth = 0): { value: CborV
       return { value: Buffer.from(bytes.subarray(at, at + length)), next: at + length };
     case 3:
       need(length);
-      return { value: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(at, at + length)), next: at + length };
+      try {
+        return { value: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(at, at + length)), next: at + length };
+      } catch {
+        throw new CborError('text is not UTF-8');
+      }
     case 4: {
       if (length > MAX_ITEMS) throw new CborError('too many items');
       const items: CborValue[] = [];

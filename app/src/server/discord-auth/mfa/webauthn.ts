@@ -45,7 +45,12 @@ function fromB64url(value: unknown, what: string, max = 16_384): Buffer {
   return Buffer.from(value as string, 'base64url');
 }
 
-const sameText = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Compared as bytes (a string's length is not its bytes': a multi-byte character would make timingSafeEqual throw). */
+const sameText = (a: string, b: string) => {
+  const x = Buffer.from(a, 'utf8');
+  const y = Buffer.from(b, 'utf8');
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 function checkClientData(raw: Buffer, type: 'webauthn.create' | 'webauthn.get', expected: Expected): void {
   let data: Record<string, unknown>;
@@ -136,7 +141,8 @@ function coseToKey(cose: Map<number | string, CborValue>): { key: KeyObject; alg
     } else {
       const n = bytesOf(cose.get(-1));
       const e = bytesOf(cose.get(-2));
-      if (kty !== 3 || !n || !e || n.length < 256 || e.length > 8) fail('rs256_key');
+      // 2048 to 4096 bits: a larger key would not fit what the account file keeps.
+      if (kty !== 3 || !n || !e || n.length < 256 || n.length > 512 || e.length > 8) fail('rs256_key');
       key = createPublicKey({ key: { kty: 'RSA', n: n!.toString('base64url'), e: e!.toString('base64url') }, format: 'jwk' });
     }
   } catch (err) {

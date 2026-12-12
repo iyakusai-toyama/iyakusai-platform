@@ -129,6 +129,19 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     }
   });
 
+  // A new passkey challenge for a waiting sign-in (each try uses one up).
+  app.post('/api/auth/mfa/login/passkey', async (request, reply) => {
+    const body = z.strictObject({ challengeId: z.string().max(64) }).safeParse(request.body ?? {});
+    if (!body.success) return invalid(reply);
+    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    try {
+      return { passkey: d.service.loginPasskeyOptions(body.data.challengeId, d.singleCookie(request, MFA_LOGIN_COOKIE)) };
+    } catch (err) {
+      if (err instanceof AccountError && err.code === 'REJECTED') return reply.code(401).send(fail('unauthenticated', '2段目の期限が切れました。パスワードからやり直してください。'));
+      return d.sendError(reply, err);
+    }
+  });
+
   // Passing the second factor again on this session (a screen that needs it fresh).
   app.post('/api/auth/mfa/verify/options', async (request, reply) => {
     const token = member(request, reply);
@@ -200,10 +213,23 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!body.success || (!body.data.code && !body.data.factor)) return invalid(reply);
     const token = member(request, reply);
     if (!token) return reply;
-    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request)) || d.loginFailures.blocked(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
     try {
       const { openUntil } = await d.service.proveMfaSetup({ sessionToken: token, setupId: body.data.setupId, code: body.data.code, factor: body.data.factor as SecondFactor | undefined, client: d.clientKey(request) });
       return { ok: true, openUntil: iso(openUntil) };
+    } catch (err) {
+      if (err instanceof MfaError && err.code === 'wrong_code') d.loginFailures.fail(d.clientKey(request));
+      return mfaError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/mfa/setup/passkey', async (request, reply) => {
+    const body = setupIdBody.safeParse(request.body ?? {});
+    if (!body.success) return invalid(reply);
+    const token = member(request, reply);
+    if (!token) return reply;
+    try {
+      return { passkey: await d.service.setupPasskeyOptions(token, body.data.setupId) };
     } catch (err) {
       return mfaError(reply, err);
     }

@@ -62,6 +62,8 @@ export interface Account {
   loginEmailSetAt?: number | null;
   loginEmailSetBy?: string | null;
   // The second factor (2026-12-12; absent in older files, read as none, and kept as they are by older versions).
+  /** Times of wrong second factors in the last 24 hours (cleared only when one passes). */
+  mfaFailures?: number[];
   /** Passkeys, an authenticator app and backup codes; null or absent: none. At least one passkey or the app when set. */
   mfa?: AccountMfa | null;
 }
@@ -227,6 +229,7 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (a.loginEmailSetAt !== undefined && a.loginEmailSetAt !== null && !Number.isSafeInteger(a.loginEmailSetAt)) fail();
     if (a.loginEmailSetBy !== undefined && a.loginEmailSetBy !== null && !SNOWFLAKE.test(a.loginEmailSetBy)) fail();
     if (a.mfa !== undefined && a.mfa !== null && (!validMfa(a.mfa) || isTemporaryStaffAccount(a))) fail();
+    if (a.mfaFailures !== undefined && (!Array.isArray(a.mfaFailures) || a.mfaFailures.some((t) => !Number.isSafeInteger(t)))) fail();
     loginIds.add(a.initialLoginId);
     if (a.studentId) studentIds.add(a.studentId);
   }

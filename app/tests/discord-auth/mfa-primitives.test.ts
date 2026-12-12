@@ -165,3 +165,15 @@ describe('passkeys (WebAuthn)', () => {
     expect(out.signCount).toBe(0);
   });
 });
+
+describe('malformed input (review)', () => {
+  it('refuses text that is not UTF-8 as a CBOR error', () => {
+    expect(() => decodeCbor(Buffer.from([0x62, 0xc3, 0x28]))).toThrow(CborError);
+  });
+
+  it('refuses a challenge with multi-byte characters as a wrong challenge', () => {
+    const a = new FakeAuthenticator();
+    const options = creation('チャレンジ');
+    expect(reason(() => verifyRegistration(a.register(options, ORIGIN), { challenge: 'AAAAAAAAAAAAAAA', origin: ORIGIN, rpId: RP }))).toBe('challenge');
+  });
+});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { MfaAddedResponse, MfaSetupResponse, MfaStatusResponse, MfaTotpBeginResponse, PasskeyCreationOptions, SecondFactorInput } from '../../shared/mfa';
+import type { MfaAddedResponse, MfaSetupResponse, MfaStatusResponse, MfaTotpBeginResponse, PasskeyCreationOptions, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { encodeQr, qrPath } from '../../shared/qr';
 import { api, fmtDate, toFailure } from '../api';
 import { createPasskey, passkeyFailureMessage, passkeysSupported } from '../passkey';
@@ -248,7 +248,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
 
           {setup && !open && setup.proof === 'mfa' && (
             <div className="account-form">
-              <SecondFactorForm title="今の 2 段目で確かめる" methods={setup.methods} passkey={setup.passkey} onFactor={proveByFactor} testId="mfa-prove" />
+              <SecondFactorForm title="今の 2 段目で確かめる" methods={setup.methods} passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/setup/passkey', { setupId: setup.setupId })).passkey} onFactor={proveByFactor} testId="mfa-prove" />
               <button type="button" className="secondary" onClick={reset}>
                 キャンセル
               </button>

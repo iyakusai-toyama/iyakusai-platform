@@ -223,7 +223,7 @@ describe('the second factor', () => {
     expect(ctx.audit.recent(0, 300).filter((e) => e.kind === 'mfa_changed' && e.reason === 'removed_by_admin')).toHaveLength(2);
   });
 
-  it('is not asked by the e-mail code sign-in, and goes when the member leaves the server', async () => {
+  it('is not asked by the e-mail code sign-in, and stays when the member leaves the server', async () => {
     const { ctx, member } = await ready();
     await enrollTotp(ctx, member.sessionToken);
     // One code mail a minute per account: the setup's went just now.
@@ -235,7 +235,7 @@ describe('the second factor', () => {
     ctx.host.members.get(MEMBER)!.active = false;
     ctx.clock.now += 11 * 60_000;
     expect(await outcome(ctx.service.authenticate(signedIn.sessionToken))).toBe('REJECTED');
-    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfa ?? null)).toBeNull();
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfa ?? null)).not.toBeNull();
   });
 
   it('keeps the factor passed when the password is typed again on the same session', async () => {
@@ -250,5 +250,100 @@ describe('the second factor', () => {
     const { ctx, member } = await ready();
     const factor: SecondFactor = { method: 'totp', code: '123456' };
     expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: member.sessionToken, factor }))).toBe('not_enrolled');
+  });
+});
+
+// The independent review of PR #289 (2026-12-12): what it found, kept fixed.
+describe('the second factor after the review', () => {
+  it('counts wrong second factors apart: typing the password again buys no more guesses', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    let token = enrolled.sessionToken;
+    for (let i = 0; i < 10; i++) {
+      if (i % 3 === 0) token = (await ctx.service.reauthenticate({ sessionToken: token, password: PASSWORD })).sessionToken;
+      expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: token, factor: { method: 'totp', code: '00000' + (i % 10) } }))).toBe('REJECTED');
+      ctx.clock.now += 3 * 60_000;
+    }
+    // The tenth wrong one in 24 hours: no more tries, also with the right code.
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: token, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) } }))).toBe('RATE_LIMITED');
+    ctx.clock.now += 24 * 3_600_000;
+    token = (await ctx.service.reauthenticate({ sessionToken: token, password: PASSWORD })).sessionToken;
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: token, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) } }))).toBe('OK');
+  });
+
+  it('starts the count again when an administrator removes the factor, so the member can set a new one', async () => {
+    const { ctx, chair, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    for (let i = 0; i < 10; i++) {
+      const challenge = await passwordStep(ctx);
+      expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'backup', code: 'aaaaa-aaaaa' }, deviceToken: null }))).toBe('REJECTED');
+      // Apart enough that the password's own tries (5 in 10 minutes) never stop it first.
+      ctx.clock.now += 6 * 60_000;
+    }
+    const limited = await passwordStep(ctx);
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: limited.challengeId, binding: limited.binding, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) }, deviceToken: null }))).toBe('RATE_LIMITED');
+    await ctx.service.adminRemoveMfa({ sessionToken: chair.sessionToken, password: PASSWORD, account: 'iy-00000002' });
+    ctx.clock.now += 60_000;
+    const again = await enrollTotp(ctx, enrolled.sessionToken);
+    const challenge = await passwordStep(ctx);
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, again.secret) }, deviceToken: null }))).toBe('OK');
+  });
+
+  it('forgets the remembered browsers when any one factor is removed', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    const { setupId } = await ctx.service.beginMfaSetup({ sessionToken: enrolled.sessionToken, password: PASSWORD, rp: RP });
+    await ctx.service.proveMfaSetup({ sessionToken: enrolled.sessionToken, setupId, factor: { method: 'backup', code: enrolled.backupCodes[0]! } });
+    const authenticator = new FakeAuthenticator();
+    const options = await ctx.service.beginPasskeySetup({ sessionToken: enrolled.sessionToken, setupId, userName: 'm', displayName: 'm' });
+    const added = await ctx.service.finishPasskeySetup({ sessionToken: enrolled.sessionToken, setupId, credential: authenticator.register(options, RP.origin), label: 'なくした端末' });
+    const challenge = await passwordStep(ctx);
+    const done = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) }, deviceToken: null });
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: done.deviceToken, rp: RP }))).toBe('OK');
+    await ctx.service.removeMfaFactor({ sessionToken: added.sessionToken!, setupId, kind: 'passkey', id: authenticator.id });
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: done.deviceToken, rp: RP }))).toBe('MFA_REQUIRED');
+  });
+
+  it('keeps the second factor when the member leaves the server and comes back', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    ctx.host.members.get(MEMBER)!.active = false;
+    ctx.clock.now += 11 * 60_000;
+    expect(await outcome(ctx.service.authenticate(member.sessionToken))).toBe('REJECTED');
+    // Back with a new join and /register: the password is new, the second factor is still asked.
+    ctx.host.join(MEMBER, [], 1_700_000_100_000);
+    const { initialLoginId } = await ctx.service.issueRegistration(MEMBER);
+    await ctx.service.completeRegistration({ initialLoginId, code: ctx.host.lastCode(), password: PASSWORD, studentId: '21110002' });
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, rp: RP }))).toBe('MFA_REQUIRED');
+  });
+
+  it('gives the browser a new device secret at every pass, and the old one stops working', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    let challenge = await passwordStep(ctx);
+    const planted = 'p'.repeat(43);
+    const first = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) }, deviceToken: planted });
+    expect(first.deviceToken).not.toBe(planted);
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: planted, rp: RP }))).toBe('MFA_REQUIRED');
+    ctx.clock.now += 30_000;
+    challenge = await passwordStep(ctx, null);
+    const second = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) }, deviceToken: first.deviceToken });
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: first.deviceToken, rp: RP }))).toBe('MFA_REQUIRED');
+    expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: second.deviceToken, rp: RP }))).toBe('OK');
+  });
+
+  it('gives a new passkey challenge after a failed try, and treats a malformed answer as a wrong factor', async () => {
+    const { ctx, member } = await ready();
+    const { setupId } = await openSetup(ctx, member.sessionToken);
+    const authenticator = new FakeAuthenticator();
+    const options = await ctx.service.beginPasskeySetup({ sessionToken: member.sessionToken, setupId, userName: 'm', displayName: 'm' });
+    await ctx.service.finishPasskeySetup({ sessionToken: member.sessionToken, setupId, credential: authenticator.register(options, RP.origin), label: 'a' });
+    const challenge = await passwordStep(ctx);
+    const broken = authenticator.assert(challenge.passkey!, RP.origin, { challenge: 'チャレンジ' });
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'passkey', credential: broken }, deviceToken: null }))).toBe('REJECTED');
+    const again = ctx.service.loginPasskeyOptions(challenge.challengeId, challenge.binding);
+    expect(again.challenge).not.toBe(challenge.passkey!.challenge);
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'passkey', credential: authenticator.assert(again, RP.origin) }, deviceToken: null }))).toBe('OK');
+    expect(() => ctx.service.loginPasskeyOptions(challenge.challengeId, 'x'.repeat(43))).toThrow();
   });
 });

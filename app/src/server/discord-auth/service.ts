@@ -108,6 +108,11 @@ export class AccountError extends Error {
 export const MFA_LOGIN_MS = 5 * 60_000;
 /** Tries of one waiting sign-in or one proof (also limited per account like passwords). */
 export const MFA_TRIES = 5;
+/**
+ * Wrong second factors per account in 24 hours. Counted apart from the password's tries and cleared only when a second
+ * factor passes (a right password clears nothing here), so typing the password again never buys more guesses.
+ */
+export const MFA_FAILURES_PER_DAY = 10;
 /** After the proof (password and e-mail code, or the current factor), factors can be changed for 10 minutes. */
 export const MFA_SETUP_MS = 10 * 60_000;
 const MFA_PENDING_MAX = 2000;
@@ -647,8 +652,8 @@ export class DiscordAccountService {
       a.loginEmailSetAt = this.now();
       a.loginEmailSetBy = null;
     }
-    // The second factor goes too (2026-12-12): on return the person sets it again, with the password and the e-mail code.
-    if (a.mfa) a.mfa = null;
+    // The second factor stays (2026-12-12, review): coming back by a new join and /register must not shed it, as a
+    // password reset by /register does not. The version raised above forgets the remembered browsers.
     for (const [key, v] of Object.entries(s.sessions)) if (v.discordUserId === a.discordUserId) delete s.sessions[key];
   }
 
@@ -1894,26 +1899,52 @@ export class DiscordAccountService {
       // RFC 8176: a key that may be copied to the person's other devices is software-held.
       return passkey.backupEligible || verified.backupEligible ? 'swk' : 'hwk';
     } catch (err) {
-      if (err instanceof WebAuthnError) return null;
-      throw err;
+      // A malformed answer is a wrong factor whatever broke (it is counted, never a server error).
+      if (!(err instanceof WebAuthnError)) console.error('パスキーの検証で想定外の例外がありました（誤りとして扱います）。');
+      return null;
     }
   }
 
-  /** A wrong second factor: counted toward the account's daily limit (the password was right; the log says which). */
+  /** A wrong second factor: counted toward its own daily limit and the account's (the log says which). */
   private countWrongFactor(uid: string): void {
+    this.o.store.transact((s) => {
+      const v = s.accounts[uid];
+      if (!v) return;
+      v.dailyFailures = [...trimWindow(v.dailyFailures ?? [], this.now(), DAY_MS), this.now()];
+      v.mfaFailures = [...trimWindow(v.mfaFailures ?? [], this.now(), DAY_MS), this.now()];
+    });
+  }
+
+  /** A wrong e-mail code of a setup: the account's daily tries only (it is not a second factor). */
+  private countWrongCode(uid: string): void {
     this.o.store.transact((s) => {
       const v = s.accounts[uid];
       if (v) v.dailyFailures = [...trimWindow(v.dailyFailures ?? [], this.now(), DAY_MS), this.now()];
     });
   }
 
+  /** The account took MFA_FAILURES_PER_DAY wrong second factors in the last 24 hours: no more tries until they age. */
+  private secondFactorLimited(uid: string): boolean {
+    return this.o.store.read((s) => trimWindow(s.accounts[uid]?.mfaFailures ?? [], this.now(), DAY_MS).length >= MFA_FAILURES_PER_DAY);
+  }
+
+  /** Inside a write: a second factor passed, so its count of wrong ones starts again. */
+  private factorPassed(s: AccountState, uid: string): void {
+    const v = s.accounts[uid];
+    if (!v) return;
+    v.loginFailures = [];
+    if (v.mfaFailures?.length) v.mfaFailures = [];
+  }
+
   /** Remembers this browser for the account's second factor (30 days); returns the device cookie's secret to set. */
   private rememberDevice(s: AccountState, uid: string, deviceToken: string | null): string {
     const a = s.accounts[uid]!;
-    const token = deviceToken && SESSION_TOKEN.test(deviceToken) ? deviceToken : randomBytes(32).toString('base64url');
+    // A new secret every time (review): a value someone read or planted on a shared computer before is not the one kept.
+    const old = deviceToken && SESSION_TOKEN.test(deviceToken) ? this.deviceHash(uid, deviceToken) : null;
+    const token = randomBytes(32).toString('base64url');
     const now = this.now();
     const hash = this.deviceHash(uid, token);
-    const kept = a.mfa!.devices.filter((d) => d.version === a.version && d.expiresAt > now && !same(d.hash, hash)).sort((x, y) => x.expiresAt - y.expiresAt);
+    const kept = a.mfa!.devices.filter((d) => d.version === a.version && d.expiresAt > now && !(old && same(d.hash, old))).sort((x, y) => x.expiresAt - y.expiresAt);
     while (kept.length >= MFA_MAX_DEVICES) kept.shift();
     a.mfa!.devices = [...kept, { hash, version: a.version, expiresAt: now + MFA_REMEMBER_DAYS * DAY_MS }];
     return token;
@@ -1934,7 +1965,8 @@ export class DiscordAccountService {
     const pending = p!;
     const account = this.o.store.read((s) => s.accounts[pending.uid]?.initialLoginId ?? null);
     await this.qualify(pending.uid, true, pending.start ? 'stored' : 'grace');
-    const permitted = this.takeTry(pending.uid, pending.version);
+    const limited = this.secondFactorLimited(pending.uid);
+    const permitted = limited ? 'account_limit' : this.takeTry(pending.uid, pending.version);
     if (permitted === 'not_active') {
       this.mfaLogins.delete(input.challengeId);
       reject();
@@ -1953,7 +1985,7 @@ export class DiscordAccountService {
       const method = this.checkFactor(s, pending.uid, input.factor, passkeyChallenge, pending.rp);
       if (!method) return { method: null } as const;
       const signIn: SignInRecord = { previousLoginAt: v.lastLoginAt ?? null, failedSince: v.failedSinceLogin ?? 0 };
-      v.loginFailures = [];
+      this.factorPassed(s, pending.uid);
       v.dailyFailures = [];
       v.failedSinceLogin = 0;
       v.lastLoginAt = this.now();
@@ -1977,6 +2009,25 @@ export class DiscordAccountService {
     const done = outcome as { method: MfaMethod; sessionToken: string; deviceToken: string; signIn: SignInRecord };
     this.log(pending.start ? 'email_login_ok' : 'login_ok', { account, client, reason: input.factor.method === 'backup' ? 'backup_code' : 'mfa' });
     return { sessionToken: done.sessionToken, deviceToken: done.deviceToken, ...done.signIn };
+  }
+
+  /** A new passkey challenge for a waiting sign-in (each try uses one up), in the browser that started it. */
+  loginPasskeyOptions(challengeId: string, binding: string | null): PasskeyRequestOptions {
+    const p = MFA_ID.test(challengeId) ? this.mfaLogins.get(challengeId) : undefined;
+    const bound = !!p && !!binding && same(p.bindingHash, this.digest('mfa-binding', challengeId, binding));
+    const mfa = p ? this.o.store.read((s) => s.accounts[p.uid]?.mfa ?? null) : null;
+    if (!p || !bound || p.expiresAt <= this.now() || p.attempts >= MFA_TRIES || !p.rp || !mfa?.passkeys.length) reject();
+    p!.passkeyChallenge = randomBytes(32).toString('base64url');
+    return this.passkeyRequest(mfa!, p!.rp!, p!.passkeyChallenge);
+  }
+
+  /** A new passkey challenge for the proof of a setup (each try uses one up). */
+  async setupPasskeyOptions(sessionToken: string, setupId: string): Promise<PasskeyRequestOptions> {
+    const { setup } = await this.setupOf(sessionToken, setupId, true);
+    const mfa = this.o.store.read((s) => s.accounts[setup.uid]?.mfa ?? null);
+    if (setup.proof !== 'mfa' || !setup.rp || !mfa?.passkeys.length || setup.attempts >= MFA_TRIES) throw new MfaError('no_setup');
+    setup.passkeyChallenge = randomBytes(32).toString('base64url');
+    return this.passkeyRequest(mfa, setup.rp, setup.passkeyChallenge);
   }
 
   /**
@@ -2005,7 +2056,7 @@ export class DiscordAccountService {
     const identity = await this.authenticate(input.sessionToken);
     if (identity.temporaryStaff || !identity.mfaEnrolled) throw new MfaError('not_enrolled');
     await this.qualify(identity.discordUserId, true, identity.via ? 'stored' : 'grace');
-    const permitted = this.takeTry(identity.discordUserId, null);
+    const permitted = this.secondFactorLimited(identity.discordUserId) ? 'account_limit' : this.takeTry(identity.discordUserId, null);
     if (permitted !== 'ok') {
       this.log('login_blocked', { account: identity.initialLoginId, client, reason: 'account_limit' });
       throw new AccountError('RATE_LIMITED');
@@ -2016,7 +2067,7 @@ export class DiscordAccountService {
     const outcome = this.o.store.transact((s) => {
       const method = this.checkFactor(s, identity.discordUserId, input.factor, live?.challenge ?? null, live?.rp ?? null);
       if (!method) return null;
-      s.accounts[identity.discordUserId]!.loginFailures = [];
+      this.factorPassed(s, identity.discordUserId);
       return { method, sessionToken: this.replaceSession(s, identity.sessionKey, { mfaAt: this.now(), mfaMethod: method }) };
     });
     if (!outcome) {
@@ -2123,7 +2174,7 @@ export class DiscordAccountService {
     if (setup.openUntil !== null) return { openUntil: setup.openUntil };
     if (setup.attempts >= MFA_TRIES) throw new MfaError('no_setup');
     const permitted = this.takeTry(identity.discordUserId, setup.version);
-    if (permitted !== 'ok') throw new AccountError('RATE_LIMITED');
+    if (permitted !== 'ok' || (setup.proof === 'mfa' && this.secondFactorLimited(setup.uid))) throw new AccountError('RATE_LIMITED');
     let ok: boolean;
     if (setup.proof === 'email') {
       const code = (input.code ?? '').normalize('NFKC').trim();
@@ -2136,12 +2187,14 @@ export class DiscordAccountService {
     if (!ok) {
       setup.attempts += 1;
       if (setup.attempts >= MFA_TRIES) this.mfaSetups.delete(input.setupId);
-      this.countWrongFactor(setup.uid);
+      if (setup.proof === 'mfa') this.countWrongFactor(setup.uid);
+      else this.countWrongCode(setup.uid);
       this.log(setup.proof === 'email' ? 'email_code_failed' : 'mfa_failed', { account: identity.initialLoginId, client, reason: 'mfa_setup' });
       throw new MfaError('wrong_code');
     }
     this.o.store.transact((s) => {
-      s.accounts[setup.uid]!.loginFailures = [];
+      if (setup.proof === 'mfa') this.factorPassed(s, setup.uid);
+      else s.accounts[setup.uid]!.loginFailures = [];
     });
     setup.openUntil = this.now() + MFA_SETUP_MS;
     setup.expiresAt = setup.openUntil;
@@ -2196,6 +2249,7 @@ export class DiscordAccountService {
     let backupCodes: string[] | null = null;
     const mfa = s.accounts[setup.uid]!.mfa!;
     if (first) {
+      s.accounts[setup.uid]!.mfaFailures = [];
       backupCodes = newBackupCodes();
       mfa.backupCodes = backupCodes.map((c) => backupCodeDigest(this.config.pepper, setup.uid, normalizeBackupCode(c)!));
       mfa.backupCodesAt = this.now();
@@ -2266,7 +2320,18 @@ export class DiscordAccountService {
   /** Clears the second factor of an account inside a write: every factor, its backup codes and remembered browsers. */
   private clearMfa(s: AccountState, uid: string): void {
     s.accounts[uid]!.mfa = null;
-    // Passes of the removed factors no longer count anywhere.
+    // The wrong tries were against the factors now gone (review): a member whose lost factor was removed can set a new one.
+    s.accounts[uid]!.mfaFailures = [];
+    this.forgetPasses(s, uid);
+  }
+
+  /**
+   * Inside a write, after a factor was removed: the browsers remembered and the passes on sessions may have come from it
+   * (a lost phone's), so none of them counts any more.
+   */
+  private forgetPasses(s: AccountState, uid: string): void {
+    const mfa = s.accounts[uid]?.mfa;
+    if (mfa) mfa.devices = [];
     for (const session of Object.values(s.sessions)) {
       if (session.discordUserId === uid) {
         delete session.mfaAt;
@@ -2297,6 +2362,7 @@ export class DiscordAccountService {
         this.clearMfa(s, setup.uid);
         return false;
       }
+      this.forgetPasses(s, setup.uid);
       return true;
     });
     this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: input.kind === 'all' || !enrolled ? 'mfa_cleared' : input.kind === 'totp' ? 'totp_removed' : 'passkey_removed' });
