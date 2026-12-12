@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { financialSheetCsv, financialStatementCsv } from '../../src/client/components/books/ledger/financialCsv.js';
+import { financialDetailCsv, financialSheetCsv, financialStatementCsv } from '../../src/client/components/books/ledger/financialCsv.js';
 import type { LedgerFinancialReport } from '../../src/shared/books-financial-report.js';
 
 // 財務レポート as CSV files (2026-12-12): 収支計算書 with a column a month and the totals last, 貸借対照表 with both days
@@ -54,6 +54,34 @@ describe('the CSV files of 財務レポート', () => {
       '"資産","資産の合計","50000","75600","25600"',
       '"負債","負債の合計","0","0","0"',
       '"正味財産","正味財産（資産 − 負債）","50000","75600","25600"',
+    ]);
+  });
+
+  it('writes 明細 a line a transaction or item, in the groups\' order, a receipt count empty where there can be none', () => {
+    const text = financialDetailCsv({
+      details: [
+        {
+          name: '協賛金',
+          kind: 'income',
+          totalYen: 30_000,
+          lines: [{ key: 'tx:a:c', via: 'tx', number: 'T-2026-000001', kindLabel: '収入', accrualDate: '2026-01-10', date: '2026-01-12', title: '協賛金', counterparty: '合成商事', memo: '=協賛', department: '渉外課', amountYen: 30_000, receipts: 0, sourceLabel: '入金確認' }],
+        },
+        {
+          name: '消耗品費',
+          kind: 'expense',
+          totalYen: 4_400,
+          lines: [
+            { key: 'item:b:c', via: 'item', number: '', kindLabel: '未払', accrualDate: '2026-02-01', date: null, title: '消耗品費（合成）', counterparty: '合成の委員', memo: '', department: '', amountYen: 5_500, receipts: 1, sourceLabel: '立替精算' },
+            { key: 'tx:c:c', via: 'tx', number: 'T-2026-000002', kindLabel: '付け替え', accrualDate: '2026-02-05', date: null, title: '消耗品費', counterparty: '', memo: '科目の誤り', department: '', amountYen: -1_100, receipts: null, sourceLabel: '手入力' },
+          ],
+        },
+      ],
+    });
+    expect(lines(text)).toEqual([
+      '"区分","科目","科目（補助科目まで）","発生日","日付","番号","種別","相手先","摘要","部局","金額","領収書","出どころ"',
+      '"収入","協賛金","協賛金","2026-01-10","2026-01-12","T-2026-000001","収入","合成商事","\'=協賛","渉外課","30000","0","入金確認"',
+      '"支出","消耗品費","消耗品費（合成）","2026-02-01","","","未払","合成の委員","","","5500","1","立替精算"',
+      '"支出","消耗品費","消耗品費","2026-02-05","","T-2026-000002","付け替え","","科目の誤り","","-1100","","手入力"',
     ]);
   });
 });

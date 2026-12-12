@@ -2,6 +2,7 @@ import { BooksValidationError, fiscalRange } from '../../../shared/books.js';
 import type { FinancialFigures, FinancialMonth, FinancialOpenGroup, FinancialSheetLine, FinancialStatementRow, LedgerFinancialReport } from '../../../shared/books-financial-report.js';
 import { ITEM_KIND_LABELS, type ItemOwner } from '../../../shared/books-ledger.js';
 import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
+import { reportCompare, reportDepartments, reportDetails, reportUpcoming } from './financial-details.js';
 import { addDays, balanceSheet, budgetStatus, categoryTotals, openAt, prepaidAt, surplus, yearCheck, yearMoney, type BalanceSheet } from './read.js';
 import type { LedgerStore } from './store.js';
 
@@ -163,5 +164,9 @@ export function financialReport(ledger: LedgerStore, fiscalYear: number, through
     }),
     open: openGroups(ledger, through),
     check: { netStartYen: check.netStartYen, netEndYen: check.netEndYen, surplusYen: check.surplusYen, openingsAddedYen: check.openingsAddedYen, differenceYen: check.differenceYen, unexplainedYen: check.unexplainedYen },
+    compare: reportCompare(ledger, yearFrom, through),
+    departments: reportDepartments(ledger, fiscalYear, yearFrom, through),
+    upcoming: reportUpcoming(ledger, through),
+    ...reportDetails(ledger, fiscalYear, yearFrom, through, statement),
   };
 }

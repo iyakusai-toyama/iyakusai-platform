@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FinancialStatementRow, LedgerFinancialReport } from '../../src/shared/books-financial-report.js';
+import { LARGE_EXPENSE_YEN, type FinancialStatementRow, type LedgerFinancialReport } from '../../src/shared/books-financial-report.js';
 import {
   addDays,
   balanceSheet,
+  categoryLines,
   categoryTotals,
   closeItemRemainder,
   createTx,
@@ -113,7 +114,13 @@ function addRows(books: BooksStore) {
   tx('expense', '2026-09-01', '2026-09-01', 5_000, cash, advance, '合成の委員');
   createTx(ledger, { kind: 'reclass', date: '2026-09-15', accrualDate: '2026-09-15', amountYen: 3_700, accountId: null, toAccountId: null, categoryId: advance, toCategoryId: id('消耗品費'), counterparty: '合成の委員', memo: '仮払の精算（合成）', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
   tx('income', '2026-09-15', '2026-09-15', 1_300, cash, advance, '合成の委員');
-  return { ledger, suspense, advance };
+  // Spending above 5 万円, one with a receipt and one without; a receipt on the 立替精算 of December (paid in 2027).
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  const stage = tx('expense', '2026-07-10', '2026-07-10', 80_000, bank, id('賃借料'), '合成ステージ');
+  books.addReceipt('tx', stage.id, { name: 'stage.png', type: 'image/png', data: PNG }, 5, EDITOR, W.now);
+  const tent = tx('expense', '2026-07-12', '2026-07-12', 60_000, bank, id('賃借料'), '合成テント');
+  books.addReceipt('claim', 'cl-synthetic-0001', { name: 'claim.png', type: 'image/png', data: PNG }, 5, EDITOR, W.now);
+  return { ledger, suspense, advance, stage, tent };
 }
 
 async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
@@ -376,5 +383,84 @@ describe('the report against what the book counts', () => {
     expect(claims.count).toBeGreaterThanOrEqual(2);
     expect(r.open.find((g) => g.kind === 'prepaid')).toMatchObject({ source: 'tx', amountYen: balanceSheet(ledger, '2026-12-31').prepaidYen });
     for (const g of r.open) expect(g.count, `${g.kind}:${g.source}`).toBeGreaterThan(0);
+  });
+});
+
+describe('the parts for the monthly report and the statements (明細・部局・これからの入金と支払・今月と前の月)', () => {
+  it('lists every part of each 科目, adding up to 収支計算書, the 部局 and the sheet', async () => {
+    const { books, report } = await demoApp();
+    const { ledger } = addRows(books);
+    for (const day of ['2026-03-31', '2026-07-31', '2026-10-19', '2026-12-31', '2027-01-15', '2027-03-31']) {
+      const year = ledger.yearOf(day);
+      const r = await report(year, day);
+      const label = `${year} up to ${day}`;
+      // categoryLines are the parts of categoryTotals.
+      const sums = new Map<string, number>();
+      for (const l of categoryLines(ledger, year, { through: day })) sums.set(l.categoryId, (sums.get(l.categoryId) ?? 0) + l.amountYen);
+      for (const c of categoryTotals(ledger, year, { through: day })) expect(sums.get(c.categoryId) ?? 0, `${label} ${c.title}`).toBe(c.actualYen);
+      // A group a row of 収支計算書 with something in it; its lines add up to the row's 実績.
+      for (const g of r.details) {
+        const row = r.statement.find((s) => s.kind === g.kind && s.name === g.name)!;
+        expect(row, `${label} ${g.name}`).toBeDefined();
+        expect(g.totalYen, `${label} ${g.name}`).toBe(row.actualYen);
+        expect(sum(g.lines.map((l) => l.amountYen)), `${label} ${g.name}`).toBe(g.totalYen);
+      }
+      for (const s of r.statement.filter((x) => x.actualYen !== 0)) expect(r.details.some((g) => g.kind === s.kind && g.name === s.name), `${label} ${s.name}`).toBe(true);
+      // The 部局 add up to the totals.
+      expect(sum(r.departments.map((d) => d.incomeYen)), label).toBe(r.income.actualYen);
+      expect(sum(r.departments.map((d) => d.expenseYen)), label).toBe(r.expense.actualYen);
+      for (const d of r.departments) expect(d.surplusYen, `${label} ${d.department}`).toBe(d.incomeYen - d.expenseYen);
+      // The large spending: every spending line above the line, and no other.
+      const above = r.details.filter((g) => g.kind === 'expense').flatMap((g) => g.lines).filter((l) => l.amountYen > LARGE_EXPENSE_YEN);
+      expect(r.large.map((l) => l.key).sort(), label).toEqual(above.map((l) => l.key).sort());
+      // What is to come in or go out adds up to the sheet of the day, by the day due (those without one last).
+      const end = balanceSheet(ledger, day);
+      expect(sum(r.upcoming.filter((u) => u.kind === 'receivable').map((u) => u.amountYen)), label).toBe(end.receivableYen);
+      expect(sum(r.upcoming.filter((u) => u.kind === 'payable').map((u) => u.amountYen)), label).toBe(end.payableYen);
+      const dues = r.upcoming.map((u) => u.due);
+      const firstNone = dues.indexOf(null);
+      if (firstNone >= 0) expect(dues.slice(firstNone).every((d) => d === null), label).toBe(true);
+      const set = dues.filter((d): d is string => d !== null);
+      expect(set, label).toEqual([...set].sort());
+    }
+  });
+
+  it('counts the receipts of a transaction and of the 立替精算 it belongs to, and lists the spending above 5 万円', async () => {
+    const { books, report } = await demoApp();
+    const { stage, tent } = addRows(books);
+    const r = await report(2026, '2026-12-31');
+    const line = (txId: string) => r.details.flatMap((g) => g.lines).find((l) => l.key.startsWith(`tx:${txId}:`))!;
+    expect(line(stage.id)).toMatchObject({ amountYen: 80_000, receipts: 1, kindLabel: '支出', title: '賃借料', date: '2026-07-10' });
+    expect(line(tent.id)).toMatchObject({ amountYen: 60_000, receipts: 0 });
+    expect(r.large.map((l) => l.amountYen)).toEqual(expect.arrayContaining([80_000, 60_000]));
+    expect(r.large.every((l) => l.amountYen > LARGE_EXPENSE_YEN)).toBe(true);
+    // The advance of December paid back in January: 2026's spending (its 発生日), its payment the line, with the claim's receipt.
+    const claim = r.details.flatMap((g) => g.lines).find((l) => l.counterparty === '合成の委員' && l.amountYen === 12_000)!;
+    expect(claim).toMatchObject({ via: 'tx', kindLabel: '支出', receipts: 1, accrualDate: '2026-12-20', date: '2027-01-15' });
+    // One still owed (the other advance): an item line, its claim without a receipt.
+    expect(r.details.flatMap((g) => g.lines).find((l) => l.via === 'item' && l.amountYen === 3_300)).toMatchObject({ kindLabel: '未払', receipts: 0, date: null, sourceLabel: '立替精算' });
+    // A 付け替え has no receipts; it is a line in each 科目 it touches.
+    const reclass = r.details.flatMap((g) => g.lines).filter((l) => l.kindLabel === '付け替え');
+    expect(reclass.length).toBeGreaterThan(0);
+    for (const l of reclass) expect(l.receipts).toBeNull();
+    // Paid back in 2027: in 2027 its payment counts the claim's receipt too (it is 2026's spending, so not in 2027's 明細).
+    const next = await report(2027, '2027-01-31');
+    expect(next.details.flatMap((g) => g.lines).some((l) => l.counterparty === '合成の委員' && l.amountYen === 12_000)).toBe(false);
+  });
+
+  it('compares the month of the day with the whole month before, also across the year\'s start', async () => {
+    const { books, report } = await demoApp();
+    const { ledger } = addRows(books);
+    const figures = (year: number, from: string, through: string) => {
+      const s = surplus(ledger, year, { from, through });
+      const b = balanceSheet(ledger, through);
+      return { from, through, incomeYen: s.incomeYen, expenseYen: s.expenseYen, surplusYen: s.surplusYen, moneyYen: b.moneyYen, netYen: b.netYen };
+    };
+    const july = await report(2026, '2026-07-20');
+    expect(july.compare.current).toMatchObject({ label: '2026年7月', ...figures(2026, '2026-07-01', '2026-07-20') });
+    expect(july.compare.previous).toMatchObject({ label: '2026年6月', ...figures(2026, '2026-06-01', '2026-06-30') });
+    const january = await report(2027, '2027-01-15');
+    expect(january.compare.current).toMatchObject({ label: '2027年1月', ...figures(2027, '2027-01-01', '2027-01-15') });
+    expect(january.compare.previous).toMatchObject({ label: '2026年12月', ...figures(2026, '2026-12-01', '2026-12-31') });
   });
 });

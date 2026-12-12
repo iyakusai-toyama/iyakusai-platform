@@ -329,6 +329,63 @@ export function categoryTotals(ledger: LedgerStore, fiscalYear: number, opts: { 
   return out.sort((x, y) => order(x) - order(y) || x.group.localeCompare(y.group, 'ja') || x.name.localeCompare(y.name, 'ja') || x.sub.localeCompare(y.sub, 'ja'));
 }
 
+/** One transaction's or one item's part of a 科目's figure (収入明細・支出明細 of 財務レポート, 2026-12-12). */
+export interface CategoryLine {
+  categoryId: string;
+  /** The 科目's side, as categoryTotals takes it. */
+  kind: 'income' | 'expense';
+  via: 'tx' | 'item';
+  /** The transaction's or the item's id. */
+  id: string;
+  accrualDate: string;
+  department: string;
+  /** What it adds to the 科目's actual (income received, spending spent); a 付け替え may take some away (below 0). */
+  amountYen: number;
+}
+
+/**
+ * The parts of categoryTotals: the same transactions (a line for each 科目 a 付け替え touches) and the same rests of
+ * items, so that the lines of a 科目 add up to its actual. By 発生日, a day's lines in the order they were put in.
+ */
+export function categoryLines(ledger: LedgerStore, fiscalYear: number, opts: AccrualRange = {}): CategoryLine[] {
+  const accounts = new Map(ledger.books.accounts().map((a) => [a.id, a]));
+  const kindOf = (id: string): 'income' | 'expense' => (accounts.get(id)?.kind === 'income' ? 'income' : 'expense');
+  const out: CategoryLine[] = [];
+  for (const t of ledger.liveTxs()) {
+    if (ledger.yearOf(t.accrualDate) !== fiscalYear || !inRange(t.accrualDate, opts)) continue;
+    for (const [id, n] of effects(t, accounts)) {
+      const kind = kindOf(id);
+      out.push({ categoryId: id, kind, via: 'tx', id: t.id, accrualDate: t.accrualDate, department: t.department, amountYen: (kind === 'income' ? n : -n) + 0 });
+    }
+  }
+  for (const i of ledger.items()) {
+    if (ledger.yearOf(i.accrualDate) !== fiscalYear || !inRange(i.accrualDate, opts) || i.openYen <= 0) continue;
+    const kind = kindOf(i.categoryId);
+    const n = i.kind === 'receivable' ? i.openYen : -i.openYen;
+    out.push({ categoryId: i.categoryId, kind, via: 'item', id: i.id, accrualDate: i.accrualDate, department: i.department, amountYen: (kind === 'income' ? n : -n) + 0 });
+  }
+  return out.sort((x, y) => x.accrualDate.localeCompare(y.accrualDate));
+}
+
+export interface DepartmentTotal {
+  /** Empty: no 部局 was given. */
+  department: string;
+  incomeYen: number;
+  expenseYen: number;
+}
+
+/** Income and spending per 部局 (categoryLines by the 部局 of each transaction or item); those without one last. */
+export function departmentTotals(ledger: LedgerStore, fiscalYear: number, opts: AccrualRange = {}): DepartmentTotal[] {
+  const sums = new Map<string, DepartmentTotal>();
+  for (const l of categoryLines(ledger, fiscalYear, opts)) {
+    const d = sums.get(l.department) ?? { department: l.department, incomeYen: 0, expenseYen: 0 };
+    if (l.kind === 'income') d.incomeYen += l.amountYen;
+    else d.expenseYen += l.amountYen;
+    sums.set(l.department, d);
+  }
+  return [...sums.values()].sort((x, y) => (x.department === '' ? 1 : 0) - (y.department === '' ? 1 : 0) || x.department.localeCompare(y.department, 'ja'));
+}
+
 export interface BudgetStatusRow {
   accountName: string;
   /** The 科目 (帳簿 narrowed to it from レポート, 2026-12-11). */
