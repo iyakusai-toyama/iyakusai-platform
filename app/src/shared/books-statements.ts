@@ -300,12 +300,19 @@ export const STATEMENT_CANDIDATE_LIMITS = {
   lines: 200,
   /** Lines registered together (まとめて登録). */
   register: 50,
+  /** Lines matched together (まとめて照合, A-2b). */
+  matchBulk: 200,
+  /** 請求の入金・立替の返金 offered a line (A-2b). */
+  invoices: 3,
+  claims: 3,
+  /** Approved claims looked at for a 総合振込 line adding up to it (the oldest first). */
+  claimsForSum: 50,
 } as const;
 
 /** The tag (札) a candidate shows: where it came from. Stronger first (AI の案). */
-export const STATEMENT_CANDIDATE_SOURCES = ['match', 'filebox', 'precedent', 'rule'] as const;
+export const STATEMENT_CANDIDATE_SOURCES = ['notice', 'match', 'filebox', 'precedent', 'rule'] as const;
 export type StatementCandidateSource = (typeof STATEMENT_CANDIDATE_SOURCES)[number];
-export const STATEMENT_CANDIDATE_SOURCE_LABELS: Record<StatementCandidateSource, string> = { match: '照合', filebox: '証憑', precedent: '前例', rule: 'ルール' };
+export const STATEMENT_CANDIDATE_SOURCE_LABELS: Record<StatementCandidateSource, string> = { notice: '注意', match: '照合', filebox: '証憑', precedent: '前例', rule: 'ルール' };
 
 /** The note of a line marked as booked in 弥生 (並走中。入金確認の「別に記帳済み」と同じ扱い). */
 export const STATEMENT_YAYOI_NOTE = '弥生で記帳済み';
@@ -324,11 +331,47 @@ export interface StatementCandidateTx {
   sourceLabel: string;
 }
 
+/** An approved claim offered for a line's money out (立替の返金への照合). */
+export interface StatementCandidateClaim {
+  id: string;
+  version: number;
+  /** 立替-2026-001 */
+  number: string;
+  claimantName: string;
+  payee: string;
+  spentOn: string;
+  amountYen: number;
+  /** The person's own claim. */
+  own: boolean;
+}
+
 export type StatementCandidate =
   /** Tie the line to these existing transactions (one, or several of one source on one day adding up to it). */
   | { kind: 'tx'; source: 'match'; txs: StatementCandidateTx[]; dayDiff: number; reasons: string[] }
   /** The other side of a move between two accounts, tied to the other account's line already: mark this line with `note`. */
   | { kind: 'transfer'; source: 'match'; tx: StatementCandidateTx; note: string; reasons: string[] }
+  /**
+   * A 収入 of 入金から記帳 on this account, of the same amount within a day, tied to 入金確認's deposit of a bank line
+   * this account's statement does not have (A-2b): very likely this same bank line read under another key (入金確認's
+   * statement without the balance column). Registering the line would count the money twice; it is marked instead.
+   * `exact`: that deposit has this line's day and 摘要 (the same bank line): the row's button marks it; otherwise the
+   * line is opened and checked (AI の案).
+   */
+  | { kind: 'notice'; source: 'notice'; tx: StatementCandidateTx; note: string; reasons: string[]; exact: boolean }
+  /**
+   * An invoice of 入金確認 waiting for its money (未入金・一部入金) whose remaining amount is the line's (A-2b): confirm the
+   * line's deposit as its payment (入金確認's own confirmation) and book its 収入 tied to the line. `depositId`: 入金確認's
+   * deposit of the same bank line when it was imported there too (else one is made from the line). `onePress`: the
+   * row's button may confirm it (AI の案: the only invoice of the amount, or the only one whose payer's name matches).
+   */
+  | { kind: 'invoice'; source: 'match'; invoiceId: string; invoiceVersion: number; number: string; orgName: string; amountYen: number; depositId: string | null; categoryId: string | null; reasons: string[]; onePress: boolean }
+  /**
+   * Approved claims waiting to be paid back whose amounts add up to the line (one claim, or a 総合振込 of several)
+   * (A-2b): pay them back on the line's day and account (立替精算's own payment), tied to the line. `own`: one of them
+   * is the person's own claim, which they cannot pay back (not-self.ts). `onePress`: the row's button may pay it back (AI
+   * の案: the only approved claim of the amount; a set adding up to it is opened and checked first).
+   */
+  | { kind: 'claims'; source: 'match'; claims: StatementCandidateClaim[]; totalYen: number; own: boolean; reasons: string[]; onePress: boolean }
   /** 入金確認's deposit of the same bank line, confirmed against an invoice and not in the books yet: book it from here. */
   | { kind: 'deposit'; source: 'match'; depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null; reasons: string[] }
   /** An open 証憑 of the same amount near the day: register the line and attach it. */

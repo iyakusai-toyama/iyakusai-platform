@@ -112,3 +112,6 @@
 .stmt-make-rule input { width: 20px; height: 20px; margin: 2px 0 0; }
 .stmt-make-rule .hint { grid-column: 2; font-weight: 400; overflow-wrap: anywhere; }
 .stmt-cand-note { display: block; }
+
+/* 注意 (A-2b): a candidate that warns the money is very likely in the books already (§4 注意＝黄). */
+.stmt-tag-notice { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line, var(--amber)); }

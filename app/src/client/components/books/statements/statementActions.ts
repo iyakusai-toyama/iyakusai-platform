@@ -13,6 +13,8 @@ export type RowAction =
   | { kind: 'match'; label: string; txIds: string[] }
   | { kind: 'deposit'; label: string; depositId: string; categoryId: string }
   | { kind: 'mark'; label: string; note: string }
+  | { kind: 'invoice'; label: string; invoiceId: string; invoiceVersion: number; categoryId: string; number: string }
+  | { kind: 'claims'; label: string; claims: { id: string; expectedVersion: number }[]; numbers: string }
   | { kind: 'register'; label: string; c: StatementLineCandidates; filebox: { id: string; version: number } | null };
 
 /**
@@ -23,7 +25,11 @@ export type RowAction =
 export function rowAction(c: StatementLineCandidates | undefined): RowAction | null {
   if (!c) return null;
   const top = c.candidates[0];
+  // 注意 (A-2b): the money is very likely in the books already (入金から記帳): the row marks it, never registers it.
+  if (top?.kind === 'notice') return top.exact ? { kind: 'mark', label: '記帳済みにする', note: top.note } : null;
   if (top?.kind === 'tx') return { kind: 'match', label: '照合', txIds: top.txs.map((t) => t.id) };
+  if (top?.kind === 'invoice' && top.onePress && top.categoryId) return { kind: 'invoice', label: '照合', invoiceId: top.invoiceId, invoiceVersion: top.invoiceVersion, categoryId: top.categoryId, number: top.number };
+  if (top?.kind === 'claims' && top.onePress && !top.own) return { kind: 'claims', label: '照合', claims: top.claims.map((x) => ({ id: x.id, expectedVersion: x.version })), numbers: top.claims.map((x) => x.number).join('・') };
   if (top?.kind === 'deposit' && top.categoryId) return { kind: 'deposit', label: '照合', depositId: top.depositId, categoryId: top.categoryId };
   if (top?.kind === 'transfer') return { kind: 'mark', label: '照合', note: top.note };
   if (top?.source === 'match') return null;
@@ -43,6 +49,14 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
         : `${c.txs[0]!.sourceLabel}の ${c.txs.length} 件の合計（${c.txs.map((t) => t.number).join('・')}）`;
     case 'transfer':
       return `口座の移動 ${c.tx.number}（${c.tx.title}）の相手側`;
+    case 'notice':
+      return `入金から記帳で記帳済みの ${c.tx.number}（${c.tx.counterparty || c.tx.memo}）と同じ入金かもしれません。登録すると二重になります`;
+    case 'invoice':
+      return `請求 ${c.number} ${c.orgName}（残り ${yen(c.amountYen)}）${c.categoryId ? `・${titleOf(c.categoryId)}` : ''}`;
+    case 'claims':
+      return c.claims.length === 1
+        ? `立替 ${c.claims[0]!.number} ${c.claims[0]!.claimantName}・${c.claims[0]!.payee}（${yen(c.claims[0]!.amountYen)}）の返金`
+        : `立替 ${c.claims.length} 件の返金（${c.claims.map((x) => `${x.number} ${x.claimantName}`).join('・')}）`;
     case 'deposit':
       return `入金確認の入金：${c.orgName}（請求 ${c.invoiceNumber}）${c.categoryId ? `・${titleOf(c.categoryId)}` : ''}`;
     case 'filebox':
@@ -70,6 +84,14 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
     case 'mark':
       await api('POST', `${BASE}/mark`, { ...one(line), note: action.note });
       return `${line.date} ${yen(line.amountYen)} の行を、帳簿に記帳済みとして片付けました。`;
+    case 'invoice': {
+      const r = await api<{ number: string; invoiceNumber: string }>('POST', `${BASE}/match-invoice`, { ...one(line), invoiceId: action.invoiceId, invoiceVersion: action.invoiceVersion, categoryId: action.categoryId });
+      return `${line.date} ${yen(line.amountYen)} の行を請求 ${r.invoiceNumber} の入金として確定し、${r.number} を登録しました。`;
+    }
+    case 'claims': {
+      const r = await api<{ paid: string[]; txs: { number: string }[] }>('POST', `${BASE}/match-claims`, { ...one(line), claims: action.claims });
+      return `${line.date} ${yen(line.amountYen)} の行を立替 ${r.paid.join('・')} の返金として照合しました（${r.txs.map((t) => t.number).join('・')}）。`;
+    }
     case 'register': {
       const r = await register([{ line, draft: action.c.draft, filebox: action.filebox }]);
       return registeredText(r);
@@ -135,3 +157,29 @@ export const restoreLines = (lines: StatementLineView[]) => api<{ restored: numb
 export const inJapan = (iso: string) => new Date(iso).toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 16);
 /** The day in Japan of such a time. */
 export const dayInJapan = (iso: string) => inJapan(iso).slice(0, 10);
+
+/**
+ * A line まとめて照合 takes (A-2b, AI の案): its only 照合 is one transaction of the books on the same day and of the same
+ * amount (no 注意, no second candidate to choose from). Its transaction, or null. Two lines naming the same transaction
+ * are left out by the caller (bulkMatchItems).
+ */
+export function bulkMatchOf(c: StatementLineCandidates | undefined): string | null {
+  if (!c) return null;
+  const matches = c.candidates.filter((x) => x.source === 'match' || x.source === 'notice');
+  const only = matches[0];
+  return matches.length === 1 && only?.kind === 'tx' && only.txs.length === 1 && only.dayDiff === 0 ? only.txs[0]!.id : null;
+}
+
+export const matchBulk = (items: { line: StatementLineView; txId: string }[]) =>
+  api<{ matched: number }>('POST', `${BASE}/match-bulk`, { items: items.map(({ line, txId }) => ({ ...one(line), txIds: [txId] })) });
+
+/** The lines まとめて照合 sends among these: each line's one transaction, but none that two lines name. */
+export function bulkMatchItems<L extends { id: string }>(lines: readonly L[], txOf: (line: L) => string | null): { line: L; txId: string }[] {
+  const items = lines.flatMap((line) => {
+    const txId = txOf(line);
+    return txId ? [{ line, txId }] : [];
+  });
+  const named = new Map<string, number>();
+  for (const i of items) named.set(i.txId, (named.get(i.txId) ?? 0) + 1);
+  return items.filter((i) => named.get(i.txId) === 1);
+}

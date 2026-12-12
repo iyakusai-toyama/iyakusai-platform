@@ -22,7 +22,7 @@ import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js
 // to a person is checked by someone other than that person): an accountant's own claim is approved and paid back by
 // another member with 会計の確定, and its payment is not undone by its claimant either. Taking it back (取り下げ) stays.
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
-const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
+export const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 const NOT_MOVED = 'この申請はまだ単式の帳簿に移していないため、返金と取り消しはできません。会計課に連絡してください。';
 const IMPORTED = 'この申請は帳簿の仕訳から記録した過去分のため、ここでは取り消せません。帳簿の仕訳を修正し、会計課に連絡してください。';
 const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';

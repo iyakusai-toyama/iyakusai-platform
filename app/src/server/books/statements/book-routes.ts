@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, oneLine } from '../../../shared/books.js';
+import { ACCOUNT_ID, oneLine } from '../../../shared/books.js';
 import { LEDGER_LIMITS, TX_ID, validateReason, type TxInput } from '../../../shared/books-ledger.js';
 import { FILEBOX_ID } from '../../../shared/books-filebox.js';
 import {
@@ -15,8 +15,9 @@ import { DomainError } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { returnToFilebox } from '../filebox/routes.js';
 import { fileboxStore } from '../filebox/store.js';
-import { createTx, linkLine, unlinkLine, voidTx, type LedgerStore } from '../ledger/index.js';
+import { createTx, linkLine, unlinkLine, voidTx } from '../ledger/index.js';
 import { openStatements } from './access.js';
+import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
 import { candidateSources, lineCandidates } from './candidates.js';
 import { lineStatus, lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore, type StatementLineRow } from './store.js';
@@ -67,10 +68,6 @@ const markBody = z.strictObject({ ...lineRef, note: z.string().max(LEDGER_LIMITS
 const unlinkBody = z.strictObject({ ...lineRef, reason: z.string().max(LEDGER_LIMITS.reason * 2) });
 const candidatesQuery = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID), lineId: z.string().regex(STATEMENT_LINE_ID).optional() });
 
-const conflict = (message: string): never => {
-  throw new DomainError('conflict', message);
-};
-
 export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
   const statements = new StatementsStore(ctx.store);
@@ -93,28 +90,8 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     }
   });
 
-  const nameOfAccount = (id: string | null) => {
-    const a = id ? ctx.store.account(id) : null;
-    return a ? accountTitle(a) : '（不明な口座）';
-  };
-
-  /** A line the writes may tie: it exists, the screen read its version, and it is 未処理 without a conflict. */
-  const openLine = (ledger: LedgerStore, lineId: string, expectedVersion: number): StatementLineRow => {
-    const row = statements.line(lineId);
-    if (!row || row.removedAt) return conflict('この明細の行が見つかりません（取り込みが取り消されたなど）。再読み込みしてください。');
-    if (row.version !== expectedVersion) conflict('ほかの人が先に明細の行を変更しました。再読み込みしてから、もう一度操作してください。');
-    if (row.excludedAt) conflict('対象外の行です。登録・照合するときは、先に未処理に戻してください。');
-    const status = lineStatus(ledger, statements, row);
-    if (status.state === 'booked') {
-      conflict(status.link?.lineKind === 'payments_deposit' ? 'この行は、入金確認の「入金から記帳」で帳簿に入っています。二重に記帳しないよう、そちらを確認してください。' : 'この行は、もう帳簿に登録済みです。再読み込みしてください。');
-    }
-    if (status.conflict) {
-      conflict(
-        `別の口座（${nameOfAccount(status.conflict.accountId)}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています（残高の列が無い明細では見分けられません）。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、この行は帳簿に手で記帳して、対象外にしてメモを残してください。`,
-      );
-    }
-    return row;
-  };
+  /** A line the writes may tie (line-writes.ts). */
+  const openLine = openLineOf(ctx, statements);
 
   const stmtTxInput = (row: StatementLineRow, item: z.infer<typeof registerBody>['items'][number]): TxInput => {
     const base = { counterparty: item.counterparty, memo: item.memo, department: item.department, source: 'statement' as const, sourceRef: row.id, amountYen: row.amountYen };
@@ -139,7 +116,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
   // ---- candidates (会計を見る)
 
   app.get('/api/books/ledger/statements/candidates', async (request): Promise<StatementCandidatesResponse> => {
-    const { ledger } = openStatements(ctx, request, 'viewer');
+    const { user, ledger } = openStatements(ctx, request, 'viewer');
     const q = deps.parse(candidatesQuery, request.query);
     const account = ctx.store.account(q.accountId);
     if (!account || account.money !== 1) throw new DomainError('validation', '口座には「口座（現金・預金）」の印がある科目を選んでください。', { field: 'accountId' });
@@ -147,7 +124,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const statuses = lineStatuses(ledger, statements, rows);
     const open = rows.filter((r) => statuses.get(r.id)!.state === 'open' && statuses.get(r.id)!.conflict === null);
     const shown = open.slice(0, STATEMENT_CANDIDATE_LIMITS.lines);
-    const sources = candidateSources(ctx);
+    const sources = candidateSources(ctx, statements, user.id);
     const lines: StatementLineCandidates[] = shown.map((r) => ({ lineId: r.id, version: r.version, ...lineCandidates(ctx, ledger, statements, sources, r) }));
     return { accountId: q.accountId, lines, truncated: shown.length < open.length };
   });
@@ -216,28 +193,10 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
         if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金に照合できるのは、入金の行だけです。', { field: 'lineId' });
-        const d = candidateSources(ctx).deposits.get(row.lineKey);
+        const d = candidateSources(ctx, statements, user.id).deposits.get(row.lineKey);
         if (!d || d.depositId !== body.depositId) conflict('この入金は、この明細の行と同じ銀行の行の「確定済みで、まだ帳簿にない入金」ではありません。再読み込みしてください。');
         // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's account and tied to this line.
-        const made = createTx(
-          ledger,
-          {
-            kind: 'income',
-            date: row.date,
-            accrualDate: row.date,
-            amountYen: row.amountYen,
-            accountId: row.accountId,
-            toAccountId: null,
-            categoryId: body.categoryId,
-            toCategoryId: null,
-            counterparty: d!.orgName,
-            memo: `入金 ${d!.orgName}（請求 ${d!.invoiceNumber}）`.slice(0, 200),
-            department: '',
-            source: 'payments',
-            sourceRef: d!.depositId,
-          },
-          { ...opts, by: 'payments', line: statementLineRef(row) },
-        );
+        const made = bookDepositIncome(ledger, row, d!, body.categoryId, opts);
         statements.touch(row.id);
         ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: made.number });
         return made;

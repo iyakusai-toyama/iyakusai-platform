@@ -1,5 +1,5 @@
 import { BOOKS_LIMITS, type ClaimInput, type ClaimState } from '../../../shared/books.js';
-import type { Item, ItemInput, Tx } from '../../../shared/books-ledger.js';
+import type { Item, ItemInput, LineRef, Tx } from '../../../shared/books-ledger.js';
 import { LedgerStore, openItem, settleItems, voidItem, voidTx } from '../ledger/index.js';
 import { BooksRefused, newId, type BooksStore, type NewJournal } from '../store.js';
 
@@ -324,8 +324,20 @@ export class ClaimsStore {
     });
   }
 
-  /** Pays approved claims back in the single-entry book: one 支出 each, the same day and account. All or nothing. */
-  payClaimsInLedger(items: { id: string; expectedVersion: number }[], paidOn: string, moneyAccountId: string, actor: string, now: string): { claims: ClaimRow[]; txs: Tx[] } {
+  /**
+   * Pays approved claims back in the single-entry book: one 支出 each, the same day and account. All or nothing.
+   * `statement` (口座：明細から記帳 A-2b): the statement line the money left on — the 支出 are tied to it in the same write
+   * (their total must be the line's), and `within` runs in that write after them (the line's own record). Without it,
+   * as before.
+   */
+  payClaimsInLedger(
+    items: { id: string; expectedVersion: number }[],
+    paidOn: string,
+    moneyAccountId: string,
+    actor: string,
+    now: string,
+    statement: { line: LineRef; within?: (txs: Tx[]) => void } | null = null,
+  ): { claims: ClaimRow[]; txs: Tx[] } {
     return this.books.tx(() => {
       const rows = items.map((item) => {
         const before = this.checkedClaim(item.id, item.expectedVersion);
@@ -335,7 +347,7 @@ export class ClaimsStore {
       const txs = settleItems(
         this.ledger,
         rows.map((r) => ({ itemId: r.owed.id, expectedVersion: r.owed.version, sourceRef: claimPaymentRef(r.before.id) })),
-        { date: paidOn, accountId: moneyAccountId },
+        { date: paidOn, accountId: moneyAccountId, ...(statement ? { line: statement.line } : {}) },
         { by: 'claim', actor, now },
       );
       const out = rows.map((r, i) => {
@@ -345,6 +357,7 @@ export class ClaimsStore {
         this.books.addHistory('claim', r.before.id, actor, now, 'claim_paid', { tx: txs[i]!.number, paidOn });
         return this.claim(r.before.id)!;
       });
+      statement?.within?.(txs);
       return { claims: out, txs };
     });
   }

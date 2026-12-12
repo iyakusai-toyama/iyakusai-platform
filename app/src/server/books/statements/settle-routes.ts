@@ -1,0 +1,202 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID } from '../../../shared/books.js';
+import { LEDGER_LIMITS, TX_ID } from '../../../shared/books-ledger.js';
+import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_LINE_ID } from '../../../shared/books-statements.js';
+import { depositKey, normalizePayerName } from '../../../shared/payments.js';
+import { DomainError, notFound } from '../../domain/types.js';
+import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
+import { stateOf } from '../../payments/store.js';
+import { NOT_OWN_PAYMENT } from '../claims/routes.js';
+import { claimNumber, claimsStore } from '../claims/store.js';
+import { historyDetail, type BooksRouteContext } from '../context.js';
+import { lineKey, linkLine } from '../ledger/index.js';
+import { depositLineRef } from '../ledger/payments-links.js';
+import { ownedBySelf } from '../not-self.js';
+import { openStatements } from './access.js';
+import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
+import { invoiceBlock, settleSources } from './settle-sources.js';
+import { statementLineRef } from './state.js';
+import { StatementsStore } from './store.js';
+
+// 口座：明細から記帳 A-2b (2026-12-12; 見直し_v1 §5.1・§5.3 (a), 委員長の決定 Q3「照合で取引を作る」) under
+// /api/books/ledger/statements, with the part's switch, permission (会計の確定) and version (access.ts):
+// - 請求への照合 (match-invoice): a line of money in becomes the payment of an invoice of 入金確認 whose remaining amount
+//   is the line's (AI の案: the same amount only; a transfer fee taken off or a part payment is confirmed on 入金確認's
+//   screen). 入金確認's own confirmation does it (payments/confirm.ts: the deposit on the invoice, then the
+//   organization's stage), on 入金確認's deposit of the same bank line — made from the line when 入金確認 has not
+//   imported it. Then the 収入 入金から記帳 makes is booked here, tied to the line. payments.sqlite3 (and
+//   organizations.sqlite3) and books.sqlite3 are separate files, so this is two writes in this order: should the second
+//   fail, the deposit stays confirmed and not booked — exactly what 入金から記帳 and this line's candidate
+//   (入金確認の入金) book from, so nothing is lost and nothing is booked twice.
+// - 立替の返金への照合 (match-claims): a line of money out becomes the refund of approved claims adding up to it, paid by
+//   立替精算's own payment (ClaimsStore.payClaimsInLedger) on the line's day and account, its 支出 tied to the line in
+//   the same write. One's own claim is refused (not-self.ts), as on 立替精算's screen.
+// - まとめて照合 (match-bulk): lines each tied to the transactions their candidate names, all or nothing.
+// 入金確認's screens and 入金から記帳 are not changed: these are ways from 口座 to the same writes.
+
+const version = z.number().int().min(1);
+const lineRef = { lineId: z.string().regex(STATEMENT_LINE_ID), expectedVersion: version };
+const invoiceBody = z.strictObject({ ...lineRef, invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/), invoiceVersion: version, categoryId: z.string().regex(ACCOUNT_ID) });
+const claimsBody = z.strictObject({
+  ...lineRef,
+  claims: z
+    .array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version }))
+    .min(1)
+    .max(BOOKS_LIMITS.settleMax),
+});
+const bulkBody = z.strictObject({
+  items: z
+    .array(z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }))
+    .min(1)
+    .max(STATEMENT_CANDIDATE_LIMITS.matchBulk),
+});
+
+/** The label of the import 口座 makes in 入金確認 for a line it confirms (AI の案). */
+export const FROM_STATEMENT_LABEL = '口座の明細から（請求に照合）';
+
+export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
+  const { deps } = ctx;
+  const statements = new StatementsStore(ctx.store);
+  const openLine = openLineOf(ctx, statements);
+
+  ctx.addHistoryText((h) => {
+    if (h.subject !== 'stmt_line') return null;
+    const { s } = historyDetail(h);
+    switch (h.action) {
+      case 'statement_invoice_matched':
+        return `明細の行を請求 ${s('invoiceNumber')} の入金として照合し、${s('number')} を登録しました`;
+      case 'statement_claims_matched':
+        return `明細の行を立替 ${s('claims')} の返金として照合しました（${s('numbers')}）`;
+      default:
+        return null;
+    }
+  });
+
+  // ---- 請求への照合
+
+  app.post('/api/books/ledger/statements/match-invoice', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(invoiceBody, request.body);
+    const payments = deps.payments;
+    if (!payments) return conflict('入金確認が使えないので、請求に照合できません。');
+    // Everything that can be checked first is checked before 入金確認 is written.
+    const row = ctx.checked(() => openLine(ledger, body.lineId, body.expectedVersion));
+    if (row.direction !== 'in') throw new DomainError('validation', '請求に照合できるのは、入金の行だけです。', { field: 'lineId' });
+    const closed = ledger.closedThrough();
+    if (closed && row.date <= closed) conflict(`${closed} まで締めてあるので、この行は照合できません。`);
+    // What the book's write gate refuses for certain is refused here, before 入金確認 is written.
+    if (ctx.store.account(row.accountId)?.active !== 1) conflict('この口座は無効です。科目の設定で有効に戻してから照合してください。');
+    const opening = ledger.opening(row.accountId);
+    if (opening && row.date < opening.onDate) conflict(`この行は、口座の期首（${opening.onDate}）より前の日付です。`);
+    const category = ctx.store.account(body.categoryId);
+    if (!category || category.money === 1 || category.kind !== 'income' || category.active !== 1) throw new DomainError('validation', '収入の科目（有効なもの）を選んでください。', { field: 'categoryId' });
+    const invoice = payments.invoice(body.invoiceId);
+    if (!invoice) throw notFound();
+    if (invoice.version !== body.invoiceVersion) conflict('ほかの人が先にこの請求を変更しました。再読み込みしてから、もう一度操作してください。');
+    const state = stateOf(invoice);
+    if (state !== 'open' && state !== 'partial') conflict('この請求は、もう入金済みか取り消されています。再読み込みしてください。');
+    if (invoice.amount_yen - invoice.paid_yen !== row.amountYen) {
+      conflict('この行の金額は、請求の残りの金額と違います。手数料が引かれた入金・一部の入金は、「請求」の画面で確定してください。');
+    }
+    // 入金確認's deposit of the same bank line, or one made from the line (its key must come out as the line's). The same
+    // money under another key there (read without the balance column) is not made twice (settle-sources.ts).
+    const sources = settleSources(ctx, user.id);
+    const blocked = invoiceBlock(sources, row);
+    if (blocked) conflict(blocked);
+    let deposit = sources.depositsByKey.get(row.lineKey) ?? null;
+    if (!deposit) {
+      if (payments.deposits().some((d) => d.invoice_id !== null && depositLineRef(payments, d).key === row.lineKey)) conflict('この行の入金は、入金確認でほかの請求に確定済みです。再読み込みしてください。');
+      const fields = { bookedOn: row.date, description: row.description, amountYen: row.amountYen, balanceYen: row.balanceYen };
+      const dupKey = depositKey(fields);
+      const occurrence = (payments.keyCounts([dupKey]).get(dupKey) ?? 0) + 1;
+      if (lineKey({ direction: 'in', date: row.date, description: row.description, amountYen: row.amountYen, balanceYen: row.balanceYen }, occurrence) !== row.lineKey) {
+        conflict('入金確認に、同じ日・同じ摘要・同じ金額の入金があり、どれがこの行か見分けられません（残高の列が無い明細）。「請求」の画面で確定してください。');
+      }
+      const importId = payments.addImport(FROM_STATEMENT_LABEL, [{ line: row.line, ...fields, payerKey: normalizePayerName(row.description), dupKey }], user.id, deps.clock());
+      deposit = payments.deposits().find((d) => d.import_id === importId) ?? null;
+      if (!deposit) throw new Error('the deposit made from the line is missing');
+    }
+    // (1) 入金確認: the one confirmation (payments.sqlite3, then the organization's stage).
+    const now = deps.clock();
+    const confirmed = paymentsChecked(() => confirmInvoicePayment(payments, deps.organizations, { invoiceId: invoice.id, expectedVersion: body.invoiceVersion, depositIds: [deposit!.id], acceptShort: null, actor: user.id, now }));
+    if (!confirmed) throw notFound();
+    // (2) The books: the 収入, tied to the line. A failure here leaves the deposit confirmed and not booked (see above).
+    const orgName = deps.organizations?.get(invoice.org_id)?.data.name ?? invoice.org_name;
+    const d = { depositId: deposit.id, orgName, invoiceNumber: invoice.number };
+    let made;
+    try {
+      made = ctx.checked(() =>
+        ctx.store.tx(() => {
+          const line = openLine(ledger, row.id, body.expectedVersion);
+          const tx = bookDepositIncome(ledger, line, d, category.id, { actor: user.id, now });
+          statements.touch(line.id);
+          ctx.store.addHistory('stmt_line', line.id, user.id, now, 'statement_invoice_matched', { invoiceNumber: invoice.number, number: tx.number });
+          return tx;
+        }),
+      );
+    } catch (err) {
+      const why = err instanceof DomainError ? err.message : '予期しないエラー';
+      conflict(`請求 ${invoice.number} の入金として入金確認で確定しましたが、帳簿への記帳はできませんでした（${why}）。この行の候補の「入金確認の入金」か、「請求」の「入金から記帳」で記帳できます。`);
+    }
+    ctx.changed();
+    return { txId: made!.id, number: made!.number, invoiceNumber: invoice.number, org: confirmed.org };
+  });
+
+  // ---- 立替の返金への照合
+
+  app.post('/api/books/ledger/statements/match-claims', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(claimsBody, request.body);
+    if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。', { field: 'claims' });
+    const row = ctx.checked(() => openLine(ledger, body.lineId, body.expectedVersion));
+    if (row.direction !== 'out') throw new DomainError('validation', '立替の返金に照合できるのは、出金の行だけです。', { field: 'lineId' });
+    const claims = claimsStore(ctx.store);
+    const rows = body.claims.map((c) => claims.claim(c.id));
+    if (rows.some((c) => !c)) throw notFound();
+    // One's own claim is paid back by another member (not-self.ts), as on 立替精算's screen.
+    const own = ownedBySelf(user.id, rows, (c) => c?.claimant_id);
+    if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);
+    const total = rows.reduce((n, c) => n + c!.amount_yen, 0);
+    if (total !== row.amountYen) throw new DomainError('validation', `選んだ立替の合計（${total.toLocaleString('ja-JP')}円）が、行の金額（${row.amountYen.toLocaleString('ja-JP')}円）と違います。`, { field: 'claims' });
+    const now = deps.clock();
+    const paid = ctx.checked(() =>
+      claims.payClaimsInLedger(body.claims, row.date, row.accountId, user.id, now, {
+        line: statementLineRef(row),
+        // In the same write: the line as the screen read it, then its version and its record.
+        within: (txs) => {
+          const line = statements.line(row.id);
+          if (!line || line.removedAt || line.version !== body.expectedVersion || line.excludedAt) conflict('ほかの人が先に明細の行を変更しました。再読み込みしてから、もう一度操作してください。');
+          statements.touch(row.id);
+          ctx.store.addHistory('stmt_line', row.id, user.id, now, 'statement_claims_matched', { claims: rows.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・'), numbers: txs.map((t) => t.number).join('・') });
+        },
+      }),
+    );
+    ctx.changed();
+    return { paid: paid.claims.map((c) => claimNumber(c.fiscal_year, c.seq)), txs: paid.txs.map((t) => ({ id: t.id, number: t.number })) };
+  });
+
+  // ---- まとめて照合 (all or nothing)
+
+  app.post('/api/books/ledger/statements/match-bulk', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(bulkBody, request.body);
+    if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw new DomainError('validation', '同じ行が 2 回あります。', { field: 'items' });
+    const txIds = body.items.flatMap((i) => i.txIds);
+    if (new Set(txIds).size !== txIds.length) throw new DomainError('validation', '同じ取引が 2 つの行に選ばれています。どちらの行の取引か、1 行ずつ確かめてください。', { field: 'items' });
+    const now = deps.clock();
+    const matched = ctx.checked(() =>
+      ctx.store.tx(() =>
+        body.items.map((item) => {
+          const row = openLine(ledger, item.lineId, item.expectedVersion);
+          linkLine(ledger, statementLineRef(row), item.txIds, '', { actor: user.id, now });
+          statements.touch(row.id);
+          ctx.store.addHistory('stmt_line', row.id, user.id, now, 'statement_matched', { numbers: item.txIds.map((id) => ledger.tx(id)?.number ?? '').join('・') });
+          return row.id;
+        }),
+      ),
+    );
+    ctx.changed();
+    return { matched: matched.length };
+  });
+}

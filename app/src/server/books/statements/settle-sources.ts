@@ -1,0 +1,171 @@
+import { STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateClaim } from '../../../shared/books-statements.js';
+import { tokyoDate } from '../../../shared/books.js';
+import { normalizePayerName, rankInvoicesFor, yen, type RankInvoice } from '../../../shared/payments.js';
+import { invoiceRanker } from '../../payments/confirm.js';
+import type { DepositRow, InvoiceRow } from '../../payments/store.js';
+import { stateOf } from '../../payments/store.js';
+import { refundAccountsStore } from '../claims/refund-store.js';
+import { claimNumber, claimsStore, type ClaimRow } from '../claims/store.js';
+import type { BooksRouteContext } from '../context.js';
+import { depositLineRef } from '../ledger/payments-links.js';
+import { isSelf } from '../not-self.js';
+import type { StatementLineRow } from './store.js';
+
+// 口座：明細から記帳 A-2b (2026-12-12; 見直し_v1 §5.1・§5.3 (a), 委員長の決定 Q3「照合で取引を作る」): what a line can be
+// matched to besides the book's own transactions — an invoice of 入金確認 waiting for its money (a line of money in)
+// and approved claims waiting to be paid back (a line of money out, one claim or a 総合振込 of several). Read once per
+// request (the candidates) and again inside the writes (settle-routes.ts), so both see the same rules. Read only.
+// AI の案:
+// - an invoice is offered only when its remaining amount (請求額 − 確定済み) is the line's exactly (the first version:
+//   a transfer fee taken off, or a part payment, is confirmed on 入金確認's screen), best match of the payer first;
+// - claims: approved by the line's day; one claim of the line's amount, or a 総合振込's natural set adding up to it —
+//   every claim waiting, those approved on one day, or one claimant's — leaving out the members paid back in cash
+//   (返金先: 現金). Not any set adding up to it: with 15 claims waiting, a free search (subsetSum) found a set for 34 of
+//   100 lines of other money out (books-c6), which only misleads.
+
+export interface InvoiceChoice {
+  row: InvoiceRow;
+  remainingYen: number;
+  orgName: string;
+  /** The 収入の科目 set for the organization's kind (設定 › 記帳の決まり), when it can be used. */
+  categoryId: string | null;
+  rank: RankInvoice;
+}
+
+export interface SettleSources {
+  /** The person asking: their own claims are marked (not-self.ts). */
+  userId: string;
+  /** 入金確認's invoices waiting for money (未入金・一部入金); none without 入金確認. */
+  invoices: InvoiceChoice[];
+  /** 入金確認's deposits not on an invoice, by the key of their bank line (the same key as 口座's line). */
+  depositsByKey: Map<string, DepositRow>;
+  /** 入金確認's live deposits by day, 摘要 and amount, whatever their balance (looseKey). */
+  depositsLoose: Map<string, DepositRow[]>;
+  /** Approved claims waiting to be paid back, approved first first. */
+  claims: ClaimRow[];
+  /** The claimants paid back in cash (their claims are not in a bank's 総合振込). */
+  cashClaimants: Set<string>;
+}
+
+/** A bank line by its day, 摘要 and amount, whatever its balance (入金確認 may have read it without the column). */
+export const looseKey = (date: string, description: string, amountYen: number) => `${date}${description}${amountYen}`;
+
+/**
+ * Why a line cannot be confirmed from 口座 as the payment of an invoice, or null: 入金確認 set its deposit aside, or has
+ * the same deposit under another key (read without the balance column) — confirming would make a second deposit of the
+ * same money there (AI の案: 入金確認's screen is where that one is confirmed).
+ */
+export function invoiceBlock(s: SettleSources, line: StatementLineRow): string | null {
+  const own = s.depositsByKey.get(line.lineKey) ?? null;
+  if (own) return own.excluded === 1 ? '入金確認で、この入金は照合の対象外になっています。「請求」の画面で確かめてください。' : null;
+  if ((s.depositsLoose.get(looseKey(line.date, line.description, line.amountYen)) ?? []).length > 0) {
+    return '入金確認に、同じ日・同じ摘要・同じ金額の入金があります（残高の列なしで取り込んだものなど）。二重にしないよう、「請求」の画面で確定してください。';
+  }
+  return null;
+}
+
+export function settleSources(ctx: BooksRouteContext, userId: string): SettleSources {
+  const payments = ctx.deps.payments;
+  const invoices: InvoiceChoice[] = [];
+  const depositsByKey = new Map<string, DepositRow>();
+  const depositsLoose = new Map<string, DepositRow[]>();
+  if (payments) {
+    const orgs = ctx.deps.organizations;
+    const rank = invoiceRanker(payments, orgs, null);
+    const byKind = ctx.store.setting<Record<string, string | null>>('depositAccountByKind', {});
+    const income = new Set(ctx.store.accounts().filter((a) => a.active === 1 && a.money !== 1 && a.kind === 'income').map((a) => a.id));
+    for (const row of payments.openInvoices()) {
+      const org = orgs?.get(row.org_id) ?? null;
+      const suggested = byKind[org?.data.kind ?? 'other'] ?? null;
+      invoices.push({ row, remainingYen: row.amount_yen - row.paid_yen, orgName: org?.data.name ?? row.org_name, categoryId: suggested && income.has(suggested) ? suggested : null, rank: rank(row) });
+    }
+    for (const d of payments.deposits()) {
+      if (d.invoice_id === null) depositsByKey.set(depositLineRef(payments, d).key, d);
+      const loose = looseKey(d.booked_on, d.description, d.amount_yen);
+      depositsLoose.set(loose, [...(depositsLoose.get(loose) ?? []), d]);
+    }
+  }
+  const claims = claimsStore(ctx.store)
+    .allClaims()
+    .filter((c) => c.state === 'approved')
+    .sort((a, b) => (a.approved_at ?? '').localeCompare(b.approved_at ?? '') || a.id.localeCompare(b.id));
+  const refunds = refundAccountsStore(ctx.store);
+  const cashClaimants = new Set(claims.map((c) => c.claimant_id).filter((id) => refunds.row(id)?.method === 'cash'));
+  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants };
+}
+
+/**
+ * The invoices a line of money in can be the payment of. None when 入金確認's deposit of the same bank line is set aside
+ * there (照合の対象外: its decision stands).
+ */
+export function invoiceCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
+  if (line.direction !== 'in' || invoiceBlock(s, line)) return [];
+  const deposit = s.depositsByKey.get(line.lineKey) ?? null;
+  const fit = s.invoices.filter((i) => i.remainingYen === line.amountYen && stateOf(i.row) !== 'void');
+  if (fit.length === 0) return [];
+  const byId = new Map(fit.map((i) => [i.row.id, i]));
+  const ranked = rankInvoicesFor({ id: line.id, bookedOn: line.date, amountYen: line.amountYen, payerKey: normalizePayerName(line.description) }, fit.map((i) => i.rank));
+  // One press only when the choice is plain (AI の案): the only invoice of the amount, or the only one whose payer's
+  // name matches. Several of one amount (出展料) are opened and chosen by a person.
+  const named = ranked.filter((r) => r.nameScore >= 0.9);
+  const plain = ranked.length === 1 ? ranked[0]!.invoice.id : named.length === 1 ? named[0]!.invoice.id : null;
+  return ranked
+    .slice(0, LIMITS.invoices)
+    .map((r) => {
+      const i = byId.get(r.invoice.id)!;
+      return {
+        kind: 'invoice' as const,
+        source: 'match' as const,
+        invoiceId: i.row.id,
+        invoiceVersion: i.row.version,
+        number: i.row.number,
+        orgName: i.orgName,
+        amountYen: i.remainingYen,
+        depositId: deposit?.id ?? null,
+        categoryId: i.categoryId,
+        reasons: [`残りの請求額 ${yen(i.remainingYen)} と同じ金額`, ...r.reasons.filter((x) => x !== '金額が一致' && x !== '残りの額と一致'), ...(deposit ? ['入金確認に取り込み済みの入金'] : []), ...(plain === i.row.id ? [] : ['同じ金額の請求がほかにもあります'])],
+        onePress: plain === i.row.id,
+      };
+    });
+}
+
+const claimView = (s: SettleSources, c: ClaimRow): StatementCandidateClaim => ({
+  id: c.id,
+  version: c.version,
+  number: claimNumber(c.fiscal_year, c.seq),
+  claimantName: c.claimant_name,
+  payee: c.payee,
+  spentOn: c.spent_on,
+  amountYen: c.amount_yen,
+  own: isSelf(s.userId, c.claimant_id),
+});
+
+/** Approved claims a line of money out can be the refund of: one claim of its amount, or a set adding up to it. */
+export function claimCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
+  if (line.direction !== 'out' || s.claims.length === 0) return [];
+  // A refund comes after the approval: claims approved by the line's day (in Japan) only (AI の案).
+  const claims = s.claims.filter((c) => c.approved_at !== null && tokyoDate(c.approved_at) <= line.date);
+  const out: StatementCandidate[] = [];
+  const offer = (rows: ClaimRow[], reasons: string[], onePress: boolean) => {
+    const claims = rows.map((c) => claimView(s, c));
+    out.push({ kind: 'claims', source: 'match', claims, totalYen: claims.reduce((n, c) => n + c.amountYen, 0), own: claims.some((c) => c.own), reasons, onePress });
+  };
+  // One press only for the only approved claim of the amount (AI の案); a set adding up to it is opened and checked.
+  const same = claims.filter((x) => x.amount_yen === line.amountYen);
+  for (const c of same.slice(0, LIMITS.claims)) offer([c], same.length === 1 ? ['承認済みの立替（返金待ち）と同じ金額'] : ['承認済みの立替（返金待ち）と同じ金額', '同じ金額の立替がほかにもあります'], same.length === 1);
+  // A 総合振込's natural sets: every claim waiting (but the ones paid back in cash), by the day approved, by claimant.
+  const bank = claims.filter((c) => !s.cashClaimants.has(c.claimant_id)).slice(0, LIMITS.claimsForSum);
+  const sets = new Map<string, { rows: ClaimRow[]; why: string }>();
+  const add = (rows: ClaimRow[], why: string) => {
+    const key = rows.map((c) => c.id).join(',');
+    if (rows.length >= 2 && !sets.has(key) && rows.reduce((n, c) => n + c.amount_yen, 0) === line.amountYen) sets.set(key, { rows, why });
+  };
+  add(bank, '返金待ちの立替（振込）全部');
+  const groups = (by: (c: ClaimRow) => string) => [...bank.reduce((m, c) => m.set(by(c), [...(m.get(by(c)) ?? []), c]), new Map<string, ClaimRow[]>()).values()];
+  for (const rows of groups((c) => tokyoDate(c.approved_at!))) add(rows, `${tokyoDate(rows[0]!.approved_at!)} に承認した立替`);
+  for (const rows of groups((c) => c.claimant_id)) add(rows, `${rows[0]!.claimant_name} の立替`);
+  for (const { rows, why } of [...sets.values()].slice(0, Math.max(0, LIMITS.claims - out.length))) {
+    offer(rows, [`${why} ${rows.length} 件の合計が同じ金額（総合振込など）。開いて立替を確かめてください`], false);
+  }
+  return out;
+}

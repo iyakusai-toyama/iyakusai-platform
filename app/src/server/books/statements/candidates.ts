@@ -7,6 +7,7 @@ import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
 import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
+import { claimCandidates, invoiceCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
 import { lineStatuses } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
@@ -16,6 +17,12 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    same key); an existing transaction of the account moving the same money within a day (one, or several of one
 //    source on one day adding up to it, as a bulk transfer of refunds paid in 立替精算); the other side of a move between
 //    two accounts already tied to the other account's line (marked, as a transaction is tied to one line only).
+//    A-2b: an invoice of 入金確認 whose remaining amount is the line's, and approved claims adding up to it (their
+//    refund), offered only when the account has no transaction of that money (並走中, a transaction from 弥生 or by hand
+//    is matched instead: a second one would count the money twice) (settle-sources.ts).
+// 0. 注意 (notice, A-2b): a 収入 of 入金から記帳 of the same amount within a day whose bank line this account's statement
+//    does not have under that key — very likely this very line read by 入金確認 without the balance column: it is
+//    marked as in the books rather than registered again (the hole A-2a left, docs/books-statements.md §9).
 // 2. 証憑 (filebox): an open 証憑 of the same amount within a week (when 証憑 is on).
 // 3. 前例 (precedent): the 科目・相手先・部局 of the latest line of the same 摘要 and way registered from 口座.
 // 4. ルール (rule): the rules of the settings (rules.ts, A-4b). Where a 前例 and a rule differ, the 前例 starts the form and
@@ -30,9 +37,14 @@ export interface CandidateSources {
   fileboxes: FileboxRow[];
   /** 明細のルール (not removed). */
   rules: StatementRuleRow[];
+  /** 請求の入金・立替の返金 (A-2b). */
+  settle: SettleSources;
+  /** The keys of each account's lines, and its lines by day, 摘要 and amount (read when first asked). */
+  keysOf: (accountId: string) => ReadonlySet<string>;
+  looseOf: (accountId: string) => ReadonlyMap<string, StatementLineRow[]>;
 }
 
-export function candidateSources(ctx: BooksRouteContext): CandidateSources {
+export function candidateSources(ctx: BooksRouteContext, statements: StatementsStore, userId: string): CandidateSources {
   const deposits: CandidateSources['deposits'] = new Map();
   const payments = ctx.deps.payments;
   if (payments) {
@@ -59,7 +71,29 @@ export function candidateSources(ctx: BooksRouteContext): CandidateSources {
         .list('open', 0, 2000)
         .filter((f) => f.amount_yen !== null)
     : [];
-  return { deposits, fileboxes, rules: new StatementRulesStore(ctx.store).list() };
+  const lines = new Map<string, StatementLineRow[]>();
+  const linesOf = (accountId: string) => {
+    let l = lines.get(accountId);
+    if (!l) lines.set(accountId, (l = statements.linesOf(accountId)));
+    return l;
+  };
+  const keys = new Map<string, Set<string>>();
+  const keysOf = (accountId: string) => {
+    let k = keys.get(accountId);
+    if (!k) keys.set(accountId, (k = new Set(linesOf(accountId).map((l) => l.lineKey))));
+    return k;
+  };
+  const loose = new Map<string, Map<string, StatementLineRow[]>>();
+  const looseOf = (accountId: string) => {
+    let m = loose.get(accountId);
+    if (!m) {
+      m = new Map();
+      for (const l of linesOf(accountId)) m.set(looseKey(l.date, l.description, l.amountYen), [...(m.get(looseKey(l.date, l.description, l.amountYen)) ?? []), l]);
+      loose.set(accountId, m);
+    }
+    return m;
+  };
+  return { deposits, fileboxes, rules: new StatementRulesStore(ctx.store).list(), settle: settleSources(ctx, userId), keysOf, looseOf };
 }
 
 const dayDiff = (a: string, b: string) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
@@ -91,6 +125,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   const near = txList(ledger, { from: addDays(line.date, -LIMITS.txDays), to: addDays(line.date, LIMITS.txDays), accountId: line.accountId }).filter((t) => t.kind !== 'reclass');
   const single: StatementCandidate[] = [];
   const transfers: StatementCandidate[] = [];
+  const notices: StatementCandidate[] = [];
   const loose = new Map<string, Tx[]>();
   for (const t of near) {
     const flow = flowOn(t, line.accountId);
@@ -102,6 +137,25 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
       else if (t.kind === 'move' && tied.accountId !== null && tied.accountId !== line.accountId) {
         const other = titleOf(tied.accountId);
         transfers.push({ kind: 'transfer', source: 'match', tx: txView(t), note: `口座の移動 ${t.number}（${other}の明細に結び付け済み）`.slice(0, 200), reasons: [`${other}の明細の行に結び付いた移動の、この口座の側`] });
+      } else if (t.kind === 'income' && tied.lineKind === 'payments_deposit' && !sources.keysOf(line.accountId).has(tied.lineKey)) {
+        // The deposit's own day and 摘要: when they are this line's, it is the same bank line (one press marks it); when
+        // another line of this account has them, that line is its counterpart and this one gets no notice.
+        const dep = ctx.deps.payments?.deposit(tied.lineId) ?? null;
+        const exact = dep !== null && dep.booked_on === line.date && dep.description === line.description;
+        const twin = dep ? (sources.looseOf(line.accountId).get(looseKey(dep.booked_on, dep.description, dep.amount_yen)) ?? []) : [];
+        if (!exact && twin.some((l) => l.id !== line.id)) continue;
+        const diff = dayDiff(t.date, line.date);
+        notices.push({
+          exact,
+          kind: 'notice',
+          source: 'notice',
+          tx: txView(t),
+          note: `入金から記帳で記帳済み（${t.number}）`,
+          reasons: [
+            `入金確認の「入金から記帳」で記帳した収入 ${t.number}（${diff === 0 ? '同じ日' : `${diff} 日違い`}・同じ金額）`,
+            exact ? 'その入金は、この行と同じ日・同じ摘要です（入金確認が残高の列なしで取り込んだ同じ行）' : 'その入金は、この行と日付か摘要が違います。同じお金か確かめてください',
+          ],
+        });
       }
       continue;
     }
@@ -118,7 +172,12 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
     const diff = dayDiff(txs[0]!.date, line.date);
     groups.push({ kind: 'tx', source: 'match', txs: txs.map(txView), dayDiff: diff, reasons: [`${TX_SOURCE_LABELS[txs[0]!.source]}の ${txs.length} 件の合計が同じ金額（総合振込など）`, diff === 0 ? '同じ日' : `${diff} 日違い`] });
   }
-  out.push(...[...single, ...groups].slice(0, LIMITS.txs), ...transfers.slice(0, LIMITS.txs));
+  out.unshift(...notices.slice(0, LIMITS.txs));
+  out.push(...[...single, ...groups].slice(0, LIMITS.txs));
+  // 請求の入金・立替の返金 (A-2b): only when no transaction of the books already moves this money, and no confirmed
+  // deposit of the same bank line waits to be booked (it is the payment already).
+  if (single.length + groups.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line));
+  out.push(...transfers.slice(0, LIMITS.txs));
 
   // 証憑: the same amount within the days
   const boxes = sources.fileboxes
@@ -143,6 +202,14 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
 
   // ルール (A-4b)
   for (const r of ruleSuggestions(ctx.store, line, sources.rules)) out.push({ kind: 'rule', source: 'rule', ...r });
+
+  // A set of claims adding up to the line is a guess: a line its 前例 or a rule already says what it is keeps those
+  // (and the row's 登録) instead (AI の案).
+  if (out.some((c) => c.kind === 'precedent' || c.kind === 'rule')) {
+    const kept = out.filter((c) => !(c.kind === 'claims' && c.claims.length > 1));
+    out.length = 0;
+    out.push(...kept);
+  }
 
   // The form's start: the 前例, else a rule, else the 証憑's partner. Only a suggestion: the screen sends what is chosen.
   const precedent = out.find((c) => c.kind === 'precedent');
