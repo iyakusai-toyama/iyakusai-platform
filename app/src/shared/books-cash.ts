@@ -164,7 +164,8 @@ export interface CashScreen {
   /** Every active money account (the other side of a 移動). */
   moneyAccounts: { accountId: string; title: string }[];
   /** The active 科目 of income and spending. */
-  categories: { id: string; title: string; kind: 'income' | 'expense' }[];
+  /** 科目 of income and spending, and 預り金・仮受金 ('held': no 収支; either way, as found money comes in and is handed over). */
+  categories: { id: string; title: string; kind: 'income' | 'expense' | 'held' }[];
   /** Who may be named as the person who watched: the members with 会計を見る. */
   witnesses: CashPerson[];
   /** Every movement waiting for its check, of any year, oldest first. */

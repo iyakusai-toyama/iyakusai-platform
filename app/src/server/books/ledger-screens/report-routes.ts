@@ -271,9 +271,11 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         assetsYen: s.assetsYen,
         payableYen: s.payableYen,
         deferredYen: s.deferredYen,
+        heldYen: s.heldYen,
         liabilitiesYen: s.liabilitiesYen,
         netYen: s.netYen,
         byAccount: s.byAccount,
+        byHeld: s.byHeld,
         check: { fiscalYear: c.fiscalYear, from: c.from, to: c.to, netStartYen: c.netStartYen, netEndYen: c.netEndYen, surplusYen: c.surplusYen, differenceYen: c.differenceYen, openingsAddedYen: c.openingsAddedYen, unexplainedYen: c.unexplainedYen },
       };
     });

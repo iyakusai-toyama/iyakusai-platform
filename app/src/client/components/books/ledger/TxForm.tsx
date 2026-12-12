@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView } from '../../../../shared/books';
-import { LEDGER_LIMITS, type TxKind } from '../../../../shared/books-ledger';
+import { isHeldAccount, LEDGER_LIMITS, reclassSide, type TxKind } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxDraft, TxView } from '../../../../shared/books-ledger-tx';
 import { counterpartyKey, type TxSuggestion, type TxSuggestionsResponse } from '../../../../shared/books-tx-suggest';
 import { departmentChoices } from '../../../../shared/departments';
@@ -41,16 +41,25 @@ const FILLABLE: { field: Fillable; label: string }[] = [
 /** Cmd on a Mac and an iPad, Ctrl elsewhere (the words of the hint only; both keys save everywhere). */
 const SAVE_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘+Enter' : 'Ctrl+Enter';
 
-/** The 科目 of a select (income and spending only), the likely kind first, each under its heading. */
+/** The groups of a 科目 select: 預り金・仮受金 (2026-12-12) come last, apart: they are no 収入 or 支出. */
+type CategoryGroup = 'income' | 'expense' | 'held';
+const GROUP_LABELS: Record<CategoryGroup, string> = { income: '収入の科目', expense: '支出の科目', held: '預り金・仮受金（収支に入らない）' };
+const groupOf = (a: AccountView): CategoryGroup => (isHeldAccount(a) ? 'held' : a.kind === 'income' ? 'income' : 'expense');
+
+/**
+ * The 科目 of a select, the likely kind first, each under its heading. `only` keeps one side of a 付け替え: 'income'
+ * is 収入 and 預り金・仮受金 (both grow on the credit side), 'expense' is 支出.
+ */
 function CategoryOptions({ categories, first, only }: { categories: AccountView[]; first: 'income' | 'expense'; only?: 'income' | 'expense' | null }) {
-  const kinds = (first === 'income' ? (['income', 'expense'] as const) : (['expense', 'income'] as const)).filter((k) => !only || k === only);
+  const order: CategoryGroup[] = first === 'income' ? ['income', 'expense', 'held'] : ['expense', 'income', 'held'];
+  const kinds = order.filter((g) => !only || (only === 'expense' ? g === 'expense' : g !== 'expense'));
   return (
     <>
       {kinds.map((kind) => {
-        const items = categories.filter((a) => a.kind === kind);
+        const items = categories.filter((a) => groupOf(a) === kind);
         if (items.length === 0) return null;
         return (
-          <optgroup key={kind} label={kind === 'income' ? '収入の科目' : '支出の科目'}>
+          <optgroup key={kind} label={GROUP_LABELS[kind]}>
             {items.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.title}
@@ -289,9 +298,15 @@ export function TxForm({
   // In use, or already on the transaction (an account turned off since stays choosable for it).
   const usable = accounts.filter((a) => a.active || chosen.includes(a.id));
   const money = usable.filter((a) => a.money);
-  const categories = usable.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense'));
-  const fromKind = accounts.find((a) => a.id === shownCategoryId)?.kind;
-  const sameKind = fromKind === 'income' || fromKind === 'expense' ? fromKind : null;
+  const categories = usable.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isHeldAccount(a)));
+  const sideOf = (id: string) => {
+    const a = accounts.find((x) => x.id === id);
+    const s = a ? reclassSide(a) : null;
+    return s === 'income' || s === 'expense' ? s : null;
+  };
+  const sameKind = sideOf(shownCategoryId);
+  /** 預り金・仮受金 chosen for a 収入・支出: it moves money on its own day only (no 発生日 apart). */
+  const heldChosen = flows && isHeldAccount(accounts.find((a) => a.id === shownCategoryId));
   const itemLocked = locks?.item === true;
   const moneyLocked = locks?.linked === true;
   const noteOf = (id: string) => (id ? (accounts.find((a) => a.id === id)?.note ?? '') : '');
@@ -323,14 +338,14 @@ export function TxForm({
       setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
       return;
     }
-    if (flows && ownAccrual && !accrualDate) {
+    if (flows && ownAccrual && !heldChosen && !accrualDate) {
       setError({ message: '発生日を入力してください（日付と同じなら「発生日が日付と違う」を外します）。', field: 'accrualDate' });
       return;
     }
     const tx: TxDraft = {
       kind,
       date,
-      accrualDate: flows && ownAccrual ? accrualDate : null,
+      accrualDate: flows && ownAccrual && !heldChosen ? accrualDate : null,
       amountYen,
       accountId: kind === 'reclass' ? null : formAccountId || null,
       toAccountId: kind === 'move' ? formToAccountId || null : null,
@@ -522,7 +537,12 @@ export function TxForm({
           {fieldError('amountYen')}
         </div>
       </div>
-      {flows && (
+      {heldChosen && (
+        <p className="hint" data-testid="tx-held-note">
+          預り金・仮受金は収支に入りません。{kind === 'income' ? '預かった' : '渡した・返した'}日を日付にして記帳し、貸借対照表の「預り」に出ます。
+        </p>
+      )}
+      {flows && !heldChosen && (
         <>
           <label className="ledger-tx-check">
             <input
@@ -602,9 +622,8 @@ export function TxForm({
             '付け替える元の科目',
             categoryId,
             (v) => {
-              // The other side stays on the same kind (income with income, spending with spending).
-              const k = accounts.find((a) => a.id === v)?.kind;
-              if (toCategoryId && accounts.find((a) => a.id === toCategoryId)?.kind !== k) setToCategoryId('');
+              // The other side stays on the same side (income or 預り金・仮受金 together, spending with spending).
+              if (toCategoryId && sideOf(toCategoryId) !== sideOf(v)) setToCategoryId('');
               chooseCategory(v);
             },
             'categoryId',
@@ -623,7 +642,7 @@ export function TxForm({
             false,
             noteOf(toCategoryId),
           )}
-          <p className="hint">収入どうし・支出どうしの科目のあいだで移します。金額の一部だけを移すときにも使います。</p>
+          <p className="hint">収入どうし・支出どうしの科目のあいだで移します。金額の一部だけを移すときにも使います。仮受金の中身が分かったら、仮受金から収入の科目へ移します。</p>
         </>
       )}
       <label>

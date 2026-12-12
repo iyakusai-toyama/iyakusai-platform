@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, yen } from '../../../shared/books.js';
-import { ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxKind, type TxSource } from '../../../shared/books-ledger.js';
+import { isHeldAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxKind, type TxSource } from '../../../shared/books-ledger.js';
 import {
   ITEM_OWNER_LABELS,
   type TxChangeView,
@@ -261,7 +261,8 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
       views = views.map((v) => (after.has(v.id) ? { ...v, balanceYen: after.get(v.id)! } : v));
     }
     const shown = new Set(views.map((v) => v.id));
-    const totals = listTotals(rows.filter((t) => shown.has(t.id)), q.accountId);
+    const held = new Set(store.accounts().filter((a) => isHeldAccount(a)).map((a) => a.id));
+    const totals = listTotals(rows.filter((t) => shown.has(t.id)), q.accountId, held);
     return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough(), totals, accountId: q.accountId ?? null };
   });
 

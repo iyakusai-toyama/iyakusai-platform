@@ -24,6 +24,8 @@ export type LedgerRefusal =
   | 'account_not_money'
   | 'category_kind'
   | 'reclass_kinds'
+  | 'held_accrual'
+  | 'held_item'
   | 'year_change'
   | 'item_overpaid'
   | 'item_direction'
@@ -65,8 +67,10 @@ export const LEDGER_REFUSALS: Record<LedgerRefusal, { code: 'conflict' | 'valida
   account_unknown: { code: 'validation', message: '口座か科目が見つかりません。科目の設定を再読み込みしてください。' },
   account_inactive: { code: 'validation', message: '無効の口座・科目は選べません。科目の設定で有効に戻してください。' },
   account_not_money: { code: 'validation', message: '口座には「口座（現金・預金）」の印がある科目を選んでください。' },
-  category_kind: { code: 'validation', message: '科目には、収入か支出の科目を選んでください。' },
-  reclass_kinds: { code: 'validation', message: '付け替えは、収入どうし・支出どうしの科目のあいだだけです。' },
+  category_kind: { code: 'validation', message: '科目には、収入か支出の科目（または預り金・仮受金）を選んでください。' },
+  reclass_kinds: { code: 'validation', message: '付け替えは、収入どうし・支出どうしの科目のあいだと、預り金・仮受金と収入の科目のあいだだけです。' },
+  held_accrual: { code: 'validation', message: '預り金・仮受金の取引は、発生日を日付と同じにしてください。' },
+  held_item: { code: 'validation', message: '立替・請求などの返金・入金の取引は、預り金・仮受金の科目にできません。' },
   year_change: { code: 'validation', message: '発生日の年度は変更できません。取り消して入力し直してください。' },
   item_overpaid: { code: 'validation', message: '一覧の項目の残りより多くは返金・入金できません（項目の金額を、返金・入金した合計より小さくもできません）。' },
   item_direction: { code: 'validation', message: '未収は収入、未払は支出の取引で減らします。' },
