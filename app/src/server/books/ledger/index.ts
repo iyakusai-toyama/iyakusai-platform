@@ -84,6 +84,8 @@ export {
   type LedgerPeriod,
   type SideInfo,
 } from './double-entry.js';
+// 財務レポート (2026-12-12): read.ts's figures of a year up to a day, put together for the report; nothing counted there.
+export { financialReport, reportMonths } from './financial.js';
 // The conversion of old journals (P1): the switch and 弥生's import (P1y) plan with these; they read and write nothing.
 export { compareCategoryTotals, compareDailyBalances, dayBefore, newMoneyChanges, oldMoneyChanges, planConversion, subsetSum, summarizePlan } from './convert.js';
 export { conversionSourceOf, type ConversionSource } from './convert-source.js';

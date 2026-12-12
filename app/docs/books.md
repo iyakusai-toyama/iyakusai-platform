@@ -29,6 +29,8 @@
 
 仕訳帳・総勘定元帳と、出納帳の CSV（版 `'2'`。監査や決算に出す帳簿を、レポートから印刷と CSV で出す。仕訳帳と総勘定元帳は機能の切り替え `double-entry`）は [books-double-entry.md](books-double-entry.md)。
 
+財務レポート（版 `'2'`。年度の初めからある日までの収支計算書・貸借対照表・月別の収支などを 1 本にまとめ、レポートから印刷と CSV で出す。機能の切り替え `financial-report`）は [books-financial-report.md](books-financial-report.md)。
+
 ## 1. できること
 
 | 画面 | 中身 | 使える人 |

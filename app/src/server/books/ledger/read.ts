@@ -500,13 +500,23 @@ export interface YearCheck {
   unexplainedYen: number;
 }
 
-/** The check of a fiscal year (検算, 数え方の定義 9): the change of the net equals the year's surplus. */
-export function yearCheck(ledger: LedgerStore, fiscalYear: number): YearCheck {
-  const { from, to } = fiscalRange(fiscalYear, ledger.startMonth());
+/**
+ * The check of a fiscal year (検算, 数え方の定義 9): the change of the net equals the year's surplus. With `through`, a
+ * day of the year, the same from the year's start to the end of that day (財務レポート, 2026-12-12): the net of that day
+ * against the surplus of the 発生日 up to it.
+ */
+export function yearCheck(ledger: LedgerStore, fiscalYear: number, through?: string): YearCheck {
+  const year = fiscalRange(fiscalYear, ledger.startMonth());
+  if (through !== undefined) {
+    checkDay(through, 'through');
+    if (through < year.from || through > year.to) throw new BooksValidationError('through', `${fiscalYear}年度（${year.from}〜${year.to}）の日を指定してください。`);
+  }
+  const from = year.from;
+  const to = through ?? year.to;
   const start = addDays(from, -1);
   const netStartYen = balanceSheet(ledger, start).netYen;
   const netEndYen = balanceSheet(ledger, to).netYen;
-  const surplusYen = surplus(ledger, fiscalYear).surplusYen;
+  const surplusYen = surplus(ledger, fiscalYear, through === undefined ? {} : { through }).surplusYen;
   const openingsAddedYen = ledger
     .openings()
     .filter((o) => openingIn(o.onDate, to) && !openingIn(o.onDate, start))
