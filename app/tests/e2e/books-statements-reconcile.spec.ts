@@ -3,7 +3,8 @@ import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 口座 › 銀行の明細 › 残高照合 (A-4a, 2026-12-12): the line above a bank account's statement saying whether its balance
 // and the book's agree day by day, the days that differ when opened (one row a run of days), a day's lines below with
-// its balances, and the book's 出納帳 of that day in レポート. On a phone it is shown read only and fits. The amounts of
+// its balances, and the book's 出納帳 of that day in レポート; やること's 今月の締め with 口座ごとに残高が一致 from it (its
+// difference in words, its link to the statement). On a phone it is shown read only and fits. The amounts of
 // the comparison are the vitest's (books-c4-statements-reconcile.test.ts): the books are not reset between the specs of
 // a worker, so this file only shows and moves (its lines are this run's own, RUN, with a balance the book does not
 // have). The single-entry book (版 '2'), 明細から記帳 (statements) switched on for this file and off again after it.
@@ -42,6 +43,40 @@ test.afterAll(async ({ playwright, servers }) => {
 test.beforeEach(async ({ page }) => {
   await resetSample(page);
 });
+
+/** A screenshot of the whole page from its top (the sticky row of tabs would otherwise cover a part of it). */
+async function shot(page: Page, name: string) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+}
+
+/**
+ * Runs with 月の締め on and the 締めの日 at the end of last month, so that やること shows this month (with this run's
+ * lines of December); puts both back afterwards.
+ */
+async function withMonthClose(editor: APIRequestContext, run: () => Promise<void>) {
+  const features = await (await editor.get('/api/books/features')).json();
+  const was = features.features.find((x: { key: string; enabled: boolean }) => x.key === 'month-close')?.enabled === true;
+  const through = (await (await editor.get('/api/books/ledger/openings')).json()).closedThrough as string | null;
+  const setThrough = async (to: string | null) => {
+    const now = (await (await editor.get('/api/books/ledger/openings')).json()).closedThrough as string | null;
+    if (now !== to) expect((await editor.put('/api/books/ledger/closed-through', { data: { closedThrough: to, expected: now, reason: '試験の前後で締めの日を戻す（合成）' } })).ok()).toBe(true);
+  };
+  const setSwitch = async (enabled: boolean) => {
+    const f = await (await editor.get('/api/books/features')).json();
+    if (f.features.find((x: { key: string; enabled: boolean }) => x.key === 'month-close')?.enabled !== enabled) {
+      expect((await editor.put('/api/books/features', { data: { expectedVersion: f.version, key: 'month-close', enabled } })).ok()).toBe(true);
+    }
+  };
+  try {
+    await setSwitch(true);
+    await setThrough('2026-11-30');
+    await run();
+  } finally {
+    await setThrough(through);
+    await setSwitch(was);
+  }
+}
 
 async function noSidewaysScroll(page: Page) {
   const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
@@ -87,7 +122,7 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
   const day = rows.filter({ has: page.getByTestId('stmt-rec-day').filter({ hasText: /^2026-12-01/ }) });
   await expect(day).toHaveCount(1);
   await expect(day).toContainText('この日に');
-  await page.screenshot({ path: `${SHOTS}/a4-e2e-pc-1-reconcile.png`, fullPage: true });
+  await shot(page, 'a4-e2e-pc-1-reconcile');
 
   // A day: its lines only, with the day's balances; back to every day.
   await day.getByTestId('stmt-rec-day').click();
@@ -97,7 +132,7 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
   await expect(page.getByTestId('stmt-row')).toHaveCount(2);
   for (const text of await page.getByTestId('stmt-row').allTextContents()) expect(text).toContain('2026-12-01');
   await noSidewaysScroll(page);
-  await page.screenshot({ path: `${SHOTS}/a4-e2e-pc-2-day.png`, fullPage: true });
+  await shot(page, 'a4-e2e-pc-2-day');
   await page.getByTestId('stmt-day-clear').click();
   await expect(page.getByTestId('stmt-day')).toHaveCount(0);
   expect(await page.getByTestId('stmt-row').count()).toBeGreaterThan(2);
@@ -110,6 +145,29 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
   await expect(page.getByTestId('ledger-rep-cashbook-to')).toHaveValue('2026-12-01');
   await expect(page.getByTestId('ledger-rep-cashbook-account')).toHaveValue(/.+/);
   await expect(page.getByTestId('ledger-rep-cashbook-account').locator('option:checked')).toHaveText('普通預金');
+  await editor.dispose();
+});
+
+test('PC: やること’s 口座ごとに残高が一致 says the difference at the month’s end, and opens the statement', async ({ page, playwright, baseURL }) => {
+  test.setTimeout(120_000);
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  await importLines(editor);
+  await withMonthClose(editor, async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await loginAs(page, 'u-editor-c');
+    await openTab(page, 'books');
+    await page.getByTestId('books-section-todo').click();
+    const balances = page.getByTestId('books-close-balances');
+    await expect(balances).toHaveAttribute('data-state', 'unknown');
+    await expect(balances).toContainText('の残高が明細と合わない口座があります');
+    await expect(balances).toContainText('締めは止めません');
+    await expect(balances).toContainText('説明のつかない差');
+    await expect(balances).toContainText('明細は 2026-12-03 まで');
+    await shot(page, 'a4-e2e-pc-3-close');
+    await balances.getByRole('link', { name: '明細を開く' }).click();
+    await expect(page.getByTestId('stmt')).toBeVisible();
+    await expect(page.getByTestId('stmt-rec')).toBeVisible();
+  });
   await editor.dispose();
 });
 
@@ -129,11 +187,25 @@ test.describe('on a phone', () => {
     expect((await page.getByTestId('stmt-rec-toggle').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect((await page.getByTestId('stmt-rec-day').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await noSidewaysScroll(page);
-    await page.screenshot({ path: `${SHOTS}/a4-e2e-phone-1-reconcile.png`, fullPage: true });
+    await shot(page, 'a4-e2e-phone-1-reconcile');
     await page.getByTestId('stmt-rec-day').first().click();
     await expect(page.getByTestId('stmt-day')).toBeVisible();
     expect((await page.getByTestId('stmt-day-clear').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await noSidewaysScroll(page);
-    await page.screenshot({ path: `${SHOTS}/a4-e2e-phone-2-day.png`, fullPage: true });
+    await shot(page, 'a4-e2e-phone-2-day');
+  });
+
+  test('やること’s 口座ごとに残高が一致 fits the width with its difference in words', async ({ page, playwright, baseURL }) => {
+    const editor = await as(playwright, baseURL!, 'u-editor-c');
+    await importLines(editor);
+    await withMonthClose(editor, async () => {
+      await loginAs(page, 'u-editor-c');
+      await openTab(page, 'books');
+      await page.getByTestId('books-section-todo').click();
+      await expect(page.getByTestId('books-close-balances')).toContainText('説明のつかない差');
+      await noSidewaysScroll(page);
+      await shot(page, 'a4-e2e-phone-3-close');
+    });
+    await editor.dispose();
   });
 });

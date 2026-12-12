@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LedgerStore, moneyBalance, txList } from '../../src/server/books/ledger/index.js';
-import { BALANCE_DIFFERENCE_STOPS_CLOSE } from '../../src/server/books/statements/close-check.js';
+import { blocking, monthChecks } from '../../src/server/books/month-close/checks.js';
+import { BALANCE_DIFFERENCE_STOPS_CLOSE, balancesCloseCheck } from '../../src/server/books/statements/close-check.js';
 import { StatementsStore, type StatementLineRow } from '../../src/server/books/statements/store.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
@@ -143,9 +144,9 @@ describe('残高照合 (A-4a)', () => {
     expect(r).toMatchObject({ accountId: d.bank, bookStart: '2025-12-31', from: '2026-08-10', to: '2026-08-12', beforeBook: 0 });
     // Every calendar day is compared: 08-11 has no line and keeps 08-10's balance.
     expect(r.counts).toEqual({ ok: 0, explained: 3, unexplained: 0, unknown: 0 });
-    expect(runOn(r, '2026-08-10').first).toEqual({ date: '2026-08-10', statementYen: 717_000, bookYen: 725_000, diffYen: -8_000, linesYen: -8_000, lines: 3, bookOnlyYen: 0, bookOnly: 0, unexplainedYen: 0 });
+    expect(runOn(r, '2026-08-10').first).toEqual({ date: '2026-08-10', statementYen: 717_000, bookYen: 725_000, diffYen: -8_000, openYen: -8_000, open: 3, excludedYen: 0, excluded: 0, bookOnlyYen: 0, bookOnly: 0, unexplainedYen: 0 });
     expect(runOn(r, '2026-08-11')).toMatchObject({ from: '2026-08-10', to: '2026-08-11', days: 2, state: 'explained', hasLines: true });
-    expect(r.last).toMatchObject({ date: '2026-08-12', statementYen: 716_560, bookYen: 725_000, diffYen: -8_440, linesYen: -8_440, unexplainedYen: 0 });
+    expect(r.last).toMatchObject({ date: '2026-08-12', statementYen: 716_560, bookYen: 725_000, diffYen: -8_440, openYen: -8_440, unexplainedYen: 0 });
     // The card's 差 is the same comparison's last day.
     expect(await d.card()).toEqual(r.last);
 
@@ -192,7 +193,7 @@ describe('残高照合 (A-4a)', () => {
     ]);
     r = await d.reconcile();
     expect(runOn(r, '2026-08-13')).toMatchObject({ from: '2026-08-13', to: '2026-08-14', days: 2, state: 'unknown', reason: 'no_balance', hasLines: true });
-    expect(runOn(r, '2026-08-15')).toMatchObject({ state: 'explained', first: { statementYen: 719_560, linesYen: -8_000 - 440 + 3_000, unexplainedYen: 0 } });
+    expect(runOn(r, '2026-08-15')).toMatchObject({ state: 'explained', first: { statementYen: 719_560, openYen: -8_000 - 440 + 3_000, unexplainedYen: 0 } });
   });
 
   it('finds 入金確認’s deposit booked and the same bank line in 口座 under another key, before and after it is booked twice', async () => {
@@ -213,13 +214,13 @@ describe('残高照合 (A-4a)', () => {
     // (1) The money is in the books once and in the bank once (差 0), but the line is 未処理: its 7,000 is not
     // explained by it. Shown as a day that differs, before anyone books it again.
     let r = await d.reconcile();
-    expect(r.last).toEqual({ date: '2026-08-20', statementYen: base + 7_000, bookYen: base + 7_000, diffYen: 0, linesYen: 7_000, lines: 1, bookOnlyYen: 0, bookOnly: 0, unexplainedYen: -7_000 });
+    expect(r.last).toEqual({ date: '2026-08-20', statementYen: base + 7_000, bookYen: base + 7_000, diffYen: 0, openYen: 7_000, open: 1, excludedYen: 0, excluded: 0, bookOnlyYen: 0, bookOnly: 0, unexplainedYen: -7_000 });
     expect(runOn(r, '2026-08-20')).toMatchObject({ state: 'unexplained', changeYen: -7_000, hasLines: true });
 
     // (2) Registered from 口座 as well: two 収入 for one bank line. The day's difference is all unexplained.
     await d.register(line, '学内寄付金');
     r = await d.reconcile();
-    expect(r.last).toMatchObject({ statementYen: base + 7_000, bookYen: base + 14_000, diffYen: -7_000, linesYen: 0, bookOnlyYen: 0, unexplainedYen: -7_000 });
+    expect(r.last).toMatchObject({ statementYen: base + 7_000, bookYen: base + 14_000, diffYen: -7_000, openYen: 0, bookOnlyYen: 0, unexplainedYen: -7_000 });
     expect(runOn(r, '2026-08-20')).toMatchObject({ state: 'unexplained' });
     expect(await d.card()).toMatchObject({ diffYen: -7_000, unexplainedYen: -7_000 });
   });
@@ -244,7 +245,7 @@ describe('残高照合 (A-4a)', () => {
       ['2026-08-10', '2026-08-11', 'ok'],
       ['2026-08-12', '2026-08-14', 'explained'],
     ]);
-    expect(runOn(r, '2026-08-12')).toMatchObject({ hasLines: false, changeYen: 0, first: { diffYen: 3_300, linesYen: 0, bookOnlyYen: 3_300, bookOnly: 1, unexplainedYen: 0 } });
+    expect(runOn(r, '2026-08-12')).toMatchObject({ hasLines: false, changeYen: 0, first: { diffYen: 3_300, openYen: 0, bookOnlyYen: 3_300, bookOnly: 1, unexplainedYen: 0 } });
   });
 
   it('cancels a line and its transaction both waiting for 照合, and shows what is known to read as unexplained', async () => {
@@ -267,8 +268,8 @@ describe('残高照合 (A-4a)', () => {
     let r = await d.reconcile();
     // 未処理 lines and untied transactions of the same money: explained; 08-13 the book is a day ahead of the bank.
     expect(r.counts).toEqual({ ok: 6, explained: 1, unexplained: 0, unknown: 0 });
-    expect(runOn(r, '2026-08-13')).toMatchObject({ state: 'explained', first: { diffYen: 550, linesYen: -1_234, lines: 1, bookOnlyYen: 1_234 + 550, bookOnly: 2, unexplainedYen: 0 } });
-    expect(runOn(r, '2026-08-10').first).toMatchObject({ diffYen: 0, linesYen: -1_234, bookOnlyYen: 1_234, unexplainedYen: 0 });
+    expect(runOn(r, '2026-08-13')).toMatchObject({ state: 'explained', first: { diffYen: 550, openYen: -1_234, open: 1, bookOnlyYen: 1_234 + 550, bookOnly: 2, unexplainedYen: 0 } });
+    expect(runOn(r, '2026-08-10').first).toMatchObject({ diffYen: 0, openYen: -1_234, bookOnlyYen: 1_234, unexplainedYen: 0 });
     expect(runOn(r, '2026-08-10').state).toBe('ok');
 
     const [l10, l14, l15, l16] = d.statements.linesOf(d.bank) as [StatementLineRow, StatementLineRow, StatementLineRow, StatementLineRow];
@@ -282,11 +283,12 @@ describe('残高照合 (A-4a)', () => {
     // And the first matched on its day.
     expect((await d.call(EDITOR, 'POST', '/api/books/ledger/statements/match', { lineId: l10.id, expectedVersion: l10.version, txIds: [txOf('2026-08-10', 1_234).id] })).status).toBe(200);
     r = await d.reconcile();
-    expect(runOn(r, '2026-08-13')).toMatchObject({ from: '2026-08-13', to: '2026-08-13', state: 'unexplained', changeYen: 550, first: { diffYen: 550, linesYen: 0, bookOnlyYen: 0, unexplainedYen: 550 } });
+    expect(runOn(r, '2026-08-13')).toMatchObject({ from: '2026-08-13', to: '2026-08-13', state: 'unexplained', changeYen: 550, first: { diffYen: 550, openYen: 0, bookOnlyYen: 0, unexplainedYen: 550 } });
     expect(runOn(r, '2026-08-14').state).toBe('ok');
     expect(runOn(r, '2026-08-15')).toMatchObject({ state: 'unexplained', changeYen: 2_000, first: { diffYen: 0, bookOnlyYen: -2_000, unexplainedYen: 2_000 } });
     // 08-16: the line set aside and its transaction by hand cancel (nothing moves from 08-15).
     expect(runOn(r, '2026-08-16')).toMatchObject({ from: '2026-08-15', to: '2026-08-16', days: 2 });
+    expect(r.last).toMatchObject({ date: '2026-08-16', diffYen: 0, openYen: 0, excludedYen: -990, excluded: 1, bookOnlyYen: -2_000 + 990, bookOnly: 2, unexplainedYen: 2_000 });
   });
 
   it('answers in the order switch (404), permission (403), version (409); a non-money account is 422', async () => {
@@ -337,7 +339,7 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     balances = after.balances;
     expect(view.target.month).toBe('2026-01');
     expect(balances).toMatchObject({ state: 'unknown', section: 'statements' });
-    expect(balances.parts).toContainEqual({ name: '普通預金', state: 'unknown', text: '1/31 の差 +1,000円（未処理・対象外の明細 1 件 +1,000円）。明細は 2026-01-20 まで' });
+    expect(balances.parts).toContainEqual({ name: '普通預金', state: 'unknown', text: '1/31 の差 +1,000円（対象外の明細 1 件 +1,000円）。明細は 2026-01-20 まで' });
     expect(balances.text).toContain('締めは止めません');
     expect(view.target.ready).toBe(true);
     // A difference does not stop the close (the chair is asked; until then 手で確認).
@@ -352,6 +354,24 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     ({ balances } = await check());
     expect(balances).toMatchObject({ state: 'ok', text: '口座ごとに、1/31 の残高が明細と一致しています。' });
     expect(balances.parts).toContainEqual({ name: '普通預金', state: 'ok', text: '1/31 の残高が一致（明細は 2026-01-20 まで）' });
+  });
+
+  it('stops the close on a difference when it is made to (BALANCE_DIFFERENCE_STOPS_CLOSE true): 残りあり, its words, blocking', async () => {
+    const d = await demoApp({ on: ['month-close', 'statements'] });
+    await d.importInto(d.bank, statementFrom(800_000, [['2026/01/20', 'ﾌﾘｺﾐ ｺﾞｳｾｲ', 1_000]]));
+    const month = { from: '2026-01-01', to: '2026-01-31' };
+    const on = { store: d.books, featureOn: (key: string) => key === 'statements' };
+    const stopping = balancesCloseCheck(on, month, true);
+    expect(stopping).toMatchObject({ state: 'open', section: 'statements', parts: [{ name: '普通預金', state: 'open' }] });
+    expect(stopping.text).toContain('差がなくなるまで締められません');
+    const checks = monthChecks({ store: d.books, ledger: d.ledger, today: '2026-10-01', featureOn: on.featureOn, own: (key) => (key === 'balances' ? (m) => balancesCloseCheck(on, m, true) : undefined) }, month);
+    expect(blocking(checks).map((c) => c.key)).toContain('balances');
+    // As it is now: the same difference is 手で確認 and does not block.
+    const waiting = balancesCloseCheck(on, month);
+    expect(waiting).toMatchObject({ state: 'unknown', parts: [{ name: '普通預金', state: 'unknown' }] });
+    expect(waiting.text).toContain('締めは止めません');
+    const now = monthChecks({ store: d.books, ledger: d.ledger, today: '2026-10-01', featureOn: on.featureOn, own: (key) => (key === 'balances' ? (m) => balancesCloseCheck(on, m) : undefined) }, month);
+    expect(blocking(now).map((c) => c.key)).not.toContain('balances');
   });
 
   it('is 手で確認 for the screen of 出納帳 while 明細 is off', async () => {

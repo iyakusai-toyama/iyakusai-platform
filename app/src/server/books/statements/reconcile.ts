@@ -23,9 +23,9 @@ import type { StatementLineRow } from './store.js';
 //   compared, nor the days after it until a balance is known again (AI の案).
 // - Days before the book's start (the end of the day before the account's 期首) are not compared: their money is in the
 //   期首.
-// - The difference (statement − book) is split (AI の案; shared/books-statements.ts StatementReconcileDay): the lines not
-//   tied to a book transaction (未処理・対象外), the book's transactions tied to no bank line (from the statement's first
-//   day), and what neither accounts for. Known to show as unexplained without being a mistake (AI の案,
+// - The difference (statement − book) is split (AI の案; shared/books-statements.ts StatementReconcileDay): the 未処理
+//   lines, the 対象外 lines, the book's transactions tied to no bank line (from the statement's first day), and what
+//   none of them accounts for. Known to show as unexplained without being a mistake (AI の案,
 //   docs/books-statements.md §12): a line matched to a transaction a day off (照合 ±1 日), on the day between; a line
 //   marked 弥生で記帳済み while its transaction is in the books untied, until it is matched instead.
 
@@ -67,7 +67,11 @@ export function bookStarts(ledger: LedgerStore): (accountId: string) => string |
 /** Each account's lines, in the order given (liveLines keeps the bank's order within an account). */
 export function linesByAccount(lines: readonly StatementLineRow[]): Map<string, StatementLineRow[]> {
   const out = new Map<string, StatementLineRow[]>();
-  for (const l of lines) out.set(l.accountId, [...(out.get(l.accountId) ?? []), l]);
+  for (const l of lines) {
+    const own = out.get(l.accountId);
+    if (own) own.push(l);
+    else out.set(l.accountId, [l]);
+  }
   return out;
 }
 
@@ -104,46 +108,60 @@ interface Item {
   yen: number;
 }
 
+/** The parts of a difference (StatementReconcileDay), each a list of items by day. */
+type Part = 'open' | 'excluded' | 'book';
+const PARTS: readonly Part[] = ['open', 'excluded', 'book'];
+type Sums = Record<Part, { yen: number; n: number }>;
+const noSums = (): Sums => ({ open: { yen: 0, n: 0 }, excluded: { yen: 0, n: 0 }, book: { yen: 0, n: 0 } });
+
 interface Prepared {
   ends: DayEnd[];
-  /** The lines not tied to a book transaction (未処理・対象外) after the book's start: money in − out. */
-  lineItems: Item[];
-  /** The book's transactions of the account tied to no bank line, from the statement's first day: −(in − out). */
-  bookItems: Item[];
+  /**
+   * open, excluded: the 未処理 (a conflict too) and the 対象外 lines after the book's start, money in − out. book: the
+   * book's transactions of the account tied to no bank line, from the statement's first day, −(in − out). Oldest first.
+   */
+  items: Record<Part, Item[]>;
 }
 
 function prepare(input: ReconcileInput): Prepared {
   const { ledger, accountId, lines, statuses, start } = input;
   const ends = dayEnds(lines);
   const first = lines[0]?.date;
-  if (start === null || first === undefined) return { ends, lineItems: [], bookItems: [] };
+  if (start === null || first === undefined) return { ends, items: { open: [], excluded: [], book: [] } };
   // A line tied to the book through its key (登録済み: its own tie, 入金確認's deposit, a mark) is not an item; a line
   // 未処理 (a conflict too) or 対象外 is.
-  const lineItems = lines
-    .filter((l) => {
-      const state = statuses.get(l.id)?.state;
-      return l.date > start && (state === 'open' || state === 'excluded');
-    })
-    .map((l) => ({ date: l.date, yen: signed(l) }));
+  const linesIn = (state: 'open' | 'excluded') => lines.filter((l) => l.date > start && statuses.get(l.id)?.state === state).map((l) => ({ date: l.date, yen: signed(l) }));
   // A transaction tied to any bank line (this account's, another account's move, 入金確認's deposit) is not one.
   const from = first > start ? first : addDays(start, 1);
-  const bookItems = txList(ledger, { from, accountId })
+  const book = txList(ledger, { from, accountId })
     .map((t) => ({ t, flow: flowOn(t, accountId) }))
     .filter(({ t, flow }) => flow !== 0 && ledger.liveLinkOfTx(t.id) === null)
     .map(({ t, flow }) => ({ date: t.date, yen: -flow }));
-  return { ends, lineItems, bookItems };
+  return { ends, items: { open: linesIn('open'), excluded: linesIn('excluded'), book } };
 }
 
-const sumTo = (items: readonly Item[], day: string) => items.reduce((s, i) => (i.date <= day ? { yen: s.yen + i.yen, n: s.n + 1 } : s), { yen: 0, n: 0 });
+/** The parts up to a day (inclusive). */
+function sumsTo(p: Prepared, day: string): Sums {
+  const out = noSums();
+  for (const part of PARTS) {
+    for (const i of p.items[part]) {
+      if (i.date > day) break;
+      out[part].yen += i.yen;
+      out[part].n += 1;
+    }
+  }
+  return out;
+}
 
-function dayOf(date: string, statementYen: number, bookYen: number, lines: { yen: number; n: number }, book: { yen: number; n: number }): StatementReconcileDay {
+function dayOf(date: string, statementYen: number, bookYen: number, sums: Sums): StatementReconcileDay {
   const diffYen = statementYen - bookYen;
-  return { date, statementYen, bookYen, diffYen, linesYen: lines.yen, lines: lines.n, bookOnlyYen: book.yen, bookOnly: book.n, unexplainedYen: diffYen - lines.yen - book.yen };
+  const { open, excluded, book } = sums;
+  return { date, statementYen, bookYen, diffYen, openYen: open.yen, open: open.n, excludedYen: excluded.yen, excluded: excluded.n, bookOnlyYen: book.yen, bookOnly: book.n, unexplainedYen: diffYen - open.yen - excluded.yen - book.yen };
 }
 
 const stateOf = (d: StatementReconcileDay): StatementReconcileState => (d.unexplainedYen !== 0 ? 'unexplained' : d.diffYen !== 0 ? 'explained' : 'ok');
 
-/** Whether a day compared differs (a difference, or a part neither item accounts for). */
+/** Whether a day compared differs (a difference, or a part none of the items accounts for). */
 export const differs = (d: StatementReconcileDay) => stateOf(d) !== 'ok';
 
 /** Every day of the account's statement against its book (残高照合's list). */
@@ -177,10 +195,8 @@ export function reconcileAccount(input: ReconcileInput): Omit<StatementReconcile
     reason = e.reason;
   }
   const runs: StatementReconcileRun[] = [];
-  let lineAt = 0;
-  let bookAt = 0;
-  const lineSum = { yen: 0, n: 0 };
-  const bookSum = { yen: 0, n: 0 };
+  const at: Record<Part, number> = { open: 0, excluded: 0, book: 0 };
+  const sums = noSums();
   let before = 0;
   let lastDay: StatementReconcileDay | null = null;
   for (let d = from; d <= to; d = addDays(d, 1)) {
@@ -189,15 +205,13 @@ export function reconcileAccount(input: ReconcileInput): Omit<StatementReconcile
       balance = end.balanceYen;
       reason = end.reason;
     }
-    while (lineAt < p.lineItems.length && p.lineItems[lineAt]!.date <= d) {
-      lineSum.yen += p.lineItems[lineAt]!.yen;
-      lineSum.n += 1;
-      lineAt += 1;
-    }
-    while (bookAt < p.bookItems.length && p.bookItems[bookAt]!.date <= d) {
-      bookSum.yen += p.bookItems[bookAt]!.yen;
-      bookSum.n += 1;
-      bookAt += 1;
+    for (const part of PARTS) {
+      const items = p.items[part];
+      while (at[part] < items.length && items[at[part]]!.date <= d) {
+        sums[part].yen += items[at[part]]!.yen;
+        sums[part].n += 1;
+        at[part] += 1;
+      }
     }
     const run = runs[runs.length - 1];
     if (balance === null) {
@@ -208,7 +222,7 @@ export function reconcileAccount(input: ReconcileInput): Omit<StatementReconcile
       } else runs.push({ from: d, to: d, days: 1, state: 'unknown', first: null, changeYen: 0, hasLines: end !== undefined, reason });
       continue;
     }
-    const day = dayOf(d, balance, book.get(d)!, lineSum, bookSum);
+    const day = dayOf(d, balance, book.get(d)!, sums);
     const state = stateOf(day);
     counts[state] += 1;
     if (run && run.state === state && run.first && run.first.diffYen === day.diffYen && run.first.unexplainedYen === day.unexplainedYen) {
@@ -237,5 +251,5 @@ export function compareOn(input: ReconcileInput, day: string): Comparison {
   if (!end) return { kind: 'none', why: 'no_lines' };
   if (day < start) return { kind: 'none', why: 'before_book' };
   if (end.balanceYen === null) return { kind: 'unknown', reason: end.reason ?? 'no_balance', statementDate: end.date };
-  return { kind: 'day', day: dayOf(day, end.balanceYen, moneyBalance(ledger, accountId, day), sumTo(p.lineItems, day), sumTo(p.bookItems, day)), statementDate: end.date };
+  return { kind: 'day', day: dayOf(day, end.balanceYen, moneyBalance(ledger, accountId, day), sumsTo(p, day)), statementDate: end.date };
 }

@@ -171,13 +171,15 @@ export interface StatementAccountView {
 /**
  * One day of an account compared (残高照合, A-4a, 2026-12-12; 要件 v5 C「口座ごとに、明細の残高と帳簿の残高を日ごとに
  * 照らし、ずれた日を出す」), at the end of the day. The difference is split (AI の案):
- * - linesYen: the statement's lines up to the day that no book transaction is tied to — 未処理 (with a conflict too)
- *   and 対象外 — money in − out: in the bank, not (yet) in the books;
+ * - openYen: the 未処理 lines up to the day (a conflict too), money in − out: in the bank, not yet in the books (the
+ *   part the instructions named「未処理の行で説明がつく分」);
+ * - excludedYen: the 対象外 lines up to the day, money in − out: in the bank, set aside (in the books only if booked by
+ *   hand, which then shows in bookOnlyYen and cancels it);
  * - bookOnlyYen: the book's transactions of the account from the statement's first day up to the day that are tied to
  *   no bank line, as their part in the difference (−(in − out)): in the books, not (yet) tied to the bank's lines
  *   (並走中, a transaction put in by hand or from 弥生 before its line is matched). A line and its transaction both
  *   waiting for 照合 cancel out here;
- * - unexplainedYen: what neither accounts for (a transaction booked twice, a wrong amount or day, a missing 期首…).
+ * - unexplainedYen: what none of them accounts for (a transaction booked twice, a wrong amount or day, a missing 期首…).
  */
 export interface StatementReconcileDay {
   date: string;
@@ -187,13 +189,16 @@ export interface StatementReconcileDay {
   bookYen: number;
   /** statementYen − bookYen. */
   diffYen: number;
-  linesYen: number;
-  /** How many lines linesYen counts. */
-  lines: number;
+  openYen: number;
+  /** How many lines openYen counts. */
+  open: number;
+  excludedYen: number;
+  /** How many lines excludedYen counts. */
+  excluded: number;
   bookOnlyYen: number;
   /** How many transactions bookOnlyYen counts. */
   bookOnly: number;
-  /** diffYen − linesYen − bookOnlyYen. */
+  /** diffYen − openYen − excludedYen − bookOnlyYen. */
   unexplainedYen: number;
 }
 
@@ -208,13 +213,14 @@ export const signedYen = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${ye
 /** The words of a compared day's parts (those not 0), the same on the screens and in 月の締め (AI の案). */
 export function reconcileParts(d: StatementReconcileDay): string[] {
   return [
-    d.linesYen !== 0 ? `未処理・対象外の明細 ${d.lines} 件 ${signedYen(d.linesYen)}` : '',
+    d.openYen !== 0 ? `未処理の明細 ${d.open} 件 ${signedYen(d.openYen)}` : '',
+    d.excludedYen !== 0 ? `対象外の明細 ${d.excluded} 件 ${signedYen(d.excludedYen)}` : '',
     d.bookOnlyYen !== 0 ? `明細と未照合の帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
     d.unexplainedYen !== 0 ? `説明のつかない差 ${signedYen(d.unexplainedYen)}` : '',
   ].filter(Boolean);
 }
 
-/** A compared day's difference in words: 差 +1,000円（未処理・対象外の明細 1 件 +1,000円）. */
+/** A compared day's difference in words: 差 +1,000円（未処理の明細 1 件 +1,000円）. */
 export function differenceText(d: StatementReconcileDay): string {
   const parts = reconcileParts(d);
   return `差 ${signedYen(d.diffYen)}${parts.length > 0 ? `（${parts.join('・')}）` : ''}`;

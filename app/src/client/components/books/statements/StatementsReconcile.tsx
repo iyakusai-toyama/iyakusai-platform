@@ -4,7 +4,7 @@ import { differenceText, signedYen, STATEMENT_RECONCILE_STATE_LABELS, type State
 
 // 残高照合 (A-4a, 2026-12-12; 要件 v5 C): at the top of a bank account's statement, one line saying whether the
 // statement's balance and the book's agree day by day, and, opened, the days that differ — consecutive days of the same
-// difference as one row (a difference stays from the day it arose), newest first, with its parts (未処理・対象外の明細,
+// difference as one row (a difference stays from the day it arose), newest first, with its parts (未処理の明細, 対象外の明細,
 // 明細と未照合の帳簿の取引, 説明のつかない差) and how much the unexplained part moved that day. A row's day opens that day's
 // lines below and the book's 出納帳 of the day (StatementsPanel). Read only: shown on a phone too.
 
@@ -31,7 +31,7 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
   } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。' };
   else if (c.unexplained > 0)
     summary = { cls: 'warning', text: `照らした ${compared} 日のうち、説明のつかない差のある日が ${c.unexplained} 日あります。${last ? `${md(last.date)} は${differenceText(last)}。` : ''}` };
-  else if (c.explained > 0) summary = { cls: 'info', text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。どれも、未処理・対象外の明細と、明細と未照合の帳簿の取引の分です（片付けると消えます）。` };
+  else if (c.explained > 0) summary = { cls: 'info', text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。どれも、未処理・対象外の明細と、明細と未照合の帳簿の取引で説明がつきます（内訳は一覧で見られます）。` };
   else summary = { cls: 'ok', text: `照らした ${compared} 日（${data.from}〜${data.to}）は、毎日、明細の残高と帳簿の残高が一致しています。` };
   if (!summary) return null;
   const notes = [c.unknown > 0 ? `比べられない日が ${c.unknown} 日あります（明細に残高が無い、またはその日の行の並びが残高とつながらない）。` : '', data.beforeBook > 0 && data.from ? `帳簿の始まりより前の明細 ${data.beforeBook} 日は照らしていません。` : ''].filter(Boolean);
@@ -61,7 +61,10 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
                   差
                 </th>
                 <th scope="col" className="num stmt-wide-only">
-                  未処理・対象外の明細
+                  未処理の明細
+                </th>
+                <th scope="col" className="num stmt-wide-only">
+                  対象外の明細
                 </th>
                 <th scope="col" className="num stmt-wide-only">
                   明細と未照合の取引
@@ -86,7 +89,8 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
                     {f ? (
                       <>
                         <td className="num">{signedYen(f.diffYen)}</td>
-                        <td className="num stmt-wide-only">{f.linesYen !== 0 ? `${signedYen(f.linesYen)}（${f.lines} 件）` : '—'}</td>
+                        <td className="num stmt-wide-only">{f.openYen !== 0 ? `${signedYen(f.openYen)}（${f.open} 件）` : '—'}</td>
+                        <td className="num stmt-wide-only">{f.excludedYen !== 0 ? `${signedYen(f.excludedYen)}（${f.excluded} 件）` : '—'}</td>
                         <td className="num stmt-wide-only">{f.bookOnlyYen !== 0 ? `${signedYen(f.bookOnlyYen)}（${f.bookOnly} 件）` : '—'}</td>
                         <td className={`num ${f.unexplainedYen !== 0 ? 'stmt-diff' : ''}`}>
                           {f.unexplainedYen !== 0 ? signedYen(f.unexplainedYen) : '—'}
@@ -94,7 +98,7 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
                         </td>
                       </>
                     ) : (
-                      <td colSpan={4} className="hint">
+                      <td colSpan={5} className="hint">
                         {r.reason ? REASONS[r.reason] : ''}
                       </td>
                     )}

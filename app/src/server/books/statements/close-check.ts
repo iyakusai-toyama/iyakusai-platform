@@ -18,11 +18,10 @@ import { StatementsStore } from './store.js';
 /**
  * Whether a difference at the month's end stops the close. The chair is asked (2026-12-12); until the answer it does
  * not: the check is 手で確認 ('unknown') with the difference and its day in the words. To stop the close on a
- * difference, make this true — the state becomes 残りあり ('open') and the words follow; nothing else changes.
+ * difference, make this true — the state becomes 残りあり ('open') and the words follow; nothing else changes (the
+ * vitest runs both ways through balancesCloseCheck's `stops`).
  */
 export const BALANCE_DIFFERENCE_STOPS_CLOSE = false;
-
-const differenceState: CloseCheckState = BALANCE_DIFFERENCE_STOPS_CLOSE ? 'open' : 'unknown';
 
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 const BY_HAND = '通帳・銀行の残高と、レポート › 出納帳の月末の残高を手で見比べてください。';
@@ -33,7 +32,8 @@ function worst(parts: CloseCheckPart[]): CloseCheckState {
   return 'ok';
 }
 
-export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string): boolean }, m: { from: string; to: string }): CloseCheckResult {
+export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string): boolean }, m: { from: string; to: string }, stops = BALANCE_DIFFERENCE_STOPS_CLOSE): CloseCheckResult {
+  const differenceState: CloseCheckState = stops ? 'open' : 'unknown';
   if (!d.featureOn(STATEMENTS_FEATURE)) return { state: 'unknown', text: `口座の銀行の明細を使っていないので（機能が無効）、アプリでは照らせません。${BY_HAND}` };
   try {
     const statements = new StatementsStore(d.store);
@@ -69,7 +69,7 @@ export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string
       state === 'ok'
         ? `口座ごとに、${md(m.to)} の残高が明細と一致しています。`
         : differing > 0
-          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「残高照合」で、差の出た日を確かめてください。${BALANCE_DIFFERENCE_STOPS_CLOSE ? '差がなくなるまで締められません。' : '締めは止めません。'}`
+          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「残高照合」で、差の出た日を確かめてください。${stops ? '差がなくなるまで締められません。' : '締めは止めません。'}`
           : `明細で照らせない口座があります。${BY_HAND}`;
     return { state, text, parts, section: 'statements' };
   } catch {
