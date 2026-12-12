@@ -135,6 +135,11 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
         </div>
       </div>
 
+      {/* What the screen is for and which part is used when (2026-12-13, 委員長「ぱっと見でわかりづらい」). */}
+      <p className="books-lead" data-testid="yayoi-ledger-lead">
+        弥生会計と並べて記帳しているあいだ、このアプリの帳簿と弥生の帳簿を同じにする画面です。アプリで記帳した分は「弥生へ書き出す」でファイルにして弥生で読み込み、弥生だけで記帳した分は「弥生から取り込む」でアプリに入れます。弥生との並走が終わるまで使います。
+      </p>
+
       <section className="books-report" aria-labelledby="yl-out">
         <h3 id="yl-out">弥生へ書き出す</h3>
         <p className="hint">取引を「弥生インポート形式」で書き出し、弥生会計の仕訳のインポートで読み込みます。弥生にもうある分と、一度書き出した分は書き出しません。</p>

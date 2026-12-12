@@ -149,6 +149,7 @@
 
 .books-forms { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .books-forms legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.books-forms > .hint { margin: 0; }
 .books-form-choice, .pay-form .books-form-choice { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 10px; align-items: start; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-weight: 400; }
 .books-form-choice:has(input:checked) { border-color: var(--blue); background: var(--hover); }
 .books-form-choice input, .pay-form .books-form-choice input { width: 20px; height: 20px; margin: 2px 0 0; }
