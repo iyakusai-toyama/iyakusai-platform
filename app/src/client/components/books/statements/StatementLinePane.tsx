@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
-import type { TxDetailResponse } from '../../../../shared/books-ledger-tx';
-import { STATEMENT_CANDIDATE_SOURCE_LABELS, STATEMENT_LINE_STATE_LABELS, STATEMENT_YAYOI_NOTE, type StatementCandidate, type StatementLineCandidates, type StatementLineView } from '../../../../shared/books-statements';
+import type { TxDetailResponse, TxDraft } from '../../../../shared/books-ledger-tx';
+import { STATEMENT_CANDIDATE_SOURCE_LABELS, STATEMENT_LINE_STATE_LABELS, STATEMENT_RULE_LIMITS, STATEMENT_YAYOI_NOTE, type StatementCandidate, type StatementLineCandidates, type StatementLineView } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { Facts, failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
@@ -14,6 +14,9 @@ import { candidateText, dayInJapan, excludeLines, markYayoi, registerDraft, rest
 // values into the form's empty fields only), 弥生で記帳済み, 対象外, and the entry form of 帳簿 (TxForm) with the line's
 // day, amount and account fixed. 登録済み: how, and 解除 with a reason when it is the line's own. 対象外: 未処理に戻す.
 // A line another account holds the key of, or of a closed period, says why it cannot be registered.
+// 明細のルール (A-4b): 「次から同じ摘要は、この科目を候補にする」 above the form adds a rule once the line is registered
+// (the 摘要 as it is, money in or out, every account, with the 科目・相手先・部局 registered). A rule that cannot be added
+// (one of the same 摘要 is there already…) is said after the registration, which stays.
 
 export interface PaneOutcome {
   text: string;
@@ -49,6 +52,9 @@ export function StatementLinePane({
   const [reason, setReason] = useState('');
   const [offer, setOffer] = useState<TxOffer | null>(null);
   const [depositCategory, setDepositCategory] = useState('');
+  const [makeRule, setMakeRule] = useState(false);
+  /** What became of the rule asked for with the registration (said with it). */
+  const ruleWords = useRef('');
   const titleOf = (id: string | null) => accounts.find((a) => a.id === id)?.title ?? '';
   const closed = closedThrough !== null && line.date <= closedThrough;
   const canEdit = me.canEdit;
@@ -191,7 +197,10 @@ export function StatementLinePane({
                   {cands.candidates.map((c, i) => (
                     <li key={i} data-testid="stmt-cand">
                       <span className={`pay-badge stmt-tag stmt-tag-${c.source}`}>{STATEMENT_CANDIDATE_SOURCE_LABELS[c.source]}</span>
-                      <span className="stmt-cand-text">{candidateText(c, titleOf)}</span>
+                      <span className="stmt-cand-text">
+                        {candidateText(c, titleOf)}
+                        {c.kind === 'rule' && c.note && <span className="hint stmt-cand-note">{c.note}</span>}
+                      </span>
                       {canEdit && !closed && (
                         <span className="stmt-cand-act stmt-pc-only">
                           {c.kind === 'tx' && (
@@ -247,6 +256,11 @@ export function StatementLinePane({
           )}
           {canEdit && !line.conflict && !closed && (
             <div className="stmt-form stmt-pc-only">
+              <label className="checkbox stmt-make-rule">
+                <input type="checkbox" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} data-testid="stmt-make-rule" />
+                次から同じ摘要は、この科目を候補にする
+                <span className="hint">登録すると、設定の「明細のルール」に追加します（摘要「{line.description}」の{line.direction === 'in' ? '入金' : '出金'}の行・すべての口座）。候補に出すだけで、登録は毎回押します。口座の移動には使えません。</span>
+              </label>
               <TxForm
                 key={line.id}
                 accounts={accounts}
@@ -259,9 +273,12 @@ export function StatementLinePane({
                 offer={offer}
                 send={async (tx) => {
                   const r = await registerDraft(line, tx);
+                  // Registered: the rule is asked for now and never fails the registration (TxForm would call it a
+                  // failure, and a second press would be refused).
+                  ruleWords.current = makeRule ? await addRule(line, tx) : '';
                   return api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(r.registered[0]!.txId)}`);
                 }}
-                onSaved={(saved, after) => onDone({ text: `${saved.tx.number} を登録しました（${yen(saved.tx.amountYen)}）。${savedWords(after)}`, error: afterError(after, '取引'), next: true })}
+                onSaved={(saved, after) => onDone({ text: `${saved.tx.number} を登録しました（${yen(saved.tx.amountYen)}）。${savedWords(after)}${ruleWords.current}`, error: afterError(after, '取引'), next: true })}
               />
             </div>
           )}
@@ -296,4 +313,29 @@ export function StatementLinePane({
       )}
     </section>
   );
+}
+
+/**
+ * Adds the rule 「次から同じ摘要は、この科目を候補にする」 from a registered line: the 摘要 as it is (same words), money in
+ * or out, every account, and the 科目・相手先・部局 registered. Answers what became of it, in words; never throws.
+ */
+async function addRule(line: StatementLineView, tx: TxDraft): Promise<string> {
+  if (tx.kind === 'move' || !tx.categoryId) return '明細のルールは追加していません（口座の移動・科目の無い登録には使えません）。';
+  try {
+    await api('POST', '/api/books/ledger/statements/rules', {
+      name: line.description.slice(0, STATEMENT_RULE_LIMITS.name),
+      note: `${line.date} の明細の行の登録から`,
+      match: 'equals',
+      text: line.description,
+      direction: line.direction,
+      accountId: null,
+      categoryId: tx.categoryId,
+      counterparty: tx.counterparty,
+      department: tx.department,
+      active: true,
+    });
+    return '次から同じ摘要の行に、この科目を候補に出します（明細のルールに追加しました）。';
+  } catch (err) {
+    return `明細のルールは追加できませんでした（${failureOf(err).message}）。`;
+  }
 }

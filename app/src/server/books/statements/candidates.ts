@@ -6,7 +6,7 @@ import { fileboxStore, type FileboxRow } from '../filebox/store.js';
 import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
-import { ruleSuggestions } from './rules.js';
+import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
 import { lineStatuses } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
@@ -18,7 +18,8 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    two accounts already tied to the other account's line (marked, as a transaction is tied to one line only).
 // 2. 証憑 (filebox): an open 証憑 of the same amount within a week (when 証憑 is on).
 // 3. 前例 (precedent): the 科目・相手先・部局 of the latest line of the same 摘要 and way registered from 口座.
-// 4. ルール (rule): rules.ts (A-4).
+// 4. ルール (rule): the rules of the settings (rules.ts, A-4b). Where a 前例 and a rule differ, the 前例 starts the form and
+//    the row's 登録 (the order of strength, 見直し_v1 §5.3 (a)); the rule is still offered as a candidate.
 // Read only: nothing here is written, and the screen sends the values the person chose (Q4: no registration by itself).
 
 /** What every line's candidates read once per request. */
@@ -27,6 +28,8 @@ export interface CandidateSources {
   deposits: Map<string, { depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null }>;
   /** The open 証憑 with an amount (none while 証憑 is off). */
   fileboxes: FileboxRow[];
+  /** 明細のルール (not removed). */
+  rules: StatementRuleRow[];
 }
 
 export function candidateSources(ctx: BooksRouteContext): CandidateSources {
@@ -56,7 +59,7 @@ export function candidateSources(ctx: BooksRouteContext): CandidateSources {
         .list('open', 0, 2000)
         .filter((f) => f.amount_yen !== null)
     : [];
-  return { deposits, fileboxes };
+  return { deposits, fileboxes, rules: new StatementRulesStore(ctx.store).list() };
 }
 
 const dayDiff = (a: string, b: string) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
@@ -138,8 +141,8 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
     break;
   }
 
-  // ルール (A-4)
-  for (const r of ruleSuggestions(ctx.store, line)) out.push({ kind: 'rule', source: 'rule', ...r });
+  // ルール (A-4b)
+  for (const r of ruleSuggestions(ctx.store, line, sources.rules)) out.push({ kind: 'rule', source: 'rule', ...r });
 
   // The form's start: the 前例, else a rule, else the 証憑's partner. Only a suggestion: the screen sends what is chosen.
   const precedent = out.find((c) => c.kind === 'precedent');

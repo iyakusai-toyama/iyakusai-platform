@@ -335,8 +335,8 @@ export type StatementCandidate =
   | { kind: 'filebox'; source: 'filebox'; fileboxId: string; no: number; version: number; date: string | null; partner: string; memo: string; dayDiff: number }
   /** The 科目・相手先・部局 of the latest line of the same 摘要 registered before. */
   | { kind: 'precedent'; source: 'precedent'; categoryId: string; categoryName: string; counterparty: string; department: string; fromNumber: string; fromDate: string }
-  /** A rule of the settings (A-4): a candidate only, never registered without a person. */
-  | { kind: 'rule'; source: 'rule'; name: string; categoryId: string | null; counterparty: string; department: string };
+  /** A rule of the settings (明細のルール, A-4b): a candidate only, never registered without a person. */
+  | { kind: 'rule'; source: 'rule'; ruleId: string; name: string; note: string; categoryId: string | null; counterparty: string; department: string };
 
 /** The values the screen starts the 登録 form with (from the 前例, else a rule, else a 証憑); never written by itself. */
 export interface StatementDraft {
@@ -385,4 +385,85 @@ export interface StatementRegisterResponse {
   registered: { lineId: string; txId: string; number: string }[];
   /** 証憑 that could not be attached (the registration stays): why, for each. */
   fileboxFailed: { lineId: string; fileboxId: string; message: string }[];
+}
+
+// ---- 明細のルール (A-4b) ------------------------------------------------------------------------------
+
+/**
+ * 明細のルール (A-4b, 2026-12-12; 見直し_v1 §5.3 (a), 委員長の決定 Q4「候補に出すだけ」): when a line's 摘要 (振込人 is in
+ * it) matches a rule, the rule's 科目・相手先・部局 come up as its candidate (札「ルール」) and as the start of the 登録
+ * form. A rule never registers a line by itself: a person presses 登録 every time. Rules have a name and a note, and
+ * stay from one fiscal year to the next (no year of their own).
+ */
+export const STATEMENT_RULE_MATCHES = ['equals', 'prefix', 'contains'] as const;
+export type StatementRuleMatch = (typeof STATEMENT_RULE_MATCHES)[number];
+/** How the 摘要 matches the rule's words (the screen reads「摘要が「…」と同じ」). Stronger first (AI の案). */
+export const STATEMENT_RULE_MATCH_LABELS: Record<StatementRuleMatch, string> = { equals: 'と同じ', prefix: 'で始まる', contains: 'を含む' };
+
+/** AI の案: the lengths, how many rules (not removed) there may be, and how many of them a line is offered. */
+export const STATEMENT_RULE_LIMITS = { name: 60, note: 200, text: PAYMENT_LIMITS.statementCell, rules: 200, suggestions: 3 } as const;
+export const STATEMENT_RULE_ID = /^sr_[0-9a-f]{16}$/;
+
+/** A rule's words as kept: read as a statement's 摘要 is (NFKC, spaces folded), so what is shown is what was matched. */
+export const normalizeRuleText = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+
+const SMALL_KANA: Record<string, string> = {
+  ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ッ: 'ツ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ヨ', ヮ: 'ワ', ヵ: 'カ', ヶ: 'ケ',
+  ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ',
+};
+
+/**
+ * The key a 摘要 and a rule's words are compared by (AI の案): NFKC, no spaces, Latin letters in capitals, small kana as
+ * the large ones (a bank's 摘要 has none: ﾃｽｳﾘﾖｳ) and the long sound and the hyphens as one. A rule typed
+ * 「振込手数料」 still has to be in the bank's words; this only forgives how the same kana are written.
+ */
+export function statementTextKey(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/[ァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎ]/g, (c) => SMALL_KANA[c] ?? c)
+    .replace(/[ー－―‐‑–—−-]/g, '-');
+}
+
+/** Whether a 摘要 matches a rule's words (its key) in the rule's way. */
+export function ruleMatches(match: StatementRuleMatch, key: string, description: string): boolean {
+  const d = statementTextKey(description);
+  return match === 'equals' ? d === key : match === 'prefix' ? d.startsWith(key) : d.includes(key);
+}
+
+export interface StatementRuleInput {
+  name: string;
+  /** 説明: what it is for, why. */
+  note: string;
+  match: StatementRuleMatch;
+  /** The words of the 摘要. */
+  text: string;
+  /** The lines it is for: money in (収入の科目) or money out (支出の科目). */
+  direction: 'in' | 'out';
+  /** The bank account it is for; null: every account. */
+  accountId: string | null;
+  /** What it offers (at least one of them). */
+  categoryId: string | null;
+  counterparty: string;
+  department: string;
+  /** 有効: offered. 無効: kept, not offered. */
+  active: boolean;
+}
+
+export interface StatementRuleView extends StatementRuleInput {
+  id: string;
+  version: number;
+  /** The 科目 and the account by their names ('' for none; the account '' is every account). */
+  categoryName: string;
+  accountName: string;
+  /** Why it offers nothing now (its 科目 turned off, or not of its way), or null. */
+  problem: string | null;
+  updatedAt: string;
+  updatedByName: string;
+}
+
+/** GET /api/books/ledger/statements/rules: the rules, oldest first. */
+export interface StatementRulesResponse {
+  rules: StatementRuleView[];
 }
