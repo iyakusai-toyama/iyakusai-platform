@@ -13,3 +13,17 @@ CREATE TABLE IF NOT EXISTS account_notes(
 `;
 
 export const ACCOUNT_NOTES_TABLES = ['account_notes'] as const;
+
+// 口座番号 (2026-12-12, 委員長「GMOあおぞらに口座番号も表示してほしい」): a money account's number, shown on its card in
+// 口座. Beside the accounts for the same reason as the notes; one row per account that has a number.
+
+export const ACCOUNT_NUMBERS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS account_numbers(
+  account_id TEXT PRIMARY KEY,
+  number TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
+`;
+
+export const ACCOUNT_NUMBERS_TABLES = ['account_numbers'] as const;

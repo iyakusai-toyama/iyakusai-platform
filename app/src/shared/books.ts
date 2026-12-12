@@ -9,6 +9,8 @@ export const BOOKS_LIMITS = {
   accountLabel: 40,
   /** 科目の説明 (what the 科目 is for, with an example; 2026-12-11). */
   accountNote: 200,
+  /** 口座番号 of a money account (2026-12-12): digits, and hyphens for ゆうちょ's 記号と番号. */
+  accountNumber: 20,
   taxClass: 32,
   memo: 200,
   counterparty: 60,
@@ -258,6 +260,21 @@ export function validateAccountNote(value: unknown): string {
   return oneLine(value, BOOKS_LIMITS.accountNote, '説明', 'note');
 }
 
+/**
+ * 口座番号 (2026-12-12, 委員長「GMOあおぞらに口座番号も表示してほしい」): the number of a money account, shown on its card
+ * in 口座. Full-width digits and hyphens are read as half-width and spaces are dropped; then digits only, groups joined
+ * by single hyphens (ゆうちょ's 記号と番号: 12345-1234567), at most 20 characters. Empty clears it.
+ */
+export function validateAccountNumber(value: unknown): string {
+  // oneLine's own limit is the loose one of a note: the limit that counts is the number's own, below.
+  const raw = oneLine(value, BOOKS_LIMITS.note, '口座番号', 'accountNumber');
+  const out = raw.normalize('NFKC').replace(/\s/g, '').replace(/[‐‑–—−ー]/g, '-');
+  if (out === '') return '';
+  if (!/^[0-9]+(?:-[0-9]+)*$/.test(out)) return fail('accountNumber', '口座番号は数字で入力してください（ゆうちょ銀行は記号と番号をハイフンでつなぎます）。');
+  if (out.length > BOOKS_LIMITS.accountNumber) return fail('accountNumber', `口座番号は ${BOOKS_LIMITS.accountNumber} 文字までです。`);
+  return out;
+}
+
 /** The name an account shows: its label, else the name and the sub-account. */
 export function accountTitle(a: { name: string; sub: string; label: string }): string {
   return a.label || (a.sub ? `${a.name}（${a.sub}）` : a.name);
@@ -473,6 +490,11 @@ export interface AccountView {
    * 科目 is chosen. Empty: none. Written by 会計の確定 in 設定 › 科目; kept beside the account (account_notes).
    */
   note?: string;
+  /**
+   * 口座番号 (2026-12-12): a money account's number, shown on its card in 口座. Empty: none, and always empty for an
+   * account that is not a money account. Written by 会計の確定 in 設定 › 科目; kept beside the account (account_numbers).
+   */
+  accountNumber?: string;
 }
 
 export interface JournalLineView {
