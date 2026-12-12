@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminResponse, type MfaSetupResponse, type MfaStatusResponse, type MfaTotpBeginResponse } from '../../shared/mfa.js';
+import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, type MfaAdminResponse, type MfaSetupResponse, type MfaStatusResponse, type MfaTotpBeginResponse } from '../../shared/mfa.js';
 import type { NameRoster } from './names.js';
 import { AccountError, MfaError, type DiscordAccountService, type RelyingParty, type SecondFactor, type SessionIdentity } from './service.js';
 import type { AttemptLimiter, FailureLimiter } from './http.js';
@@ -64,7 +64,7 @@ const setupIdBody = z.strictObject({ setupId: z.string().max(64) });
 const totpFinishBody = z.strictObject({ setupId: z.string().max(64), code: z.string().min(1).max(16) });
 const passkeyFinishBody = z.strictObject({ setupId: z.string().max(64), label: z.string().max(80), credential: registration });
 const removeBody = z.strictObject({ setupId: z.string().max(64), kind: z.enum(['passkey', 'totp', 'all']), id: b64(1400).optional() });
-const adminRemoveBody = z.strictObject({ account: z.string().regex(/^iy-\d{8}$/), password: z.string().min(1).max(1024), confirmedInPerson: z.literal(true) });
+const adminRemoveBody = z.strictObject({ account: z.string().regex(/^iy-\d{8}$/), password: z.string().min(1).max(1024), confirmed: z.literal(true) });
 
 const MFA_ANSWERS: Record<MfaError['code'], [number, string, string]> = {
   email_required: [409, 'mfa_email_required', '最初の2段目を登録するには、ログイン用メールに届く確認コードが要ります。先に「ログイン用メール」でアドレスを登録してください（メールでのログインが使えないときは、権限設定者に相談してください）。'],
@@ -334,7 +334,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     }
   });
 
-  // Access administrators: who has a second factor, and removing a lost one after seeing the person.
+  // Access administrators: who has a second factor, and removing a lost one once the request is made sure to be the person's own.
   const adminView = (viewer: SessionIdentity): MfaAdminResponse => {
     const master = d.service.isMasterAccount(viewer.discordUserId);
     return {
@@ -353,6 +353,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
           enrolledAt: iso(p.enrolledAt),
           self: p.discordUserId === viewer.discordUserId,
           removable: p.enrolled && p.discordUserId !== viewer.discordUserId && (master || !p.admin),
+          hasLoginEmail: p.hasLoginEmail,
         }))
         .sort((x, y) => x.name.localeCompare(y.name, 'ja')),
     };
@@ -367,15 +368,16 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
 
   app.post('/api/auth/admin/mfa/remove', async (request, reply) => {
     const body = adminRemoveBody.safeParse(request.body ?? {});
-    if (!body.success) return reply.code(400).send(fail('validation', '本人に会って確かめたことにチェックを入れ、あなたのパスワードを入力してください。'));
+    if (!body.success) return reply.code(400).send(fail('validation', '本人からの依頼であることを確かめたことにチェックを入れ、あなたのパスワードを入力してください。'));
     const token = d.requireToken(request, reply);
     if (!token) return reply;
     const identity = d.identityOf(request)!;
     if (!identity.admin) return reply.code(403).send(fail('forbidden', '2段目を解除できるのは権限設定者だけです。'));
     if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
     try {
-      await d.service.adminRemoveMfa({ sessionToken: token, password: body.data.password, account: body.data.account, client: d.clientKey(request) });
-      return adminView(identity);
+      const { notice } = await d.service.adminRemoveMfa({ sessionToken: token, password: body.data.password, account: body.data.account, client: d.clientKey(request) });
+      const response: MfaAdminRemoveResponse = { ...adminView(identity), notice };
+      return response;
     } catch (err) {
       return mfaError(reply, err);
     }

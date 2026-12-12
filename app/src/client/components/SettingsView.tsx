@@ -179,7 +179,7 @@ export function SettingsView({
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
           // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
-          // 2段階認証の解除 (2026-12-12): a lost second factor, removed after seeing the person; a server from before answers 404.
+          // 2段階認証の解除 (2026-12-12): a lost second factor, removed once the request is made sure to be the person's own; a server from before answers 404.
           ...(discord ? [{ key: 'mfaadmin', group: 'ops', label: '2段階認証の解除', body: <MfaAdminPanel onAvailable={report('mfaadmin')} />, listedWhenKnown: true } as Part] : []),
           // ほかのサイトのログイン (2026-12-12): masters only; others are answered 404 and never see it.
           ...(discord ? [{ key: 'oidc', group: 'ops', label: 'ほかのサイトのログイン', body: <OidcClientsPanel onAvailable={report('oidc')} />, listedWhenKnown: true } as Part] : []),

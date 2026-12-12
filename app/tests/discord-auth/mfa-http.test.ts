@@ -154,7 +154,7 @@ describe('the second factor over HTTP', () => {
     expect((await call('GET', '/api/auth/mfa', { cookie })).json).toMatchObject({ enrolled: false, canEnroll: false });
     // Without a login e-mail the first factor cannot be set (the code goes there).
     expect((await call('POST', '/api/auth/mfa/setup', { cookie, body: { password: PASSWORD } })).json.error).toBe('mfa_email_required');
-    expect((await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000001', password: PASSWORD, confirmedInPerson: true } })).status).toBe(403);
+    expect((await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000001', password: PASSWORD, confirmed: true } })).status).toBe(403);
   });
 
   it('lets an access administrator remove a member\'s lost second factor, with the in-person check ticked', async () => {
@@ -166,8 +166,10 @@ describe('the second factor over HTTP', () => {
     expect(list.json.people.find((p: { account: string }) => p.account === 'iy-00000002')).toMatchObject({ enrolled: true, removable: true, name: '合成 太郎' });
     expect(list.json.people.find((p: { account: string }) => p.account === 'iy-00000001')).toMatchObject({ self: true, removable: false });
     expect((await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000002', password: PASSWORD } })).status).toBe(400);
-    const removed = await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000002', password: PASSWORD, confirmedInPerson: true } });
+    const removed = await call('POST', '/api/auth/admin/mfa/remove', { cookie, body: { account: 'iy-00000002', password: PASSWORD, confirmed: true } });
     expect(removed.status).toBe(200);
+    expect(removed.json.notice).toBe('sending');
+    expect(list.json.people.find((p: { account: string }) => p.account === 'iy-00000002').hasLoginEmail).toBe(true);
     expect((await call('GET', '/api/session', { cookie: memberCookie })).json.account.mfaEnrolled).toBe(false);
   });
 });

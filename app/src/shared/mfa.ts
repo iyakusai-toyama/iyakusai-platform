@@ -105,9 +105,19 @@ export interface MfaAdminResponse {
     enrolledAt: string | null;
     /** The viewer may remove it (a master for another administrator's; never one's own). */
     removable: boolean;
+    /** The member has a login e-mail: the notice of a removal goes there (2026-12-12). */
+    hasLoginEmail: boolean;
     self: boolean;
   }[];
   viewerIsMaster: boolean;
+}
+
+/**
+ * POST /api/auth/admin/mfa/remove: the list again, and what became of the notice to the member — 'sending' (to their
+ * login e-mail), 'no_email' (they have none), 'off' (this server sends no mail).
+ */
+export interface MfaAdminRemoveResponse extends MfaAdminResponse {
+  notice: 'sending' | 'no_email' | 'off';
 }
 
 /** Sent back when a screen needs the second factor passed again on this session (step-up). */

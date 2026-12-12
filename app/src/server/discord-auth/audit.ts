@@ -60,7 +60,11 @@ export type LoginEventReason =
   | 'mfa_cleared'
   | 'backup_codes'
   | 'removed_by_admin'
-  | 'removed_other';
+  | 'removed_other'
+  // The notice to the login e-mail could not go: no address, no way to send, or the send failed (2026-12-12).
+  | 'notice_no_email'
+  | 'notice_off'
+  | 'notice_failed';
 
 export interface LoginEvent {
   at: number;
