@@ -9,6 +9,9 @@
 .money-accounts-group + .money-accounts-group { margin-top: 14px; }
 .money-accounts-group-head { margin: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--muted); }
 .money-accounts-formal { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+/* The name, the 弥生 name and the 口座番号 as one block (on a phone, one cell of the card's line). */
+.money-accounts-title { display: grid; gap: 2px; min-width: 0; }
+.money-accounts-number { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .money-accounts-card a { display: grid; gap: 2px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; }
 .money-accounts-card a:hover { border-color: var(--blue); box-shadow: 0 1px 3px var(--shadow-soft); }
 .money-accounts-card a:hover .money-accounts-go { text-decoration: underline; }

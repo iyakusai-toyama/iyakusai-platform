@@ -8,8 +8,11 @@ import type { ExportJournal } from './yayoi.js';
 
 export type NameOf = (userId: string) => string;
 
-/** `notes`: 科目の説明 by account id (accounts/notes.ts); absent, the view has none. */
-export const accountView = (a: AccountRow, used: Set<string>, notes?: Map<string, string>): AccountView => ({
+/**
+ * `notes`: 科目の説明 by account id (accounts/notes.ts); `numbers`: 口座番号 (accounts/numbers.ts), shown for a money
+ * account only. Absent, the view has none.
+ */
+export const accountView = (a: AccountRow, used: Set<string>, notes?: Map<string, string>, numbers?: Map<string, string>): AccountView => ({
   id: a.id,
   name: a.name,
   sub: a.sub,
@@ -23,6 +26,7 @@ export const accountView = (a: AccountRow, used: Set<string>, notes?: Map<string
   used: used.has(a.id),
   version: a.version,
   note: notes?.get(a.id) ?? '',
+  accountNumber: a.money === 1 ? (numbers?.get(a.id) ?? '') : '',
 });
 
 export const receiptView = (r: ReceiptRow): ReceiptView => ({ id: r.id, name: r.name, type: r.type, bytes: r.bytes, uploadedAt: r.uploaded_at });

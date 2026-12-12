@@ -228,3 +228,65 @@ describe('科目の説明', () => {
     expect(String(office[head.length - 1])).toContain('広告宣伝費');
   });
 });
+
+describe('口座番号', () => {
+  const update = (d: Demo, a: AccountView, extra: Record<string, unknown>, who = EDITOR_C) =>
+    d.call(who, 'PUT', `/api/books/accounts/${a.id}`, {
+      expectedVersion: a.version,
+      account: { name: a.name, sub: a.sub, kind: a.kind, group: a.group, money: a.money, label: a.label, taxClass: a.taxClass, active: a.active },
+      ...extra,
+    });
+  const find = (json: { accounts: unknown }, id: string) => (json.accounts as AccountView[]).find((a) => a.id === id)!;
+
+  it('is written by 会計の確定 on a money account: digits read as half-width, refused otherwise, empty clears it, absent keeps it', async () => {
+    const d = await demoApp();
+    const bank = (await d.accounts()).find((a) => a.name === '普通預金')!;
+    expect(bank.accountNumber).toBe('');
+    // Only 会計の確定 writes.
+    expect((await update(d, bank, { accountNumber: '1234567' }, VIEWER_B)).status).toBe(403);
+    // Letters, or too long: refused on the field, and the account is not changed either.
+    const letters = await update(d, bank, { accountNumber: '12a4567' });
+    expect(letters.status).toBe(422);
+    expect(letters.json.details?.field).toBe('accountNumber');
+    expect((await update(d, bank, { accountNumber: '1'.repeat(BOOKS_LIMITS.accountNumber + 1) })).status).toBe(422);
+    expect((await update(d, bank, { accountNumber: '12--34' })).status).toBe(422);
+    expect((await d.accounts()).find((a) => a.id === bank.id)!.version).toBe(bank.version);
+
+    // Full-width digits, spaces and a full-width hyphen (ゆうちょ's 記号と番号): read as half-width.
+    const saved = await update(d, bank, { accountNumber: ' １２３４５－１２３ ４５６７ ' });
+    expect(saved.status).toBe(200);
+    const after = find(saved.json, bank.id);
+    expect(after.accountNumber).toBe('12345-1234567');
+    // Read by those who read the books.
+    expect((await d.accounts(VIEWER_B)).find((a) => a.id === bank.id)!.accountNumber).toBe('12345-1234567');
+    // Saved again without a number (an older screen): it stays.
+    const kept = await update(d, after, { account: { name: after.name, sub: after.sub, kind: after.kind, group: after.group, money: true, label: '合成の口座', taxClass: after.taxClass, active: true } });
+    expect(kept.status).toBe(200);
+    const relabelled = find(kept.json, bank.id);
+    expect(relabelled).toMatchObject({ title: '合成の口座', accountNumber: '12345-1234567' });
+    // Empty clears it (the row goes).
+    const cleared = await update(d, relabelled, { accountNumber: '' });
+    expect(find(cleared.json, bank.id).accountNumber).toBe('');
+    expect(Number((d.books.db.prepare('SELECT count(*) AS n FROM account_numbers WHERE account_id=?').get(bank.id) as { n: number }).n)).toBe(0);
+  });
+
+  it('is shown for a money account only, a new one takes it at once, and the backup keeps it', async () => {
+    const d = await demoApp();
+    // A number sent with an account that is not a money account is not shown.
+    const misc = (await d.accounts()).find((a) => a.name === '雑費')!;
+    const odd = await update(d, misc, { accountNumber: '7654321' });
+    expect(odd.status).toBe(200);
+    expect(find(odd.json, misc.id).accountNumber).toBe('');
+
+    const made = await d.call(EDITOR_C, 'POST', '/api/books/accounts', {
+      account: { name: '普通預金', sub: '合成銀行 本店', kind: 'asset', group: '現金・預金', money: true, label: '', taxClass: '対象外', active: true },
+      accountNumber: '7654321',
+    });
+    expect(made.status).toBe(201);
+    expect(made.json.account.accountNumber).toBe('7654321');
+
+    expect(BOOKS_BACKUP_TABLES).toContain('account_numbers');
+    const tables = (d.books.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((t) => t.name);
+    expect(tables).toContain('account_numbers');
+  });
+});

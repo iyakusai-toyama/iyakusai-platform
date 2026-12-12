@@ -22,6 +22,7 @@ import {
   tokyoDate,
   validateAccount,
   validateAccountNote,
+  validateAccountNumber,
   validateBudget,
   validateEntry,
   validateNote,
@@ -52,6 +53,7 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
 import { accountNotes, setAccountNote } from './accounts/notes.js';
+import { accountNumbers, setAccountNumber } from './accounts/numbers.js';
 import { registerCashRoutes } from './cash/routes.js';
 import { registerStatementBookRoutes } from './statements/book-routes.js';
 import { registerStatementReconcileRoutes } from './statements/reconcile-routes.js';
@@ -304,13 +306,19 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   const accountViews = (): AccountView[] => {
     const used = store.usedAccountIds();
     const notes = accountNotes(store);
-    return store.accounts().map((a) => accountView(a, used, notes));
+    const numbers = accountNumbers(store);
+    return store.accounts().map((a) => accountView(a, used, notes, numbers));
   };
-  /** 科目の説明 sent with the account (設定 › 科目): absent leaves it as it is. Written after the account, with the revision. */
-  const saveNote = (accountId: string, note: string | undefined, actor: string) => {
-    if (note === undefined) return;
+  /**
+   * 科目の説明 and 口座番号 sent with the account (設定 › 科目): absent leaves each as it is. Written after the account,
+   * with the revision.
+   */
+  const saveBeside = (accountId: string, beside: { note: string | undefined; accountNumber: string | undefined }, actor: string) => {
     store.tx(() => {
-      if (setAccountNote(store, accountId, note, actor, deps.clock())) store.bumpRevision();
+      const now = deps.clock();
+      const noteSet = beside.note !== undefined && setAccountNote(store, accountId, beside.note, actor, now);
+      const numberSet = beside.accountNumber !== undefined && setAccountNumber(store, accountId, beside.accountNumber, actor, now);
+      if (noteSet || numberSet) store.bumpRevision();
     });
   };
 
@@ -370,24 +378,26 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   app.post('/api/books/accounts', async (request, reply) => {
     const user = editor(request);
-    const body = deps.parse(z.strictObject({ account: z.unknown(), note: z.unknown().optional() }), request.body);
+    const body = deps.parse(z.strictObject({ account: z.unknown(), note: z.unknown().optional(), accountNumber: z.unknown().optional() }), request.body);
     const input = checked(() => validateAccount(body.account));
     const note = body.note === undefined ? undefined : checked(() => validateAccountNote(body.note));
+    const accountNumber = body.accountNumber === undefined ? undefined : checked(() => validateAccountNumber(body.accountNumber));
     const row = checked(() => store.createAccount(input, user.id, deps.clock()));
-    saveNote(row.id, note, user.id);
+    saveBeside(row.id, { note, accountNumber }, user.id);
     changed();
-    return reply.code(201).send({ account: accountView(row, new Set(), accountNotes(store)), accounts: accountViews() });
+    return reply.code(201).send({ account: accountView(row, new Set(), accountNotes(store), accountNumbers(store)), accounts: accountViews() });
   });
 
   app.put('/api/books/accounts/:accountId', async (request) => {
     const user = editor(request);
     const { accountId } = deps.parse(accountParams, request.params);
-    const body = deps.parse(z.strictObject({ expectedVersion: version, account: z.unknown(), note: z.unknown().optional() }), request.body);
+    const body = deps.parse(z.strictObject({ expectedVersion: version, account: z.unknown(), note: z.unknown().optional(), accountNumber: z.unknown().optional() }), request.body);
     const input = checked(() => validateAccount(body.account));
     const note = body.note === undefined ? undefined : checked(() => validateAccountNote(body.note));
+    const accountNumber = body.accountNumber === undefined ? undefined : checked(() => validateAccountNumber(body.accountNumber));
     const row = checked(() => store.updateAccount(accountId, body.expectedVersion, input, user.id, deps.clock()));
     if (!row) throw notFound();
-    saveNote(accountId, note, user.id);
+    saveBeside(accountId, { note, accountNumber }, user.id);
     changed();
     return { accounts: accountViews() };
   });

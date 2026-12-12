@@ -375,6 +375,7 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
       : { name: '', sub: '', kind: 'expense', group: '', money: false, label: '', taxClass: DEFAULT_TAX_CLASS, active: true },
   );
   const [note, setNote] = useState(editing?.note ?? '');
+  const [accountNumber, setAccountNumber] = useState(editing?.accountNumber ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const set = <K extends keyof AccountInput>(key: K, value: AccountInput[K]) => setInput({ ...input, [key]: value });
@@ -384,8 +385,10 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
     setBusy(true);
     setError(null);
     try {
-      if (editing) await api('PUT', `/api/books/accounts/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, account: input, note });
-      else await api('POST', '/api/books/accounts', { account: input, note });
+      // 口座番号 goes with a money account only (its field shows only then); another account's is cleared.
+      const number = input.money ? accountNumber : '';
+      if (editing) await api('PUT', `/api/books/accounts/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, account: input, note, accountNumber: number });
+      else await api('POST', '/api/books/accounts', { account: input, note, accountNumber: number });
       onSaved(input.label || `${input.name}${input.sub ? ` / ${input.sub}` : ''}`);
     } catch (err) {
       const f = failureOf(err);
@@ -431,6 +434,29 @@ function AccountForm({ editing, onCancel, onSaved }: { editing: AccountView | nu
         口座（現金・預金）として使う
       </label>
       {fieldError('money')}
+      {/* 口座番号 (2026-12-12): shown on the account's card in 口座. */}
+      {input.money && (
+        <>
+          <label>
+            口座番号（空でもよい）
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={accountNumber}
+              maxLength={BOOKS_LIMITS.accountNumber}
+              onChange={(e) => setAccountNumber(e.target.value)}
+              aria-invalid={error?.field === 'accountNumber'}
+              aria-describedby="account-number-hint"
+              data-testid="account-number-input"
+            />
+            <span className="hint" id="account-number-hint">
+              「口座」のカードに出ます。ゆうちょ銀行は記号と番号をハイフンでつなぎます（例: 12345-1234567）。
+            </span>
+          </label>
+          {fieldError('accountNumber')}
+        </>
+      )}
       <label>
         区分（決算書の見出し・空なら種類の名前）
         <input type="text" value={input.group} maxLength={BOOKS_LIMITS.accountLabel} onChange={(e) => set('group', e.target.value)} />
