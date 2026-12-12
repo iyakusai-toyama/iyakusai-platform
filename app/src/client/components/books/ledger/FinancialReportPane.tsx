@@ -1,13 +1,15 @@
-import { Fragment, useCallback, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { yen } from '../../../../shared/books';
-import type { FinancialFigures, FinancialStatementRow, LedgerFinancialReport } from '../../../../shared/books-financial-report';
-import { api, fmtDate } from '../../../api';
+import { LARGE_EXPENSE_YEN, type FinancialFigures, type FinancialStatementRow, type LedgerFinancialReport } from '../../../../shared/books-financial-report';
+import type { SignatureView } from '../../../../shared/signature';
+import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { fileName } from './bookCsv';
 import { FinancialCharts } from './FinancialCharts';
-import { financialSheetCsv, financialStatementCsv } from './financialCsv';
+import { CompareSection, DepartmentSection, DetailsSection, FinancialCover, FinancialToc, LargeSection, sectionId, UpcomingSection, type FinancialSectionKey } from './FinancialSections';
+import { financialDetailCsv, financialSheetCsv, financialStatementCsv } from './financialCsv';
 import { money, Num, ReportDayField } from './ReportParts';
 import { saveText } from './txCsv';
 import './financial-report.css';
@@ -38,6 +40,18 @@ export function FinancialReportPane({ year }: { year: number }) {
   const loader = useLoader(load);
   const r = loader.data;
   const period = r ? [`${r.fiscalYear}年度`, `${r.date}まで`] : [];
+  // 明細 on paper only when asked (a year is some hundreds of lines); the committee's name for the cover, when the
+  // server has it (the mail's From name; nothing on the cover without it).
+  const [withDetails, setWithDetails] = useState(false);
+  const [organization, setOrganization] = useState<string | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api<SignatureView>('GET', '/api/signature', undefined, ctrl.signal).then(
+      (s) => setOrganization(s.organization || null),
+      () => setOrganization(null),
+    );
+    return () => ctrl.abort();
+  }, []);
 
   return (
     <div className="ledger-rep-fin" data-testid="ledger-rep-financial">
@@ -54,16 +68,24 @@ export function FinancialReportPane({ year }: { year: number }) {
           <button type="button" className="secondary" onClick={() => saveText(fileName('財務レポート_貸借対照表', ...period), financialSheetCsv(r))} data-testid="ledger-rep-fin-sheet-csv">
             貸借対照表を CSV に書き出す
           </button>
+          <button type="button" className="secondary" onClick={() => saveText(fileName('財務レポート_明細', ...period), financialDetailCsv(r))} data-testid="ledger-rep-fin-detail-csv">
+            明細を CSV に書き出す
+          </button>
+          <label className="fin-check">
+            <input type="checkbox" checked={withDetails} onChange={(e) => setWithDetails(e.target.checked)} data-testid="ledger-rep-fin-with-details" />
+            印刷に収入明細・支出明細を入れる
+          </label>
         </div>
       )}
-      {r && <p className="ledger-rep-note">印刷の画面で「PDF に保存」を選ぶと PDF になります。月別の収支は、科目ごとの表を印刷と CSV に出します。</p>}
+      {r && <p className="ledger-rep-note">印刷の画面で「PDF に保存」を選ぶと PDF になります（1 枚目は表紙・目次・確認欄）。月別の収支は、科目ごとの表を印刷と CSV に出します。</p>}
+      {r && <FinancialToc />}
       <LoadStatus loader={loader} what="財務レポート" />
       {r && (
         <>
-          <Body r={r} print={false} />
+          <Body r={r} print={false} organization={organization} withDetails={withDetails} />
           {createPortal(
             <div className="ledger-rep-print fin-print" data-testid="ledger-rep-fin-paper">
-              <Body r={r} print />
+              <Body r={r} print organization={organization} withDetails={withDetails} />
             </div>,
             document.body,
           )}
@@ -81,8 +103,9 @@ function stateWords(r: LedgerFinancialReport): string {
 }
 
 /** The report: on screen (print false) and on paper (print true; plain tables, the months by 科目). */
-function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
+function Body({ r, print, organization, withDetails }: { r: LedgerFinancialReport; print: boolean; organization: string | null; withDetails: boolean }) {
   const H = print ? 'h2' : 'h3';
+  const sid = (key: FinancialSectionKey) => (print ? undefined : sectionId(key));
   const tid = (id: string) => (print ? undefined : id);
   const table = (cls: string) => (print ? undefined : `books-table ${cls}`);
   const sec = print ? undefined : 'books-report';
@@ -90,13 +113,12 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
   const moneyLine = r.sheet.find((l) => l.key === 'money');
   return (
     <>
-      {print && <h1>{`財務レポート（${r.fiscalYear}年度）`}</h1>}
+      {print && <FinancialCover r={r} organization={organization} withDetails={withDetails} />}
       <p className={print ? undefined : 'ledger-rep-note'} data-testid={tid('ledger-rep-fin-meta')}>
         {`${r.fiscalYear}年度・${r.yearFrom} 〜 ${r.date}（${r.date} の終わりまで）。${stateWords(r)}`}
       </p>
-      {print && <p>{`作成 ${fmtDate(r.madeAt)}・統合医薬祭システムの会計から`}</p>}
 
-      <section className={sec} aria-label="要約">
+      <section className={sec} aria-label="要約" id={sid('summary')}>
         <H>要約</H>
         <dl className={print ? 'fin-print-figures' : 'ledger-rep-figures'} data-testid={tid('ledger-rep-fin-summary')}>
           <dt>収入</dt>
@@ -114,7 +136,12 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         </dl>
       </section>
 
-      <section className={sec} aria-label="グラフ" data-testid={tid('ledger-rep-fin-charts')}>
+      <section className={sec} aria-label="今月と前の月" id={sid('compare')}>
+        <H>今月と前の月</H>
+        <CompareSection r={r} print={print} />
+      </section>
+
+      <section className={sec} aria-label="グラフ" id={sid('charts')} data-testid={tid('ledger-rep-fin-charts')}>
         <H>グラフ</H>
         <FinancialCharts r={r} print={print} />
         <p className={print ? 'ledger-rep-print-note' : 'ledger-rep-note'}>
@@ -122,7 +149,7 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         </p>
       </section>
 
-      <section className={sec} aria-label="収支計算書">
+      <section className={sec} aria-label="収支計算書" id={sid('statement')}>
         <H>収支計算書（予算と実績）</H>
         {!r.budgetSet && <p className={print ? undefined : 'hint'}>{`${r.fiscalYear}年度の予算はまだ入力されていません。実績だけを出しています。`}</p>}
         <table className={table('ledger-rep-stack ledger-rep-cols ledger-rep-wide')} data-testid={tid('ledger-rep-fin-statement')}>
@@ -159,7 +186,7 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         </p>
       </section>
 
-      <section className={sec} aria-label="正味財産の増減と検算">
+      <section className={sec} aria-label="正味財産の増減と検算" id={sid('net')}>
         <H>正味財産の増減（検算）</H>
         <dl className={print ? 'fin-print-figures' : 'ledger-rep-figures'} data-testid={tid('ledger-rep-fin-net')}>
           <dt>{`年度の初めの正味財産（${r.startDate} の終わり・前の年度からの繰越）`}</dt>
@@ -189,7 +216,7 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         <p className={print ? 'ledger-rep-print-note' : 'ledger-rep-note'}>正味財産は資産 − 負債です。前の年度からの繰越は収入に入れず、ここに分けて出しています。</p>
       </section>
 
-      <section className={sec} aria-label="貸借対照表">
+      <section className={sec} aria-label="貸借対照表" id={sid('sheet')}>
         <H>貸借対照表（年度の初めとこの日）</H>
         <table className={table('ledger-rep-stack ledger-rep-cols ledger-rep-wide')} data-testid={tid('ledger-rep-fin-sheet')}>
           <caption className={print ? undefined : 'sr-only'}>{`${r.startDate} の終わりと ${r.date} の終わりの資産・負債・正味財産`}</caption>
@@ -234,14 +261,23 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         </p>
       </section>
 
-      {!print && <MonthTotals r={r} />}
+      <section className={sec} aria-label="部局ごとの収支" id={sid('departments')}>
+        <H>部局ごとの収支</H>
+        <DepartmentSection r={r} print={print} />
+      </section>
 
-      <section className={sec} aria-label="口座の出入り">
+      {!print && (
+        <div id={sectionId('months')}>
+          <MonthTotals r={r} />
+        </div>
+      )}
+
+      <section className={sec} aria-label="口座の出入り" id={sid('money')}>
         <H>口座の出入り（日付で数えたもの）</H>
         <MoneyTable r={r} print={print} />
       </section>
 
-      <section className={sec} aria-label="未収・未払">
+      <section className={sec} aria-label="未収・未払" id={sid('open')}>
         <H>{`未収・未払（${r.date} の終わり）`}</H>
         {r.open.length === 0 ? (
           <p className={print ? undefined : 'hint'}>この日の終わりに、未収・未払・前払・前受はありません。</p>
@@ -275,6 +311,23 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
         )}
         {!print && <p className="ledger-rep-note">1 件ずつは「未収・未払」のタブで見られます。</p>}
       </section>
+
+      <section className={sec} aria-label="これからの入金と支払" id={sid('upcoming')}>
+        <H>{`これからの入金と支払（${r.date} の終わりの未収・未払）`}</H>
+        <UpcomingSection r={r} print={print} />
+      </section>
+
+      <section className={sec} aria-label="大きな支出" id={sid('large')}>
+        <H>{`${LARGE_EXPENSE_YEN / 10_000} 万円を超える支出`}</H>
+        <LargeSection r={r} print={print} />
+      </section>
+
+      {(!print || withDetails) && (
+        <section className={sec} aria-label="収入明細・支出明細" id={sid('details')}>
+          <H>収入明細・支出明細</H>
+          <DetailsSection r={r} print={print} />
+        </section>
+      )}
 
       <p className={print ? 'ledger-rep-print-note' : 'ledger-rep-note'}>
         収入・支出は発生日で数えています。弥生の損益計算書（伝票の日付で数える）とは、月の分け方や年度の境目で額が違うことがあります。取り消した取引は数えません。

@@ -1,20 +1,53 @@
 /* 財務レポート (2026-12-12), on top of report-screens.css (.ledger-rep-*, the tables that become lists on a phone, the
-   sheet for paper under <body>). On screen: the sections one under the other, the totals of 収支計算書 and 貸借対照表
-   with a line above them. On paper: A4 upright, plain tables; the months by 科目 (up to 13 columns of figures) on a
-   page of their own laid landscape (a named page: the other sheets of レポート keep their pages). */
+   sheet for paper under <body>). On screen: a table of contents, then the sections one under the other, the totals of
+   収支計算書 and 貸借対照表 with a line above them. On paper: A4 upright with the page's number at its foot, a cover
+   first (the committee, the period, the contents, the boxes to sign), plain tables; the months by 科目 (up to 13
+   columns of figures) on a page of their own laid landscape. Both are named pages, so the other sheets of レポート
+   (出納帳・仕訳帳・総勘定元帳) keep their own pages and have no number added. */
 
 .ledger-rep-fin { display: grid; gap: 4px; min-width: 0; }
 .ledger-rep-fin .ledger-rep-figures { margin: 4px 0; }
 .ledger-rep .books-table tr.fin-total > * { border-top: 1px solid var(--line); }
 .ledger-rep .books-table tr.fin-subgroup th { padding-top: 8px; color: var(--muted); font-weight: 700; }
 
+/* The screen's contents: the parts in a row that wraps, each a link-like button 44px high. */
+.fin-toc { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 4px 0 0; font-size: 14px; }
+.fin-toc-head { font-weight: 700; margin-right: 6px; }
+.ledger-rep .fin-toc .link-button { min-height: 44px; padding: 0 6px; }
+.ledger-rep-fin section[id] { scroll-margin-top: 120px; }
+.fin-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; }
+.fin-check input { width: 20px; height: 20px; }
+
+/* 明細: folded on screen, a heading a 科目. */
+.fin-details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+.fin-detail-head { margin: 12px 0 4px; font-size: 15px; }
+.ledger-rep .fin-detail td:first-child, .ledger-rep .fin-upcoming td:first-child { white-space: nowrap; }
+.fin-late { display: block; font-weight: 700; }
+
+@page fin-page {
+  size: A4;
+  margin: 12mm 12mm 16mm;
+  @bottom-center {
+    content: '財務レポート ' counter(page) ' / ' counter(pages);
+    font-size: 8pt;
+    color: #555;
+  }
+}
 @page fin-landscape {
   size: A4 landscape;
-  margin: 10mm;
+  margin: 10mm 10mm 14mm;
+  @bottom-center {
+    content: '財務レポート ' counter(page) ' / ' counter(pages);
+    font-size: 8pt;
+    color: #555;
+  }
 }
 
 @media print {
+  .fin-print { page: fin-page; }
   .fin-print h2 { font-size: 11pt; margin: 10pt 0 3pt; break-after: avoid; }
+  .fin-print h3 { font-size: 10pt; margin: 8pt 0 2pt; break-after: avoid; }
+  .fin-print h4 { font-size: 9.5pt; margin: 6pt 0 2pt; break-after: avoid; }
   .fin-print section { break-inside: auto; }
   .fin-print .fin-print-figures { display: grid; grid-template-columns: max-content max-content; gap: 1pt 16pt; margin: 0 0 4pt; }
   .fin-print .fin-print-figures dt { font-weight: 400; }
@@ -23,11 +56,31 @@
   .fin-print tbody th { font-weight: 400; }
   .fin-print tr.ledger-rep-group th { font-weight: 700; background: #eee; }
   .fin-print tr.fin-subgroup th, .fin-print tr.fin-total > * { font-weight: 700; }
+  .fin-print tfoot th, .fin-print tfoot td { font-weight: 700; }
   .fin-print .ledger-rep-indent { padding-left: 10pt; }
   .fin-print .ledger-rep-indent-2 { padding-left: 18pt; }
   .fin-print table + p { margin-top: 3pt; }
+  .fin-print .fin-late { font-weight: 700; }
+  /* The cover: a page of its own. */
+  .fin-print .fin-cover { break-after: page; padding-top: 30mm; }
+  .fin-print .fin-cover h1 { font-size: 20pt; margin: 0 0 6pt; }
+  .fin-print .fin-cover-org { font-size: 12pt; margin: 0 0 4pt; }
+  .fin-print .fin-cover-period { font-size: 12pt; }
+  .fin-print .fin-cover h2 { margin-top: 16pt; }
+  .fin-print .fin-cover-toc { margin: 0; padding-left: 18pt; columns: 2; font-size: 10pt; }
+  .fin-print table.fin-cover-sign { table-layout: fixed; margin-top: 2pt; }
+  .fin-print table.fin-cover-sign th { text-align: center; }
+  .fin-print table.fin-cover-sign td { height: 34mm; vertical-align: top; }
+  .fin-print table.fin-cover-sign td span { display: block; height: 11mm; color: #555; font-size: 8pt; border-bottom: 0.5pt dotted #999; }
+  /* 明細: the date and the number on one line, the amounts to the right. */
+  .fin-print table.fin-print-detail { font-size: 8.5pt; }
+  .fin-print table.fin-print-detail td:first-child { white-space: nowrap; }
   /* The months by 科目: a landscape page of their own, small figures to keep the year on one width. */
   .fin-print .fin-print-months { page: fin-landscape; }
   /* 13 columns of 7-digit amounts fit the width (measured, 2026-12-12); a long 科目 name wraps instead of widening it. */
   .fin-print .fin-print-months table { font-size: 8pt; table-layout: auto; }
+}
+
+@media (max-width: 680px) {
+  .fin-toc { gap: 0 2px; }
 }

@@ -34,3 +34,16 @@ export function financialSheetCsv(r: Pick<LedgerFinancialReport, 'sheet' | 'star
     r.sheet.map((l): CsvValue[] => [SECTION_LABELS[l.section], l.level === 2 ? `${INDENT}${l.title}` : l.title, l.startYen, l.endYen, l.changeYen]),
   );
 }
+
+/**
+ * 収入明細・支出明細 (2026-12-12): a line a transaction or item and 科目, in 収支計算書's order; a 科目's lines add up
+ * to its 実績. 領収書 is the number attached (empty where there can be none).
+ */
+export function financialDetailCsv(r: Pick<LedgerFinancialReport, 'details'>): string {
+  const head = ['区分', '科目', '科目（補助科目まで）', '発生日', '日付', '番号', '種別', '相手先', '摘要', '部局', '金額', '領収書', '出どころ'];
+  const rows: CsvValue[][] = [];
+  for (const g of r.details) {
+    for (const l of g.lines) rows.push([g.kind === 'income' ? '収入' : '支出', g.name, l.title, l.accrualDate, l.date ?? '', l.number, l.kindLabel, l.counterparty, l.memo, l.department, l.amountYen, l.receipts, l.sourceLabel]);
+  }
+  return csvText(head, rows);
+}
