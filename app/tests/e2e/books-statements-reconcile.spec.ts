@@ -1,4 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
+import { bookYear, daysOf } from './books-year.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 口座 › 銀行の明細 › 残高照合 (A-4a, 2026-12-12): the line above a bank account's statement saying whether its balance
@@ -15,6 +16,9 @@ test.use({ server: 'ledger' });
 const RUN = Date.now().toString(36).toUpperCase();
 const SHOTS = '.tmp';
 
+/** The days of this run's lines, in the books' year (books-year.ts): set before the tests. */
+let { day, slash } = daysOf(2026);
+
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
   expect((await ctx.post('/api/session', { data: { userId } })).ok()).toBe(true);
@@ -30,6 +34,7 @@ async function switchStatements(ctx: APIRequestContext, enabled: boolean) {
 
 test.beforeAll(async ({ playwright, servers }) => {
   const ctx = await as(playwright, await servers.url('ledger'), 'u-editor-c');
+  ({ day, slash } = daysOf(await bookYear(ctx)));
   await switchStatements(ctx, true);
   await ctx.dispose();
 });
@@ -70,7 +75,7 @@ async function withMonthClose(editor: APIRequestContext, run: () => Promise<void
   };
   try {
     await setSwitch(true);
-    await setThrough('2026-11-30');
+    await setThrough(day('11-30'));
     await run();
   } finally {
     await setThrough(through);
@@ -88,9 +93,9 @@ async function importLines(editor: APIRequestContext) {
   const settings = await (await editor.get('/api/books/settings')).json();
   const bank = (settings.accounts as { id: string; name: string; sub: string }[]).find((a) => a.name === '普通預金' && a.sub === '')!.id;
   const rows = [
-    ['2026/12/01', `ﾌﾘｺﾐ ｺﾞｳｾｲ${RUN}`, '7,000', '', '123,456'],
-    ['2026/12/01', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '123,016'],
-    ['2026/12/03', `ﾘｿｸ${RUN}`, '5', '', '123,021'],
+    [slash('12-01'), `ﾌﾘｺﾐ ｺﾞｳｾｲ${RUN}`, '7,000', '', '123,456'],
+    [slash('12-01'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '123,016'],
+    [slash('12-03'), `ﾘｿｸ${RUN}`, '5', '', '123,021'],
   ].map(([date, description, deposit, withdrawal, balance], i) => ({ line: i + 2, date: date!, description: description!, deposit: deposit!, withdrawal: withdrawal!, balance: balance! }));
   const preview = await (await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: true, rows } })).json();
   expect((await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: false, rows, planToken: preview.planToken } })).ok()).toBe(true);
@@ -119,18 +124,18 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
   await expect(page.getByTestId('stmt-rec-toggle')).toHaveAttribute('aria-expanded', 'true');
   const rows = page.getByTestId('stmt-rec-row');
   await expect(rows.first()).toBeVisible();
-  const day = rows.filter({ has: page.getByTestId('stmt-rec-day').filter({ hasText: /^2026-12-01/ }) });
-  await expect(day).toHaveCount(1);
-  await expect(day).toContainText('この日に');
+  const first = rows.filter({ has: page.getByTestId('stmt-rec-day').filter({ hasText: new RegExp(`^${day('12-01')}`) }) });
+  await expect(first).toHaveCount(1);
+  await expect(first).toContainText('この日に');
   await shot(page, 'a4-e2e-pc-1-reconcile');
 
   // A day: its lines only, with the day's balances; back to every day.
-  await day.getByTestId('stmt-rec-day').click();
-  await expect(page.getByTestId('stmt-day')).toContainText('2026-12-01 の明細');
+  await first.getByTestId('stmt-rec-day').click();
+  await expect(page.getByTestId('stmt-day')).toContainText(`${day('12-01')} の明細`);
   await expect(page.getByTestId('stmt-day')).toContainText('明細の残高 123,016円');
   await expect(page.getByTestId('stmt-tab-all')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('stmt-row')).toHaveCount(2);
-  for (const text of await page.getByTestId('stmt-row').allTextContents()) expect(text).toContain('2026-12-01');
+  for (const text of await page.getByTestId('stmt-row').allTextContents()) expect(text).toContain(day('12-01'));
   await noSidewaysScroll(page);
   await shot(page, 'a4-e2e-pc-2-day');
   await page.getByTestId('stmt-day-clear').click();
@@ -138,11 +143,11 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
   expect(await page.getByTestId('stmt-row').count()).toBeGreaterThan(2);
 
   // The book's 出納帳 of the day, in レポート.
-  await day.getByTestId('stmt-rec-day').click();
+  await first.getByTestId('stmt-rec-day').click();
   await page.getByTestId('stmt-day-cashbook').click();
   await expect(page.getByTestId('ledger-rep-cashbook')).toBeVisible();
-  await expect(page.getByTestId('ledger-rep-cashbook-from')).toHaveValue('2026-12-01');
-  await expect(page.getByTestId('ledger-rep-cashbook-to')).toHaveValue('2026-12-01');
+  await expect(page.getByTestId('ledger-rep-cashbook-from')).toHaveValue(day('12-01'));
+  await expect(page.getByTestId('ledger-rep-cashbook-to')).toHaveValue(day('12-01'));
   await expect(page.getByTestId('ledger-rep-cashbook-account')).toHaveValue(/.+/);
   await expect(page.getByTestId('ledger-rep-cashbook-account').locator('option:checked')).toHaveText('普通預金');
   await editor.dispose();
@@ -162,7 +167,7 @@ test('PC: やること’s 口座ごとに残高が一致 says the difference at
     await expect(balances).toContainText('の残高が明細と合わない口座があります');
     await expect(balances).toContainText('締めは止めません');
     await expect(balances).toContainText('説明のつかない差');
-    await expect(balances).toContainText('明細は 2026-12-03 まで');
+    await expect(balances).toContainText(`明細は ${day('12-03')} まで`);
     await shot(page, 'a4-e2e-pc-3-close');
     await balances.getByRole('link', { name: '明細を開く' }).click();
     await expect(page.getByTestId('stmt')).toBeVisible();

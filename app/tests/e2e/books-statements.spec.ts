@@ -1,5 +1,6 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { bookYear, daysOf } from './books-year.js';
 
 // 口座 › 銀行の明細 (A-3, 2026-12-12, 見直し_v1 §5.3 (a)): on a PC, a statement imported from a CSV (the shape of GMO's
 // 入出金明細: 日付・摘要・入金金額・出金金額・残高・メモ, YYYYMMDD), a line tied in one press to the transaction its
@@ -13,6 +14,9 @@ test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36).toUpperCase();
 const SHOTS = '.tmp';
+
+/** The days of this run's lines, in the books' year (books-year.ts): set before the tests. */
+let { day, compact } = daysOf(2026);
 
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
@@ -29,6 +33,7 @@ async function switchStatements(ctx: APIRequestContext, enabled: boolean) {
 
 test.beforeAll(async ({ playwright, servers }) => {
   const ctx = await as(playwright, await servers.url('ledger'), 'u-editor-c');
+  ({ day, compact } = daysOf(await bookYear(ctx)));
   await switchStatements(ctx, true);
   await ctx.dispose();
 });
@@ -66,8 +71,8 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   const bank = idOf('普通預金');
   // Transactions put in by hand (as from 弥生): the statement's lines of the same amounts, a day off, are tied to them.
   for (const [i, date, amountYen, category] of [
-    [1, '2026-11-04', 1_234, '消耗品費'],
-    [2, '2026-11-08', 550, '支払手数料'],
+    [1, day('11-04'), 1_234, '消耗品費'],
+    [2, day('11-08'), 550, '支払手数料'],
   ] as const) {
     const made = await editor.post('/api/books/ledger/tx', {
       data: {
@@ -91,14 +96,14 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
     name: `statement-${RUN}.csv`,
     mimeType: 'text/csv',
     buffer: csv([
-      ['20261101', `ﾌﾘｺﾐ ｺﾞｳｾｲ${RUN}`, '5000', '', '905000'],
-      ['20261102', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '904560'],
-      ['20261103', `ﾘｿｸ${RUN}`, '3', '', '904563'],
-      ['20261105', `ｶｲﾓﾉ${RUN}`, '', '1234', '903329'],
-      ['20261106', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902889'],
-      ['20261107', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902449'],
-      ['20261108', `ﾃｽｳﾘｮｳ${RUN}`, '', '550', '901899'],
-      ['20261109', `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '901459'],
+      [compact('11-01'), `ﾌﾘｺﾐ ｺﾞｳｾｲ${RUN}`, '5000', '', '905000'],
+      [compact('11-02'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '904560'],
+      [compact('11-03'), `ﾘｿｸ${RUN}`, '3', '', '904563'],
+      [compact('11-05'), `ｶｲﾓﾉ${RUN}`, '', '1234', '903329'],
+      [compact('11-06'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902889'],
+      [compact('11-07'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '902449'],
+      [compact('11-08'), `ﾃｽｳﾘｮｳ${RUN}`, '', '550', '901899'],
+      [compact('11-09'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '901459'],
     ]),
   });
   await expect(page.getByTestId('stmt-map-withdrawal')).toHaveValue('3');
@@ -118,7 +123,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(row(page, `カイモノ${RUN}`)).toHaveCount(0);
 
   // 登録 from the form: the line opens at the right; the day, the amount and the account stay as the line has them.
-  await on(page, '2026-11-02').click();
+  await on(page, day('11-02')).click();
   const pane = page.getByTestId('stmt-pane');
   await expect(pane).toContainText('出金 440円');
   await expect(pane.getByTestId('tx-date')).toBeDisabled();
@@ -132,11 +137,11 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-3-form.png`, fullPage: true });
   await pane.getByTestId('tx-submit').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('を登録しました（440円）');
-  await expect(on(page, '2026-11-02')).toHaveCount(0);
+  await expect(on(page, day('11-02'))).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-2-open.png`, fullPage: true });
 
   // 前例: the next line of the same 摘要 starts from it. フォームに入力 puts it only into the fields that are empty.
-  await on(page, '2026-11-06').click();
+  await on(page, day('11-06')).click();
   await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('支払手数料'));
   await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
   await pane.getByTestId('tx-counterparty').fill('');
@@ -155,25 +160,25 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(page.getByTestId('stmt-notice')).toContainText('を登録しました（440円）');
 
   // 登録 in one press: the row says what it writes (the 前例's 科目・相手先・部局) before it is pressed.
-  const seventh = on(page, '2026-11-07');
+  const seventh = on(page, day('11-07'));
   await expect(seventh.getByTestId('stmt-row-register-what')).toHaveText(`登録：支払手数料・合成銀行${RUN}・会計課`);
   await seventh.getByTestId('stmt-row-register').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
-  await expect(on(page, '2026-11-07')).toHaveCount(0);
+  await expect(on(page, day('11-07'))).toHaveCount(0);
 
   // まとめて登録 takes only rows whose button is 登録: a row with a 照合 candidate (and a 前例) stops it, nothing written.
-  await expect(on(page, '2026-11-08').getByTestId('stmt-row-match')).toBeVisible();
-  await on(page, '2026-11-08').getByTestId('stmt-check').check();
-  await on(page, '2026-11-09').getByTestId('stmt-check').check();
+  await expect(on(page, day('11-08')).getByTestId('stmt-row-match')).toBeVisible();
+  await on(page, day('11-08')).getByTestId('stmt-check').check();
+  await on(page, day('11-09')).getByTestId('stmt-check').check();
   await page.getByTestId('stmt-bulk-register').click();
   await expect(page.getByTestId('stmt-error')).toContainText('1 件は照合の候補がある行です');
-  await expect(on(page, '2026-11-08')).toHaveCount(1);
-  await expect(on(page, '2026-11-09')).toHaveCount(1);
-  await on(page, '2026-11-08').getByTestId('stmt-check').uncheck();
+  await expect(on(page, day('11-08'))).toHaveCount(1);
+  await expect(on(page, day('11-09'))).toHaveCount(1);
+  await on(page, day('11-08')).getByTestId('stmt-check').uncheck();
   await page.getByTestId('stmt-bulk-register').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
-  await expect(on(page, '2026-11-09')).toHaveCount(0);
-  await on(page, '2026-11-08').getByTestId('stmt-row-match').click();
+  await expect(on(page, day('11-09'))).toHaveCount(0);
+  await on(page, day('11-08')).getByTestId('stmt-row-match').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('照合しました');
 
   // 対象外, from the row, and back to 未処理 from its tab.
@@ -197,21 +202,21 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
 
   // 解除 of the registration: its transaction is withdrawn and the line is 未処理 again.
   await page.getByTestId('stmt-tab-booked').click();
-  await on(page, '2026-11-02').click();
+  await on(page, day('11-02')).click();
   await page.getByTestId('stmt-unlink-reason').fill('科目の選び間違い（合成）');
   await page.getByTestId('stmt-unlink').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('登録した取引 1 件を取り消しました');
   await page.getByTestId('stmt-tab-open').click();
-  await expect(on(page, '2026-11-02')).toHaveCount(1);
+  await expect(on(page, day('11-02'))).toHaveCount(1);
 
   // Dealt with meanwhile by someone else: the press is refused, the list is read again and says why.
-  await on(page, '2026-11-02').click();
+  await on(page, day('11-02')).click();
   const lines = await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=open`)).json();
-  const fee = (lines.lines as { id: string; version: number; date: string; description: string }[]).find((l) => l.date === '2026-11-02' && l.description === `テスウリョウ${RUN}`)!;
+  const fee = (lines.lines as { id: string; version: number; date: string; description: string }[]).find((l) => l.date === day('11-02') && l.description === `テスウリョウ${RUN}`)!;
   expect((await editor.post('/api/books/ledger/statements/exclude', { data: { lines: [{ id: fee.id, expectedVersion: fee.version }], note: 'ほかの人が先に' } })).ok()).toBe(true);
   await page.getByTestId('stmt-mark-yayoi').click();
   await expect(page.getByTestId('stmt-error')).toContainText('最新の内容を読み込みました');
-  await expect(on(page, '2026-11-02')).toHaveCount(0);
+  await expect(on(page, day('11-02'))).toHaveCount(0);
 
   // やること: 未処理の明細, and its link opens 口座 at the statement.
   await page.getByTestId('books-section-todo').click();
