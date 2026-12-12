@@ -219,7 +219,7 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
           </tbody>
         </table>
         <p className={print ? 'ledger-rep-print-note' : 'ledger-rep-note'}>
-          未収は受け取る予定のお金、未払は払う予定のお金、前払・前受は発生日より前に払った・受け取ったお金です。預りは預り金・仮受金の科目の残りで、収支には入りません。仮払は、ここには出ません。
+          未収は受け取る予定のお金、未払は払う予定のお金、前払・前受は発生日より前に払った・受け取ったお金です。預りは預り金・仮受金の科目の残り、仮払は仮払金の科目の残り（先に渡して、まだ精算していないお金）で、どちらも収支には入りません。
         </p>
       </section>
 

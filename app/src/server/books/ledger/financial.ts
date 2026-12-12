@@ -46,14 +46,23 @@ function sheetLines(start: BalanceSheet, end: BalanceSheet): FinancialSheetLine[
   const accounts = new Map<string, { title: string; start: number; end: number }>();
   for (const r of end.byAccount) accounts.set(r.accountId, { title: r.title, start: 0, end: r.balanceYen });
   for (const r of start.byAccount) accounts.set(r.accountId, { title: r.title, start: r.balanceYen, end: accounts.get(r.accountId)?.end ?? 0 });
-  const held = new Map<string, { title: string; start: number; end: number }>();
-  for (const r of end.byHeld) held.set(r.accountId, { title: r.title, start: 0, end: r.balanceYen });
-  for (const r of start.byHeld) held.set(r.accountId, { title: r.title, start: r.balanceYen, end: held.get(r.accountId)?.end ?? 0 });
+  const both = (s: { accountId: string; title: string; balanceYen: number }[], e: { accountId: string; title: string; balanceYen: number }[]) => {
+    const out = new Map<string, { title: string; start: number; end: number }>();
+    for (const r of e) out.set(r.accountId, { title: r.title, start: 0, end: r.balanceYen });
+    for (const r of s) out.set(r.accountId, { title: r.title, start: r.balanceYen, end: out.get(r.accountId)?.end ?? 0 });
+    return out;
+  };
+  const held = both(start.byHeld, end.byHeld);
+  const advance = both(start.byAdvance, end.byAdvance);
 
   add('money', 'assets', '口座の残高', 1, start.moneyYen, end.moneyYen);
   for (const [id, a] of accounts) add(`money:${id}`, 'assets', a.title, 2, a.start, a.end);
   add('receivable', 'assets', '未収', 1, start.receivableYen, end.receivableYen);
   add('prepaid', 'assets', '前払', 1, start.prepaidYen, end.prepaidYen);
+  if (advance.size > 0) {
+    add('advance', 'assets', '仮払（仮払金）', 1, start.advanceYen, end.advanceYen);
+    for (const [id, a] of advance) add(`advance:${id}`, 'assets', a.title, 2, a.start, a.end);
+  }
   add('assets', 'assets', '資産の合計', 0, start.assetsYen, end.assetsYen);
   add('payable', 'liabilities', '未払', 1, start.payableYen, end.payableYen);
   add('deferred', 'liabilities', '前受', 1, start.deferredYen, end.deferredYen);

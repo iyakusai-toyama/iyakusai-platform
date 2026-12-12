@@ -108,7 +108,12 @@ function addRows(books: BooksStore) {
   tx('expense', '2026-11-05', '2026-11-05', 1_000, cash, id('預り金'), '合成の持ち主');
   tx('income', '2026-10-20', '2026-10-20', 1_500, bank, suspense, '合成の振込人');
   createTx(ledger, { kind: 'reclass', date: '2026-11-20', accrualDate: '2026-11-20', amountYen: 1_500, accountId: null, toAccountId: null, categoryId: suspense, toCategoryId: id('出展料'), counterparty: '合成の振込人', memo: '出展料と分かった（合成）', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
-  return { ledger, suspense };
+  // Money handed out to be settled (仮払金): an 資産 until the receipts come; then only what was spent is 支出.
+  const advance = books.createAccount({ name: '仮払金', sub: '', kind: 'asset', group: 'その他の資産', money: false, label: '', taxClass: '対象外', active: true }, EDITOR, W.now).id;
+  tx('expense', '2026-09-01', '2026-09-01', 5_000, cash, advance, '合成の委員');
+  createTx(ledger, { kind: 'reclass', date: '2026-09-15', accrualDate: '2026-09-15', amountYen: 3_700, accountId: null, toAccountId: null, categoryId: advance, toCategoryId: id('消耗品費'), counterparty: '合成の委員', memo: '仮払の精算（合成）', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
+  tx('income', '2026-09-15', '2026-09-15', 1_300, cash, advance, '合成の委員');
+  return { ledger, suspense, advance };
 }
 
 async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
@@ -236,6 +241,15 @@ describe('the report against what the book counts', () => {
       ] as const) {
         expect([line(key).startYen, line(key).endYen, line(key).changeYen], `${label} ${key}`).toEqual([start[field], end[field], end[field] - start[field]]);
       }
+      // 仮払 and 預り, when the book has such an account.
+      for (const [key, field] of [
+        ['advance', 'advanceYen'],
+        ['held', 'heldYen'],
+      ] as const) {
+        const l = r.sheet.find((x) => x.key === key);
+        if (l) expect([l.startYen, l.endYen], `${label} ${key}`).toEqual([start[field], end[field]]);
+        else expect([start[field], end[field]], `${label} ${key}`).toEqual([0, 0]);
+      }
       for (const a of end.byAccount) expect(line(`money:${a.accountId}`).endYen, `${label} ${a.title}`).toBe(a.balanceYen);
       for (const a of start.byAccount) expect(line(`money:${a.accountId}`).startYen, `${label} ${a.title}`).toBe(a.balanceYen);
       expect(sum(r.sheet.filter((l) => l.key.startsWith('money:')).map((l) => l.endYen)), label).toBe(end.moneyYen);
@@ -272,6 +286,23 @@ describe('the report against what the book counts', () => {
     const next = await report(2027, '2027-03-31');
     expect(next.statement.find((s) => s.name === '出展料')!.byMonth[0]).toBeGreaterThanOrEqual(30_000);
     expect(next.statement.find((s) => s.name === '会議費')!.byMonth[1]).toBeGreaterThanOrEqual(5_000);
+  });
+
+  it('keeps 仮払金 out of the 収支 and in the assets until it is settled', async () => {
+    const { books, report } = await demoApp();
+    const { ledger, advance } = addRows(books);
+    const handed = await report(2026, '2026-09-10');
+    expect(handed.statement.map((s) => s.name)).not.toContain('仮払金');
+    expect(handed.sheet.find((l) => l.key === 'advance')).toMatchObject({ section: 'assets', endYen: 5_000 });
+    expect(handed.sheet.find((l) => l.key === `advance:${advance}`)!.endYen).toBe(5_000);
+    expect(handed.check.unexplainedYen).toBe(0);
+    // Settled on the 15th: 3,700 of 消耗品費 in September, the change back in the cash, nothing left.
+    const settled = await report(2026, '2026-09-30');
+    expect(settled.sheet.find((l) => l.key === 'advance')!.endYen).toBe(0);
+    const supplies = settled.statement.find((s) => s.name === '消耗品費')!;
+    expect(supplies.byMonth[settled.months.findIndex((m) => m.month === '2026-09')]).toBe(3_700);
+    expect(balanceSheet(ledger, '2026-09-30').advanceYen).toBe(0);
+    expect(settled.check.unexplainedYen).toBe(0);
   });
 
   it('keeps money held for others out of the 収支 and in the liabilities', async () => {
