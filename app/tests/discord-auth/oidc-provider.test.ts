@@ -1,0 +1,247 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { rmSync } from 'node:fs';
+import { OidcRequestError } from '../../src/server/oidc/provider.js';
+import { basic, CHAIR, freshMember, ISSUER, MEMBER, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
+
+// The provider (2026-12-12, the design of the common login §2.1 and §2.1.1): what a client may ask, what the member
+// must have typed, and what the tokens carry. Synthetic people and keys only.
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+async function made() {
+  const w = await world();
+  dirs.push(w.dir, w.stateDir);
+  return w;
+}
+
+const query = (o: Record<string, string> = {}) => {
+  const { challenge } = pkce();
+  return { response_type: 'code', client_id: 'cms', redirect_uri: REDIRECT, scope: 'openid profile', state: 'st-1', nonce: 'nonce-1', code_challenge: challenge, code_challenge_method: 'S256', ...o };
+};
+const refusal = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof OidcRequestError) return err.code;
+    throw err;
+  }
+  return 'OK';
+};
+
+/** One whole sign-in: authorize, approve as the member, token; returns the token answer. */
+async function signIn(w: Awaited<ReturnType<typeof world>>, sessionToken: string, o: Record<string, string> = {}) {
+  const { verifier, challenge } = pkce();
+  const opened = w.provider.authorize(query({ code_challenge: challenge, ...o }));
+  if (opened.kind !== 'consent') throw new Error(JSON.stringify(opened));
+  const identity = await w.ctx.service.authenticate(sessionToken);
+  const { redirect } = w.provider.approve(opened.requestId, opened.binding, identity);
+  const url = new URL(redirect);
+  const form = new URLSearchParams({ grant_type: 'authorization_code', code: url.searchParams.get('code')!, redirect_uri: o.redirect_uri ?? REDIRECT, code_verifier: verifier });
+  return { url, form, answer: w.provider.token(form, basic(o.client_id ?? 'cms', secretOf(w.dir, o.client_id ?? 'cms'))) };
+}
+
+describe('the sign-in provider', () => {
+  it('publishes its discovery document and keys', async () => {
+    const w = await made();
+    expect(w.provider.discovery()).toMatchObject({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oidc/authorize`, token_endpoint: `${ISSUER}/oidc/token`, jwks_uri: `${ISSUER}/oidc/jwks`, code_challenge_methods_supported: ['S256'], id_token_signing_alg_values_supported: ['ES256'], token_endpoint_auth_methods_supported: ['client_secret_basic'] });
+    const { keys } = w.provider.jwks();
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatchObject({ kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256' });
+    expect(keys[0]).not.toHaveProperty('d');
+  });
+
+  it('gives an ID token with the agreed claims to a member fresh with the password and the second factor', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const { url, answer } = await signIn(w, fresh.sessionToken);
+    expect(url.searchParams.get('state')).toBe('st-1');
+    expect(url.searchParams.get('iss')).toBe(ISSUER);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ token_type: 'Bearer', expires_in: 300, scope: 'openid profile' });
+    const jwt = readJwt(String(answer.body.id_token), w.provider.jwks());
+    expect(jwt.ok).toBe(true);
+    expect(jwt.signatureBytes).toBe(64);
+    expect(jwt.header).toMatchObject({ alg: 'ES256', typ: 'JWT', kid: w.secrets.active.kid });
+    const p = jwt.payload;
+    expect(p).toMatchObject({ iss: ISSUER, aud: 'cms', nonce: 'nonce-1', amr: ['pwd', 'otp', 'mfa'], name: '合成 太郎', roles: ['editor'] });
+    expect(p.exp).toBe((p.iat as number) + 300);
+    expect(p.sub).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(p.sub).not.toContain(MEMBER);
+    expect(p.auth_time).toBeLessThanOrEqual(p.iat as number);
+    // userinfo with the access token: the subject, the name and the role, no more.
+    const info = w.provider.userinfo(`Bearer ${String(answer.body.access_token)}`);
+    expect(info).toMatchObject({ status: 200, body: { sub: p.sub, name: '合成 太郎', roles: ['editor'] } });
+    expect(info.body).not.toHaveProperty('nonce');
+  });
+
+  it('makes the subject per client, the same at each sign-in', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const a = readJwt(String((await signIn(w, fresh.sessionToken)).answer.body.id_token), w.provider.jwks()).payload;
+    const b = readJwt(String((await signIn(w, fresh.sessionToken)).answer.body.id_token), w.provider.jwks()).payload;
+    const c = readJwt(String((await signIn(w, fresh.sessionToken, { client_id: 'other', redirect_uri: 'https://other.example.invalid/cb' })).answer.body.id_token), w.provider.jwks()).payload;
+    expect(a.sub).toBe(b.sub);
+    expect(c.sub).not.toBe(a.sub);
+    // A client without roles gets none.
+    expect(c).not.toHaveProperty('roles');
+  });
+
+  it('never sends anything to an unregistered client or redirect URI', async () => {
+    const w = await made();
+    expect(w.provider.authorize(query({ client_id: 'nobody' }))).toEqual({ kind: 'error_page', reason: 'unknown_client' });
+    expect(w.provider.authorize(query({ redirect_uri: 'https://evil.example.invalid/cb' }))).toEqual({ kind: 'error_page', reason: 'bad_redirect_uri' });
+    expect(w.provider.authorize(query({ redirect_uri: `${REDIRECT}/` }))).toEqual({ kind: 'error_page', reason: 'bad_redirect_uri' });
+    expect(w.provider.authorize({ ...query(), redirect_uri: [REDIRECT, 'https://evil.example.invalid/cb'] })).toEqual({ kind: 'error_page', reason: 'invalid_request' });
+    // A client turned off is unknown.
+    w.clients.save({ ...w.clients.current().clients.find((c) => c.id === 'cms')!, enabled: false }, CHAIR, 'now', w.clients.current().version);
+    expect(w.provider.authorize(query())).toEqual({ kind: 'error_page', reason: 'unknown_client' });
+  });
+
+  it('sends the client back its errors once its redirect URI is known', async () => {
+    const w = await made();
+    const error = (o: Record<string, string>) => {
+      const out = w.provider.authorize(query(o));
+      if (out.kind !== 'redirect') return out.kind;
+      const url = new URL(out.url);
+      return `${url.searchParams.get('error')} ${url.searchParams.get('state')}`;
+    };
+    expect(error({ nonce: '' })).toBe('invalid_request st-1');
+    expect(error({ code_challenge_method: 'plain' })).toBe('invalid_request st-1');
+    expect(error({ code_challenge: 'short' })).toBe('invalid_request st-1');
+    expect(error({ scope: 'profile' })).toBe('invalid_scope st-1');
+    expect(error({ response_type: 'token' })).toBe('unsupported_response_type st-1');
+    expect(error({ prompt: 'none' })).toBe('login_required st-1');
+    expect(error({ max_age: 'soon' })).toBe('invalid_request st-1');
+    expect(error({ state: '' })).toBe('invalid_request null');
+  });
+
+  it('lets through only a member with the role and a second factor, both typed within 60 minutes', async () => {
+    const w = await made();
+    const fresh = await freshMember(w);
+    const open = () => {
+      const o = w.provider.authorize(query());
+      if (o.kind !== 'consent') throw new Error('not opened');
+      return o;
+    };
+    let o = open();
+    let identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    // No role yet: refused, and the page says why.
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60 });
+    expect(refusal(() => w.provider.approve(o.requestId, o.binding, identity))).toBe('refused');
+    w.siteRoles.set(MEMBER, 'admin', CHAIR, 'now', 0);
+    // Another browser (no cookie of this request): nothing.
+    expect(refusal(() => w.provider.approve(o.requestId, 'x'.repeat(43), identity))).toBe('no_request');
+    // 61 minutes later the password and the second factor are asked again.
+    w.ctx.clock.now += 61 * 60_000;
+    o = open();
+    identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: null, needsPassword: true, needsMfa: true });
+    expect(refusal(() => w.provider.approve(o.requestId, o.binding, identity))).toBe('stale');
+    // The password typed again keeps the old second factor: still not enough.
+    const { sessionToken } = await w.ctx.service.reauthenticate({ sessionToken: fresh.sessionToken, password: PASSWORD });
+    identity = await w.ctx.service.authenticate(sessionToken);
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ needsPassword: false, needsMfa: true });
+  });
+
+  it('takes a shorter max_age from the client, and prompt=login asks for both after the request', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    w.ctx.clock.now += 10 * 60_000;
+    const identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    const short = w.provider.authorize(query({ max_age: '300' }));
+    if (short.kind !== 'consent') throw new Error('not opened');
+    expect(w.provider.view(short.requestId, short.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 5 });
+    const forced = w.provider.authorize(query({ prompt: 'login' }));
+    if (forced.kind !== 'consent') throw new Error('not opened');
+    expect(w.provider.view(forced.requestId, forced.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 0 });
+  });
+
+  it('refuses a member without a second factor and one signed in by the e-mail code only', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const o = w.provider.authorize(query());
+    if (o.kind !== 'consent') throw new Error('not opened');
+    const identity = await w.ctx.service.authenticate(w.member.sessionToken);
+    expect(w.provider.view(o.requestId, o.binding, identity).refused).toBe('mfa_not_enrolled');
+    await freshMember(w);
+    w.ctx.clock.now += 60_000;
+    const { challengeId, binding } = w.ctx.service.requestEmailCode({ email: 'member@example.invalid' });
+    await w.ctx.service.settleEmailCodes();
+    const byCode = await w.ctx.service.verifyEmailCode({ challengeId, binding, code: w.ctx.mail.lastCode() });
+    const codeIdentity = await w.ctx.service.authenticate(byCode.sessionToken);
+    const o2 = w.provider.authorize(query());
+    if (o2.kind !== 'consent') throw new Error('not opened');
+    expect(w.provider.view(o2.requestId, o2.binding, codeIdentity)).toMatchObject({ refused: null, needsPassword: true, needsMfa: true });
+    expect(refusal(() => w.provider.approve(o2.requestId, o2.binding, codeIdentity))).toBe('stale');
+  });
+
+  it('gives a code once, to its client, with its redirect URI and verifier, within 60 seconds', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const cmsSecret = secretOf(w.dir, 'cms');
+    // A wrong secret, another client's secret: invalid_client.
+    const run = await signIn(w, fresh.sessionToken);
+    expect(w.provider.token(run.form, basic('cms', 'x'.repeat(43)))).toMatchObject({ status: 401, body: { error: 'invalid_client' }, challenge: 'Basic realm="oidc"' });
+    expect(w.provider.token(run.form, basic('cms', secretOf(w.dir, 'other'))).status).toBe(401);
+    expect(w.provider.token(run.form, undefined).status).toBe(401);
+    // The code was already used by the run itself: a second use is refused and ends its access token.
+    expect(w.provider.token(run.form, basic('cms', cmsSecret))).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+    expect(w.provider.userinfo(`Bearer ${String(run.answer.body.access_token)}`).status).toBe(401);
+    // A wrong verifier kills the code: the right one afterwards is refused.
+    const fresh2 = await (async () => {
+      const { verifier, challenge } = pkce();
+      const opened = w.provider.authorize(query({ code_challenge: challenge }));
+      if (opened.kind !== 'consent') throw new Error('not opened');
+      const { redirect } = w.provider.approve(opened.requestId, opened.binding, await w.ctx.service.authenticate(fresh.sessionToken));
+      return { code: new URL(redirect).searchParams.get('code')!, verifier };
+    })();
+    const form = (o: Record<string, string>) => new URLSearchParams({ grant_type: 'authorization_code', code: fresh2.code, redirect_uri: REDIRECT, code_verifier: fresh2.verifier, ...o });
+    expect(w.provider.token(form({ code_verifier: 'y'.repeat(43) }), basic('cms', cmsSecret))).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+    expect(w.provider.token(form({}), basic('cms', cmsSecret))).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+    // Its redirect URI, its client, its time.
+    const next = async () => {
+      const { verifier, challenge } = pkce();
+      const opened = w.provider.authorize(query({ code_challenge: challenge }));
+      if (opened.kind !== 'consent') throw new Error('not opened');
+      const { redirect } = w.provider.approve(opened.requestId, opened.binding, await w.ctx.service.authenticate(fresh.sessionToken));
+      return new URLSearchParams({ grant_type: 'authorization_code', code: new URL(redirect).searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier });
+    };
+    let f = await next();
+    f.set('redirect_uri', 'https://cms.example.invalid/other');
+    expect(w.provider.token(f, basic('cms', cmsSecret)).body.error).toBe('invalid_grant');
+    f = await next();
+    expect(w.provider.token(f, basic('other', secretOf(w.dir, 'other'))).body.error).toBe('invalid_grant');
+    f = await next();
+    w.ctx.clock.now += 61_000;
+    expect(w.provider.token(f, basic('cms', cmsSecret)).body.error).toBe('invalid_grant');
+    // Parameters twice, a secret in the body, another grant type.
+    f = await next();
+    f.append('code', 'again');
+    expect(w.provider.token(f, basic('cms', cmsSecret)).body.error).toBe('invalid_request');
+    f = await next();
+    f.set('grant_type', 'refresh_token');
+    expect(w.provider.token(f, basic('cms', cmsSecret)).body.error).toBe('unsupported_grant_type');
+  });
+
+  it('sends the member back with access_denied when they go back, and forgets a request after 10 minutes', async () => {
+    const w = await made();
+    const o = w.provider.authorize(query());
+    if (o.kind !== 'consent') throw new Error('not opened');
+    const back = new URL(w.provider.deny(o.requestId, o.binding).redirect);
+    expect(back.searchParams.get('error')).toBe('access_denied');
+    expect(back.searchParams.get('state')).toBe('st-1');
+    expect(refusal(() => w.provider.deny(o.requestId, o.binding))).toBe('no_request');
+    const late = w.provider.authorize(query());
+    if (late.kind !== 'consent') throw new Error('not opened');
+    w.ctx.clock.now += 10 * 60_000 + 1;
+    const identity = await w.ctx.service.authenticate(w.member.sessionToken);
+    expect(refusal(() => w.provider.view(late.requestId, late.binding, identity))).toBe('no_request');
+  });
+});

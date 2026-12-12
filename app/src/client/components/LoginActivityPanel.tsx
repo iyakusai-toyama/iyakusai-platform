@@ -22,6 +22,8 @@ const KIND: Record<LoginEventKind, string> = {
   mfa_failed: '2 段目の誤り',
   mfa_ok: '2 段目の確認',
   mfa_changed: '2 段目の変更',
+  oidc_ok: 'ほかのサイトへのログイン',
+  oidc_refused: 'ほかのサイトへのログインを断った',
 };
 
 const REASON: Record<string, string> = {

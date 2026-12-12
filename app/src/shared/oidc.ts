@@ -1,0 +1,100 @@
+// The app as a sign-in provider for other sites (OpenID Connect, 2026-12-12): shapes and rules shared by the server and
+// the settings screens. The provider answers registered clients only; the roles it can give are the website's (次の版).
+
+/** The website's roles (次の版): 管理者・編集者（公開できる）・書き手（公開を依頼する）. */
+export const SITE_ROLES = ['admin', 'editor', 'writer'] as const;
+export type SiteRole = (typeof SITE_ROLES)[number];
+export const SITE_ROLE_LABELS: Record<SiteRole, string> = { admin: '管理者', editor: '編集者', writer: '書き手' };
+
+/** How long ago the password and the second factor may have been typed for a sign-in elsewhere (委員長 2026-12-12: 60 分). */
+export const OIDC_FRESH_SECONDS = 3600;
+
+export const OIDC_CLIENT_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+export const OIDC_CLAIM_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+export const OIDC_ROLE_VALUE = /^[A-Za-z0-9_.:-]{1,40}$/;
+/** Claims the provider writes itself: a client's role claim may not take one of these names. */
+export const OIDC_RESERVED_CLAIMS = ['iss', 'sub', 'aud', 'exp', 'iat', 'nbf', 'jti', 'auth_time', 'nonce', 'amr', 'acr', 'azp', 'name', 'at_hash', 'c_hash', 'sid', 'scope'];
+export const OIDC_LIMITS = { clients: 20, redirectUris: 5, redirectUriLength: 512, name: 40 } as const;
+
+/** A registered client (no secret: the secret is a file in the machine's secrets, never in the app's state). */
+export interface OidcClientView {
+  id: string;
+  name: string;
+  redirectUris: string[];
+  /** 'site': the website's roles go in the ID token and a member without one is refused; 'none': no roles. */
+  roles: 'site' | 'none';
+  roleClaim: string;
+  roleValues: Record<SiteRole, string>;
+  enabled: boolean;
+  updatedAt: string;
+  updatedByName: string | null;
+  /** The secret file of this client is in place (`clients/<id>.secret`). */
+  secretReady: boolean;
+}
+
+/** GET /api/oidc/clients (masters). */
+export interface OidcClientsResponse {
+  version: number;
+  /** The provider is on (its keys are configured): the issuer and its discovery document's address; else null. */
+  issuer: string | null;
+  discovery: string | null;
+  clients: OidcClientView[];
+}
+
+/** PUT /api/oidc/clients/:id */
+export interface OidcClientInput {
+  name: string;
+  redirectUris: string[];
+  roles: 'site' | 'none';
+  roleClaim: string;
+  roleValues: Record<SiteRole, string>;
+  enabled: boolean;
+  expectedVersion: number;
+}
+
+/** GET /api/oidc/site-roles (access administrators). */
+export interface SiteRolesResponse {
+  version: number;
+  canEdit: boolean;
+  people: { account: string; name: string; studentId: string | null; departments: string[]; role: SiteRole | null; self: boolean }[];
+  history: { at: string; actorName: string; targetName: string; before: SiteRole | null; after: SiteRole | null }[];
+}
+
+/** Why a sign-in elsewhere is refused here, said to the person before they go back. */
+export type OidcRefusal = 'temporary_staff' | 'no_role' | 'mfa_not_enrolled';
+
+/** GET /api/oidc/request/:id: what the consent page shows and asks. */
+export interface OidcRequestView {
+  clientName: string;
+  /** The host the browser goes back to (the registered redirect URI's). */
+  returnHost: string;
+  role: SiteRole | null;
+  refused: OidcRefusal | null;
+  needsPassword: boolean;
+  needsMfa: boolean;
+  /** The window the password and the second factor must be within (minutes); 0 means typed here, now. */
+  windowMinutes: number;
+  expiresInSeconds: number;
+}
+
+/** Where the consent page sends the browser next. */
+export interface OidcRedirect {
+  redirect: string;
+}
+
+/** A redirect URI a client may register: an absolute https address in its canonical form (http for loopback only). */
+export function redirectUriProblem(value: string): string | null {
+  if (value.length > OIDC_LIMITS.redirectUriLength) return `戻り先の URL は ${OIDC_LIMITS.redirectUriLength} 文字までです。`;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '戻り先は、https:// で始まる URL で書いてください。';
+  }
+  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return '戻り先は https:// の URL にしてください（http はこの PC の中の試験だけ）。';
+  if (url.username || url.password) return '戻り先の URL に利用者名やパスワードは入れられません。';
+  if (url.hash || value.includes('#')) return '戻り先の URL に # 以降は入れられません。';
+  if (url.href !== value) return `戻り先は正しい形の URL で書いてください（例：${url.href}）。`;
+  return null;
+}

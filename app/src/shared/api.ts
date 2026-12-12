@@ -169,7 +169,10 @@ export type LoginEventKind =
   | 'mfa_asked'
   | 'mfa_failed'
   | 'mfa_ok'
-  | 'mfa_changed';
+  | 'mfa_changed'
+  // Sign-ins to another site through this app (2026-12-12).
+  | 'oidc_ok'
+  | 'oidc_refused';
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {

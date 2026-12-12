@@ -1,0 +1,86 @@
+import { execFileSync } from 'node:child_process';
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
+import { MfaRequiredError, type RelyingParty } from '../../src/server/discord-auth/service.js';
+import { OidcProvider } from '../../src/server/oidc/provider.js';
+import { loadOidcSecrets } from '../../src/server/oidc/secrets.js';
+import { ClientRegistry, SiteRoleTable } from '../../src/server/oidc/state.js';
+import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
+
+// The provider over the Discord login's test double (synthetic people, keys made per test, nothing real).
+
+export const ISSUER = 'https://app.example.invalid';
+export const RP: RelyingParty = { id: 'app.example.invalid', origin: ISSUER, name: 'テスト' };
+export const REDIRECT = 'https://cms.example.invalid/login/callback';
+const SCRIPT = path.resolve('scripts/oidc-keys.mjs');
+
+export function keysDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-'));
+  execFileSync(process.execPath, [SCRIPT, 'init', dir], { stdio: 'pipe' });
+  execFileSync(process.execPath, [SCRIPT, 'client', dir, 'cms'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [SCRIPT, 'client', dir, 'other'], { stdio: 'pipe' });
+  return dir;
+}
+
+export const secretOf = (dir: string, id: string) => readFileSync(path.join(dir, 'clients', `${id}.secret`), 'utf8').trim();
+export const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString('base64')}`;
+
+export function pkce() {
+  const verifier = randomBytes(32).toString('base64url');
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
+}
+
+export async function world() {
+  const ctx = setup({ emailLogin: true });
+  const dir = keysDir();
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-state-'));
+  mkdirSync(stateDir, { recursive: true });
+  const clients = new ClientRegistry(path.join(stateDir, 'oidc-clients.json'));
+  const siteRoles = new SiteRoleTable(path.join(stateDir, 'site-roles.json'));
+  const secrets = loadOidcSecrets(dir);
+  const provider = new OidcProvider({ issuer: ISSUER, secrets, clients, siteRoles, nameOf: (i) => (i.discordUserId === MEMBER ? '合成 太郎' : (i.studentId ?? i.initialLoginId)), now: () => ctx.clock.now });
+  const roleValues = { admin: 'admin', editor: 'editor', writer: 'writer' };
+  clients.save({ id: 'cms', name: 'サイトの編集', redirectUris: [REDIRECT], roles: 'site', roleClaim: 'roles', roleValues, enabled: true }, CHAIR, 'now', 0);
+  clients.save({ id: 'other', name: 'ほかのサイト', redirectUris: ['https://other.example.invalid/cb'], roles: 'none', roleClaim: 'roles', roleValues, enabled: true }, CHAIR, 'now', 1);
+  await register(ctx, CHAIR, '21110001');
+  const member = await register(ctx, MEMBER, '21110002');
+  ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: 'member@example.invalid' }], true);
+  return { ctx, dir, stateDir, clients, siteRoles, secrets, provider, member };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+/** The member sets an authenticator app and signs in with the password and it: a session fresh for both. */
+export async function freshMember(w: World) {
+  const { ctx, member } = w;
+  const begun = await ctx.service.beginMfaSetup({ sessionToken: member.sessionToken, password: PASSWORD, rp: RP });
+  await ctx.service.proveMfaSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: ctx.mail.lastCode() });
+  const { secret } = await ctx.service.beginTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, accountLabel: '21110002' });
+  await ctx.service.finishTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: hotp(base32Decode(secret)!, totpStep(ctx.clock.now)) });
+  ctx.clock.now += 30_000;
+  let challenge;
+  try {
+    await ctx.service.login({ loginId: '21110002', password: PASSWORD, rp: RP });
+    throw new Error('no second factor asked');
+  } catch (err) {
+    if (!(err instanceof MfaRequiredError)) throw err;
+    challenge = err.challenge;
+  }
+  const done = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: hotp(base32Decode(secret)!, totpStep(ctx.clock.now)) }, deviceToken: null });
+  return { sessionToken: done.sessionToken, deviceToken: done.deviceToken, secret };
+}
+
+/** A JWT's parts, with its ES256 signature checked against the JWKS. */
+export function readJwt(token: string, jwks: { keys: Record<string, unknown>[] }) {
+  const [h, p, s] = token.split('.');
+  const header = JSON.parse(Buffer.from(h!, 'base64url').toString()) as { alg: string; kid: string; typ: string };
+  const jwk = jwks.keys.find((k) => k.kid === header.kid)!;
+  const key = createPublicKey({ key: jwk as never, format: 'jwk' });
+  const ok = verify('sha256', Buffer.from(`${h}.${p}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s!, 'base64url'));
+  return { header, payload: JSON.parse(Buffer.from(p!, 'base64url').toString()) as Record<string, unknown>, ok, signatureBytes: Buffer.from(s!, 'base64url').length };
+}
+
+export { CHAIR, MEMBER, PASSWORD };

@@ -39,6 +39,8 @@ async function main(): Promise<void> {
   // accounts/member-names.json: the members' real names saved on the settings screen (2026-12-07; personal data).
   // accounts/auth-settings.json: the bulk issue's window, the shared accounts and the temporary staff range saved on the
   // settings screen (2026-12-11). The staff range decides whether accounts.json can be read: the two are restored together.
+  // accounts/oidc-clients.json and accounts/site-roles.json: the sign-in provider's registered clients and the website's roles
+  // (2026-12-12). The provider's keys and client secrets (SMM_OIDC_DIR) are machine secrets, not kept here.
   // mailbox/archives-access.json: who may read the past chat logs (2026-12-08). The logs themselves (mailbox/archives/) are not
   // kept here: about 430MB, and the drive keeps the original (_目録/gchat).
   // mailbox/watch-deadlines.json and mailbox/watch-state.json: 設定 › 期限と見張り's outside deadlines and notice record (2026-12-11).
@@ -51,6 +53,8 @@ async function main(): Promise<void> {
     'accounts/department-roles.json',
     'accounts/member-names.json',
     'accounts/auth-settings.json',
+    'accounts/oidc-clients.json',
+    'accounts/site-roles.json',
     'mail/state.json',
     'mail/task-links.json',
     'mail/state.line.json',

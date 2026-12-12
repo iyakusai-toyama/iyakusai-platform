@@ -24,7 +24,10 @@ export type LoginEventKind =
   | 'mfa_asked'
   | 'mfa_failed'
   | 'mfa_ok'
-  | 'mfa_changed';
+  | 'mfa_changed'
+  // Sign-ins to another site through this app (2026-12-12): let through, or refused at the consent page.
+  | 'oidc_ok'
+  | 'oidc_refused';
 
 export type LoginEventReason =
   | 'unknown_id'
@@ -88,6 +91,8 @@ const KINDS = new Set<string>([
   'mfa_failed',
   'mfa_ok',
   'mfa_changed',
+  'oidc_ok',
+  'oidc_refused',
 ]);
 /** The newest part of the file that is read back (older lines stay in the file). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;

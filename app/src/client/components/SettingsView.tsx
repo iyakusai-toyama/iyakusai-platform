@@ -17,6 +17,8 @@ import { MailAccessPanel } from './MailAccessPanel';
 import { MemberNamesPanel } from './MemberNamesPanel';
 import { MfaAdminPanel } from './MfaAdminPanel';
 import { MfaPanel } from './MfaPanel';
+import { OidcClientsPanel } from './OidcClientsPanel';
+import { SiteRolesPanel } from './SiteRolesPanel';
 import { RegistrationSettingsPanel } from './RegistrationSettingsPanel';
 import { RentalAccessPanel } from './RentalAccessPanel';
 import { RolloverPanel } from './rollover/RolloverPanel';
@@ -43,7 +45,7 @@ import { partHelp } from './settingsHelp';
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'featureconfig', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'mfaadmin', 'login', 'system', 'watch', 'update', 'claude', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'features', 'featureconfig', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'mfaadmin', 'oidc', 'login', 'system', 'watch', 'update', 'claude', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -160,6 +162,8 @@ export function SettingsView({
             : []),
           { key: 'accounting', group: 'grants', label: '会計の権限', body: <AccountingAccessPanel onAvailable={report('accounting')} /> },
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
+          // Webサイト（次の版）の役割 (2026-12-12): access administrators with the Discord login; a server from before answers 404.
+          ...(discord ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト（次の版）', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part] : []),
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
           // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.
@@ -177,6 +181,8 @@ export function SettingsView({
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
           // 2段階認証の解除 (2026-12-12): a lost second factor, removed after seeing the person; a server from before answers 404.
           ...(discord ? [{ key: 'mfaadmin', group: 'ops', label: '2段階認証の解除', body: <MfaAdminPanel onAvailable={report('mfaadmin')} />, listedWhenKnown: true } as Part] : []),
+          // ほかのサイトのログイン (2026-12-12): masters only; others are answered 404 and never see it.
+          ...(discord ? [{ key: 'oidc', group: 'ops', label: 'ほかのサイトのログイン', body: <OidcClientsPanel onAvailable={report('oidc')} />, listedWhenKnown: true } as Part] : []),
           ...(discord ? [{ key: 'login', group: 'ops', label: 'ログインの記録', body: <LoginActivityPanel /> } as Part] : []),
         ] as Part[])
       : []),
