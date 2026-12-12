@@ -25,6 +25,12 @@ import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import { EditionsManager } from './EditionsManager';
 import './site-editor.css';
 
+/**
+ * The name of this tab's own site and editor (2026-12-13): the WebGenEngine behind this app, kept for 2026 while the next
+ * version is a site of its own (opened with the app's sign-in). One place, for the buttons and the hints alike.
+ */
+const YEAR_SITE = '2026 年版';
+
 /** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
 const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
 
@@ -38,6 +44,10 @@ const LAUNCH_HINT = '別のタブで開きます。統合システムのアカ�
  * The sites a member opens with the app's sign-in (2026-12-13; `launchers`, docs/oidc.md): the next site's editor and the
  * like, each a ［（表示名）を開く］ button at the head, in a tab of its own. A member with such a site and no part in this
  * year's editor sees the tab with those buttons only.
+ *
+ * Names (2026-12-13, the chair: "名前を変える" after opening this year's editor for the next one): this year's editor and
+ * site are named "2026 年版の…", so they are not taken for the next version's; with a site to open, its button comes first
+ * and is the only main one, and this year's buttons are all secondary.
  */
 export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher[] }) {
   const [refresh, setRefresh] = useState(0);
@@ -140,22 +150,23 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
               Webサイト
             </h2>
             <div className="site-head-actions">
-              {launchButtons(false)}
+              {launchButtons(true)}
               {siteUrl && (
                 <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
-                  サイトを見る
+                  {YEAR_SITE}のサイトを見る
                 </a>
               )}
               {/* The editor's own list: the header and footer, the things of the data types, a new page. The main
-                  button stays 新しい記事を書く for a person who writes posts (the same list, its form at the top); on
-                  next year's site, where posts for readers are not written, it is the editor itself. */}
+                  button stays 新しい記事を作成 for a person who writes posts (the same list, its form at the top); on
+                  next year's site, where posts for readers are not written, it is the editor itself. With a site to open
+                  (the next version), that one is the main button and these are secondary. */}
               {m.canEdit && state !== 'past' && (
-                <a className={editPosts && state === 'live' ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
-                  エディタを開く
+                <a className={launchers.length > 0 || (editPosts && state === 'live') ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
+                  {YEAR_SITE}のエディタを開く
                 </a>
               )}
               {editPosts && state === 'live' && (
-                <a className="button" href={editorUrl} target="_blank" rel="noopener" data-testid="site-new">
+                <a className={launchers.length > 0 ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-new">
                   新しい記事を作成
                 </a>
               )}
@@ -348,7 +359,7 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
       {rows.length > 0 && (
         <p className="hint">
           題名を押すと、そのページがエディタ（別のタブ）で開きます。{withTranslations ? '翻訳は、その行の「英語版」などから開きます。' : ''}
-          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から編集します。
+          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「{YEAR_SITE}のエディタを開く」から編集します。
         </p>
       )}
     </section>

@@ -319,6 +319,8 @@ const RENTAL_RETURN_PATH = /^\/(rental\/?|i\/IY-[A-Z0-9-]+)$/;
 
 /** No site to open (one list, so the loaded state keeps its identity between renders). */
 const NO_LAUNCHERS: OidcLaunchersResponse['launchers'] = [];
+/** The sites to open are read again on coming back to the app at most this often. */
+const LAUNCHERS_AGAIN_MS = 15_000;
 
 /** The app's screens with the compose window above them (2026-12-04): the window stays open across every screen. */
 export function App() {
@@ -445,13 +447,28 @@ function AppScreens() {
   );
   const siteMeta = useLoader(loadSiteMeta);
   // The sites a member opens from the app (2026-12-13): the next site's editor and the like, for the members with its
-  // role (a client of the sign-in provider with a launch URL). An error or an older server means none.
+  // role (a client of the sign-in provider with a launch URL). None until the first answer; an older server (404) never
+  // answers one. Read again when the person comes back to this app (at most every 15 seconds) and on opening the
+  // Webサイト tab, so a site registered meanwhile shows without a reload (the chair saw it only after one, 2026-12-13).
+  // A read that fails keeps the list as it was (the loader keeps its last answer), so the tab does not blink away.
+  const [launchersAsk, setLaunchersAsk] = useState(0);
+  useEffect(() => {
+    let askedAt = Date.now();
+    const again = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - askedAt < LAUNCHERS_AGAIN_MS) return;
+      askedAt = Date.now();
+      setLaunchersAsk((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
   const loadLaunchers = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return user ? api<OidcLaunchersResponse>('GET', '/api/oidc/launchers', undefined, signal).catch(() => null) : Promise.resolve(null);
+      void launchersAsk;
+      return user ? api<OidcLaunchersResponse>('GET', '/api/oidc/launchers', undefined, signal) : Promise.resolve(null);
     },
-    [refresh, user],
+    [refresh, user, launchersAsk],
   );
   const launchers = useLoader(loadLaunchers).data?.launchers ?? NO_LAUNCHERS;
   // The tab is there too for a member with only such a site (a role on the next site, none on this year's editor).
@@ -656,7 +673,15 @@ function AppScreens() {
     // Only for the people who can open it (see vaultTab).
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
     // Only for the people who may write, the access administrators and the members with a site to open (see siteTab).
-    site: siteTab ? { href: SITE_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'site' }) } : null,
+    site: siteTab
+      ? {
+          href: SITE_HREF,
+          onSelect: () => {
+            setLaunchersAsk((n) => n + 1);
+            navigate({ ...EMPTY_ROUTE, view: 'site' });
+          },
+        }
+      : null,
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },

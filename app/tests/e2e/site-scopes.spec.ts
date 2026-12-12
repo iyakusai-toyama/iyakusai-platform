@@ -140,7 +140,7 @@ test('an editor\'s server that cannot be reached says so for the types, with a w
 test('a member who writes a kind of their own only opens the editor, without the posts\' list', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { meta: { canEdit: true, canPublish: false, canAdminister: false, canEditPosts: false, canEditPages: false } });
-  await expect(page.getByTestId('site-open')).toHaveText('エディタを開く');
+  await expect(page.getByTestId('site-open')).toHaveText('2026 年版のエディタを開く');
   await expect(page.getByTestId('site-open')).not.toHaveClass(/secondary/);
   await expect(page.getByTestId('site-new')).toHaveCount(0);
   await expect(page.getByTestId('site-scoped-hint')).toContainText('記事は編集できません');
