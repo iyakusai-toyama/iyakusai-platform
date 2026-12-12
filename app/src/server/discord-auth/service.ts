@@ -184,6 +184,8 @@ export interface MfaAdminEntry {
   enrolledAt: number | null;
   /** An access administrator (a master or a setter): their second factor is removed by masters only. */
   admin: boolean;
+  /** The member has a login e-mail (the notice of a removal goes there). */
+  hasLoginEmail: boolean;
 }
 
 interface PendingMfaLogin {
@@ -298,8 +300,19 @@ export interface AccountServiceOptions {
  */
 export type EmailCodeSender = (message: { to: string; code: string; minutes: number; purpose?: 'login' | 'confirm' | 'mfa_setup' }) => Promise<void>;
 
-/** A notice without a code to the login e-mail (2026-12-12): the second factor was added or removed. */
-export type EmailNoticeSender = (message: { to: string; kind: 'mfa_added' | 'mfa_removed' | 'mfa_removed_by_admin' }) => Promise<void>;
+/**
+ * A notice without a code to the login e-mail (2026-12-12): the second factor was added or removed — when, and for a
+ * removal by an access administrator, by which role. Never a code or a link.
+ */
+export type EmailNoticeSender = (message: MfaNotice & { to: string }) => Promise<void>;
+export interface MfaNotice {
+  kind: 'mfa_added' | 'mfa_removed' | 'mfa_removed_by_admin';
+  at: number;
+  /** Who removed it, by role (removal by an access administrator only). */
+  by?: 'master' | 'setter';
+}
+/** What became of the notice of a removal by an access administrator, for the screen. */
+export type NoticeOutcome = 'sending' | 'no_email' | 'off';
 
 /** Why a member's change of their own login e-mail was refused (2026-12-01). */
 export class OwnEmailError extends Error {
@@ -2234,7 +2247,7 @@ export class DiscordAccountService {
       return this.afterFactorAdded(s, setup, first, 'otp');
     });
     this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: 'totp_added' });
-    this.notify(setup.uid, 'mfa_added');
+    this.notify(setup.uid, { kind: 'mfa_added', at: this.now() }, input.client ?? null);
     return result;
   }
 
@@ -2313,7 +2326,7 @@ export class DiscordAccountService {
       return this.afterFactorAdded(s, setup, first, verified.backupEligible ? 'swk' : 'hwk');
     });
     this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: 'passkey_added' });
-    this.notify(setup.uid, 'mfa_added');
+    this.notify(setup.uid, { kind: 'mfa_added', at: this.now() }, input.client ?? null);
     return result;
   }
 
@@ -2366,7 +2379,7 @@ export class DiscordAccountService {
       return true;
     });
     this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: input.kind === 'all' || !enrolled ? 'mfa_cleared' : input.kind === 'totp' ? 'totp_removed' : 'passkey_removed' });
-    this.notify(setup.uid, 'mfa_removed');
+    this.notify(setup.uid, { kind: 'mfa_removed', at: this.now() }, input.client ?? null);
     return { enrolled };
   }
 
@@ -2409,16 +2422,19 @@ export class DiscordAccountService {
           backupCodesLeft: a.mfa?.backupCodes.length ?? 0,
           enrolledAt: a.mfa?.enrolledAt ?? null,
           admin: this.isAdmin(s, a.discordUserId),
+          hasLoginEmail: !!a.loginEmail,
         })),
     );
   }
 
   /**
-   * An access administrator removes a member's second factor after seeing them (委員長 2026-12-12), with their own
-   * password typed again. Another administrator's (a master's too) is removed by a master only; one's own never this
-   * way (it would turn the second factor into a password for administrators).
+   * An access administrator removes a member's lost second factor, with their own password typed again. How the person
+   * is made sure of is the administrator's call (委員長 2026-12-12: in person, a video call, a message on LINE or Discord).
+   * Another administrator's (a master's too) is removed by a master only; one's own never this way (it would turn the
+   * second factor into a password for administrators). The member is told at their login e-mail (委員長): when, and by
+   * which role, so that a removal on someone else's word is noticed.
    */
-  async adminRemoveMfa(input: { sessionToken: string; password: string; account: string; client?: string | null }): Promise<void> {
+  async adminRemoveMfa(input: { sessionToken: string; password: string; account: string; client?: string | null }): Promise<{ notice: NoticeOutcome }> {
     const client = input.client ?? null;
     const { account: actor } = await this.withVerifiedPassword(input.sessionToken, input.password, client);
     const target = this.o.store.transact((s) => {
@@ -2433,16 +2449,28 @@ export class DiscordAccountService {
     });
     this.log('mfa_changed', { account: target.initialLoginId, client, reason: 'removed_by_admin' });
     this.log('mfa_changed', { account: actor.initialLoginId, client, reason: 'removed_other' });
-    this.notify(target.discordUserId, 'mfa_removed_by_admin');
+    const by = this.o.store.read((s) => (this.isMaster(s, actor.discordUserId) ? 'master' : 'setter'));
+    return { notice: this.notify(target.discordUserId, { kind: 'mfa_removed_by_admin', at: this.now(), by }, client) };
   }
 
-  /** Tells the member at their login e-mail (when there is one and a way to send); a failure never stops the change. */
-  private notify(uid: string, kind: 'mfa_added' | 'mfa_removed' | 'mfa_removed_by_admin'): void {
-    const to = this.o.store.read((s) => s.accounts[uid]?.loginEmail ?? null);
-    if (!to || !this.o.emailNotice) return;
-    const delivery = this.o.emailNotice({ to, kind }).catch(() => undefined);
+  /**
+   * Tells the member at their login e-mail, through the login codes' way of sending. A notice that cannot go (no address,
+   * no way to send) or fails is recorded in the sign-in log; it never stops the change.
+   */
+  private notify(uid: string, notice: MfaNotice, client: string | null = null): NoticeOutcome {
+    const { to, account } = this.o.store.read((s) => ({ to: s.accounts[uid]?.loginEmail ?? null, account: s.accounts[uid]?.initialLoginId ?? null }));
+    if (!this.o.emailNotice) {
+      this.log('mfa_changed', { account, client, reason: 'notice_off' });
+      return 'off';
+    }
+    if (!to) {
+      this.log('mfa_changed', { account, client, reason: 'notice_no_email' });
+      return 'no_email';
+    }
+    const delivery = this.o.emailNotice({ ...notice, to }).catch(() => this.log('mfa_changed', { account, client, reason: 'notice_failed' }));
     this.emailDeliveries.add(delivery);
     void delivery.finally(() => this.emailDeliveries.delete(delivery));
+    return 'sending';
   }
 
   async logout(token: string, everywhere = false): Promise<void> {

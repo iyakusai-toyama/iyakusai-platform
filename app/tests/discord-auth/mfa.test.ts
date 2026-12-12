@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
 import { AccountError, MfaError, MfaRequiredError, MFA_TRIES, type RelyingParty, type SecondFactor } from '../../src/server/discord-auth/service.js';
 import { MFA_REMEMBER_DAYS } from '../../src/shared/mfa.js';
+import { mfaNoticeText } from '../../src/server/discord-auth/email-code.js';
 import { FakeAuthenticator } from './fake-authenticator.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, setup } from './helpers.js';
 
@@ -345,5 +346,53 @@ describe('the second factor after the review', () => {
     expect(again.challenge).not.toBe(challenge.passkey!.challenge);
     expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'passkey', credential: authenticator.assert(again, RP.origin) }, deviceToken: null }))).toBe('OK');
     expect(() => ctx.service.loginPasskeyOptions(challenge.challengeId, 'x'.repeat(43))).toThrow();
+  });
+});
+
+// 委員長 2026-12-12: how the person is made sure of is the administrator's call, and the member is told by e-mail.
+describe('the notice of a removal', () => {
+  it('tells the member when and by which role, with no code or link', async () => {
+    const { ctx, chair, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    const at = ctx.clock.now;
+    expect(await ctx.service.adminRemoveMfa({ sessionToken: chair.sessionToken, password: PASSWORD, account: 'iy-00000002' })).toEqual({ notice: 'sending' });
+    await ctx.service.settleEmailCodes();
+    const notice = ctx.mail.notices.at(-1)!;
+    expect(notice).toEqual({ to: MAIL, kind: 'mfa_removed_by_admin', at, by: 'master' });
+    const text = mfaNoticeText(notice);
+    expect(text).toContain('マスター管理者によって解除されました');
+    expect(text).toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/);
+    expect(text).toContain('権限設定者（委員長など）に直接連絡');
+    expect(text).not.toMatch(/https?:|\d{6,}/);
+    // The first factor's notice went too, and its own removal would say so the same way.
+    expect(ctx.mail.notices.map((n) => n.kind)).toEqual(['mfa_added', 'mfa_removed_by_admin']);
+  });
+
+  it('says a setter removed it, and records when no notice could go', async () => {
+    const { ctx, member } = await ready();
+    const other = await register(ctx, OTHER, '21110003');
+    makeSetters(ctx, OTHER);
+    await enrollTotp(ctx, member.sessionToken);
+    await ctx.service.adminRemoveMfa({ sessionToken: other.sessionToken, password: PASSWORD, account: 'iy-00000002' });
+    await ctx.service.settleEmailCodes();
+    expect(ctx.mail.notices.at(-1)).toMatchObject({ kind: 'mfa_removed_by_admin', by: 'setter' });
+    expect(mfaNoticeText(ctx.mail.notices.at(-1)!)).toContain('委員会の権限設定者によって解除されました');
+    // Set again, then the login e-mail is taken off: the next removal cannot be told, and the log says so.
+    ctx.clock.now += 60_000;
+    const again = await ctx.service.login({ loginId: '21110002', password: PASSWORD, rp: RP });
+    await enrollTotp(ctx, again.sessionToken);
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: '' }], true);
+    expect(await ctx.service.adminRemoveMfa({ sessionToken: other.sessionToken, password: PASSWORD, account: 'iy-00000002' })).toEqual({ notice: 'no_email' });
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mfa_changed' && e.reason === 'notice_no_email' && e.account === 'iy-00000002')).toBe(true);
+  });
+
+  it('records a notice that failed to send, without stopping the removal', async () => {
+    const { ctx, chair, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    ctx.mail.down = true;
+    expect(await ctx.service.adminRemoveMfa({ sessionToken: chair.sessionToken, password: PASSWORD, account: 'iy-00000002' })).toEqual({ notice: 'sending' });
+    await ctx.service.settleEmailCodes();
+    expect(ctx.service.mfaOverview().find((p) => p.discordUserId === MEMBER)).toMatchObject({ enrolled: false, hasLoginEmail: true });
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mfa_changed' && e.reason === 'notice_failed')).toBe(true);
   });
 });

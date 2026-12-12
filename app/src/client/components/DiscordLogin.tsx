@@ -110,7 +110,7 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
             intro={<p className="hint">パスワードを確認しました。登録したパスキーか認証アプリで、本人であることを確かめてください。確かめたこのブラウザでは、30 日間は 2 段目を求めません。</p>}
             footer={
               <>
-                <p className="hint">パスキーも認証アプリも予備のコードも使えないときは、委員会の権限設定者に会って、2段目を解除してもらってください。</p>
+                <p className="hint">パスキーも認証アプリも予備のコードも使えないときは、委員会の権限設定者に連絡し、本人であることを確かめてもらってから、2段目を解除してもらってください。</p>
                 <button type="button" className="secondary" onClick={() => { setMfa(null); setError(null); }}>
                   ログインへ戻る
                 </button>

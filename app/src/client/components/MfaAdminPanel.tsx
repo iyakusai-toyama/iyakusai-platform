@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { MfaAdminResponse } from '../../shared/mfa';
+import type { MfaAdminRemoveResponse, MfaAdminResponse } from '../../shared/mfa';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
 import './mfa.css';
 
 /**
- * Access administrators (2026-12-12): who has a second factor, and removing a lost one after seeing the person
- * (委員長: in person, or a Discord video call with the face). Another administrator's is removed by a master only, one's
- * own never here. The administrator's own password is asked each time; the member is told by e-mail.
+ * Access administrators (2026-12-12): who has a second factor, and removing a lost one once the person is made sure of
+ * (委員長: how is the administrator's call — in person, a video call, a message on LINE or Discord). Another
+ * administrator's is removed by a master only, one's own never here. The administrator's own password is asked each
+ * time; the member is told at their login e-mail (委員長), and the screen says when they have none.
  */
 export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => void }) {
   const [refresh, setRefresh] = useState(0);
@@ -37,9 +38,10 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
     if (!person) return;
     setBusy(true);
     setMessage(null);
-    void api('POST', '/api/auth/admin/mfa/remove', { account: person.account, password, confirmedInPerson: true })
-      .then(() => {
-        setMessage({ text: `${person.name} さんの2段階認証を解除しました。本人には、ログイン用メールがあれば知らせが届きます。本人に、設定 › 2段階認証 からもう一度登録してもらってください。`, error: false });
+    void api<MfaAdminRemoveResponse>('POST', '/api/auth/admin/mfa/remove', { account: person.account, password, confirmed: true })
+      .then((answer) => {
+        const notice = { sending: '本人のログイン用メールに知らせを送りました。', no_email: 'ログイン用メールが無いため、本人への知らせは送っていません（記録には残りました）。', off: 'このサーバーはメールを送れないため、本人への知らせは送っていません（記録には残りました）。' }[answer.notice];
+        setMessage({ text: `${person.name} さんの2段階認証を解除しました。${notice}本人に、設定 › 2段階認証 からもう一度登録してもらってください。`, error: false });
         setTarget(null);
         setChecked(false);
         setPassword('');
@@ -53,8 +55,8 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
   return (
     <section className="mfa-admin" aria-labelledby="mfa-admin-title" data-testid="mfa-admin">
       <h3 id="mfa-admin-title">2段階認証の解除</h3>
-      <p>パスキー・認証アプリ・予備のコードをすべて無くした委員の 2段階認証を解除します。解除する前に、必ず本人に会って（または Discord のビデオ通話で顔を見て）本人であることを確かめてください。メッセージだけの依頼では解除しないでください。</p>
-      <p className="hint">権限設定者・マスター管理者の分はマスター管理者だけが解除できます。自分の分はここでは解除できません。解除したことはログインの記録に残ります。</p>
+      <p>パスキー・認証アプリ・予備のコードをすべて無くした委員の 2段階認証を解除します。解除する前に、本人からの依頼であることを確かめてください。確かめ方（会う・ビデオ通話・LINE や Discord の連絡など）は、あなたが判断してください。なりすましの依頼で解除すると、パスワードだけで入れる状態になります。</p>
+      <p className="hint">解除すると、本人のログイン用メールに「いつ・だれ（の役割）が解除したか」の知らせが届きます。権限設定者・マスター管理者の分はマスター管理者だけが解除できます。自分の分はここでは解除できません。解除したことはログインの記録に残ります。</p>
       <LoadStatus loader={list} what="2段階認証の一覧" />
       {list.data && (
         <>
@@ -89,8 +91,13 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
               <h4>{person.name} さんの2段階認証を解除</h4>
               <label className="checkbox">
                 <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} required />
-                本人に会って（またはビデオ通話で顔を見て）本人であることを確かめました
+                本人からの依頼であることを確かめました
               </label>
+              {!person.hasLoginEmail && (
+                <p className="status warning" role="status">
+                  この委員にはログイン用メールが無いため、解除の知らせは届きません（解除はできます。記録には残ります）。本人には直接伝えてください。
+                </p>
+              )}
               <label>
                 あなたのパスワード
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required />

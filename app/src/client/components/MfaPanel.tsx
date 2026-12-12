@@ -328,7 +328,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
               {message.text}
             </p>
           )}
-          <p className="hint">2 段目をすべて無くしたとき（予備のコードも無いとき）は、委員会の権限設定者に会って解除してもらってください。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
+          <p className="hint">2 段目をすべて無くしたとき（予備のコードも無いとき）は、委員会の権限設定者に連絡し、本人であることを確かめてもらってから解除してもらってください（解除されたことはログイン用メールに届きます）。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
         </>
       )}
     </section>
