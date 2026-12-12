@@ -334,7 +334,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     }
   });
 
-  // Access administrators: who has a second factor, and removing a lost one after seeing the person.
+  // Access administrators: who has a second factor, and removing a lost one once the request is made sure to be the person's own.
   const adminView = (viewer: SessionIdentity): MfaAdminResponse => {
     const master = d.service.isMasterAccount(viewer.discordUserId);
     return {
@@ -368,7 +368,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
 
   app.post('/api/auth/admin/mfa/remove', async (request, reply) => {
     const body = adminRemoveBody.safeParse(request.body ?? {});
-    if (!body.success) return reply.code(400).send(fail('validation', '本人であることを確かめたことにチェックを入れ、あなたのパスワードを入力してください。'));
+    if (!body.success) return reply.code(400).send(fail('validation', '本人からの依頼であることを確かめたことにチェックを入れ、あなたのパスワードを入力してください。'));
     const token = d.requireToken(request, reply);
     if (!token) return reply;
     const identity = d.identityOf(request)!;

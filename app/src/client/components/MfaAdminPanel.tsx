@@ -40,8 +40,13 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
     setMessage(null);
     void api<MfaAdminRemoveResponse>('POST', '/api/auth/admin/mfa/remove', { account: person.account, password, confirmed: true })
       .then((answer) => {
-        const notice = { sending: '本人のログイン用メールに知らせを送りました。', no_email: 'ログイン用メールが無いため、本人への知らせは送っていません（記録には残りました）。', off: 'このサーバーはメールを送れないため、本人への知らせは送っていません（記録には残りました）。' }[answer.notice];
-        setMessage({ text: `${person.name} さんの2段階認証を解除しました。${notice}本人に、設定 › 2段階認証 からもう一度登録してもらってください。`, error: false });
+        const notice = {
+          sending: '本人のログイン用メールに知らせの送信を始めました（届かなかったときは、ログインの記録に「知らせのメールの送信に失敗」と出ます。そのときは本人に直接伝えてください）。',
+          no_email: 'ログイン用メールが無いため、本人への知らせは送っていません（記録には残りました）。本人に直接伝えてください。',
+          off: 'このサーバーはメールを送れないため、本人への知らせは送っていません（記録には残りました）。本人に直接伝えてください。',
+        }[answer.notice];
+        const next = answer.notice === 'no_email' ? 'もう一度登録するには、先にログイン用メールの登録が要ります（本人が 設定 › アカウント で、または権限設定者が 設定 › ログイン用メール で）。' : '本人に、設定 › 2段階認証 からもう一度登録してもらってください。';
+        setMessage({ text: `${person.name} さんの2段階認証を解除しました。${notice}${next}`, error: false });
         setTarget(null);
         setChecked(false);
         setPassword('');

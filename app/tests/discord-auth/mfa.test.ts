@@ -27,8 +27,8 @@ const outcome = async (p: Promise<unknown>) => {
   return 'OK';
 };
 
-async function ready(options: { email?: boolean } = {}) {
-  const ctx = setup({ emailLogin: true });
+async function ready(options: { email?: boolean; notices?: boolean } = {}) {
+  const ctx = setup({ emailLogin: true, emailNotice: options.notices ?? true });
   const chair = await register(ctx, CHAIR, '21110001');
   const member = await register(ctx, MEMBER, '21110002');
   if (options.email !== false) ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: MAIL }], true);
@@ -200,7 +200,7 @@ describe('the second factor', () => {
     expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, rp: RP }))).toBe('OK');
   });
 
-  it('is removed by an access administrator after seeing the person: masters only for administrators, never one\'s own', async () => {
+  it('is removed by an access administrator: masters only for administrators, never one\'s own', async () => {
     const { ctx, chair, member } = await ready();
     const other = await register(ctx, OTHER, '21110003');
     makeSetters(ctx, OTHER);
@@ -384,6 +384,13 @@ describe('the notice of a removal', () => {
     ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: '' }], true);
     expect(await ctx.service.adminRemoveMfa({ sessionToken: other.sessionToken, password: PASSWORD, account: 'iy-00000002' })).toEqual({ notice: 'no_email' });
     expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mfa_changed' && e.reason === 'notice_no_email' && e.account === 'iy-00000002')).toBe(true);
+  });
+
+  it('records that no notice could go when this server sends none', async () => {
+    const { ctx, chair, member } = await ready({ notices: false });
+    await enrollTotp(ctx, member.sessionToken);
+    expect(await ctx.service.adminRemoveMfa({ sessionToken: chair.sessionToken, password: PASSWORD, account: 'iy-00000002' })).toEqual({ notice: 'off' });
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mfa_changed' && e.reason === 'notice_off' && e.account === 'iy-00000002')).toBe(true);
   });
 
   it('records a notice that failed to send, without stopping the removal', async () => {

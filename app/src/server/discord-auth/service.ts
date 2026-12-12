@@ -102,7 +102,8 @@ export class AccountError extends Error {
 // - the card, the e-mail code and temporary staff sign in as before; screens that need it ask for it again (step-up);
 // - the first factor needs the password and a code sent to the login e-mail; further changes need the password and the
 //   current factor; `/register` (a password reset from Discord) never removes it;
-// - lost: an access administrator removes it after seeing the person (a master for another administrator's).
+// - lost: an access administrator removes it once sure the request is the person's own, by any means they judge right
+//   (a master for another administrator's); the person is told at their login e-mail.
 
 /** A password sign-in waiting for its second factor, and a passkey challenge: 5 minutes. */
 export const MFA_LOGIN_MS = 5 * 60_000;

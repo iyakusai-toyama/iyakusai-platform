@@ -11,8 +11,8 @@ import { SecondFactorForm } from './SecondFactorForm';
 /**
  * The member's own second factor (2026-12-12): passkeys first, an authenticator app as well, and backup codes. A
  * change starts with the password, then the proof — a code to the login e-mail for the first factor, the current
- * factor afterwards — and is open for 10 minutes. A lost one is removed by an access administrator after seeing the
- * person (no self-service way around it: /register does not remove it).
+ * factor afterwards — and is open for 10 minutes. A lost one is removed by an access administrator who made sure the
+ * request is the person's own (how is theirs to judge; no self-service way around it: /register does not remove it).
  */
 export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; onAvailable?: (ok: boolean) => void }) {
   const [refresh, setRefresh] = useState(0);
@@ -328,7 +328,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
               {message.text}
             </p>
           )}
-          <p className="hint">2 段目をすべて無くしたとき（予備のコードも無いとき）は、委員会の権限設定者に連絡し、本人であることを確かめてもらってから解除してもらってください（解除されたことはログイン用メールに届きます）。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
+          <p className="hint">2 段目をすべて無くしたとき（予備のコードも無いとき）は、委員会の権限設定者に連絡し、本人からの依頼であることを確かめてもらってから解除してもらってください（解除されたことはログイン用メールに届きます）。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
         </>
       )}
     </section>

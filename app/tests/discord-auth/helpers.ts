@@ -105,6 +105,8 @@ export function setup(
     hasher?: PasswordHasher;
     roster?: Record<string, string>;
     emailLogin?: boolean;
+    /** The notices of the second factor (default: with emailLogin); false: this server sends none. */
+    emailNotice?: boolean;
     /** Addresses refused as login e-mail (shared-email.ts); none: no address refused. */
     sharedLoginEmail?: SharedLoginEmailCheck;
     /** Where the table of roles and departments is saved (department-roles.json); none: the configuration's only. */
@@ -132,7 +134,7 @@ export function setup(
     rosterStudentId: (uid) => options.roster?.[uid] ?? null,
     audit,
     emailCode: options.emailLogin ? mail.send : null,
-    emailNotice: options.emailLogin ? mail.notice : null,
+    emailNotice: (options.emailNotice ?? options.emailLogin) ? mail.notice : null,
     ...(options.sharedLoginEmail ? { sharedLoginEmail: options.sharedLoginEmail } : {}),
     ...(options.departmentRolesFile ? { departmentRoles: new DepartmentRoleTable(options.departmentRolesFile, config.departmentRoleIds) } : {}),
     ...(options.authSettingsFile ? { authSettings: new AuthSettings(options.authSettingsFile, config) } : {}),
