@@ -174,9 +174,9 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   }
   out.unshift(...notices.slice(0, LIMITS.txs));
   out.push(...[...single, ...groups].slice(0, LIMITS.txs));
-  // 請求の入金・立替の返金 (A-2b): only when no transaction of the books already moves this money, and no confirmed
-  // deposit of the same bank line waits to be booked (it is the payment already).
-  if (single.length + groups.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line));
+  // 請求の入金・立替の返金 (A-2b): only when no transaction of the books already moves this money, no move between
+  // accounts is its other side, and no confirmed deposit of the same bank line waits to be booked (it is the payment).
+  if (single.length + groups.length + transfers.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line));
   out.push(...transfers.slice(0, LIMITS.txs));
 
   // 証憑: the same amount within the days
@@ -203,10 +203,13 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   // ルール (A-4b)
   for (const r of ruleSuggestions(ctx.store, line, sources.rules)) out.push({ kind: 'rule', source: 'rule', ...r });
 
-  // A set of claims adding up to the line is a guess: a line its 前例 or a rule already says what it is keeps those
-  // (and the row's 登録) instead (AI の案).
+  // A line its 前例 or a rule already says what it is (a fee that comes back each month) keeps that: a set of claims
+  // adding up to it is not offered, and a claim or an invoice found by its amount alone is offered but opened, not
+  // pressed from the row (an invoice in the payer's name still is) (AI の案).
   if (out.some((c) => c.kind === 'precedent' || c.kind === 'rule')) {
-    const kept = out.filter((c) => !(c.kind === 'claims' && c.claims.length > 1));
+    const kept = out
+      .filter((c) => !(c.kind === 'claims' && c.claims.length > 1))
+      .map((c) => (c.kind === 'claims' || (c.kind === 'invoice' && !c.reasons.includes('振込人の名前が一致')) ? { ...c, onePress: false } : c));
     out.length = 0;
     out.push(...kept);
   }

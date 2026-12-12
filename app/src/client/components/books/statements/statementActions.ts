@@ -85,8 +85,10 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
       await api('POST', `${BASE}/mark`, { ...one(line), note: action.note });
       return `${line.date} ${yen(line.amountYen)} の行を、帳簿に記帳済みとして片付けました。`;
     case 'invoice': {
-      const r = await api<{ number: string; invoiceNumber: string }>('POST', `${BASE}/match-invoice`, { ...one(line), invoiceId: action.invoiceId, invoiceVersion: action.invoiceVersion, categoryId: action.categoryId });
-      return `${line.date} ${yen(line.amountYen)} の行を請求 ${r.invoiceNumber} の入金として確定し、${r.number} を登録しました。`;
+      const r = await api<{ number: string; invoiceNumber: string; org: 'advanced' | 'reverted' | 'unchanged' | 'failed' }>('POST', `${BASE}/match-invoice`, { ...one(line), invoiceId: action.invoiceId, invoiceVersion: action.invoiceVersion, categoryId: action.categoryId });
+      // The organization's stage, in 入金確認's own words (DepositPane.tsx).
+      const org = r.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : r.org === 'failed' ? '団体の状態は変えられませんでした。団体の画面で確認してください。' : '';
+      return `${line.date} ${yen(line.amountYen)} の行を請求 ${r.invoiceNumber} の入金として確定し、${r.number} を登録しました。${org}`;
     }
     case 'claims': {
       const r = await api<{ paid: string[]; txs: { number: string }[] }>('POST', `${BASE}/match-claims`, { ...one(line), claims: action.claims });

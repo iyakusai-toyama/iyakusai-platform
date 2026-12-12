@@ -77,7 +77,9 @@ test('PC: 100 lines of the past — 90 matched in 2 presses with まとめて照
   const rows: [string, string, string, string][] = [];
   for (let i = 0; i < 100; i += 1) {
     const md = `10-${String((i % 28) + 2).padStart(2, '0')}`;
-    const amountYen = 10_007 + i * 13;
+    // Modest amounts no other spec uses (1,001〜1,298 円, about 115,000 円 in all): the books are shared with the specs
+    // after this one in the worker, and a common small amount would meet another spec's transaction a day off.
+    const amountYen = 1_001 + i * 3;
     rows.push([slash(md), `ｺﾞｳｾｲ${i}${RUN}`, '', String(amountYen)]);
     if (i >= 95) continue;
     const date = i < 90 ? day(md) : day(`10-${String((i % 28) + 1).padStart(2, '0')}`);

@@ -431,6 +431,43 @@ describe('one press only when the choice is plain (A-2b)', () => {
     expect(stateOf(d.demo.payments.invoice(invoice.id)!)).not.toBe('paid');
   });
 
+  it('offers no invoice to a line whose other side is a move between accounts', async () => {
+    const d = await demoApp();
+    const cash = idOf(d.books, '現金');
+    const first = d.demo.payments.openInvoices()[0]!;
+    d.demo.payments.createInvoice(
+      { orgId: first.org_id, number: '', amountYen: 30_000, issuedOn: '2026-09-01', dueOn: '2026-10-31', payerKana: 'ｺﾞｳｾｲ', memo: '' },
+      { name: first.org_name, nameKey: first.org_name_key, fiscalYear: first.fiscal_year },
+      'test-invoice-c6-0000002',
+      EDITOR,
+      T0,
+    );
+    // Cash put into the bank: registered as a move from 現金's statement line.
+    const cashCells = statementFrom(moneyBalance(d.ledger, cash, '2026-10-09'), [['2026/10/10', 'ｱｽﾞｹｲﾚ', -30_000]]);
+    const cashRows = rowsOf(cashCells);
+    const preview = await d.call(EDITOR, 'POST', `${BASE}/import`, { accountId: cash, dryRun: true, rows: cashRows });
+    expect((await d.call(EDITOR, 'POST', `${BASE}/import`, { accountId: cash, dryRun: false, rows: cashRows, planToken: preview.json.planToken })).status).toBe(200);
+    const cashLine = d.statements.linesOf(cash)[0]!;
+    expect((await d.call(EDITOR, 'POST', `${BASE}/register`, { items: [{ lineId: cashLine.id, expectedVersion: cashLine.version, otherAccountId: d.bank, counterparty: '', memo: '預け入れ', department: '' }] })).status).toBe(200);
+    const [line] = (await d.importInto(statementFrom(moneyBalance(d.ledger, d.bank, '2026-10-09'), [['2026/10/10', 'ｱｽﾞｹｲﾚ', 30_000]]))) as [StatementLineRow];
+    const kinds = (await d.candidatesOf(line)).candidates.map((x: { kind: string }) => x.kind);
+    expect(kinds).toContain('transfer');
+    expect(kinds).not.toContain('invoice');
+  });
+
+  it('opens rather than presses a claim found by its amount on a line its 前例 already names', async () => {
+    const d = await demoApp();
+    const [first] = (await d.importInto(statementFrom(moneyBalance(d.ledger, d.bank, '2026-10-09'), [['2026/10/10', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', -440]]))) as [StatementLineRow];
+    expect((await d.call(EDITOR, 'POST', `${BASE}/register`, { items: [{ lineId: first.id, expectedVersion: first.version, categoryId: idOf(d.books, '支払手数料'), counterparty: '合成銀行', memo: '', department: '' }] })).status).toBe(200);
+    await d.fileClaim(MEMBER, 440);
+    const lines = await d.importInto(statementFrom(moneyBalance(d.ledger, d.bank, '2026-10-11'), [['2026/10/12', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', -440]]));
+    const second = lines.find((l) => l.date === '2026-10-12')!;
+    const c = await d.candidatesOf(second);
+    expect(c.candidates.find((x: { kind: string }) => x.kind === 'claims')).toMatchObject({ onePress: false });
+    expect(c.candidates.some((x: { kind: string }) => x.kind === 'precedent')).toBe(true);
+    expect(c.draft.categoryId).toBe(idOf(d.books, '支払手数料'));
+  });
+
   it('refuses まとめて照合 when two lines name one transaction', async () => {
     const d = await demoApp();
     const made = await d.call(EDITOR, 'POST', '/api/books/ledger/tx', {
