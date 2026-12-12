@@ -242,7 +242,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
       <div className="pay-head">
         <div className="pane-title">
           <h2>帳簿</h2>
-          <span className="pane-sub">お金の出入り（単式）</span>
+          <span className="pane-sub">お金の出入り（取引）の一覧と記帳</span>
         </div>
         <div className="actions">
           <YearSelect
@@ -259,6 +259,10 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
           )}
         </div>
       </div>
+      {/* What a row is and what its 区分 mean (2026-12-13): 移動 and 付け替え are not 収入・支出. */}
+      <p className="hint ledger-tx-what" data-testid="ledger-tx-what">
+        1 件の取引が 1 行です。区分の「収入」「支出」は口座にお金が入った・出たもの、「移動」は口座から口座へ移したもの（預け入れ・引き出し）、「付け替え」はお金を動かさずに科目から科目へ金額を移したものです（移動と付け替えは、表の下の入金・出金の合計に入りません）。
+      </p>
       {!me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
       {data?.closedThrough && <p className="hint">{data.closedThrough} までは締めてあります。</p>}
       {notice?.error && (

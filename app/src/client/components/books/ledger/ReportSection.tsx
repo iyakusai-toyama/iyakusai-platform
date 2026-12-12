@@ -22,15 +22,17 @@ import './report-screens.css';
 // the screens never count. No 借方・貸方 here, but for the two views of the books to hand in (仕訳帳・総勘定元帳,
 // 2026-12-12, behind the switch 'double-entry'): they are the book as debit and credit, and say so. 財務レポート
 // (2026-12-12, behind the switch 'financial-report'): the year up to a day on one report to print or save as CSV.
+// Under the views' switch, one line on what the view shown is and what it is for (2026-12-13, 委員長「ぱっと見で
+// わかりづらい」): 未収・未払, 貸借対照表, 仕訳帳 and 総勘定元帳 are words of accounting a new 会計課 may not know.
 
 const VIEWS = [
-  { key: 'balances', label: '残高と予算' },
-  { key: 'cashbook', label: '出納帳' },
-  { key: 'open', label: '未収・未払' },
-  { key: 'sheet', label: '貸借対照表' },
-  { key: 'financial', label: '財務レポート', feature: FINANCIAL_REPORT_FEATURE },
-  { key: 'journal', label: '仕訳帳', feature: DOUBLE_ENTRY_FEATURE },
-  { key: 'general', label: '総勘定元帳', feature: DOUBLE_ENTRY_FEATURE },
+  { key: 'balances', label: '残高と予算', what: '口座ごとの帳簿の残高と、科目ごとの予算に対する実績（収入・支出）です。' },
+  { key: 'cashbook', label: '出納帳', what: '1 つの口座の出入りを、日付の順に残高つきで並べます（通帳と同じ形）。銀行の通帳や金庫と見比べるときに使います。' },
+  { key: 'open', label: '未収・未払', what: '収入・支出は決まったが、まだお金が動いていないものです。未収＝まだ受け取っていないお金、未払＝まだ払っていないお金（返金待ちの立替など）。お金が先に動いた前払・前受もここに出ます。' },
+  { key: 'sheet', label: '貸借対照表', what: 'ある日の終わりに、持っているもの（口座の残高・未収など）と、払う・返す予定のもの（未払・預り金など）と、その差（正味財産）を並べます。' },
+  { key: 'financial', label: '財務レポート', what: '役員会や決算に出す 1 本です（収支計算書・貸借対照表・月別の収支など）。印刷と CSV ができます。', feature: FINANCIAL_REPORT_FEATURE },
+  { key: 'journal', label: '仕訳帳', what: '監査・決算に出す帳簿です。取引を借方・貸方の形にして、日付の順に並べます。', feature: DOUBLE_ENTRY_FEATURE },
+  { key: 'general', label: '総勘定元帳', what: '監査・決算に出す帳簿です。科目ごとの出入りと残高を借方・貸方の形で並べます。まず科目の一覧、科目を押すとその科目の元帳です。', feature: DOUBLE_ENTRY_FEATURE },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 
@@ -77,6 +79,9 @@ export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: 
           </button>
         ))}
       </nav>
+      <p className="hint ledger-rep-what" data-testid="ledger-rep-what">
+        {shown.what}
+      </p>
       {view === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
       {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}

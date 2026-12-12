@@ -148,3 +148,5 @@
   .ledger-rep .ledger-rep-cashbook tfoot td.cb-change, .ledger-rep .ledger-rep-cashbook tfoot td.cb-balance { grid-area: auto; display: flex; justify-content: space-between; gap: 12px; }
   .ledger-rep .ledger-rep-cashbook tfoot td.cb-change::before, .ledger-rep .ledger-rep-cashbook tfoot td.cb-balance::before { content: attr(data-label); }
 }
+/* What the view shown is (2026-12-13): one line under the views' switch. */
+.ledger-rep-what { margin: 0 0 12px; max-width: 72ch; }

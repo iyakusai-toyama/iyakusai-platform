@@ -143,7 +143,20 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       p.payments && (
         <>
           <DepositsFlow current="payments" sections={p.sections} summary={p.summary} onSection={p.onSection} />
-          <AccountingView me={p.payments} year={p.year} onYear={p.onYear} currentYear={p.me.fiscalYear} title="入金確認" onChanged={p.onChanged} />
+          <AccountingView
+            me={p.payments}
+            year={p.year}
+            onYear={p.onYear}
+            currentYear={p.me.fiscalYear}
+            title="入金確認"
+            onChanged={p.onChanged}
+            // 明細から記帳 on (2026-12-13): the same statement can be taken in at 口座, and which is for what.
+            importNote={
+              p.me.bookMode === 'ledger' && switchedOn(p.me, 'statements')
+                ? '銀行の明細は「口座」でも取り込めます。口座では入金・出金の両方を帳簿と照らせ、請求額どおりの入金は口座の明細の行から確定できます。手数料が引かれた入金・一部だけの入金は、この画面で確定します。同じ銀行の行を両方で取り込んでも、帳簿に二重には入りません。'
+                : undefined
+            }
+          />
         </>
       ),
   },
