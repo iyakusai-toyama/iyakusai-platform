@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { yen } from '../../../../shared/books';
-import { differenceText, signedYen, STATEMENT_RECONCILE_STATE_LABELS, type StatementReconcileResponse, type StatementReconcileRun, type StatementReconcileState } from '../../../../shared/books-statements';
+import { differenceText, reconcileParts, signedYen, STATEMENT_RECONCILE_STATE_LABELS, type StatementReconcileResponse, type StatementReconcileRun, type StatementReconcileState } from '../../../../shared/books-statements';
 
 // 残高照合 (A-4a, 2026-12-12; 要件 v5 C): at the top of a bank account's statement, one line saying whether the
 // statement's balance and the book's agree day by day, and, opened, the days that differ — consecutive days of the same
 // difference as one row (a difference stays from the day it arose), newest first, with its parts (未処理の明細, 対象外の明細,
-// 明細と未照合の帳簿の取引, 説明のつかない差) and how much the unexplained part moved that day. A row's day opens that day's
-// lines below and the book's 出納帳 of the day (StatementsPanel). Read only: shown on a phone too.
+// 明細と結び付いていない帳簿の取引, 説明のつかない差) and how much the unexplained part moved that day. A row's day opens
+// that day's lines below and the book's 出納帳 of the day (StatementsPanel). Read only: shown on a phone too.
+// What it compares and what to do next (2026-12-13, 委員長「何と何を照合するのか、ユーザーが何をするのかが分からない」):
+// one line under the heading says the two balances it compares; the summary ends with the next step for its state.
 
 const BADGE: Record<StatementReconcileState, string> = { ok: 'paid', explained: 'partial', unexplained: 'short', unknown: '' };
 const REASONS = { no_balance: '明細に残高が無い日', order: 'その日の行の並びが残高とつながらない日' } as const;
@@ -14,6 +16,9 @@ const md = (day: string) => day.slice(5).replace('-', '/');
 
 /** A row's days in words: 2026-08-12, or 2026-08-12〜08-14（3 日）. */
 const daysText = (r: StatementReconcileRun) => (r.days > 1 ? `${r.from}〜${r.to.slice(r.from.slice(0, 4) === r.to.slice(0, 4) ? 5 : 0)}（${r.days} 日）` : r.from);
+
+/** A difference (明細 − 帳簿) in words, the way round said: 銀行の明細が 1,000円 多い. */
+export const diffWords = (diffYen: number) => (diffYen === 0 ? '差なし' : `銀行の明細が ${yen(Math.abs(diffYen))} ${diffYen > 0 ? '多い' : '少ない'}`);
 
 /** The rows of 残高照合's list: the days that differ or cannot be compared, newest first. */
 export const reconcileRows = (data: StatementReconcileResponse) => data.runs.filter((r) => r.state !== 'ok').reverse();
@@ -25,13 +30,23 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
   const compared = c.ok + c.explained + c.unexplained;
   const last = data.last;
 
-  let summary: { cls: string; text: string } | null = null;
+  // The summary, and what to do next (none when every day agrees).
+  let summary: { cls: string; text: string; next?: string } | null = null;
   if (!data.from) {
     if (data.beforeBook > 0) summary = { cls: 'info', text: '明細の日付が帳簿の始まり（期首の前の日）より前なので、帳簿の残高と照らせません。' };
-  } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。' };
+  } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。', next: '残高の列がある CSV を取り込むと、日ごとに比べられます。' };
   else if (c.unexplained > 0)
-    summary = { cls: 'warning', text: `照らした ${compared} 日のうち、説明のつかない差のある日が ${c.unexplained} 日あります。${last ? `${md(last.date)} は${differenceText(last)}。` : ''}` };
-  else if (c.explained > 0) summary = { cls: 'info', text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。どれも、未処理・対象外の明細と、明細と未照合の帳簿の取引で説明がつきます（内訳は一覧で見られます）。` };
+    summary = {
+      cls: 'warning',
+      text: `照らした ${compared} 日のうち、説明のつかない差のある日が ${c.unexplained} 日あります。${last ? `${md(last.date)} は${diffWords(last.diffYen)}（${reconcileParts(last).join('・')}）。` : ''}`,
+      next: '「差のある日を見る」で「説明のつかない差」のいちばん古い日を開き、その日の明細と帳簿（出納帳）を見比べて、帳簿の入れ忘れや金額の違いを探してください。',
+    };
+  else if (c.explained > 0)
+    summary = {
+      cls: 'info',
+      text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。どれも、未処理・対象外の明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
+      next: last && last.open > 0 ? '下の「未処理」の行を片付けると（照合・登録）、この差は小さくなります。' : undefined,
+    };
   else summary = { cls: 'ok', text: `照らした ${compared} 日（${data.from}〜${data.to}）は、毎日、明細の残高と帳簿の残高が一致しています。` };
   if (!summary) return null;
   const notes = [c.unknown > 0 ? `比べられない日が ${c.unknown} 日あります（明細に残高が無い、またはその日の行の並びが残高とつながらない）。` : '', data.beforeBook > 0 && data.from ? `帳簿の始まりより前の明細 ${data.beforeBook} 日は照らしていません。` : ''].filter(Boolean);
@@ -39,7 +54,12 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
   return (
     <section className="stmt-rec" aria-labelledby="stmt-rec-head" data-testid="stmt-rec">
       <div className="stmt-rec-head">
-        <h4 id="stmt-rec-head">残高照合</h4>
+        <div>
+          <h4 id="stmt-rec-head">残高照合</h4>
+          <p className="stmt-rec-what" data-testid="stmt-rec-what">
+            銀行の明細の残高と、帳簿の残高を日ごとに比べます。
+          </p>
+        </div>
         {rows.length > 0 && (
           <button type="button" className="secondary" aria-expanded={open} aria-controls="stmt-rec-list" onClick={() => setOpen((o) => !o)} data-testid="stmt-rec-toggle">
             {open ? '差のある日を閉じる' : `差のある日を見る（${rows.length}）`}
@@ -48,6 +68,12 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
       </div>
       <p className={`status ${summary.cls}`} data-testid="stmt-rec-summary">
         {summary.text}
+        {summary.next && (
+          <span className="stmt-rec-next" data-testid="stmt-rec-next">
+            <strong>次に：</strong>
+            {summary.next}
+          </span>
+        )}
       </p>
       {notes.length > 0 && <p className="hint">{notes.join('')}</p>}
       {open && rows.length > 0 && (
@@ -67,7 +93,7 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
                   対象外の明細
                 </th>
                 <th scope="col" className="num stmt-wide-only">
-                  明細と未照合の取引
+                  明細と結び付いていない帳簿の取引
                 </th>
                 <th scope="col" className="num">
                   説明のつかない差
@@ -116,5 +142,5 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
 /** The day chosen in 残高照合, in words, above its lines. */
 export function reconcileDayText(data: StatementReconcileResponse | undefined, day: string): string {
   const f = data?.runs.find((r) => r.from === day)?.first;
-  return f ? `明細の残高 ${yen(f.statementYen)}・帳簿の残高 ${yen(f.bookYen)}・${differenceText(f)}` : '';
+  return f ? `銀行の明細の残高 ${yen(f.statementYen)}・帳簿の残高 ${yen(f.bookYen)}（${diffWords(f.diffYen)}）・${differenceText(f)}` : '';
 }

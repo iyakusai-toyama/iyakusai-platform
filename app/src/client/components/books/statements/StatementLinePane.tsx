@@ -17,6 +17,8 @@ import { candidateText, dayInJapan, excludeLines, markYayoi, registerDraft, rest
 // 明細のルール (A-4b): 「次から同じ摘要は、この科目を候補にする」 above the form adds a rule once the line is registered
 // (the 摘要 as it is, money in or out, every account, with the 科目・相手先・部局 registered). A rule that cannot be added
 // (one of the same 摘要 is there already…) is said after the registration, which stays.
+// Under 候補 (2026-12-13): what 照合 does and what the buttons that fill the form do, so that pressing one is not taken
+// for the registration.
 
 export interface PaneOutcome {
   text: string;
@@ -188,6 +190,11 @@ export function StatementLinePane({
           {!line.conflict && (
             <section className="stmt-cands" aria-labelledby="stmt-cands-head">
               <h4 id="stmt-cands-head">候補</h4>
+              {cands && cands.candidates.length > 0 && canEdit && !closed && (
+                <p className="hint stmt-cands-what stmt-pc-only" data-testid="stmt-cands-what">
+                  この行に当たりそうなものです。「照合」は帳簿にもうあるものと結び付けます（新しく記帳しません）。「フォームに入力」「この証憑を使う」は、下のフォームの空いている欄に入れるだけで、登録はフォームの［登録する］で行います。
+                </p>
+              )}
               {!cands || cands.candidates.length === 0 ? (
                 <p className="hint" data-testid="stmt-cands-none">
                   候補はありません。下のフォームで登録してください。

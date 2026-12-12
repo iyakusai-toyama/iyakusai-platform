@@ -274,7 +274,7 @@ export function AccountingView({
       <div className="pay-head">
         <div className="pane-title">
           <h2>{title}</h2>
-          <span className="pane-sub">請求と銀行の入金を照らし合わせます</span>
+          <span className="pane-sub">銀行に入ったお金が、どの請求の支払いかを結び付けて確定します</span>
         </div>
         <div className="actions">
           <label className="pay-year">

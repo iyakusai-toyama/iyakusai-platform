@@ -32,3 +32,12 @@
   .money-accounts-go { font-size: 1.1rem; }
   .money-accounts-go-text { display: none; }
 }
+
+/* The card's big figure with its name (2026-12-13): 帳簿の残高 over the amount, so it is not read as the bank's. */
+.money-accounts-figure { display: grid; gap: 0; margin-top: 2px; }
+.money-accounts-figure .money-accounts-k { font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) {
+  /* The one-line card (name, figure, ›): the figure at the right. A card with a statement keeps it at the left. */
+  .money-accounts-card > a .money-accounts-figure { justify-items: end; margin-top: 0; }
+  .money-accounts-figure .money-accounts-k { font-size: 12px; }
+}
