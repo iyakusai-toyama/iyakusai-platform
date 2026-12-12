@@ -13,13 +13,14 @@ import type { LedgerStore } from './store.js';
 //   days differ it is two, 発生 on the 発生日 (科目／つなぎ) and 決済 on the 日付 (つなぎ／口座), through the account that
 //   holds what is owed in between (未払金・未収入金・前払金・前受金, 立替金 for an advance): the halves of the export to 弥生
 //   (yayoi-ledger/halves.ts), all of them, whatever 弥生 has already;
-// - a 移動 and a 付け替え are one journal;
+// - a 移動 and a 付け替え are one journal; so is money held for others (預り金・仮受金, a 負債 used as the 科目 of a
+//   収入 or a 支出 on its own day: 口座／預り金 when it comes in, 預り金／口座 when it is handed over);
 // - what is left of a live item (未収・未払) is one journal on its 発生日 (科目／つなぎ): it arose and no money moved yet.
 //   A payment turns that much of the item into a transaction with the same 発生日, so the two never count twice.
-// So on any day the money accounts are 出納帳's balances, the accounts in between together are 貸借対照表's 未収＋前払−
-// 未払−前受 (its 正味財産 less the money), and a year's 科目 are 残高と予算's figures. An account that is neither money
-// nor income or spending (the accounts in between; a 科目 of 負債 such as 預り金, should the book take one) is carried
-// from year to year and is no part of the 収支. The ledgers below take their balances before the period from
+// So on any day the money accounts are 出納帳's balances, the accounts in between and 預り金・仮受金 together are
+// 貸借対照表's 未収＋前払−未払−前受−預り (its 正味財産 less the money), and a year's 科目 are 残高と予算's figures. An
+// account that is neither money nor income or spending (the accounts in between, 預り金・仮受金) is carried from year
+// to year and is no part of the 収支. The ledgers below take their balances before the period from
 // read.ts where it has them, and say where they differ from it (nowhere, unless something is wrong).
 // The journals are made again each time: once an item is paid, its row gives way to the payment's 発生 row. They are
 // not the 弥生 journals of the same transactions (弥生 has some of them whole, from before the switch).
@@ -254,11 +255,11 @@ export function generalLedger(ledger: LedgerStore, entries: readonly DoubleEntry
   for (const [id, book] of actual) {
     if (book !== 0) differences.push({ title: sideInfo({ key: id, account: ledger.account(id), bridge: null }).title, hereYen: 0, bookYen: book });
   }
-  // Everything of 貸借対照表 that is not money (未収＋前払−未払−前受 today): taken as 正味財産 − the money, so that a
-  // line the balance sheet gains later (預り金・仮受金) is checked here without a change.
+  // Everything of 貸借対照表 that is not money (未収＋前払−未払−前受−預り): taken as 正味財産 − the money, so that a
+  // line the balance sheet gains (預り, 2026-12-12) is checked here without a change.
   const end = balanceSheet(ledger, to);
   const bookListsYen = end.netYen - end.moneyYen;
-  if (listsYen !== bookListsYen) differences.push({ title: '口座のほかの資産と負債（未収・未払・前払・前受など）の合計', hereYen: listsYen, bookYen: bookListsYen });
+  if (listsYen !== bookListsYen) differences.push({ title: '口座のほかの資産と負債（未収・未払・前払・前受・預り）の合計', hereYen: listsYen, bookYen: bookListsYen });
 
   // 正味財産 before the period: the day before, with the 期首 of the accounts that start inside the period.
   const before = addDays(from, -1);
