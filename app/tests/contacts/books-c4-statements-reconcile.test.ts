@@ -162,6 +162,41 @@ describe('残高照合 (A-4a)', () => {
     expect(await d.card()).toMatchObject({ date: '2026-08-12', statementYen: 716_560, bookYen: 716_560, diffYen: 0, unexplainedYen: 0 });
   });
 
+  it('reads a file that lists the newest line first (GMO’s export of 2026-12) as the same statement, oldest first within a day', async () => {
+    const d = await demoApp();
+    const base = moneyBalance(d.ledger, d.bank, '2026-08-09');
+    const oldestFirst = statementFrom(base, [
+      ['2026/08/10', 'ﾌﾘｺﾐ ｺﾞｳｾｲｴｲ', 10_000],
+      ['2026/08/10', 'ｺﾞｳｾｲ ｼｮｳｼﾞ', -30_000],
+      ['2026/08/10', 'ﾌﾘｺﾐ ｺﾞｳｾｲﾋﾞｰ', 12_000],
+      ['2026/08/12', 'ﾌﾘｺﾐﾃｽｳﾘｮｳ', -440],
+    ]);
+    // The same lines, the file's order turned round (newest first), as the bank gave it in 2026-12.
+    await d.importInto(d.bank, [...oldestFirst].reverse());
+    const r = await d.reconcile();
+    expect(r.counts).toEqual({ ok: 0, explained: 3, unexplained: 0, unknown: 0 });
+    expect(runOn(r, '2026-08-10').first).toMatchObject({ statementYen: 717_000, bookYen: 725_000, diffYen: -8_000 });
+    expect(r.last).toMatchObject({ date: '2026-08-12', statementYen: 716_560 });
+    expect(await d.card()).toEqual(r.last);
+    // The lines are kept as the file had them (its line numbers), and read oldest first within each day.
+    const lines = d.statements.linesOf(d.bank);
+    expect(lines.map((l) => l.balanceYen)).toEqual([735_000, 705_000, 717_000, 716_560]);
+    expect(lines.map((l) => l.line)).toEqual([5, 4, 3, 2]);
+  });
+
+  it('tells which way a one-day file runs from its balances', async () => {
+    const d = await demoApp();
+    const base = moneyBalance(d.ledger, d.bank, '2026-08-09');
+    const day = statementFrom(base, [
+      ['2026/08/10', 'ﾌﾘｺﾐ ｺﾞｳｾｲｴｲ', 10_000],
+      ['2026/08/10', 'ｺﾞｳｾｲ ｼｮｳｼﾞ', -30_000],
+    ]);
+    await d.importInto(d.bank, [...day].reverse());
+    const r = await d.reconcile();
+    expect(r.last).toMatchObject({ date: '2026-08-10', statementYen: 705_000 });
+    expect(d.statements.linesOf(d.bank).map((l) => l.balanceYen)).toEqual([735_000, 705_000]);
+  });
+
   it('does not compare a day whose lines do not follow one another (a split day taken back and imported again), nor one without a balance', async () => {
     const d = await demoApp();
     const base = moneyBalance(d.ledger, d.bank, '2026-08-09');

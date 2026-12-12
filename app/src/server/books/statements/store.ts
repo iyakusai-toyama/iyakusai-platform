@@ -81,8 +81,14 @@ const lineOf = (r: Raw): StatementLineRow => ({
   removedAt: str(r.removed_at),
 });
 
-/** The bank's order within a day: the imports in the order they were made, then the line in the file. */
+/**
+ * The days in order, and within a day the imports in the order they were made, then the line in the file. A file that
+ * lists the newest line first is turned the other way within each day by inBankOrder (below), so a day's last line is
+ * always its latest (the balance at its end).
+ */
 const ORDER = 'ORDER BY l.date, i.at, l.import_id, l.line, l.id';
+
+const signed = (r: Raw) => (String(r.direction) === 'in' ? 1 : -1) * Number(r.amount_yen);
 const LIVE = 'l.removed_at IS NULL';
 const CHUNK = 500;
 
@@ -134,6 +140,48 @@ export class StatementsStore {
     return r ? lineOf(r) : null;
   }
 
+  /**
+   * The imports whose file lists the newest line first (2026-12-12). GMO's 入出金明細 comes both ways: the export of
+   * 2026-08 was oldest first, that of 2026-12 newest first (both read from the real files, their order only). Told by
+   * the days of the file's first and last lines; when they are one day, by which way the balances follow on (the line
+   * after the first one adds its amount to the first one's balance: oldest first; the other way round: newest first).
+   * Neither said (one line, or no balance): oldest first, as before.
+   */
+  private newestFirst(importIds: Iterable<string>): Set<string> {
+    const out = new Set<string>();
+    const rowsOf = this.db.prepare('SELECT line, date, direction, amount_yen, balance_yen FROM stmt_lines WHERE import_id=? ORDER BY line, id');
+    for (const id of new Set(importIds)) {
+      const rows = rowsOf.all(id) as Raw[];
+      if (rows.length < 2) continue;
+      const first = String(rows[0]!.date);
+      const last = String(rows[rows.length - 1]!.date);
+      if (first !== last) {
+        if (first > last) out.add(id);
+        continue;
+      }
+      const [a, b] = [rows[0]!, rows[1]!];
+      if (a.balance_yen === null || a.balance_yen === undefined || b.balance_yen === null || b.balance_yen === undefined) continue;
+      if (Number(b.balance_yen) === Number(a.balance_yen) + signed(b)) continue;
+      if (Number(a.balance_yen) === Number(b.balance_yen) + signed(a)) out.add(id);
+    }
+    return out;
+  }
+
+  /** Rows in ORDER, with the lines of a newest-first import turned round within each of its days (oldest first). */
+  private inBankOrder(rows: StatementLineRow[]): StatementLineRow[] {
+    const flip = this.newestFirst(rows.map((r) => r.importId));
+    if (flip.size === 0) return rows;
+    const out: StatementLineRow[] = [];
+    for (let i = 0; i < rows.length; ) {
+      let j = i;
+      while (j < rows.length && rows[j]!.date === rows[i]!.date && rows[j]!.importId === rows[i]!.importId) j += 1;
+      const day = rows.slice(i, j);
+      out.push(...(flip.has(rows[i]!.importId) ? day.reverse() : day));
+      i = j;
+    }
+    return out;
+  }
+
   /** An account's lines (not taken back), oldest first; with days, those between them. */
   linesOf(accountId: string, range: { from?: string; to?: string } = {}): StatementLineRow[] {
     const where = ['l.account_id=?', LIVE];
@@ -147,17 +195,17 @@ export class StatementsStore {
       params.push(range.to);
     }
     const sql = `SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE ${where.join(' AND ')} ${ORDER}`;
-    return (this.db.prepare(sql).all(...params) as Raw[]).map(lineOf);
+    return this.inBankOrder((this.db.prepare(sql).all(...params) as Raw[]).map(lineOf));
   }
 
   /** Every line not taken back (the overview's counts). */
   liveLines(): StatementLineRow[] {
-    return (this.db.prepare(`SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE ${LIVE} ${ORDER}`).all() as Raw[]).map(lineOf);
+    return this.inBankOrder((this.db.prepare(`SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE ${LIVE} ${ORDER}`).all() as Raw[]).map(lineOf));
   }
 
   /** The lines of an import (not taken back). */
   linesOfImport(importId: string): StatementLineRow[] {
-    return (this.db.prepare(`SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE l.import_id=? AND ${LIVE} ${ORDER}`).all(importId) as Raw[]).map(lineOf);
+    return this.inBankOrder((this.db.prepare(`SELECT l.* FROM stmt_lines l LEFT JOIN stmt_imports i ON i.id=l.import_id WHERE l.import_id=? AND ${LIVE} ${ORDER}`).all(importId) as Raw[]).map(lineOf));
   }
 
   /** The keys of the account's lines (not taken back), by their key without the occurrence. */
