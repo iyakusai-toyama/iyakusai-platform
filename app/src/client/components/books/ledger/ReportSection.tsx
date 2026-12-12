@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type { BooksMe } from '../../../../shared/books';
 import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
+import { FINANCIAL_REPORT_FEATURE } from '../../../../shared/books-financial-report';
 import { YearSelect } from '../common';
 import { CashbookPane } from './CashbookPane';
+import { FinancialReportPane } from './FinancialReportPane';
 import { GeneralLedgerPane } from './GeneralLedgerPane';
 import { JournalPane } from './JournalPane';
 import { ReportBalances } from './ReportBalances';
@@ -18,13 +20,15 @@ import './report-screens.css';
 // Each account's starting balance and the day the books are closed through (期首と締め) moved to 設定 on 2026-12-11.
 // One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with ledger/read.ts only;
 // the screens never count. No 借方・貸方 here, but for the two views of the books to hand in (仕訳帳・総勘定元帳,
-// 2026-12-12, behind the switch 'double-entry'): they are the book as debit and credit, and say so.
+// 2026-12-12, behind the switch 'double-entry'): they are the book as debit and credit, and say so. 財務レポート
+// (2026-12-12, behind the switch 'financial-report'): the year up to a day on one report to print or save as CSV.
 
 const VIEWS = [
   { key: 'balances', label: '残高と予算' },
   { key: 'cashbook', label: '出納帳' },
   { key: 'open', label: '未収・未払' },
   { key: 'sheet', label: '貸借対照表' },
+  { key: 'financial', label: '財務レポート', feature: FINANCIAL_REPORT_FEATURE },
   { key: 'journal', label: '仕訳帳', feature: DOUBLE_ENTRY_FEATURE },
   { key: 'general', label: '総勘定元帳', feature: DOUBLE_ENTRY_FEATURE },
 ] as const;
@@ -77,6 +81,7 @@ export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: 
       {view === 'cashbook' && <CashbookPane key={year} year={year} />}
       {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
       {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
+      {view === 'financial' && <FinancialReportPane key={year} year={year} />}
       {view === 'journal' && <JournalPane key={year} year={year} />}
       {view === 'general' && <GeneralLedgerPane key={year} year={year} />}
     </div>
