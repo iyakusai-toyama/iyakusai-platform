@@ -18,6 +18,10 @@ const KIND: Record<LoginEventKind, string> = {
   email_code_failed: 'メールのログインコードの失敗',
   email_login_ok: 'メールでログイン成功',
   login_email_changed: 'ログイン用メールの変更',
+  mfa_asked: '2 段目の確認を求めた',
+  mfa_failed: '2 段目の誤り',
+  mfa_ok: '2 段目の確認',
+  mfa_changed: '2 段目の変更',
 };
 
 const REASON: Record<string, string> = {
@@ -36,11 +40,23 @@ const REASON: Record<string, string> = {
   cleared: '削除した',
   self_set: '本人が変更',
   own_email: '本人のアドレスの確認',
+  mfa: '2 段目（パスキー・認証アプリ）',
+  passkey: 'パスキー',
+  backup_code: '予備のコード',
+  mfa_setup: '2 段目の登録の確認',
+  totp_added: '認証アプリを追加',
+  passkey_added: 'パスキーを追加',
+  totp_removed: '認証アプリを削除',
+  passkey_removed: 'パスキーを削除',
+  mfa_cleared: '2 段目をすべて削除',
+  backup_codes: '予備のコードを作り直し',
+  removed_by_admin: '権限設定者が解除',
+  removed_other: 'ほかの委員の 2 段目を解除',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };
 
-const FAILURE_KINDS = new Set<LoginEventKind>(['login_failed', 'login_blocked', 'password_failed', 'register_failed', 'register_blocked', 'email_code_failed']);
+const FAILURE_KINDS = new Set<LoginEventKind>(['login_failed', 'login_blocked', 'password_failed', 'register_failed', 'register_blocked', 'email_code_failed', 'mfa_failed']);
 
 /** Access administrators: each account's sign-in record and the sign-in log, to look into failed sign-ins. */
 export function LoginActivityPanel() {

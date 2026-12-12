@@ -36,7 +36,7 @@ import type { RentalRuntime } from './rental/routes.js';
 import { RentalStore } from './rental/store.js';
 import { LoginAudit } from './discord-auth/audit.js';
 import { createBotHostClients } from './discord-auth/bot-host.js';
-import { emailCodeSender } from './discord-auth/email-code.js';
+import { emailCodeSender, emailNoticeSender } from './discord-auth/email-code.js';
 import { sharedLoginEmailCheck } from './discord-auth/shared-email.js';
 import type { DiscordAuthRuntime } from './discord-auth/http.js';
 import { DepartmentRoleTable } from './discord-auth/department-roles.js';
@@ -198,16 +198,16 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // the app sends (config.ts checked that the mailbox is one the server sends from).
     const send = config.mailbox?.send;
     const fromMailbox = config.emailLogin ? config.mailbox?.mailboxes.find((m) => m.id === config.emailLogin!.mailboxId) : undefined;
-    const emailCode =
-      send && fromMailbox
-        ? emailCodeSender({ transport: smtpTransport({ ...send.smtp, ehloHost: config.auth.publicHost }), from: { name: send.fromName, address: fromMailbox.address } })
-        : null;
+    const codeTransport = send && fromMailbox ? smtpTransport({ ...send.smtp, ehloHost: config.auth.publicHost }) : null;
+    const emailCode = codeTransport && send && fromMailbox ? emailCodeSender({ transport: codeTransport, from: { name: send.fromName, address: fromMailbox.address } }) : null;
+    // Notices that a member's second factor changed (2026-12-12): the same way and the same mark as the codes.
+    const emailNotice = codeTransport && send && fromMailbox ? emailNoticeSender({ transport: codeTransport, from: { name: send.fromName, address: fromMailbox.address } }) : null;
     // The committee's own mailboxes and groups are refused as new login e-mail addresses (2026-12-11, shared-email.ts).
     const sharedLoginEmail = sharedLoginEmailCheck(config.mailbox);
     // Discord role -> department (2026-12-07): department-roles.json next to the account file once a master saved it on
     // the settings screen, else the configuration's departmentRoleIds (also while that file cannot be read; the screen says why).
     const departmentRoles = DepartmentRoleTable.besideAccounts(d.stateFile, d.departmentRoleIds);
-    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, departmentRoles, authSettings, sharedLoginEmail });
+    const service = new DiscordAccountService({ config: d, store: accountStore, member: clients.member, deliver: clients.deliver, rosterStudentId: (uid) => studentIds.studentIdOf(uid), audit, emailCode, emailNotice, departmentRoles, authSettings, sharedLoginEmail });
     // A request of `cli.js restore-master` (nobody could open the settings any more) is carried out before anyone is served.
     applyRestoreMasterRequest({ stateFile: d.stateFile, service });
     // Real names (2026-12-07): member-names.json next to the account file once a master saved one on the settings screen,

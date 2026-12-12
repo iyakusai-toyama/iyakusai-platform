@@ -15,6 +15,8 @@ import { LoginActivityPanel } from './LoginActivityPanel';
 import { LoginEmailPanel } from './LoginEmailPanel';
 import { MailAccessPanel } from './MailAccessPanel';
 import { MemberNamesPanel } from './MemberNamesPanel';
+import { MfaAdminPanel } from './MfaAdminPanel';
+import { MfaPanel } from './MfaPanel';
 import { RegistrationSettingsPanel } from './RegistrationSettingsPanel';
 import { RentalAccessPanel } from './RentalAccessPanel';
 import { RolloverPanel } from './rollover/RolloverPanel';
@@ -41,7 +43,7 @@ import { partHelp } from './settingsHelp';
  * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
  * long for an access administrator, with five lists of every member one after another.
  */
-export const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'featureconfig', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'login', 'system', 'watch', 'update', 'claude', 'bank', 'rollover', 'directory'] as const;
+export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'featureconfig', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'mfaadmin', 'login', 'system', 'watch', 'update', 'claude', 'bank', 'rollover', 'directory'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function parseSettingsSection(value: string | undefined): SettingsSection | null {
@@ -133,6 +135,8 @@ export function SettingsView({
 
   const parts: Part[] = [
     { key: 'account', group: 'self', label: 'アカウント', body: <AccountSection session={session} user={user} tasks={tasks} onChanged={onChanged} /> },
+    // 2段階認証 (2026-12-12): committee members with the Discord login; temporary staff and a server from before are answered 403/404 and it leaves the list.
+    ...(discord ? [{ key: 'mfa', group: 'self', label: '2段階認証', body: <MfaPanel onChanged={onChanged} onAvailable={report('mfa')} />, listedWhenKnown: true } as Part] : []),
     // The card login messages and the card writer say 「設定 → 委員カード」: the same name here.
     ...(discord ? [{ key: 'card', group: 'self', label: '委員カード', body: <CardSettingsPanel admin={admin} onChanged={onChanged} /> } as Part] : []),
     { key: 'theme', group: 'self', label: '画面の色', body: <ThemeSection /> },
@@ -171,6 +175,8 @@ export function SettingsView({
           { key: 'dayof', group: 'ops', label: '当日の欄', body: <DayOfSettingsPanel onAvailable={report('dayof')} /> },
           // Login e-mail addresses (2026-11-30): a server from before answers 404 and the part leaves the list.
           ...(discord ? [{ key: 'loginmail', group: 'ops', label: 'ログイン用メール', body: <LoginEmailPanel onAvailable={report('loginmail')} /> } as Part] : []),
+          // 2段階認証の解除 (2026-12-12): a lost second factor, removed after seeing the person; a server from before answers 404.
+          ...(discord ? [{ key: 'mfaadmin', group: 'ops', label: '2段階認証の解除', body: <MfaAdminPanel onAvailable={report('mfaadmin')} />, listedWhenKnown: true } as Part] : []),
           ...(discord ? [{ key: 'login', group: 'ops', label: 'ログインの記録', body: <LoginActivityPanel /> } as Part] : []),
         ] as Part[])
       : []),

@@ -61,7 +61,57 @@ export interface Account {
   /** When and by whom (Discord user ID) the address was last set or removed. */
   loginEmailSetAt?: number | null;
   loginEmailSetBy?: string | null;
+  // The second factor (2026-12-12; absent in older files, read as none, and kept as they are by older versions).
+  /** Times of wrong second factors in the last 24 hours (cleared only when one passes). */
+  mfaFailures?: number[];
+  /** Passkeys, an authenticator app and backup codes; null or absent: none. At least one passkey or the app when set. */
+  mfa?: AccountMfa | null;
 }
+
+/** A passkey of an account (WebAuthn credential): its public key, never a secret. */
+export interface MfaPasskey {
+  /** Credential ID, base64url. */
+  id: string;
+  /** SubjectPublicKeyInfo, DER, base64url. */
+  publicKey: string;
+  /** COSE algorithm: -7 ES256, -257 RS256, -8 EdDSA. */
+  alg: number;
+  signCount: number;
+  /** A synced passkey (the authenticator may copy it to the person's other devices). */
+  backupEligible: boolean;
+  transports: string[];
+  label: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+/** A browser where the second factor was passed at a password sign-in: not asked again there until `expiresAt`. */
+export interface MfaRememberedDevice {
+  /** Digest of the device cookie's secret (with the account). */
+  hash: string;
+  /** The account's version when remembered: a password change or reset forgets every device. */
+  version: number;
+  expiresAt: number;
+}
+
+export interface AccountMfa {
+  /** The WebAuthn user handle of this account: random, base64url, never the Discord ID or the student ID. */
+  userHandle: string;
+  /** The authenticator app (TOTP): its secret sealed with the pepper (mfa/secrets.ts) and the last step used. */
+  totp: { secret: string; createdAt: number; lastStep: number } | null;
+  passkeys: MfaPasskey[];
+  /** Digests of the backup codes not used yet. */
+  backupCodes: string[];
+  backupCodesAt: number | null;
+  /** When the first factor of this set was added. */
+  enrolledAt: number;
+  devices: MfaRememberedDevice[];
+}
+
+/** How the second factor was last passed on a session (RFC 8176 values): a passkey (hwk / swk) or a one-time code. */
+export type MfaMethod = 'hwk' | 'swk' | 'otp';
+export const MFA_MAX_PASSKEYS = 10;
+export const MFA_MAX_DEVICES = 10;
 
 /** How a session started when not with the login ID: a code sent to the login e-mail, or that address and the password. */
 export type SessionVia = 'email_code' | 'email_password';
@@ -78,6 +128,12 @@ export interface Session {
   deviceId?: string;
   /** Absent in existing password sessions. Card sessions start with zero. */
   passwordAt?: number;
+  /**
+   * When the second factor was last passed on this session (2026-12-12), and how. Absent: not passed here (also on a
+   * remembered device, where it was not asked). Older versions keep these as they are.
+   */
+  mfaAt?: number;
+  mfaMethod?: MfaMethod;
   discordUserId: string;
   version: number;
   createdAt: number;
@@ -172,6 +228,8 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     }
     if (a.loginEmailSetAt !== undefined && a.loginEmailSetAt !== null && !Number.isSafeInteger(a.loginEmailSetAt)) fail();
     if (a.loginEmailSetBy !== undefined && a.loginEmailSetBy !== null && !SNOWFLAKE.test(a.loginEmailSetBy)) fail();
+    if (a.mfa !== undefined && a.mfa !== null && (!validMfa(a.mfa) || isTemporaryStaffAccount(a))) fail();
+    if (a.mfaFailures !== undefined && (!Array.isArray(a.mfaFailures) || a.mfaFailures.some((t) => !Number.isSafeInteger(t)))) fail();
     loginIds.add(a.initialLoginId);
     if (a.studentId) studentIds.add(a.studentId);
   }
@@ -183,9 +241,31 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (!DIGEST.test(hash) || !(SNOWFLAKE.test(session.discordUserId) || (isTemporaryStaffId(session.discordUserId) && isTemporaryStaffAccount(s.accounts[session.discordUserId]))) || !Number.isSafeInteger(session.expiresAt) || !Number.isSafeInteger(session.version)) fail();
     if (session.previousLoginAt !== undefined && session.previousLoginAt !== null && !Number.isSafeInteger(session.previousLoginAt)) fail();
     if (session.failedBefore !== undefined && (!Number.isSafeInteger(session.failedBefore) || session.failedBefore < 0)) fail();
+    if (session.mfaAt !== undefined && (!Number.isSafeInteger(session.mfaAt) || session.mfaAt <= 0 || !['hwk', 'swk', 'otp'].includes(session.mfaMethod ?? ''))) fail();
+    if (session.mfaAt === undefined && session.mfaMethod !== undefined) fail();
   }
   for (const [hash, expiresAt] of Object.entries(s.issuerNonces)) if (!DIGEST.test(hash) || !Number.isSafeInteger(expiresAt)) fail();
   if (s.accessManagers !== undefined && !validAccessManagers(s.accessManagers)) fail();
+}
+
+const B64URL_ID = /^[A-Za-z0-9_-]{16,1400}$/;
+const SEALED = /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{8,200}\.[A-Za-z0-9_-]{22}$/;
+
+function validMfa(m: AccountMfa): boolean {
+  const time = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+  if (!m || typeof m !== 'object' || typeof m.userHandle !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(m.userHandle) || !time(m.enrolledAt)) return false;
+  if (m.totp !== null && (!m.totp || typeof m.totp.secret !== 'string' || !SEALED.test(m.totp.secret) || !time(m.totp.createdAt) || !time(m.totp.lastStep))) return false;
+  if (!Array.isArray(m.passkeys) || m.passkeys.length > MFA_MAX_PASSKEYS || new Set(m.passkeys.map((p) => p?.id)).size !== m.passkeys.length) return false;
+  for (const p of m.passkeys) {
+    if (!p || typeof p.id !== 'string' || !B64URL_ID.test(p.id) || typeof p.publicKey !== 'string' || !B64URL_ID.test(p.publicKey) || ![-7, -257, -8].includes(p.alg)) return false;
+    if (!Number.isSafeInteger(p.signCount) || p.signCount < 0 || p.signCount > 0xffffffff || typeof p.backupEligible !== 'boolean' || !Array.isArray(p.transports) || p.transports.some((t) => typeof t !== 'string')) return false;
+    if (typeof p.label !== 'string' || p.label.length > 80 || !time(p.createdAt) || (p.lastUsedAt !== null && !time(p.lastUsedAt))) return false;
+  }
+  // A set with no factor left is removed whole (null), so none here means a broken file.
+  if (m.totp === null && m.passkeys.length === 0) return false;
+  if (!Array.isArray(m.backupCodes) || m.backupCodes.length > 20 || m.backupCodes.some((c) => !DIGEST.test(c)) || (m.backupCodesAt !== null && !time(m.backupCodesAt))) return false;
+  if (!Array.isArray(m.devices) || m.devices.length > MFA_MAX_DEVICES || m.devices.some((d) => !d || !DIGEST.test(d.hash) || !Number.isSafeInteger(d.version) || !time(d.expiresAt))) return false;
+  return true;
 }
 
 function validAccessManagers(m: AccessManagers): boolean {

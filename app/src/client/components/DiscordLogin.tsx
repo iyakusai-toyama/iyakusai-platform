@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, EmailCodeResponse } from '../../shared/api';
+import type { MfaLoginRequired, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email';
 
 /** The server sends an account at most one code mail a minute: asking again sooner would only replace the code. */
 const RESEND_GAP_MS = 60_000;
 import { api, toFailure } from '../api';
 import { CardReaderLogin } from './CardLogin';
+import { SecondFactorForm } from './SecondFactorForm';
+import './mfa.css';
 
 /**
  * Sign-in with the student ID and password, and first registration with the code that the Bot sends by
@@ -25,6 +28,8 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
   const [studentId, setStudentId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The password was right and the account asks for its second factor (2026-12-12): the next step, in this browser.
+  const [mfa, setMfa] = useState<MfaLoginRequired['mfa'] | null>(null);
   const { minLength, maxLength } = session.passwordPolicy;
 
   async function run(action: () => Promise<void>) {
@@ -59,7 +64,12 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
   const submitLogin = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      await api('POST', '/api/auth/login', { loginId: loginId.trim(), password });
+      const answer = await api<{ ok: true } | MfaLoginRequired>('POST', '/api/auth/login', { loginId: loginId.trim(), password });
+      if ('mfa' in answer) {
+        setPassword('');
+        setMfa(answer.mfa);
+        return;
+      }
       done();
     });
   };
@@ -70,10 +80,47 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
   const submitRegister = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      await api('POST', '/api/auth/register', { initialLoginId: initialLoginId.trim().toLowerCase(), code: code.trim(), studentId: studentId.trim(), password });
+      const answer = await api<{ ok: true } | MfaLoginRequired>('POST', '/api/auth/register', { initialLoginId: initialLoginId.trim().toLowerCase(), code: code.trim(), studentId: studentId.trim(), password });
+      // A password reset by /register keeps the second factor: it is asked here too.
+      if ('mfa' in answer) {
+        setPassword('');
+        setConfirmation('');
+        setMfa(answer.mfa);
+        return;
+      }
       done();
     });
   };
+
+  if (mfa) {
+    const finish = async (factor: SecondFactorInput) => {
+      await api('POST', '/api/auth/mfa/login', { challengeId: mfa.challengeId, factor });
+      setMfa(null);
+      done();
+    };
+    return (
+      <main className="login account-login" data-testid="discord-login">
+        <div className="account-form">
+          <SecondFactorForm
+            title="2段階認証"
+            methods={mfa.methods}
+            passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/login/passkey', { challengeId: mfa.challengeId })).passkey}
+            onFactor={finish}
+            testId="login-second-factor"
+            intro={<p className="hint">パスワードを確認しました。登録したパスキーか認証アプリで、本人であることを確かめてください。確かめたこのブラウザでは、30 日間は 2 段目を求めません。</p>}
+            footer={
+              <>
+                <p className="hint">パスキーも認証アプリも予備のコードも使えないときは、委員会の権限設定者に会って、2段目を解除してもらってください。</p>
+                <button type="button" className="secondary" onClick={() => { setMfa(null); setError(null); }}>
+                  ログインへ戻る
+                </button>
+              </>
+            }
+          />
+        </div>
+      </main>
+    );
+  }
 
   if (mode === 'email') return <EmailCodeLogin initialEmail={looksLikeEmail(loginId) ? loginId.trim() : ''} onBack={() => switchTo('login')} onLoggedIn={done} />;
 
