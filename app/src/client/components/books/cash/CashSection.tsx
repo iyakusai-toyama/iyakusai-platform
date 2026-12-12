@@ -65,6 +65,9 @@ export function CashSection({ year, onChanged }: { me: BooksMe; year: number; on
       <h3 id="cash-head" className="cash-head">
         現金
       </h3>
+      <p className="hint cash-lead" data-testid="cash-lead">
+        金庫の現金の出し入れを「出し入れ」で登録し、「実査」で金庫の現金を数えて帳簿の残高と比べます。
+      </p>
       <nav className="cash-tabs" aria-label="現金の画面">
         {views.map((v) => (
           <button key={v.key} type="button" aria-pressed={current === v.key} onClick={() => choose(v.key)} data-testid={`cash-tab-${v.key}`}>

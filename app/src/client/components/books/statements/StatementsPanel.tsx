@@ -30,8 +30,61 @@ import './statements.css';
 // a line is dealt with, the next 未処理 one opens. On a phone the list is read only (the lines are dealt with on a PC).
 // Above the lines, 残高照合 (A-4a, StatementsReconcile): a day of it shows that day's lines only, with the balances and
 // a link to the book's 出納帳 of the day.
+// Above the 未処理 lines (2026-12-13, 委員長「ユーザーが何をするのかぱっと見でわかりづらい」): what each of the row's
+// buttons does (StatementsLegend), and, folded, what the candidates' tags mean. The words stay as decided (照合・登録・対象外,
+// 見直し_v1 §10); what they do is said beside them.
 
 type Tab = StatementLineState | 'all';
+
+/** What the row's buttons do, and the candidates' tags (folded), above the 未処理 lines. */
+const BUTTONS: readonly [name: string, what: string][] = [
+  ['照合', '帳簿にもうある取引・請求・立替と結び付けます（新しく記帳しません）'],
+  ['登録', 'この行から帳簿に新しく記帳します（科目は前例・ルールのとおり）'],
+  ['開く', '右に開いて、候補を選ぶか、フォームで記帳します'],
+  ['対象外', '帳簿に入れない行にします（「対象外」から未処理に戻せます）'],
+];
+const TAGS: readonly [source: keyof typeof STATEMENT_CANDIDATE_SOURCE_LABELS, what: string][] = [
+  ['match', '帳簿にある同じお金の取引、確定した請求の入金、立替の返金、口座の移動の相手側'],
+  ['filebox', '金額と日付の近い、未処理の証憑（領収書・請求書）'],
+  ['precedent', '前に同じ摘要の行を登録したときの科目・相手先・部局'],
+  ['rule', '設定の「明細のルール」で決めた科目'],
+  ['notice', '「入金から記帳」で記帳済みかもしれない行。行のボタンが「記帳済みにする」なら、新しく記帳せずに片付けます（二重に記帳しないため）'],
+];
+
+function StatementsLegend({ canEdit }: { canEdit: boolean }) {
+  if (!canEdit) return <p className="hint stmt-legend-view">未処理の行は、「会計の確定」の人がパソコンの画面で 1 行ずつ帳簿と結び付けます。</p>;
+  return (
+    <div className="stmt-legend" data-testid="stmt-legend">
+      <p className="hint stmt-phone-note">未処理の行は、パソコンの画面で 1 行ずつ帳簿と結び付けます。</p>
+      <div className="stmt-pc-only">
+        <p className="stmt-legend-lead">
+          <strong>未処理の行を 1 行ずつ片付けます。</strong>行のボタンは次のとおりです。
+        </p>
+        <dl className="stmt-legend-list">
+          {BUTTONS.map(([name, what]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <details className="stmt-legend-tags">
+          <summary>「候補」の札の意味</summary>
+          <dl className="stmt-legend-list">
+            {TAGS.map(([source, what]) => (
+              <div key={source}>
+                <dt>
+                  <span className={`pay-badge stmt-tag stmt-tag-${source}`}>{STATEMENT_CANDIDATE_SOURCE_LABELS[source]}</span>
+                </dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </div>
+    </div>
+  );
+}
 type Pane = { kind: 'none' } | { kind: 'line'; id: string } | { kind: 'import' };
 
 export function StatementsPanel({
@@ -255,6 +308,7 @@ export function StatementsPanel({
         ))}
       </div>
       <LoadStatus loader={loader} what="明細" />
+      {data && tab === 'open' && counts.open > 0 && <StatementsLegend canEdit={me.canEdit} />}
 
       <div className={`pay-body ledger-tx-tabled ${pane.kind !== 'none' ? 'has-detail ledger-tx-forming' : ''}`}>
         <div className="pay-list">

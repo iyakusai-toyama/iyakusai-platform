@@ -77,8 +77,13 @@ export interface BooksSectionDef {
    * groups.
    */
   group?: BooksGroup;
-  /** One line on what the screen is for (the hover text on its tab). */
+  /** One line on what the screen is for (the hover text on its tab, and its card on やること). */
   description?: string;
+  /**
+   * The line when it depends on what is switched on (2026-12-13): 口座 says 明細 only while 明細から記帳 is on. Read
+   * once when the sections are listed; it takes the place of `description`.
+   */
+  describe?: (me: BooksMe) => string;
   /**
    * A step of another tab's work (2026-12-11): the key of the tab it is shown under. It has no tab of its own; that tab
    * is the current one while it is shown, and carries its count. Absent: a tab of its own. E.g. 入金から記帳 is the
@@ -113,7 +118,16 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     visible: (me) => me.canView,
     render: (p) => <TodoSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summaryState} sections={p.sections.filter((s) => s.key !== 'todo')} groups={inGroups} onSection={p.onSection} onChanged={p.onChanged} />,
   },
-  { key: 'accounts', label: '口座', mode: 'ledger', group: 'work', description: '口座（銀行・現金）ごとの残高を見て、現金の出し入れと実査をします。', visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
+  {
+    key: 'accounts',
+    label: '口座',
+    mode: 'ledger',
+    group: 'work',
+    describe: (me) =>
+      switchedOn(me, 'statements')
+        ? '銀行の明細を取り込んで 1 行ずつ帳簿と結び付け、帳簿の残高を銀行と合わせます。現金の出し入れと実査（金庫の現金を数える）もここです。'
+        : '口座（銀行・現金）ごとの帳簿の残高を見て、現金の出し入れと実査（金庫の現金を数える）をします。',
+    visible: (me) => me.canView, count: (s) => s.sectionCounts.cash ?? 0, countMeaning: '確認待ちの現金の出し入れ', countLabel: '確認待ち', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} /> },
   // 明細から記帳 (2026-12-12, A-3): a step of 口座 (no tab of its own) — 口座's tab carries its 未処理 count, and
   // やること links #/books/statements, which opens 口座 at the statement.
   { key: 'statements', label: '明細', mode: 'ledger', feature: 'statements', tab: 'accounts', group: 'work', description: '銀行の明細を取り込み、1 行ずつ帳簿に登録・照合します。', visible: (me) => me.canView, count: (s) => s.sectionCounts.statements ?? 0, countMeaning: '未処理の明細', countLabel: '未処理', render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} focus="statements" /> },
@@ -123,7 +137,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     key: 'payments',
     label: '請求',
     group: 'work',
-    description: '協賛・出店料などの請求と銀行の入金を照らし合わせ、確定した入金を帳簿に登録します。',
+    description: '協賛・出店料などの請求に、銀行に入ったお金を結び付けて入金を確定し、帳簿に登録します。',
     visible: (me, payments) => me.canView && payments?.canView === true,
     render: (p) =>
       p.payments && (
@@ -284,7 +298,9 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
     );
   }
   const who = me.data;
-  const available = inGroups(BOOKS_SECTIONS.filter((s) => (!s.mode || s.mode === who.bookMode) && s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature)))).flatMap((g) => g.sections);
+  const available = inGroups(BOOKS_SECTIONS.filter((s) => (!s.mode || s.mode === who.bookMode) && s.visible(who, payments) && (!s.feature || switchedOn(who, s.feature))))
+    .flatMap((g) => g.sections)
+    .map((s) => (s.describe ? { ...s, description: s.describe(who) } : s));
   // The accounting section starts at やること (2026-12-05; it was 帳簿), every other member at 立替精算.
   const home = available.some((s) => s.key === 'todo') ? 'todo' : available.some((s) => s.key === 'ledger') ? 'ledger' : 'claims';
   const current: BooksSection = section && available.some((s) => s.key === section) ? section : home;

@@ -71,6 +71,7 @@
 .cash-tools label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; max-width: 360px; }
 /* 現金 under 口座's cards (2026-12-11): its heading, a little apart from the cards. */
 .cash .cash-head { margin-top: 8px; font-size: 1.1rem; }
+.cash .cash-lead { margin: 0 0 8px; }
 .cash-accounts { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .cash-accounts legend { font-size: 14px; font-weight: 700; padding: 0; }
 

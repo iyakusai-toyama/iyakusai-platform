@@ -83,6 +83,9 @@
 .stmt-rec-head h4 { margin: 0; font-size: 15px; }
 .stmt-rec-head button { min-height: 44px; }
 .stmt-rec .status, .stmt-rec .hint { margin: 0; }
+/* What 残高照合 compares, under its name, and the summary's next step on a line of its own (2026-12-13). */
+.stmt-rec-what { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.stmt-rec-next { display: block; margin-top: 4px; }
 .stmt-rec-scroll { max-height: 26rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .books-table.stmt-rec-table { max-width: none; margin: 0; }
 .stmt-rec-table td { vertical-align: top; }
@@ -118,3 +121,17 @@
 
 /* 注意 (A-2b): a candidate that warns the money is very likely in the books already (§4 注意＝黄). */
 .stmt-tag-notice { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line, var(--amber)); }
+
+/* What the row's buttons do and what the tags mean, above the 未処理 lines (2026-12-13). On a PC only (the buttons are
+   there only); a phone and a member without 会計の確定 read one line. */
+.stmt-legend { margin: 0 0 10px; }
+.stmt-legend-lead { margin: 0 0 4px; font-size: 14px; }
+.stmt-legend-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 2px 20px; margin: 0; font-size: 14px; }
+.stmt-legend-list > div { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.stmt-legend-list dt { font-weight: 700; }
+.stmt-legend-list dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.stmt-legend-tags { margin-top: 4px; font-size: 14px; }
+.stmt-legend-tags summary { display: inline-flex; align-items: center; min-height: 32px; color: var(--blue); cursor: pointer; }
+.stmt-legend-tags .stmt-legend-list { margin-top: 4px; }
+.stmt-legend-view { margin: 0 0 10px; }
+.stmt-cands-what { margin: 0 0 6px; }

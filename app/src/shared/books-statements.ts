@@ -216,7 +216,7 @@ export function reconcileParts(d: StatementReconcileDay): string[] {
   return [
     d.openYen !== 0 ? `未処理の明細 ${d.open} 件 ${signedYen(d.openYen)}` : '',
     d.excludedYen !== 0 ? `対象外の明細 ${d.excluded} 件 ${signedYen(d.excludedYen)}` : '',
-    d.bookOnlyYen !== 0 ? `明細と未照合の帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
+    d.bookOnlyYen !== 0 ? `明細と結び付いていない帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
     d.unexplainedYen !== 0 ? `説明のつかない差 ${signedYen(d.unexplainedYen)}` : '',
   ].filter(Boolean);
 }
