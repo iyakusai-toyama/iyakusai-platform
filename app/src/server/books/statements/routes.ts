@@ -22,9 +22,10 @@ import { PAYMENT_LIMITS } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { CashStore } from '../cash/store.js';
-import { bookMode, lineKey, lineLinks, LedgerStore, moneyBalance } from '../ledger/index.js';
+import { bookMode, lineKey, lineLinks, LedgerStore } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
 import { openStatements, STATEMENTS_FEATURE } from './access.js';
+import { bookStarts, linesByAccount, reconcileAccount } from './reconcile.js';
 import { lineStatuses, type LineStatus } from './state.js';
 import { StatementsStore, type NewStatementLine, type StatementLineRow } from './store.js';
 
@@ -227,22 +228,23 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const { ledger } = open(request, 'viewer');
     const lines = statements.liveLines();
     const statuses = lineStatuses(ledger, statements, lines);
-    type Entry = { counts: Record<StatementLineState, number>; firstDate: string | null; lastDate: string | null; lastBalance: { date: string; balanceYen: number } | null };
+    type Entry = { counts: Record<StatementLineState, number>; firstDate: string | null; lastDate: string | null };
     const byAccount = new Map<string, Entry>();
     const doneByImport = new Set<string>();
-    // Oldest first (the bank's order): the last line with a balance is the statement's balance.
     for (const l of lines) {
       const status = statuses.get(l.id)!;
-      const entry: Entry = byAccount.get(l.accountId) ?? { counts: emptyCounts(), firstDate: null, lastDate: null, lastBalance: null };
+      const entry: Entry = byAccount.get(l.accountId) ?? { counts: emptyCounts(), firstDate: null, lastDate: null };
       entry.counts[status.state] += 1;
       if (entry.firstDate === null || l.date < entry.firstDate) entry.firstDate = l.date;
       if (entry.lastDate === null || l.date > entry.lastDate) entry.lastDate = l.date;
-      if (l.balanceYen !== null) entry.lastBalance = { date: l.date, balanceYen: l.balanceYen };
       byAccount.set(l.accountId, entry);
       if (l.excludedAt || status.own) doneByImport.add(l.importId);
     }
     const cashIds = new Set(new CashStore(ctx.store).cashAccountIds());
     const lastImport = statements.lastImportAt();
+    // The card's 差: the last day 残高照合 compares (reconcile.ts), so the card and the list never disagree.
+    const accountLines = linesByAccount(lines);
+    const startOf = bookStarts(ledger);
     const accounts: StatementAccountView[] = ctx.store
       .accounts()
       .filter((a) => a.money === 1 && (a.active === 1 || byAccount.has(a.id)))
@@ -257,7 +259,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
           lastDate: entry?.lastDate ?? null,
           lastImportAt: lastImport.get(a.id) ?? null,
           cash: cashIds.has(a.id),
-          statementBalance: entry?.lastBalance ? { ...entry.lastBalance, bookYen: moneyBalance(ledger, a.id, entry.lastBalance.date) } : null,
+          statementBalance: accountLines.has(a.id) ? ctx.checked(() => reconcileAccount({ ledger, accountId: a.id, lines: accountLines.get(a.id)!, statuses, start: startOf(a.id) }).last) : null,
         };
       });
     const imports: StatementImportView[] = statements.imports(STATEMENT_LIMITS.imports).map((i) => ({

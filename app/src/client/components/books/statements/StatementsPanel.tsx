@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
-import { STATEMENT_CANDIDATE_SOURCE_LABELS, STATEMENT_LINE_STATE_LABELS, type StatementAccountView, type StatementCandidatesResponse, type StatementImportView, type StatementLinesResponse, type StatementLineState, type StatementLineView } from '../../../../shared/books-statements';
+import {
+  STATEMENT_CANDIDATE_SOURCE_LABELS,
+  STATEMENT_LINE_STATE_LABELS,
+  type StatementAccountView,
+  type StatementCandidatesResponse,
+  type StatementImportView,
+  type StatementLinesResponse,
+  type StatementLineState,
+  type StatementLineView,
+  type StatementReconcileResponse,
+} from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -8,6 +18,7 @@ import { failureOf } from '../common';
 import { candidateText, excludeLines, register, registeredText, registerText, rowAction, runRowAction } from './statementActions';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
+import { reconcileDayText, StatementsReconcile } from './StatementsReconcile';
 import './statements.css';
 
 // 口座 › a bank account's statement (A-3, 2026-12-12, 見直し_v1 §5.3 (a)・docs/ui-guidelines.md §11): the lines by
@@ -16,6 +27,8 @@ import './statements.css';
 // in one press, 登録 when the 前例 or a rule gives the 科目, else 開く), and 対象外. Checked rows are registered or set
 // aside together. A row opens at the right: the line, every candidate and 帳簿's entry form (StatementLinePane). After
 // a line is dealt with, the next 未処理 one opens. On a phone the list is read only (the lines are dealt with on a PC).
+// Above the lines, 残高照合 (A-4a, StatementsReconcile): a day of it shows that day's lines only, with the balances and
+// a link to the book's 出納帳 of the day.
 
 type Tab = StatementLineState | 'all';
 type Pane = { kind: 'none' } | { kind: 'line'; id: string } | { kind: 'import' };
@@ -27,6 +40,7 @@ export function StatementsPanel({
   me,
   closedThrough,
   onChanged,
+  onCashbook,
 }: {
   account: StatementAccountView;
   accounts: AccountView[];
@@ -35,6 +49,8 @@ export function StatementsPanel({
   closedThrough: string | null;
   /** After a write: the cards, the counts and the summary are read again. */
   onChanged: () => void;
+  /** Opens レポート › 出納帳 of this account at a day (残高照合). */
+  onCashbook?: (day: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>('open');
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
@@ -42,6 +58,8 @@ export function StatementsPanel({
   const [notice, setNotice] = useState<{ text: string; error: string | null } | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
+  /** A day chosen in 残高照合: only its lines are shown. */
+  const [day, setDay] = useState<string | null>(null);
   const fileboxOn = (me.features as Record<string, boolean> | undefined)?.filebox === true;
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -49,11 +67,12 @@ export function StatementsPanel({
     async (signal: AbortSignal) => {
       void refresh;
       const id = encodeURIComponent(account.accountId);
-      const [lines, cands] = await Promise.all([
+      const [lines, cands, reconcile] = await Promise.all([
         api<StatementLinesResponse>('GET', `/api/books/ledger/statements/lines?accountId=${id}&state=all`, undefined, signal),
         api<StatementCandidatesResponse>('GET', `/api/books/ledger/statements/candidates?accountId=${id}`, undefined, signal),
+        api<StatementReconcileResponse>('GET', `/api/books/ledger/statements/reconcile?accountId=${id}`, undefined, signal),
       ]);
-      return { lines, cands };
+      return { lines, cands, reconcile };
     },
     [account.accountId, refresh],
   );
@@ -61,7 +80,7 @@ export function StatementsPanel({
   const data = loader.data;
   const byLine = useMemo(() => new Map((data?.cands.lines ?? []).map((c) => [c.lineId, c])), [data]);
   const lines = useMemo(() => data?.lines.lines ?? [], [data]);
-  const shown = tab === 'all' ? lines : lines.filter((l) => l.state === tab);
+  const shown = lines.filter((l) => (tab === 'all' || l.state === tab) && (day === null || l.date === day));
   const counts = data?.lines.counts ?? { open: 0, booked: 0, excluded: 0 };
   const opened = pane.kind === 'line' ? (lines.find((l) => l.id === pane.id) ?? null) : null;
   const titleOf = (id: string | null) => accounts.find((a) => a.id === id)?.title ?? '';
@@ -175,6 +194,19 @@ export function StatementsPanel({
         </p>
       )}
 
+      {data && (
+        <StatementsReconcile
+          data={data.reconcile}
+          day={day}
+          onDay={(d) => {
+            setDay(d);
+            setTab('all');
+            setChecked(new Set());
+            if (pane.kind === 'line') setPane({ kind: 'none' });
+          }}
+        />
+      )}
+
       <div className="pay-tabs filter-chips" role="group" aria-label="明細の状態">
         {(['open', 'booked', 'excluded', 'all'] as const).map((t) => (
           <button
@@ -197,6 +229,33 @@ export function StatementsPanel({
 
       <div className={`pay-body ledger-tx-tabled ${pane.kind !== 'none' ? 'has-detail ledger-tx-forming' : ''}`}>
         <div className="pay-list">
+          {day && (
+            <div className="stmt-day" role="group" aria-label="残高照合で選んだ日" data-testid="stmt-day">
+              <p>
+                <strong>{`${day} の明細`}</strong>
+                {reconcileDayText(data?.reconcile, day) && <span>{`：${reconcileDayText(data?.reconcile, day)}`}</span>}
+              </p>
+              <div className="actions">
+                {onCashbook && (
+                  <a
+                    href="#/books/reports"
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                      e.preventDefault();
+                      onCashbook(day);
+                    }}
+                    data-testid="stmt-day-cashbook"
+                  >
+                    この日の出納帳を見る ›
+                  </a>
+                )}
+                <button type="button" className="secondary" onClick={() => setDay(null)} data-testid="stmt-day-clear">
+                  すべての日を表示
+                </button>
+              </div>
+              {data && shown.length === 0 && <p className="hint">この日の明細の行はありません（帳簿だけが動いた日、または前の日の残高のまま）。</p>}
+            </div>
+          )}
           {data && lines.length === 0 && (
             <p className="hint" data-testid="stmt-empty">
               {me.canEdit ? 'まだ明細がありません。ネットバンキングで入出金明細を CSV で保存して、「明細を取り込む」から取り込んでください。' : 'まだ明細がありません。'}
@@ -207,7 +266,7 @@ export function StatementsPanel({
               {`この口座は ${account.lastDate ?? ''} まで片付いています。`}
             </p>
           )}
-          {data && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '' : STATEMENT_LINE_STATE_LABELS[tab]}の行はありません。`}</p>}
+          {data && !day && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '' : STATEMENT_LINE_STATE_LABELS[tab]}の行はありません。`}</p>}
           {checkable && checkedLines.length > 0 && (
             <div className="stmt-bulk stmt-pc-only" role="group" aria-label="選んだ行" data-testid="stmt-bulk">
               <span>{`${checkedLines.length} 件を選択中`}</span>

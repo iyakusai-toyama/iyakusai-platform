@@ -3,6 +3,7 @@
 // Synthetic data only in tests; no personal data in this file.
 // The design: _目録/設計/会計の使いやすさ見直し_20261211/見直し_v1.md §5.3 (a) (the committee's drive).
 
+import { yen } from './books.js';
 import { PAYMENT_LIMITS, parseStatementAmount, readStatementRow, type StatementRowInput } from './payments.js';
 
 /**
@@ -158,10 +159,103 @@ export interface StatementAccountView {
   /** A cash account (現金出納帳's): its money is counted at the safe, not read from a bank statement. */
   cash: boolean;
   /**
-   * The statement's balance on its last line with one (明細の残高), and the book's balance at the end of that day
-   * (ledger/read.ts moneyBalance): their difference is what is not in the books yet, or not the same (A-3, 2026-12-12).
+   * The last day 残高照合 compares (A-4, 2026-12-12: the statement's last day, when its balance is known): the
+   * statement's balance at the end of the day (明細の残高), the book's (ledger/read.ts), and their difference split as
+   * 残高照合 splits it. null: no day can be compared (no balance column, or only days before the book).
    */
-  statementBalance: { date: string; balanceYen: number; bookYen: number } | null;
+  statementBalance: StatementReconcileDay | null;
+}
+
+// ---- 残高照合 (A-4a) -----------------------------------------------------------------------------------
+
+/**
+ * One day of an account compared (残高照合, A-4a, 2026-12-12; 要件 v5 C「口座ごとに、明細の残高と帳簿の残高を日ごとに
+ * 照らし、ずれた日を出す」), at the end of the day. The difference is split (AI の案):
+ * - linesYen: the statement's lines up to the day that no book transaction is tied to — 未処理 (with a conflict too)
+ *   and 対象外 — money in − out: in the bank, not (yet) in the books;
+ * - bookOnlyYen: the book's transactions of the account from the statement's first day up to the day that are tied to
+ *   no bank line, as their part in the difference (−(in − out)): in the books, not (yet) tied to the bank's lines
+ *   (並走中, a transaction put in by hand or from 弥生 before its line is matched). A line and its transaction both
+ *   waiting for 照合 cancel out here;
+ * - unexplainedYen: what neither accounts for (a transaction booked twice, a wrong amount or day, a missing 期首…).
+ */
+export interface StatementReconcileDay {
+  date: string;
+  /** The statement's balance at the end of the day: the day's last line's (the bank's order), or the day before's. */
+  statementYen: number;
+  /** The book's balance of the account at the end of the day (ledger/read.ts). */
+  bookYen: number;
+  /** statementYen − bookYen. */
+  diffYen: number;
+  linesYen: number;
+  /** How many lines linesYen counts. */
+  lines: number;
+  bookOnlyYen: number;
+  /** How many transactions bookOnlyYen counts. */
+  bookOnly: number;
+  /** diffYen − linesYen − bookOnlyYen. */
+  unexplainedYen: number;
+}
+
+/** A day compared: 一致 (no difference), 説明がつく差 (all of it explained), 説明のつかない差, or not comparable. */
+export const STATEMENT_RECONCILE_STATES = ['ok', 'explained', 'unexplained', 'unknown'] as const;
+export type StatementReconcileState = (typeof STATEMENT_RECONCILE_STATES)[number];
+export const STATEMENT_RECONCILE_STATE_LABELS: Record<StatementReconcileState, string> = { ok: '一致', explained: '説明がつく差', unexplained: '説明のつかない差', unknown: '比べられない日' };
+
+/** An amount with its sign: +1,000円, −440円. */
+export const signedYen = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${yen(Math.abs(n))}`;
+
+/** The words of a compared day's parts (those not 0), the same on the screens and in 月の締め (AI の案). */
+export function reconcileParts(d: StatementReconcileDay): string[] {
+  return [
+    d.linesYen !== 0 ? `未処理・対象外の明細 ${d.lines} 件 ${signedYen(d.linesYen)}` : '',
+    d.bookOnlyYen !== 0 ? `明細と未照合の帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
+    d.unexplainedYen !== 0 ? `説明のつかない差 ${signedYen(d.unexplainedYen)}` : '',
+  ].filter(Boolean);
+}
+
+/** A compared day's difference in words: 差 +1,000円（未処理・対象外の明細 1 件 +1,000円）. */
+export function differenceText(d: StatementReconcileDay): string {
+  const parts = reconcileParts(d);
+  return `差 ${signedYen(d.diffYen)}${parts.length > 0 ? `（${parts.join('・')}）` : ''}`;
+}
+
+/** Why a day cannot be compared: its last line has no balance, or its lines do not follow one another (AI の案). */
+export type StatementReconcileUnknown = 'no_balance' | 'order';
+
+/**
+ * Consecutive days of the same state, the same difference and the same unexplained part (a difference stays from the
+ * day it arose until it is put right, so one row says where it began and how long it lasted).
+ */
+export interface StatementReconcileRun {
+  from: string;
+  to: string;
+  days: number;
+  state: StatementReconcileState;
+  /** The run's first day compared (null when not comparable). */
+  first: StatementReconcileDay | null;
+  /** How the unexplained part moved on the run's first day, from the last day compared before it (0 for the first). */
+  changeYen: number;
+  /** Whether the run's first day has lines of the statement (else the book moved on a day the bank did not). */
+  hasLines: boolean;
+  reason: StatementReconcileUnknown | null;
+}
+
+/** GET /api/books/ledger/statements/reconcile?accountId=…: one account, day by day, oldest first. */
+export interface StatementReconcileResponse {
+  accountId: string;
+  /** The first day the book has a balance of the account (the end of the day before its 期首); null: no book yet. */
+  bookStart: string | null;
+  /** The days compared: every day from the statement's first day (not before the book) to its last. */
+  from: string | null;
+  to: string | null;
+  runs: StatementReconcileRun[];
+  /** Days by state. */
+  counts: Record<StatementReconcileState, number>;
+  /** Days of the statement before the book's start: not compared (their money is in the 期首). */
+  beforeBook: number;
+  /** The last day compared (the card's 差). */
+  last: StatementReconcileDay | null;
 }
 
 export interface StatementImportView {
