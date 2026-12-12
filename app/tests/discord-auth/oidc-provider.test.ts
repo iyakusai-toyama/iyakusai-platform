@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { rmSync } from 'node:fs';
-import { OidcRequestError } from '../../src/server/oidc/provider.js';
+import { OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
 import { basic, CHAIR, freshMember, ISSUER, MEMBER, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
 // The provider (2026-12-12, the design of the common login §2.1 and §2.1.1): what a client may ask, what the member
@@ -281,5 +281,31 @@ describe('the provider after the review', () => {
     expect(refusal(() => w.provider.view(first.requestId, first.binding, identity))).toBe('no_request');
     expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('OK');
     expect(refusal(() => w.provider.view(mine.requestId, mine.binding, identity))).toBe('OK');
+  });
+});
+
+describe('the provider\'s pending requests (second review)', () => {
+  it('counts an IPv6 address by its /48 for the cap, and an IPv4 address as it is', () => {
+    expect(pendingBucket('2001:0db8:0001:0002::/64')).toBe('2001:0db8:0001::/48');
+    expect(pendingBucket('2001:0db8:0001:ffff::/64')).toBe('2001:0db8:0001::/48');
+    expect(pendingBucket('192.0.2.1')).toBe('192.0.2.1');
+    expect(pendingBucket(null)).toBe('unknown');
+  });
+
+  it('keeps the newest 200 of one /48, whatever /64 they came from, and forgets expired ones in order', async () => {
+    const w = await made();
+    const opened = Array.from({ length: 205 }, (_, i) => w.provider.authorize(query(), `2001:0db8:0001:${(i % 50).toString(16).padStart(4, '0')}::/64`));
+    const identity = await w.ctx.service.authenticate(w.member.sessionToken);
+    const first = opened[0]!;
+    const last = opened[204]!;
+    if (first.kind !== 'consent' || last.kind !== 'consent') throw new Error('not opened');
+    expect(refusal(() => w.provider.view(first.requestId, first.binding, identity))).toBe('no_request');
+    expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('OK');
+    // After 10 minutes every one of them is gone, and a new one opens.
+    w.ctx.clock.now += 10 * 60_000 + 1;
+    const next = w.provider.authorize(query(), '2001:0db8:0001:0000::/64');
+    if (next.kind !== 'consent') throw new Error('not opened');
+    expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('no_request');
+    expect(refusal(() => w.provider.view(next.requestId, next.binding, identity))).toBe('OK');
   });
 });
