@@ -120,7 +120,36 @@ test('財務レポート: hidden while the switch is off; shown, followed to a d
     expect(r.check.unexplainedYen).toBe(0);
     await expect(page.getByTestId('ledger-rep-fin-check')).toContainText('合っています');
     await expect(page.getByTestId('ledger-rep-fin-money')).toContainText(r.money[0]!.title);
+
+    // The charts: a pair of columns a month, a point at the year's start and at each month's end, a meter a 科目 with
+    // a budget, the spending by 科目 (seven, then その他).
+    await expect(page.getByTestId('ledger-rep-fin-chart-month')).toHaveCount(r.months.length);
+    await expect(page.getByTestId('ledger-rep-fin-chart-point')).toHaveCount(r.months.length + 1);
+    await expect(page.getByTestId('ledger-rep-fin-meter')).toHaveCount(r.statement.filter((s) => s.budgetYen !== null && s.budgetYen > 0).length);
+    const spent = r.statement.filter((s) => s.kind === 'expense' && s.actualYen > 0).length;
+    await expect(page.getByTestId('ledger-rep-fin-rank')).toHaveCount(Math.min(spent, 7) + (spent > 7 ? 1 : 0));
+    // Hovering a month shows its figures; keyboard focus on a month's end shows the money and 正味財産 of that day.
+    const busiest = r.income.byMonth.indexOf(Math.max(...r.income.byMonth));
+    await page.getByTestId('ledger-rep-fin-chart-month').nth(busiest).hover();
+    const monthTip = page.getByTestId('ledger-rep-fin-chart-months').getByTestId('ledger-rep-fin-tip');
+    await expect(monthTip).toContainText(money(r.income.byMonth[busiest]!));
+    await expect(monthTip).toContainText(money(r.expense.byMonth[busiest]!));
+    await page.getByTestId('ledger-rep-fin-chart-point').last().focus();
+    const pointTip = page.getByTestId('ledger-rep-fin-chart-balance').getByTestId('ledger-rep-fin-tip');
+    await expect(pointTip).toContainText(money(r.monthEnds.at(-1)!.moneyYen));
+    await expect(pointTip).toContainText(money(r.monthEnds.at(-1)!.netYen));
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(page.getByTestId('ledger-rep-fin-tip')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/financial-1280.png`, fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByTestId('ledger-rep-fin-charts').screenshot({ path: `${SHOTS}/financial-charts-1440.png` });
+    // The dark theme takes the palette's dark steps (a picture to look at; the colours were checked with the palette's validator).
+    const theme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+    await page.getByTestId('ledger-rep-fin-charts').screenshot({ path: `${SHOTS}/financial-charts-1440-dark.png` });
+    await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', t)), theme);
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     // 印刷する prints the report alone: the months by 科目 on paper, not on screen.
     await countPrints(page);
@@ -132,6 +161,9 @@ test('財務レポート: hidden while the switch is off; shown, followed to a d
     await page.emulateMedia({ media: 'print' });
     await expect(paper).toBeVisible();
     await expect(paper.locator('h1')).toHaveText(`財務レポート（${year}年度）`);
+    // The charts on paper too: the two SVG charts, the meters and the spending.
+    await expect(paper.locator('.fin-charts-paper svg')).toHaveCount(2);
+    await expect(paper.locator('.fin-charts-paper .fin-rank')).toHaveCount(Math.min(spent, 7) + (spent > 7 ? 1 : 0));
     const months = paper.locator('.fin-print-months');
     await expect(months).toBeVisible();
     await expect(months.locator('thead th')).toHaveCount(r.months.length + 2);
@@ -183,6 +215,9 @@ test.describe('a phone (375px, touch)', () => {
       await noSideScroll(page, '財務レポート');
       expect(await smallControls(page)).toEqual([]);
       await page.screenshot({ path: `${SHOTS}/financial-375.png`, fullPage: true });
+      // The charts fit the phone's width too (the SVG charts are drawn at the pane's width).
+      await expect(page.getByTestId('ledger-rep-fin-chart-month')).toHaveCount(await page.getByTestId('ledger-rep-fin-month').count());
+      await page.getByTestId('ledger-rep-fin-charts').screenshot({ path: `${SHOTS}/financial-charts-375.png` });
     } finally {
       await setSwitch(editor, was);
       await editor.dispose();
