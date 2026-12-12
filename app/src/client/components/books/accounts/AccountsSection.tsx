@@ -183,7 +183,7 @@ export function AccountsSection({
           ))}
           {unnamed && me.canEdit && (
             <p className="hint" data-testid="money-accounts-name-hint">
-              口座に「メインバンク」などの名前を付けるには、「設定」の科目で「表示名」を入力します（弥生会計の科目の名前は変わりません）。
+              口座に「メインバンク」などの名前を付けるには、「設定」でその科目を開き、「画面での名前」に入力します（弥生会計の科目の名前は変わりません）。
             </p>
           )}
           {r.balances.length > 1 && (
