@@ -483,6 +483,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         service: options.discord!.service,
         nameOf: (uid) => options.discord!.names.nameOf(uid),
         identityOf: (request) => api.currentSession(request),
+        sessionOf: (request) => api.optionalSession(request),
         clientKey: (request) => api.clientKey(request),
         singleCookie,
         audit: options.discord!.audit,

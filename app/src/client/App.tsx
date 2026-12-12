@@ -34,6 +34,7 @@ import { ContactsView, type ContactPrefill } from './components/contacts/Contact
 import { BulletinView } from './components/bulletin/BulletinView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
+import type { OidcLaunchersResponse } from '../shared/oidc';
 import { VaultView } from './components/vault/VaultView';
 import { PrintView } from './components/print/PrintView';
 import { SITE_HREF, type SiteEditorMetaResponse } from '../shared/site-editor';
@@ -316,6 +317,9 @@ function rememberRentalPaused(paused: boolean): void {
 const RENTAL_RETURN_KEY = 'iyakusai-return';
 const RENTAL_RETURN_PATH = /^\/(rental\/?|i\/IY-[A-Z0-9-]+)$/;
 
+/** No site to open (one list, so the loaded state keeps its identity between renders). */
+const NO_LAUNCHERS: OidcLaunchersResponse['launchers'] = [];
+
 /** The app's screens with the compose window above them (2026-12-04): the window stays open across every screen. */
 export function App() {
   return (
@@ -440,7 +444,18 @@ function AppScreens() {
     [refresh, user],
   );
   const siteMeta = useLoader(loadSiteMeta);
-  const siteTab = !!siteMeta.data?.enabled && (siteMeta.data.canEdit || siteMeta.data.canAdminister);
+  // The sites a member opens from the app (2026-12-13): the next site's editor and the like, for the members with its
+  // role (a client of the sign-in provider with a launch URL). An error or an older server means none.
+  const loadLaunchers = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return user ? api<OidcLaunchersResponse>('GET', '/api/oidc/launchers', undefined, signal).catch(() => null) : Promise.resolve(null);
+    },
+    [refresh, user],
+  );
+  const launchers = useLoader(loadLaunchers).data?.launchers ?? NO_LAUNCHERS;
+  // The tab is there too for a member with only such a site (a role on the next site, none on this year's editor).
+  const siteTab = (!!siteMeta.data?.enabled && (siteMeta.data.canEdit || siteMeta.data.canAdminister)) || launchers.length > 0;
 
   // Coming back from the rental screen: after signing in, return to the item that was being read.
   useEffect(() => {
@@ -640,7 +655,7 @@ function AppScreens() {
     rental: rentalPaused ? null : { href: '/rental' },
     // Only for the people who can open it (see vaultTab).
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
-    // Only for the people who may write and the access administrators (see siteTab).
+    // Only for the people who may write, the access administrators and the members with a site to open (see siteTab).
     site: siteTab ? { href: SITE_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'site' }) } : null,
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
@@ -873,7 +888,7 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <SiteView />
+        <SiteView launchers={launchers} />
       </div>
     );
   }

@@ -64,7 +64,9 @@ export type LoginEventReason =
   // The notice to the login e-mail could not go: no address, no way to send, or the send failed (2026-12-12).
   | 'notice_no_email'
   | 'notice_off'
-  | 'notice_failed';
+  | 'notice_failed'
+  // A sign-in to the committee's own site without the consent page (oidc_ok, 2026-12-13).
+  | 'consent_skipped';
 
 export interface LoginEvent {
   at: number;

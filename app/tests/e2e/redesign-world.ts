@@ -320,6 +320,8 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
     if (path === '/api/vault/meta') return respond({ enabled: false, canOpen: false, canAdminister: false, revealMinutes: 10, freshUntil: null });
     // So does the Web site's tab (#84): a world without the site editor.
     if (path === '/api/site-editor/meta') return respond({ error: 'not_found', message: 'not on this world' }, 404);
+    // And the sites to open with the app's sign-in (2026-12-13): none here.
+    if (path === '/api/oidc/launchers') return respond({ launchers: [] });
     calls.push(`UNHANDLED ${method} ${path}`);
     return respond({ error: 'not_found', message: 'preview: not handled' }, 404);
   };

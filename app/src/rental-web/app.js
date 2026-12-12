@@ -1138,3 +1138,10 @@ fetch('/api/site-editor/meta', { credentials: 'same-origin' })
     if (meta && meta.enabled === true && (meta.canEdit === true || meta.canAdminister === true)) document.querySelectorAll('[data-site-tab]').forEach((li) => { li.hidden = false; });
   })
   .catch(() => {});
+// The sites a member opens from the app (2026-12-13): a member with one sees the tab too, as in the app.
+fetch('/api/oidc/launchers', { credentials: 'same-origin' })
+  .then((response) => (response.ok ? response.json() : null))
+  .then((answer) => {
+    if (answer && Array.isArray(answer.launchers) && answer.launchers.length > 0) document.querySelectorAll('[data-site-tab]').forEach((li) => { li.hidden = false; });
+  })
+  .catch(() => {});

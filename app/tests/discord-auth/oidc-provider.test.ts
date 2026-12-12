@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
-import { basic, CHAIR, freshMember, ISSUER, MEMBER, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
+import { clientProblem, ClientRegistry } from '../../src/server/oidc/state.js';
+import { asInput, basic, CHAIR, freshMember, ISSUER, RP, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
 // The provider (2026-12-12, the design of the common login §2.1 and §2.1.1): what a client may ask, what the member
 // must have typed, and what the tokens carry. Synthetic people and keys only.
@@ -307,5 +310,120 @@ describe('the provider\'s pending requests (second review)', () => {
     if (next.kind !== 'consent') throw new Error('not opened');
     expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('no_request');
     expect(refusal(() => w.provider.view(next.requestId, next.binding, identity))).toBe('OK');
+  });
+});
+
+describe("the committee's own site: the consent page left out (2026-12-13)", () => {
+  it('goes straight back with a code when everything holds, and the code gives the same token as the page would', async () => {
+    const w = await made();
+    ownSite(w);
+    w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    const { verifier, challenge } = pkce();
+    const out = w.provider.authorize(query({ code_challenge: challenge, max_age: '3600' }), '203.0.113.9', identity);
+    if (out.kind !== 'signed_in') throw new Error(JSON.stringify(out));
+    expect(out.clientId).toBe('cms');
+    const url = new URL(out.url);
+    expect(`${url.origin}${url.pathname}`).toBe(REDIRECT);
+    expect(url.searchParams.get('state')).toBe('st-1');
+    expect(url.searchParams.get('iss')).toBe(ISSUER);
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: url.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier });
+    const answer = w.provider.token(form, basic('cms', secretOf(w.dir, 'cms')));
+    expect(answer.status).toBe(200);
+    const jwt = readJwt(String(answer.body.id_token), w.provider.jwks());
+    expect(jwt.ok).toBe(true);
+    expect(jwt.payload).toMatchObject({ iss: ISSUER, aud: 'cms', nonce: 'nonce-1', amr: ['pwd', 'otp', 'mfa'], name: '合成 太郎', roles: ['editor'] });
+    // The code works once, as any other.
+    expect(w.provider.token(form, basic('cms', secretOf(w.dir, 'cms'))).status).toBe(400);
+    // The discovery document names prompt=consent, which asks for the page.
+    expect(w.provider.discovery().prompt_values_supported).toEqual(['none', 'login', 'consent']);
+  });
+
+  it('shows the page whenever one condition is missing', async () => {
+    const w = await made();
+    const fresh = await freshMember(w);
+    const identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    const kind = (o: Record<string, string> = {}, who: Awaited<ReturnType<typeof w.ctx.service.authenticate>> | null = identity) => w.provider.authorize(query(o), null, who).kind;
+    w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+    // A client not marked as the committee's own site: the page.
+    expect(kind()).toBe('consent');
+    ownSite(w);
+    expect(kind()).toBe('signed_in');
+    // No sign-in read here, or a prompt from the client (any of them): the page.
+    expect(kind({}, null)).toBe('consent');
+    for (const prompt of ['login', 'consent', 'select_account', 'consent login', '']) expect(kind({ prompt })).toBe('consent');
+    expect(kind({ max_age: '0' })).toBe('consent');
+    // prompt=none stays an error back to the site; another redirect URI never gets past the registration's checks.
+    expect(kind({ prompt: 'none' })).toBe('redirect');
+    expect(kind({ redirect_uri: `${REDIRECT}2` })).toBe('error_page');
+    // No role: the page (which says why).
+    w.siteRoles.set(MEMBER, null, CHAIR, 'now', 1);
+    expect(kind()).toBe('consent');
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 2);
+    expect(kind()).toBe('signed_in');
+    // A shorter max_age from the client: straight back within it, the page past it.
+    w.ctx.clock.now += 4 * 60_000;
+    expect(kind({ max_age: '300' })).toBe('signed_in');
+    w.ctx.clock.now += 2 * 60_000;
+    expect(kind({ max_age: '300' })).toBe('consent');
+    expect(kind()).toBe('signed_in');
+    // Past 60 minutes: the page; the password typed again keeps the old second factor, still the page.
+    w.ctx.clock.now += 55 * 60_000;
+    expect(kind()).toBe('consent');
+    const { sessionToken } = await w.ctx.service.reauthenticate({ sessionToken: fresh.sessionToken, password: PASSWORD });
+    expect(kind({}, await w.ctx.service.authenticate(sessionToken))).toBe('consent');
+    // The client turned off: nothing at all.
+    const cms = w.clients.current().clients.find((c) => c.id === 'cms')!;
+    w.clients.save({ ...asInput(cms), enabled: false }, CHAIR, 'now', w.clients.current().version);
+    expect(kind()).toBe('error_page');
+  });
+
+  it('never leaves the page out for a member without a second factor, on a remembered browser, or signed in by the e-mail code only', async () => {
+    const w = await made();
+    ownSite(w);
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const plain = await w.ctx.service.authenticate(w.member.sessionToken);
+    expect(w.provider.authorize(query(), null, plain).kind).toBe('consent');
+    const fresh = await freshMember(w);
+    // A remembered browser (30 days) signs in with the password alone: no second factor on the session, the page.
+    const remembered = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
+    const rememberedIdentity = await w.ctx.service.authenticate(remembered.sessionToken);
+    expect(rememberedIdentity.mfaAt).toBeNull();
+    expect(w.provider.authorize(query(), null, rememberedIdentity).kind).toBe('consent');
+    w.ctx.clock.now += 60_000;
+    const { challengeId, binding } = w.ctx.service.requestEmailCode({ email: 'member@example.invalid' });
+    await w.ctx.service.settleEmailCodes();
+    const byCode = await w.ctx.service.verifyEmailCode({ challengeId, binding, code: w.ctx.mail.lastCode() });
+    expect(w.provider.authorize(query(), null, await w.ctx.service.authenticate(byCode.sessionToken)).kind).toBe('consent');
+  });
+});
+
+describe("the registration of the committee's own site (2026-12-13)", () => {
+  const base = { id: 'x', name: '合成', redirectUris: ['https://x.example.invalid/cb'], roles: 'site' as const, roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, skipConsent: false, launchUrl: null as string | null };
+
+  it('keeps both parts to clients with the website\'s role, and the 開く URL to a canonical https address', () => {
+    expect(clientProblem(base)).toBeNull();
+    expect(clientProblem({ ...base, skipConsent: true, launchUrl: LAUNCH })).toBeNull();
+    expect(clientProblem({ ...base, roles: 'none', skipConsent: true })).toMatch(/役割を使うクライアント/);
+    expect(clientProblem({ ...base, roles: 'none', launchUrl: LAUNCH })).toMatch(/役割を使うクライアント/);
+    expect(clientProblem({ ...base, launchUrl: 'http://cms.example.invalid/' })).toMatch(/https/);
+    expect(clientProblem({ ...base, launchUrl: 'javascript:alert(1)' })).toMatch(/https/);
+    expect(clientProblem({ ...base, launchUrl: 'https://u:p@cms.example.invalid/' })).toMatch(/利用者名/);
+    expect(clientProblem({ ...base, launchUrl: 'https://cms.example.invalid' })).toMatch(/正しい形/);
+    expect(clientProblem({ ...base, launchUrl: `https://cms.example.invalid/${'a'.repeat(600)}` })).toMatch(/512 文字/);
+  });
+
+  it('reads a file saved before them as the page every time and no button', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-old-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'oidc-clients.json');
+    const old: Record<string, unknown> = { ...base };
+    delete old.skipConsent;
+    delete old.launchUrl;
+    writeFileSync(file, JSON.stringify({ version: 3, clients: [{ ...old, updatedAt: 'then', updatedBy: CHAIR }], history: [] }));
+    const registry = new ClientRegistry(file);
+    expect(registry.unreadable).toBeNull();
+    expect(registry.enabled('x')).toMatchObject({ skipConsent: false, launchUrl: null });
   });
 });

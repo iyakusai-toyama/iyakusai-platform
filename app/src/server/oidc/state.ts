@@ -1,6 +1,6 @@
 import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { OIDC_CLAIM_NAME, OIDC_CLIENT_ID, OIDC_LIMITS, OIDC_RESERVED_CLAIMS, OIDC_ROLE_VALUE, redirectUriProblem, SITE_ROLES, type SiteRole } from '../../shared/oidc.js';
+import { launchUrlProblem, OIDC_CLAIM_NAME, OIDC_CLIENT_ID, OIDC_LIMITS, OIDC_RESERVED_CLAIMS, OIDC_ROLE_VALUE, redirectUriProblem, SITE_ROLES, type SiteRole } from '../../shared/oidc.js';
 import { writeFileDurable } from '../durable-file.js';
 
 // What the provider keeps beside the account file (2026-12-12), each saved on a settings screen and copied by the app's
@@ -85,6 +85,10 @@ export interface StoredClient {
   roleClaim: string;
   roleValues: Record<SiteRole, string>;
   enabled: boolean;
+  /** No consent page when everything holds (2026-12-13; provider.ts). Only with roles 'site'; absent in older files: false. */
+  skipConsent: boolean;
+  /** The app's 開く button (2026-12-13): https, for the members with a role. Only with roles 'site'; absent: null. */
+  launchUrl: string | null;
   updatedAt: string;
   /** Discord user ID of the master who saved. */
   updatedBy: string;
@@ -113,6 +117,15 @@ export function clientProblem(c: Omit<StoredClient, 'updatedAt' | 'updatedBy'>):
   const values = SITE_ROLES.map((r) => c.roleValues[r]);
   if (values.some((v) => typeof v !== 'string' || !OIDC_ROLE_VALUE.test(v))) return '役割の値は、英数字と _ . : - の 40 文字までにしてください。';
   if (new Set(values).size !== values.length) return '役割の値は 3 つとも別の値にしてください。';
+  if (typeof c.skipConsent !== 'boolean') return '同意の画面の設定が正しくありません。';
+  // Both rest on the website's role: a client without roles has no one to open it for, and "a role" is one of the
+  // conditions for leaving the consent page out.
+  if (c.skipConsent && c.roles !== 'site') return '同意の画面を出さない設定は、役割を使うクライアント（Web サイトの役割）だけにできます。';
+  if (c.launchUrl !== null) {
+    const problem = typeof c.launchUrl === 'string' ? launchUrlProblem(c.launchUrl) : '開く URL が正しくありません。';
+    if (problem) return problem;
+    if (c.roles !== 'site') return '開く URL は、役割を使うクライアント（Web サイトの役割）だけに入れられます（ボタンは役割を持つ委員に出すため）。';
+  }
   return null;
 }
 
@@ -129,6 +142,9 @@ function parseClients(raw: unknown): ClientsState | string {
       roleClaim: String(c.roleClaim),
       roleValues: { admin: String(c.roleValues.admin), editor: String(c.roleValues.editor), writer: String(c.roleValues.writer) },
       enabled: c.enabled === true,
+      // Absent in a file saved before 2026-12-13: the consent page as before, no button.
+      skipConsent: c.skipConsent === true,
+      launchUrl: typeof c.launchUrl === 'string' ? c.launchUrl : null,
       updatedAt: String(c.updatedAt ?? ''),
       updatedBy: String(c.updatedBy ?? ''),
     };

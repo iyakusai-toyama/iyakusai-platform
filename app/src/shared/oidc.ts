@@ -14,7 +14,7 @@ export const OIDC_CLAIM_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 export const OIDC_ROLE_VALUE = /^[A-Za-z0-9_.:-]{1,40}$/;
 /** Claims the provider writes itself: a client's role claim may not take one of these names. */
 export const OIDC_RESERVED_CLAIMS = ['iss', 'sub', 'aud', 'exp', 'iat', 'nbf', 'jti', 'auth_time', 'nonce', 'amr', 'acr', 'azp', 'name', 'at_hash', 'c_hash', 'sid', 'scope'];
-export const OIDC_LIMITS = { clients: 20, redirectUris: 5, redirectUriLength: 512, name: 40 } as const;
+export const OIDC_LIMITS = { clients: 20, redirectUris: 5, redirectUriLength: 512, name: 40, launchUrlLength: 512 } as const;
 
 /** A registered client (no secret: the secret is a file in the machine's secrets, never in the app's state). */
 export interface OidcClientView {
@@ -26,6 +26,14 @@ export interface OidcClientView {
   roleClaim: string;
   roleValues: Record<SiteRole, string>;
   enabled: boolean;
+  /**
+   * The committee's own site (2026-12-13): no consent page when everything holds — this browser signed in here, the
+   * password and the second factor within the window, a role, the client asked for no prompt. Else the page, as before.
+   * Only with roles 'site'.
+   */
+  skipConsent: boolean;
+  /** The address the app's 開く button opens in a tab of its own (https), for the members with a role; or null. */
+  launchUrl: string | null;
   updatedAt: string;
   updatedByName: string | null;
   /** The secret file of this client is in place (`clients/<id>.secret`). */
@@ -49,7 +57,21 @@ export interface OidcClientInput {
   roleClaim: string;
   roleValues: Record<SiteRole, string>;
   enabled: boolean;
+  skipConsent: boolean;
+  launchUrl: string | null;
   expectedVersion: number;
+}
+
+/** A site this member may open from the app (the Webサイト tab): a client with a launch URL and a role for them. */
+export interface OidcLauncher {
+  id: string;
+  name: string;
+  url: string;
+}
+
+/** GET /api/oidc/launchers */
+export interface OidcLaunchersResponse {
+  launchers: OidcLauncher[];
 }
 
 /** GET /api/oidc/site-roles (access administrators). */
@@ -80,6 +102,24 @@ export interface OidcRequestView {
 /** Where the consent page sends the browser next. */
 export interface OidcRedirect {
   redirect: string;
+}
+
+/**
+ * The address a client's 開く button opens: an absolute https URL in its canonical form. A fragment is allowed (a site's
+ * own page may read it to start its sign-in); a user name or password is not.
+ */
+export function launchUrlProblem(value: string): string | null {
+  if (value.length > OIDC_LIMITS.launchUrlLength) return `開く URL は ${OIDC_LIMITS.launchUrlLength} 文字までです。`;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '開く URL は、https:// で始まる URL で書いてください。';
+  }
+  if (url.protocol !== 'https:') return '開く URL は https:// の URL にしてください。';
+  if (url.username || url.password) return '開く URL に利用者名やパスワードは入れられません。';
+  if (url.href !== value) return `開く URL は正しい形の URL で書いてください（例：${url.href}）。`;
+  return null;
 }
 
 /** A redirect URI a client may register: an absolute https address in its canonical form (http for loopback only). */

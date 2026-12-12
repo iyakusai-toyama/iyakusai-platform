@@ -18,11 +18,15 @@ import {
   type SiteEditorSitePage,
   type SiteEditorVersion,
 } from '../../../shared/site-editor';
+import type { OidcLauncher } from '../../../shared/oidc';
 import { api, ApiFailure, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import { EditionsManager } from './EditionsManager';
 import './site-editor.css';
+
+/** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
+const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
 
 /**
  * The Webサイト tab (2026-11-23; before, a part of the settings): the site's own pages (2026-12-03, since iyakusai.com is
@@ -30,8 +34,12 @@ import './site-editor.css';
  * access administrators who may write and who may publish. The tab is there only for people who may write (and access
  * administrators), once the server says the editor is on (App.tsx). The editor itself opens in a browser tab of its own
  * (WebGenEngine, behind this app: docs/site-editor.md); coming back here reads the lists again.
+ *
+ * The sites a member opens with the app's sign-in (2026-12-13; `launchers`, docs/oidc.md): the next site's editor and the
+ * like, each a ［（表示名）を開く］ button at the head, in a tab of its own. A member with such a site and no part in this
+ * year's editor sees the tab with those buttons only.
  */
-export function SiteView() {
+export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher[] }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -42,8 +50,16 @@ export function SiteView() {
   );
   const meta = useLoader(load);
   const m = meta.data;
-  // A server without the editor (404), an error, or a person who may not write: the page says why it is empty.
+  // A server without the editor (404), an error, or a person who may not write: the page says why it is empty, or, for
+  // a member with a site to open, shows the buttons only.
   const absent = meta.error !== null || (!!m && (!m.enabled || (!m.canEdit && !m.canAdminister)));
+  const launchOnly = absent && launchers.length > 0;
+  const launchButtons = (primary: boolean) =>
+    launchers.map((l) => (
+      <a key={l.id} className={primary ? 'button' : 'button secondary'} href={l.url} target="_blank" rel="noopener noreferrer" data-testid="site-launch">
+        {l.name}を開く
+      </a>
+    ));
   // The site's editions (2026-12-04): next year's site is made beside this year's. Asked once the editor is on for this
   // person; an editor's server that keeps none answers 404, and the tab is then as it was (the live site only).
   const askEditions = !!m && !absent;
@@ -99,8 +115,19 @@ export function SiteView() {
   const listsReady = askEditions && editionsLoaded.data !== null;
   return (
     <main className="main site-main" aria-label="Webサイト">
-      {meta.loading && !m && <p className="status loading">読み込んでいます…</p>}
-      {absent && (
+      {meta.loading && !m && !launchOnly && <p className="status loading">読み込んでいます…</p>}
+      {launchOnly && (
+        <section className="site-panel" aria-labelledby="site-title" data-testid="site-launch-only">
+          <div className="site-head">
+            <h2 id="site-title" className="site-title">
+              Webサイト
+            </h2>
+            <div className="site-head-actions">{launchButtons(true)}</div>
+          </div>
+          <p className="hint">{LAUNCH_HINT}</p>
+        </section>
+      )}
+      {absent && !launchOnly && (
         <section className="site-panel" data-testid="site-absent">
           <h2 className="site-title">Webサイト</h2>
           <p className="hint">Webサイトを編集する権限がありません。権限管理者に依頼してください。</p>
@@ -113,6 +140,7 @@ export function SiteView() {
               Webサイト
             </h2>
             <div className="site-head-actions">
+              {launchButtons(false)}
               {siteUrl && (
                 <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
                   サイトを見る
