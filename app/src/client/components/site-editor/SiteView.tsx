@@ -61,15 +61,26 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
   const meta = useLoader(load);
   const m = meta.data;
   // A server without the editor (404), an error, or a person who may not write: the page says why it is empty, or, for
-  // a member with a site to open, shows the buttons only.
+  // a member with a site to open, shows the buttons only. An error other than 404 says so, with a way to read again
+  // (review, 2026-12-13): not "no permission", nor the buttons alone as if this year's part were not there.
   const absent = meta.error !== null || (!!m && (!m.enabled || (!m.canEdit && !m.canAdminister)));
+  const metaFailed = meta.error !== null && meta.error.status !== 404;
   const launchOnly = absent && launchers.length > 0;
-  const launchButtons = (primary: boolean) =>
-    launchers.map((l) => (
-      <a key={l.id} className={primary ? 'button' : 'button secondary'} href={l.url} target="_blank" rel="noopener noreferrer" data-testid="site-launch">
+  // The first site to open is the main button of the head (one only); any other is secondary.
+  const launchButtons = () =>
+    launchers.map((l, i) => (
+      <a key={l.id} className={i === 0 ? 'button' : 'button secondary'} href={l.url} target="_blank" rel="noopener noreferrer" data-testid="site-launch">
         {l.name}を開く
       </a>
     ));
+  const metaFailure = metaFailed && (
+    <p className="status error" role="alert" data-testid="site-meta-failed">
+      {YEAR_SITE}の編集サーバーの情報を読み込めませんでした。{meta.error!.message}
+      <button type="button" className="secondary" onClick={meta.retry}>
+        再読み込み
+      </button>
+    </p>
+  );
   // The site's editions (2026-12-04): next year's site is made beside this year's. Asked once the editor is on for this
   // person; an editor's server that keeps none answers 404, and the tab is then as it was (the live site only).
   const askEditions = !!m && !absent;
@@ -132,15 +143,16 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
             <h2 id="site-title" className="site-title">
               Webサイト
             </h2>
-            <div className="site-head-actions">{launchButtons(true)}</div>
+            <div className="site-head-actions">{launchButtons()}</div>
           </div>
           <p className="hint">{LAUNCH_HINT}</p>
+          {metaFailure}
         </section>
       )}
       {absent && !launchOnly && (
         <section className="site-panel" data-testid="site-absent">
           <h2 className="site-title">Webサイト</h2>
-          <p className="hint">Webサイトを編集する権限がありません。権限管理者に依頼してください。</p>
+          {metaFailure || <p className="hint">Webサイトを編集する権限がありません。権限管理者に依頼してください。</p>}
         </section>
       )}
       {!absent && m && (
@@ -150,10 +162,11 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
               Webサイト
             </h2>
             <div className="site-head-actions">
-              {launchButtons(true)}
+              {launchButtons()}
+              {/* With a year's site chosen (editions), the button names it: it opens that year's site, not 2026's. */}
               {siteUrl && (
                 <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
-                  {YEAR_SITE}のサイトを見る
+                  {edition && editions.length > 1 ? `${edition.label}を見る` : `${YEAR_SITE}のサイトを見る`}
                 </a>
               )}
               {/* The editor's own list: the header and footer, the things of the data types, a new page. The main

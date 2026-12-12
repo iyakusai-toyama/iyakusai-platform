@@ -51,7 +51,7 @@ const PAST_YEAR: SiteEditorPagesResponse = {
 
 async function open(
   page: Page,
-  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[] | (() => OidcLauncher[] | 'down'); noEditor?: boolean } = {},
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[] | (() => OidcLauncher[] | 'down'); noEditor?: boolean; metaDown?: boolean } = {},
 ) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
@@ -112,6 +112,8 @@ async function open(
       case 'GET /api/site-editor/meta': {
         // A server without this year's editor (404).
         if (o.noEditor) return respond({ error: 'not_found' }, 404);
+        // This year's editor cannot be asked now (another failure than 404).
+        if (o.metaDown) return respond({ error: 'unavailable', message: '合成の失敗です。' }, 503);
         const canEdit = o.canEdit ?? true;
         return respond({
           enabled: o.enabled ?? true,
@@ -456,6 +458,8 @@ test('with editions a writer chooses next year\'s site, sees its own lists, and 
   await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
   await expect(page.getByTestId('site-open')).toHaveClass(/^button$/);
   await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://preview.example.invalid/2027/');
+  // With a year's site chosen, the button names that site (2026-12-13), not 2026's.
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
   expect(calls).toContain('GET /site-editor/e/2027/api/pages');
   // Kept in this browser: opening the tab again comes back to next year's.
   await page.reload();
@@ -595,14 +599,17 @@ test('a site registered meanwhile shows on opening the tab, and on coming back t
   await page.clock.install();
   let now: OidcLauncher[] | 'down' = [];
   const { calls } = await open(page, { hash: '/#/line', launchers: () => now });
+  const reads = () => calls.filter((c) => c === 'GET /api/oidc/launchers').length;
+  // The first read is answered before the list changes.
+  await expect.poll(reads).toBe(1);
   await expect(page.getByTestId('nav-site')).toBeVisible();
   // Saved meanwhile (another tab): opening the Webサイト tab reads the list again.
   now = [NEXT_SITE];
   await page.getByTestId('nav-site').click();
   await expect(page.getByTestId('site-launch')).toHaveText('合成の次の版の編集を開く');
+  expect(reads()).toBe(2);
   // Taken off meanwhile: coming back to the app reads it again, at most every 15 seconds.
   now = [];
-  const reads = () => calls.filter((c) => c === 'GET /api/oidc/launchers').length;
   const before = reads();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForTimeout(300);
@@ -617,16 +624,57 @@ test('a site registered meanwhile shows on opening the tab, and on coming back t
   await expect(page.getByTestId('site-launch')).toBeVisible();
   now = 'down';
   await page.getByTestId('nav-line').click();
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/oidc/launchers') && r.status() === 503);
   await page.getByTestId('nav-site').click();
-  await expect.poll(reads).toBeGreaterThan(before + 2);
+  await failed;
+  await page.waitForTimeout(200);
   await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('for a member with only the next site\'s role, a failed read keeps the tab and the button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let now: OidcLauncher[] | 'down' = [NEXT_SITE];
+  await open(page, { canEdit: false, launchers: () => now });
+  await expect(page.getByTestId('site-launch-only')).toBeVisible();
+  now = 'down';
+  await page.getByTestId('nav-line').click();
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/oidc/launchers') && r.status() === 503);
+  await page.getByTestId('nav-site').click();
+  await failed;
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('nav-site')).toBeVisible();
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('with two sites to open, only the first is the main button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { launchers: [NEXT_SITE, { id: 'other', name: '合成のほかのサイト', url: 'https://other.example.invalid/' }] });
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.locator('.site-head-actions a.button:not(.secondary)')).toHaveText(['合成の次の版の編集を開く']);
+  await expect(page.getByTestId('site-launch')).toHaveCount(2);
+});
+
+test('this year\'s editor that cannot be asked says so, beside the button to open, or instead of "no permission" (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { metaDown: true, launchers: [NEXT_SITE] });
+  await expect(page.getByTestId('site-launch-only').getByTestId('site-meta-failed')).toContainText('2026 年版の編集サーバーの情報を読み込めませんでした。');
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('this year\'s editor that cannot be asked says so instead of "no permission", with a way to read again (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { metaDown: true });
+  await expect(page.getByTestId('site-absent').getByTestId('site-meta-failed')).toContainText('2026 年版の編集サーバーの情報を読み込めませんでした。');
+  await expect(page.getByTestId('site-absent').getByRole('button', { name: '再読み込み' })).toBeVisible();
+  await expect(page.getByTestId('site-absent')).not.toContainText('権限がありません');
 });
 
 test('a member with only the next site\'s role gets the tab on coming back to the app, without a reload (2026-12-13)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.clock.install();
   let now: OidcLauncher[] = [];
-  await open(page, { canEdit: false, hash: '/#/line', launchers: () => now });
+  const { calls } = await open(page, { canEdit: false, hash: '/#/line', launchers: () => now });
+  await expect.poll(() => calls.filter((c) => c === 'GET /api/oidc/launchers').length).toBe(1);
   await expect(page.getByTestId('nav-line')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('nav-site')).toHaveCount(0);
   now = [NEXT_SITE];
