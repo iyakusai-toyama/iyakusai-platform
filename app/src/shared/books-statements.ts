@@ -3,6 +3,7 @@
 // Synthetic data only in tests; no personal data in this file.
 // The design: _目録/設計/会計の使いやすさ見直し_20261211/見直し_v1.md §5.3 (a) (the committee's drive).
 
+import { yen } from './books.js';
 import { PAYMENT_LIMITS, parseStatementAmount, readStatementRow, type StatementRowInput } from './payments.js';
 
 /**
@@ -158,10 +159,109 @@ export interface StatementAccountView {
   /** A cash account (現金出納帳's): its money is counted at the safe, not read from a bank statement. */
   cash: boolean;
   /**
-   * The statement's balance on its last line with one (明細の残高), and the book's balance at the end of that day
-   * (ledger/read.ts moneyBalance): their difference is what is not in the books yet, or not the same (A-3, 2026-12-12).
+   * The last day 残高照合 compares (A-4, 2026-12-12: the statement's last day, when its balance is known): the
+   * statement's balance at the end of the day (明細の残高), the book's (ledger/read.ts), and their difference split as
+   * 残高照合 splits it. null: no day can be compared (no balance column, or only days before the book).
    */
-  statementBalance: { date: string; balanceYen: number; bookYen: number } | null;
+  statementBalance: StatementReconcileDay | null;
+}
+
+// ---- 残高照合 (A-4a) -----------------------------------------------------------------------------------
+
+/**
+ * One day of an account compared (残高照合, A-4a, 2026-12-12; 要件 v5 C「口座ごとに、明細の残高と帳簿の残高を日ごとに
+ * 照らし、ずれた日を出す」), at the end of the day. The difference is split (AI の案):
+ * - openYen: the 未処理 lines up to the day (a conflict too), money in − out: in the bank, not yet in the books (the
+ *   part the instructions named「未処理の行で説明がつく分」);
+ * - excludedYen: the 対象外 lines up to the day, money in − out: in the bank, set aside (in the books only if booked by
+ *   hand, which then shows in bookOnlyYen and cancels it);
+ * - bookOnlyYen: the book's transactions of the account from the statement's first day up to the day that are tied to
+ *   no bank line, as their part in the difference (−(in − out)): in the books, not (yet) tied to the bank's lines
+ *   (並走中, a transaction put in by hand or from 弥生 before its line is matched). A line and its transaction both
+ *   waiting for 照合 cancel out here;
+ * - unexplainedYen: what none of them accounts for (a transaction booked twice, a wrong amount or day, a missing 期首…).
+ */
+export interface StatementReconcileDay {
+  date: string;
+  /** The statement's balance at the end of the day: the day's last line's (the bank's order), or the day before's. */
+  statementYen: number;
+  /** The book's balance of the account at the end of the day (ledger/read.ts). */
+  bookYen: number;
+  /** statementYen − bookYen. */
+  diffYen: number;
+  openYen: number;
+  /** How many lines openYen counts. */
+  open: number;
+  excludedYen: number;
+  /** How many lines excludedYen counts. */
+  excluded: number;
+  bookOnlyYen: number;
+  /** How many transactions bookOnlyYen counts. */
+  bookOnly: number;
+  /** diffYen − openYen − excludedYen − bookOnlyYen. */
+  unexplainedYen: number;
+}
+
+/** A day compared: 一致 (no difference), 説明がつく差 (all of it explained), 説明のつかない差, or not comparable. */
+export const STATEMENT_RECONCILE_STATES = ['ok', 'explained', 'unexplained', 'unknown'] as const;
+export type StatementReconcileState = (typeof STATEMENT_RECONCILE_STATES)[number];
+export const STATEMENT_RECONCILE_STATE_LABELS: Record<StatementReconcileState, string> = { ok: '一致', explained: '説明がつく差', unexplained: '説明のつかない差', unknown: '比べられない日' };
+
+/** An amount with its sign: +1,000円, −440円. */
+export const signedYen = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${yen(Math.abs(n))}`;
+
+/** The words of a compared day's parts (those not 0), the same on the screens and in 月の締め (AI の案). */
+export function reconcileParts(d: StatementReconcileDay): string[] {
+  return [
+    d.openYen !== 0 ? `未処理の明細 ${d.open} 件 ${signedYen(d.openYen)}` : '',
+    d.excludedYen !== 0 ? `対象外の明細 ${d.excluded} 件 ${signedYen(d.excludedYen)}` : '',
+    d.bookOnlyYen !== 0 ? `明細と未照合の帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
+    d.unexplainedYen !== 0 ? `説明のつかない差 ${signedYen(d.unexplainedYen)}` : '',
+  ].filter(Boolean);
+}
+
+/** A compared day's difference in words: 差 +1,000円（未処理の明細 1 件 +1,000円）. */
+export function differenceText(d: StatementReconcileDay): string {
+  const parts = reconcileParts(d);
+  return `差 ${signedYen(d.diffYen)}${parts.length > 0 ? `（${parts.join('・')}）` : ''}`;
+}
+
+/** Why a day cannot be compared: its last line has no balance, or its lines do not follow one another (AI の案). */
+export type StatementReconcileUnknown = 'no_balance' | 'order';
+
+/**
+ * Consecutive days of the same state, the same difference and the same unexplained part (a difference stays from the
+ * day it arose until it is put right, so one row says where it began and how long it lasted).
+ */
+export interface StatementReconcileRun {
+  from: string;
+  to: string;
+  days: number;
+  state: StatementReconcileState;
+  /** The run's first day compared (null when not comparable). */
+  first: StatementReconcileDay | null;
+  /** How the unexplained part moved on the run's first day, from the last day compared before it (0 for the first). */
+  changeYen: number;
+  /** Whether the run's first day has lines of the statement (else the book moved on a day the bank did not). */
+  hasLines: boolean;
+  reason: StatementReconcileUnknown | null;
+}
+
+/** GET /api/books/ledger/statements/reconcile?accountId=…: one account, day by day, oldest first. */
+export interface StatementReconcileResponse {
+  accountId: string;
+  /** The first day the book has a balance of the account (the end of the day before its 期首); null: no book yet. */
+  bookStart: string | null;
+  /** The days compared: every day from the statement's first day (not before the book) to its last. */
+  from: string | null;
+  to: string | null;
+  runs: StatementReconcileRun[];
+  /** Days by state. */
+  counts: Record<StatementReconcileState, number>;
+  /** Days of the statement before the book's start: not compared (their money is in the 期首). */
+  beforeBook: number;
+  /** The last day compared (the card's 差). */
+  last: StatementReconcileDay | null;
 }
 
 export interface StatementImportView {
@@ -235,8 +335,8 @@ export type StatementCandidate =
   | { kind: 'filebox'; source: 'filebox'; fileboxId: string; no: number; version: number; date: string | null; partner: string; memo: string; dayDiff: number }
   /** The 科目・相手先・部局 of the latest line of the same 摘要 registered before. */
   | { kind: 'precedent'; source: 'precedent'; categoryId: string; categoryName: string; counterparty: string; department: string; fromNumber: string; fromDate: string }
-  /** A rule of the settings (A-4): a candidate only, never registered without a person. */
-  | { kind: 'rule'; source: 'rule'; name: string; categoryId: string | null; counterparty: string; department: string };
+  /** A rule of the settings (明細のルール, A-4b): a candidate only, never registered without a person. */
+  | { kind: 'rule'; source: 'rule'; ruleId: string; name: string; note: string; categoryId: string | null; counterparty: string; department: string };
 
 /** The values the screen starts the 登録 form with (from the 前例, else a rule, else a 証憑); never written by itself. */
 export interface StatementDraft {
@@ -285,4 +385,85 @@ export interface StatementRegisterResponse {
   registered: { lineId: string; txId: string; number: string }[];
   /** 証憑 that could not be attached (the registration stays): why, for each. */
   fileboxFailed: { lineId: string; fileboxId: string; message: string }[];
+}
+
+// ---- 明細のルール (A-4b) ------------------------------------------------------------------------------
+
+/**
+ * 明細のルール (A-4b, 2026-12-12; 見直し_v1 §5.3 (a), 委員長の決定 Q4「候補に出すだけ」): when a line's 摘要 (振込人 is in
+ * it) matches a rule, the rule's 科目・相手先・部局 come up as its candidate (札「ルール」) and as the start of the 登録
+ * form. A rule never registers a line by itself: a person presses 登録 every time. Rules have a name and a note, and
+ * stay from one fiscal year to the next (no year of their own).
+ */
+export const STATEMENT_RULE_MATCHES = ['equals', 'prefix', 'contains'] as const;
+export type StatementRuleMatch = (typeof STATEMENT_RULE_MATCHES)[number];
+/** How the 摘要 matches the rule's words (the screen reads「摘要が「…」と同じ」). Stronger first (AI の案). */
+export const STATEMENT_RULE_MATCH_LABELS: Record<StatementRuleMatch, string> = { equals: 'と同じ', prefix: 'で始まる', contains: 'を含む' };
+
+/** AI の案: the lengths, how many rules (not removed) there may be, and how many of them a line is offered. */
+export const STATEMENT_RULE_LIMITS = { name: 60, note: 200, text: PAYMENT_LIMITS.statementCell, rules: 200, suggestions: 3 } as const;
+export const STATEMENT_RULE_ID = /^sr_[0-9a-f]{16}$/;
+
+/** A rule's words as kept: read as a statement's 摘要 is (NFKC, spaces folded), so what is shown is what was matched. */
+export const normalizeRuleText = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+
+const SMALL_KANA: Record<string, string> = {
+  ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ッ: 'ツ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ヨ', ヮ: 'ワ', ヵ: 'カ', ヶ: 'ケ',
+  ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ',
+};
+
+/**
+ * The key a 摘要 and a rule's words are compared by (AI の案): NFKC, no spaces, Latin letters in capitals, small kana as
+ * the large ones (a bank's 摘要 has none: ﾃｽｳﾘﾖｳ) and the long sound and the hyphens as one. A rule typed
+ * 「振込手数料」 still has to be in the bank's words; this only forgives how the same kana are written.
+ */
+export function statementTextKey(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/[ァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎ]/g, (c) => SMALL_KANA[c] ?? c)
+    .replace(/[ー－―‐‑–—−-]/g, '-');
+}
+
+/** Whether a 摘要 matches a rule's words (its key) in the rule's way. */
+export function ruleMatches(match: StatementRuleMatch, key: string, description: string): boolean {
+  const d = statementTextKey(description);
+  return match === 'equals' ? d === key : match === 'prefix' ? d.startsWith(key) : d.includes(key);
+}
+
+export interface StatementRuleInput {
+  name: string;
+  /** 説明: what it is for, why. */
+  note: string;
+  match: StatementRuleMatch;
+  /** The words of the 摘要. */
+  text: string;
+  /** The lines it is for: money in (収入の科目) or money out (支出の科目). */
+  direction: 'in' | 'out';
+  /** The bank account it is for; null: every account. */
+  accountId: string | null;
+  /** What it offers (at least one of them). */
+  categoryId: string | null;
+  counterparty: string;
+  department: string;
+  /** 有効: offered. 無効: kept, not offered. */
+  active: boolean;
+}
+
+export interface StatementRuleView extends StatementRuleInput {
+  id: string;
+  version: number;
+  /** The 科目 and the account by their names ('' for none; the account '' is every account). */
+  categoryName: string;
+  accountName: string;
+  /** Why it offers nothing now (its 科目 turned off, or not of its way), or null. */
+  problem: string | null;
+  updatedAt: string;
+  updatedByName: string;
+}
+
+/** GET /api/books/ledger/statements/rules: the rules, oldest first. */
+export interface StatementRulesResponse {
+  rules: StatementRuleView[];
 }

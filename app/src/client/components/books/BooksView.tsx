@@ -20,6 +20,7 @@ import { YayoiLedgerSection } from './ledger/YayoiLedgerSection';
 import { ReportsSection } from './ReportsSection';
 import { TodoSection } from './TodoSection';
 import { BooksSettingsSection } from './SettingsSection';
+import { StatementRulesSection } from './statements/StatementRulesSection';
 import { YayoiSection } from './YayoiSection';
 import '../payments/payments.css';
 import './books.css';
@@ -147,6 +148,8 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     render: (p) => (
       <>
         <BooksSettingsSection me={p.me} year={p.year} onYear={p.onYear} summary={p.summary} onChanged={p.onChanged} />
+        {/* 明細のルール (A-4b, 2026-12-12): with 明細から記帳, after the switch to the single-entry book. */}
+        {p.me.bookMode === 'ledger' && switchedOn(p.me, 'statements') && <StatementRulesSection me={p.me} />}
         <FeatureSwitches me={p.me} onChanged={p.onChanged} />
       </>
     ),

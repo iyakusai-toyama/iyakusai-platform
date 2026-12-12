@@ -6,7 +6,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { cashbookCsv, fileName } from './bookCsv';
 import { money, Num, ReportDayField } from './ReportParts';
-import { takeCashbookAccount } from './cashbookHandoff';
+import { takeCashbookAccount, takeCashbookRange } from './cashbookHandoff';
 import { saveText } from './txCsv';
 
 // 出納帳 (版 '2'): one money account between two days, as the paper book reads: by 日付 (the day the money moved), then
@@ -16,9 +16,9 @@ import { saveText } from './txCsv';
 // 書き出す saves them as a file (2026-12-12: the cash account's is the 現金出納帳 to hand in).
 
 export function CashbookPane({ year }: { year: number }) {
-  // The account a card of 口座 asked for (once); else the server's first account.
+  // The account a card of 口座 asked for (once); else the server's first account. The days 残高照合 asked for (once).
   const [accountId, setAccountId] = useState<string | null>(takeCashbookAccount);
-  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [range, setRange] = useState<{ from: string; to: string } | null>(takeCashbookRange);
   const load = useCallback(
     (signal: AbortSignal) => {
       const p = new URLSearchParams({ fiscalYear: String(year) });

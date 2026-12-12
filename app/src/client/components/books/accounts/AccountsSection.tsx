@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import type { LedgerReport } from '../../../../shared/books-ledger-reports';
-import type { StatementAccountView, StatementsOverview } from '../../../../shared/books-statements';
+import { reconcileParts, signedYen, type StatementAccountView, type StatementsOverview } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -22,6 +22,7 @@ import './accounts.css';
 // statement's balance on its last line and the difference from the book's balance that day, the 未処理 lines and the
 // last import — and selects the account; its statement (StatementsPanel) opens under the cards. 出納帳 is then a link
 // of its own on the card. Cash accounts keep their card as it was (their money is counted at the safe).
+// The card's 差 is 残高照合's last day (A-4a, 2026-12-12), with its parts when it differs.
 
 export function AccountsSection({
   me,
@@ -121,7 +122,7 @@ export function AccountsSection({
                 );
               }
               const sb = s.statementBalance;
-              const diff = sb ? sb.balanceYen - sb.bookYen : null;
+              const parts = sb ? reconcileParts(sb) : [];
               const isSelected = selected?.accountId === b.accountId;
               return (
                 <li key={b.accountId} className="money-accounts-card has-stmt" data-selected={isSelected} data-testid="money-accounts-card">
@@ -131,11 +132,17 @@ export function AccountsSection({
                     <span className="sr-only">（帳簿の残高）</span>
                     <span className="money-accounts-stmt">
                       <span className="money-accounts-k">明細の残高</span>
-                      <span>{sb ? `${yen(sb.balanceYen)}（${sb.date}）` : '—'}</span>
+                      <span>{sb ? `${yen(sb.statementYen)}（${sb.date}）` : '—'}</span>
                       <span className="money-accounts-k">差</span>
-                      <span className={diff ? 'stmt-diff' : ''} data-testid="money-accounts-diff">
-                        {diff === null ? '—' : diff === 0 ? `なし（${sb!.date} の帳簿と同じ）` : `${diff > 0 ? '+' : '−'}${yen(Math.abs(diff))}（${sb!.date} の帳簿との差）`}
+                      <span className={sb && sb.unexplainedYen !== 0 ? 'stmt-diff' : ''} data-testid="money-accounts-diff">
+                        {!sb ? '—' : sb.diffYen === 0 && parts.length === 0 ? `なし（${sb.date} の帳簿と同じ）` : `${signedYen(sb.diffYen)}（${sb.date} の帳簿との差）`}
                       </span>
+                      {parts.length > 0 && (
+                        <>
+                          <span className="money-accounts-k">内訳</span>
+                          <span data-testid="money-accounts-diff-parts">{parts.join('・')}</span>
+                        </>
+                      )}
                       <span className="money-accounts-k">未処理</span>
                       <span data-testid="money-accounts-open">{`${s.counts.open} 件`}</span>
                       <span className="money-accounts-k">最後の取り込み</span>
@@ -158,7 +165,19 @@ export function AccountsSection({
       )}
       {selected && overview.data && (
         <div ref={panelRef}>
-          <StatementsPanel key={selected.accountId} account={selected} accounts={accountsList} imports={overview.data.imports} me={me} closedThrough={r?.closedThrough ?? null} onChanged={changed} />
+          <StatementsPanel
+            key={selected.accountId}
+            account={selected}
+            accounts={accountsList}
+            imports={overview.data.imports}
+            me={me}
+            closedThrough={r?.closedThrough ?? null}
+            onChanged={changed}
+            onCashbook={(day) => {
+              openCashbookOf(selected.accountId, { from: day, to: day });
+              onSection('reports');
+            }}
+          />
         </div>
       )}
       {cashOn ? (

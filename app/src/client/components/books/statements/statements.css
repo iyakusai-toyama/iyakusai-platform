@@ -71,3 +71,44 @@
 }
 .stmt-other { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
 .stmt-other h3 { margin: 0; font-size: 15px; }
+
+/* 残高照合 (A-4a, 2026-12-12): one line of the statement's balance against the book's above the lines, the days that
+   differ when opened (scrolling inside its own box), and the day chosen above the lines with its 出納帳. Read only, on a
+   phone too (the parts' columns give their room: stmt-wide-only). */
+.stmt-rec { margin: 12px 0; display: grid; gap: 6px; min-width: 0; }
+.stmt-rec-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.stmt-rec-head h4 { margin: 0; font-size: 15px; }
+.stmt-rec-head button { min-height: 44px; }
+.stmt-rec .status, .stmt-rec .hint { margin: 0; }
+.stmt-rec-scroll { max-height: 26rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.books-table.stmt-rec-table { max-width: none; margin: 0; }
+.stmt-rec-table td { vertical-align: top; }
+.stmt-rec-table td.num { white-space: nowrap; }
+.stmt-rec-table .stmt-rec-day { min-height: 44px; text-align: left; font-variant-numeric: tabular-nums; }
+.stmt-rec-table tr.is-open > * { background: var(--selected); }
+.stmt-rec-table .stmt-diff { font-weight: 700; }
+.stmt-rec-note { display: block; font-size: 13px; white-space: normal; }
+.stmt-day { display: grid; gap: 6px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.stmt-day p { margin: 0; overflow-wrap: anywhere; }
+.stmt-day .actions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0; }
+.stmt-day .actions a { display: inline-flex; align-items: center; min-height: 44px; }
+.stmt-day .actions button { min-height: 44px; }
+@media (max-width: 680px) {
+  .stmt-rec-table th, .stmt-rec-table td { padding-left: 4px; padding-right: 4px; }
+}
+
+/* 明細のルール (A-4b, 2026-12-12): the list in 設定 (one rule a block, the same on a phone), its form, and the check
+   「次から同じ摘要は、この科目を候補にする」 above the entry form of a line. */
+.stmt-rule-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.stmt-rule-list > li { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line-soft, var(--line)); min-width: 0; }
+.stmt-rule-list > li p { margin: 0; overflow-wrap: anywhere; }
+.stmt-rule-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.stmt-rule-head .link-button { min-height: 44px; margin-left: auto; }
+.stmt-rule-name { overflow-wrap: anywhere; }
+.stmt-rule-where { border: 0; padding: 0; margin: 4px 0; display: grid; gap: 8px; min-width: 0; }
+.stmt-rule-where legend { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.stmt-rule-remove { margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.stmt-make-rule { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; margin: 12px 0 0; font-weight: 700; }
+.stmt-make-rule input { width: 20px; height: 20px; margin: 2px 0 0; }
+.stmt-make-rule .hint { grid-column: 2; font-weight: 400; overflow-wrap: anywhere; }
+.stmt-cand-note { display: block; }

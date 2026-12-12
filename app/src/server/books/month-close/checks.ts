@@ -27,7 +27,8 @@ import { lineStatuses } from '../statements/state.js';
 // the month makes those days unwritable (ledger/write.ts checkClosed: 日付 and 発生日), so what is left of them now
 // could not be booked after the close. The states and which stop the close (AI の案): shared/books-month-close.ts.
 // A part may answer a check itself (ctx.addCloseCheck): its answer replaces the default one below, e.g. 残高の一致 from
-// 担当 A's 残高照合 (A-4). Until then 残高の一致 is 'unknown'.
+// 担当 A's 残高照合 (statements/close-check.ts, A-4a; it may name its own screen). Without a part's answer 残高の一致
+// is 'unknown'.
 
 export interface CloseCheckDeps {
   store: BooksStore;
@@ -126,10 +127,10 @@ function claimsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   return { state: 'ok', text: `${md(m.to)} までに払った分の確認待ちはありません${rest}。` };
 }
 
-// ---- 口座ごとに残高が一致 (担当 A's 残高照合 answers it through ctx.addCloseCheck)
+// ---- 口座ごとに残高が一致 (担当 A's 残高照合 answers it through ctx.addCloseCheck: statements/close-check.ts, A-4a)
 
 function balancesCheck(): CloseCheckResult {
-  return { state: 'unknown', text: 'アプリではまだ確かめられません（明細の残高照合ができてから）。通帳・銀行の残高と、レポート › 出納帳の月末の残高を手で見比べてください。' };
+  return { state: 'unknown', text: 'アプリでは確かめられません。通帳・銀行の残高と、レポート › 出納帳の月末の残高を手で見比べてください。' };
 }
 
 // ---- 現金の実査
@@ -192,7 +193,7 @@ const DEFAULTS: Record<CloseCheckKey, (d: CloseCheckDeps, m: Month) => CloseChec
 export function monthChecks(d: CloseCheckDeps, m: Month): CloseCheck[] {
   return CLOSE_CHECK_KEYS.map((key) => {
     const result = d.own(key)?.({ from: m.from, to: m.to }) ?? DEFAULTS[key](d, m);
-    return { key, label: CLOSE_CHECK_LABELS[key], state: result.state, text: result.text, parts: result.parts ?? [], section: SECTIONS[key] };
+    return { key, label: CLOSE_CHECK_LABELS[key], state: result.state, text: result.text, parts: result.parts ?? [], section: result.section !== undefined ? result.section : SECTIONS[key] };
   });
 }
 
