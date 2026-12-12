@@ -19,7 +19,12 @@ export type LoginEventKind =
   | 'email_code_issued'
   | 'email_code_failed'
   | 'email_login_ok'
-  | 'login_email_changed';
+  | 'login_email_changed'
+  // The second factor (2026-12-12): asked at a password sign-in, wrong, passed again on a session, added or removed.
+  | 'mfa_asked'
+  | 'mfa_failed'
+  | 'mfa_ok'
+  | 'mfa_changed';
 
 export type LoginEventReason =
   | 'unknown_id'
@@ -39,7 +44,20 @@ export type LoginEventReason =
   | 'cleared'
   // The member set their own address (2026-12-01), and the code that confirms it.
   | 'self_set'
-  | 'own_email';
+  | 'own_email'
+  // The second factor (2026-12-12).
+  | 'mfa'
+  | 'passkey'
+  | 'backup_code'
+  | 'mfa_setup'
+  | 'totp_added'
+  | 'passkey_added'
+  | 'totp_removed'
+  | 'passkey_removed'
+  | 'mfa_cleared'
+  | 'backup_codes'
+  | 'removed_by_admin'
+  | 'removed_other';
 
 export interface LoginEvent {
   at: number;
@@ -66,6 +84,10 @@ const KINDS = new Set<string>([
   'email_code_failed',
   'email_login_ok',
   'login_email_changed',
+  'mfa_asked',
+  'mfa_failed',
+  'mfa_ok',
+  'mfa_changed',
 ]);
 /** The newest part of the file that is read back (older lines stay in the file). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;

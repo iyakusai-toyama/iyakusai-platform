@@ -82,6 +82,8 @@ export interface DiscordSessionResponse {
     signIn: SignInSummary;
     /** The login e-mail an access administrator registered (2026-11-30); absent from older servers. */
     loginEmail?: string | null;
+    /** The account has a second factor (2026-12-12); absent from older servers. */
+    mfaEnrolled?: boolean;
   } | null;
   /** The Bot host could not be reached; the last confirmed membership is being used. */
   degraded: boolean;
@@ -162,7 +164,12 @@ export type LoginEventKind =
   | 'email_code_issued'
   | 'email_code_failed'
   | 'email_login_ok'
-  | 'login_email_changed';
+  | 'login_email_changed'
+  // The second factor (2026-12-12).
+  | 'mfa_asked'
+  | 'mfa_failed'
+  | 'mfa_ok'
+  | 'mfa_changed';
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {

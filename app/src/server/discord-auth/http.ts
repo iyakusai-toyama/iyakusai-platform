@@ -13,7 +13,9 @@ import { loggableLoginId, type LoginAudit } from './audit.js';
 import { attachRegistrationIssuer, BULK_ISSUER_PATH, ISSUER_PATH } from './bot-host.js';
 import type { DiscordAuthConfig } from './config.js';
 import type { NameRoster } from './names.js';
-import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, OwnEmailError, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
+import { installMfaRoutes, MFA_DEVICE_COOKIE, MFA_LOGIN_COOKIE } from './mfa-http.js';
+import type { MfaLoginRequired } from '../../shared/mfa.js';
+import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, MfaRequiredError, OwnEmailError, type RelyingParty, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
 import type { AccountStore } from './store.js';
 import { CardAuthError, DEVICE_DAYS } from './cards.js';
 import { staffRouteAllowed, temporaryStaffName } from './temporary-staff.js';
@@ -231,6 +233,11 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   const production = rt.publicOrigin !== null;
 
   const expectedOrigin = (request: FastifyRequest) => rt.publicOrigin ?? `http://${request.headers.host ?? ''}`;
+  /** Where passkeys belong: the public origin's host (loopback in tests). */
+  const relyingParty = (request: FastifyRequest): RelyingParty => {
+    const origin = expectedOrigin(request);
+    return { id: new URL(origin).hostname, origin, name: '医薬祭 統合システム' };
+  };
 
   let forwardedWarned = false;
   function clientKey(request: FastifyRequest): string | null {
@@ -332,6 +339,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
             departments: current.identity.departments,
             signIn: summary(current.identity.signIn),
             loginEmail: current.identity.loginEmail,
+            mfaEnrolled: current.identity.mfaEnrolled,
           }
         : null,
       degraded: current?.identity.degraded ?? false,
@@ -342,6 +350,13 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   };
 
   const setSession = (reply: FastifyReply, token: string) => reply.setCookie(SESSION_COOKIE, token, { ...COOKIE, maxAge: Math.floor(rt.service.sessionLifetimeMs / 1000) });
+  /** The account asks for its second factor (2026-12-12): no session yet; the next step is tied to this browser. */
+  const mfaRequired = (reply: FastifyReply, err: MfaRequiredError) => {
+    const { binding, challengeId, expiresInSeconds, methods, passkey } = err.challenge;
+    reply.setCookie(MFA_LOGIN_COOKIE, binding, { ...COOKIE, maxAge: expiresInSeconds });
+    const response: MfaLoginRequired = { ok: true, mfa: { challengeId, expiresInSeconds, methods, passkey } };
+    return reply.header('Cache-Control', 'no-store').send(response);
+  };
 
   app.get('/api/session', async (request, reply) => {
     if (!users.get(request) && singleCookie(request, SESSION_COOKIE)) reply.clearCookie(SESSION_COOKIE, COOKIE);
@@ -358,10 +373,11 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       return reply.code(429).send(RATE_LIMITED);
     }
     try {
-      const { sessionToken, ...signIn } = await rt.service.login({ ...body.data, client });
+      const { sessionToken, ...signIn } = await rt.service.login({ ...body.data, client, mfaDevice: singleCookie(request, MFA_DEVICE_COOKIE), rp: relyingParty(request) });
       setSession(reply, sessionToken);
       return { ok: true, signIn: summary(signIn) };
     } catch (err) {
+      if (err instanceof MfaRequiredError) return mfaRequired(reply, err);
       if (rejected(err)) loginFailures.fail(client);
       return sendError(reply, err);
     }
@@ -431,10 +447,12 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       return sendError(reply, err);
     }
     try {
-      const { sessionToken, ...signIn } = await rt.service.login({ loginId: body.data.initialLoginId, password: body.data.password, client });
+      const { sessionToken, ...signIn } = await rt.service.login({ loginId: body.data.initialLoginId, password: body.data.password, client, mfaDevice: singleCookie(request, MFA_DEVICE_COOKIE), rp: relyingParty(request) });
       setSession(reply, sessionToken);
       return { ok: true, signIn: summary(signIn) };
     } catch (err) {
+      // A password reset by /register keeps the second factor (委員長 2026-12-12): it is asked for here too.
+      if (err instanceof MfaRequiredError) return mfaRequired(reply, err);
       return sendError(reply, err);
     }
   });
@@ -757,6 +775,21 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       })),
     };
     return response;
+  });
+
+  installMfaRoutes(app, {
+    service: rt.service,
+    names: rt.names,
+    cookie: COOKIE,
+    identityOf: (request) => users.get(request)?.identity ?? null,
+    requireToken,
+    clientKey,
+    limiter,
+    loginFailures,
+    sendError,
+    setSession,
+    relyingParty,
+    singleCookie,
   });
 
   attachRegistrationIssuer(app, { service: rt.service, store: rt.store, config: rt.config });
