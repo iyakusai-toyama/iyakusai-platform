@@ -31,6 +31,14 @@ import './site-editor.css';
  */
 const YEAR_SITE = '2026 年版';
 
+/**
+ * The button that opens a chosen year's site (2026-12-13): its label as the editor's server names it ("2027 年のサイト"
+ * → "2027 年のサイトを見る"); a label that is not a site's name (the ID, when the server gives none) is quoted.
+ */
+function editionViewLabel(label: string): string {
+  return label.endsWith('サイト') ? `${label}を見る` : `「${label}」を見る`;
+}
+
 /** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
 const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
 
@@ -65,7 +73,8 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
   // (review, 2026-12-13): not "no permission", nor the buttons alone as if this year's part were not there.
   const absent = meta.error !== null || (!!m && (!m.enabled || (!m.canEdit && !m.canAdminister)));
   const metaFailed = meta.error !== null && meta.error.status !== 404;
-  const launchOnly = absent && launchers.length > 0;
+  // While this year's part is read (at first, or again after a failure) the buttons to open stay (review): no blinking.
+  const launchOnly = launchers.length > 0 && (absent || (meta.loading && !m));
   // The first site to open is the main button of the head (one only); any other is secondary.
   const launchButtons = () =>
     launchers.map((l, i) => (
@@ -166,7 +175,7 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
               {/* With a year's site chosen (editions), the button names it: it opens that year's site, not 2026's. */}
               {siteUrl && (
                 <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
-                  {edition && editions.length > 1 ? `${edition.label}を見る` : `${YEAR_SITE}のサイトを見る`}
+                  {edition && editions.length > 1 ? editionViewLabel(edition.label) : `${YEAR_SITE}のサイトを見る`}
                 </a>
               )}
               {/* The editor's own list: the header and footer, the things of the data types, a new page. The main

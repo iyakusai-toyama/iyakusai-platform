@@ -51,7 +51,7 @@ const PAST_YEAR: SiteEditorPagesResponse = {
 
 async function open(
   page: Page,
-  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[] | (() => OidcLauncher[] | 'down'); noEditor?: boolean; metaDown?: boolean } = {},
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[] | (() => OidcLauncher[] | 'down'); noEditor?: boolean; metaDown?: boolean | (() => boolean) } = {},
 ) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
@@ -113,7 +113,7 @@ async function open(
         // A server without this year's editor (404).
         if (o.noEditor) return respond({ error: 'not_found' }, 404);
         // This year's editor cannot be asked now (another failure than 404).
-        if (o.metaDown) return respond({ error: 'unavailable', message: '合成の失敗です。' }, 503);
+        if (typeof o.metaDown === 'function' ? o.metaDown() : o.metaDown) return respond({ error: 'unavailable', message: '合成の失敗です。' }, 503);
         const canEdit = o.canEdit ?? true;
         return respond({
           enabled: o.enabled ?? true,
@@ -565,6 +565,8 @@ test('a member with a role on the next site only sees the tab with its 開く bu
 test('a server without this year\'s editor still shows the 開く button to a member with the role (2026-12-13)', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, { noEditor: true, launchers: [NEXT_SITE] });
+  // A server without this year's editor (404) is not a failure to report.
+  await expect(page.getByTestId('site-meta-failed')).toHaveCount(0);
   const button = page.getByTestId('site-launch');
   await expect(button).toBeVisible();
   expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -667,6 +669,19 @@ test('this year\'s editor that cannot be asked says so instead of "no permission
   await expect(page.getByTestId('site-absent').getByTestId('site-meta-failed')).toContainText('2026 年版の編集サーバーの情報を読み込めませんでした。');
   await expect(page.getByTestId('site-absent').getByRole('button', { name: '再読み込み' })).toBeVisible();
   await expect(page.getByTestId('site-absent')).not.toContainText('権限がありません');
+});
+
+test('reading this year\'s editor again after a failure keeps the button to open, then shows this year\'s part (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let down = true;
+  await open(page, { metaDown: () => down, launchers: [NEXT_SITE] });
+  const failed = page.getByTestId('site-meta-failed');
+  await expect(failed).toBeVisible();
+  down = false;
+  await failed.getByRole('button', { name: '再読み込み' }).click();
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.getByTestId('site-meta-failed')).toHaveCount(0);
+  await expect(page.locator('.site-head-actions a').first()).toHaveText('合成の次の版の編集を開く');
 });
 
 test('a member with only the next site\'s role gets the tab on coming back to the app, without a reload (2026-12-13)', async ({ page }) => {
