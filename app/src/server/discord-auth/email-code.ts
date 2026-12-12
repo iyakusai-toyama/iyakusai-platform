@@ -1,6 +1,6 @@
 import { buildRawMail, newMessageId } from '../mailbox/compose.js';
 import type { MailTransport } from '../mailbox/smtp.js';
-import type { EmailCodeSender, EmailNoticeSender } from './service.js';
+import type { EmailCodeSender, EmailNoticeSender, MfaNotice } from './service.js';
 
 // The login code mail (2026-11-30): one short plain-text message from a committee mailbox, straight through SMTP
 // (not through the mail sender, so it has no archive BCC, no send record and no approval). The account's Gmail
@@ -60,17 +60,27 @@ export function mfaSetupCodeText(code: string, minutes: number): string {
   ].join('\n');
 }
 
-export function mfaNoticeText(kind: 'mfa_added' | 'mfa_removed' | 'mfa_removed_by_admin'): string {
+/** The time in Japan, as the notices say it (e.g. 2026年12月12日 21:05). */
+const japanTime = (at: number) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(at));
+
+/** The notice's text: what changed, when, and (removed by an administrator) by which role. No code, no link. */
+export function mfaNoticeText(notice: MfaNotice): string {
+  const when = japanTime(notice.at);
+  const role = notice.by === 'master' ? 'マスター管理者' : '権限設定者';
   const what = {
-    mfa_added: 'あなたのアカウントに2段階認証（パスキーか認証アプリ）が登録されました。',
-    mfa_removed: 'あなたのアカウントの2段階認証（パスキーか認証アプリ）が削除されました。',
-    mfa_removed_by_admin: 'あなたのアカウントの2段階認証が、委員会の権限設定者によって解除されました（2段目を無くしたときの手続き）。',
-  }[kind];
+    mfa_added: `${when} に、あなたのアカウントに2段階認証（パスキーか認証アプリ）が登録されました。`,
+    mfa_removed: `${when} に、あなたのアカウントの2段階認証（パスキーか認証アプリ）が削除されました。`,
+    mfa_removed_by_admin: `${when} に、あなたのアカウントの2段階認証が、委員会の${role}によって解除されました（2段目を無くしたときの手続き）。今は、パスワードだけでログインできる状態です。`,
+  }[notice.kind];
+  const unknown =
+    notice.kind === 'mfa_removed_by_admin'
+      ? '心当たりがないとき（解除を頼んでいないとき）は、だれかがあなたになりすまして頼んだおそれがあります。すぐに委員会の権限設定者（委員長など）に直接連絡し、設定 › アカウント でパスワードを変えてください（ログインできないときは、Discord の /register でパスワードを再設定できます）。'
+      : '心当たりがないときは、すぐに 設定 › アカウント でパスワードを変え（ログインできないときは Discord の /register で再設定し）、委員会の権限設定者（委員長など）に連絡してください。';
   return [
     `医薬祭 統合システムからのお知らせです。${what}`,
     '',
-    '自分で行った（または頼んだ）ときは、このメールを捨ててください。',
-    '心当たりがないときは、すぐに 設定 › アカウント でパスワードを変え、委員会のシステム担当に知らせてください。',
+    notice.kind === 'mfa_removed_by_admin' ? '自分で頼んだときは、設定 › 2段階認証 からもう一度登録してください。' : '自分で行ったときは、このメールを捨ててください。',
+    unknown,
   ].join('\n');
 }
 
@@ -100,10 +110,13 @@ export function emailCodeSender(options: { transport: MailTransport; from: { nam
   };
 }
 
-/** Sends the notices that a member's second factor changed (2026-12-12), the same way as the codes. */
+/**
+ * Sends the notices that a member's second factor changed (2026-12-12) through the login codes' way: the same SMTP
+ * transport, the same committee mailbox and the same mark (kept out of the archive and the app's mail).
+ */
 export function emailNoticeSender(options: { transport: MailTransport; from: { name: string; address: string }; now?: () => Date }): EmailNoticeSender {
   const now = options.now ?? (() => new Date());
-  return async ({ to, kind }) => {
-    await options.transport.send({ from: options.from.address, to: [to] }, markedMail(options.from, to, MFA_NOTICE_SUBJECT, mfaNoticeText(kind), now()));
+  return async ({ to, ...notice }) => {
+    await options.transport.send({ from: options.from.address, to: [to] }, markedMail(options.from, to, MFA_NOTICE_SUBJECT, mfaNoticeText(notice), now()));
   };
 }

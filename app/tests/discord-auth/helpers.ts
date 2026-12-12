@@ -4,7 +4,7 @@ import type { DiscordAuthConfig } from '../../src/server/discord-auth/config.js'
 import { AuthSettings } from '../../src/server/discord-auth/auth-settings.js';
 import { DepartmentRoleTable } from '../../src/server/discord-auth/department-roles.js';
 import type { SharedLoginEmailCheck } from '../../src/server/discord-auth/shared-email.js';
-import { DiscordAccountService, type EmailCodeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
+import { DiscordAccountService, type EmailCodeSender, type EmailNoticeSender, type MemberObservation, type RegistrationEnvelope } from '../../src/server/discord-auth/service.js';
 import { AccountStore } from '../../src/server/discord-auth/store.js';
 import { LOW_COST_TEST_ONLY, PasswordHasher } from '../../src/server/login/password.js';
 
@@ -77,7 +77,14 @@ export class FakeBotHost {
 /** Test double of the code mail: keeps what would have gone out (synthetic addresses only). */
 export class FakeMailOut {
   sent: Parameters<EmailCodeSender>[0][] = [];
+  /** Notices that the second factor changed (2026-12-12), the same way out. */
+  notices: Parameters<EmailNoticeSender>[0][] = [];
   down = false;
+
+  notice: EmailNoticeSender = async (message) => {
+    if (this.down) throw new Error('smtp unreachable');
+    this.notices.push(message);
+  };
 
   send: EmailCodeSender = async (message) => {
     if (this.down) throw new Error('smtp unreachable');
@@ -98,6 +105,8 @@ export function setup(
     hasher?: PasswordHasher;
     roster?: Record<string, string>;
     emailLogin?: boolean;
+    /** The notices of the second factor (default: with emailLogin); false: this server sends none. */
+    emailNotice?: boolean;
     /** Addresses refused as login e-mail (shared-email.ts); none: no address refused. */
     sharedLoginEmail?: SharedLoginEmailCheck;
     /** Where the table of roles and departments is saved (department-roles.json); none: the configuration's only. */
@@ -125,6 +134,7 @@ export function setup(
     rosterStudentId: (uid) => options.roster?.[uid] ?? null,
     audit,
     emailCode: options.emailLogin ? mail.send : null,
+    emailNotice: (options.emailNotice ?? options.emailLogin) ? mail.notice : null,
     ...(options.sharedLoginEmail ? { sharedLoginEmail: options.sharedLoginEmail } : {}),
     ...(options.departmentRolesFile ? { departmentRoles: new DepartmentRoleTable(options.departmentRolesFile, config.departmentRoleIds) } : {}),
     ...(options.authSettingsFile ? { authSettings: new AuthSettings(options.authSettingsFile, config) } : {}),
