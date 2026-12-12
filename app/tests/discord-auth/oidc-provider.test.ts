@@ -118,6 +118,10 @@ describe('the sign-in provider', () => {
     expect(error({ prompt: 'none' })).toBe('login_required st-1');
     expect(error({ max_age: 'soon' })).toBe('invalid_request st-1');
     expect(error({ state: '' })).toBe('invalid_request null');
+    // The provider names itself on errors too (RFC 9207).
+    const out = w.provider.authorize(query({ nonce: '' }));
+    expect(out.kind === 'redirect' && new URL(out.url).searchParams.get('iss')).toBe(ISSUER);
+    expect(w.provider.discovery().authorization_response_iss_parameter_supported).toBe(true);
   });
 
   it('lets through only a member with the role and a second factor, both typed within 60 minutes', async () => {
@@ -243,5 +247,39 @@ describe('the sign-in provider', () => {
     w.ctx.clock.now += 10 * 60_000 + 1;
     const identity = await w.ctx.service.authenticate(w.member.sessionToken);
     expect(refusal(() => w.provider.view(late.requestId, late.binding, identity))).toBe('no_request');
+  });
+});
+
+describe('the provider after the review', () => {
+  it('leaves the name out when the roster has none (never the student ID)', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const { OidcProvider } = await import('../../src/server/oidc/provider.js');
+    const nameless = new OidcProvider({ issuer: ISSUER, secrets: w.secrets, clients: w.clients, siteRoles: w.siteRoles, nameOf: () => null, now: () => w.ctx.clock.now });
+    const { verifier, challenge } = pkce();
+    const opened = nameless.authorize(query({ code_challenge: challenge }));
+    if (opened.kind !== 'consent') throw new Error('not opened');
+    const { redirect } = nameless.approve(opened.requestId, opened.binding, await w.ctx.service.authenticate(fresh.sessionToken));
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: new URL(redirect).searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier });
+    const payload = readJwt(String(nameless.token(form, basic('cms', secretOf(w.dir, 'cms'))).body.id_token), nameless.jwks()).payload;
+    expect(payload).not.toHaveProperty('name');
+    expect(JSON.stringify(payload)).not.toContain('21110002');
+  });
+
+  it('never refuses a request for being many: one address keeps its newest 20', async () => {
+    const w = await made();
+    const opened = Array.from({ length: 25 }, () => w.provider.authorize(query(), 'flooder'));
+    expect(opened.every((o) => o.kind === 'consent')).toBe(true);
+    const mine = w.provider.authorize(query(), 'member-address');
+    if (mine.kind !== 'consent') throw new Error('not opened');
+    const identity = await w.ctx.service.authenticate(w.member.sessionToken);
+    // The flooder's oldest are gone, its newest kept; another address is untouched.
+    const first = opened[0]!;
+    const last = opened[24]!;
+    if (first.kind !== 'consent' || last.kind !== 'consent') throw new Error('not opened');
+    expect(refusal(() => w.provider.view(first.requestId, first.binding, identity))).toBe('no_request');
+    expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('OK');
+    expect(refusal(() => w.provider.view(mine.requestId, mine.binding, identity))).toBe('OK');
   });
 });

@@ -71,6 +71,8 @@ export interface LoginEvent {
   account: string | null;
   client: string | null;
   reason?: LoginEventReason;
+  /** The site signed in to through this app (oidc_ok, oidc_refused; 2026-12-12): its client ID. */
+  site?: string;
 }
 
 const KINDS = new Set<string>([

@@ -25,7 +25,7 @@ export function createOidcRuntime(o: { stateFile: string; oidcDir: string | null
     secrets,
     clients,
     siteRoles,
-    nameOf: (identity) => o.names.nameOf(identity.discordUserId) ?? identity.studentId ?? identity.initialLoginId,
+    nameOf: (identity) => o.names.nameOf(identity.discordUserId),
     ...(o.now ? { now: o.now } : {}),
   });
   return { provider, clients, siteRoles, secretReady: secrets.clientSecretReady };

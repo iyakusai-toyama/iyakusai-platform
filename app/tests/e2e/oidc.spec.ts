@@ -20,9 +20,9 @@ const session = {
 async function serve(page: Page, o: { view: () => unknown; posts: (path: string, body: Record<string, unknown>, route: Route) => Promise<void> | void }) {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/oidc/request/view') return route.fulfill({ json: o.view() });
     if (route.request().method() === 'POST') return o.posts(path, (route.request().postDataJSON() ?? {}) as Record<string, unknown>, route);
     if (path === '/api/session') return route.fulfill({ json: session });
-    if (path === `/api/oidc/request/${REQUEST}`) return route.fulfill({ json: o.view() });
     if (path === '/api/auth/mfa') return route.fulfill({ json: { enrolled: true, totp: { createdAt: '2026-12-12T00:00:00.000Z' }, passkeys: [], backupCodesLeft: 9, backupCodesAt: null, enrolledAt: null, rememberedDevices: 0, thisDeviceRemembered: false, canEnroll: true, loginEmail: null, rememberDays: 30 } });
     return route.fulfill({ status: 404, json: { error: 'not_found', message: 'API が見つかりません。' } });
   });
@@ -47,7 +47,10 @@ test('asks for the password and the second factor when they are old, then goes o
         mfa = true;
         return route.fulfill({ json: { ok: true } });
       }
-      if (path === `/api/oidc/request/${REQUEST}/approve`) return route.fulfill({ json: { redirect: `${baseURL}/landed?code=c&state=s` } });
+      if (path === '/api/oidc/request/approve') {
+        expect(body.requestId).toBe(REQUEST);
+        return route.fulfill({ json: { redirect: `${baseURL}/landed?code=c&state=s` } });
+      }
       return route.fulfill({ status: 404, json: { error: 'not_found' } });
     },
   });
@@ -65,7 +68,7 @@ test('asks for the password and the second factor when they are old, then goes o
   await consent.getByRole('button', { name: '確かめる', exact: true }).click();
   await consent.getByTestId('oidc-approve').click();
   await expect(page.getByText('サイトに戻りました')).toBeVisible();
-  expect(posts).toEqual(['/api/auth/reauth', '/api/auth/mfa/verify', `/api/oidc/request/${REQUEST}/approve`]);
+  expect(posts).toEqual(['/api/auth/reauth', '/api/auth/mfa/verify', '/api/oidc/request/approve']);
 });
 
 test('says why a member cannot go in, and sends them back', async ({ page, baseURL }) => {
@@ -73,7 +76,7 @@ test('says why a member cannot go in, and sends them back', async ({ page, baseU
   await page.route('**/landed**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>landed</title><p>拒否で戻りました</p>' }));
   await serve(page, {
     view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: null, refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60, expiresInSeconds: 500 }),
-    posts: (path, _body, route) => (path === `/api/oidc/request/${REQUEST}/deny` ? route.fulfill({ json: { redirect: `${baseURL}/landed?error=access_denied` } }) : route.fulfill({ status: 404, json: {} })),
+    posts: (path, _body, route) => (path === '/api/oidc/request/deny' ? route.fulfill({ json: { redirect: `${baseURL}/landed?error=access_denied` } }) : route.fulfill({ status: 404, json: {} })),
   });
   await page.goto(`/oidc/consent#${REQUEST}`);
   await expect(page.getByTestId('oidc-refused')).toContainText('役割がありません');

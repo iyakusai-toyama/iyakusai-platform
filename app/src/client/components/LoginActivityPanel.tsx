@@ -157,6 +157,7 @@ export function LoginActivityPanel() {
                       <td>
                         {KIND[e.kind] ?? e.kind}
                         {e.reason && <small>（{REASON[e.reason] ?? e.reason}）</small>}
+                        {e.site && <small>（サイト：{e.site}）</small>}
                       </td>
                       <td>{e.loginId ?? '—'}</td>
                       <td>{e.account ? `${e.name ?? ''} ${e.account}`.trim() : '—'}</td>

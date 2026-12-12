@@ -17,7 +17,10 @@ export const OIDC_TOKEN_PATH = '/oidc/token';
 export const OIDC_USERINFO_PATH = '/oidc/userinfo';
 /** The provider's POSTs from a client's server (no browser Origin). */
 export const OIDC_SERVER_PATHS = [OIDC_TOKEN_PATH, OIDC_USERINFO_PATH] as const;
-/** The consent page (index.html); the request's ID goes in its fragment, never to a server log. */
+/**
+ * The consent page (index.html). The request's ID goes in its fragment and, from the page, in request bodies: never in a
+ * URL a server or proxy logs.
+ */
 export const OIDC_CONSENT_PATH = '/oidc/consent';
 /** Ties an authorization request to the browser that started it. */
 export const OIDC_REQUEST_COOKIE = '__Host-iy_oidc';
@@ -74,7 +77,7 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     if (!d.provider) return off(reply);
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (!authorizeLimiter.allow(d.clientKey(request))) return reply.redirect(`${OIDC_CONSENT_PATH}#error=busy`, 302);
-    const outcome = d.provider.authorize((request.query ?? {}) as Record<string, unknown>);
+    const outcome = d.provider.authorize((request.query ?? {}) as Record<string, unknown>, d.clientKey(request));
     if (outcome.kind === 'error_page') return reply.redirect(`${OIDC_CONSENT_PATH}#error=${outcome.reason}`, 302);
     if (outcome.kind === 'redirect') return reply.redirect(outcome.url, 302);
     reply.setCookie(OIDC_REQUEST_COOKIE, outcome.binding, { ...COOKIE, maxAge: 600 });
@@ -95,7 +98,9 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
       if (tokenFailures.blocked(client)) return answer(reply, { status: 429, body: { error: 'temporarily_unavailable', error_description: 'Too many failed token requests.' } });
       if (!(request.body instanceof URLSearchParams)) return answer(reply, { status: 400, body: { error: 'invalid_request', error_description: 'Send application/x-www-form-urlencoded.' } });
       const result = d.provider.token(request.body, request.headers.authorization);
-      if (result.status !== 200) tokenFailures.fail(client);
+      // Only a failed client authentication counts against the address (review): a right client's own retries (a code
+      // sent twice, one past its 60 seconds) never lock its server out.
+      if (result.status === 401) tokenFailures.fail(client);
       return answer(reply, result);
     });
     const userinfo = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -123,9 +128,12 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     const [status, code, message] = answers[err.code];
     return reply.code(status).send(fail(code, message));
   };
-  const requestId = (request: FastifyRequest) => String((request.params as { id?: string }).id ?? '');
+  const requestId = (request: FastifyRequest) => {
+    const body = request.body as { requestId?: unknown } | null;
+    return typeof body?.requestId === 'string' && body.requestId.length <= 64 ? body.requestId : '';
+  };
 
-  app.get('/api/oidc/request/:id', async (request, reply) => {
+  app.post('/api/oidc/request/view', async (request, reply) => {
     if (!d.provider) return off(reply);
     const identity = member(request, reply);
     if (!identity) return reply;
@@ -136,23 +144,23 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     }
   });
 
-  app.post('/api/oidc/request/:id/approve', async (request, reply) => {
+  app.post('/api/oidc/request/approve', async (request, reply) => {
     if (!d.provider) return off(reply);
     const identity = member(request, reply);
     if (!identity) return reply;
     try {
-      const { redirect } = d.provider.approve(requestId(request), d.singleCookie(request, OIDC_REQUEST_COOKIE), identity);
+      const { redirect, clientId } = d.provider.approve(requestId(request), d.singleCookie(request, OIDC_REQUEST_COOKIE), identity);
       reply.clearCookie(OIDC_REQUEST_COOKIE, COOKIE);
-      d.audit?.record({ at: now(), kind: 'oidc_ok', loginId: null, account: identity.initialLoginId, client: d.clientKey(request) });
+      d.audit?.record({ at: now(), kind: 'oidc_ok', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), site: clientId });
       const response: OidcRedirect = { redirect };
       return reply.header('Cache-Control', 'no-store').send(response);
     } catch (err) {
-      if (err instanceof OidcRequestError && err.code === 'refused') d.audit?.record({ at: now(), kind: 'oidc_refused', loginId: null, account: identity.initialLoginId, client: d.clientKey(request) });
+      if (err instanceof OidcRequestError && err.code === 'refused') d.audit?.record({ at: now(), kind: 'oidc_refused', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), ...(err.clientId ? { site: err.clientId } : {}) });
       return requestError(reply, err);
     }
   });
 
-  app.post('/api/oidc/request/:id/deny', async (request, reply) => {
+  app.post('/api/oidc/request/deny', async (request, reply) => {
     if (!d.provider) return off(reply);
     if (!member(request, reply)) return reply;
     try {
@@ -173,6 +181,8 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     }
     return identity;
   };
+  /** The client's ID in the path of the registration's routes. */
+  const paramId = (request: FastifyRequest) => String((request.params as { id?: string }).id ?? '');
   const clientsView = (): OidcClientsResponse => {
     const state = d.clients.current();
     return {
@@ -207,7 +217,7 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
   app.put('/api/oidc/clients/:id', async (request, reply) => {
     const identity = master(request, reply);
     if (!identity) return reply;
-    const id = requestId(request);
+    const id = paramId(request);
     const body = clientBody.safeParse(request.body);
     if (!OIDC_CLIENT_ID.test(id) || !body.success) return reply.code(400).send(fail('validation', '入力の形が正しくありません。'));
     const { expectedVersion, ...client } = body.data;
@@ -225,7 +235,7 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     const body = deleteBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send(fail('validation', '入力の形が正しくありません。'));
     try {
-      d.clients.remove(requestId(request), identity.discordUserId, new Date(now()).toISOString(), body.data.expectedVersion);
+      d.clients.remove(paramId(request), identity.discordUserId, new Date(now()).toISOString(), body.data.expectedVersion);
     } catch (err) {
       return stateError(reply, err);
     }

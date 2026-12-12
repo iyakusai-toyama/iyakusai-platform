@@ -96,13 +96,14 @@ describe('the sign-in provider over HTTP', () => {
     // The consent page itself is the app's screen.
     expect((await call('GET', '/oidc/consent')).headers['cache-control']).toBe('no-store');
     // Without the request's cookie (another browser), and signed out: refused.
-    expect((await call('GET', `/api/oidc/request/${requestId}`, { cookie: session })).status).toBe(404);
-    expect((await call('GET', `/api/oidc/request/${requestId}`, { cookie: binding })).status).toBe(401);
-    const view = await call('GET', `/api/oidc/request/${requestId}`, { cookie: `${session}; ${binding}` });
+    expect((await call('POST', '/api/oidc/request/view', { cookie: session, body: { requestId } })).status).toBe(404);
+    expect((await call('POST', '/api/oidc/request/view', { cookie: binding, body: { requestId } })).status).toBe(401);
+    const view = await call('POST', '/api/oidc/request/view', { cookie: `${session}; ${binding}`, body: { requestId } });
     expect(view.json).toMatchObject({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: 'editor', refused: null, needsPassword: false, needsMfa: false });
     // Approve needs the app's own Origin and X-SMM-CSRF like every change.
-    expect((await call('POST', `/api/oidc/request/${requestId}/approve`, { cookie: `${session}; ${binding}`, body: {}, browser: false })).status).toBe(403);
-    const approved = await call('POST', `/api/oidc/request/${requestId}/approve`, { cookie: `${session}; ${binding}`, body: {} });
+    expect((await call('POST', '/api/oidc/request/approve', { cookie: `${session}; ${binding}`, body: { requestId }, browser: false })).status).toBe(403);
+    const approved = await call('POST', '/api/oidc/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } });
+    expect(w.ctx.audit.recent(0, 500).find((e) => e.kind === 'oidc_ok')).toMatchObject({ account: 'iy-00000002', site: 'cms' });
     expect(approved.status).toBe(200);
     const back = new URL(approved.json.redirect);
     expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);

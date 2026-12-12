@@ -23,6 +23,8 @@ const REQUEST_MS = 10 * 60_000;
 const CODE_MS = 60_000;
 const TOKEN_SECONDS = 300;
 const MAX_PENDING = 2000;
+/** Requests one client address keeps at most: a new one replaces its oldest (review: nobody can fill the table). */
+const MAX_PENDING_PER_CLIENT = 20;
 const REQUEST_ID = /^oa_[a-f0-9]{32}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
@@ -37,6 +39,8 @@ export type AuthorizeOutcome =
   | { kind: 'consent'; requestId: string; binding: string };
 
 interface PendingRequest {
+  /** The client address that opened it (the limiters' bucket), for the per-address cap. */
+  owner: string;
   bindingHash: string;
   clientId: string;
   redirectUri: string;
@@ -67,7 +71,11 @@ interface AccessToken {
 }
 
 export class OidcRequestError extends Error {
-  constructor(readonly code: 'no_request' | 'forbidden' | 'refused' | 'stale') {
+  constructor(
+    readonly code: 'no_request' | 'forbidden' | 'refused' | 'stale',
+    /** The client of the request, when known (for the sign-in log). */
+    readonly clientId: string | null = null,
+  ) {
     super(code);
   }
 }
@@ -104,8 +112,8 @@ export class OidcProvider {
       secrets: OidcSecrets;
       clients: ClientRegistry;
       siteRoles: SiteRoleTable;
-      /** The member's display name (the roster's, else the student ID or login ID). */
-      nameOf: (identity: SessionIdentity) => string;
+      /** The member's display name from the roster, or null (then no `name` claim: never the student ID or login ID). */
+      nameOf: (identity: SessionIdentity) => string | null;
       now?: () => number;
     },
   ) {
@@ -146,6 +154,7 @@ export class OidcProvider {
       scopes_supported: ['openid', 'profile'],
       claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'auth_time', 'nonce', 'amr', 'name'],
       claims_parameter_supported: false,
+      authorization_response_iss_parameter_supported: true,
       request_parameter_supported: false,
       request_uri_parameter_supported: false,
       prompt_values_supported: ['none', 'login'],
@@ -157,7 +166,7 @@ export class OidcProvider {
   }
 
   /** Checks an authorization request (its query, each parameter once) and opens it for the consent page. */
-  authorize(query: Record<string, unknown>): AuthorizeOutcome {
+  authorize(query: Record<string, unknown>, owner: string | null = null): AuthorizeOutcome {
     const one = (name: string): string | null | undefined => {
       const v = query[name];
       if (v === undefined) return null;
@@ -172,7 +181,8 @@ export class OidcProvider {
     if (!client.redirectUris.includes(redirectUri)) return { kind: 'error_page', reason: 'bad_redirect_uri' };
     // From here the redirect URI is the client's own: errors go back to it.
     const state = one('state');
-    const back = (error: string, description: string) => ({ kind: 'redirect' as const, url: this.withParams(redirectUri, { error, error_description: description, ...(state ? { state } : {}) }) });
+    // `iss` on errors too (RFC 9207): a client talking to several providers knows which one answered.
+    const back = (error: string, description: string) => ({ kind: 'redirect' as const, url: this.withParams(redirectUri, { error, error_description: description, ...(state ? { state } : {}), iss: this.o.issuer }) });
     if (query.request !== undefined || query.request_uri !== undefined) return back(query.request !== undefined ? 'request_not_supported' : 'request_uri_not_supported', 'Request objects are not supported.');
     if (one('response_type') !== 'code') return back('unsupported_response_type', 'Only response_type=code is supported.');
     const responseMode = one('response_mode');
@@ -190,11 +200,16 @@ export class OidcProvider {
     const prompts = (one('prompt') ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
     this.prune();
-    if (this.requests.size >= MAX_PENDING) return back('temporarily_unavailable', 'Too many sign-ins in progress.');
+    // Never refused for being many (review): the address's oldest, then the table's oldest, make room.
+    const ownerKey = owner ?? 'unknown';
+    const mine = [...this.requests].filter(([, r]) => r.owner === ownerKey);
+    while (mine.length >= MAX_PENDING_PER_CLIENT) this.requests.delete(mine.shift()![0]);
+    while (this.requests.size >= MAX_PENDING) this.requests.delete(this.requests.keys().next().value!);
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
     const now = this.now();
     this.requests.set(requestId, {
+      owner: ownerKey,
       bindingHash: this.digest('binding', `${requestId}\u0000${binding}`),
       clientId: client.id,
       redirectUri,
@@ -267,18 +282,20 @@ export class OidcProvider {
    */
   approve(requestId: string, binding: string | null, identity: SessionIdentity): { redirect: string; clientId: string } {
     const { request, client } = this.requestOf(requestId, binding);
-    if (this.refusalOf(identity, client)) throw new OidcRequestError('refused');
+    if (this.refusalOf(identity, client)) throw new OidcRequestError('refused', client.id);
     const fresh = this.freshness(identity, request);
     if (!fresh.password || !fresh.mfa || identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
     this.requests.delete(requestId);
     const role = client.roles === 'site' ? this.o.siteRoles.roleOf(identity.discordUserId) : null;
+    const name = this.o.nameOf(identity);
     const claims: Record<string, unknown> = {
       sub: this.o.secrets.subjectOf(client.id, identity.discordUserId),
       auth_time: Math.floor(Math.min(identity.passwordAt, identity.mfaAt) / 1000),
       nonce: request.nonce,
       amr: ['pwd', identity.mfaMethod, 'mfa'],
-      // The display name always (§2.1: WGE shows it), whatever the scopes asked.
-      name: this.o.nameOf(identity),
+      // The roster's name (§2.1: WGE shows it), whatever the scopes asked. Without one, none (review): a student ID would
+      // be the same at every client and undo the per-client subject.
+      ...(name ? { name } : {}),
       ...(role ? { [client.roleClaim]: [client.roleValues[role]] } : {}),
     };
     const code = randomBytes(32).toString('base64url');

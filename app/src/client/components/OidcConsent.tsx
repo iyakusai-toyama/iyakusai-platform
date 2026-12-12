@@ -36,7 +36,7 @@ export function OidcConsent() {
       const s = await api<SessionResponse>('GET', '/api/session', undefined, signal);
       if (!('authMode' in s) || s.authMode !== 'discord') return { session: null, view: null, methods: [] };
       if (!s.user || !requestId) return { session: s, view: null, methods: [] };
-      const view = await api<OidcRequestView>('GET', `/api/oidc/request/${requestId}`, undefined, signal);
+      const view = await api<OidcRequestView>('POST', '/api/oidc/request/view', { requestId }, signal);
       let methods: MfaFactorKind[] = [];
       if (view.needsMfa && !view.refused) {
         const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa', undefined, signal);
@@ -68,7 +68,7 @@ export function OidcConsent() {
 
   const leave = (path: 'approve' | 'deny') =>
     void run(async () => {
-      const { redirect } = await api<OidcRedirect>('POST', `/api/oidc/request/${requestId}/${path}`, {});
+      const { redirect } = await api<OidcRedirect>('POST', `/api/oidc/request/${path}`, { requestId });
       window.location.assign(redirect);
     });
 

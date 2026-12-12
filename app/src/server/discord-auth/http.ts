@@ -655,6 +655,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
         name: e.account ? (nameOf.get(e.account) ?? null) : null,
         client: e.client,
         reason: e.reason ?? null,
+        site: e.site ?? null,
       })),
       days: ACTIVITY_DAYS,
       limits: {

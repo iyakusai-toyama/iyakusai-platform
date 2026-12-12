@@ -10,7 +10,7 @@
 |---|---|
 | 方式 | 認可コード＋PKCE（S256 だけ）。クライアントの名乗りは `client_secret_basic`。ID トークンは ES256 で署名する。発見の文書と鍵（JWKS）を出す |
 | 入れる人 | 委員のアカウントで、パスワードと 2 段目を 60 分以内に入れたこと（クライアントの `max_age` がそれより短ければ、そちら）。過ぎていれば、その場で入れ直してもらう。`prompt=login`・`max_age=0` は、その場で必ず入れ直す |
-| 入れない人 | 臨時スタッフ。2 段階認証を登録していない委員。役割を求めるクライアントで、役割の無い委員。共用アカウントはもともとログインできない |
+| 入れない人 | 臨時スタッフ（同意の画面の API に届かないので、サイトへは何も返らない）。2 段階認証を登録していない委員。役割を求めるクライアントで、役割の無い委員。共用アカウントはもともとログインできない |
 | 委員カード・メールのコードのセッション | パスワードを入れていない扱いなので、そのままでは通さない。同意の画面でパスワードと 2 段目を入れてもらう |
 | `sub` | アプリの中の ID とクライアントの ID から、アプリだけが持つ鍵（`subject.key`）で作る 43 文字。クライアントごとに違う値になる。Discord の ID・学籍番号は出さない |
 | 役割 | 次の版の Web サイトの役割（管理者・編集者・書き手）。権限設定者が 設定 › 権限 ›「Webサイト（次の版）」で付ける。2026 年版の `site-editor.json`（書ける人・公開できる人）にはつながない。クライアントの登録で、主張の名前（既定 `roles`）と値の名前（既定 `admin`・`editor`・`writer`）を決める |
@@ -20,9 +20,9 @@
 ## 2. 流れ
 
 1. 委員がサイトで「統合システムでログイン」を押す。サイトは `GET /oidc/authorize?…` へ送る。
-2. アプリは `client_id` と `redirect_uri` を登録と照らす。合わなければ、サイトへは戻さず、アプリの画面（`/oidc/consent#error=…`）に出す。合えば要求を 10 分持ち、このブラウザに Cookie（`__Host-iy_oidc`）を置いて、同意の画面 `/oidc/consent#<要求の ID>` へ送る。要求の ID は URL の `#` の後ろに入れるので、サーバーのログに残らない。
+2. アプリは `client_id` と `redirect_uri` を登録と照らす。合わなければ、サイトへは戻さず、アプリの画面（`/oidc/consent#error=…`）に出す。合えば要求を 10 分持ち、このブラウザに Cookie（`__Host-iy_oidc`）を置いて、同意の画面 `/oidc/consent#<要求の ID>` へ送る。要求の ID は URL の `#` の後ろに入れ、画面からは本文で送るので、サーバーや前段のプロキシのログに残らない（Cookie が無いと使えない）。要求は接続元ごとに 20 件まで持ち、超えたら古いものから捨てる（多すぎることで断ることはしない＝外から埋められない）。
 3. 同意の画面は、どのサイトに入るか・ログインのあとにどのホストへ戻るか・役割を見せる。ログインしていなければログインの画面を出す。パスワードか 2 段目が 60 分より前なら、その場で入れてもらう（`/api/auth/reauth`・`/api/auth/mfa/verify`）。
-4. 委員が［（サイト名）に進む］を押すと、アプリはもう一度確かめてから、1 回だけ使える認可コード（60 秒）を付けて戻り先へ送る（`code`・`state`・`iss`）。［ログインしないで戻る］なら `error=access_denied` で戻す。
+4. 委員が［（サイト名）に進む］を押すと、アプリはもう一度確かめてから、1 回だけ使える認可コード（60 秒）を付けて戻り先へ送る（`code`・`state`・`iss`）。［ログインしないで戻る］なら `error=access_denied` で戻す。戻り先へ返す誤りにも `iss` を付ける（RFC 9207）。
 5. サイトのサーバーは、`POST /oidc/token` でコードを ID トークンに替える。コードは 1 回だけで、同じ戻り先・PKCE の検証値・同じクライアントの秘密が要る。2 回使われたコードは断り、1 回目で出したアクセストークンも消す。
 
 ## 3. 道
@@ -34,16 +34,18 @@
 | `GET /oidc/authorize` | 認可の要求。必須：`response_type=code`・`client_id`・`redirect_uri`・`scope`（`openid` を含む）・`state`・`nonce`・`code_challenge`・`code_challenge_method=S256`。任意：`max_age`・`prompt`（`none` は `login_required`、`login` はその場で入れ直し） |
 | `POST /oidc/token` | `application/x-www-form-urlencoded`・`Authorization: Basic`（`client_id:client_secret` を RFC 6749 §2.3.1 のとおり URL エンコードしてから）。`grant_type=authorization_code`・`code`・`redirect_uri`・`code_verifier`。応答は `id_token`・`access_token`（300 秒・userinfo 専用）・`token_type: Bearer`・`expires_in`・`scope`。リフレッシュトークンは無い |
 | `GET`・`POST /oidc/userinfo` | `Authorization: Bearer <access_token>` → `sub`・`name`・役割 |
-| `GET /api/oidc/request/:id`・`POST …/approve`・`POST …/deny` | 同意の画面から（同じオリジン・`X-SMM-CSRF`・ログイン中・要求の Cookie） |
+| `POST /api/oidc/request/view`・`/approve`・`/deny` | 同意の画面から。本文 `{ requestId }`（同じオリジン・`X-SMM-CSRF`・ログイン中・要求の Cookie） |
 | `GET /api/oidc/clients`・`PUT /api/oidc/clients/:id`・`POST /api/oidc/clients/:id/delete` | マスター管理者：登録したサイト（ほかの人には 404） |
 | `GET`・`PUT /api/oidc/site-roles` | 権限設定者：Web サイト（次の版）の役割 |
+
+試行の制限：認可は接続元ごとに 1 分 30 回。トークンは、クライアントの名乗りに失敗した（401）ときだけを接続元ごとに数え、15 分に 20 回で止める（名乗りの合ったサイトのコードの二重送信や期限切れでは止めない）。
 
 トークンと userinfo の `POST` は、クライアントのサーバーから Origin なしで届くので、ゲートの「サーバーどうしの道」に入れてある（それぞれ自分で確かめる）。発行元が無効（`SMM_OIDC_DIR` が無い）のときは、公開の道はすべて 404。
 
 ### ID トークン
 
 - ヘッダー：`alg: ES256`・`typ: JWT`・`kid`。署名は JWS の形（r‖s の 64 バイト）。
-- 中身：`iss`（アプリの公開オリジン）・`aud`（`client_id`）・`iat`・`exp`（`iat`＋300 秒）・`auth_time`（パスワードと 2 段目のうち古いほうの時刻）・`nonce`・`sub`・`name`（名簿の名前、無ければ学籍番号）・`amr`・役割。
+- 中身：`iss`（アプリの公開オリジン）・`aud`（`client_id`）・`iat`・`exp`（`iat`＋300 秒）・`auth_time`（パスワードと 2 段目のうち古いほうの時刻）・`nonce`・`sub`・`name`（名簿の名前。名簿に無い委員には出さない＝学籍番号を出すと、サイトごとの `sub` を突き合わせられるため）・`amr`・役割。
 - `amr`：`["pwd", <2 段目>, "mfa"]`。2 段目はパスキーが `hwk`（端末の外に出ない鍵）か `swk`（ほかの端末へ写される＝同期されるパスキー）、認証アプリと予備のコードが `otp`（RFC 8176）。
 - 役割：`{ "<主張の名前>": ["<値>"] }`（1 つだけ）。役割を出さないクライアントには入れない。
 
@@ -75,9 +77,9 @@ node scripts/oidc-keys.mjs client <フォルダ> <クライアントの ID>   # 
 1. `node scripts/oidc-keys.mjs add-key <フォルダ>` で新しい鍵を足し、アプリを起動し直す（新しい鍵は JWKS に出るが、まだ署名には使わない）。
 2. クライアントが新しい JWKS を取り込む時間を置く（少なくとも ID トークンの有効期限 5 分と、クライアントの JWKS のキャッシュの長さ。クライアントは知らない `kid` を見たら JWKS を取り直す作りにしておく）。
 3. `node scripts/oidc-keys.mjs activate <フォルダ> <新しい kid>` のあと、アプリを起動し直す（ここから新しい鍵で署名する）。
-4. さらに時間を置いてから、`node scripts/oidc-keys.mjs remove-key <フォルダ> <古い kid>` で古い鍵を外し、起動し直す。
+4. さらに時間を置いてから、`node scripts/oidc-keys.mjs remove-key <フォルダ> <古い kid>` で古い鍵を外し、起動し直す。外した鍵は同じフォルダに `removed-<kid>.pem.old` として残るので、確かめたら消す。
 
-鍵が漏れたときは、1〜3 を時間を置かずに続け、すぐ 4 まで進める（古い鍵で署名されたトークンは、その時点で通らなくなる）。
+鍵が漏れたときは、1〜3 を時間を置かずに続け、すぐ 4 まで進める。アプリの JWKS からは古い鍵がその時点で消えるが、サイトが JWKS を覚えている間は、古い鍵で署名されたトークンを通しうる（ID トークンの有効期限は 5 分）。サイトの側でも JWKS を取り直させる。
 
 ## 5. 保存とバックアップ
 
@@ -88,7 +90,7 @@ node scripts/oidc-keys.mjs client <フォルダ> <クライアントの ID>   # 
 
 ## 6. 記録
 
-ログインの記録に、ほかのサイトへ通したこと（`oidc_ok`）と、条件を満たさず断ったこと（`oidc_refused`）を足した。
+ログインの記録に、ほかのサイトへ通したこと（`oidc_ok`）と、条件を満たさず断ったこと（`oidc_refused`）を足した。どのサイトか（クライアントの ID）も残し、ログインの記録の画面に出す。
 
 ## 7. 試験
 

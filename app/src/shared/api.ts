@@ -199,6 +199,8 @@ export interface LoginActivityResponse {
     name: string | null;
     client: string | null;
     reason: string | null;
+    /** The site signed in to through this app (2026-12-12), its client ID; absent from older servers. */
+    site?: string | null;
   }[];
   days: number;
   limits: { accountTriesPer10Min: number; accountFailuresPerDay: number; clientFailures: number; clientWindowMinutes: number };
