@@ -248,7 +248,13 @@ export class OidcProvider {
     // Never refused for being many (review): the address's oldest make room; when the table is full, the oldest of the
     // address that holds the most.
     const ownerKey = pendingBucket(owner);
-    while ((this.byOwner.get(ownerKey)?.length ?? 0) >= MAX_PENDING_PER_CLIENT) this.dropRequest(this.byOwner.get(ownerKey)![0]!);
+    const mine = this.byOwner.get(ownerKey);
+    while (mine && mine.length >= MAX_PENDING_PER_CLIENT) {
+      const oldest = mine[0]!;
+      this.dropRequest(oldest);
+      // An ID the table no longer has leaves the list too, so this always moves on.
+      if (mine[0] === oldest) mine.shift();
+    }
     if (this.requests.size >= MAX_PENDING) this.evictFromLargest();
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
@@ -267,7 +273,9 @@ export class OidcProvider {
       createdAt: now,
       expiresAt: now + REQUEST_MS,
     });
-    this.byOwner.set(ownerKey, [...(this.byOwner.get(ownerKey) ?? []), requestId]);
+    const list = this.byOwner.get(ownerKey);
+    if (list) list.push(requestId);
+    else this.byOwner.set(ownerKey, [requestId]);
     return { kind: 'consent', requestId, binding };
   }
 
@@ -275,7 +283,10 @@ export class OidcProvider {
   private evictFromLargest(): void {
     let largest: string[] | null = null;
     for (const list of this.byOwner.values()) if (!largest || list.length > largest.length) largest = list;
-    if (largest?.[0]) this.dropRequest(largest[0]);
+    const oldest = largest?.[0];
+    if (oldest === undefined) return;
+    this.dropRequest(oldest);
+    if (largest![0] === oldest) largest!.shift();
   }
 
   private withParams(uri: string, params: Record<string, string>): string {
