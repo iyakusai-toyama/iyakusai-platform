@@ -11,6 +11,7 @@ import { YearSelect } from '../common';
 import { openCashbookOf } from '../ledger/cashbookHandoff';
 import { dayInJapan } from '../statements/statementActions';
 import { StatementsPanel } from '../statements/StatementsPanel';
+import { cardName, groupAccounts, type NamedAccount } from './accountGroups';
 import './accounts.css';
 
 // 口座 (2026-12-11, 委員長の決定・docs/ui-guidelines.md §11): where the money of each account (the bank accounts and the
@@ -23,6 +24,8 @@ import './accounts.css';
 // last import — and selects the account; its statement (StatementsPanel) opens under the cards. 出納帳 is then a link
 // of its own on the card. Cash accounts keep their card as it was (their money is counted at the safe).
 // The card's 差 is 残高照合's last day (A-4a, 2026-12-12), with its parts when it differs.
+// The cards in groups (2026-12-12, accountGroups.ts): 現金 on a row of its own, then each bank under its name, every
+// card of the same width; a card is named by the account's 表示名 when it has one.
 
 export function AccountsSection({
   me,
@@ -59,8 +62,10 @@ export function AccountsSection({
     [statementsOn, refresh],
   );
   const overview = useLoader(loadOverview);
-  const loadAccounts = useCallback((signal: AbortSignal) => (statementsOn ? api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal) : Promise.resolve(null)), [statementsOn]);
+  // The accounts (their names, sub-accounts and 表示名): the cards' groups and names, and the statement's forms.
+  const loadAccounts = useCallback((signal: AbortSignal) => api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal), []);
   const accountsList = useLoader(loadAccounts).data?.accounts ?? [];
+  const named = new Map<string, NamedAccount>(accountsList.map((a) => [a.id, a]));
   const changed = () => {
     setRefresh((n) => n + 1);
     onChanged();
@@ -68,7 +73,19 @@ export function AccountsSection({
   const r = loader.data;
   const cashOn = (me.features as Record<string, boolean> | undefined)?.cash === true;
   const stmtOf = new Map((overview.data?.accounts ?? []).filter((a) => !a.cash).map((a) => [a.accountId, a]));
-  const banks = (r?.balances ?? []).map((b) => stmtOf.get(b.accountId)).filter((a): a is StatementAccountView => a !== undefined);
+  const cashIds = new Set((overview.data?.accounts ?? []).filter((a) => a.cash).map((a) => a.accountId));
+  // 現金: the accounts 現金出納帳 counts (when 口座の明細 says so), else those named 現金・小口現金 (AI の案).
+  const isCash = (id: string) => cashIds.has(id) || ['現金', '小口現金'].includes(named.get(id)?.name ?? '');
+  const groups = groupAccounts(r?.balances ?? [], named, isCash);
+  // Any card with a statement: every group's cards take that card's width, so the columns line up from row to row.
+  const wide = (r?.balances ?? []).some((b) => stmtOf.has(b.accountId));
+  const titleOf = (b: { accountId: string; title: string }) => {
+    const a = named.get(b.accountId);
+    return a ? cardName(a) : { title: b.title, formal: null };
+  };
+  // The bank accounts without a 表示名: the hint below the cards says where to give them one.
+  const unnamed = groups.some((g) => g.key.startsWith('bank:') && g.items.some((b) => !named.get(b.accountId)?.label.trim()));
+  const banks = groups.flatMap((g) => g.items).map((b) => stmtOf.get(b.accountId)).filter((a): a is StatementAccountView => a !== undefined);
   // The account whose statement is open: the one chosen, else the first with 未処理 lines, else the first bank account.
   const [chosen, setChosen] = useState<string | null>(null);
   const selected = banks.find((a) => a.accountId === chosen) ?? banks.find((a) => a.counts.open > 0) ?? banks[0] ?? null;
@@ -105,57 +122,70 @@ export function AccountsSection({
           <h3 id="accounts-balances-head" className="sr-only">
             口座ごとの残高
           </h3>
-          <ul className="money-accounts-cards">
-            {r.balances.map((b) => {
-              const s = stmtOf.get(b.accountId);
-              if (!s) {
-                return (
-                  <li key={b.accountId} className="money-accounts-card" data-testid="money-accounts-card">
-                    <a href="#/books/reports" onClick={open(b.accountId)} aria-label={`${b.title}：${yen(b.balanceYen)}。出納帳を見る`}>
-                      <span className="money-accounts-name">{b.title}</span>
-                      <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
-                      <span className="money-accounts-go" aria-hidden="true">
-                        <span className="money-accounts-go-text">出納帳を見る</span> ›
-                      </span>
-                    </a>
-                  </li>
-                );
-              }
-              const sb = s.statementBalance;
-              const parts = sb ? reconcileParts(sb) : [];
-              const isSelected = selected?.accountId === b.accountId;
-              return (
-                <li key={b.accountId} className="money-accounts-card has-stmt" data-selected={isSelected} data-testid="money-accounts-card">
-                  <button type="button" className="money-accounts-pick" aria-pressed={isSelected} onClick={() => setChosen(b.accountId)} data-testid="money-accounts-pick">
-                    <span className="money-accounts-name">{b.title}</span>
-                    <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
-                    <span className="sr-only">（帳簿の残高）</span>
-                    <span className="money-accounts-stmt">
-                      <span className="money-accounts-k">明細の残高</span>
-                      <span>{sb ? `${yen(sb.statementYen)}（${sb.date}）` : '—'}</span>
-                      <span className="money-accounts-k">差</span>
-                      <span className={sb && sb.unexplainedYen !== 0 ? 'stmt-diff' : ''} data-testid="money-accounts-diff">
-                        {!sb ? '—' : sb.diffYen === 0 && parts.length === 0 ? `なし（${sb.date} の帳簿と同じ）` : `${signedYen(sb.diffYen)}（${sb.date} の帳簿との差）`}
-                      </span>
-                      {parts.length > 0 && (
-                        <>
-                          <span className="money-accounts-k">内訳</span>
-                          <span data-testid="money-accounts-diff-parts">{parts.join('・')}</span>
-                        </>
-                      )}
-                      <span className="money-accounts-k">未処理</span>
-                      <span data-testid="money-accounts-open">{`${s.counts.open} 件`}</span>
-                      <span className="money-accounts-k">最後の取り込み</span>
-                      <span>{s.lastImportAt ? dayInJapan(s.lastImportAt) : 'まだありません'}</span>
-                    </span>
-                  </button>
-                  <a href="#/books/reports" onClick={open(b.accountId)}>
-                    出納帳を見る ›
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
+          {groups.map((g) => (
+            <div key={g.key} className="money-accounts-group" data-testid="money-accounts-group">
+              {groups.length > 1 && <h4 className="money-accounts-group-head">{g.heading}</h4>}
+              <ul className={`money-accounts-cards ${wide ? 'has-stmt' : ''}`}>
+                {g.items.map((b) => {
+                  const s = stmtOf.get(b.accountId);
+                  const name = titleOf(b);
+                  if (!s) {
+                    return (
+                      <li key={b.accountId} className="money-accounts-card" data-testid="money-accounts-card">
+                        <a href="#/books/reports" onClick={open(b.accountId)} aria-label={`${name.title}：${yen(b.balanceYen)}。出納帳を見る`}>
+                          <span className="money-accounts-name">{name.title}</span>
+                          {name.formal && <span className="money-accounts-formal">{name.formal}</span>}
+                          <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
+                          <span className="money-accounts-go" aria-hidden="true">
+                            <span className="money-accounts-go-text">出納帳を見る</span> ›
+                          </span>
+                        </a>
+                      </li>
+                    );
+                  }
+                  const sb = s.statementBalance;
+                  const parts = sb ? reconcileParts(sb) : [];
+                  const isSelected = selected?.accountId === b.accountId;
+                  return (
+                    <li key={b.accountId} className="money-accounts-card has-stmt" data-selected={isSelected} data-testid="money-accounts-card">
+                      <button type="button" className="money-accounts-pick" aria-pressed={isSelected} onClick={() => setChosen(b.accountId)} data-testid="money-accounts-pick">
+                        <span className="money-accounts-name">{name.title}</span>
+                        {name.formal && <span className="money-accounts-formal">{name.formal}</span>}
+                        <span className="money-accounts-amount pay-amount">{yen(b.balanceYen)}</span>
+                        <span className="sr-only">（帳簿の残高）</span>
+                        <span className="money-accounts-stmt">
+                          <span className="money-accounts-k">明細の残高</span>
+                          <span>{sb ? `${yen(sb.statementYen)}（${sb.date}）` : '—'}</span>
+                          <span className="money-accounts-k">差</span>
+                          <span className={sb && sb.unexplainedYen !== 0 ? 'stmt-diff' : ''} data-testid="money-accounts-diff">
+                            {!sb ? '—' : sb.diffYen === 0 && parts.length === 0 ? `なし（${sb.date} の帳簿と同じ）` : `${signedYen(sb.diffYen)}（${sb.date} の帳簿との差）`}
+                          </span>
+                          {parts.length > 0 && (
+                            <>
+                              <span className="money-accounts-k">内訳</span>
+                              <span data-testid="money-accounts-diff-parts">{parts.join('・')}</span>
+                            </>
+                          )}
+                          <span className="money-accounts-k">未処理</span>
+                          <span data-testid="money-accounts-open">{`${s.counts.open} 件`}</span>
+                          <span className="money-accounts-k">最後の取り込み</span>
+                          <span>{s.lastImportAt ? dayInJapan(s.lastImportAt) : 'まだありません'}</span>
+                        </span>
+                      </button>
+                      <a href="#/books/reports" onClick={open(b.accountId)}>
+                        出納帳を見る ›
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+          {unnamed && me.canEdit && (
+            <p className="hint" data-testid="money-accounts-name-hint">
+              口座に「メインバンク」などの名前を付けるには、「設定」でその科目を開き、「画面での名前」に入力します（弥生会計の科目の名前は変わりません）。
+            </p>
+          )}
           {r.balances.length > 1 && (
             <p className="money-accounts-total" data-testid="money-accounts-total">
               合計 <strong className="pay-amount">{yen(r.balancesTotalYen)}</strong>
