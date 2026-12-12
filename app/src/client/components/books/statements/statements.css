@@ -46,7 +46,7 @@
 .stmt-imports li { display: grid; gap: 4px; }
 
 /* 口座's cards with a statement (A-3): the card selects the account (its statement opens below); 出納帳 is a link of its own. */
-.money-accounts-card.has-stmt { display: grid; grid-column: span 2; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.money-accounts-card.has-stmt { display: grid; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .money-accounts-card.has-stmt[data-selected='true'] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .money-accounts-pick { display: grid; justify-items: start; justify-content: start; width: 100%; gap: 2px; min-height: 44px; padding: 10px 12px 4px; border: 0; background: none; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
 .money-accounts-pick:hover .money-accounts-name { text-decoration: underline; }
