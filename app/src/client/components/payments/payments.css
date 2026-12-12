@@ -8,6 +8,8 @@
 .pay-year { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
 .pay-year select { font-weight: 400; }
 .pay-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+/* What the list shown holds (入金確認・2026-12-13): one line under the switch, right after it. */
+.pay-tabs + .pay-tab-what { margin: -6px 0 12px; max-width: 72ch; }
 .pay-tabs .filter-chip { min-height: 44px; padding: 4px 14px; }
 /* The shared rule colours an overdue count red; on the chosen (filled) chip that red cannot be read, so it is light. */
 .pay-tabs .filter-chip.tone-overdue[aria-pressed='true'] .option-count { color: var(--on-fill-muted); }

@@ -5,6 +5,8 @@
 
 .ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 14rem) auto; align-items: end; }
 .ledger-tx-tools select { width: 100%; min-width: 0; }
+/* What a row is and what its 区分 mean (2026-12-13), above the search. */
+.ledger-tx-what { margin: 0 0 8px; max-width: 72ch; }
 .ledger-tx-toggle { white-space: nowrap; }
 .ledger-tx-more { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: 8px 12px; align-items: end; }
 .ledger-tx-check { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
@@ -66,7 +68,7 @@
   .ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .ledger-tx-tools .list-search, .ledger-tx-tools .ledger-tx-toggle { grid-column: 1 / -1; }
   .ledger-tx-tools .ledger-tx-toggle { justify-self: start; }
-  .ledger-tx-open .ledger-tx-tools { display: none; }
+  .ledger-tx-open .ledger-tx-tools, .ledger-tx-open .ledger-tx-what { display: none; }
 }
 @media (pointer: coarse) {
   .ledger-tx-toggle { min-height: 44px; }

@@ -15,15 +15,22 @@ import './payments.css';
 // The four lists the accounting checks — 未入金 (overdue first), 入金済み, 照合できていない入金, 過不足 — with their
 // counts, the opened invoice or deposit next to them (in their place on a phone), and the two screens that add
 // something: 請求を作る and 明細を取り込む (only with 請求と入金の確定). Opening and reading never changes anything.
+// Under the lists' switch, one line on what the list shown holds and what is done with it (2026-12-13, 委員長「何と何を
+// 照合するのか、ユーザーが何をするのかぱっと見でわかりづらい」): 照合できていない入金 is a bank deposit not yet put to
+// any invoice. The 会計 tab may add a note to 明細を取り込む (importNote: 口座 takes the same statement).
 
 type Tab = 'unpaid' | 'paid' | 'unmatched' | 'discrepancies';
 type Pane = { kind: 'none' } | { kind: 'invoice'; id: string } | { kind: 'deposit'; id: string } | { kind: 'new' } | { kind: 'import' };
 
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'unpaid', label: '未入金' },
-  { key: 'paid', label: '入金済み' },
-  { key: 'unmatched', label: '照合できていない入金' },
-  { key: 'discrepancies', label: '過不足' },
+const TABS: { key: Tab; label: string; what: string }[] = [
+  { key: 'unpaid', label: '未入金', what: '請求したが、まだ入金を確定していない請求です。入金が届いたら、請求を開いて入金を充てて確定します。' },
+  { key: 'paid', label: '入金済み', what: '入金を確定した請求です。' },
+  {
+    key: 'unmatched',
+    label: '照合できていない入金',
+    what: '銀行の明細から取り込んだ入金のうち、まだどの請求にも充てていないものです（年度に関係なく並べます）。開いて請求を選んで確定するか、請求の入金でなければ照合の対象外にします。',
+  },
+  { key: 'discrepancies', label: '過不足', what: '入金済みのうち、入金額が請求額と違う（多い・少ない）請求です。' },
 ];
 
 const THIS_YEAR = new Date().getFullYear();
@@ -40,6 +47,7 @@ export function AccountingView({
   currentYear,
   title = '会計（入金の確認）',
   onChanged,
+  importNote,
 }: {
   me: PaymentsMe;
   onBack?: () => void;
@@ -49,6 +57,8 @@ export function AccountingView({
   title?: string;
   /** After a change here (会計 tab): the counts that follow from it are read again (入金から記帳's 記帳待ち). */
   onChanged?: () => void;
+  /** A line at the top of 明細を取り込む (会計 tab: where else the same statement is taken in). */
+  importNote?: string;
 }) {
   const [ownYear, setOwnYear] = useState<number | null>(null);
   const year = tabYear ?? ownYear;
@@ -174,15 +184,14 @@ export function AccountingView({
       return data.discrepancies.length > 0 ? (
         <ul className="rows-list pay-rows" aria-label="過不足のある請求">{data.discrepancies.map(invoiceRow)}</ul>
       ) : (
-        empty('過不足のある請求はありません。', <p className="hint">入金済みのうち、入金額が請求額と違うものがここに出ます。</p>)
+        empty('過不足のある請求はありません。')
       );
     }
     if (data.unmatched.length > 0) {
       return (
-        <>
-          <p className="hint">入金は年度に関係なく、まだ請求に充てていないものを並べています。</p>
-          <ul className="rows-list pay-rows" aria-label="照合できていない入金">{data.unmatched.map(depositRow)}</ul>
-        </>
+        <ul className="rows-list pay-rows" aria-label="照合できていない入金">
+          {data.unmatched.map(depositRow)}
+        </ul>
       );
     }
     return empty(
@@ -200,7 +209,7 @@ export function AccountingView({
       return (
         <div className="detail-placeholder">
           <h2>請求か入金を選択</h2>
-          <p>一覧から選ぶと、ここで入金を照らし合わせて確定できます。</p>
+          <p>一覧から請求か入金を選ぶと、ここで入金を請求に充てて確定できます。</p>
         </div>
       );
     }
@@ -251,6 +260,11 @@ export function AccountingView({
     return (
       <>
         {back}
+        {importNote && (
+          <p className="status info" data-testid="accounting-import-note">
+            {importNote}
+          </p>
+        )}
         <StatementImport
           onDone={(added) => {
             reload();
@@ -329,6 +343,10 @@ export function AccountingView({
           </button>
         ))}
       </div>
+
+      <p className="hint pay-tab-what" data-testid="accounting-tab-what">
+        {TABS.find((t) => t.key === tab)?.what}
+      </p>
 
       <div style={{ position: 'relative' }}>
         <LoadStatus loader={overview} what="会計の一覧" />
