@@ -1,15 +1,16 @@
 /* The charts of 財務レポート (2026-12-12). The series colours are the data-visualisation palette's slots (収入 blue,
-   支出 orange; 口座の残高 aqua, 正味財産 violet; the meters in blue on a lighter step of blue, over budget in the
-   critical red with an icon and words), checked on every theme's surface; the dark themes take the palette's dark
-   steps. Text never wears a series colour: the axes and figures use the theme's ink. Grid and axis are hairlines. */
+   支出 orange; 口座の残高 aqua, 正味財産 violet), checked on every theme's surface and page ground (2026-12-12:
+   no fail; orange and aqua under 3:1 on the light grounds, so the legends and the tables always go with them); the
+   dark themes take the palette's dark steps. The meters of the budget are in the theme's muted ink on its soft line
+   (neither side's colour: 支出 and 収入 both have meters), over budget in the critical red with an icon and words. Text never wears a series colour: the axes and figures use the theme's ink. Grid and axis are hairlines. */
 
 .fin-charts {
   --fin-income: #2a78d6;
   --fin-expense: #eb6834;
   --fin-money: #1baf7a;
   --fin-net: #6250d6;
-  --fin-meter: #2a78d6;
-  --fin-track: #cde2fb;
+  --fin-meter: var(--muted);
+  --fin-track: var(--line-soft);
   --fin-over: #d03b3b;
 }
 /* The dark themes (ダーク・ダーク（やわらか）, and 端末の設定に合わせる on a dark device): the palette's dark steps. */
@@ -19,8 +20,6 @@
   --fin-expense: #d95926;
   --fin-money: #199e70;
   --fin-net: #9085e9;
-  --fin-meter: #3987e5;
-  --fin-track: #184f95;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] .fin-charts {
@@ -28,8 +27,6 @@
     --fin-expense: #d95926;
     --fin-money: #199e70;
     --fin-net: #9085e9;
-    --fin-meter: #3987e5;
-    --fin-track: #184f95;
   }
 }
 

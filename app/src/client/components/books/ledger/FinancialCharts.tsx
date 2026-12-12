@@ -7,11 +7,14 @@ import './financial-charts.css';
 
 // The charts of 財務レポート (2026-12-12): the months' income and spending (columns), the money and 正味財産 at each
 // month's end (lines), each budget against what arose (meters) and where the spending went (ranked bars). They draw
-// the server's figures only (the tables of the report are their table view; nothing is counted here but the scale).
+// the server's figures (the tables of the report are their table view). Worked out here from those figures only: the
+// scale, a meter's per cent (actual ÷ budget), and in the ranking the その他 (the 科目 past the seventh, added up)
+// and each share (of the 科目 with spending above 0, added up).
 // On screen the colours follow the theme (financial-charts.css), the two SVG charts fit the pane's width and show a
 // tooltip on hover or keyboard focus; on paper they are drawn at a fixed width in the light colours, the spending
 // columns with a 45° texture so that they stay apart from the income ones in black and white. The colours are the
-// data-visualisation palette's slots, checked on every theme's surface (blue・orange; aqua・violet).
+// data-visualisation palette's slots, checked on every theme's surface and page ground (blue・orange; aqua・violet);
+// the meters are in the theme's muted ink, since both 支出 and 収入 have them.
 
 interface Palette {
   income: string;
@@ -44,7 +47,8 @@ const SCREEN: Palette = {
   meter: 'var(--fin-meter)',
   track: 'var(--fin-track)',
   over: 'var(--fin-over)',
-  surface: 'var(--surface)',
+  /** The ring around the end dots: the ground the charts sit on. */
+  surface: 'var(--paper)',
   hover: 'var(--hover-strong)',
 };
 
@@ -58,8 +62,8 @@ const PAPER: Palette = {
   muted: '#555',
   grid: '#e1e0d9',
   axis: '#999',
-  meter: '#2a78d6',
-  track: '#cde2fb',
+  meter: '#52677b',
+  track: '#e6edf3',
   over: '#d03b3b',
   surface: '#fff',
   hover: 'transparent',
@@ -77,9 +81,12 @@ function barPath(x: number, w: number, base: number, end: number): string {
   return `M${x},${base}V${end - r}Q${x},${end} ${x + r},${end}H${x + w - r}Q${x + w},${end} ${x + w},${end - r}V${base}Z`;
 }
 
-/** The width of the element (at least 280px), followed as the pane changes; a fixed one on paper. */
+/**
+ * The width of the chart's figure (at least 280px), followed as the pane changes; a fixed one on paper. The figure is
+ * always there (also while the chart says there is nothing to draw), so the width is right when the figures come.
+ */
 function useWidth(fixed: number | null) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(fixed ?? 640);
   useEffect(() => {
     if (fixed !== null) return;
@@ -163,7 +170,7 @@ function MonthlyChart({ r, pal, print }: { r: LedgerFinancialReport; pal: Palett
   const everyOther = band < 26;
   const base = y(0);
   return (
-    <figure className="fin-chart" data-testid={print ? undefined : 'ledger-rep-fin-chart-months'}>
+    <figure ref={ref} className="fin-chart" data-testid={print ? undefined : 'ledger-rep-fin-chart-months'}>
       <figcaption>月別の収入と支出（発生日で数えたもの）</figcaption>
       <Legend
         items={[
@@ -174,7 +181,7 @@ function MonthlyChart({ r, pal, print }: { r: LedgerFinancialReport; pal: Palett
       {empty ? (
         <p className="fin-chart-empty">この期間の収入・支出はまだありません。</p>
       ) : (
-        <div ref={ref} className="fin-chart-plot" onPointerLeave={() => setTip(null)}>
+        <div className="fin-chart-plot" onPointerLeave={() => setTip(null)}>
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`月別の収入と支出の棒グラフ（${r.months[0]!.label}〜${r.months[n - 1]!.label}）。数字は「月別の収支」の表にあります。`}>
             {print && (
               <defs>
@@ -267,7 +274,7 @@ function BalanceChart({ r, pal, print }: { r: LedgerFinancialReport; pal: Palett
   const everyOther = step < 30;
   const hovered = tip ? points.findIndex((p) => p.date === tip.key) : -1;
   return (
-    <figure className="fin-chart" data-testid={print ? undefined : 'ledger-rep-fin-chart-balance'}>
+    <figure ref={ref} className="fin-chart" data-testid={print ? undefined : 'ledger-rep-fin-chart-balance'}>
       <figcaption>口座の残高と正味財産の推移（各月の終わり）</figcaption>
       <Legend
         items={[
@@ -275,7 +282,7 @@ function BalanceChart({ r, pal, print }: { r: LedgerFinancialReport; pal: Palett
           { color: pal.net, label: `正味財産（同 ${money(last.netYen)}）`, shape: 'line' },
         ]}
       />
-      <div ref={ref} className="fin-chart-plot" onPointerLeave={() => setTip(null)}>
+      <div className="fin-chart-plot" onPointerLeave={() => setTip(null)}>
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`口座の残高と正味財産の折れ線グラフ（年度の初めから ${last.date} まで）。数字は「口座の残高と正味財産（各月の終わり）」の表にあります。`}>
           {ticks.map((t) => (
             <g key={t}>
@@ -408,6 +415,9 @@ function ExpenseRanking({ r, pal, print }: { r: LedgerFinancialReport; pal: Pale
             </li>
           ))}
         </ul>
+      )}
+      {shown.length > 0 && total !== r.expense.actualYen && (
+        <p className="fin-chart-empty">{`割合は、支出のある科目の合計 ${money(total)} に対するものです（支出の合計 ${money(r.expense.actualYen)} とは、マイナスの科目の分だけ違います）。`}</p>
       )}
     </figure>
   );

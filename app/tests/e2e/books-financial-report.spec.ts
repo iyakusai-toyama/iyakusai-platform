@@ -218,6 +218,17 @@ test.describe('a phone (375px, touch)', () => {
       // The charts fit the phone's width too (the SVG charts are drawn at the pane's width).
       await expect(page.getByTestId('ledger-rep-fin-chart-month')).toHaveCount(await page.getByTestId('ledger-rep-fin-month').count());
       await page.getByTestId('ledger-rep-fin-charts').screenshot({ path: `${SHOTS}/financial-charts-375.png` });
+      // The year's first day (usually nothing to draw yet), then the day shown before: the columns are drawn at the
+      // phone's width, not at a width taken before there was a chart (the width is measured on the chart's frame).
+      const shown = await page.getByTestId('ledger-rep-fin-date').inputValue();
+      await page.getByTestId('ledger-rep-fin-date').fill(`${shown.slice(0, 4)}-01-01`);
+      await expect(page.getByTestId('ledger-rep-fin-month')).toHaveCount(1);
+      await page.getByTestId('ledger-rep-fin-date').fill(shown);
+      await expect(page.getByTestId('ledger-rep-fin-month').first()).toBeVisible();
+      await expect(page.getByTestId('ledger-rep-fin-chart-month').first()).toBeVisible();
+      const fits = await page.getByTestId('ledger-rep-fin-chart-months').evaluate((fig) => Number(fig.querySelector('svg')?.getAttribute('width') ?? 0) <= fig.clientWidth);
+      expect(fits).toBe(true);
+      await noSideScroll(page, '財務レポート（日を変えたあと）');
     } finally {
       await setSwitch(editor, was);
       await editor.dispose();
