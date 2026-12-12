@@ -9,7 +9,8 @@ import type { LedgerStore } from './store.js';
 // figure is counted here (数え方の定義): 収支計算書 is categoryTotals (by 発生日) put together by 科目 name as
 // budgetStatus does, a month's column is categoryTotals of that month's days, the totals are surplus (of the same
 // days), 貸借対照表 is balanceSheet at the end of the day before the year and of the day, the money is yearMoney, what
-// is owed is openAt and prepaidAt, the check is yearCheck up to the day. Made each time it is asked for; nothing kept.
+// is owed is openAt and prepaidAt, the check is yearCheck up to the day, the month ends of the trend chart are
+// balanceSheet of each month's last day. Made each time it is asked for; nothing kept.
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -156,6 +157,10 @@ export function financialReport(ledger: LedgerStore, fiscalYear: number, through
     sheet: sheetLines(balanceSheet(ledger, startDate), balanceSheet(ledger, through)),
     startDate,
     money: yearMoney(ledger, fiscalYear, through),
+    monthEnds: months.map((m) => {
+      const s = balanceSheet(ledger, m.through);
+      return { month: m.month, date: m.through, moneyYen: s.moneyYen, netYen: s.netYen };
+    }),
     open: openGroups(ledger, through),
     check: { netStartYen: check.netStartYen, netEndYen: check.netEndYen, surplusYen: check.surplusYen, openingsAddedYen: check.openingsAddedYen, differenceYen: check.differenceYen, unexplainedYen: check.unexplainedYen },
   };

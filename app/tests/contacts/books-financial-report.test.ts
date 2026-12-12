@@ -254,6 +254,13 @@ describe('the report against what the book counts', () => {
       for (const a of start.byAccount) expect(line(`money:${a.accountId}`).startYen, `${label} ${a.title}`).toBe(a.balanceYen);
       expect(sum(r.sheet.filter((l) => l.key.startsWith('money:')).map((l) => l.endYen)), label).toBe(end.moneyYen);
 
+      // The trend chart: 貸借対照表 at the end of each month's last day counted, the last one the report's day.
+      expect(r.monthEnds.map((e) => e.date), label).toEqual(r.months.map((m) => m.through));
+      for (const e of r.monthEnds) {
+        const s = balanceSheet(ledger, e.date);
+        expect([e.moneyYen, e.netYen], `${label} ${e.month}`).toEqual([s.moneyYen, s.netYen]);
+      }
+      expect(r.monthEnds.at(-1), label).toMatchObject({ moneyYen: end.moneyYen, netYen: end.netYen });
       // The money of the year, what is owed by kind, and the check.
       expect(r.money, label).toEqual(yearMoney(ledger, year, day));
       const owed = (kind: string) => sum(r.open.filter((g) => g.kind === kind).map((g) => g.amountYen));

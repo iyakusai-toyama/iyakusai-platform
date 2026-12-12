@@ -62,6 +62,15 @@ export interface FinancialOpenGroup {
   amountYen: number;
 }
 
+/** The money and 正味財産 at the end of a month's last day counted (the report's day for the last month): the trend chart. */
+export interface FinancialMonthEnd {
+  month: string;
+  /** The day of the figures (its end). */
+  date: string;
+  moneyYen: number;
+  netYen: number;
+}
+
 /** GET /api/books/ledger/financial-report?fiscalYear=&date= */
 export interface LedgerFinancialReport {
   fiscalYear: number;
@@ -88,6 +97,8 @@ export interface LedgerFinancialReport {
   startDate: string;
   /** Each money account from the year's start to the day (by 日付). */
   money: ReportYearMoneyRow[];
+  /** The money and 正味財産 at the end of each month of `months` (グラフ, 2026-12-12); the year's start is the sheet's start column. */
+  monthEnds: FinancialMonthEnd[];
   open: FinancialOpenGroup[];
   /** The change of 正味財産 against the 収支差額 of the same days (検算). */
   check: {

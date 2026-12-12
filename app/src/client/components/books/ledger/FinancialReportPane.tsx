@@ -6,6 +6,7 @@ import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { fileName } from './bookCsv';
+import { FinancialCharts } from './FinancialCharts';
 import { financialSheetCsv, financialStatementCsv } from './financialCsv';
 import { money, Num, ReportDayField } from './ReportParts';
 import { saveText } from './txCsv';
@@ -14,9 +15,11 @@ import './financial-report.css';
 // 財務レポート (版 '2', 2026-12-12, behind the switch 'financial-report'): a fiscal year from its first day to a day of
 // it on one report, for the 役員会's monthly report and the year's statements — the figures, 収支計算書 against the
 // budget, 正味財産 and the check, 貸借対照表 at the year's start and on the day, the months, each account's money in and
-// out, and what is owed. 印刷する prints the report alone (a copy under <body>, shown only when printing; the months
-// by 科目 on a page of their own, landscape), the browser's 「PDF に保存」 makes the PDF; two CSV files. Every figure
-// comes from the server (ledger/financial.ts picks ledger/read.ts's); the screen sums nothing but the accounts' columns.
+// out, and what is owed; after the figures, four charts (FinancialCharts.tsx, 2026-12-12: the months, the money and
+// 正味財産 at each month's end, the budgets, where the spending went). 印刷する prints the report alone (a copy under
+// <body>, shown only when printing, charts included; the months by 科目 on a page of their own, landscape), the
+// browser's 「PDF に保存」 makes the PDF; two CSV files. Every figure comes from the server (ledger/financial.ts picks
+// ledger/read.ts's); the screen sums nothing but the accounts' columns.
 
 const signed = (n: number) => (n > 0 ? `＋${money(n)}` : money(n));
 const budgetText = (n: number | null) => (n === null ? '予算なし' : yen(n));
@@ -109,6 +112,14 @@ function Body({ r, print }: { r: LedgerFinancialReport; print: boolean }) {
           <dt>{`正味財産（${r.date} の終わり）`}</dt>
           <dd>{money(net?.endYen ?? 0)}</dd>
         </dl>
+      </section>
+
+      <section className={sec} aria-label="グラフ" data-testid={tid('ledger-rep-fin-charts')}>
+        <H>グラフ</H>
+        <FinancialCharts r={r} print={print} />
+        <p className={print ? 'ledger-rep-print-note' : 'ledger-rep-note'}>
+          グラフの数字は、この下の表（収支計算書・月別の収支・貸借対照表）と同じです。収入・支出は発生日、口座の残高はお金が動いた日で数えています。
+        </p>
       </section>
 
       <section className={sec} aria-label="収支計算書">
