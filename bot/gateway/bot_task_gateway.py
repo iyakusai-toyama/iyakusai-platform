@@ -84,6 +84,16 @@ def task_key(number: int) -> str:
     return f"task-{number}"
 
 
+def assistant_task_statuses(gateway_class, store, domain, guild_id: int) -> dict:
+    """連携口に渡す「タスクの番号 → 状態」の呼び出し(2026-12-12)。タスク候補の open の一覧から、
+    タスクがもう完了した自動起票を除くのに使う。受け取らない古い連携口には何も渡さない。"""
+    import inspect
+    if "task_statuses" not in inspect.signature(gateway_class).parameters:
+        return {}
+    scope = domain.Scope(int(guild_id), 0)
+    return {"task_statuses": lambda: {view.task.number: view.task.status for view in store.list_tasks(scope)}}
+
+
 def protected_read(path: Path, limit: int, owner_only: bool = True) -> bytes:
     info = path.lstat()
     if path.resolve() != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -1187,6 +1197,7 @@ def main():
         server.assistant = AssistantGateway(
             job_store, assistant_ns, assistant_config["screening_store_path"],
             assistant_config["assistant_files_dir"], min(settings.guild_ids),
+            **assistant_task_statuses(AssistantGateway, store, domain, min(settings.guild_ids)),
         )
     def stop(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()

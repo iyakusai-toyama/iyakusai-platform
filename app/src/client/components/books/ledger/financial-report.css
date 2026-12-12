@@ -1,0 +1,33 @@
+/* 財務レポート (2026-12-12), on top of report-screens.css (.ledger-rep-*, the tables that become lists on a phone, the
+   sheet for paper under <body>). On screen: the sections one under the other, the totals of 収支計算書 and 貸借対照表
+   with a line above them. On paper: A4 upright, plain tables; the months by 科目 (up to 13 columns of figures) on a
+   page of their own laid landscape (a named page: the other sheets of レポート keep their pages). */
+
+.ledger-rep-fin { display: grid; gap: 4px; min-width: 0; }
+.ledger-rep-fin .ledger-rep-figures { margin: 4px 0; }
+.ledger-rep .books-table tr.fin-total > * { border-top: 1px solid var(--line); }
+.ledger-rep .books-table tr.fin-subgroup th { padding-top: 8px; color: var(--muted); font-weight: 700; }
+
+@page fin-landscape {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  .fin-print h2 { font-size: 11pt; margin: 10pt 0 3pt; break-after: avoid; }
+  .fin-print section { break-inside: auto; }
+  .fin-print .fin-print-figures { display: grid; grid-template-columns: max-content max-content; gap: 1pt 16pt; margin: 0 0 4pt; }
+  .fin-print .fin-print-figures dt { font-weight: 400; }
+  .fin-print .fin-print-figures dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  /* A line's name in plain type; the headings of the parts and the totals in bold. */
+  .fin-print tbody th { font-weight: 400; }
+  .fin-print tr.ledger-rep-group th { font-weight: 700; background: #eee; }
+  .fin-print tr.fin-subgroup th, .fin-print tr.fin-total > * { font-weight: 700; }
+  .fin-print .ledger-rep-indent { padding-left: 10pt; }
+  .fin-print .ledger-rep-indent-2 { padding-left: 18pt; }
+  .fin-print table + p { margin-top: 3pt; }
+  /* The months by 科目: a landscape page of their own, small figures to keep the year on one width. */
+  .fin-print .fin-print-months { page: fin-landscape; }
+  /* 13 columns of 7-digit amounts fit the width (measured, 2026-12-12); a long 科目 name wraps instead of widening it. */
+  .fin-print .fin-print-months table { font-size: 8pt; table-layout: auto; }
+}

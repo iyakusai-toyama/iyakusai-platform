@@ -44,7 +44,39 @@ export const TX_SOURCE_LABELS: Record<TxSource, string> = {
   yayoi: '弥生から',
 };
 
-/** 未収・未払・仮払・預り. Only the first two can be made for now (仮払 and 預り wait for their rules: 要件 §6 の 4). */
+/**
+ * 預り金・仮受金 (2026-12-12): money that came in and is not the committee's income yet — found money to hand over, a
+ * payment whose purpose is not known yet. A 負債 named so (any 補助科目), not a money account, serves as the 科目 of an
+ * ordinary 収入 (it came in) or 支出 (it was handed over or paid back): the money moves, the 収支 does not, and the
+ * balance sheet shows what is held as a 負債. A 付け替え moves an amount between it and a 収入 (仮受金 found to be a fee)
+ * or between two of them; never to or from a 支出. Named 科目 rather than list items, so 弥生 carries the same journal
+ * (預り金・仮受金 are 弥生's own names) and a converted transaction is put right with 科目を直す. app/docs/books-held.md.
+ */
+export const HELD_ACCOUNT_NAMES = ['預り金', '仮受金'] as const;
+
+/** An account that holds money for another (預り金・仮受金): a 負債 of one of those names, not a money account. */
+export const isHeldAccount = (a: { name: string; kind: string; money: number | boolean } | null | undefined): boolean =>
+  !!a && a.kind === 'liability' && a.money !== 1 && a.money !== true && (HELD_ACCOUNT_NAMES as readonly string[]).includes(a.name);
+
+/**
+ * 仮払金 (2026-12-12): money handed out before it is spent (shopping to be done, change for the day) and settled later
+ * with the receipts and what is left — the mirror of 預り金 on the asset side. An 資産 of that name (any 補助科目), not
+ * a money account, serves as the 科目 of a 支出 (handed out) or a 収入 (what was left came back); a 付け替え from it to
+ * a 支出 settles what was spent (never to or from a 収入). No 収支 until settled; the balance sheet shows it as 仮払.
+ */
+export const ADVANCE_ACCOUNT_NAMES = ['仮払金'] as const;
+
+/** An account of money handed out to be settled (仮払金): an 資産 of that name, not a money account. */
+export const isAdvanceAccount = (a: { name: string; kind: string; money: number | boolean } | null | undefined): boolean =>
+  !!a && a.kind === 'asset' && a.money !== 1 && a.money !== true && (ADVANCE_ACCOUNT_NAMES as readonly string[]).includes(a.name);
+
+/** A transaction's 科目 that carries no 収支 (預り金・仮受金・仮払金). */
+export const isSuspenseAccount = (a: { name: string; kind: string; money: number | boolean } | null | undefined): boolean => isHeldAccount(a) || isAdvanceAccount(a);
+
+/** The side an amount grows on, for a 付け替え: 預り金・仮受金 grow as a 収入 does (credit), 仮払金 as a 支出 (debit). */
+export const reclassSide = (a: { name: string; kind: string; money: number | boolean }): string => (isHeldAccount(a) ? 'income' : isAdvanceAccount(a) ? 'expense' : a.kind);
+
+/** 未収・未払・仮払・預り. Only the first two can be made for now (仮払 and 預り as items wait for their rules: 要件 §6 の 4; 預り金 as a 科目: isHeldAccount). */
 export const ITEM_KINDS = ['receivable', 'payable', 'advance', 'held'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 export const OPEN_ITEM_KINDS = ['receivable', 'payable'] as const;

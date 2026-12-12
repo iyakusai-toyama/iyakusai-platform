@@ -16,7 +16,7 @@ import {
   type CashPerson,
   type CashScreen,
 } from '../../../shared/books-cash.js';
-import type { TxInput } from '../../../shared/books-ledger.js';
+import { isSuspenseAccount, type TxInput } from '../../../shared/books-ledger.js';
 import { DomainError, notFound, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { bookMode, createTx, LedgerRefused, LedgerStore, moneyBalance, voidTx } from '../ledger/index.js';
@@ -210,7 +210,9 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
       settings: { checkYen: cash.checkYen(), accountIds: cash.savedAccountIds(), version: cash.settingsVersion() },
       cashAccounts,
       moneyAccounts: all.filter((a) => a.money === 1 && a.active === 1).map((a) => ({ accountId: a.id, title: accountTitle(a) })),
-      categories: all.filter((a) => a.money !== 1 && a.active === 1 && (a.kind === 'income' || a.kind === 'expense')).map((a) => ({ id: a.id, title: accountTitle(a), kind: a.kind as 'income' | 'expense' })),
+      categories: all
+        .filter((a) => a.money !== 1 && a.active === 1 && (a.kind === 'income' || a.kind === 'expense' || isSuspenseAccount(a)))
+        .map((a) => ({ id: a.id, title: accountTitle(a), kind: isSuspenseAccount(a) ? ('held' as const) : (a.kind as 'income' | 'expense') })),
       witnesses: witnesses(),
       pending: cash.waiting().map((e) => entryView(ledger, accounts, e, user)),
       entries: cash.entriesBetween(from, to).map((e) => entryView(ledger, accounts, e, user)),

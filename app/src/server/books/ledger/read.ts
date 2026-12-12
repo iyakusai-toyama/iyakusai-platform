@@ -1,5 +1,5 @@
 import { accountTitle, BooksValidationError, fiscalRange, isCalendarDate } from '../../../shared/books.js';
-import { LEDGER_LIMITS, type Item, type ItemOwner, type OpenItemKind, type Tx, type TxSource } from '../../../shared/books-ledger.js';
+import { isAdvanceAccount, isHeldAccount, isSuspenseAccount, LEDGER_LIMITS, type Item, type ItemOwner, type OpenItemKind, type Tx, type TxSource } from '../../../shared/books-ledger.js';
 import type { AccountRow } from '../store.js';
 import type { LedgerStore } from './store.js';
 
@@ -10,8 +10,60 @@ import type { LedgerStore } from './store.js';
 //   the live items (未収・未払) of the year. A payment turns the item into a transaction, so it counts once;
 // - on a day D, 未収・未払 are the items arisen by D and not paid by D, and the transactions arisen by D whose money
 //   moved after D without an item; 前払・前受 are the transactions whose money moved by D and that arise after D;
-// - the balance sheet of D: money + 未収 + 前払 − 未払 − 前受. Its change over a year equals the year's surplus.
-// The design: _目録/設計/会計機能の拡張_20261203/書き込み口の形_v1.md §5.
+// - 預り (2026-12-12): what transactions of 預り金・仮受金 (isHeldAccount) brought in by D and did not hand over by D;
+//   仮払: what those of 仮払金 (isAdvanceAccount) handed out by D and did not settle or take back by D. Such a
+//   transaction moves money and not the 収支;
+// - the balance sheet of D: money + 未収 + 前払 + 仮払 − 未払 − 前受 − 預り. Its change over a year equals the surplus.
+// The design: _目録/設計/会計機能の拡張_20261203/書き込み口の形_v1.md §5, and app/docs/books-held.md for 預り・仮払.
+
+/** The accounts of 預り金・仮受金 (none: every figure is as before 2026-12-12). */
+function heldIds(ledger: LedgerStore): Set<string> {
+  return idsOf(ledger, isHeldAccount);
+}
+
+/** The accounts of 仮払金. */
+function advanceIds(ledger: LedgerStore): Set<string> {
+  return idsOf(ledger, isAdvanceAccount);
+}
+
+/** The accounts of 預り金・仮受金・仮払金: a transaction of theirs is no 収入・支出 of the committee. */
+function suspenseIds(ledger: LedgerStore): Set<string> {
+  return idsOf(ledger, isSuspenseAccount);
+}
+
+function idsOf(ledger: LedgerStore, test: (a: AccountRow) => boolean): Set<string> {
+  return new Set(
+    ledger.books
+      .accounts()
+      .filter((a) => test(a))
+      .map((a) => a.id),
+  );
+}
+
+/** What a transaction does to what is held for others (預り): + it came in or was moved onto 預り金, − it left. */
+export function heldFlow(t: Pick<Tx, 'kind' | 'amountYen' | 'categoryId' | 'toCategoryId'>, held: ReadonlySet<string>): [string, number][] {
+  if (t.kind === 'income' && t.categoryId && held.has(t.categoryId)) return [[t.categoryId, t.amountYen]];
+  if (t.kind === 'expense' && t.categoryId && held.has(t.categoryId)) return [[t.categoryId, -t.amountYen]];
+  if (t.kind !== 'reclass') return [];
+  const out: [string, number][] = [];
+  if (t.categoryId && held.has(t.categoryId)) out.push([t.categoryId, -t.amountYen]);
+  if (t.toCategoryId && held.has(t.toCategoryId)) out.push([t.toCategoryId, t.amountYen]);
+  return out;
+}
+
+/**
+ * What a transaction does to what is handed out (仮払): + a 支出 handed it out or a 付け替え moved an amount onto 仮払金,
+ * − a 収入 took back what was left or a 付け替え settled it into a 支出.
+ */
+export function advanceFlow(t: Pick<Tx, 'kind' | 'amountYen' | 'categoryId' | 'toCategoryId'>, advance: ReadonlySet<string>): [string, number][] {
+  if (t.kind === 'expense' && t.categoryId && advance.has(t.categoryId)) return [[t.categoryId, t.amountYen]];
+  if (t.kind === 'income' && t.categoryId && advance.has(t.categoryId)) return [[t.categoryId, -t.amountYen]];
+  if (t.kind !== 'reclass') return [];
+  const out: [string, number][] = [];
+  if (t.categoryId && advance.has(t.categoryId)) out.push([t.categoryId, -t.amountYen]);
+  if (t.toCategoryId && advance.has(t.toCategoryId)) out.push([t.toCategoryId, t.amountYen]);
+  return out;
+}
 
 const DAY = 86_400_000;
 
@@ -181,10 +233,29 @@ export interface CategoryTotal {
   actualYen: number;
 }
 
-/** The surplus effect of a transaction on its 科目 (+ income, − spending; a 付け替え moves the amount). */
+/**
+ * The surplus effect of a transaction on its 科目 (+ income, − spending; a 付け替え moves the amount). Only a 科目 of
+ * income or spending counts: 預り金・仮受金・仮払金 are not (heldFlow・advanceFlow count them), and a 科目 that is neither — one renamed or
+ * made another kind since — counts nowhere, so the year's check (検算) shows it instead of a figure quietly moving.
+ * An account the book no longer has counts as before (「不明な科目」).
+ */
 function effects(t: Tx, accounts: Map<string, AccountRow>): [string, number][] {
+  const pl = (id: string) => {
+    const a = accounts.get(id);
+    return !a || (a.money !== 1 && (a.kind === 'income' || a.kind === 'expense'));
+  };
+  if ((t.kind === 'income' || t.kind === 'expense') && t.categoryId && !pl(t.categoryId)) return [];
   if (t.kind === 'income' && t.categoryId) return [[t.categoryId, t.amountYen]];
   if (t.kind === 'expense' && t.categoryId) return [[t.categoryId, -t.amountYen]];
+  if (t.kind === 'reclass' && t.categoryId && t.toCategoryId && (!pl(t.categoryId) || !pl(t.toCategoryId))) {
+    // Each side alone: an amount leaving a 収入 lowers it, reaching one raises it (a 支出 the other way round).
+    const out: [string, number][] = [];
+    const from = accounts.get(t.categoryId);
+    const to = accounts.get(t.toCategoryId);
+    if (pl(t.categoryId)) out.push([t.categoryId, from?.kind === 'income' ? -t.amountYen : t.amountYen]);
+    if (pl(t.toCategoryId)) out.push([t.toCategoryId, to?.kind === 'income' ? t.amountYen : -t.amountYen]);
+    return out;
+  }
   if (t.kind === 'reclass' && t.categoryId && t.toCategoryId) {
     const income = accounts.get(t.categoryId)?.kind === 'income';
     // The amount leaves the first 科目 and goes to the second, in the way each grows.
@@ -349,8 +420,9 @@ export function openAt(ledger: LedgerStore, day: string, opts: { kinds?: OpenIte
     out.push({ kind: i.kind, via: 'item', id: i.id, owner: i.owner, ownerRef: i.ownerRef, accrualDate: i.accrualDate, openYen: open, categoryId: i.categoryId, counterparty: i.counterparty, memo: i.memo, department: i.department });
   }
   if (!opts.owner) {
+    const suspense = suspenseIds(ledger);
     for (const t of live) {
-      if (t.itemId || (t.kind !== 'income' && t.kind !== 'expense')) continue;
+      if (t.itemId || (t.kind !== 'income' && t.kind !== 'expense') || (t.categoryId && suspense.has(t.categoryId))) continue;
       if (!(t.accrualDate <= day && day < t.date)) continue;
       out.push({ kind: t.kind === 'income' ? 'receivable' : 'payable', via: 'tx', id: t.id, owner: null, ownerRef: null, accrualDate: t.accrualDate, openYen: t.amountYen, categoryId: t.categoryId, counterparty: t.counterparty, memo: t.memo, department: t.department });
     }
@@ -374,10 +446,49 @@ export interface PrepaidRow {
 /** 前払・前受 on a day (数え方の定義 7): money moved by the day for income or spending that arises after it. */
 export function prepaidAt(ledger: LedgerStore, day: string): PrepaidRow[] {
   checkDay(day, 'date');
+  const suspense = suspenseIds(ledger);
   return ledger
     .liveTxs()
-    .filter((t) => (t.kind === 'income' || t.kind === 'expense') && t.date <= day && day < t.accrualDate)
+    .filter((t) => (t.kind === 'income' || t.kind === 'expense') && !(t.categoryId && suspense.has(t.categoryId)) && t.date <= day && day < t.accrualDate)
     .map((t) => ({ kind: t.kind === 'expense' ? 'prepaid' : 'deferred', txId: t.id, number: t.number, date: t.date, accrualDate: t.accrualDate, amountYen: t.amountYen, categoryId: t.categoryId, counterparty: t.counterparty, memo: t.memo }));
+}
+
+export interface HeldBalanceRow {
+  accountId: string;
+  title: string;
+  balanceYen: number;
+}
+
+/**
+ * What is held for others on a day (預り, by 日付): each 預り金・仮受金 account that has had a transaction, with what came
+ * in or was moved onto it by the end of the day, less what left it.
+ */
+export function heldBalances(ledger: LedgerStore, asOf: string): HeldBalanceRow[] {
+  checkDay(asOf, 'asOf');
+  return balancesOf(ledger, asOf, heldIds(ledger), heldFlow);
+}
+
+/**
+ * What is handed out and not settled on a day (仮払, by 日付): each 仮払金 account that has had a transaction, with what
+ * was handed out or moved onto it by the end of the day, less what came back or was settled into a 支出.
+ */
+export function advanceBalances(ledger: LedgerStore, asOf: string): HeldBalanceRow[] {
+  checkDay(asOf, 'asOf');
+  return balancesOf(ledger, asOf, advanceIds(ledger), advanceFlow);
+}
+
+function balancesOf(ledger: LedgerStore, asOf: string, ids: Set<string>, flow: (t: Tx, ids: ReadonlySet<string>) => [string, number][]): HeldBalanceRow[] {
+  if (ids.size === 0) return [];
+  const sums = new Map<string, number>();
+  for (const t of ledger.liveTxs()) {
+    const flows = flow(t, ids);
+    if (flows.length === 0) continue;
+    for (const [id, n] of flows) sums.set(id, (sums.get(id) ?? 0) + (t.date <= asOf ? n : 0));
+  }
+  return ledger.books
+    .accounts()
+    .filter((a) => sums.has(a.id))
+    .map((a) => ({ accountId: a.id, title: accountTitle(a), balanceYen: sums.get(a.id)! }));
 }
 
 export interface BalanceSheet {
@@ -385,29 +496,54 @@ export interface BalanceSheet {
   moneyYen: number;
   receivableYen: number;
   prepaidYen: number;
+  /** 仮払金: handed out and not settled yet (an 資産). */
+  advanceYen: number;
   assetsYen: number;
   payableYen: number;
   deferredYen: number;
+  /** 預り金・仮受金: held for others (a 負債). */
+  heldYen: number;
   liabilitiesYen: number;
   /** 正味財産 = assets − liabilities. */
   netYen: number;
   byAccount: MoneyBalanceRow[];
+  byHeld: HeldBalanceRow[];
+  byAdvance: HeldBalanceRow[];
 }
 
-/** The balance sheet of a day, single-entry (数え方の定義 8). 仮払・預り come when they can be entered. */
+/** The balance sheet of a day, single-entry (数え方の定義 8, with 仮払金 as an 資産 and 預り金・仮受金 as a 負債). */
 export function balanceSheet(ledger: LedgerStore, day: string): BalanceSheet {
   const byAccount = moneyBalances(ledger, day);
   const open = openAt(ledger, day);
   const prepaid = prepaidAt(ledger, day);
+  const byHeld = heldBalances(ledger, day);
+  const byAdvance = advanceBalances(ledger, day);
   const sum = (xs: number[]) => xs.reduce((s, n) => s + n, 0);
   const moneyYen = sum(byAccount.map((r) => r.balanceYen));
   const receivableYen = sum(open.filter((r) => r.kind === 'receivable').map((r) => r.openYen));
   const payableYen = sum(open.filter((r) => r.kind === 'payable').map((r) => r.openYen));
   const prepaidYen = sum(prepaid.filter((r) => r.kind === 'prepaid').map((r) => r.amountYen));
   const deferredYen = sum(prepaid.filter((r) => r.kind === 'deferred').map((r) => r.amountYen));
-  const assetsYen = moneyYen + receivableYen + prepaidYen;
-  const liabilitiesYen = payableYen + deferredYen;
-  return { date: day, moneyYen, receivableYen, prepaidYen, assetsYen, payableYen, deferredYen, liabilitiesYen, netYen: assetsYen - liabilitiesYen, byAccount };
+  const heldYen = sum(byHeld.map((r) => r.balanceYen));
+  const advanceYen = sum(byAdvance.map((r) => r.balanceYen));
+  const assetsYen = moneyYen + receivableYen + prepaidYen + advanceYen;
+  const liabilitiesYen = payableYen + deferredYen + heldYen;
+  return {
+    date: day,
+    moneyYen,
+    receivableYen,
+    prepaidYen,
+    advanceYen,
+    assetsYen,
+    payableYen,
+    deferredYen,
+    heldYen,
+    liabilitiesYen,
+    netYen: assetsYen - liabilitiesYen,
+    byAccount,
+    byHeld,
+    byAdvance,
+  };
 }
 
 export interface YearCheck {
@@ -425,13 +561,23 @@ export interface YearCheck {
   unexplainedYen: number;
 }
 
-/** The check of a fiscal year (検算, 数え方の定義 9): the change of the net equals the year's surplus. */
-export function yearCheck(ledger: LedgerStore, fiscalYear: number): YearCheck {
-  const { from, to } = fiscalRange(fiscalYear, ledger.startMonth());
+/**
+ * The check of a fiscal year (検算, 数え方の定義 9): the change of the net equals the year's surplus. With `through`, a
+ * day of the year, the same from the year's start to the end of that day (財務レポート, 2026-12-12): the net of that day
+ * against the surplus of the 発生日 up to it.
+ */
+export function yearCheck(ledger: LedgerStore, fiscalYear: number, through?: string): YearCheck {
+  const year = fiscalRange(fiscalYear, ledger.startMonth());
+  if (through !== undefined) {
+    checkDay(through, 'through');
+    if (through < year.from || through > year.to) throw new BooksValidationError('through', `${fiscalYear}年度（${year.from}〜${year.to}）の日を指定してください。`);
+  }
+  const from = year.from;
+  const to = through ?? year.to;
   const start = addDays(from, -1);
   const netStartYen = balanceSheet(ledger, start).netYen;
   const netEndYen = balanceSheet(ledger, to).netYen;
-  const surplusYen = surplus(ledger, fiscalYear).surplusYen;
+  const surplusYen = surplus(ledger, fiscalYear, through === undefined ? {} : { through }).surplusYen;
   const openingsAddedYen = ledger
     .openings()
     .filter((o) => openingIn(o.onDate, to) && !openingIn(o.onDate, start))
@@ -459,9 +605,14 @@ export interface TxFilter {
 /**
  * The money in and out of a list of transactions (帳簿's table, 2026-12-11): with an account, what came into it and left
  * it (a 移動 counts on its side); without, the 収入 and the 支出 (a 移動 and a 付け替え move nothing in or out of the
- * committee, and are left out). Withdrawn ones are not counted.
+ * committee, and are left out; so is money of 預り金・仮受金・仮払金 in `held`, which is not the committee's 収入 or 支出).
+ * Withdrawn ones are not counted.
  */
-export function listTotals(txs: readonly Pick<Tx, 'kind' | 'amountYen' | 'accountId' | 'toAccountId' | 'voided'>[], accountId?: string): { inYen: number; outYen: number; leftOut: number } {
+export function listTotals(
+  txs: readonly Pick<Tx, 'kind' | 'amountYen' | 'accountId' | 'toAccountId' | 'categoryId' | 'voided'>[],
+  accountId?: string,
+  held: ReadonlySet<string> = new Set(),
+): { inYen: number; outYen: number; leftOut: number } {
   let inYen = 0;
   let outYen = 0;
   let leftOut = 0;
@@ -471,7 +622,8 @@ export function listTotals(txs: readonly Pick<Tx, 'kind' | 'amountYen' | 'accoun
       const change = flowOn(t, accountId);
       if (change > 0) inYen += change;
       else outYen -= change;
-    } else if (t.kind === 'income') inYen += t.amountYen;
+    } else if (t.categoryId && held.has(t.categoryId)) leftOut += 1;
+    else if (t.kind === 'income') inYen += t.amountYen;
     else if (t.kind === 'expense') outYen += t.amountYen;
     else leftOut += 1;
   }

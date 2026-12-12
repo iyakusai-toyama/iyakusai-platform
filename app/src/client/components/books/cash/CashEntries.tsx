@@ -161,12 +161,14 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
 
   const amountYen = parseYen(amount);
   const needsCheck = amountYen !== null && amountYen >= screen.settings.checkYen;
-  const categories = screen.categories.filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense'));
+  // 預り金・仮受金・仮払金 go both ways (found money comes in and is handed over; change is handed out and comes back):
+  // offered with either kind, last.
+  const categories = [...screen.categories.filter((c) => c.kind === (kind === 'income' ? 'income' : 'expense')), ...screen.categories.filter((c) => c.kind === 'held')];
   // A 科目 of the other kind is not kept when the kind changes (an expense's 科目 on an income would count as a refund).
   const chooseKind = (k: CashEntryKind) => {
     setKind(k);
     const wanted = k === 'income' ? 'income' : 'expense';
-    if (!screen.categories.some((c) => c.id === categoryId && c.kind === wanted)) setCategoryId('');
+    if (!screen.categories.some((c) => c.id === categoryId && (c.kind === wanted || c.kind === 'held'))) setCategoryId('');
   };
 
   const submit = async (ev: FormEvent) => {
@@ -289,7 +291,7 @@ function EntryForm({ screen, onSaved }: { screen: CashScreen; onSaved: () => voi
               <option value="">選んでください</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.title}
+                  {c.kind === 'held' ? `${c.title}（収支に入らない）` : c.title}
                 </option>
               ))}
             </select>

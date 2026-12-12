@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SheetsFailure } from './sheets.js';
 import { BOOKS_MODULE_SCHEMAS } from './tables.js';
 import { DEFAULT_FISCAL_START_MONTH, DEFAULT_TAX_CLASS, type AccountInput, type AccountKind, type EntryForm, type EntryInput, type JournalSource, type ReceiptType } from '../../shared/books.js';
+import { isSuspenseAccount } from '../../shared/books-ledger.js';
 
 // Books (会計の帳簿, 2026-11-05): one SQLite file (books.sqlite3) in the mail folder next to payments.sqlite3, so the
 // folder's backup carries it, and the receipts' files in books-receipts/ beside it.
@@ -450,6 +451,13 @@ export class BooksStore {
     return raw ? accountRow(raw) : null;
   }
 
+  /** A single-entry transaction (live or withdrawn) names the account (its money account or 科目); false before the ledger's tables exist. */
+  ledgerTxUses(id: string): boolean {
+    const table = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_tx'").get();
+    if (!table) return false;
+    return this.db.prepare('SELECT 1 FROM ledger_tx WHERE account_id=? OR to_account_id=? OR category_id=? OR to_category_id=? LIMIT 1').get(id, id, id, id) !== undefined;
+  }
+
   usedAccountIds(): Set<string> {
     const rows = this.db.prepare('SELECT DISTINCT account_id FROM lines').all() as { account_id: string }[];
     const out = new Set(rows.map((r) => r.account_id));
@@ -492,6 +500,10 @@ export class BooksStore {
       if (before.version !== expectedVersion) throw new BooksRefused('conflict');
       const renamed = before.name !== input.name || before.sub !== input.sub;
       if (renamed && this.usedAccountIds().has(id)) throw new BooksRefused('not_editable');
+      // 預り金・仮受金・仮払金 with single-entry transactions keep their name and kind (2026-12-12): changed, their money
+      // would drop out of what is held or handed out without a word (the 収支 counts only income and spending).
+      const keepsSide = before.name === input.name && before.kind === input.kind && (before.money === 1) === input.money;
+      if (isSuspenseAccount(before) && !keepsSide && this.ledgerTxUses(id)) throw new BooksRefused('not_editable');
       if (renamed && this.accountByName(input.name, input.sub)) throw new BooksRefused('account_taken');
       this.db
         .prepare('UPDATE accounts SET name=?,sub=?,kind=?,grp=?,money=?,label=?,tax_class=?,active=?,version=version+1,updated_at=?,updated_by=? WHERE id=?')

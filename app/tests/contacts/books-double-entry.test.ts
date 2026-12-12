@@ -20,6 +20,7 @@ import {
   setOpening,
   settleItems,
   sideInfo,
+  surplus,
   voidTx,
 } from '../../src/server/books/ledger/index.js';
 import type { BooksStore } from '../../src/server/books/store.js';
@@ -32,8 +33,8 @@ import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
 
 // 仕訳帳・総勘定元帳 of the single-entry book (版 '2', 2026-12-12). The journals are made from the book each time; what
 // they add up to must be what ledger/read.ts counts on every day: the money accounts are 出納帳's, the accounts between
-// a 発生 and its 決済 are together 貸借対照表's 未収＋前払−未払−前受, a year's 科目 are 残高と予算's. The accounts named are
-// the ones the export to 弥生 names. Synthetic names and amounts only; the demo's personas (u-viewer-b: 会計を見る,
+// a 発生 and its 決済 and those that hold money for others (預り金・仮受金) are together 貸借対照表's 未収＋前払−未払−前受−
+// 預り, a year's 科目 are 残高と予算's. The accounts named are the ones the export to 弥生 names. Synthetic names and amounts only; the demo's personas (u-viewer-b: 会計を見る,
 // u-editor-c: 会計の確定, u-editor-a: a member without either).
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -67,7 +68,8 @@ const idOf = (books: BooksStore, name: string) => {
  * The demo after the switch, with every shape a journal takes: an advance of December paid back in January (立替金), a
  * cost paid weeks after it arose and one paid before (未払金・前払金), money received before the income arises (前受金,
  * which the demo's accounts do not have), an item paid on the day it arose, one whose rest was given up, a payment whose
- * 科目 was changed afterwards, an account that starts inside the year, and a withdrawn transaction.
+ * 科目 was changed afterwards, an account that starts inside the year, a withdrawn transaction, and money held for
+ * others (預り金 taken in and handed over, 仮受金 found to be a fee).
  */
 function addRows(books: BooksStore) {
   const ledger = LedgerStore.of(books);
@@ -102,7 +104,14 @@ function addRows(books: BooksStore) {
   const second = books.createAccount({ name: '普通預金', sub: '合成の口座', kind: 'asset', group: '現金・預金', money: true, label: '', taxClass: '対象外', active: true }, EDITOR, W.now).id;
   setOpening(ledger, second, '2026-04-01', 40_000, 0, '', W);
   createTx(ledger, { kind: 'move', date: '2026-04-10', accrualDate: '2026-04-10', amountYen: 10_000, accountId: second, toAccountId: bank, categoryId: null, toCategoryId: null, counterparty: '', memo: '口座の移動（合成）', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
-  return { ledger, bank, cash, second, claim, refund: refund!, late, prepaid, early, wrong, sameDay, short, paid: paid! };
+  // Money held for others (預り金・仮受金, books-held.md): found money taken in and partly handed over, and a payment
+  // of an unknown purpose that turns out to be a fee. No 収支 until the 付け替え, and then the fee only.
+  const suspense = books.createAccount({ name: '仮受金', sub: '', kind: 'liability', group: '負債', money: false, label: '', taxClass: '対象外', active: true }, EDITOR, W.now).id;
+  const found = tx('income', '2026-10-18', '2026-10-18', 3_000, cash, '預り金', '合成の拾得物');
+  const handed = tx('expense', '2026-11-05', '2026-11-05', 1_000, cash, '預り金', '合成の持ち主');
+  const unknown = tx('income', '2026-10-20', '2026-10-20', 1_500, bank, '仮受金', '合成の振込人');
+  const known = createTx(ledger, { kind: 'reclass', date: '2026-11-20', accrualDate: '2026-11-20', amountYen: 1_500, accountId: null, toAccountId: null, categoryId: suspense, toCategoryId: id('出展料'), counterparty: '合成の振込人', memo: '出展料と分かった（合成）', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
+  return { ledger, bank, cash, second, claim, refund: refund!, late, prepaid, early, wrong, sameDay, short, paid: paid!, held: { account: id('預り金'), suspense, found, handed, unknown, known } };
 }
 
 async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
@@ -199,13 +208,17 @@ describe('the journals against what the book counts', () => {
         const opening = openings.find((o) => o.accountId === m.accountId && addDays(o.onDate, -1) <= d)?.amountYen ?? 0;
         expect(opening + signed(m.accountId, d), `${m.title} on ${d}`).toBe(m.balanceYen);
       }
-      // What is owed, together: 未収＋前払−未払−前受.
+      // What is owed and what is held for others, together: 未収＋前払−未払−前受−預り.
       const lists = new Set(entries.flatMap((e) => [e.debit, e.credit]).filter((s) => sideInfo(s).role === 'list').map((s) => s.key));
       const listsYen = [...lists].reduce((s, key) => s + signed(key, d), 0);
-      expect(listsYen, `lists on ${d}`).toBe(sheet.receivableYen + sheet.prepaidYen - sheet.payableYen - sheet.deferredYen);
+      expect(listsYen, `lists on ${d}`).toBe(sheet.receivableYen + sheet.prepaidYen - sheet.payableYen - sheet.deferredYen - sheet.heldYen);
       // The same as the ledgers check it: everything of the balance sheet that is not money.
       expect(listsYen, `lists on ${d}`).toBe(sheet.netYen - sheet.moneyYen);
+      // 預り金・仮受金 each, as 貸借対照表 lists them (a 負債: on the credit side).
+      for (const h of sheet.byHeld) expect(0 - signed(h.accountId, d), `${h.title} on ${d}`).toBe(h.balanceYen);
     }
+    // The held money is in the days checked: none before it came, all of it and then what was not handed over.
+    expect(['2026-10-17', '2026-10-27', '2026-12-31', '2027-03-31'].map((d) => balanceSheet(ledger, d).heldYen)).toEqual([0, 4_500, 2_000, 2_000]);
     // A year's 科目: 残高と予算's figures.
     for (const year of [2026, 2027]) {
       for (const c of categoryTotals(ledger, year)) {
@@ -217,12 +230,14 @@ describe('the journals against what the book counts', () => {
 
   it('builds the ledgers of any period without a difference from the book', async () => {
     const { books } = await demoApp();
-    const { ledger, bank, second } = addRows(books);
+    const { ledger, bank, second, held } = addRows(books);
     const entries = doubleEntries(ledger, bridgeSource(books));
     for (const period of PERIODS) {
       const label = `${period.from}〜${period.to}`;
       const g = generalLedger(ledger, entries, period);
       expect(g.differences, label).toEqual([]);
+      // A whole year's 収支差額 is 残高と予算's: what is held for others is no part of it.
+      if (period.from.endsWith('-01-01') && period.to.endsWith('-12-31')) expect(g.net.surplusYen, label).toBe(surplus(ledger, period.fiscalYear).surplusYen);
       expect(g.debitYen, label).toBe(g.creditYen);
       expect(g.debitYen, label).toBe(entries.filter((e) => period.from <= e.date && e.date <= period.to).reduce((s, e) => s + e.amountYen, 0));
       // 正味財産 grows by the period's 収支差額.
@@ -253,6 +268,13 @@ describe('the journals against what the book counts', () => {
     expect(generalLedger(ledger, entries, PERIODS[4]!).accounts.find((a) => a.info.key === rent)).toBeUndefined();
     // The account that starts inside the period starts with its 期首, as its 出納帳 does.
     expect(generalLedger(ledger, entries, PERIODS[0]!).accounts.find((a) => a.info.key === second)).toMatchObject({ opening: 40_000, closing: 30_000 });
+    // 預り金・仮受金 are 負債 carried from year to year (not a 科目 of the 収支 that starts from 0): what was not handed
+    // over is the next year's opening; 仮受金, emptied by the 付け替え, has nothing to carry.
+    const heldOf = (period: (typeof PERIODS)[number], key: string) => generalLedger(ledger, entries, period).accounts.find((a) => a.info.key === key);
+    expect(heldOf(PERIODS[0]!, held.account)).toMatchObject({ info: { role: 'list', kind: 'liability' }, opening: 0, debitYen: 1_000, creditYen: 3_000, closing: -2_000 });
+    expect(heldOf(PERIODS[4]!, held.account)).toMatchObject({ opening: -2_000, closing: -2_000, rows: [] });
+    expect(heldOf(PERIODS[0]!, held.suspense)).toMatchObject({ info: { role: 'list', kind: 'liability' }, opening: 0, debitYen: 1_500, creditYen: 1_500, closing: 0 });
+    expect(heldOf(PERIODS[4]!, held.suspense)).toBeUndefined();
   });
 
   it('names the accounts the export to 弥生 names', async () => {
@@ -282,7 +304,7 @@ describe('the journals against what the book counts', () => {
 describe('GET /api/books/ledger/journal', () => {
   it('lists the journals of the period by day, each half on its own day', async () => {
     const { books, call } = await demoApp();
-    const { refund, late, prepaid, early, wrong, sameDay, short, paid } = addRows(books);
+    const { refund, late, prepaid, early, wrong, sameDay, short, paid, held } = addRows(books);
     const year = (await call(VIEWER, 'GET', `${JOURNAL}?fiscalYear=2026`)).json as LedgerJournal;
     const next = (await call(VIEWER, 'GET', `${JOURNAL}?fiscalYear=2027`)).json as LedgerJournal;
     const of = (j: LedgerJournal, txId: string) => j.rows.filter((r) => r.txId === txId).map((r: JournalLine) => [r.date, r.pieceLabel, r.debit.title, r.credit.title, r.amountYen]);
@@ -334,6 +356,12 @@ describe('GET /api/books/ledger/journal', () => {
     expect(year.rows.filter((r) => r.memo === '小口現金の補充').map((r) => [r.pieceLabel, r.debit.title, r.credit.title])).toEqual([['', '現金', '普通預金']]);
     expect(year.rows.filter((r) => r.memo === '科目の付け替え（デモ）').map((r) => [r.debit.title, r.credit.title])).toEqual([['事務用品費', '消耗品費']]);
     expect(year.rows.some((r) => r.txId === wrong.id)).toBe(false);
+    // Money held for others: one journal each, 預り金・仮受金 on the credit side when it comes in and on the debit
+    // side when it is handed over; 仮受金 found to be a fee leaves by the debit side for the 収入 (as 弥生 writes it).
+    expect(of(year, held.found.id)).toEqual([['2026-10-18', '', '現金', '預り金', 3_000]]);
+    expect(of(year, held.handed.id)).toEqual([['2026-11-05', '', '預り金', '現金', 1_000]]);
+    expect(of(year, held.unknown.id)).toEqual([['2026-10-20', '', '普通預金', '仮受金', 1_500]]);
+    expect(of(year, held.known.id)).toEqual([['2026-11-20', '', '仮受金', '出展料', 1_500]]);
     // A period inside the year: its days only.
     const june = (await call(VIEWER, 'GET', `${JOURNAL}?fiscalYear=2026&from=2026-06-01&to=2026-06-30`)).json as LedgerJournal;
     expect(june.rows.length).toBeGreaterThan(0);
@@ -378,6 +406,22 @@ describe('GET /api/books/ledger/general-ledger', () => {
     // A 科目 of income grows on the credit side.
     expect(account('協賛金')).toMatchObject({ kind: 'income', role: 'category', side: 'credit', openingYen: 0 });
     expect(account('協賛金').closingYen).toBe(categoryTotals(ledger, 2026).find((c) => c.title === '協賛金')!.actualYen);
+    // 預り金 is a 負債 among the others: what came in on the credit side, what was handed over on the debit side, and
+    // what is still held above zero — 貸借対照表's 預り. 仮受金 found to be a fee is the fee's 収入 and nothing else.
+    const heldMoney = account('預り金');
+    expect(heldMoney).toMatchObject({ kind: 'liability', kindLabel: '負債', role: 'list', side: 'credit', openingYen: 0, debitYen: 1_000, creditYen: 3_000, closingYen: 2_000 });
+    expect(heldMoney.rows.map((r) => [r.date, r.counter, r.debitYen, r.creditYen, r.balanceYen])).toEqual([
+      ['2026-10-18', '現金', 0, 3_000, 3_000],
+      ['2026-11-05', '現金', 1_000, 0, 2_000],
+    ]);
+    expect(account('仮受金')).toMatchObject({ kind: 'liability', role: 'list', closingYen: 0 });
+    expect(account('仮受金').rows.map((r) => [r.counter, r.debitYen, r.creditYen])).toEqual([
+      ['普通預金', 0, 1_500],
+      ['出展料', 1_500, 0],
+    ]);
+    expect(balanceSheet(ledger, '2026-12-31').heldYen).toBe(heldMoney.closingYen);
+    expect(account('出展料')).toMatchObject({ kind: 'income', role: 'category', closingYen: 1_500 });
+    expect(categoryTotals(ledger, 2026).some((c) => c.title === '預り金' || c.title === '仮受金')).toBe(false);
     // The next year starts from what was carried: 立替金 until the advance is paid back, no 科目 of 2026.
     const next = (await call(VIEWER, 'GET', `${GENERAL}?fiscalYear=2027`)).json as LedgerGeneral;
     expect(next.differences).toEqual([]);
@@ -386,5 +430,8 @@ describe('GET /api/books/ledger/general-ledger', () => {
     expect(advance.rows.map((r) => [r.date, r.number, r.pieceLabel, r.counter, r.debitYen])).toEqual([['2027-01-15', refund.number, '決済', '普通預金', 12_000]]);
     expect(next.accounts.find((a) => a.title === '賃借料')).toBeUndefined();
     expect(next.accounts.find((a) => a.title === '普通預金')!.openingYen).toBe(book.closingYen);
+    // What is still held is carried into the next year; 仮受金, emptied in 2026, is not listed.
+    expect(next.accounts.find((a) => a.title === '預り金')).toMatchObject({ openingYen: 2_000, closingYen: 2_000, rows: [] });
+    expect(next.accounts.find((a) => a.title === '仮受金')).toBeUndefined();
   });
 });

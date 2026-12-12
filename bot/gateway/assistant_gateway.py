@@ -125,7 +125,8 @@ class AssistantGateway:
     Error = AssistantError  # bot_task_gateway はこの属性で例外を捕まえる(モジュールを import しない)
 
     def __init__(self, store, modules, screening_store_path, files_dir, guild_id, *,
-                 wait_sec: float = 8.0, waits: threading.BoundedSemaphore | None = None, clock=None):
+                 wait_sec: float = 8.0, waits: threading.BoundedSemaphore | None = None, clock=None,
+                 task_statuses=None):
         ledger, files = Path(screening_store_path), Path(files_dir)
         # 共有ドライブ上の相対パスを読むと、ドライブ停止で連携口が止まるため絶対パスだけ受ける。
         if not ledger.is_absolute() or not files.is_absolute():
@@ -144,6 +145,9 @@ class AssistantGateway:
         self.wait_sec = float(wait_sec)
         self.waits = waits or threading.BoundedSemaphore(WAIT_SLOTS)
         self.clock = clock or (lambda: datetime.now(JST))
+        # タスクの番号 → 状態("done" など)を返す呼び出し(2026-12-12)。task-api が同じプロセスで開いている
+        # タスクの保存先を読む。None(古い task-api)なら、open の一覧をタスクの状態では絞らない。
+        self.task_statuses = task_statuses
 
     # ---- 入口 ----
 
@@ -432,7 +436,29 @@ class AssistantGateway:
                 con.close()
         except sqlite3.Error:
             raise AssistantError(503, "LOAD_FAILED", "タスク候補の台帳を読めませんでした。") from None
-        return [self.screening.CandidateRow(*row) for row in found]
+        rows = [self.screening.CandidateRow(*row) for row in found]
+        return self._without_finished_auto(rows) if state == "open" else rows
+
+    def _without_finished_auto(self, rows: list) -> list:
+        """open の一覧から、タスクがもう完了した自動起票の候補を除く(2026-12-12)。
+
+        自動起票の候補に出すボタン(差し戻す・誤起票として閉じる)は、タスクが完了したあとは押しても
+        タスクは変わらず、候補だけが「差し戻し」「誤起票」になって記録が事実と違ってしまう。
+        タスクの状態を読めない・タスクが見つからないときは除かない(今までどおり出す)。
+        直近7日の全状態(recent)は絞らない。
+        """
+        auto = {row.id: row.task_number for row in rows
+                if row.state == "created" and row.decision == "auto" and row.task_number is not None}
+        if not auto or self.task_statuses is None:
+            return rows
+        try:
+            statuses = self.task_statuses()
+        except Exception:  # noqa: BLE001  タスクの保存先を読めなくても、一覧は今までどおり出す
+            return rows
+        if not isinstance(statuses, dict):
+            return rows
+        finished = {cid for cid, number in auto.items() if statuses.get(number) == "done"}
+        return [row for row in rows if row.id not in finished]
 
     def _done_ids(self, con) -> set:
         """「完了済みとして閉じる」で閉じた候補の番号。古い screening_store・読めないときは空。"""

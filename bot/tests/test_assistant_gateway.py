@@ -176,12 +176,13 @@ class Harness(unittest.TestCase):
     def make_store(self):
         return self.ns.store.AssistantStore.open(self.dir / "jobs" / "assistant.sqlite3")
 
-    def make_gateway(self, store=None, *, wait_sec: float = 0.3, waits=None, clock=None, capabilities=None):
+    def make_gateway(self, store=None, *, wait_sec: float = 0.3, waits=None, clock=None, capabilities=None,
+                     task_statuses=None):
         self.store = store or self.make_store()
         if capabilities is not None:
             self.store.set_meta("capabilities", json.dumps(capabilities, ensure_ascii=False))
         self.gateway = ag.AssistantGateway(self.store, self.ns, self.ledger, self.files, GUILD,
-                                           wait_sec=wait_sec, waits=waits, clock=clock)
+                                           wait_sec=wait_sec, waits=waits, clock=clock, task_statuses=task_statuses)
         return self.gateway
 
     def start(self, assistant):
@@ -1201,6 +1202,93 @@ class CandidateTests(Harness):
         reply = self.request("POST", self.jobs_path("candidates", "999999", "ok"),
                              body={"clientOperationId": "ui-ok-3"})
         self.assertEqual(reply.status, 202)
+
+
+class FinishedAutoCandidateTests(Harness):
+    """open の一覧(と件数)は、タスクがもう完了した自動起票の候補を出さない(2026-12-12)。"""
+
+    def setUp(self):
+        super().setUp()
+        self.statuses = {101: "done", 102: "todo", 103: "in_progress"}
+        self.reads = 0
+
+        def statuses():
+            self.reads += 1
+            if isinstance(self.statuses, Exception):
+                raise self.statuses
+            return dict(self.statuses)
+        self.make_gateway(capabilities=caps(), task_statuses=statuses)
+        self.start(self.gateway)
+        ledger = self.make_ledger()
+        run = ledger.start_run()
+        self.ids = {}
+        # (名前, 判定, 状態, タスクの番号)。タスクの番号 104 はタスクの保存先に無い
+        specs = [("posted", "review", "posted", None), ("auto-done", "auto", "created", 101),
+                 ("auto-todo", "auto", "created", 102), ("auto-progress", "auto", "created", 103),
+                 ("auto-missing", "auto", "created", 104), ("review-done", "review", "created", 101)]
+        for key, decision, _, _ in specs:
+            self.ids[key] = ledger.add(run, candidate_row(f"fp-{key}", decision, f"候補{key}"))
+        ledger.claim_new(20)
+        for key, _, state, number in specs:
+            fields = {"task_number": number} if number is not None else {}
+            ledger.transition(self.ids[key], "publishing", state, **fields)
+        # 件数(summary)はリマインドの写しが要る
+        self.store.write_snapshot({"takenAt": FIXED_NOW.isoformat(timespec="seconds"), "reminders": []})
+
+    def listed(self, state="open"):
+        reply = self.request("GET", self.jobs_path("candidates") + f"?state={state}")
+        self.assertEqual(reply.status, 200)
+        return {item["id"] for item in reply.json()["candidates"]}
+
+    def test_open_leaves_out_auto_created_candidates_whose_task_is_done(self):
+        expected = {self.ids[k] for k in ("posted", "auto-todo", "auto-progress", "auto-missing")}
+        self.assertEqual(self.listed(), expected)
+        # 件数(ホームの Bot のカード)も同じ一覧を数える
+        self.assertEqual(self.request("GET", self.jobs_path("summary")).json()["pendingCandidates"], len(expected))
+
+    def test_recent_still_lists_every_state(self):
+        self.assertEqual(self.listed("recent"), set(self.ids.values()))
+
+    def test_unreadable_task_statuses_leave_the_list_as_before(self):
+        self.statuses = OSError("locked")
+        open_ids = {self.ids[k] for k in ("posted", "auto-done", "auto-todo", "auto-progress", "auto-missing")}
+        self.assertEqual(self.listed(), open_ids)
+        self.statuses = None   # 形の違う答え
+        self.assertEqual(self.listed(), open_ids)
+
+    def test_without_task_statuses_nothing_changes(self):
+        self.make_gateway(capabilities=caps())   # 古い task-api(呼び出しを渡さない)
+        self.start(self.gateway)
+        open_ids = {self.ids[k] for k in ("posted", "auto-done", "auto-todo", "auto-progress", "auto-missing")}
+        self.assertEqual(self.listed(), open_ids)
+
+    def test_task_statuses_are_not_read_when_no_auto_candidate_is_listed(self):
+        ledger = self.make_ledger()
+        for key in ("auto-done", "auto-todo", "auto-progress", "auto-missing"):
+            ledger.transition(self.ids[key], "created", "undoing")
+            ledger.transition(self.ids[key], "undoing", "undone")
+        self.reads = 0
+        self.assertEqual(self.listed(), {self.ids["posted"]})
+        self.assertEqual(self.reads, 0)
+
+    def test_the_task_api_passes_statuses_from_its_task_store(self):
+        """bot_task_gateway が渡す呼び出しは、ギルドのタスクの番号 → 状態を返す。古い連携口には何も渡さない。"""
+        store = self.storage.TaskStore.open(self.dir / "tasks")
+        scope = self.domain.Scope(int(GUILD), 0)
+        actor = self.domain.Actor(user_id=int(EDITOR), operation_id="op-status-1")
+        first = store.create(actor, scope, title="仕事A", tags=("soumu",)).view.task.number
+        second = store.create(self.domain.Actor(user_id=int(EDITOR), operation_id="op-status-2"), scope,
+                              title="仕事B", tags=("soumu",)).view.task.number
+        view = store.get_task(scope, second)
+        store.update(self.domain.Actor(user_id=int(EDITOR), operation_id="op-status-3"), scope, second,
+                     view.task.version, {"status": "done"}, confirmed=True)
+        passed = api.assistant_task_statuses(ag.AssistantGateway, store, self.domain, int(GUILD))
+        self.assertEqual(passed["task_statuses"](), {first: "todo", second: "done"})
+
+        class OldGateway:
+            def __init__(self, store, modules, screening_store_path, files_dir, guild_id, *, wait_sec=8.0):
+                pass
+        self.assertEqual(api.assistant_task_statuses(OldGateway, store, self.domain, int(GUILD)), {})
 
 
 class ScreeningRunTests(Harness):

@@ -1,7 +1,9 @@
 import { BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine } from '../../../shared/books.js';
 import {
+  isSuspenseAccount,
   ITEM_ID,
   LEDGER_LIMITS,
+  reclassSide,
   TX_ID,
   validateItemInput,
   validateLineRef,
@@ -63,25 +65,44 @@ function moneyAccount(ledger: LedgerStore, id: string | null, wasUsed: boolean):
   return a;
 }
 
+/** An account of income or spending (an item's 科目, and a transaction's unless it is 預り金・仮受金). */
 function category(ledger: LedgerStore, id: string | null, wasUsed: boolean): AccountRow {
   const a = usable(ledger, id, wasUsed);
   if (a.money === 1 || (a.kind !== 'income' && a.kind !== 'expense')) return refuse('category_kind');
   return a;
 }
 
-/** The accounts a transaction names exist, are of the right kind, and are in use (or were on it already). */
-function checkAccounts(ledger: LedgerStore, v: TxInput, before: Pick<Tx, 'accountId' | 'toAccountId' | 'categoryId' | 'toCategoryId'> | null, migrating = false): void {
+/** A transaction's 科目: an account of income or spending, or one that carries no 収支 (預り金・仮受金・仮払金). */
+function txCategory(ledger: LedgerStore, id: string | null, wasUsed: boolean): AccountRow {
+  const a = usable(ledger, id, wasUsed);
+  return isSuspenseAccount(a) ? a : category(ledger, id, wasUsed);
+}
+
+/**
+ * The accounts a transaction names exist, are of the right kind, and are in use (or were on it already). 預り金・仮受金・
+ * 仮払金 take money in or out on its own day (a 発生日 apart would make it 未収・未払 or 前払・前受) and never pay an item.
+ */
+function checkAccounts(
+  ledger: LedgerStore,
+  v: TxInput,
+  before: Pick<Tx, 'accountId' | 'toAccountId' | 'categoryId' | 'toCategoryId' | 'itemId'> | null,
+  migrating = false,
+): void {
   const had = (id: string | null) => migrating || (before !== null && id !== null && [before.accountId, before.toAccountId, before.categoryId, before.toCategoryId].includes(id));
   if (v.kind === 'income' || v.kind === 'expense') {
     moneyAccount(ledger, v.accountId, had(v.accountId));
-    category(ledger, v.categoryId, had(v.categoryId));
+    const c = txCategory(ledger, v.categoryId, had(v.categoryId));
+    if (isSuspenseAccount(c)) {
+      if (before?.itemId) refuse('held_item');
+      if (v.accrualDate !== v.date) refuse('held_accrual');
+    }
   } else if (v.kind === 'move') {
     moneyAccount(ledger, v.accountId, had(v.accountId));
     moneyAccount(ledger, v.toAccountId, had(v.toAccountId));
   } else {
-    const from = category(ledger, v.categoryId, had(v.categoryId));
-    const to = category(ledger, v.toCategoryId, had(v.toCategoryId));
-    if (from.kind !== to.kind) refuse('reclass_kinds');
+    const from = txCategory(ledger, v.categoryId, had(v.categoryId));
+    const to = txCategory(ledger, v.toCategoryId, had(v.toCategoryId));
+    if (reclassSide(from) !== reclassSide(to)) refuse('reclass_kinds');
   }
 }
 
