@@ -38,6 +38,8 @@ export {
   categoryTotals,
   dailyBalances,
   flowOn,
+  advanceBalances,
+  advanceFlow,
   heldBalances,
   heldFlow,
   type HeldBalanceRow,

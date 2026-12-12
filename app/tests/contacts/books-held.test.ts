@@ -4,12 +4,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BooksValidationError, type AccountInput } from '../../src/shared/books.js';
 import type { ConvAccount, OldJournal } from '../../src/shared/books-conversion.js';
-import { isHeldAccount, reclassSide, type TxInput } from '../../src/shared/books-ledger.js';
+import { isAdvanceAccount, isHeldAccount, isSuspenseAccount, reclassSide, type TxInput } from '../../src/shared/books-ledger.js';
 import {
   balanceSheet,
   categoryTotals,
   compareCategoryTotals,
   createTx,
+  advanceBalances,
   heldBalances,
   LedgerRefused,
   LedgerStore,
@@ -43,7 +44,7 @@ const W = { actor: 'u_accountant', now: NOW };
 let dir: string;
 let books: BooksStore;
 let ledger: LedgerStore;
-let a: Record<'cash' | 'bank' | 'fee' | 'misc' | 'supplies' | 'held' | 'suspense' | 'payable', string>;
+let a: Record<'cash' | 'bank' | 'fee' | 'misc' | 'supplies' | 'held' | 'suspense' | 'payable' | 'advance', string>;
 
 const account = (name: string, kind: AccountInput['kind'], money = false, sub = '') =>
   books.createAccount({ name, sub, kind, group: kind === 'income' ? '収入' : kind === 'expense' ? '支出' : kind === 'liability' ? '負債' : '現金・預金', money, label: '', taxClass: '対象外', active: true }, W.actor, NOW).id;
@@ -60,6 +61,7 @@ beforeEach(() => {
     held: account('預り金', 'liability'),
     suspense: account('仮受金', 'liability'),
     payable: account('未払金', 'liability'),
+    advance: account('仮払金', 'asset'),
   };
   ledger = LedgerStore.of(books, { beforeSwitch: true });
 });
@@ -233,6 +235,95 @@ describe('an account of 預り金 that stops being one', () => {
     expect(surplus(ledger, 2026).surplusYen).toBe(0);
     expect(balanceSheet(ledger, '2026-12-31').heldYen).toBe(0);
     expect(yearCheck(ledger, 2026).unexplainedYen).toBe(2_400);
+  });
+});
+
+describe('money handed out to be settled (仮払金)', () => {
+  it('is an 資産 named 仮払金, not a money account; it goes on the side of 支出 in a 付け替え', () => {
+    const acc = (name: string, kind: string, money: number | boolean = 0) => ({ name, kind, money });
+    expect(isAdvanceAccount(acc('仮払金', 'asset'))).toBe(true);
+    expect(isAdvanceAccount(acc('仮払金', 'asset', 1))).toBe(false);
+    expect(isAdvanceAccount(acc('立替金', 'asset'))).toBe(false);
+    expect(isAdvanceAccount(acc('仮払金', 'expense'))).toBe(false);
+    expect(isSuspenseAccount(acc('仮払金', 'asset'))).toBe(true);
+    expect(isHeldAccount(acc('仮払金', 'asset'))).toBe(false);
+    expect(reclassSide(acc('仮払金', 'asset'))).toBe('expense');
+  });
+
+  it('is handed out (支出), settled into a 支出 (付け替え) and its change taken back (収入): the 収支 counts only what was spent', () => {
+    make({ kind: 'expense', categoryId: a.advance, amountYen: 5_000, memo: '買い出しの前渡し' });
+    expect(moneyBalance(ledger, a.cash, '2026-09-12')).toBe(-5_000);
+    expect(surplus(ledger, 2026).surplusYen).toBe(0);
+    let s = balanceSheet(ledger, '2026-09-12');
+    expect(s.advanceYen).toBe(5_000);
+    expect(s.assetsYen).toBe(0);
+    expect(s.byAdvance).toEqual([{ accountId: a.advance, title: '仮払金', balanceYen: 5_000 }]);
+    expect(openAt(ledger, '2026-09-30')).toEqual([]);
+    expect(prepaidAt(ledger, '2026-09-30')).toEqual([]);
+    checked();
+    // The receipts: 3,700 of 消耗品費. The change: 1,300 back into the cash.
+    make({ kind: 'reclass', date: '2026-09-15', accrualDate: '2026-09-15', accountId: null, amountYen: 3_700, categoryId: a.advance, toCategoryId: a.supplies, memo: '精算' });
+    make({ kind: 'income', date: '2026-09-15', accrualDate: '2026-09-15', categoryId: a.advance, amountYen: 1_300, memo: 'お釣り' });
+    s = balanceSheet(ledger, '2026-09-30');
+    expect(s.advanceYen).toBe(0);
+    expect(moneyBalance(ledger, a.cash, '2026-09-30')).toBe(-3_700);
+    expect(categoryTotals(ledger, 2026).map((c) => [c.title, c.actualYen])).toEqual([['消耗品費', 3_700]]);
+    expect(surplus(ledger, 2026).surplusYen).toBe(-3_700);
+    expect(listTotals(ledger.liveTxs(), undefined, new Set([a.advance, a.held, a.suspense]))).toEqual({ inYen: 0, outYen: 0, leftOut: 3 });
+    checked();
+  });
+
+  it('is refused a 付け替え to or from a 収入, a 発生日 apart, an item, and a change of its name once used', () => {
+    expect(stop(() => make({ kind: 'reclass', accountId: null, categoryId: a.advance, toCategoryId: a.fee }))).toBe('reclass_kinds');
+    expect(stop(() => make({ kind: 'reclass', accountId: null, categoryId: a.held, toCategoryId: a.advance }))).toBe('reclass_kinds');
+    expect(stop(() => make({ kind: 'expense', categoryId: a.advance, accrualDate: '2026-08-31' }))).toBe('held_accrual');
+    expect(stop(() => openItem(ledger, { kind: 'payable', owner: 'claim', ownerRef: 'cl_0000000000000009', accrualDate: '2026-10-01', dueDate: null, amountYen: 1_000, categoryId: a.advance, counterparty: '', memo: '', department: '' }, W))).toBe(
+      'category_kind',
+    );
+    make({ kind: 'expense', categoryId: a.advance });
+    const v = books.accounts().find((x) => x.id === a.advance)!.version;
+    const input: AccountInput = { name: '仮払金', sub: '', kind: 'asset', group: '', money: false, label: '', taxClass: '対象外', active: true };
+    let why = 'none';
+    try {
+      books.updateAccount(a.advance, v, { ...input, name: '合成資産' }, W.actor, NOW);
+    } catch (err) {
+      if (err instanceof BooksRefused) why = err.reason;
+      else throw err;
+    }
+    expect(why).toBe('not_editable');
+    expect(books.updateAccount(a.advance, v, { ...input, sub: '当日の釣り銭' }, W.actor, NOW)?.sub).toBe('当日の釣り銭');
+  });
+
+  it('is read from journals (仮払金／現金, 消耗品費／仮払金) and goes to 弥生 the same way', () => {
+    const acc = (id: string, name: string, kind: 'asset' | 'expense', money = false) => ({ id, name, sub: '', kind, money });
+    const accounts = [acc('ac_00000000000000a1', '現金', 'asset', true), acc('ac_00000000000000a2', '仮払金', 'asset'), acc('ac_00000000000000a3', '消耗品費', 'expense')];
+    const [CASH, ADV, SUP] = accounts.map((x) => x.id) as [string, string, string];
+    const j = (ref: string, debit: string, credit: string, yen: number) => ({
+      ref,
+      date: '2026-09-12',
+      counterparty: '',
+      memo: '合成',
+      department: '',
+      lines: [
+        { side: 'debit' as const, accountId: debit, amountYen: yen, partner: '', department: '' },
+        { side: 'credit' as const, accountId: credit, amountYen: yen, partner: '', department: '' },
+      ],
+    });
+    const input = { accounts, journals: [j('J-1', ADV, CASH, 5_000), j('J-2', SUP, ADV, 3_700), j('J-3', CASH, ADV, 1_300)] };
+    const plan = planConversion(input);
+    expect(plan.mismatches).toEqual([]);
+    expect(plan.items).toEqual([]);
+    expect(plan.txs.map((t) => [t.ref, t.kind, t.categoryId, t.toCategoryId])).toEqual([
+      ['J-1', 'expense', ADV, null],
+      ['J-2', 'reclass', ADV, SUP],
+      ['J-3', 'income', ADV, null],
+    ]);
+    expect(compareCategoryTotals(input, plan, 2026)).toEqual([]);
+    // To 弥生: 仮払金 → 消耗品費 is 借方 消耗品費／貸方 仮払金.
+    const kinds = new Map<string, 'asset' | 'expense'>([[ADV, 'asset'], [SUP, 'expense']]);
+    const e = entryOf({ id: 'tx_00000000000000a1', number: 'T-2026-000001', kind: 'reclass', date: '2026-09-15', accrualDate: '2026-09-15', amountYen: 3_700, accountId: null, toAccountId: null, categoryId: ADV, toCategoryId: SUP, counterparty: '', memo: '精算' }, 'whole', null, (id) => kinds.get(id))!;
+    expect([e.debitId, e.creditId]).toEqual([SUP, ADV]);
+    expect(advanceBalances(ledger, '2026-12-31')).toEqual([]);
   });
 });
 

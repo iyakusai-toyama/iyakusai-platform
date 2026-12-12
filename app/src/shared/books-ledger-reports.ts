@@ -219,6 +219,8 @@ export interface LedgerBalanceSheet {
   moneyYen: number;
   receivableYen: number;
   prepaidYen: number;
+  /** 仮払金: handed out and not settled yet (an 資産; 0 when none). */
+  advanceYen: number;
   assetsYen: number;
   payableYen: number;
   deferredYen: number;
@@ -229,6 +231,8 @@ export interface LedgerBalanceSheet {
   byAccount: ReportBalanceRow[];
   /** Each 預り金・仮受金 account that has had money (empty when none). */
   byHeld: ReportBalanceRow[];
+  /** Each 仮払金 account that has had money (empty when none). */
+  byAdvance: ReportBalanceRow[];
   /** The check of the fiscal year (検算): the change of 正味財産 against the year's 収支差額. */
   check: {
     fiscalYear: number;
