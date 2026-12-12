@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { OIDC_CLIENT_ID, redirectUriProblem, SITE_ROLE_LABELS, SITE_ROLES, type OidcClientInput, type OidcClientsResponse, type OidcClientView, type SiteRole } from '../../shared/oidc';
+import { launchUrlProblem, OIDC_CLIENT_ID, redirectUriProblem, SITE_ROLE_LABELS, SITE_ROLES, type OidcClientInput, type OidcClientsResponse, type OidcClientView, type SiteRole } from '../../shared/oidc';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
@@ -13,14 +13,17 @@ interface Draft {
   roleClaim: string;
   roleValues: Record<SiteRole, string>;
   enabled: boolean;
+  skipConsent: boolean;
+  launchUrl: string;
 }
 
-const blank: Draft = { id: '', name: '', redirectUris: '', roles: 'site', roleClaim: 'roles', roleValues: { admin: 'admin', editor: 'editor', writer: 'writer' }, enabled: true };
-const toDraft = (c: OidcClientView): Draft => ({ id: c.id, name: c.name, redirectUris: c.redirectUris.join('\n'), roles: c.roles, roleClaim: c.roleClaim, roleValues: { ...c.roleValues }, enabled: c.enabled });
+const blank: Draft = { id: '', name: '', redirectUris: '', roles: 'site', roleClaim: 'roles', roleValues: { admin: 'admin', editor: 'editor', writer: 'writer' }, enabled: true, skipConsent: false, launchUrl: '' };
+const toDraft = (c: OidcClientView): Draft => ({ id: c.id, name: c.name, redirectUris: c.redirectUris.join('\n'), roles: c.roles, roleClaim: c.roleClaim, roleValues: { ...c.roleValues }, enabled: c.enabled, skipConsent: c.skipConsent, launchUrl: c.launchUrl ?? '' });
 
 /**
  * The sites that may sign members in through this app (2026-12-12): masters register each with its redirect URIs and
- * how the website's role is given. The client's secret is a file in the machine's secrets (never on this screen); the
+ * how the website's role is given; for the committee's own site (2026-12-13), whether the consent page may be left out
+ * and the address the members' 開く button opens (on the Webサイト tab). The client's secret is a file in the machine's secrets (never on this screen); the
  * list says whether it is in place.
  */
 export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) => void }) {
@@ -44,6 +47,10 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
 
   const uris = draft ? draft.redirectUris.split('\n').map((u) => u.trim()).filter(Boolean) : [];
   const uriProblem = uris.map(redirectUriProblem).find(Boolean) ?? null;
+  // The two parts of the committee's own site go with the website's role only (the server refuses them otherwise).
+  const site = draft?.roles === 'site';
+  const launchUrl = site ? (draft?.launchUrl.trim() ?? '') : '';
+  const launchProblem = launchUrl ? launchUrlProblem(launchUrl) : null;
   const idProblem = draft && !editing && draft.id && !OIDC_CLIENT_ID.test(draft.id) ? 'ID は英小文字・数字・- にしてください。' : null;
 
   const save = (e: FormEvent) => {
@@ -51,7 +58,7 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
     if (!draft || !data.data) return;
     setBusy(true);
     setMessage(null);
-    const body: OidcClientInput = { name: draft.name.trim(), redirectUris: uris, roles: draft.roles, roleClaim: draft.roleClaim.trim(), roleValues: draft.roleValues, enabled: draft.enabled, expectedVersion: data.data.version };
+    const body: OidcClientInput = { name: draft.name.trim(), redirectUris: uris, roles: draft.roles, roleClaim: draft.roleClaim.trim(), roleValues: draft.roleValues, enabled: draft.enabled, skipConsent: site && draft.skipConsent, launchUrl: launchUrl || null, expectedVersion: data.data.version };
     void api<OidcClientsResponse>('PUT', `/api/oidc/clients/${encodeURIComponent(draft.id)}`, body)
       .then(() => {
         setMessage({ text: `${draft.name} を保存しました。`, error: false });
@@ -94,6 +101,12 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
                 <div className="hint">
                   役割：{c.roles === 'site' ? `Web サイト（次の版）の役割を「${c.roleClaim}」で渡す（${SITE_ROLES.map((r) => `${SITE_ROLE_LABELS[r]}＝${c.roleValues[r]}`).join('・')}）。役割の無い人は入れない` : '渡さない'}
                 </div>
+                {c.roles === 'site' && (c.skipConsent || c.launchUrl) && (
+                  <div className="hint">
+                    {c.skipConsent ? '同意の画面：条件がそろえば出さない（委員会のサイト）' : '同意の画面：毎回出す'}
+                    {c.launchUrl ? `・開く URL：${c.launchUrl}` : ''}
+                  </div>
+                )}
                 <div className={c.secretReady ? 'hint' : 'status warning'}>{c.secretReady ? 'クライアントの秘密：置いてあります' : `クライアントの秘密がありません（サーバーの鍵の置き場に clients/${c.id}.secret を置くまで、このサイトはログインを終えられません）`}</div>
                 <div className="hint">
                   {fmtDate(c.updatedAt)} {c.updatedByName ?? ''} が保存
@@ -162,13 +175,28 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
                       <input value={draft.roleValues[r]} onChange={(e) => setDraft({ ...draft, roleValues: { ...draft.roleValues, [r]: e.target.value } })} maxLength={40} required />
                     </label>
                   ))}
+                  <label className="checkbox">
+                    <input type="checkbox" checked={draft.skipConsent} onChange={(e) => setDraft({ ...draft, skipConsent: e.target.checked })} aria-describedby="oidc-skip-consent-help" />
+                    同意の画面を出さない（委員会のサイト）
+                  </label>
+                  <p className="hint" id="oidc-skip-consent-help">
+                    次がすべてそろうときだけ省き、そのままサイトに戻します：この端末でアプリにログイン中、パスワードと 2段階認証を 60 分以内に入れた、その委員に役割がある、サイトが入れ直しを求めていない。そろわなければ、今までどおり同意の画面を出します。省いたことはログインの記録に残ります。委員会が運営するサイトにだけ使ってください。
+                  </p>
+                  <label>
+                    開く URL（任意。https）
+                    <input type="url" inputMode="url" value={draft.launchUrl} onChange={(e) => setDraft({ ...draft, launchUrl: e.target.value })} maxLength={512} aria-describedby="oidc-launch-url-help" />
+                  </label>
+                  <p className="hint" id="oidc-launch-url-help">
+                    入れると、このサイトの役割を持つ委員に、「Webサイト」タブで［{draft.name.trim() || '表示名'}を開く］ボタンが出ます。別のタブで開きます。
+                  </p>
+                  {launchProblem && <p className="field-error">{launchProblem}</p>}
                 </>
               )}
               <label className="checkbox">
                 <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
                 ログインを受け付ける
               </label>
-              <button type="submit" disabled={busy || !!uriProblem || !!idProblem}>
+              <button type="submit" disabled={busy || !!uriProblem || !!idProblem || !!launchProblem}>
                 保存
               </button>
               <button

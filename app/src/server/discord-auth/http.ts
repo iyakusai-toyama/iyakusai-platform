@@ -806,6 +806,19 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     clientKey,
     /** This request's sign-in (session key, password time, Discord ID); server-side only. */
     currentSession: (request: FastifyRequest): SessionIdentity | null => users.get(request)?.identity ?? null,
+    /**
+     * This browser's sign-in for a route outside the request hooks (the provider's authorization, 2026-12-13): null
+     * without a session cookie, for an ended session, or while the Bot host cannot be reached. Never answers by itself.
+     */
+    optionalSession: async (request: FastifyRequest): Promise<SessionIdentity | null> => {
+      const token = singleCookie(request, SESSION_COOKIE);
+      if (!token) return null;
+      try {
+        return await rt.service.authenticate(token);
+      } catch {
+        return null;
+      }
+    },
     /** Discord ID of an active account, from stored data (never for authorization by itself). */
     discordUserIdOf: (initialLoginId: string): string | null => {
       const identity = rt.service.identityByLoginId(initialLoginId);

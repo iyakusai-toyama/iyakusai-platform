@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { SiteEditorAccessResponse, SiteEditorDeletedPage, SiteEditorEditionsResponse, SiteEditorMetaResponse, SiteEditorPagesResponse } from '../../src/shared/site-editor.js';
+import type { OidcLauncher, OidcLaunchersResponse } from '../../src/shared/oidc.js';
 import { expect, openTab, test } from './fixtures.js';
 
 // The Webサイト tab (2026-11-23; before, a part of the settings). The server is a stand-in (page.route): the Discord
@@ -50,7 +51,7 @@ const PAST_YEAR: SiteEditorPagesResponse = {
 
 async function open(
   page: Page,
-  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean } } = {},
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[]; noEditor?: boolean } = {},
 ) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
@@ -101,7 +102,12 @@ async function open(
           passwordPolicy: { minLength: 12, maxLength: 128 },
           sessionDays: 14,
         });
+      // The sites to open with the app's sign-in (2026-12-13).
+      case 'GET /api/oidc/launchers':
+        return o.launchers ? respond({ launchers: o.launchers } satisfies OidcLaunchersResponse) : respond({ error: 'not_found' }, 404);
       case 'GET /api/site-editor/meta': {
+        // A server without this year's editor (404).
+        if (o.noEditor) return respond({ error: 'not_found' }, 404);
         const canEdit = o.canEdit ?? true;
         return respond({
           enabled: o.enabled ?? true,
@@ -523,4 +529,49 @@ test("an access administrator on next year's site sees who may write and publish
   await expect(access.getByRole('heading', { level: 3 })).toHaveText('編集できる人・公開できる人（全部の年のサイトに共通）');
   await expect(page.getByTestId('site-access-common')).toHaveText('ここでの設定は、すべての年のサイトに共通です。');
   await expect(access.getByLabel('役員会')).toBeVisible();
+});
+
+// The sites opened with the app's sign-in (2026-12-13): the next site's editor, for the members with its role.
+const NEXT_SITE: OidcLauncher = { id: 'cms', name: '合成の次の版の編集', url: 'https://cms.example.invalid/editor/login.html#external=start' };
+
+test('a member with a role on the next site only sees the tab with its 開く button, for a tab of its own (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { calls } = await open(page, { canEdit: false, launchers: [NEXT_SITE] });
+  await expect(page.getByTestId('nav-site')).toHaveAttribute('aria-current', 'page');
+  const panel = page.getByTestId('site-launch-only');
+  const button = panel.getByRole('link', { name: '合成の次の版の編集を開く' });
+  await expect(button).toHaveAttribute('href', NEXT_SITE.url);
+  await expect(button).toHaveAttribute('target', '_blank');
+  await expect(button).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(button).toHaveClass(/^button$/);
+  await expect(panel).toContainText('別のタブで開きます。');
+  // Not "no permission", and this year's lists are never asked for.
+  await expect(page.getByTestId('site-absent')).toHaveCount(0);
+  expect(calls).not.toContain('GET /site-editor/api/pages');
+  // The tab is there from another screen too.
+  await page.getByTestId('nav-line').click();
+  await expect(page.getByTestId('nav-site')).toBeVisible();
+  // (Opening it is the browser's own: the tests make no request outside, so the address and target=_blank above stand for it.)
+});
+
+test('a server without this year\'s editor still shows the 開く button to a member with the role (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page, { noEditor: true, launchers: [NEXT_SITE] });
+  const button = page.getByTestId('site-launch');
+  await expect(button).toBeVisible();
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await expect(page.getByTestId('nav-site')).toBeInViewport({ ratio: 1 });
+});
+
+test('a writer with a role on the next site sees its 開く button first in the head, beside this year\'s (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { launchers: [NEXT_SITE] });
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  const head = page.locator('.site-head-actions');
+  await expect(head.locator('a').first()).toHaveAttribute('data-testid', 'site-launch');
+  await expect(page.getByTestId('site-launch')).toHaveClass(/secondary/);
+  // This year's main button stays the main one.
+  await expect(page.getByTestId('site-new')).toHaveClass(/^button$/);
+  await expect(page.getByTestId('site-launch-only')).toHaveCount(0);
 });

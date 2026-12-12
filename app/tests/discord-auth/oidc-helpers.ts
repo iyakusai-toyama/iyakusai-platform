@@ -7,7 +7,7 @@ import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/
 import { MfaRequiredError, type RelyingParty } from '../../src/server/discord-auth/service.js';
 import { OidcProvider } from '../../src/server/oidc/provider.js';
 import { loadOidcSecrets } from '../../src/server/oidc/secrets.js';
-import { ClientRegistry, SiteRoleTable } from '../../src/server/oidc/state.js';
+import { ClientRegistry, SiteRoleTable, type StoredClient } from '../../src/server/oidc/state.js';
 import { CHAIR, MEMBER, PASSWORD, register, setup } from './helpers.js';
 
 // The provider over the Discord login's test double (synthetic people, keys made per test, nothing real).
@@ -43,8 +43,8 @@ export async function world() {
   const secrets = loadOidcSecrets(dir);
   const provider = new OidcProvider({ issuer: ISSUER, secrets, clients, siteRoles, nameOf: (i) => (i.discordUserId === MEMBER ? '合成 太郎' : (i.studentId ?? i.initialLoginId)), now: () => ctx.clock.now });
   const roleValues = { admin: 'admin', editor: 'editor', writer: 'writer' };
-  clients.save({ id: 'cms', name: 'サイトの編集', redirectUris: [REDIRECT], roles: 'site', roleClaim: 'roles', roleValues, enabled: true }, CHAIR, 'now', 0);
-  clients.save({ id: 'other', name: 'ほかのサイト', redirectUris: ['https://other.example.invalid/cb'], roles: 'none', roleClaim: 'roles', roleValues, enabled: true }, CHAIR, 'now', 1);
+  clients.save({ id: 'cms', name: 'サイトの編集', redirectUris: [REDIRECT], roles: 'site', roleClaim: 'roles', roleValues, enabled: true, skipConsent: false, launchUrl: null }, CHAIR, 'now', 0);
+  clients.save({ id: 'other', name: 'ほかのサイト', redirectUris: ['https://other.example.invalid/cb'], roles: 'none', roleClaim: 'roles', roleValues, enabled: true, skipConsent: false, launchUrl: null }, CHAIR, 'now', 1);
   await register(ctx, CHAIR, '21110001');
   const member = await register(ctx, MEMBER, '21110002');
   ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: 'member@example.invalid' }], true);
@@ -84,3 +84,16 @@ export function readJwt(token: string, jwks: { keys: Record<string, unknown>[] }
 }
 
 export { CHAIR, MEMBER, PASSWORD };
+
+/** A stored client as the registry takes it back (without who saved it, and when). */
+export function asInput(c: StoredClient): Omit<StoredClient, 'updatedAt' | 'updatedBy'> {
+  return { id: c.id, name: c.name, redirectUris: c.redirectUris, roles: c.roles, roleClaim: c.roleClaim, roleValues: c.roleValues, enabled: c.enabled, skipConsent: c.skipConsent, launchUrl: c.launchUrl };
+}
+
+export const LAUNCH = 'https://cms.example.invalid/editor/login.html#external=start';
+
+/** Marks the test client `cms` as the committee's own site (2026-12-13): no consent page when everything holds, a 開く URL. */
+export function ownSite(w: { clients: ClientRegistry }, o: { skipConsent?: boolean; launchUrl?: string | null } = {}) {
+  const cms = w.clients.current().clients.find((c) => c.id === 'cms')!;
+  w.clients.save({ ...asInput(cms), skipConsent: o.skipConsent ?? true, launchUrl: o.launchUrl === undefined ? LAUNCH : o.launchUrl }, CHAIR, 'now', w.clients.current().version);
+}

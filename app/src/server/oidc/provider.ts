@@ -13,6 +13,10 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 //   client's max_age when shorter) is let through; others type them there first. Temporary staff, shared accounts
 //   (who cannot sign in), members without the website's role (when the client wants one) and members without a second
 //   factor are refused;
+// - a client registered as the committee's own site (skipConsent, 2026-12-13) gets no consent page when everything holds
+//   at the request: this browser's sign-in here (its session cookie), the password and the second factor within the
+//   window, nothing that would refuse the member (a role among it), and no prompt from the client. Then the code goes
+//   straight back. Anything short of that is the consent page, as before;
 // - a code works once, for 60 seconds, with the redirect URI and the PKCE verifier of its request, and only for the
 //   client that asked, authenticated by its secret (client_secret_basic);
 // - the ID token is signed with ES256 and carries a subject made per client, the sign-in's times and methods (amr,
@@ -50,13 +54,13 @@ export type AuthorizeOutcome =
   | { kind: 'error_page'; reason: 'invalid_request' | 'unknown_client' | 'bad_redirect_uri' }
   /** Back to the client with an error (its redirect URI was checked). */
   | { kind: 'redirect'; url: string }
+  /** The consent page left out (skipConsent, 2026-12-13): back to the client with the code. */
+  | { kind: 'signed_in'; url: string; clientId: string }
   /** The consent page: the request and the secret for this browser's cookie. */
   | { kind: 'consent'; requestId: string; binding: string };
 
-interface PendingRequest {
-  /** The client address that opened it (the limiters' bucket), for the per-address cap. */
-  owner: string;
-  bindingHash: string;
+/** What a request asks, before it is kept for the consent page (or answered at once). */
+interface RequestAsk {
   clientId: string;
   redirectUri: string;
   state: string;
@@ -67,6 +71,12 @@ interface PendingRequest {
   /** prompt=login or max_age=0: the password and the second factor typed after the request began. */
   fresh: boolean;
   createdAt: number;
+}
+
+interface PendingRequest extends RequestAsk {
+  /** The client address that opened it (the limiters' bucket), for the per-address cap. */
+  owner: string;
+  bindingHash: string;
   expiresAt: number;
 }
 
@@ -202,7 +212,8 @@ export class OidcProvider {
       authorization_response_iss_parameter_supported: true,
       request_parameter_supported: false,
       request_uri_parameter_supported: false,
-      prompt_values_supported: ['none', 'login'],
+      // consent: the consent page even for a client that may leave it out (2026-12-13).
+      prompt_values_supported: ['none', 'login', 'consent'],
     };
   }
 
@@ -210,8 +221,11 @@ export class OidcProvider {
     return { keys: this.o.secrets.keys.map((k) => k.jwk) };
   }
 
-  /** Checks an authorization request (its query, each parameter once) and opens it for the consent page. */
-  authorize(query: Record<string, unknown>, owner: string | null = null): AuthorizeOutcome {
+  /**
+   * Checks an authorization request (its query, each parameter once) and opens it for the consent page; or, for a
+   * client that may leave the page out, answers at once when this browser's sign-in (`identity`) passes everything.
+   */
+  authorize(query: Record<string, unknown>, owner: string | null = null, identity: SessionIdentity | null = null): AuthorizeOutcome {
     const one = (name: string): string | null | undefined => {
       const v = query[name];
       if (v === undefined) return null;
@@ -244,6 +258,23 @@ export class OidcProvider {
     const maxAge = maxAgeText === null ? OIDC_FRESH_SECONDS : Math.min(Number(maxAgeText), OIDC_FRESH_SECONDS);
     const prompts = (one('prompt') ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
+    const now = this.now();
+    const ask: RequestAsk = {
+      clientId: client.id,
+      redirectUri,
+      state,
+      nonce,
+      codeChallenge,
+      scopes: scopes.filter((s) => s === 'openid' || s === 'profile'),
+      windowSeconds: maxAge,
+      fresh: prompts.includes('login') || maxAge === 0,
+      createdAt: now,
+    };
+    // The consent page left out (2026-12-13): only with no prompt at all (login, consent, select_account: the page), and
+    // through the same checks and the same issuing as the page's approval.
+    if (identity && client.skipConsent && client.roles === 'site' && prompts.length === 0 && !ask.fresh && !this.refusalOf(identity, client) && this.signedInWithin(identity, ask)) {
+      return { kind: 'signed_in', url: this.issue(ask, client, identity), clientId: client.id };
+    }
     this.prune();
     // Never refused for being many (review): the address's oldest make room; when the table is full, the oldest of the
     // address that holds the most.
@@ -258,21 +289,7 @@ export class OidcProvider {
     if (this.requests.size >= MAX_PENDING) this.evictFromLargest();
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
-    const now = this.now();
-    this.requests.set(requestId, {
-      owner: ownerKey,
-      bindingHash: this.digest('binding', `${requestId}\u0000${binding}`),
-      clientId: client.id,
-      redirectUri,
-      state,
-      nonce,
-      codeChallenge,
-      scopes: scopes.filter((s) => s === 'openid' || s === 'profile'),
-      windowSeconds: maxAge,
-      fresh: prompts.includes('login') || maxAge === 0,
-      createdAt: now,
-      expiresAt: now + REQUEST_MS,
-    });
+    this.requests.set(requestId, { ...ask, owner: ownerKey, bindingHash: this.digest('binding', `${requestId}\u0000${binding}`), expiresAt: now + REQUEST_MS });
     const list = this.byOwner.get(ownerKey);
     if (list) list.push(requestId);
     else this.byOwner.set(ownerKey, [requestId]);
@@ -316,12 +333,18 @@ export class OidcProvider {
     return null;
   }
 
-  private freshness(identity: SessionIdentity, request: PendingRequest): { password: boolean; mfa: boolean } {
+  private freshness(identity: SessionIdentity, request: RequestAsk): { password: boolean; mfa: boolean } {
     const since = request.fresh ? request.createdAt : this.now() - request.windowSeconds * 1000;
     return {
       password: identity.passwordAt > 0 && identity.passwordAt >= since,
       mfa: identity.mfaAt !== null && identity.mfaAt >= since,
     };
+  }
+
+  /** The password and the second factor were both typed within the request's window, with a method to name. */
+  private signedInWithin(identity: SessionIdentity, request: RequestAsk): boolean {
+    const fresh = this.freshness(identity, request);
+    return fresh.password && fresh.mfa && identity.mfaAt !== null && identity.mfaMethod !== null;
   }
 
   /** What the consent page shows for this member. */
@@ -347,9 +370,17 @@ export class OidcProvider {
   approve(requestId: string, binding: string | null, identity: SessionIdentity): { redirect: string; clientId: string } {
     const { request, client } = this.requestOf(requestId, binding);
     if (this.refusalOf(identity, client)) throw new OidcRequestError('refused', client.id);
-    const fresh = this.freshness(identity, request);
-    if (!fresh.password || !fresh.mfa || identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
+    if (!this.signedInWithin(identity, request)) throw new OidcRequestError('stale');
     this.dropRequest(requestId);
+    return { redirect: this.issue(request, client, identity), clientId: client.id };
+  }
+
+  /**
+   * A code for the request, kept 60 seconds; the redirect back to the client with it. Callers checked the member first
+   * (refusalOf, signedInWithin): the approval on the consent page, or the page left out.
+   */
+  private issue(request: RequestAsk, client: StoredClient, identity: SessionIdentity): string {
+    if (identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
     const role = client.roles === 'site' ? this.o.siteRoles.roleOf(identity.discordUserId) : null;
     const name = this.o.nameOf(identity);
     const claims: Record<string, unknown> = {
@@ -365,7 +396,7 @@ export class OidcProvider {
     const code = randomBytes(32).toString('base64url');
     this.prune();
     this.codes.set(this.digest('code', code), { clientId: client.id, redirectUri: request.redirectUri, codeChallenge: request.codeChallenge, claims, scope: request.scopes.join(' '), expiresAt: this.now() + CODE_MS });
-    return { redirect: this.withParams(request.redirectUri, { code, state: request.state, iss: this.o.issuer }), clientId: client.id };
+    return this.withParams(request.redirectUri, { code, state: request.state, iss: this.o.issuer });
   }
 
   /** The member goes back without signing in (or is refused): access_denied to the client. */

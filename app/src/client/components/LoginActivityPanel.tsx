@@ -57,6 +57,7 @@ const REASON: Record<string, string> = {
   notice_no_email: '知らせのメールを送れない（ログイン用メールが無い）',
   notice_off: '知らせのメールを送れない（メールの送信が無効）',
   notice_failed: '知らせのメールの送信に失敗',
+  consent_skipped: '同意の画面を省いた（委員会のサイト）',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };
