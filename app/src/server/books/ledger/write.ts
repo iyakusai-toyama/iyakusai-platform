@@ -1,6 +1,6 @@
 import { BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine } from '../../../shared/books.js';
 import {
-  isHeldAccount,
+  isSuspenseAccount,
   ITEM_ID,
   LEDGER_LIMITS,
   reclassSide,
@@ -72,15 +72,15 @@ function category(ledger: LedgerStore, id: string | null, wasUsed: boolean): Acc
   return a;
 }
 
-/** A transaction's 科目: an account of income or spending, or one that holds money for another (預り金・仮受金). */
+/** A transaction's 科目: an account of income or spending, or one that carries no 収支 (預り金・仮受金・仮払金). */
 function txCategory(ledger: LedgerStore, id: string | null, wasUsed: boolean): AccountRow {
   const a = usable(ledger, id, wasUsed);
-  return isHeldAccount(a) ? a : category(ledger, id, wasUsed);
+  return isSuspenseAccount(a) ? a : category(ledger, id, wasUsed);
 }
 
 /**
- * The accounts a transaction names exist, are of the right kind, and are in use (or were on it already). 預り金・仮受金
- * take money in or out on its own day (a 発生日 apart would make it 未収・未払 or 前払・前受) and never pay an item.
+ * The accounts a transaction names exist, are of the right kind, and are in use (or were on it already). 預り金・仮受金・
+ * 仮払金 take money in or out on its own day (a 発生日 apart would make it 未収・未払 or 前払・前受) and never pay an item.
  */
 function checkAccounts(
   ledger: LedgerStore,
@@ -92,7 +92,7 @@ function checkAccounts(
   if (v.kind === 'income' || v.kind === 'expense') {
     moneyAccount(ledger, v.accountId, had(v.accountId));
     const c = txCategory(ledger, v.categoryId, had(v.categoryId));
-    if (isHeldAccount(c)) {
+    if (isSuspenseAccount(c)) {
       if (before?.itemId) refuse('held_item');
       if (v.accrualDate !== v.date) refuse('held_accrual');
     }

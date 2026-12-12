@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ACCOUNT_ID, ACCOUNT_KINDS, BOOKS_LIMITS, BooksValidationError, guessAccount, KIND_GROUPS, type AccountGuess, type AccountKind } from '../../../shared/books.js';
 import type { ConvAccount, ConversionDecision, ConversionPlan, OldJournal, PlanTx } from '../../../shared/books-conversion.js';
-import { isHeldAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_SOURCE_LABELS, validateItemInput, validateTxInput, type Item, type ItemOwner, type Tx, type TxInput } from '../../../shared/books-ledger.js';
+import { isSuspenseAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_SOURCE_LABELS, validateItemInput, validateTxInput, type Item, type ItemOwner, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import {
   YAYOI_IMPORT_ACTIONS,
   YAYOI_PIECE_LABELS,
@@ -199,8 +199,8 @@ function shapeOf(j: ParsedJournal, acct: (name: string, sub: string) => Acct | n
   const as = j.lines.map((l) => acct(l.account, l.sub));
   if (as.some((a) => a === null)) return 'other';
   const money = as.filter((a) => a!.money).length;
-  // 預り金・仮受金 are a transaction's 科目 (as the conversion reads them), not a list account.
-  const pl = as.filter((a) => !a!.money && (isPl(a!.kind) || isHeldAccount(a))).length;
+  // 預り金・仮受金・仮払金 are a transaction's 科目 (as the conversion reads them), not a list account.
+  const pl = as.filter((a) => !a!.money && (isPl(a!.kind) || isSuspenseAccount(a))).length;
   const list = as.length - money - pl;
   if (list === 0) return (money >= 1 && pl >= 1) || (money >= 2 && pl === 0) || (money === 0 && pl >= 2) ? 'tx' : 'other';
   if (list === 1 && as.length === 2 && pl === 1) return 'accrual';

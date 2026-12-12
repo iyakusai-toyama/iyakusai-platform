@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { yen, type AccountView } from '../../../../shared/books';
-import { isHeldAccount, LEDGER_LIMITS, reclassSide } from '../../../../shared/books-ledger';
+import { isHeldAccount, isSuspenseAccount, LEDGER_LIMITS, reclassSide } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxRevisionView, TxView } from '../../../../shared/books-ledger-tx';
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
@@ -71,20 +71,20 @@ export function TxPane({
   };
 
   // 科目 of income and spending, and 預り金・仮受金 (2026-12-12: a converted 雑収入 that was found money becomes 預り金
-  // here); a 付け替え keeps its two on the same side (収入 and 預り金・仮受金 together, 支出 with 支出).
+  // here); a 付け替え keeps its two on the same side (収入 with 預り金・仮受金, 支出 with 仮払金).
   const categories = accounts.filter(
-    (a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isHeldAccount(a)) && (a.active || a.id === t.categoryId || a.id === t.toCategoryId),
+    (a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isSuspenseAccount(a)) && (a.active || a.id === t.categoryId || a.id === t.toCategoryId),
   );
   const kindOf = (accountId: string) => {
     const a = accounts.find((x) => x.id === accountId);
     return a ? reclassSide(a) : undefined;
   };
-  const groupOf = (a: AccountView) => (isHeldAccount(a) ? 'held' : a.kind);
+  const groupOf = (a: AccountView) => (isSuspenseAccount(a) ? 'held' : a.kind);
   const options = (list: AccountView[]) =>
     (['expense', 'income', 'held'] as const).map((kind) => {
       const items = list.filter((a) => groupOf(a) === kind);
       return items.length === 0 ? null : (
-        <optgroup key={kind} label={kind === 'income' ? '収入の科目' : kind === 'expense' ? '支出の科目' : '預り金・仮受金（収支に入らない）'}>
+        <optgroup key={kind} label={kind === 'income' ? '収入の科目' : kind === 'expense' ? '支出の科目' : '預り金・仮受金・仮払金（収支に入らない）'}>
           {items.map((a) => (
             <option key={a.id} value={a.id}>
               {a.title}

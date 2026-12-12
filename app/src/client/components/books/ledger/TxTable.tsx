@@ -94,7 +94,7 @@ export function TxTable({ data, openId, compact, onOpen }: { data: TxListRespons
       </div>
       {(data.totals.leftOut > 0 || voidedShown) && (
         <p className="ledger-rep-note">
-          {[data.totals.leftOut > 0 ? `移動・付け替えと預り金・仮受金の出し入れ（${data.totals.leftOut} 件）は委員会の収入・支出ではないので、合計に入れていません。口座で絞ると、その口座の入金・出金として数えます。` : '', voidedShown ? '取り消した取引は合計に入れていません。' : ''].filter(Boolean).join('')}
+          {[data.totals.leftOut > 0 ? `移動・付け替えと預り金・仮受金・仮払金の出し入れ（${data.totals.leftOut} 件）は委員会の収入・支出ではないので、合計に入れていません。口座で絞ると、その口座の入金・出金として数えます。` : '', voidedShown ? '取り消した取引は合計に入れていません。' : ''].filter(Boolean).join('')}
         </p>
       )}
     </>

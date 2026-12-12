@@ -1,5 +1,5 @@
 import { fiscalYearOf, type AccountKind } from '../../../shared/books.js';
-import { isHeldAccount, reclassSide } from '../../../shared/books-ledger.js';
+import { isSuspenseAccount, reclassSide } from '../../../shared/books-ledger.js';
 import type {
   CategoryDiff,
   ConvAccount,
@@ -92,9 +92,9 @@ export function planConversion(input: ConversionInput): ConversionPlan {
   const acc = new Map(input.accounts.map((a) => [a.id, a]));
   const isMoney = (id: string) => acc.get(id)?.money === true;
   const isPl = (id: string) => PL.includes(acc.get(id)?.kind as AccountKind);
-  // A journal's 科目 line: income or spending, or 預り金・仮受金 (2026-12-12), which a 収入・支出 or a 付け替え carries
-  // like a 科目 (money held for another: no 収支). A person's decisions still name income or spending only.
-  const isCategory = (id: string) => isPl(id) || isHeldAccount(acc.get(id));
+  // A journal's 科目 line: income or spending, or 預り金・仮受金・仮払金 (2026-12-12), which a 収入・支出 or a 付け替え
+  // carries like a 科目 (no 収支). A person's decisions still name income or spending only.
+  const isCategory = (id: string) => isPl(id) || isSuspenseAccount(acc.get(id));
   const decisions = input.decisions ?? [];
   const txs: PlanTx[] = [];
   const items: PlanItem[] = [];
@@ -289,7 +289,8 @@ export function planConversion(input: ConversionInput): ConversionPlan {
     }
 
     if (money.length === 0) {
-      // 付け替え: the amount moves from one category to another of the same kind (今の「振替」); 預り金・仮受金 go as 収入.
+      // 付け替え: the amount moves from one category to another of the same kind (今の「振替」); 預り金・仮受金 go as
+      // 収入, 仮払金 as 支出.
       const kinds = new Set(pl.map((l) => reclassSide(acc.get(l.accountId)!)));
       if (kinds.size !== 1) {
         miss(j.ref, 'mixed_reclass', '口座の行が無く、収入の科目と支出の科目が混ざっています。');
@@ -526,8 +527,8 @@ export function compareCategoryTotals(input: ConversionInput, plan: ConversionPl
   // part[category][ref] = [old, new]
   const part = new Map<string, Map<string, [number, number]>>();
   const add = (categoryId: string | null, ref: string, which: 0 | 1, yen: number) => {
-    // 預り金・仮受金 carry no 収支 (their side of a 収入・支出・付け替え counts nothing, as the old journals' list line).
-    if (!categoryId || yen === 0 || isHeldAccount(acc.get(categoryId))) return;
+    // 預り金・仮受金・仮払金 carry no 収支 (their side of a 収入・支出・付け替え counts nothing, as the old journals' list line).
+    if (!categoryId || yen === 0 || isSuspenseAccount(acc.get(categoryId))) return;
     const refs = part.get(categoryId) ?? new Map<string, [number, number]>();
     const v = refs.get(ref) ?? [0, 0];
     v[which] += yen;

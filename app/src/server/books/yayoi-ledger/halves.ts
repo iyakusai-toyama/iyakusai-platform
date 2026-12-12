@@ -97,8 +97,8 @@ export function entryOf(tx: TxForYayoi, piece: YayoiPiece, bridgeId: string | nu
   if (tx.kind === 'move' || tx.kind === 'reclass') {
     if (piece !== 'whole') return null;
     if (tx.kind === 'move') return { ...base, date: tx.date, debitId: tx.toAccountId, creditId: tx.accountId, bridgeSide: null };
-    // 付け替え: the amount leaves 科目 (categoryId) for 先の科目 (toCategoryId). 支出どうし: 先／元; 収入どうし, and from
-    // 預り金・仮受金 (a 負債, credit-normal as a 収入) to a 収入 or another of them: 元／先.
+    // 付け替え: the amount leaves 科目 (categoryId) for 先の科目 (toCategoryId). 支出どうし, and 仮払金 (an 資産, debit-normal
+    // as a 支出) to a 支出: 先／元; 収入どうし, and from 預り金・仮受金 (a 負債, credit-normal as a 収入): 元／先.
     const from = tx.categoryId ? kindOf(tx.categoryId) : undefined;
     const creditSide = from === 'income' || from === 'liability';
     return { ...base, date: tx.date, debitId: creditSide ? tx.categoryId : tx.toCategoryId, creditId: creditSide ? tx.toCategoryId : tx.categoryId, bridgeSide: null };

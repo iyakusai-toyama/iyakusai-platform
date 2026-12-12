@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
-import { isHeldAccount, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type TxKind, type TxSource } from '../../../../shared/books-ledger';
+import { isSuspenseAccount, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type TxKind, type TxSource } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxListResponse, TxView } from '../../../../shared/books-ledger-tx';
 import { departmentChoices } from '../../../../shared/departments';
 import { api } from '../../../api';
@@ -126,7 +126,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
 
   const data = list.data;
   const moneyAccounts = accounts.filter((a) => a.money);
-  const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isHeldAccount(a)));
+  const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isSuspenseAccount(a)));
   const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0);
   const filtered = q !== '' || otherCount > 0 || filters.kind !== '' || filters.accountId !== '';
   const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])];
@@ -313,9 +313,9 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
               <select value={filters.categoryId} onChange={(e) => set('categoryId', e.target.value)} data-testid="ledger-tx-category">
                 <option value="">すべて</option>
                 {(['expense', 'income', 'held'] as const).map((kind) => (
-                  <optgroup key={kind} label={kind === 'income' ? '収入の科目' : kind === 'expense' ? '支出の科目' : '預り金・仮受金'}>
+                  <optgroup key={kind} label={kind === 'income' ? '収入の科目' : kind === 'expense' ? '支出の科目' : '預り金・仮受金・仮払金'}>
                     {categories
-                      .filter((a) => (isHeldAccount(a) ? 'held' : a.kind) === kind)
+                      .filter((a) => (isSuspenseAccount(a) ? 'held' : a.kind) === kind)
                       .map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.title}
