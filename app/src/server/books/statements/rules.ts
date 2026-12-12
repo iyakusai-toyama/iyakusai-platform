@@ -1,4 +1,4 @@
-import { STATEMENT_RULE_LIMITS, statementTextKey, ruleMatches, type StatementRuleInput, type StatementRuleMatch } from '../../../shared/books-statements.js';
+import { ruleCategoryFits, STATEMENT_RULE_LIMITS, statementTextKey, ruleMatches, type StatementRuleInput, type StatementRuleMatch } from '../../../shared/books-statements.js';
 import { newId, type BooksStore } from '../store.js';
 import type { StatementLineRow } from './store.js';
 
@@ -100,14 +100,14 @@ export class StatementRulesStore {
 
 /**
  * Why a rule offers nothing now, or null: its 科目 is gone, turned off, or not one of its way (収入 for money in, 支出
- * for money out). A rule with only 相手先・部局 offers those.
+ * for money out, 預り金・仮受金 either way: #276). A rule with only 相手先・部局 offers those.
  */
 export function ruleProblem(books: BooksStore, rule: Pick<StatementRuleRow, 'categoryId' | 'direction'>): string | null {
   if (!rule.categoryId) return null;
   const a = books.account(rule.categoryId);
   if (!a) return '科目が見つかりません。科目を選び直してください。';
   if (a.active !== 1) return '科目が無効です。科目を有効に戻すか選び直すまで、候補に出ません。';
-  if (a.money === 1 || a.kind !== (rule.direction === 'in' ? 'income' : 'expense')) return `${rule.direction === 'in' ? '入金' : '出金'}の行には使えない科目です。選び直してください。`;
+  if (!ruleCategoryFits(a, rule.direction)) return `${rule.direction === 'in' ? '入金' : '出金'}の行には使えない科目です。選び直してください。`;
   return null;
 }
 

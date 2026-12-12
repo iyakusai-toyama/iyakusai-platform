@@ -1,6 +1,6 @@
 import { accountTitle } from '../../../shared/books.js';
 import { TX_SOURCE_LABELS, type Tx } from '../../../shared/books-ledger.js';
-import { STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateTx, type StatementDraft } from '../../../shared/books-statements.js';
+import { ruleCategoryFits, STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateTx, type StatementDraft } from '../../../shared/books-statements.js';
 import type { BooksRouteContext } from '../context.js';
 import { fileboxStore, type FileboxRow } from '../filebox/store.js';
 import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
@@ -218,7 +218,8 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   const category = precedent?.kind === 'precedent' ? precedent.categoryId : rule?.kind === 'rule' ? rule.categoryId : null;
   const draft: StatementDraft = {
     kind,
-    categoryId: category && ctx.store.account(category)?.kind === kind ? category : null,
+    // 収入・支出 of the line's way, or 預り金・仮受金 (#276), as the form takes them.
+    categoryId: category && ruleCategoryFits(ctx.store.account(category), line.direction) ? category : null,
     counterparty: precedent?.kind === 'precedent' ? precedent.counterparty : rule?.kind === 'rule' ? rule.counterparty : box?.kind === 'filebox' ? box.partner : '',
     memo: line.description,
     department: precedent?.kind === 'precedent' ? precedent.department : rule?.kind === 'rule' ? rule.department : '',
