@@ -51,7 +51,7 @@ const PAST_YEAR: SiteEditorPagesResponse = {
 
 async function open(
   page: Page,
-  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[]; noEditor?: boolean } = {},
+  o: { canEdit?: boolean; admin?: boolean; enabled?: boolean; pages?: SiteEditorPagesResponse | 'down'; hash?: string; editions?: SiteEditorEditionsResponse | 'down'; scoped?: { posts: boolean; pages: boolean }; launchers?: OidcLauncher[] | (() => OidcLauncher[] | 'down'); noEditor?: boolean; metaDown?: boolean | (() => boolean) } = {},
 ) {
   const calls: string[] = [];
   // Deleting and restoring change these, as the editor's server does: only a post that is not published is deleted.
@@ -103,11 +103,17 @@ async function open(
           sessionDays: 14,
         });
       // The sites to open with the app's sign-in (2026-12-13).
-      case 'GET /api/oidc/launchers':
-        return o.launchers ? respond({ launchers: o.launchers } satisfies OidcLaunchersResponse) : respond({ error: 'not_found' }, 404);
+      case 'GET /api/oidc/launchers': {
+        // A list, or one read at each request (the tests change it meanwhile); 'down': the read fails.
+        const now = typeof o.launchers === 'function' ? o.launchers() : o.launchers;
+        if (now === 'down') return respond({ error: 'unavailable', message: '合成の失敗' }, 503);
+        return now ? respond({ launchers: now } satisfies OidcLaunchersResponse) : respond({ error: 'not_found' }, 404);
+      }
       case 'GET /api/site-editor/meta': {
         // A server without this year's editor (404).
         if (o.noEditor) return respond({ error: 'not_found' }, 404);
+        // This year's editor cannot be asked now (another failure than 404).
+        if (typeof o.metaDown === 'function' ? o.metaDown() : o.metaDown) return respond({ error: 'unavailable', message: '合成の失敗です。' }, 503);
         const canEdit = o.canEdit ?? true;
         return respond({
           enabled: o.enabled ?? true,
@@ -370,7 +376,7 @@ test('the site\'s own pages come first, each and its translations open in the ed
   await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/editor/posts.html');
   await expect(page.getByTestId('site-open')).toHaveClass(/secondary/);
   await expect(page.getByTestId('site-new')).not.toHaveClass(/secondary/);
-  await expect(page.getByTestId('site-pages')).toContainText('ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「エディタを開く」から編集します。');
+  await expect(page.getByTestId('site-pages')).toContainText('ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「2026 年版のエディタを開く」から編集します。');
   // One request lists both.
   expect(calls.filter((c) => c === 'GET /site-editor/api/pages')).toHaveLength(1);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -452,6 +458,8 @@ test('with editions a writer chooses next year\'s site, sees its own lists, and 
   await expect(page.getByTestId('site-open')).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
   await expect(page.getByTestId('site-open')).toHaveClass(/^button$/);
   await expect(page.getByTestId('site-view')).toHaveAttribute('href', 'https://preview.example.invalid/2027/');
+  // With a year's site chosen, the button names that site (2026-12-13), not 2026's.
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
   expect(calls).toContain('GET /site-editor/e/2027/api/pages');
   // Kept in this browser: opening the tab again comes back to next year's.
   await page.reload();
@@ -557,6 +565,8 @@ test('a member with a role on the next site only sees the tab with its 開く bu
 test('a server without this year\'s editor still shows the 開く button to a member with the role (2026-12-13)', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, { noEditor: true, launchers: [NEXT_SITE] });
+  // A server without this year's editor (404) is not a failure to report.
+  await expect(page.getByTestId('site-meta-failed')).toHaveCount(0);
   const button = page.getByTestId('site-launch');
   await expect(button).toBeVisible();
   expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -564,14 +574,145 @@ test('a server without this year\'s editor still shows the 開く button to a me
   await expect(page.getByTestId('nav-site')).toBeInViewport({ ratio: 1 });
 });
 
-test('a writer with a role on the next site sees its 開く button first in the head, beside this year\'s (2026-12-13)', async ({ page }) => {
+test('a writer with a role on the next site sees its 開く button first and as the main one, this year\'s named 2026 年版 (2026-12-13)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { launchers: [NEXT_SITE] });
   await expect(page.getByTestId('site-post')).toHaveCount(3);
-  const head = page.locator('.site-head-actions');
-  await expect(head.locator('a').first()).toHaveAttribute('data-testid', 'site-launch');
-  await expect(page.getByTestId('site-launch')).toHaveClass(/secondary/);
-  // This year's main button stays the main one.
-  await expect(page.getByTestId('site-new')).toHaveClass(/^button$/);
+  const head = page.locator('.site-head-actions a');
+  // In order: the next version's (main), then this year's site, editor and new post (all secondary).
+  await expect(head).toHaveText(['合成の次の版の編集を開く', '2026 年版のサイトを見る', '2026 年版のエディタを開く', '新しい記事を作成']);
+  await expect(page.getByTestId('site-launch')).toHaveClass(/^button$/);
+  for (const id of ['site-view', 'site-open', 'site-new']) await expect(page.getByTestId(id)).toHaveClass(/secondary/);
+  await expect(page.locator('.site-head-actions a.button:not(.secondary)')).toHaveCount(1);
   await expect(page.getByTestId('site-launch-only')).toHaveCount(0);
 });
+
+test('without a site to open, this year\'s buttons keep their order and main button, under their 2026 年版 names (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page);
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.locator('.site-head-actions a')).toHaveText(['2026 年版のサイトを見る', '2026 年版のエディタを開く', '新しい記事を作成']);
+  await expect(page.getByTestId('site-new')).toHaveClass(/^button$/);
+  await expect(page.getByTestId('site-open')).toHaveClass(/secondary/);
+});
+
+test('a site registered meanwhile shows on opening the tab, and on coming back to the app; a failed read keeps the button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
+  let now: OidcLauncher[] | 'down' = [];
+  const { calls } = await open(page, { hash: '/#/line', launchers: () => now });
+  const reads = () => calls.filter((c) => c === 'GET /api/oidc/launchers').length;
+  // The first read is answered before the list changes.
+  await expect.poll(reads).toBe(1);
+  await expect(page.getByTestId('nav-site')).toBeVisible();
+  // Saved meanwhile (another tab): opening the Webサイト tab reads the list again.
+  now = [NEXT_SITE];
+  await page.getByTestId('nav-site').click();
+  await expect(page.getByTestId('site-launch')).toHaveText('合成の次の版の編集を開く');
+  expect(reads()).toBe(2);
+  // Taken off meanwhile: coming back to the app reads it again, at most every 15 seconds.
+  now = [];
+  const before = reads();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForTimeout(300);
+  expect(reads()).toBe(before);
+  await page.clock.fastForward(16_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByTestId('site-launch')).toHaveCount(0);
+  // A read that fails keeps what was shown (no blinking tab).
+  now = [NEXT_SITE];
+  await page.getByTestId('nav-line').click();
+  await page.getByTestId('nav-site').click();
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+  now = 'down';
+  await page.getByTestId('nav-line').click();
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/oidc/launchers') && r.status() === 503);
+  await page.getByTestId('nav-site').click();
+  await failed;
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('for a member with only the next site\'s role, a failed read keeps the tab and the button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let now: OidcLauncher[] | 'down' = [NEXT_SITE];
+  await open(page, { canEdit: false, launchers: () => now });
+  await expect(page.getByTestId('site-launch-only')).toBeVisible();
+  now = 'down';
+  await page.getByTestId('nav-line').click();
+  const failed = page.waitForResponse((r) => r.url().endsWith('/api/oidc/launchers') && r.status() === 503);
+  await page.getByTestId('nav-site').click();
+  await failed;
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('nav-site')).toBeVisible();
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('with two sites to open, only the first is the main button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { launchers: [NEXT_SITE, { id: 'other', name: '合成のほかのサイト', url: 'https://other.example.invalid/' }] });
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.locator('.site-head-actions a.button:not(.secondary)')).toHaveText(['合成の次の版の編集を開く']);
+  await expect(page.getByTestId('site-launch')).toHaveCount(2);
+});
+
+test('this year\'s editor that cannot be asked says so, beside the button to open, or instead of "no permission" (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { metaDown: true, launchers: [NEXT_SITE] });
+  await expect(page.getByTestId('site-launch-only').getByTestId('site-meta-failed')).toContainText('2026 年版の編集サーバーの情報を読み込めませんでした。');
+  await expect(page.getByTestId('site-launch')).toBeVisible();
+});
+
+test('this year\'s editor that cannot be asked says so instead of "no permission", with a way to read again (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { metaDown: true });
+  await expect(page.getByTestId('site-absent').getByTestId('site-meta-failed')).toContainText('2026 年版の編集サーバーの情報を読み込めませんでした。');
+  await expect(page.getByTestId('site-absent').getByRole('button', { name: '再読み込み' })).toBeVisible();
+  await expect(page.getByTestId('site-absent')).not.toContainText('権限がありません');
+});
+
+test('reading this year\'s editor again after a failure keeps the button to open, then shows this year\'s part (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  let down = true;
+  await open(page, { metaDown: () => down, launchers: [NEXT_SITE] });
+  const failed = page.getByTestId('site-meta-failed');
+  await expect(failed).toBeVisible();
+  down = false;
+  await failed.getByRole('button', { name: '再読み込み' }).click();
+  await expect(page.getByTestId('site-post')).toHaveCount(3);
+  await expect(page.getByTestId('site-meta-failed')).toHaveCount(0);
+  await expect(page.locator('.site-head-actions a').first()).toHaveText('合成の次の版の編集を開く');
+});
+
+test('a member with only the next site\'s role gets the tab on coming back to the app, without a reload (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
+  let now: OidcLauncher[] = [];
+  const { calls } = await open(page, { canEdit: false, hash: '/#/line', launchers: () => now });
+  await expect.poll(() => calls.filter((c) => c === 'GET /api/oidc/launchers').length).toBe(1);
+  await expect(page.getByTestId('nav-line')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('nav-site')).toHaveCount(0);
+  now = [NEXT_SITE];
+  await page.clock.fastForward(16_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByTestId('nav-site')).toBeVisible();
+  await page.getByTestId('nav-site').click();
+  await expect(page.getByTestId('site-launch-only').getByRole('link', { name: '合成の次の版の編集を開く' })).toBeVisible();
+});
+
+for (const width of [375, 320]) {
+  test(`on a phone ${width}px wide the four buttons of the head wrap, the next version's first, and nothing scrolls sideways (2026-12-13)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await open(page, { launchers: [{ ...NEXT_SITE, name: '合成の長い表示名の次の版の Web サイトの編集画面' }] });
+    await expect(page.getByTestId('site-post')).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    for (const id of ['site-launch', 'site-view', 'site-open', 'site-new']) {
+      const box = (await page.getByTestId(id).boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    const first = (await page.getByTestId('site-launch').boundingBox())!;
+    const second = (await page.getByTestId('site-view').boundingBox())!;
+    expect(first.y).toBeLessThanOrEqual(second.y);
+  });
+}
