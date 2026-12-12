@@ -1,6 +1,8 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, type AccountView, type BooksMe } from '../../../../shared/books';
+import { isSuspenseAccount } from '../../../../shared/books-ledger';
 import {
+  ruleCategoryFits,
   STATEMENT_RULE_LIMITS,
   STATEMENT_RULE_MATCH_LABELS,
   STATEMENT_RULE_MATCHES,
@@ -136,7 +138,10 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
   const set = <K extends keyof StatementRuleInput>(key: K, value: StatementRuleInput[K]) => setInput((i) => ({ ...i, [key]: value }));
   const kind = input.direction === 'in' ? 'income' : 'expense';
-  const categories = accounts.filter((a) => !a.money && a.kind === kind && (a.active || a.id === input.categoryId));
+  const fits = (a: AccountView) => ruleCategoryFits(a, input.direction) && (a.active || a.id === input.categoryId);
+  const categories = accounts.filter((a) => fits(a) && a.kind === kind);
+  // 預り金・仮受金 (#276) and 仮払金 (#279): money that carries no 収支, either way.
+  const held = accounts.filter((a) => fits(a) && isSuspenseAccount(a));
   const banks = accounts.filter((a) => a.money && (a.active || a.id === input.accountId));
   const run = async (fn: () => Promise<string>) => {
     if (busy) return;
@@ -219,11 +224,22 @@ function RuleForm({ accounts, editing, onCancel, onSaved }: { accounts: AccountV
           科目
           <select value={input.categoryId ?? ''} onChange={(e) => set('categoryId', e.target.value || null)} aria-invalid={error?.field === 'categoryId'} data-testid="stmt-rule-category">
             <option value="">（科目は出さない）</option>
-            {categories.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.active ? a.title : `${a.title}（無効）`}
-              </option>
-            ))}
+            <optgroup label={input.direction === 'in' ? '収入の科目' : '支出の科目'}>
+              {categories.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.active ? a.title : `${a.title}（無効）`}
+                </option>
+              ))}
+            </optgroup>
+            {held.length > 0 && (
+              <optgroup label="預り金・仮受金・仮払金（収支に入らない）">
+                {held.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.active ? a.title : `${a.title}（無効）`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         {fieldError('categoryId')}

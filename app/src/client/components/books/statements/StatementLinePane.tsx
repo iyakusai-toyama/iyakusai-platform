@@ -200,6 +200,8 @@ export function StatementLinePane({
                       <span className="stmt-cand-text">
                         {candidateText(c, titleOf)}
                         {c.kind === 'rule' && c.note && <span className="hint stmt-cand-note">{c.note}</span>}
+                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims') && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
+                        {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、返金はほかの「会計の確定」の人が照合します。</span>}
                       </span>
                       {canEdit && !closed && (
                         <span className="stmt-cand-act stmt-pc-only">
@@ -235,6 +237,45 @@ export function StatementLinePane({
                                 照合
                               </button>
                             </>
+                          )}
+                          {c.kind === 'notice' && (
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'mark', label: '記帳済みにする', note: c.note })} data-testid="stmt-cand-notice">
+                              記帳済みにする
+                            </button>
+                          )}
+                          {c.kind === 'invoice' && (
+                            <>
+                              {!c.categoryId && (
+                                <select aria-label="収入の科目" value={depositCategory} onChange={(e) => setDepositCategory(e.target.value)} data-testid="stmt-cand-invoice-category">
+                                  <option value="">科目を選んでください</option>
+                                  {incomeCategories.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={busy || !(c.categoryId ?? depositCategory)}
+                                onClick={() => void run({ kind: 'invoice', label: '照合', invoiceId: c.invoiceId, invoiceVersion: c.invoiceVersion, categoryId: (c.categoryId ?? depositCategory)!, number: c.number })}
+                                data-testid="stmt-cand-invoice"
+                              >
+                                請求の入金として確定して登録
+                              </button>
+                            </>
+                          )}
+                          {c.kind === 'claims' && !c.own && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() => void run({ kind: 'claims', label: '照合', claims: c.claims.map((x) => ({ id: x.id, expectedVersion: x.version })), numbers: c.claims.map((x) => x.number).join('・') })}
+                              data-testid="stmt-cand-claims"
+                            >
+                              返金済みにして照合
+                            </button>
                           )}
                           {c.kind === 'filebox' && fileboxOn && (
                             <button type="button" className="secondary" disabled={busy} onClick={() => void pickBox(c.fileboxId)} data-testid="stmt-cand-filebox">

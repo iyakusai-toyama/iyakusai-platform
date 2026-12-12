@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
 import {
+  STATEMENT_CANDIDATE_LIMITS,
   STATEMENT_CANDIDATE_SOURCE_LABELS,
   STATEMENT_LINE_STATE_LABELS,
   type StatementAccountView,
@@ -15,7 +16,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
-import { candidateText, excludeLines, register, registeredText, registerText, rowAction, runRowAction } from './statementActions';
+import { bulkMatchItems, bulkMatchOf, candidateText, excludeLines, matchBulk, register, registeredText, registerText, rowAction, runRowAction } from './statementActions';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
 import { reconcileDayText, StatementsReconcile } from './StatementsReconcile';
@@ -153,6 +154,34 @@ export function StatementsPanel({
       setBusy(false);
     }
   };
+  /**
+   * まとめて照合 (A-2b): the checked rows whose only 照合 is one transaction of the same day and amount are tied at once;
+   * the other checked rows are left as they are, and said so.
+   */
+  const bulkMatch = async () => {
+    if (busy || checkedLines.length === 0) return;
+    const items = bulkMatchItems(checkedLines, (l) => (!l.conflict && !isClosed(l) ? bulkMatchOf(byLine.get(l.id)) : null));
+    // One request takes STATEMENT_CANDIDATE_LIMITS.matchBulk lines; the rest stay checked for the next press.
+    const sent = items.slice(0, STATEMENT_CANDIDATE_LIMITS.matchBulk);
+    const later = items.length - sent.length;
+    const left = checkedLines.length - items.length;
+    if (items.length === 0) {
+      setNotice({ text: '', error: '選んだ行に、まとめて照合できる行がありません（照合の候補が 1 つだけで、日付と金額が同じ取引の行だけを、まとめて照合します）。' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await matchBulk(sent);
+      setNotice({ text: `${r.matched} 件を照合しました。${later > 0 ? `まだ ${later} 件あります。もう一度選んで押してください。` : ''}${left > 0 ? `残りの ${left} 件は、照合の候補が 1 つで日付と金額が同じ行ではない（または同じ取引をほかの行と取り合う）ので、そのままです（1 行ずつ確かめてください）。` : ''}`, error: null });
+      reload();
+    } catch (err) {
+      const f = failureOf(err);
+      if (f.conflict) conflict(f.message);
+      else setNotice({ text: '', error: f.message });
+    } finally {
+      setBusy(false);
+    }
+  };
   const bulkExclude = async () => {
     if (busy || checkedLines.length === 0) return;
     setBusy(true);
@@ -270,6 +299,9 @@ export function StatementsPanel({
           {checkable && checkedLines.length > 0 && (
             <div className="stmt-bulk stmt-pc-only" role="group" aria-label="選んだ行" data-testid="stmt-bulk">
               <span>{`${checkedLines.length} 件を選択中`}</span>
+              <button type="button" disabled={busy} onClick={() => void bulkMatch()} data-testid="stmt-bulk-match">
+                {`まとめて照合（${bulkMatchItems(checkedLines, (l) => (!l.conflict && !isClosed(l) ? bulkMatchOf(byLine.get(l.id)) : null)).length} 件）`}
+              </button>
               <button type="button" disabled={busy} onClick={() => void bulkRegister()} data-testid="stmt-bulk-register">
                 まとめて登録
               </button>

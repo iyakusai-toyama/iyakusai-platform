@@ -1,4 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
+import { bookYear, daysOf } from './books-year.js';
 import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
 
 // 設定 › 明細のルール (A-4b, 2026-12-12; 委員長の決定 Q4「候補に出すだけ」): a rule added in 設定 makes a line of its 摘要
@@ -12,6 +13,9 @@ test.use({ server: 'ledger' });
 
 const RUN = Date.now().toString(36).toUpperCase();
 const SHOTS = '.tmp';
+
+/** The days of this run's lines, in the books' year (books-year.ts): set before the tests. */
+let { slash } = daysOf(2026);
 
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
@@ -28,6 +32,7 @@ async function switchStatements(ctx: APIRequestContext, enabled: boolean) {
 
 test.beforeAll(async ({ playwright, servers }) => {
   const ctx = await as(playwright, await servers.url('ledger'), 'u-editor-c');
+  ({ slash } = daysOf(await bookYear(ctx)));
   await switchStatements(ctx, true);
   await ctx.dispose();
 });
@@ -60,8 +65,8 @@ async function bankOf(editor: APIRequestContext): Promise<string> {
 /** This run's lines in 普通預金, with balances of their own (the comparison is 残高照合's, not this file's). */
 async function importLines(editor: APIRequestContext, bank: string) {
   const rows = [
-    ['2026/12/05', `ﾃｽﾄﾃｽｳﾘﾖｳ${RUN}`, '', '330', '200,000'],
-    ['2026/12/06', `ｺﾞｳｾｲﾌﾞﾝｸﾞ${RUN}`, '', '1,100', '198,900'],
+    [slash('12-05'), `ﾃｽﾄﾃｽｳﾘﾖｳ${RUN}`, '', '330', '200,000'],
+    [slash('12-06'), `ｺﾞｳｾｲﾌﾞﾝｸﾞ${RUN}`, '', '1,100', '198,900'],
   ].map(([date, description, deposit, withdrawal, balance], i) => ({ line: i + 2, date: date!, description: description!, deposit: deposit!, withdrawal: withdrawal!, balance: balance! }));
   const preview = await (await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: true, rows } })).json();
   expect((await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: false, rows, planToken: preview.planToken } })).ok()).toBe(true);

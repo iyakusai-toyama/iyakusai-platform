@@ -57,6 +57,7 @@ import { registerStatementBookRoutes } from './statements/book-routes.js';
 import { registerStatementReconcileRoutes } from './statements/reconcile-routes.js';
 import { registerStatementRoutes } from './statements/routes.js';
 import { registerStatementRuleRoutes } from './statements/rule-routes.js';
+import { registerStatementSettleRoutes } from './statements/settle-routes.js';
 import { registerMonthCloseRoutes } from './month-close/routes.js';
 import { registerClaimRefundRoutes } from './claims/refund-routes.js';
 import { registerConversionRoutes } from './ledger/switch-routes.js';
@@ -117,6 +118,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerStatementBookRoutes, // 口座：明細から記帳の候補と登録・照合 (statements/book-routes.ts, 第 2 弾 A-2a)
   registerStatementReconcileRoutes, // 口座：明細の残高照合と月の締めの残高の一致 (statements/reconcile-routes.ts, 第 2 弾 A-4a)
   registerStatementRuleRoutes, // 口座：明細のルール（候補に出すだけ） (statements/rule-routes.ts, 第 2 弾 A-4b)
+  registerStatementSettleRoutes, // 口座：請求の入金・立替の返金への照合とまとめて照合 (statements/settle-routes.ts, 第 2 弾 A-2b)
   registerMonthCloseRoutes, // 月の締め (month-close/, 第 3 弾 R8, 担当 D)
   registerDoubleEntryRoutes, // 版 '2' の仕訳帳・総勘定元帳 (ledger-screens/double-entry-routes.ts, 2026-12-12)
   registerFinancialReportRoutes, // 版 '2' の財務レポート (ledger-screens/financial-report-routes.ts, 2026-12-12)

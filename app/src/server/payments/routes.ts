@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { compareDepartments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
-import { ORG_KIND_LABELS, ORG_STAGES, orgNameKey, statusAllowed, type OrgPaymentCause, type OrgPaymentDetail } from '../../shared/organizations.js';
+import { ORG_KIND_LABELS, orgNameKey, type OrgPaymentCause, type OrgPaymentDetail } from '../../shared/organizations.js';
 import {
   ACCOUNTING_PERMISSION_LABELS,
   ACCOUNTING_PERMISSIONS,
@@ -11,7 +11,6 @@ import {
   depositKey,
   normalizePayerName,
   PAYMENT_LIMITS,
-  PaymentValidationError,
   rankDepositsFor,
   rankInvoicesFor,
   parseStatementDate,
@@ -46,7 +45,8 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
-import { PaymentRefused, stateOf, type DepositRow, type HistoryRow, type InvoiceRow, type NewDeposit, type PaymentsStore, type WriteRefusal } from './store.js';
+import { confirmInvoicePayment, invoiceRanker, paymentsChecked, syncOrgPayment } from './confirm.js';
+import { stateOf, type DepositRow, type HistoryRow, type InvoiceRow, type NewDeposit, type PaymentsStore } from './store.js';
 
 // Payments (入金確認, 2026-11-03), at /api/payments next to the organizations (the committee mailbox's people and
 // sign-in). Permissions, checked on the server for every request:
@@ -66,7 +66,6 @@ export interface PaymentRouteDeps extends ContactRouteDeps {
   bank?: BankService | null;
 }
 
-const PAID_STAGE = '入金済み';
 const invoiceParams = z.strictObject({ invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/) });
 const depositParams = z.strictObject({ depositId: z.string().regex(/^dp_[0-9a-f]{16}$/) });
 const importParams = z.strictObject({ importId: z.string().regex(/^si_[0-9a-f]{16}$/) });
@@ -122,34 +121,10 @@ const accessBody = z
 // eslint-disable-next-line no-control-regex
 const LABEL_CONTROL = /[\u0000-\u001f\u007f]/g;
 
-const REFUSALS: Record<WriteRefusal, { code: 'conflict' | 'validation'; message: string }> = {
-  conflict: { code: 'conflict', message: 'ほかの人が先にこの請求を変更しました。再読み込みしてから、もう一度操作してください。' },
-  void: { code: 'conflict', message: 'この請求は取り消されています。先に「取り消しを戻す」を押してください。' },
-  not_void: { code: 'conflict', message: 'この請求は取り消されていません。再読み込みしてください。' },
-  has_payments: { code: 'conflict', message: '確定した入金がある請求は取り消せません。先に入金の確定を解除してください。' },
-  number_taken: { code: 'conflict', message: 'この請求番号は同じ年度にもうあります。別の番号にするか、空にして自動の番号にしてください。' },
-  deposit_taken: { code: 'conflict', message: '選んだ入金は、ほかの請求に充てられています。' },
-  // A conflict (409): someone set the deposit aside or took its import back since the screen was read; it reloads.
-  deposit_unusable: { code: 'conflict', message: '選んだ入金は、ほかの人の操作で使えなくなりました。' },
-  nothing_to_confirm: { code: 'validation', message: '確定する入金を選んでください。' },
-  not_allocated: { code: 'conflict', message: 'その入金はこの請求に充てられていません。再読み込みしてください。' },
-};
-
 const FIELD_LABELS: Record<string, string> = { number: '請求番号', amountYen: '請求額', issuedOn: '請求日', dueOn: '支払の期限', payerKana: '振込名義', memo: 'メモ' };
 
-/** Input errors and refused writes as the API's answers. */
-function checked<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (err) {
-    if (err instanceof PaymentValidationError) throw new DomainError('validation', err.message, { field: err.field });
-    if (err instanceof PaymentRefused) {
-      const r = REFUSALS[err.reason];
-      throw new DomainError(r.code, r.message);
-    }
-    throw err;
-  }
-}
+/** Input errors and refused writes as the API's answers (confirm.ts). */
+const checked = paymentsChecked;
 
 /** A spreadsheet cell: quoted, and a leading =, +, -, @ (also full-width) made plain text so a spreadsheet never runs it. */
 function csvText(value: string): string {
@@ -318,14 +293,8 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     });
   };
 
-  /** The names a payer of this invoice may use, normalized: 振込名義, the organization, its contact, earlier payments. */
-  const namesOf = (r: InvoiceRow): string[] => {
-    const org = orgs?.get(r.org_id) ?? null;
-    const contact = org?.data.contactId && contacts ? contacts.get(org.data.contactId) : null;
-    const raw = [r.payer_kana, org?.data.name ?? r.org_name, contact?.data.nameKana ?? '', contact?.data.organization ?? '', ...store.learnedDescriptions(r.org_name_key)];
-    return [...new Set(raw.map(normalizePayerName).filter(Boolean))];
-  };
-  const rankInvoice = (r: InvoiceRow): RankInvoice => ({ id: r.id, amountYen: r.amount_yen, paidYen: r.paid_yen, issuedOn: r.issued_on, dueOn: r.due_on, names: namesOf(r) });
+  /** An invoice as the candidates rank it: its payer's names (振込名義, the organization, its contact, earlier payments). */
+  const rankInvoice: (r: InvoiceRow) => RankInvoice = invoiceRanker(store, orgs, contacts);
   const rankDeposit = (d: DepositRow): RankDeposit => ({ id: d.id, bookedOn: d.booked_on, amountYen: d.amount_yen, payerKey: d.payer_key });
   const usable = (d: DepositRow) => d.invoice_id === null && d.excluded === 0 && d.removed_at === null;
 
@@ -369,60 +338,13 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
 
   // ---- the organization's stage (organizations.sqlite3 is written after payments.sqlite3, the record of the payment)
 
-  /**
-   * Puts the organization's stage in line with its invoices after any write to one of them: forward to 入金済み when
-   * every invoice that is not withdrawn is paid (only for the kinds whose stages have it, 協賛・出展団体, and forward
-   * only), back to where it was when that stops being so (only while it is still 入金済み: a stage someone moved on by
-   * hand is left alone). A confirmation and a take-back always leave a line in the organization's history; a change of
-   * an invoice (made, changed, withdrawn, restored) leaves one only when it moved the stage.
-   */
+  /** The organization's stage put in line with its invoices after any write to one of them (confirm.ts syncOrgPayment). */
   const syncOrg = (
     invoice: InvoiceRow,
     actor: string,
     now: string,
     line: { action: 'payment_confirmed' | 'payment_unconfirmed'; detail: OrgPaymentDetail } | { cause: OrgPaymentCause },
-  ): ConfirmResponse['org'] => {
-    if (!orgs) return 'failed';
-    const all = store.invoicesOfOrg(invoice.org_id);
-    const live = all.filter((i) => stateOf(i) !== 'void');
-    const paid = live.length > 0 && live.every((i) => stateOf(i) === 'paid');
-    // The invoice that moved the stage remembers where it was.
-    const mover = all.find((i) => i.org_status_before !== null) ?? null;
-    const recheck = 'cause' in line;
-    const detail: OrgPaymentDetail = recheck ? { amountYen: 0, date: null, invoiceNumber: invoice.number, cause: line.cause, settled: paid } : line.detail;
-    try {
-      const result = orgs.recordPayment(
-        invoice.org_id,
-        actor,
-        now,
-        recheck ? 'payment_rechecked' : line.action,
-        detail,
-        (row) => {
-          if (paid) {
-            const stages = ORG_STAGES[row.data.kind];
-            if (!stages) return null;
-            const target = stages.indexOf(PAID_STAGE);
-            const current = stages.indexOf(row.data.status);
-            return target >= 0 && current >= 0 && current < target ? PAID_STAGE : null;
-          }
-          const back = mover?.org_status_before ?? null;
-          return back && row.data.status === PAID_STAGE && statusAllowed(row.data.kind, back) ? back : null;
-        },
-        recheck,
-      );
-      if (!result || result.before === result.after) return 'unchanged';
-      if (paid) {
-        // One invoice keeps where the stage was: the latest move wins.
-        for (const i of all) if (i.org_status_before !== null && i.id !== invoice.id) store.setOrgStatusBefore(i.id, null);
-        store.setOrgStatusBefore(invoice.id, result.before);
-        return 'advanced';
-      }
-      if (mover) store.setOrgStatusBefore(mover.id, null);
-      return 'reverted';
-    } catch {
-      return 'failed';
-    }
-  };
+  ): ConfirmResponse['org'] => syncOrgPayment(store, orgs, invoice, actor, now, line);
 
   // ---- who may do what
 
@@ -556,19 +478,10 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const acceptShort = body.acceptShort ? { note: checked(() => validateNote(body.acceptShort!.note, '不足を認める理由')) } : null;
     if (acceptShort && !acceptShort.note) throw new DomainError('validation', '不足を認める理由（振込手数料など）を書いてください。', { field: 'note' });
     const now = deps.clock();
-    const result = checked(() => store.confirm(invoiceId, body.expectedVersion, body.depositIds, acceptShort, user.id, now));
+    // The one confirmation (confirm.ts), which 口座's 請求への照合 calls too.
+    const result = checked(() => confirmInvoicePayment(store, orgs, { invoiceId, expectedVersion: body.expectedVersion, depositIds: body.depositIds, acceptShort, actor: user.id, now }));
     if (!result) throw notFound();
-    const becamePaid = stateOf(result.before) !== 'paid' && stateOf(result.after) === 'paid';
-    // A shortfall accepted with no deposit records what came in before it (not a payment of 0 yen).
-    const detail: OrgPaymentDetail = {
-      amountYen: result.amountYen,
-      date: result.lastOn ?? result.after.last_paid_on,
-      invoiceNumber: result.after.number,
-      acceptShort: acceptShort !== null,
-      paidYen: result.after.paid_yen,
-    };
-    const org = body.depositIds.length > 0 || becamePaid ? syncOrg(result.after, user.id, now, { action: 'payment_confirmed', detail }) : 'unchanged';
-    return { invoice: invoiceDetail(result.after), org };
+    return { invoice: invoiceDetail(result.after), org: result.org };
   });
 
   app.post('/api/payments/invoices/:invoiceId/unconfirm', async (request): Promise<ConfirmResponse> => {

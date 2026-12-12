@@ -299,6 +299,39 @@ describe('明細のルール (A-4b)', () => {
     expect((await before.call(EDITOR, 'GET', RULES)).status).toBe(409);
   });
 
+  it('offers 預り金・仮受金 too, for money in and out (#276), and starts the form with it; another 負債 is refused', async () => {
+    const d = await demoApp();
+    const held = idOf(d.books, '預り金');
+    expect(d.books.account(held)).toMatchObject({ kind: 'liability', money: 0 });
+    await d.addRule({ name: '拾得物', note: '会場で拾ったお金', match: 'contains', text: 'ｼｭｳﾄｸ', direction: 'in', categoryId: held });
+    await d.addRule({ name: '拾得物の返還', match: 'contains', text: 'ﾍﾝｶﾝ', direction: 'out', categoryId: held });
+    const other = await d.call(EDITOR, 'POST', '/api/books/accounts', { account: { name: '合成の負債', sub: '', kind: 'liability', group: '負債', money: false, label: '', taxClass: '対象外', active: true } });
+    expect(other.status).toBe(201);
+    const wrong = await d.call(EDITOR, 'POST', RULES, d.rule({ name: 'ほかの負債', text: 'ｺﾞｳｾｲ', direction: 'in', categoryId: idOf(d.books, '合成の負債') }));
+    expect(wrong.status).toBe(422);
+    expect(wrong.json.message).toContain('預り金・仮受金・仮払金');
+    // 仮払金 (#279), an 資産 that carries no 収支 either: taken for money out and for what came back.
+    const advance = await d.call(EDITOR, 'POST', '/api/books/accounts', { account: { name: '仮払金', sub: '合成', kind: 'asset', group: 'その他の資産', money: false, label: '', taxClass: '対象外', active: true } });
+    expect(advance.status).toBe(201);
+    const advanceId = d.books.accounts().find((a) => a.name === '仮払金' && a.sub === '合成')!.id;
+    expect((await d.call(EDITOR, 'POST', RULES, d.rule({ name: '合成の仮払', text: 'ｶﾘﾊﾞﾗｲ', direction: 'out', categoryId: advanceId }))).status).toBe(201);
+    expect((await d.call(EDITOR, 'POST', RULES, d.rule({ name: '合成の仮払の戻り', text: 'ｶﾘﾊﾞﾗｲ ﾓﾄﾞﾘ', direction: 'in', categoryId: advanceId }))).status).toBe(201);
+    const [taken, back] = (await d.importInto(
+      d.bank,
+      statementFrom(moneyBalance(d.ledger, d.bank, '2026-08-09'), [
+        ['2026/08/10', 'ﾌﾘｺﾐ ｼｭｳﾄｸﾌﾞﾂ', 3_000],
+        ['2026/08/11', 'ﾍﾝｶﾝ ｺﾞｳｾｲ', -3_000],
+      ]),
+    )) as [StatementLineRow, StatementLineRow];
+    for (const line of [taken, back]) {
+      const c = await d.candidatesOf(line);
+      expect(c.candidates.find((x: { kind: string }) => x.kind === 'rule')).toMatchObject({ categoryId: held });
+      expect(c.draft.categoryId).toBe(held);
+    }
+    expect((await d.call(VIEWER, 'GET', RULES)).json.rules.every((r: { problem: string | null }) => r.problem === null)).toBe(true);
+    // Registering with it is #276's write gate's (on main): checked once main is merged in.
+  });
+
   it('compares the words forgiving how the same kana are written, and nothing else', () => {
     const key = statementTextKey('ﾌﾘｺﾐ ﾃｽｳﾘｮｳ');
     expect(key).toBe('フリコミテスウリヨウ');
