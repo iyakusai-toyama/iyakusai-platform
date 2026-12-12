@@ -133,7 +133,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-balances').getByRole('link', { name: 'レポートを開く' })).toBeVisible();
     for (const key of ['statements', 'filebox', 'cash']) await expect(page.getByTestId(`books-close-${key}`)).toHaveAttribute('data-state', 'off');
     await expect(page.getByTestId('books-close-yayoi')).toHaveAttribute('data-state', 'ok');
-    await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映）は締めを止めません');
+    await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差）は締めを止めません');
     const submit = page.getByTestId('books-close-submit');
     await expect(submit).toHaveText(`${t.shortLabel}を締める`);
     await expect(submit).toBeEnabled();

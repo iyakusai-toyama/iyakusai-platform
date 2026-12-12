@@ -16,10 +16,10 @@ import { StatementsStore } from './store.js';
 // 手で確認 rather than throw.
 
 /**
- * Whether a difference at the month's end stops the close. The chair is asked (2026-12-12); until the answer it does
- * not: the check is 手で確認 ('unknown') with the difference and its day in the words. To stop the close on a
- * difference, make this true — the state becomes 残りあり ('open') and the words follow; nothing else changes (the
- * vitest runs both ways through balancesCloseCheck's `stops`).
+ * Whether a difference at the month's end stops the close: it does not (委員長の決定, 2026-12-12「止めない」). The check
+ * is then 手で確認 ('unknown') with the difference and its day in the words, and 済み ('ok') when there is none. Kept as
+ * one switch: true would make it 残りあり ('open') with its own words, nothing else changing (the vitest runs both ways
+ * through balancesCloseCheck's `stops`).
  */
 export const BALANCE_DIFFERENCE_STOPS_CLOSE = false;
 

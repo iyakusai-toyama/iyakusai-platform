@@ -151,7 +151,7 @@ export function MonthCloseBlock({ me, sections, onSection, onChanged }: { me: Bo
               <CheckRow key={c.key} c={c} sections={sections} onSection={onSection} />
             ))}
           </ul>
-          <p className="books-close-note">「残りあり」の項目がある間は締められません。「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映）は締めを止めません。「手で確認」は手で確かめてから締めてください。締めの日の変更の記録に、手で確認の項目として残ります。</p>
+          <p className="books-close-note">「残りあり」の項目がある間は締められません。「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差）は締めを止めません。「手で確認」は手で確かめてから締めてください。締めの日の変更の記録に、手で確認の項目として残ります。</p>
           <div className="books-close-act">
             {!t.ended ? (
               <p className="books-close-wait" data-testid="books-close-wait">{`${t.shortLabel}が終わってから締められます（${t.closableFrom} から）。`}</p>

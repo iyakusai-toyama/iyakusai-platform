@@ -171,6 +171,32 @@ describe('明細のルール (A-4b)', () => {
     expect(d.ledger.tx(reg.json.registered[0].txId)).toMatchObject({ categoryId: idOf(d.books, '支払手数料'), counterparty: '合成銀行', department: '会計課', amountYen: 440 });
   });
 
+  it('adds a rule after the lines are in (as the form’s check does): the other line stays 未処理, nothing more is written', async () => {
+    const d = await demoApp();
+    const fees = idOf(d.books, '支払手数料');
+    const [first, second] = (await d.importInto(
+      d.bank,
+      statementFrom(moneyBalance(d.ledger, d.bank, '2026-08-09'), [
+        ['2026/08/10', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', -440],
+        ['2026/08/20', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', -440],
+      ]),
+    )) as [StatementLineRow, StatementLineRow];
+    const before = d.bookState();
+    // A person registers the first line; then the rule is added as the check adds it (the same words, every account).
+    expect((await d.call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: [{ lineId: first.id, expectedVersion: first.version, categoryId: fees, counterparty: '合成銀行', memo: '', department: '' }] })).status).toBe(200);
+    const after = { txs: before.txs + 1, links: before.links + 1 };
+    expect(d.bookState()).toEqual(after);
+    const made = await d.addRule({ name: first.description, note: '2026-08-10 の明細の行の登録から', match: 'equals', text: first.description, direction: 'out', accountId: null, categoryId: fees, counterparty: '合成銀行', department: '' });
+    const lineState = async () => (await d.call(VIEWER, 'GET', `/api/books/ledger/statements/lines?accountId=${d.bank}`)).json.lines.find((l: { id: string }) => l.id === second.id).state;
+    expect(await lineState()).toBe('open');
+    expect((await d.candidatesOf(second)).candidates.map((x: { kind: string }) => x.kind)).toEqual(['precedent', 'rule']);
+    // Changed and removed: the book and the lines stay as they were.
+    expect((await d.call(EDITOR, 'PUT', `${RULES}/${made.id}`, { ...d.rule({ name: '変更', match: 'equals', text: first.description, categoryId: fees, counterparty: '合成銀行（変更）' }), expectedVersion: made.version })).status).toBe(200);
+    expect((await d.call(EDITOR, 'POST', `${RULES}/${made.id}/remove`, { expectedVersion: made.version + 1 })).status).toBe(200);
+    expect(d.bookState()).toEqual(after);
+    expect(await lineState()).toBe('open');
+  });
+
   it('offers the rules of the line’s way and account whose words match, strongest first, and the 前例 starts the form', async () => {
     const d = await demoApp();
     const fees = idOf(d.books, '支払手数料');
