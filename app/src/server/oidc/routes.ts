@@ -84,11 +84,14 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     if (!d.provider) return off(reply);
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (!authorizeLimiter.allow(d.clientKey(request))) return reply.redirect(`${OIDC_CONSENT_PATH}#error=busy`, 302);
-    // The sign-in is read only for a client that may leave the consent page out (2026-12-13); for any other, and when
-    // it cannot be read, the request goes on to the page as before.
+    // The sign-in is read only for a client that may leave the consent page out (2026-12-13), and only on the browser's
+    // own top-level navigation (review): a frame, a fetch or an image of another page of the same site gets the page,
+    // where nothing goes on without the member; so does a prefetch or prerender (Sec-Purpose, or the older Purpose),
+    // which the member never asked for. For any other, and when it cannot be read, the page as before.
     const query = (request.query ?? {}) as Record<string, unknown>;
     const asked = typeof query.client_id === 'string' ? d.clients.enabled(query.client_id) : null;
-    const identity = asked?.skipConsent && d.sessionOf ? await d.sessionOf(request).catch(() => null) : null;
+    const topLevel = request.headers['sec-fetch-dest'] === 'document' && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-purpose'] === undefined && request.headers.purpose === undefined;
+    const identity = asked?.skipConsent && topLevel && d.sessionOf ? await d.sessionOf(request).catch(() => null) : null;
     const outcome = d.provider.authorize(query, d.clientKey(request), identity);
     if (outcome.kind === 'error_page') return reply.redirect(`${OIDC_CONSENT_PATH}#error=${outcome.reason}`, 302);
     if (outcome.kind === 'redirect') return reply.redirect(outcome.url, 302);
@@ -194,12 +197,13 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     if (!identity) return reply;
     reply.header('Cache-Control', 'no-store');
     const role = d.siteRoles.roleOf(identity.discordUserId);
-    // Nothing while the provider is off (the sign-in would not work), for temporary staff, or without a role.
-    const launchers = !d.provider || identity.temporaryStaff || !role
+    // Nothing while the provider is off (the sign-in would not work), for temporary staff, or without a role; nor a site
+    // whose secret is not in place yet (it could not finish the sign-in).
+    const launchers = !d.provider || identity.temporaryStaff || identity.discordUserId.startsWith('staff:') || !role
       ? []
       : d.clients
           .current()
-          .clients.filter((c) => c.enabled && c.roles === 'site' && c.launchUrl)
+          .clients.filter((c) => c.enabled && c.roles === 'site' && c.launchUrl && (d.secretReady?.(c.id) ?? false))
           .map((c) => ({ id: c.id, name: c.name, url: c.launchUrl! }));
     const response: OidcLaunchersResponse = { launchers };
     return response;

@@ -34,6 +34,8 @@ const MAX_PENDING = 10_000;
  * someone with many addresses pushes out their own requests before anyone else's.
  */
 const MAX_PENDING_PER_CLIENT = 200;
+/** Codes kept at most (each lives 60 seconds): a new one replaces the oldest (review, 2026-12-13). */
+const MAX_CODES = 10_000;
 
 /**
  * The bucket a request's cap counts by: the limiters' client key, with an IPv6 /64 widened to its /48 (review) — someone
@@ -256,7 +258,8 @@ export class OidcProvider {
     const maxAgeText = one('max_age');
     if (maxAgeText !== null && (maxAgeText === undefined || !/^\d{1,9}$/.test(maxAgeText))) return back('invalid_request', 'max_age must be a number of seconds.');
     const maxAge = maxAgeText === null ? OIDC_FRESH_SECONDS : Math.min(Number(maxAgeText), OIDC_FRESH_SECONDS);
-    const prompts = (one('prompt') ?? '').split(' ').filter(Boolean);
+    const promptText = one('prompt');
+    const prompts = (promptText ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
     const now = this.now();
     const ask: RequestAsk = {
@@ -270,9 +273,9 @@ export class OidcProvider {
       fresh: prompts.includes('login') || maxAge === 0,
       createdAt: now,
     };
-    // The consent page left out (2026-12-13): only with no prompt at all (login, consent, select_account: the page), and
-    // through the same checks and the same issuing as the page's approval.
-    if (identity && client.skipConsent && client.roles === 'site' && prompts.length === 0 && !ask.fresh && !this.refusalOf(identity, client) && this.signedInWithin(identity, ask)) {
+    // The consent page left out (2026-12-13): only without a prompt parameter at all (login, consent, select_account,
+    // even an empty one: the page), and through the same checks and the same issuing as the page's approval.
+    if (identity && client.skipConsent && client.roles === 'site' && promptText === null && !ask.fresh && !this.refusalOf(identity, client) && this.signedInWithin(identity, ask)) {
       return { kind: 'signed_in', url: this.issue(ask, client, identity), clientId: client.id };
     }
     this.prune();
@@ -395,6 +398,10 @@ export class OidcProvider {
     };
     const code = randomBytes(32).toString('base64url');
     this.prune();
+    if (this.codes.size >= MAX_CODES) {
+      const oldest = this.codes.keys().next().value;
+      if (oldest !== undefined) this.codes.delete(oldest);
+    }
     this.codes.set(this.digest('code', code), { clientId: client.id, redirectUri: request.redirectUri, codeChallenge: request.codeChallenge, claims, scope: request.scopes.join(' '), expiresAt: this.now() + CODE_MS });
     return this.withParams(request.redirectUri, { code, state: request.state, iss: this.o.issuer });
   }

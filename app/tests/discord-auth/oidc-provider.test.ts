@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
 import { clientProblem, ClientRegistry } from '../../src/server/oidc/state.js';
-import { asInput, basic, CHAIR, freshMember, ISSUER, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
+import { asInput, basic, CHAIR, freshMember, ISSUER, RP, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
 // The provider (2026-12-12, the design of the common login §2.1 and §2.1.1): what a client may ask, what the member
 // must have typed, and what the tokens carry. Synthetic people and keys only.
@@ -352,7 +352,7 @@ describe("the committee's own site: the consent page left out (2026-12-13)", () 
     expect(kind()).toBe('signed_in');
     // No sign-in read here, or a prompt from the client (any of them): the page.
     expect(kind({}, null)).toBe('consent');
-    for (const prompt of ['login', 'consent', 'select_account', 'consent login']) expect(kind({ prompt })).toBe('consent');
+    for (const prompt of ['login', 'consent', 'select_account', 'consent login', '']) expect(kind({ prompt })).toBe('consent');
     expect(kind({ max_age: '0' })).toBe('consent');
     // prompt=none stays an error back to the site; another redirect URI never gets past the registration's checks.
     expect(kind({ prompt: 'none' })).toBe('redirect');
@@ -379,13 +379,18 @@ describe("the committee's own site: the consent page left out (2026-12-13)", () 
     expect(kind()).toBe('error_page');
   });
 
-  it('never leaves the page out for a member without a second factor, or signed in by the e-mail code only', async () => {
+  it('never leaves the page out for a member without a second factor, on a remembered browser, or signed in by the e-mail code only', async () => {
     const w = await made();
     ownSite(w);
     w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
     const plain = await w.ctx.service.authenticate(w.member.sessionToken);
     expect(w.provider.authorize(query(), null, plain).kind).toBe('consent');
-    await freshMember(w);
+    const fresh = await freshMember(w);
+    // A remembered browser (30 days) signs in with the password alone: no second factor on the session, the page.
+    const remembered = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
+    const rememberedIdentity = await w.ctx.service.authenticate(remembered.sessionToken);
+    expect(rememberedIdentity.mfaAt).toBeNull();
+    expect(w.provider.authorize(query(), null, rememberedIdentity).kind).toBe('consent');
     w.ctx.clock.now += 60_000;
     const { challengeId, binding } = w.ctx.service.requestEmailCode({ email: 'member@example.invalid' });
     await w.ctx.service.settleEmailCodes();

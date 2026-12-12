@@ -46,7 +46,7 @@ async function build(options: { provider?: boolean; prepare?: (w: Awaited<Return
   return { w, oidc };
 }
 
-async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body?: unknown; form?: string; cookie?: string; browser?: boolean; authorization?: string } = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body?: unknown; form?: string; cookie?: string; browser?: boolean; authorization?: string; headers?: Record<string, string> } = {}) {
   const browser = options.browser !== false;
   const res = await app.inject({
     method,
@@ -58,6 +58,7 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body
       ...(options.form !== undefined ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
       ...(options.cookie ? { cookie: options.cookie } : {}),
       ...(options.authorization ? { authorization: options.authorization } : {}),
+      ...(options.headers ?? {}),
     },
     ...(options.body !== undefined ? { payload: JSON.stringify(options.body) } : options.form !== undefined ? { payload: options.form } : {}),
   });
@@ -172,7 +173,9 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     const session = `__Host-iy_session=${fresh.sessionToken}`;
     const { verifier, challenge } = pkce();
     const q = new URLSearchParams({ response_type: 'code', client_id: 'cms', redirect_uri: REDIRECT, scope: 'openid', state: 's1', nonce: 'n1', code_challenge: challenge, code_challenge_method: 'S256', max_age: '3600' });
-    const straight = await call('GET', `/oidc/authorize?${q}`, { cookie: session });
+    // The browser's own navigation to the page (what a top-level redirect sends).
+    const navigation = { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'same-site' };
+    const straight = await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: navigation });
     expect(straight.status).toBe(302);
     expect(straight.headers['cache-control']).toBe('no-store');
     // No request kept for a page: no cookie of a request.
@@ -188,14 +191,23 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     expect(readJwt(token.json.id_token, (await call('GET', '/oidc/jwks')).json).payload).toMatchObject({ aud: 'cms', nonce: 'n1', roles: ['editor'] });
 
     // Signed out, a session that ended, or a prompt from the site: the consent page as before.
-    expect((await call('GET', `/oidc/authorize?${q}`)).headers.location).toMatch(consentPage);
-    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${'x'.repeat(43)}` })).headers.location).toMatch(consentPage);
-    const login = new URLSearchParams(q);
-    login.set('prompt', 'login');
-    expect((await call('GET', `/oidc/authorize?${login}`, { cookie: session })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { headers: navigation })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${'x'.repeat(43)}`, headers: navigation })).headers.location).toMatch(consentPage);
+    for (const prompt of ['login', '']) {
+      const asked = new URLSearchParams(q);
+      asked.set('prompt', prompt);
+      expect((await call('GET', `/oidc/authorize?${asked}`, { cookie: session, headers: navigation })).headers.location).toMatch(consentPage);
+    }
+    // Not the browser's own navigation (a frame, a fetch), or a browser that does not say: the page.
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-fetch-dest': 'iframe' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session })).headers.location).toMatch(consentPage);
+    // A prefetch or prerender the member never asked for: the page.
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-purpose': 'prefetch;prerender' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, purpose: 'prefetch' } })).headers.location).toMatch(consentPage);
     // Past 60 minutes: the page too.
     w.ctx.clock.now += 61 * 60_000;
-    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: navigation })).headers.location).toMatch(consentPage);
     expect(w.ctx.audit.recent(0, 500).filter((e) => e.kind === 'oidc_ok')).toHaveLength(1);
   });
 
@@ -204,13 +216,15 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     const fresh = await freshMember(w);
     const { challenge } = pkce();
     const q = new URLSearchParams({ response_type: 'code', client_id: 'cms', redirect_uri: REDIRECT, scope: 'openid', state: 's', nonce: 'n', code_challenge: challenge, code_challenge_method: 'S256' });
-    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${fresh.sessionToken}` })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${fresh.sessionToken}`, headers: { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } })).headers.location).toMatch(consentPage);
   });
 
   it('lists the sites to open for a member with the role, and none for the others or while the provider is off', async () => {
     const { w } = await build({
       prepare: (w) => {
         ownSite(w, { skipConsent: false });
+        // A site whose secret is not in place yet: no button (it could not finish the sign-in).
+        w.clients.save({ id: 'no-secret', name: '秘密の無いサイト', redirectUris: ['https://n.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, skipConsent: false, launchUrl: 'https://n.example.invalid/' }, CHAIR, 'now', w.clients.current().version);
         w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
       },
     });
