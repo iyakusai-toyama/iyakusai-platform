@@ -267,16 +267,16 @@ describe('the provider after the review', () => {
     expect(JSON.stringify(payload)).not.toContain('21110002');
   });
 
-  it('never refuses a request for being many: one address keeps its newest 20', async () => {
+  it('never refuses a request for being many: one address keeps its newest 200', async () => {
     const w = await made();
-    const opened = Array.from({ length: 25 }, () => w.provider.authorize(query(), 'flooder'));
+    const opened = Array.from({ length: 205 }, () => w.provider.authorize(query(), 'flooder'));
     expect(opened.every((o) => o.kind === 'consent')).toBe(true);
     const mine = w.provider.authorize(query(), 'member-address');
     if (mine.kind !== 'consent') throw new Error('not opened');
     const identity = await w.ctx.service.authenticate(w.member.sessionToken);
     // The flooder's oldest are gone, its newest kept; another address is untouched.
     const first = opened[0]!;
-    const last = opened[24]!;
+    const last = opened[204]!;
     if (first.kind !== 'consent' || last.kind !== 'consent') throw new Error('not opened');
     expect(refusal(() => w.provider.view(first.requestId, first.binding, identity))).toBe('no_request');
     expect(refusal(() => w.provider.view(last.requestId, last.binding, identity))).toBe('OK');

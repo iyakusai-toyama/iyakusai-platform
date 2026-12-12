@@ -22,9 +22,14 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 const REQUEST_MS = 10 * 60_000;
 const CODE_MS = 60_000;
 const TOKEN_SECONDS = 300;
-const MAX_PENDING = 2000;
-/** Requests one client address keeps at most: a new one replaces its oldest (review: nobody can fill the table). */
-const MAX_PENDING_PER_CLIENT = 20;
+/** Requests kept at most (a few hundred bytes each). */
+const MAX_PENDING = 10_000;
+/**
+ * Requests one client address keeps at most: a new one replaces its oldest. Generous, since a campus network shares one
+ * address among many members; and when the table is full, the address holding the most gives way first (review), so
+ * someone with many addresses pushes out their own requests before anyone else's.
+ */
+const MAX_PENDING_PER_CLIENT = 200;
 const REQUEST_ID = /^oa_[a-f0-9]{32}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
@@ -200,11 +205,12 @@ export class OidcProvider {
     const prompts = (one('prompt') ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
     this.prune();
-    // Never refused for being many (review): the address's oldest, then the table's oldest, make room.
+    // Never refused for being many (review): the address's oldest make room; when the table is full, the oldest of the
+    // address that holds the most.
     const ownerKey = owner ?? 'unknown';
     const mine = [...this.requests].filter(([, r]) => r.owner === ownerKey);
     while (mine.length >= MAX_PENDING_PER_CLIENT) this.requests.delete(mine.shift()![0]);
-    while (this.requests.size >= MAX_PENDING) this.requests.delete(this.requests.keys().next().value!);
+    if (this.requests.size >= MAX_PENDING) this.evictFromLargest();
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
     const now = this.now();
@@ -223,6 +229,19 @@ export class OidcProvider {
       expiresAt: now + REQUEST_MS,
     });
     return { kind: 'consent', requestId, binding };
+  }
+
+  /** Makes room in a full table: the oldest request of the address that holds the most. */
+  private evictFromLargest(): void {
+    const counts = new Map<string, number>();
+    for (const r of this.requests.values()) counts.set(r.owner, (counts.get(r.owner) ?? 0) + 1);
+    const largest = [...counts].sort((x, y) => y[1] - x[1])[0]?.[0];
+    for (const [id, r] of this.requests) {
+      if (r.owner === largest) {
+        this.requests.delete(id);
+        return;
+      }
+    }
   }
 
   private withParams(uri: string, params: Record<string, string>): string {
