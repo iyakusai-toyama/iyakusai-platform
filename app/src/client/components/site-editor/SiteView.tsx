@@ -8,6 +8,8 @@ import {
   sitePageRows,
   sortSitePages,
   SITE_EDITOR_PREFIX,
+  SITE_EDITOR_YEAR as YEAR_SITE,
+  siteYearNames,
   type SiteEditorAccess,
   type SiteEditorAccessResponse,
   type SiteEditorDeletedPagesResponse,
@@ -24,30 +26,6 @@ import { useLoader } from '../../useLoader';
 import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import { EditionsManager } from './EditionsManager';
 import './site-editor.css';
-
-/**
- * The name of this tab's own site and editor (2026-12-13): the WebGenEngine behind this app, kept for 2026 while the next
- * version is a site of its own (opened with the app's sign-in). One place, for the buttons and the hints alike.
- */
-const YEAR_SITE = '2026 年版';
-
-/**
- * The names of the head's two buttons for this tab's own site, the site and its editor (2026-12-13; the chair: "対応した
- * 名前になるようにしよう"): both from one source, so they read as the same year. This year's live site is "2026 年版"
- * (［2026 年版のサイトを見る］［2026 年版のエディタを開く］); another year's site chosen (editions) is named by its label as
- * the editor's server gives it (［2027 年のサイトを見る］［2027 年のサイトのエディタを開く］). A label that is not a site's
- * name (the ID, when the server gives none) is quoted. The editor still opens the chosen year's editor.
- *
- * "2026 年版" is the live year's site of 2026, as the chair put it ("公開中の 2026 年のサイト"): a live site whose label names
- * another year (this editor's server switched to it) is named by its label too (review), so the name never says 2026
- * for another year.
- */
-function yearSiteNames(chosen: { label: string; live: boolean } | null): { view: string; editor: string } {
-  const year = chosen ? /(?:^|\D)(20\d{2})(?:\D|$)/.exec(chosen.label)?.[1] : undefined;
-  if (!chosen || (chosen.live && (year === undefined || year === '2026'))) return { view: `${YEAR_SITE}のサイトを見る`, editor: `${YEAR_SITE}のエディタを開く` };
-  const site = chosen.label.endsWith('サイト') ? chosen.label : `「${chosen.label}」`;
-  return { view: `${site}を見る`, editor: `${site}のエディタを開く` };
-}
 
 /** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
 const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
@@ -152,7 +130,8 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
   const siteUrl = edition ? (edition.url ?? (state === 'live' ? (m?.siteUrl ?? null) : null)) : (m?.siteUrl ?? null);
   const liveLabel = editions.find((e) => e.state === 'live')?.label ?? '公開中のサイト';
   // The site and editor buttons' names, the same year for both (with a year's site chosen, that one; else 2026 年版).
-  const names = yearSiteNames(edition && editions.length > 1 ? { label: edition.label, live: state === 'live' } : null);
+  // From the chosen year's label whenever there is one (review: a list of one live year of 2027 is not 2026 年版 either).
+  const names = siteYearNames(edition ? { label: edition.label, live: state === 'live' } : null);
   // The lists wait for the editions (one short request), so they are read once, from the right edition; reading the
   // editions again later (after a change of them) keeps the lists on the screen.
   const listsReady = askEditions && editionsLoaded.data !== null;

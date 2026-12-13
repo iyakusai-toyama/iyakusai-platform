@@ -779,3 +779,13 @@ test('a live site of another year is named by its label, never 2026 年版 (2026
   await page.getByTestId('site-edition-2026').click();
   await expect(page.getByTestId('site-view')).toHaveText('合成 2026 年のサイトを見る');
 });
+
+test('a list of one live year of another year is named by it too (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { pages: SITE, editions: { ok: true, editions: [{ id: '2027', label: '合成 2027 年のサイト', state: 'live', url: 'https://site.example.invalid/' }] } });
+  // Its own lists (the stand-in answers 2027's with one post).
+  await expect(page.getByTestId('site-post')).toHaveCount(1);
+  await expect(page.getByTestId('site-editions')).toHaveCount(0);
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
+  await expect(page.getByTestId('site-open')).toHaveText('合成 2027 年のサイトのエディタを開く');
+});
