@@ -37,9 +37,14 @@ const YEAR_SITE = '2026 年版';
  * (［2026 年版のサイトを見る］［2026 年版のエディタを開く］); another year's site chosen (editions) is named by its label as
  * the editor's server gives it (［2027 年のサイトを見る］［2027 年のサイトのエディタを開く］). A label that is not a site's
  * name (the ID, when the server gives none) is quoted. The editor still opens the chosen year's editor.
+ *
+ * "2026 年版" is the live year's site of 2026, as the chair put it ("公開中の 2026 年のサイト"): a live site whose label names
+ * another year (this editor's server switched to it) is named by its label too (review), so the name never says 2026
+ * for another year.
  */
 function yearSiteNames(chosen: { label: string; live: boolean } | null): { view: string; editor: string } {
-  if (!chosen || chosen.live) return { view: `${YEAR_SITE}のサイトを見る`, editor: `${YEAR_SITE}のエディタを開く` };
+  const year = chosen ? /(?:^|\D)(20\d{2})(?:\D|$)/.exec(chosen.label)?.[1] : undefined;
+  if (!chosen || (chosen.live && (year === undefined || year === '2026'))) return { view: `${YEAR_SITE}のサイトを見る`, editor: `${YEAR_SITE}のエディタを開く` };
   const site = chosen.label.endsWith('サイト') ? chosen.label : `「${chosen.label}」`;
   return { view: `${site}を見る`, editor: `${site}のエディタを開く` };
 }
@@ -59,8 +64,9 @@ const LAUNCH_HINT = '別のタブで開きます。統合システムのアカ�
  * year's editor sees the tab with those buttons only.
  *
  * Names (2026-12-13, the chair: "名前を変える" after opening this year's editor for the next one): this year's editor and
- * site are named "2026 年版の…", so they are not taken for the next version's; with a site to open, its button comes first
- * and is the only main one, and this year's buttons are all secondary.
+ * site are named "2026 年版の…", so they are not taken for the next version's, and with another year's site chosen, by that
+ * year's name (yearSiteNames: "対応した名前になるようにしよう"); with a site to open, its button comes first and is the only
+ * main one, and this year's buttons are all secondary.
  */
 export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher[] }) {
   const [refresh, setRefresh] = useState(0);
@@ -389,10 +395,10 @@ function SitePageList({ base, pages, editorButton }: { base: string; pages: Site
         </ul>
       )}
       {rows.length > 0 && (
-        <p className="hint">
+        <p className="hint" data-testid="site-pages-hint">
           題名を押すと、そのページがエディタ（別のタブ）で開きます。{withTranslations ? '翻訳は、その行の「英語版」などから開きます。' : ''}
           {/* The head's editor button by its name there (the same year); a past year's site has none, and no sentence. */}
-          {editorButton && `ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「${editorButton}」から編集します。`}
+          {editorButton && `ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「${editorButton.replace(/「/g, '『').replace(/」/g, '』')}」から編集します。`}
         </p>
       )}
     </section>
