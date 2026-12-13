@@ -716,3 +716,40 @@ for (const width of [375, 320]) {
     expect(first.y).toBeLessThanOrEqual(second.y);
   });
 }
+
+test('choosing another year\'s site renames the site and editor buttons together, and the hint names the same button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { pages: SITE, editions: EDITIONS });
+  const view = page.getByTestId('site-view');
+  const editor = page.getByTestId('site-open');
+  // This year's live site: the pair named 2026 年版 (the chair's names, 2026-12-13).
+  await expect(page.getByTestId('site-edition-2026')).toHaveAttribute('aria-pressed', 'true');
+  await expect(view).toHaveText('2026 年版のサイトを見る');
+  await expect(editor).toHaveText('2026 年版のエディタを開く');
+  await expect(page.getByTestId('site-pages')).toContainText('新しいページは「2026 年版のエディタを開く」から編集します。');
+  // Next year's: both by its name; the editor still opens that year's editor.
+  await page.getByTestId('site-edition-2027').click();
+  await expect(view).toHaveText('合成 2027 年のサイトを見る');
+  await expect(editor).toHaveText('合成 2027 年のサイトのエディタを開く');
+  await expect(editor).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
+  await expect(page.getByTestId('site-pages')).toContainText('新しいページは「合成 2027 年のサイトのエディタを開く」から編集します。');
+  // A past year's: its site by its name, no editor, and no sentence pointing to one.
+  await page.getByTestId('site-edition-2025').click();
+  await expect(view).toHaveText('合成 2025 年のサイトを見る');
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByTestId('site-pages')).not.toContainText('から編集します');
+  // Back to this year's: the pair again.
+  await page.getByTestId('site-edition-2026').click();
+  await expect(view).toHaveText('2026 年版のサイトを見る');
+  await expect(editor).toHaveText('2026 年版のエディタを開く');
+});
+
+test('a year\'s site without a name of its own is quoted in both buttons (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // The server gave no label: the ID stands for it.
+  const unnamed: SiteEditorEditionsResponse = { ok: true, editions: [EDITIONS.editions[1]!, { id: '2028', label: '', state: 'preparing', url: 'https://preview.example.invalid/2028/' }] };
+  await open(page, { pages: SITE, editions: unnamed });
+  await page.getByTestId('site-edition-2028').click();
+  await expect(page.getByTestId('site-view')).toHaveText('「2028」を見る');
+  await expect(page.getByTestId('site-open')).toHaveText('「2028」のエディタを開く');
+});
