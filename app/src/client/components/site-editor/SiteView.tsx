@@ -8,6 +8,8 @@ import {
   sitePageRows,
   sortSitePages,
   SITE_EDITOR_PREFIX,
+  SITE_EDITOR_YEAR as YEAR_SITE,
+  siteYearNames,
   type SiteEditorAccess,
   type SiteEditorAccessResponse,
   type SiteEditorDeletedPagesResponse,
@@ -25,20 +27,6 @@ import { RuleFields, ScopeRules, type TypesState } from './AccessRules';
 import { EditionsManager } from './EditionsManager';
 import './site-editor.css';
 
-/**
- * The name of this tab's own site and editor (2026-12-13): the WebGenEngine behind this app, kept for 2026 while the next
- * version is a site of its own (opened with the app's sign-in). One place, for the buttons and the hints alike.
- */
-const YEAR_SITE = '2026 年版';
-
-/**
- * The button that opens a chosen year's site (2026-12-13): its label as the editor's server names it ("2027 年のサイト"
- * → "2027 年のサイトを見る"); a label that is not a site's name (the ID, when the server gives none) is quoted.
- */
-function editionViewLabel(label: string): string {
-  return label.endsWith('サイト') ? `${label}を見る` : `「${label}」を見る`;
-}
-
 /** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
 const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
 
@@ -54,8 +42,9 @@ const LAUNCH_HINT = '別のタブで開きます。統合システムのアカ�
  * year's editor sees the tab with those buttons only.
  *
  * Names (2026-12-13, the chair: "名前を変える" after opening this year's editor for the next one): this year's editor and
- * site are named "2026 年版の…", so they are not taken for the next version's; with a site to open, its button comes first
- * and is the only main one, and this year's buttons are all secondary.
+ * site are named "2026 年版の…", so they are not taken for the next version's, and with another year's site chosen, by that
+ * year's name (yearSiteNames: "対応した名前になるようにしよう"); with a site to open, its button comes first and is the only
+ * main one, and this year's buttons are all secondary.
  */
 export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher[] }) {
   const [refresh, setRefresh] = useState(0);
@@ -140,6 +129,9 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
   const editorUrl = edition ? `${base}/editor/posts.html` : (m?.editorUrl ?? `${SITE_EDITOR_PREFIX}/editor/posts.html`);
   const siteUrl = edition ? (edition.url ?? (state === 'live' ? (m?.siteUrl ?? null) : null)) : (m?.siteUrl ?? null);
   const liveLabel = editions.find((e) => e.state === 'live')?.label ?? '公開中のサイト';
+  // The site and editor buttons' names, the same year for both (with a year's site chosen, that one; else 2026 年版).
+  // From the chosen year's label whenever there is one (review: a list of one live year of 2027 is not 2026 年版 either).
+  const names = siteYearNames(edition ? { label: edition.label, live: state === 'live' } : null);
   // The lists wait for the editions (one short request), so they are read once, from the right edition; reading the
   // editions again later (after a change of them) keeps the lists on the screen.
   const listsReady = askEditions && editionsLoaded.data !== null;
@@ -172,10 +164,10 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
             </h2>
             <div className="site-head-actions">
               {launchButtons()}
-              {/* With a year's site chosen (editions), the button names it: it opens that year's site, not 2026's. */}
+              {/* With another year's site chosen (editions), the buttons name it: they open that year's site and editor. */}
               {siteUrl && (
                 <a className="button secondary" href={siteUrl} target="_blank" rel="noopener noreferrer" data-testid="site-view">
-                  {edition && editions.length > 1 ? editionViewLabel(edition.label) : `${YEAR_SITE}のサイトを見る`}
+                  {names.view}
                 </a>
               )}
               {/* The editor's own list: the header and footer, the things of the data types, a new page. The main
@@ -184,7 +176,7 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
                   (the next version), that one is the main button and these are secondary. */}
               {m.canEdit && state !== 'past' && (
                 <a className={launchers.length > 0 || (editPosts && state === 'live') ? 'button secondary' : 'button'} href={editorUrl} target="_blank" rel="noopener" data-testid="site-open">
-                  {YEAR_SITE}のエディタを開く
+                  {names.editor}
                 </a>
               )}
               {editPosts && state === 'live' && (
@@ -242,7 +234,9 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
             )
           )}
           {!listsReady && !editionsLoaded.error && <p className="status loading">読み込んでいます…</p>}
-          {listsReady && (editPosts || editPages) && <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} />}
+          {listsReady && (editPosts || editPages) && (
+            <SiteLists key={edition?.id ?? ''} base={base} readOnly={state === 'past'} editPosts={editPosts} editPages={editPages} canPublish={m.canPublish} editorButton={m.canEdit && state !== 'past' ? names.editor : null} />
+          )}
           {/* The years' sites themselves, for the access administrators only: the way in to the editor's screen of
               them (2026-12-07), where each one's theme, data types and fonts are opened too. */}
           {m.canAdminister && editionsLoaded.data && <EditionsManager answer={editionsLoaded.data.answer} editorBase={base} />}
@@ -293,7 +287,8 @@ type PagesLoader = ReturnType<typeof useLoader<SiteEditorPagesResponse>>;
  * The site's pages and the blog's posts, from one list of the editor's server (GET /api/pages: the posts as `pages`, a
  * site's pages apart as `sitePages`). Read again when the person comes back from the editor's browser tab.
  */
-function SiteLists({ base, readOnly, editPosts, editPages, canPublish }: { base: string; readOnly: boolean; editPosts: boolean; editPages: boolean; canPublish: boolean }) {
+/** `editorButton`: the head's editor button as it is named (for the hint that points to it), or null when there is none. */
+function SiteLists({ base, readOnly, editPosts, editPages, canPublish, editorButton }: { base: string; readOnly: boolean; editPosts: boolean; editPages: boolean; canPublish: boolean; editorButton: string | null }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -314,7 +309,7 @@ function SiteLists({ base, readOnly, editPosts, editPages, canPublish }: { base:
   const sitePages = editPages ? pages.data?.sitePages : undefined;
   return (
     <>
-      {sitePages && <SitePageList base={base} pages={sitePages} />}
+      {sitePages && <SitePageList base={base} pages={sitePages} editorButton={editorButton} />}
       {/* Without the posts' list, which says these itself, the state of the one request is said here. */}
       {!editPosts && pages.error && (
         <p className="status error" role="alert">
@@ -335,7 +330,7 @@ function SiteLists({ base, readOnly, editPosts, editPages, canPublish }: { base:
  * taking one off the site, a new page, the header and footer) is the editor's: a page of the site is never taken off from
  * here by a slip.
  */
-function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage[] }) {
+function SitePageList({ base, pages, editorButton }: { base: string; pages: SiteEditorSitePage[]; editorButton: string | null }) {
   const rows = useMemo(() => sitePageRows(pages), [pages]);
   const published = pages.filter((p) => p.published).length;
   const withTranslations = rows.some((r) => r.translations.length > 0);
@@ -379,9 +374,10 @@ function SitePageList({ base, pages }: { base: string; pages: SiteEditorSitePage
         </ul>
       )}
       {rows.length > 0 && (
-        <p className="hint">
+        <p className="hint" data-testid="site-pages-hint">
           題名を押すと、そのページがエディタ（別のタブ）で開きます。{withTranslations ? '翻訳は、その行の「英語版」などから開きます。' : ''}
-          ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「{YEAR_SITE}のエディタを開く」から編集します。
+          {/* The head's editor button by its name there (the same year); a past year's site has none, and no sentence. */}
+          {editorButton && `ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「${editorButton.replace(/「/g, '『').replace(/」/g, '』')}」から編集します。`}
         </p>
       )}
     </section>

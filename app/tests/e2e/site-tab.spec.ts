@@ -461,9 +461,11 @@ test('with editions a writer chooses next year\'s site, sees its own lists, and 
   // With a year's site chosen, the button names that site (2026-12-13), not 2026's.
   await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
   expect(calls).toContain('GET /site-editor/e/2027/api/pages');
-  // Kept in this browser: opening the tab again comes back to next year's.
+  // Kept in this browser: opening the tab again comes back to next year's, its buttons named by it.
   await page.reload();
   await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
+  await expect(page.getByTestId('site-open')).toHaveText('合成 2027 年のサイトのエディタを開く');
   await expect(page.getByTestId('site-page').getByRole('link')).toHaveText('合成の来年のトップ');
 });
 
@@ -488,6 +490,9 @@ test('an edition no longer kept falls back to the live one, and a list that cann
   await page.addInitScript(() => window.localStorage.setItem('smm.site.edition', '2024'));
   await open(page, { pages: SITE, editions: EDITIONS });
   await expect(page.getByTestId('site-edition-2026')).toHaveAttribute('aria-pressed', 'true');
+  // Back on the live one, the buttons are named 2026 年版 again (2026-12-13).
+  await expect(page.getByTestId('site-view')).toHaveText('2026 年版のサイトを見る');
+  await expect(page.getByTestId('site-open')).toHaveText('2026 年版のエディタを開く');
   await expect(page.getByTestId('site-post')).toHaveCount(3);
 
   // The same address again (only the hash): read afresh.
@@ -716,3 +721,71 @@ for (const width of [375, 320]) {
     expect(first.y).toBeLessThanOrEqual(second.y);
   });
 }
+
+test('choosing another year\'s site renames the site and editor buttons together, and the hint names the same button (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { pages: SITE, editions: EDITIONS });
+  const view = page.getByTestId('site-view');
+  const editor = page.getByTestId('site-open');
+  // This year's live site: the pair named 2026 年版 (the chair's names, 2026-12-13).
+  await expect(page.getByTestId('site-edition-2026')).toHaveAttribute('aria-pressed', 'true');
+  await expect(view).toHaveText('2026 年版のサイトを見る');
+  await expect(editor).toHaveText('2026 年版のエディタを開く');
+  const hint = page.getByTestId('site-pages-hint');
+  await expect(hint).toHaveText('題名を押すと、そのページがエディタ（別のタブ）で開きます。翻訳は、その行の「英語版」などから開きます。ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「2026 年版のエディタを開く」から編集します。');
+  // Next year's: both by its name; the editor still opens that year's editor.
+  await page.getByTestId('site-edition-2027').click();
+  await expect(view).toHaveText('合成 2027 年のサイトを見る');
+  await expect(editor).toHaveText('合成 2027 年のサイトのエディタを開く');
+  await expect(editor).toHaveAttribute('href', '/site-editor/e/2027/editor/posts.html');
+  await expect(hint).toHaveText('題名を押すと、そのページがエディタ（別のタブ）で開きます。ヘッダー・フッターと一覧の項目（協賛など）、新しいページは「合成 2027 年のサイトのエディタを開く」から編集します。');
+  // A past year's: its site by its name, no editor, and no sentence pointing to one.
+  await page.getByTestId('site-edition-2025').click();
+  await expect(view).toHaveText('合成 2025 年のサイトを見る');
+  await expect(editor).toHaveCount(0);
+  await expect(hint).toHaveText('題名を押すと、そのページがエディタ（別のタブ）で開きます。');
+  // Back to this year's: the pair again.
+  await page.getByTestId('site-edition-2026').click();
+  await expect(view).toHaveText('2026 年版のサイトを見る');
+  await expect(editor).toHaveText('2026 年版のエディタを開く');
+});
+
+test('a year\'s site without a name of its own is quoted in both buttons (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // The server gave no label: the ID stands for it.
+  const unnamed: SiteEditorEditionsResponse = { ok: true, editions: [EDITIONS.editions[1]!, { id: '2028', label: '', state: 'preparing', url: 'https://preview.example.invalid/2028/' }] };
+  await open(page, { pages: SITE, editions: unnamed });
+  await page.getByTestId('site-edition-2028').click();
+  await expect(page.getByTestId('site-view')).toHaveText('「2028」を見る');
+  await expect(page.getByTestId('site-open')).toHaveText('「2028」のエディタを開く');
+  // In the hint, the button's name is quoted with 「」, so the ID inside it takes 『』.
+  await expect(page.getByTestId('site-pages-hint')).toContainText('新しいページは「『2028』のエディタを開く」から編集します。');
+});
+
+test('a live site of another year is named by its label, never 2026 年版 (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // This editor's server switched: 2027 live, 2026 past.
+  const switched: SiteEditorEditionsResponse = {
+    ok: true,
+    editions: [
+      { id: '2026', label: '合成 2026 年のサイト', state: 'past', url: 'https://site.example.invalid/2026/' },
+      { id: '2027', label: '合成 2027 年のサイト', state: 'live', url: 'https://site.example.invalid/' },
+    ],
+  };
+  await open(page, { pages: SITE, editions: switched });
+  await expect(page.getByTestId('site-edition-2027')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
+  await expect(page.getByTestId('site-open')).toHaveText('合成 2027 年のサイトのエディタを開く');
+  await page.getByTestId('site-edition-2026').click();
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2026 年のサイトを見る');
+});
+
+test('a list of one live year of another year is named by it too (2026-12-13)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { pages: SITE, editions: { ok: true, editions: [{ id: '2027', label: '合成 2027 年のサイト', state: 'live', url: 'https://site.example.invalid/' }] } });
+  // Its own lists (the stand-in answers 2027's with one post).
+  await expect(page.getByTestId('site-post')).toHaveCount(1);
+  await expect(page.getByTestId('site-editions')).toHaveCount(0);
+  await expect(page.getByTestId('site-view')).toHaveText('合成 2027 年のサイトを見る');
+  await expect(page.getByTestId('site-open')).toHaveText('合成 2027 年のサイトのエディタを開く');
+});
