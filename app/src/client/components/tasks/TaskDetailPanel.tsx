@@ -528,7 +528,7 @@ function TaskFields({
   const saveRaci = () => {
     const roles = changedRoles(raci, task);
     const told = newPeople(raci, task, self).length;
-    void onSave('raci', Object.fromEntries(roles.map((r) => [r, raci[r]])), '関わる人・部署', told > 0 ? '新しく入れた人には、Discord で知らせが届きます。' : '');
+    void onSave('raci', Object.fromEntries(roles.map((r) => [r, raci[r]])), '関わる人・部署', told > 0 ? '新しく設定した人には、Discord で知らせが届きます。' : '');
   };
   const missing = task.missingRequirements.map((f) => REQUIREMENT_LABELS[f]);
 
