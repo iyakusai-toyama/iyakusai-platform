@@ -3,10 +3,13 @@
 // chunk and worker, from this origin). It runs under the app's CSP as it is: no eval, no WebAssembly (useWasm: false),
 // no XFA, no scripts of the PDF. A PDF it cannot draw, or whose page comes out (nearly) blank, gives null: the list
 // keeps the PDF mark rather than keep a wrong picture for good (a picture is filled in only once).
+// The pictures of every page (2026-12-14), for choosing how to cut a PDF into files (ページで分ける), are drawn the
+// same way, smaller, one page after another.
 
 import { FILEBOX_LIMITS } from '../../../../shared/books-filebox';
 
 type PdfJs = typeof import('pdfjs-dist');
+type PdfDoc = Awaited<ReturnType<PdfJs['getDocument']>['promise']>;
 
 let loading: Promise<PdfJs | null> | null = null;
 
@@ -38,10 +41,10 @@ function inkOf(g: CanvasRenderingContext2D, width: number, height: number): numb
   return ink;
 }
 
-/** The first page of the PDF as a small JPEG, or null (cannot be drawn here, blank, or too large). */
-export async function pdfThumbnail(data: ArrayBuffer): Promise<Blob | null> {
+/** Opens the PDF with pdf.js under the app's CSP; `read` gets the document; destroyed afterwards (or when `stop` aborts). */
+async function withPdf<T>(data: ArrayBuffer, read: (doc: PdfDoc) => Promise<T>, stop?: AbortSignal, ms = DRAW_MS): Promise<T | null> {
   const lib = await pdfjs();
-  if (!lib) return null;
+  if (!lib || stop?.aborted) return null;
   const base = new URL('/pdfjs/', window.location.origin).href;
   const task = lib.getDocument({
     data: new Uint8Array(data),
@@ -52,29 +55,72 @@ export async function pdfThumbnail(data: ArrayBuffer): Promise<Blob | null> {
     enableXfa: false,
     stopAtErrors: false,
   });
-  const timer = window.setTimeout(() => void task.destroy(), DRAW_MS);
+  const end = () => void task.destroy();
+  const timer = window.setTimeout(end, ms);
+  stop?.addEventListener('abort', end, { once: true });
   try {
-    const doc = await task.promise;
-    const page = await doc.getPage(1);
-    const unit = page.getViewport({ scale: 1 });
-    const scale = FILEBOX_LIMITS.thumbPx / Math.max(unit.width, unit.height);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const g = canvas.getContext('2d', { willReadFrequently: true });
-    if (!g) return null;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, canvas.width, canvas.height);
-    // The context, not the canvas: the same context is read for the blank check (willReadFrequently).
-    await page.render({ canvas: null, canvasContext: g, viewport, background: '#fff' }).promise;
-    if (inkOf(g, canvas.width, canvas.height) < MIN_INK_PIXELS) return null;
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.8));
-    return blob && blob.size <= FILEBOX_LIMITS.thumbBytes ? blob : null;
+    return await read(await task.promise);
   } catch {
     return null;
   } finally {
     window.clearTimeout(timer);
+    stop?.removeEventListener('abort', end);
     void task.destroy();
   }
+}
+
+/** One page drawn on a white canvas whose longer side is `px`; the context is kept for the blank check. */
+async function drawPage(doc: PdfDoc, pageNumber: number, px: number): Promise<{ canvas: HTMLCanvasElement; g: CanvasRenderingContext2D } | null> {
+  const page = await doc.getPage(pageNumber);
+  const unit = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: px / Math.max(unit.width, unit.height) });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  if (!g) return null;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  // The context, not the canvas: the same context is read for the blank check (willReadFrequently).
+  await page.render({ canvas: null, canvasContext: g, viewport, background: '#fff' }).promise;
+  return { canvas, g };
+}
+
+/** The first page of the PDF as a small JPEG, or null (cannot be drawn here, blank, or too large). */
+export async function pdfThumbnail(data: ArrayBuffer): Promise<Blob | null> {
+  return withPdf(data, async (doc) => {
+    const drawn = await drawPage(doc, 1, FILEBOX_LIMITS.thumbPx);
+    if (!drawn || inkOf(drawn.g, drawn.canvas.width, drawn.canvas.height) < MIN_INK_PIXELS) return null;
+    const blob = await new Promise<Blob | null>((done) => drawn.canvas.toBlob(done, 'image/jpeg', 0.8));
+    return blob && blob.size <= FILEBOX_LIMITS.thumbBytes ? blob : null;
+  });
+}
+
+/** The longer side of a page's picture when choosing how to cut a PDF (2 to 3 pages side by side on a phone). */
+const PAGE_PICTURE_PX = 320;
+
+/**
+ * Every page as a small picture (a data: address: the app's CSP allows images from data:, not blob:), handed out one
+ * by one as each is drawn (`onPage`, null for a page that could not be drawn). False when the PDF cannot be drawn here
+ * at all. Stops when `stop` aborts (the screen was left).
+ */
+export async function pdfPagePictures(data: ArrayBuffer, onPage: (pageNumber: number, url: string | null) => void, stop: AbortSignal): Promise<boolean> {
+  const done = await withPdf(
+    data,
+    async (doc) => {
+      for (let n = 1; n <= doc.numPages; n += 1) {
+        if (stop.aborted) return true;
+        const url = await drawPage(doc, n, PAGE_PICTURE_PX).then(
+          (drawn) => (drawn ? drawn.canvas.toDataURL('image/jpeg', 0.75) : null),
+          () => null,
+        );
+        if (!stop.aborted) onPage(n, url);
+      }
+      return true;
+    },
+    stop,
+    // A page at a time: as long as a scan of many receipts needs, but not without end.
+    DRAW_MS * 3,
+  );
+  return done === true;
 }

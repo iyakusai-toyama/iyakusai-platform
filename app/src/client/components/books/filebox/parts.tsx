@@ -30,19 +30,21 @@ export function summaryOf(item: FileboxItemView): string {
 
 export function Thumb({ item, large = false, drawn }: { item: FileboxItemView; large?: boolean; drawn?: string }) {
   if (isPdf(item)) {
-    // The list: the first page when there is a picture of it (drawn just now on this screen, or kept), marked PDF.
+    // The list: the first page when there is a picture of it (drawn just now on this screen, or kept), marked PDF, and
+    // how many pages when more than one (2026-12-14: a scan of several receipts shows only its first page here).
     const picture = large ? null : (drawn ?? item.thumbUrl);
+    const mark = item.pages !== null && item.pages >= 2 ? `PDF・${item.pages} ページ` : 'PDF';
     if (picture) {
       return (
         <>
           <img src={picture} alt="" loading="lazy" />
-          <span className="filebox-pdf-tag">PDF</span>
+          <span className="filebox-pdf-tag">{mark}</span>
         </>
       );
     }
     return (
       <span className={`filebox-pdf ${large ? 'large' : ''}`} aria-hidden={!large}>
-        <span className="filebox-pdf-mark">PDF</span>
+        <span className="filebox-pdf-mark">{mark}</span>
         <span className="filebox-pdf-name">{item.file.name}</span>
       </span>
     );
