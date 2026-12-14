@@ -272,14 +272,17 @@ class FakeMember:
 
 
 class FakeGuild:
-    def __init__(self, members):
+    def __init__(self, members, fetch_fails=False):
         self.members = {m.id: m for m in members}
+        self.fetch_fails = fetch_fails   # Discord の一時的な失敗(5xx)
 
     def get_member(self, user_id):
         return self.members.get(user_id)
 
     async def fetch_member(self, user_id):
         import discord
+        if self.fetch_fails:
+            raise discord.HTTPException(_Resp(503), "unavailable")
         raise discord.NotFound(_Resp(404), "unknown member")
 
 
@@ -357,6 +360,29 @@ class DeliveryTests(_StoreCase):
         self.assertEqual(self.run_delivery(FakeBot(FakeGuild([robot]))), 0)
         self.assertEqual([n[4] for n in self.notices()], ["failed", "failed"])
         self.assertEqual(robot.sent, [])
+
+    def test_a_passing_discord_failure_retries_but_a_missing_member_does_not(self):
+        self.create(raci={"consulted": [("user", C)]})
+        self.run_delivery(FakeBot(FakeGuild([], fetch_fails=True)))                     # 一時的な失敗 → 送り待ちに戻る
+        self.assertEqual(self.notices()[0][4], "pending")
+        self.run_delivery(FakeBot(FakeGuild([])))                                       # いない(404) → 送らない
+        self.assertEqual(self.notices()[0][4], "failed")
+
+    def test_someone_taken_off_before_sending_is_not_told(self):
+        c = FakeMember(C, "相談先")
+        self.create(raci={"consulted": [("user", C)]})
+        self.update(1, 1, {"consulted": []})                                            # 送る前に外した
+        self.assertEqual(self.run_delivery(FakeBot(FakeGuild([c]))), 0)
+        self.assertEqual((c.sent, self.notices()[0][4]), ([], "failed"))
+
+    def test_a_done_notice_is_dropped_when_the_task_was_reopened(self):
+        e = FakeMember(E, "報告先")
+        self.create(raci={"informed": [("user", E)]})
+        self.store.claim_notice(self.store.pending_notices()[0].id)
+        self.update(1, 1, {"status": "done"}, user=A)
+        self.store.reopen(self.actor(), self.scope, 1, 2, confirmed=True)                # 送る前に再開した
+        self.assertEqual(self.run_delivery(FakeBot(FakeGuild([e]))), 0)
+        self.assertEqual(e.sent, [])
 
     def test_unknown_guild_retries(self):
         self.create(raci={"consulted": [("user", C)]})

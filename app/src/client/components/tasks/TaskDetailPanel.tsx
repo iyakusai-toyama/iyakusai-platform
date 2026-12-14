@@ -23,7 +23,7 @@ import { LoadStatus } from '../LoadStatus';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
 import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentNames, failureText, HelperPicker, newOperationId, sinceText, StatusChip, TagChips, tasksToday, useMembers, without } from './common';
 import { childOrder, openCount, parentChoices } from './nesting';
-import { changedRoles, newPeople, raciDraftOf, type RaciDraft } from './raci';
+import { changedRoles, newPeople, raciDraftOf, sameDraftRole, type RaciDraft } from './raci';
 import { RaciEditor, RaciFacts } from './TaskRaci';
 import { openChildrenText, TaskStatusButtons } from './TaskStatusButtons';
 
@@ -51,6 +51,7 @@ export function TaskDetailPanel({
   refreshKey = 0,
   onChanged,
   family = null,
+  self = null,
 }: {
   taskId: string;
   departments?: Department[];
@@ -63,6 +64,8 @@ export function TaskDetailPanel({
   onChanged: (task?: TaskView, listChanged?: boolean) => void;
   /** Null when the Task service has no parent tasks. */
   family?: TaskFamily | null;
+  /** The signed-in person's Task ID (context.self), when known. */
+  self?: string | null;
 }) {
   const [refresh, setRefresh] = useState(0);
   const [historyRefresh, setHistoryRefresh] = useState(0);
@@ -351,6 +354,7 @@ export function TaskDetailPanel({
             saving={saving}
             failed={failed}
             onSave={save}
+            self={self}
           />
           <details className="history task-history">
             <summary>
@@ -442,6 +446,7 @@ function TaskFields({
   saving,
   failed,
   onSave,
+  self,
 }: {
   task: TaskView;
   members: TaskMember[];
@@ -453,6 +458,8 @@ function TaskFields({
   saving: Record<string, true>;
   failed: Record<string, true>;
   onSave: (what: string, changes: Changes, label: string, note?: string) => Promise<void>;
+  /** The signed-in person's Task ID: putting yourself on a role sends you no DM, so the message does not say so. */
+  self: string | null;
 }) {
   const [title, setTitle] = useState(task.title);
   const [assignee, setAssignee] = useState<string | null>(task.assigneeId);
@@ -489,7 +496,12 @@ function TaskFields({
     setReqs(nextReqs);
     if (tags.join(',') === (previous.tags ?? []).join(',')) setTags(task.tags ?? []);
     if (parent === (previous.parentId ?? null)) setParent(task.parentId ?? null);
-    if (changedRoles(raci, previous).length === 0) setRaci(raciDraftOf(task));
+    // Each role follows on its own: the roles are saved one by one (only those changed), so a role left as it
+    // was must take the newer value, or saving the role being edited would send an old copy of it back.
+    const before = raciDraftOf(previous);
+    const after = raciDraftOf(task);
+    const followed = Object.fromEntries(RACI_ROLES.map((r) => [r, sameDraftRole(raci[r], before[r]) ? after[r] : raci[r]])) as RaciDraft;
+    if (RACI_ROLES.some((r) => !sameDraftRole(followed[r], raci[r]))) setRaci(followed);
   }
   // Only the field being saved waits.
   const disabled = (what: string) => !editable || !!saving[what];
@@ -515,7 +527,7 @@ function TaskFields({
   // Only the roles that changed are sent; the people newly put on a role get the Bot's DM.
   const saveRaci = () => {
     const roles = changedRoles(raci, task);
-    const told = newPeople(raci, task, null).length;
+    const told = newPeople(raci, task, self).length;
     void onSave('raci', Object.fromEntries(roles.map((r) => [r, raci[r]])), '関わる人・部署', told > 0 ? '新しく入れた人には、Discord で知らせが届きます。' : '');
   };
   const missing = task.missingRequirements.map((f) => REQUIREMENT_LABELS[f]);

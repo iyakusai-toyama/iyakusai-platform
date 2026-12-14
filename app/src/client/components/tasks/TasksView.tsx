@@ -890,6 +890,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             departments={departments}
             canEditRole={canEditRole}
             canReopen={canReopen}
+            self={userId}
             refreshKey={detailRefresh}
             onChanged={(task, listChanged) => {
               // A saved task replaces its row at once; the list is fetched again only after a reload or a change

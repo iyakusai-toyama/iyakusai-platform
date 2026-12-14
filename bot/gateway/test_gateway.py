@@ -489,6 +489,8 @@ class SqliteTests(unittest.TestCase):
                          ("consulted", [{"kind": "team", "id": api.uid(ALICE)}]),
                          ("consulted", [api.uid(ALICE)]), ("informed", {"kind": "person"}),
                          ("informed", [{"kind": "person", "id": ALICE}]),
+                         ("informed", [{"kind": "department", "key": ["kaikei"]}]),          # 文字列でないキーも 400
+                         ("informed", [{"kind": "department", "key": None}]),
                          ("informed", [{"kind": "department", "key": "kaikei"}] * 21)):
             with self.assertRaises(api.ApiError) as failure:
                 self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {key: bad}}, self.context)

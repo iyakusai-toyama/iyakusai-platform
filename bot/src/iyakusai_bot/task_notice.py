@@ -7,6 +7,7 @@
   設定の人には、アプリからの知らせと同じチャンネル([notify] の app_notice。無ければ [assistant] の
   share_channel_id)で、その人だけにメンションして同じ本文を出す(assistant_cog の知らせと同じ考え)。
 - 送る前に「送った」と書き、送れなかったら戻す(task_store.claim_notice)。同じ DM を何度も出さない。
+  送る直前に、まだその役にいるか(完了の知らせはまだ完了か)を確かめ、外れていれば送らない。
 - 本文は題名などの Discord の書式を消して入れ、メンションは効かせない。部署の欄は知らせない(v1)。
 """
 
@@ -72,26 +73,42 @@ def notice_channel(bot):
 
 
 async def _member(guild, user_id: int):
+    """サーバーのメンバー。いない(NotFound)ときは None。一時的な失敗は例外のまま返す(送り直すため)。"""
     member = guild.get_member(user_id)
     if member is None:
         try:
             member = await guild.fetch_member(user_id)
-        except discord.HTTPException:
+        except discord.NotFound:
             return None
     return member
 
 
+def still_due(notice) -> bool:
+    """送る時点でもまだ知らせる意味があるか。入った知らせはまだその役にいる、完了の知らせはまだ完了で報告先にいる。
+    積んでから送るまで(最大 30 秒ほど)の間に外された・再開されたものは送らない。"""
+    t = notice.task
+    if notice.event == NOTICE_ADDED:
+        return ("user", notice.user_id) in getattr(t, notice.role, ())
+    return t.status == "done" and ("user", notice.user_id) in t.informed
+
+
 async def deliver(bot, notice, guild_ids) -> str:
     """1 件を届ける(claim のあと)。戻り値は sent / retry / failed。"""
-    if notice.guild_id not in guild_ids:
+    if notice.guild_id not in guild_ids or not still_due(notice):
         return "failed"
     guild = bot.get_guild(notice.guild_id)
     if guild is None:
         return "retry"
-    member = await _member(guild, notice.user_id)
+    try:
+        member = await _member(guild, notice.user_id)
+    except discord.HTTPException:
+        return "retry"   # Discord の一時的な失敗。あとで送り直す
     if member is None or getattr(member, "bot", False):
         return "failed"   # 委員でなくなった人には送らない
-    actor = await _member(guild, notice.actor_id)
+    try:
+        actor = await _member(guild, notice.actor_id)
+    except discord.HTTPException:
+        actor = None      # 名前が引けなくても本文は送る
     text = notice_text(notice, actor_name=getattr(actor, "display_name", None), url=app_url(bot))
     try:
         await member.send(text, allowed_mentions=discord.AllowedMentions.none())

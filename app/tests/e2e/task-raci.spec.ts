@@ -65,6 +65,35 @@ test('the detail shows approve, consult and inform, and saves only the roles tha
   expect(world.calls.filter((c) => c.startsWith('UNHANDLED'))).toEqual([]);
 });
 
+test('a role someone else changed meanwhile is not sent back with its old value', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const world = await installWorld(page, { raci: true, helping: true });
+  const patches: Record<string, unknown>[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && /\/api\/tasks\/T-101$/.test(new URL(r.url()).pathname)) patches.push((r.postDataJSON() as { changes: Record<string, unknown> }).changes);
+  });
+  await page.goto('/#/tasks?ws=dept-gaimu&task=T-101');
+  const section = raciSection(page);
+  // Consult is being edited (not saved) ...
+  await section.locator('#task-raci-consulted').selectOption({ label: '見本 さくら' });
+  // ... while someone else puts 例示 美咲 on inform.
+  const t101 = world.tasks.find((t) => t.id === 'T-101')!;
+  t101.raci!.informed = [{ kind: 'person', id: 'discord-900000000000000006', displayName: '例示 美咲', active: true }];
+  t101.version += 1;
+  // A save of another field meets the newer version and the detail is read again.
+  await detailPane(page).locator('#task-title').fill('協賛企業へのお礼状を送る（改）');
+  await detailPane(page).getByRole('button', { name: 'タイトルを保存' }).click();
+  await detailPane(page).getByRole('button', { name: '再読み込み' }).click();
+  await expect(detailPane(page).locator('.facts [data-raci-fact="informed"]')).toHaveText('報告例示 美咲');
+  // Inform follows the newer value; consult keeps the edit. Saving sends consult only.
+  await expect(section.getByRole('list', { name: '報告（I）' })).toContainText('例示 美咲');
+  await expect(section.getByRole('list', { name: '相談（C）' })).toContainText('見本 さくら');
+  await section.getByRole('button', { name: '関わる人・部署を保存' }).click();
+  await expect(detailPane(page).getByRole('status').filter({ hasText: '関わる人・部署を保存しました。' })).toBeVisible();
+  expect(Object.keys(patches.at(-1)!)).toEqual(['consulted']);
+  expect(world.tasks.find((t) => t.id === 'T-101')!.raci!.informed.map((e) => (e.kind === 'person' ? e.displayName : e.label))).toEqual(['例示 美咲']);
+});
+
 test('the list marks who approves and filters what I approve, or am consulted on or informed of', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installWorld(page, { raci: true });

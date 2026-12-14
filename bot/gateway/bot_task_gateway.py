@@ -645,7 +645,8 @@ class SqliteGateway:
                 invalid()
             if item.get("kind") == "person" and set(item) == {"kind", "id"}:
                 out.append(("user", self.assigned(item["id"], context)))
-            elif item.get("kind") == "department" and set(item) == {"kind", "key"} and item["key"] in self.all_departments:
+            elif (item.get("kind") == "department" and set(item) == {"kind", "key"} and isinstance(item["key"], str)
+                  and item["key"] in self.all_departments):
                 out.append(("dept", item["key"]))
             else:
                 invalid()
