@@ -1333,6 +1333,8 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .raci-open .due { flex: 0 0 auto; font-size: 13px; }
 .raci-table tr.selected .raci-task, .raci-table tr.selected td { background: var(--info-bg); }
 .raci-table td.raci-a { font-weight: 700; }
+/* §5: on a touch screen the row's button is 44px high like the other buttons. */
+@media (pointer: coarse) { .raci-open { min-height: 44px; } }
 .task-create { display: grid; gap: 14px; max-width: 760px; }
 .task-create .form-section h3 { margin: 4px 0 0; font-size: 14px; color: var(--navy); }
 .task-create .form-section > .hint { margin: 2px 0 10px; }

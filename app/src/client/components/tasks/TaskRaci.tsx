@@ -59,7 +59,7 @@ export function RaciPicker({
       )}
       {!full && (
         <select id={id} value="" disabled={disabled} onChange={(e) => e.target.value && add(e.target.value)}>
-          <option value="">{single ? (value.length > 0 ? '＋ ほかに替える' : '＋ 選ぶ') : '＋ 追加'}</option>
+          <option value="">{single ? (value.length > 0 ? '別の人・部署に変更' : '＋ 選ぶ') : '＋ 追加'}</option>
           {people.length > 0 && (
             <optgroup label="人">
               {people.map((m) => (
@@ -104,7 +104,7 @@ export function RaciEditor({
   return (
     <div className="raci-editor">
       <p className="hint raci-intro">
-        実行（R）は上の主担当・副担当です。人を入れると、その人に Discord で知らせが届きます（報告の人には、完了したときにも）。部署を入れたときは知らせません。
+        実行（R）は上の主担当・副担当です。人を設定すると、その人に Discord で知らせが届きます（報告の人には、完了したときにも）。部署を設定したときは知らせません。
       </p>
       <div className="raci-grid">
         {RACI_ROLES.map((role) => (

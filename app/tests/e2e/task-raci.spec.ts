@@ -40,7 +40,7 @@ test('the detail shows approve, consult and inform, and saves only the roles tha
   await expect(facts.locator('[data-raci-fact="consulted"]')).toHaveText('相談試験 一郎、会計課');
   await expect(facts.locator('[data-raci-fact="informed"]')).toHaveCount(0);
   const section = raciSection(page);
-  await expect(section).toContainText('人を入れると、その人に Discord で知らせが届きます');
+  await expect(section).toContainText('人を設定すると、その人に Discord で知らせが届きます');
   // Approve takes one: choosing a person replaces 役員会.
   await section.locator('#task-raci-accountable').selectOption({ label: '合成 太郎' });
   await section.locator('#task-raci-informed').selectOption({ label: '見本 さくら' });
@@ -50,7 +50,7 @@ test('the detail shows approve, consult and inform, and saves only the roles tha
   await expect(detailPane(page).getByTestId('task-unsaved')).toContainText('関わる人・部署');
   await shot(page, 'detail-editing-1440');
   await section.getByRole('button', { name: '関わる人・部署を保存' }).click();
-  await expect(detailPane(page).getByRole('status').filter({ hasText: '関わる人・部署を保存しました。' })).toContainText('新しく入れた人には、Discord で知らせが届きます。');
+  await expect(detailPane(page).getByRole('status').filter({ hasText: '関わる人・部署を保存しました。' })).toContainText('新しく設定した人には、Discord で知らせが届きます。');
   const t101 = () => world.tasks.find((t) => t.id === 'T-101')!.raci!;
   expect(t101().accountable.map((e) => (e.kind === 'person' ? e.displayName : e.label))).toEqual(['合成 太郎']);
   expect(t101().informed.map((e) => (e.kind === 'person' ? e.displayName : e.label))).toEqual(['見本 さくら', '広報課']);
