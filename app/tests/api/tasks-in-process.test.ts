@@ -107,6 +107,10 @@ describe('in-process Task service behind the common routes', () => {
     expect((await call(NOACCESS_D, 'POST', '/api/tasks/workspaces/ws-planning/tasks', { operationId: 'op-inproc-tags4', title: '副', helperIds: [] })).status).toBe(400);
     expect((await call(NOACCESS_D, 'PATCH', `/api/tasks/${created.json.task.id}`, { expectedVersion: 1, changes: { helperIds: [] } })).status).toBe(400);
     expect((await call(NOACCESS_D, 'GET', `/api/tasks/${created.json.task.id}`)).json.task).not.toHaveProperty('helperIds');
+    // Nor RACI (2026-12-14).
+    expect((await call(NOACCESS_D, 'POST', '/api/tasks/workspaces/ws-planning/tasks', { operationId: 'op-inproc-tags5', title: '承認', informed: [] })).status).toBe(400);
+    expect((await call(NOACCESS_D, 'PATCH', `/api/tasks/${created.json.task.id}`, { expectedVersion: 1, changes: { accountable: [] } })).status).toBe(400);
+    expect((await call(NOACCESS_D, 'GET', `/api/tasks/${created.json.task.id}`)).json.task).not.toHaveProperty('raci');
   });
 
   it('creates once per operation ID and replays the same task', async () => {

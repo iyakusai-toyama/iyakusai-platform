@@ -443,6 +443,81 @@ class SqliteTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, "INVALID_ASSIGNEES")
         self.assertEqual([(v.task.version, v.task.helpers) for v in self.store.list_tasks(self.scope)], [(1, ())])
 
+    def test_raci_is_created_changed_shown_and_noticed_over_web(self):
+        # 2026-12-14: 承認・相談・報告(人と部署)。人は委員だけ、部署は部局のキー
+        if not self.gateway.raci:
+            self.skipTest("Bot without RACI")
+        self.context.others = {BOB}
+        created = self.create(operationId="raci-create-1", accountable=[{"kind": "department", "key": "yakuin"}],
+                              consulted=[{"kind": "person", "id": api.uid(BOB)}, {"kind": "department", "key": "kaikei"}])
+        raci = created["task"]["raci"]
+        self.assertEqual(raci["accountable"], [{"kind": "department", "key": "yakuin", "label": "役員会"}])
+        self.assertEqual(raci["consulted"], [
+            {"kind": "person", "id": api.uid(BOB), "displayName": "Synthetic member", "active": True},
+            {"kind": "department", "key": "kaikei", "label": "会計課"}])
+        self.assertEqual(raci["informed"], [])
+        self.assertEqual(self.store.get_task(self.scope, 1).task.consulted, (("user", int(BOB)), ("dept", "kaikei")))
+        plain = self.create(operationId="raci-create-2", title="Synthetic plain")
+        self.assertEqual(plain["task"]["raci"], {"accountable": [], "consulted": [], "informed": []})
+        _, rows = self.gateway.dispatch("GET", "/api/integration/v1/tasks", {}, self.context)
+        self.assertEqual({r["id"]: len(r["raci"]["consulted"]) for r in rows}, {"task-1": 2, "task-2": 0})
+        # 変更と履歴(画面に出す側は、人は表示名・部署は名前)
+        _, changed = self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {
+            "accountable": [{"kind": "person", "id": api.uid(ALICE)}], "informed": [{"kind": "person", "id": api.uid(BOB)}]}},
+            self.context)
+        self.assertEqual([e["id"] for e in changed["task"]["raci"]["accountable"]], [api.uid(ALICE)])
+        _, entries = self.gateway.dispatch("GET", self.path(created) + "/history", {}, self.context)
+        self.assertEqual(entries[0]["changes"], [
+            {"field": "accountable", "before": "d:yakuin", "after": f"u:{ALICE}"},
+            {"field": "informed", "before": None, "after": f"u:{BOB}"}])
+        self.assertEqual(entries[0]["displayChanges"], [
+            {"field": "accountable", "before": "役員会", "after": "Synthetic Alice"},
+            {"field": "informed", "before": None, "after": "Synthetic member"}])
+        self.assertIn({"field": "consulted", "before": None, "after": "Synthetic member、会計課"}, entries[-1]["displayChanges"])
+        # 知らせ: 操作した本人(ALICE)を除き、入った人に積む。完了で報告先にも
+        self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 2, "changes": {"status": "done"}}, self.context)
+        self.assertEqual([(n.user_id, n.event, n.role) for n in self.store.pending_notices()],
+                         [(int(BOB), "added", "consulted"), (int(BOB), "added", "informed"), (int(BOB), "done", "informed")])
+
+    def test_invalid_raci_is_rejected_without_mutation(self):
+        if not self.gateway.raci:
+            self.skipTest("Bot without RACI")
+        created = self.create(operationId="bad-raci-1")
+        for key, bad in (("consulted", [{"kind": "person", "id": api.uid(BOB)}]),            # BOB は委員でない
+                         ("consulted", [{"kind": "department", "key": "nowhere"}]),
+                         ("consulted", [{"kind": "department", "key": "kaikei", "label": "x"}]),
+                         ("consulted", [{"kind": "team", "id": api.uid(ALICE)}]),
+                         ("consulted", [api.uid(ALICE)]), ("informed", {"kind": "person"}),
+                         ("informed", [{"kind": "person", "id": ALICE}]),
+                         ("informed", [{"kind": "department", "key": ["kaikei"]}]),          # 文字列でないキーも 400
+                         ("informed", [{"kind": "department", "key": None}]),
+                         ("informed", [{"kind": "department", "key": "kaikei"}] * 21)):
+            with self.assertRaises(api.ApiError) as failure:
+                self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {key: bad}}, self.context)
+            self.assertEqual(failure.exception.code, "VALIDATION")
+        with self.assertRaises(self.domain.TaskError) as failure:                       # 承認は 1 つだけ
+            self.gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {"accountable": [
+                {"kind": "person", "id": api.uid(ALICE)}, {"kind": "department", "key": "yakuin"}]}}, self.context)
+        self.assertEqual(failure.exception.code, "VALIDATION")
+        self.assertEqual([v.task.version for v in self.store.list_tasks(self.scope)], [1])
+
+    def test_bot_without_raci_neither_shows_nor_takes_it(self):
+        # 承認・相談・報告の前の Bot(TASK_FIELDS に accountable が無い)では raci を出さず、送られても受け付けない
+        domain = types.SimpleNamespace(**{k: getattr(self.domain, k) for k in dir(self.domain) if not k.startswith("__")})
+        domain.TASK_FIELDS = tuple(f for f in self.domain.TASK_FIELDS if f not in ("accountable", "consulted", "informed"))
+        gateway = api.SqliteGateway(domain, self.store)
+        self.assertFalse(gateway.raci)
+        status, created = gateway.dispatch("POST", self.collection, {"operationId": "no-raci-1", "title": "Synthetic"}, self.context)
+        self.assertEqual(status, 201)
+        self.assertNotIn("raci", created["task"])
+        for value in ([], [{"kind": "department", "key": "kaikei"}]):
+            with self.assertRaises(api.ApiError) as failure:
+                gateway.dispatch("POST", self.collection, {"operationId": "no-raci-2", "title": "Synthetic", "informed": value}, self.context)
+            self.assertEqual(failure.exception.code, "VALIDATION")
+            with self.assertRaises(api.ApiError) as failure:
+                gateway.dispatch("PATCH", self.path(created), {"expectedVersion": 1, "changes": {"informed": value}}, self.context)
+            self.assertEqual(failure.exception.code, "VALIDATION")
+
     def test_bot_without_helpers_neither_shows_nor_takes_helper_ids(self):
         # 副担当の前の Bot(TASK_FIELDS に helpers が無い)では helperIds を出さず、送られても受け付けない
         domain = types.SimpleNamespace(**{k: getattr(self.domain, k) for k in dir(self.domain) if not k.startswith("__")})

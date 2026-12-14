@@ -135,7 +135,19 @@ export interface WorldOptions {
   nested?: boolean;
   /** Helpers (2026-10-28): every task has helperIds, and a few have helpers (the member helps on T-104). */
   helping?: boolean;
+  /**
+   * RACI (2026-12-14): every task has raci; T-101 is approved by 役員会 and consults 試験 一郎 and 会計課, the
+   * person signed in approves T-102 and is informed of T-108 (both seen by the member's departments).
+   */
+  raci?: boolean;
 }
+
+type RaciRole = 'accountable' | 'consulted' | 'informed';
+const RACI_KEYS: RaciRole[] = ['accountable', 'consulted', 'informed'];
+type RaciRef = { kind: 'person'; id: string } | { kind: 'department'; key: string };
+/** The entries as the Task API shows them, from what was sent. */
+const raciEntries = (refs: RaciRef[]) =>
+  refs.map((r) => (r.kind === 'person' ? { kind: 'person' as const, id: r.id, displayName: TASK_PEOPLE.find((p) => p.id === r.id)?.displayName ?? r.id, active: true } : { kind: 'department' as const, key: r.key, label: deptName(r.key) }));
 
 // Projects in the nested world: 協賛企業へのお礼状 (渉外課) with three children, one of them done, and
 // 施設使用報告書 (総務部) with one child that is also tagged 渉外課 (seen from 外務部 without its project).
@@ -174,6 +186,17 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
     const helped = (id: string, pick: (ids: string[]) => string[]) => { const t = tasks.find((x) => x.id === id); if (t?.assigneeId) Object.assign(t, withHelpers(pick(others(t)))); };
     helped('T-101', (ids) => ids.slice(0, 3));
     helped('T-104', (ids) => [taskIdOf(me), ...ids.filter((x) => x !== taskIdOf(me)).slice(0, 1)]);
+  }
+  if (options.raci) {
+    for (const t of tasks) t.raci = { accountable: [], consulted: [], informed: [] };
+    const set = (id: string, role: RaciRole, refs: RaciRef[]) => {
+      const t = tasks.find((x) => x.id === id);
+      if (t?.raci) t.raci[role] = raciEntries(refs);
+    };
+    set('T-101', 'accountable', [{ kind: 'department', key: 'yakuin' }]);
+    set('T-101', 'consulted', [{ kind: 'person', id: TASK_PEOPLE[2]!.id }, { kind: 'department', key: 'kaikei' }]);
+    set('T-102', 'accountable', [{ kind: 'person', id: taskIdOf(me) }]);
+    set('T-108', 'informed', [{ kind: 'person', id: taskIdOf(me) }]);
   }
   const calls: string[] = [];
   await page.clock.install({ time: new Date(NOW) });
@@ -285,9 +308,11 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
     if (m && method === 'POST') {
       const body = request.postDataJSON() as { title: string; assigneeId: string | null; deadline: string | null; tags?: string[]; parentId?: string; helperIds?: string[]; requirements: TaskView['requirements'] };
       if (body.helperIds !== undefined && (!options.helping || badAssignees(body.assigneeId, body.helperIds))) return respond({ error: options.helping ? 'invalid_assignees' : 'validation', message: '操作を反映できませんでした。' }, 400);
+      if (!options.raci && RACI_KEYS.some((r) => r in body)) return respond({ error: 'validation', message: '入力内容を確認してください。' }, 400);
       if (body.parentId !== undefined && (!options.nested || parentRefusal(tasks, null, body.parentId))) return respond({ error: 'invalid_parent', message: '操作を反映できませんでした。' }, 400);
       const assignee = TASK_PEOPLE.find((p) => p.id === body.assigneeId) ?? null;
-      const t: TaskView = { ...tasks[0]!, ...(options.nested ? { parentId: body.parentId ?? null } : {}), ...(options.helping ? withHelpers(body.helperIds ?? []) : {}), id: `T-${100 + tasks.length + 1}`, workspaceId: m[1]!, title: body.title, assigneeId: assignee?.id ?? null, assignee: assignee ? { ...assignee, active: true } : null, deadline: body.deadline, status: 'todo', version: 1, requirements: body.requirements, tags: body.tags ?? [], tagLabels: (body.tags ?? []).map(deptName), overdue: false, missingRequirements: [], updatedAt: new Date().toISOString() };
+      const sent = body as unknown as Partial<Record<RaciRole, RaciRef[]>>;
+      const t: TaskView = { ...tasks[0]!, ...(options.raci ? { raci: { accountable: raciEntries(sent.accountable ?? []), consulted: raciEntries(sent.consulted ?? []), informed: raciEntries(sent.informed ?? []) } } : {}), ...(options.nested ? { parentId: body.parentId ?? null } : {}), ...(options.helping ? withHelpers(body.helperIds ?? []) : {}), id: `T-${100 + tasks.length + 1}`, workspaceId: m[1]!, title: body.title, assigneeId: assignee?.id ?? null, assignee: assignee ? { ...assignee, active: true } : null, deadline: body.deadline, status: 'todo', version: 1, requirements: body.requirements, tags: body.tags ?? [], tagLabels: (body.tags ?? []).map(deptName), overdue: false, missingRequirements: [], updatedAt: new Date().toISOString() };
       tasks.unshift(t); return respond({ task: t, replayed: false }, 201);
     }
     m = /^\/api\/tasks\/([^/]+)\/history$/.exec(path);
@@ -311,7 +336,14 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
         if (badAssignees(assigneeId, ids)) return respond({ error: 'invalid_assignees', message: '操作を反映できませんでした。' }, 400);
         helping = withHelpers(ids);
       } else if ('helperIds' in c) return respond({ error: 'validation', message: '操作を反映できませんでした。' }, 400);
-      const next: TaskView = { ...tasks[i]!, ...(typeof c.title === 'string' ? { title: c.title.trim() } : {}), ...(c.status ? { status: c.status as TaskStatus } : {}), ...('deadline' in c ? { deadline: c.deadline as string | null } : {}), ...(assignee !== undefined ? { assigneeId: assignee?.id ?? null, assignee: assignee ? { ...assignee, active: true } : null } : {}), ...(Array.isArray(c.tags) ? { tags: c.tags as string[], tagLabels: (c.tags as string[]).map(deptName) } : {}), ...('parentId' in c ? { parentId: c.parentId as string | null } : {}), ...helping, requirements, version: tasks[i]!.version + 1, updatedAt: new Date().toISOString() };
+      // RACI (2026-12-14): approve takes one, as the Task API's rule.
+      let raciNext: Pick<TaskView, 'raci'> = {};
+      if (RACI_KEYS.some((r) => r in c)) {
+        const before = tasks[i]!.raci;
+        if (!before || ((c.accountable as RaciRef[] | undefined)?.length ?? 0) > 1) return respond({ error: 'validation', message: '入力内容を確認してください。' }, 400);
+        raciNext = { raci: Object.fromEntries(RACI_KEYS.map((r) => [r, r in c ? raciEntries(c[r] as RaciRef[]) : before[r]])) as NonNullable<TaskView['raci']> };
+      }
+      const next: TaskView = { ...tasks[i]!, ...(typeof c.title === 'string' ? { title: c.title.trim() } : {}), ...(c.status ? { status: c.status as TaskStatus } : {}), ...('deadline' in c ? { deadline: c.deadline as string | null } : {}), ...(assignee !== undefined ? { assigneeId: assignee?.id ?? null, assignee: assignee ? { ...assignee, active: true } : null } : {}), ...(Array.isArray(c.tags) ? { tags: c.tags as string[], tagLabels: (c.tags as string[]).map(deptName) } : {}), ...('parentId' in c ? { parentId: c.parentId as string | null } : {}), ...helping, ...raciNext, requirements, version: tasks[i]!.version + 1, updatedAt: new Date().toISOString() };
       next.overdue = next.deadline !== null && next.deadline < TODAY && next.status !== 'done';
       next.missingRequirements = (['purpose', 'deliverable', 'completionCriteria'] as const).filter((f) => next.requirements[f] === '');
       tasks[i] = next; return respond({ task: next, replayed: false });

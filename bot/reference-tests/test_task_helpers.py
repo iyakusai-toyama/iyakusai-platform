@@ -189,6 +189,7 @@ class HelpersTableMigrationTests(unittest.TestCase):
     def test_add_table_once_then_open_and_old_code_still_works(self):
         self.assertTrue(S.add_helpers_table(self.db))
         self.assertFalse(S.add_helpers_table(self.db))                                  # 2 回目は何もしない
+        S.add_raci_tables(self.db)                                                      # 今の版は RACI の表も要る(12/14)
         store = S.TaskStore.open(self.dir)
         self.assertEqual({v.task.number: (v.task.assignee_id, v.task.helpers) for v in store.list_tasks(D.Scope(G))},
                          {1: (A, ()), 2: (A, ())})

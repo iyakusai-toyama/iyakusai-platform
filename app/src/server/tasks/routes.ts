@@ -67,6 +67,12 @@ const listQuery = z.strictObject({
 // Department tags (2026-10-14): one or more department keys. The Task service checks they exist.
 const tags = z.array(z.string().regex(/^[a-z]{2,16}$/)).min(1).max(TASK_LIMITS.tagsMax);
 const helperIds = z.array(id).max(TASK_LIMITS.helpersMax);
+// RACI (2026-12-14): people and departments. The Task service checks the people are members, the departments
+// exist and how many each role takes (A: one).
+const raciList = z
+  .array(z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('person'), id }), z.strictObject({ kind: z.literal('department'), key: z.string().regex(/^[a-z]{2,16}$/) })]))
+  .max(20);
+const raci = { accountable: raciList.optional(), consulted: raciList.optional(), informed: raciList.optional() };
 const createBody = z.strictObject({
   operationId,
   title,
@@ -79,6 +85,7 @@ const createBody = z.strictObject({
   parentId: id.nullable().optional(),
   // Helpers (2026-10-28): the Task service checks they are members, not the assignee, and only with one.
   helperIds: helperIds.optional(),
+  ...raci,
 });
 const changes = z.strictObject({
   title: title.optional(),
@@ -89,6 +96,7 @@ const changes = z.strictObject({
   tags: tags.optional(),
   parentId: id.nullable().optional(),
   helperIds: helperIds.optional(),
+  ...raci,
   ...Object.fromEntries(REQUIREMENT_FIELDS.map((f) => [f, text.optional()])),
 });
 const updateBody = z.strictObject({ expectedVersion: z.number().int().min(1), operationId: operationId.optional(), changes });

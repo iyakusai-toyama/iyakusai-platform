@@ -182,6 +182,7 @@ class ColumnMigrationTests(unittest.TestCase):
         self.assertTrue(S.add_parent_column(self.db))
         self.assertFalse(S.add_parent_column(self.db))                                  # 2 回目は何もしない
         S.add_helpers_table(self.db)                                                    # 今の版は副担当の表も要る(10/28)
+        S.add_raci_tables(self.db)                                                      # RACI の表も要る(12/14)
         store = S.TaskStore.open(self.dir)
         self.assertEqual({v.task.number: (v.task.title, v.task.parent) for v in store.list_tasks(D.Scope(G))},
                          {1: ("既存1", None), 2: ("既存2", None)})

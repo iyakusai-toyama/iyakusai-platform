@@ -28,6 +28,40 @@ export const REQUIREMENT_LABELS: Record<RequirementField, string> = {
   openQuestions: '不明点',
 };
 
+/**
+ * RACI (2026-12-14, the chair's decision): R (実行) stays the assignee and the helpers; a task also names who
+ * approves it (A, 承認: one person or department), whom to consult before acting (C, 相談) and whom to tell (I,
+ * 報告), people and departments alike. A shows and filters only: it does not change how the status moves. The
+ * Bot sends a person a Discord DM when they are put on A, C or I, and the informed people when the task is done.
+ * Words follow the committee's 2027 RACI chart.
+ */
+export const RACI_ROLES = ['accountable', 'consulted', 'informed'] as const;
+export type RaciRole = (typeof RACI_ROLES)[number];
+export const RACI_LABELS: Record<RaciRole, string> = { accountable: '承認', consulted: '相談', informed: '報告' };
+export const RACI_LETTERS: Record<RaciRole, string> = { accountable: 'A', consulted: 'C', informed: 'I' };
+/** What each role asks of the one on it, in the words the Bot's DM uses too. */
+export const RACI_HINTS: Record<RaciRole, string> = {
+  accountable: '結果を確かめて、最後に責任を持つ人・部署（1 つ）',
+  consulted: '進める前に意見を聞く相手',
+  informed: '決まったことや終わったことを知らせる相手',
+};
+/** How many each role takes (the Bot's RACI_MAX). */
+export const RACI_MAX: Record<RaciRole, number> = { accountable: 1, consulted: 10, informed: 10 };
+/** One entry as sent to the Task API. */
+export type RaciRef = { kind: 'person'; id: string } | { kind: 'department'; key: string };
+/** One entry as the Task API shows it. */
+export type RaciEntry = { kind: 'person'; id: string; displayName: string; active: boolean } | { kind: 'department'; key: string; label: string };
+export type TaskRaci = Record<RaciRole, RaciEntry[]>;
+
+export const raciLabel = (role: RaciRole): string => `${RACI_LABELS[role]}（${RACI_LETTERS[role]}）`;
+export const raciRef = (entry: RaciEntry): RaciRef => (entry.kind === 'person' ? { kind: 'person', id: entry.id } : { kind: 'department', key: entry.key });
+export const raciName = (entry: RaciEntry): string => (entry.kind === 'person' ? entry.displayName : entry.label);
+/** The same entry (a person by ID, a department by key). */
+export const sameRaci = (a: RaciRef, b: RaciRef): boolean => (a.kind === 'person' ? b.kind === 'person' && a.id === b.id : b.kind === 'department' && a.key === b.key);
+/** Whether this person is on the role as a person (a department they belong to is not counted, v1). */
+export const hasRaciPerson = (task: Pick<TaskView, 'raci'>, role: RaciRole, userId: string): boolean =>
+  (task.raci?.[role] ?? []).some((e) => e.kind === 'person' && e.id === userId);
+
 export const TASK_FIELD_LABELS: Record<string, string> = {
   title: 'タイトル',
   description: '説明',
@@ -38,6 +72,9 @@ export const TASK_FIELD_LABELS: Record<string, string> = {
   tags: '部局',
   parentId: '親タスク',
   ...REQUIREMENT_LABELS,
+  accountable: raciLabel('accountable'),
+  consulted: raciLabel('consulted'),
+  informed: raciLabel('informed'),
 };
 
 /**
@@ -105,6 +142,8 @@ export interface TaskView {
    */
   helperIds?: string[];
   helpers?: { id: string; displayName: string; active: boolean }[];
+  /** Approve, consult, inform (RACI, 2026-12-14), each in the order given. Absent from a Task service without them. */
+  raci?: TaskRaci;
 }
 
 /** The assignee or one of the helpers (what "自分の担当" and the assignee filter match). */
