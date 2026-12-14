@@ -70,13 +70,24 @@ export function demoReceiptPng(seed: number): Buffer {
 
 /** A one-page PDF with a few words in Helvetica (ASCII only). */
 export function demoInvoicePdf(lines: string[]): Buffer {
-  const text = lines.map((l, i) => `BT /F1 ${i === 0 ? 20 : 12} Tf 60 ${760 - i * 28} Td (${l.replace(/[()\\]/g, '')}) Tj ET`).join('\n');
+  return demoPagesPdf([lines]);
+}
+
+/**
+ * A PDF of a few pages (2026-12-14: a scan of several receipts, a receipt a page), each with a few words in Helvetica
+ * (ASCII only). Objects: 1 the catalog, 2 the pages, 3 the font, then a page and its words for each page.
+ */
+export function demoPagesPdf(pages: string[][]): Buffer {
+  const texts = pages.map((lines) => lines.map((l, i) => `BT /F1 ${i === 0 ? 20 : 12} Tf 60 ${760 - i * 28} Td (${l.replace(/[()\\]/g, '')}) Tj ET`).join('\n'));
+  const kids = texts.map((_, i) => `${4 + i * 2} 0 R`).join(' ');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${texts.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+    ...texts.flatMap((text, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+      `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+    ]),
   ];
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];

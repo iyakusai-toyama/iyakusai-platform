@@ -4,6 +4,8 @@
 // thumb: a small picture (about 480px) the phone made when the file was put in, for the list; a phone's photo is a
 // few MB: twelve of them took 14 seconds (17 MB) to show the list's first screen on a 10 Mbps line (2026-12-04,
 // measured on the demo). None for a PDF.
+// pages (2026-12-14): a PDF's page count as the server read it (0: cannot be cut here); split_from, split_first and
+// split_last: a file made from those pages of another PDF of the box (ページで分ける; the PDF itself is set aside, kept).
 
 export const FILEBOX_SCHEMA = `
 CREATE TABLE IF NOT EXISTS filebox_items(
@@ -18,6 +20,10 @@ CREATE TABLE IF NOT EXISTS filebox_items(
   thumb BLOB,
   thumb_type TEXT,
   origin_ref TEXT,
+  pages INTEGER,
+  split_from TEXT,
+  split_first INTEGER,
+  split_last INTEGER,
   ignored_at TEXT,
   ignored_by TEXT,
   version INTEGER NOT NULL,

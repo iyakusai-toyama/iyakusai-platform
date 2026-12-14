@@ -302,6 +302,27 @@
 .filebox-facts { margin: 0; }
 .filebox-aside { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 .filebox-aside .hint { margin: 0; }
+/* ページで分ける (2026-12-14): the offer above what is done with a PDF of several pages, and the pages to choose from. */
+.filebox-many-pages { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.filebox-many-pages .link-button { min-height: 44px; display: inline-flex; align-items: center; overflow-wrap: anywhere; }
+.filebox-split-offer { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.filebox-split-offer p { flex: 1 1 24ch; margin: 0; }
+.filebox-split-links { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
+.filebox-split { display: grid; gap: 12px; }
+.filebox-split h3 { margin: 0; font-size: 1.05rem; }
+.filebox-split > .hint, .filebox-split > p { margin: 0; }
+.filebox-split-pages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
+.filebox-split-pages li { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.filebox-split-pages li.joined { border-style: dashed; }
+/* One track of the box's own height, so the picture's max-height resolves and a tall page is shrunk, not cut. */
+.filebox-split-picture { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: 190px; overflow: hidden; border-radius: 4px; background: var(--surface-sunken); }
+.filebox-split-picture img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.filebox-split-picture .hint { margin: 0; }
+.filebox-split-caption { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.filebox-split-part { color: var(--blue); font-weight: 700; }
+.filebox-split-join { display: flex; gap: 6px; align-items: center; min-height: 44px; font-size: 14px; cursor: pointer; }
+.filebox-split-join input { width: 20px; height: 20px; margin: 0; flex: none; }
+.filebox-split-summary { font-weight: 700; }
 @media (max-width: 900px) {
   .filebox-detail-body { grid-template-columns: minmax(0, 1fr); }
   .filebox-preview { position: static; }
@@ -316,5 +337,7 @@
   .filebox-thumb { height: 150px; }
   .filebox-field-row { grid-template-columns: minmax(0, 1fr); }
   .filebox-detail-nav { margin-left: 0; }
+  .filebox-split-pages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .filebox-split-picture { height: 160px; }
 }
 @media (pointer: coarse) { .filebox-drop-hint { display: none; } }

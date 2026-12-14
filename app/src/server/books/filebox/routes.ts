@@ -3,10 +3,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { BOOKS_LIMITS, JOURNAL_ID, receiptName, sniffReceiptType } from '../../../shared/books.js';
 import {
+  checkSplitParts,
   FILEBOX_FEATURE,
   FILEBOX_ID,
   FILEBOX_LIMITS,
   FILEBOX_STATES,
+  pagesLabel,
   validateFileboxFields,
   type FileboxAttachedView,
   type FileboxCandidate,
@@ -14,6 +16,7 @@ import {
   type FileboxFilter,
   type FileboxItemView,
   type FileboxList,
+  type FileboxSplitResponse,
   type FileboxTarget,
 } from '../../../shared/books-filebox.js';
 import type { BooksHistoryView } from '../../../shared/books.js';
@@ -23,6 +26,7 @@ import { bookMode } from '../ledger/mode.js';
 import { LedgerStore } from '../ledger/store.js';
 import { journalViews } from '../views.js';
 import { registerFileboxIngestRoutes } from './ingest-routes.js';
+import { fileboxPdfPages, FileboxPdfError, openFileboxPdf } from './pdf.js';
 import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
@@ -34,6 +38,8 @@ import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } fr
 // - 会計の確定 attaches a file to a journal (版 '1') or a transaction (版 '2'), takes it off again, and sets files
 //   aside (対象外); whoever put a file in may set their own aside too. Nothing is deleted.
 // - A receipt taken off a journal or a transaction on the books' screens goes back to the box (routes.ts).
+// - ページで分ける (2026-12-14): an open PDF of several papers (a scan of a stack of receipts) is cut into files of
+//   its own by whoever may change it, the PDF itself set aside and kept (store.ts split, pdf.ts).
 
 const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; message: string }> = {
   version: { code: 'conflict', message: 'ほかの人がこの証憑を先に変えました。画面を再読み込みしてから、もう一度してください。' },
@@ -45,6 +51,9 @@ const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; messag
   target_voided: { code: 'validation', message: '取り消された仕訳・取引には添付できません。選び直してください。' },
   wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を再読み込みしてから選び直してください。' },
   target_full: { code: 'validation', message: `この仕訳・取引には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を削除するか、別の先を選んでください。` },
+  split: { code: 'conflict', message: 'ページで分けた元の PDF は未処理に戻せません（戻すと同じページが 2 回出ます）。分けてできた証憑を使ってください。' },
+  split_other: { code: 'conflict', message: 'この PDF はほかの人が先にページで分けました。画面を再読み込みしてください。' },
+  split_whole: { code: 'conflict', message: 'ページで分けた元の PDF は帳簿に付けられません。分けてできた証憑を付けてください。' },
 };
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
@@ -72,6 +81,12 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
         return `${s('number')} に添付しました`;
       case 'filebox_detached':
         return `${s('number')} への添付を解除して、未処理に戻しました`;
+      case 'filebox_split': {
+        const n = (k: string) => (typeof h.detail?.[k] === 'number' ? (h.detail[k] as number) : 0);
+        return `ページで ${n('count')} 件に分けました（No.${n('from')}〜No.${n('to')}）`;
+      }
+      case 'filebox_split_from':
+        return `No.${typeof h.detail?.no === 'number' ? h.detail.no : ''} の ${s('pages')} ページから作りました`;
       default:
         return null;
     }
@@ -140,6 +155,9 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     memo: row.memo,
     file: { id: row.receipt_id, name: row.file_name, type: row.file_type, bytes: row.file_bytes },
     thumbUrl: row.thumb_type ? `/api/books/filebox/${row.id}/thumb` : null,
+    pages: row.file_type === 'application/pdf' ? row.pages : null,
+    splitFrom: files.splitFrom(row),
+    splitInto: files.splitInto(row.id),
     uploadedAt: row.created_at,
     uploadedByName: ctx.nameOf(row.created_by),
     attached: attachedOf(row),
@@ -154,14 +172,49 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
   // may write in the box (証憑を入れる or 会計の確定). Only those screens draw it: a viewer's phone does not fetch every PDF.
   const mayFillThumb = (user: User, row: FileboxRow) => row.file_type === 'application/pdf' && row.thumb_type === null && mayOpenFile(user, row) && (ctx.can(user, 'accounting.filebox') || confirms(user));
 
-  const view = (row: FileboxRow, user: User): FileboxItemView => ({
-    ...itemFields(row),
-    canEdit: mayEdit(user, row),
-    canIgnore: row.state === 'open' ? mayEdit(user, row) : row.state === 'ignored' ? confirms(user) || row.created_by === user.id : false,
-    canAttach: confirms(user) && row.state === 'open',
-    canOpenFile: mayOpenFile(user, row),
-    canFillThumb: mayFillThumb(user, row),
-  });
+  /**
+   * An open PDF of 2 to FILEBOX_LIMITS.splitPages pages not cut before, for whoever may change it (who put it in, 会計の
+   * 確定). One cut before is open again only after the app was taken back to a version before 2026-12-14, which lets it
+   * back to 未処理: it is set aside again, not cut twice.
+   */
+  const maySplit = (user: User, row: FileboxRow, cut: boolean) => row.file_type === 'application/pdf' && row.state === 'open' && !cut && row.pages !== null && row.pages >= 2 && row.pages <= FILEBOX_LIMITS.splitPages && mayEdit(user, row);
+
+  const view = (row: FileboxRow, user: User): FileboxItemView => {
+    const fields = itemFields(row);
+    const cut = fields.splitInto.length > 0;
+    return {
+      ...fields,
+      canEdit: mayEdit(user, row),
+      // A PDF cut into files stays 対象外: its pages are on the books as those files.
+      canIgnore: row.state === 'open' ? mayEdit(user, row) : row.state === 'ignored' ? !cut && (confirms(user) || row.created_by === user.id) : false,
+      // Its pages are attached as the files made of them, not the PDF as a whole.
+      canAttach: confirms(user) && row.state === 'open' && !cut,
+      canOpenFile: mayOpenFile(user, row),
+      canFillThumb: mayFillThumb(user, row),
+      canSplit: maySplit(user, row, cut),
+    };
+  };
+
+  /**
+   * The page counts of the PDFs not read yet (put in before 2026-12-14, or by the import API), read now and kept: about
+   * 10 ms a file (the committee's 57 PDFs of 証憑, measured), once each. A file that cannot be read keeps 0.
+   */
+  const withPages = async (rows: FileboxRow[]): Promise<FileboxRow[]> => {
+    let read = false;
+    for (const row of rows) {
+      if (row.file_type !== 'application/pdf' || row.pages !== null) continue;
+      const receipt = store.receipt(row.receipt_id);
+      let pages = 0;
+      try {
+        if (receipt) pages = await fileboxPdfPages(store.receiptFile(receipt));
+      } catch {
+        pages = 0;
+      }
+      files.fillPages(row.id, pages);
+      read = true;
+    }
+    return read ? rows.map((r) => files.item(r.id) ?? r) : rows;
+  };
 
   /** A file this member may see (another member's file is 404 without 会計を見る). */
   const rowOr404 = (id: string, user: User): FileboxRow => {
@@ -182,7 +235,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const last = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(q.page, last);
     return {
-      items: files.list(q.state, (page - 1) * pageSize, pageSize, own).map((r) => view(r, user)),
+      items: (await withPages(files.list(q.state, (page - 1) * pageSize, pageSize, own))).map((r) => view(r, user)),
       counts,
       total,
       page,
@@ -198,9 +251,9 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = viewer(request);
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const q = deps.parse(z.strictObject({ state: filterQuery }), request.query);
-    const row = rowOr404(fileboxId, user);
+    const [row] = await withPages([rowOr404(fileboxId, user)]);
     const around = files.around(fileboxId, q.state as FileboxFilter, onlyOwn(user));
-    return { item: view(row, user), ...around, history: store.history('box', fileboxId).map((h) => ctx.historyView(h)) };
+    return { item: view(row!, user), ...around, history: store.history('box', fileboxId).map((h) => ctx.historyView(h)) };
   });
 
   void app.register(async (scope) => {
@@ -232,7 +285,8 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
         if (!thumbType || thumbType === 'application/pdf' || thumbData.length > FILEBOX_LIMITS.thumbBytes) throw new DomainError('validation', '一覧用の小さい画像が読み取れませんでした。もう一度入力してください。', { field: 'file' });
         thumb = { data: thumbData, type: thumbType };
       }
-      const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock(), thumb));
+      const pages = type === 'application/pdf' ? await fileboxPdfPages(file.data) : null;
+      const row = refusing(() => files.add({ name: receiptName(file.name, type), type, data: file.data }, null, user.id, deps.clock(), thumb, null, pages));
       ctx.changed();
       return reply.code(201).send({ item: view(row, user) });
     });
@@ -312,6 +366,59 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     if (!saved) throw notFound();
     ctx.changed();
     return { item: view(saved, user) };
+  });
+
+  /**
+   * ページで分ける (2026-12-14): an open PDF cut into files of its own, by pages (`parts`: first to last, in page order,
+   * every page once). Who put it in, or 会計の確定. The PDF is read and cut here first (pdf.ts, a few ms for a scan of
+   * 5 receipts), then the files and the rows go in in one transaction (store.ts split); the same parts sent again
+   * answer what was made.
+   */
+  app.post('/api/books/filebox/:fileboxId/split', async (request): Promise<FileboxSplitResponse> => {
+    const user = viewer(request);
+    const { fileboxId } = deps.parse(fileboxParams, request.params);
+    const part = z.strictObject({ first: z.number().int().min(1).max(FILEBOX_LIMITS.splitPages), last: z.number().int().min(1).max(FILEBOX_LIMITS.splitPages) });
+    const body = deps.parse(z.strictObject({ expectedVersion: version, parts: z.array(part).min(2).max(FILEBOX_LIMITS.splitPages) }), request.body);
+    const row = rowOr404(fileboxId, user);
+    if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人がアップロードした証憑をページで分けられるのは「会計の確定」の権限がある人です。');
+    if (row.file_type !== 'application/pdf') throw new DomainError('validation', 'ページで分けられるのは PDF だけです。');
+    const answer = (saved: { row: FileboxRow; parts: FileboxRow[] } | null): FileboxSplitResponse => {
+      if (!saved) throw notFound();
+      return { item: view(saved.row, user), parts: saved.parts.map((p) => view(p, user)) };
+    };
+    // Sent again after it was done: what was made (before the version check, which the first answer moved on).
+    const done = refusing(() => files.splitDone(fileboxId, body.parts));
+    if (done) return answer(done);
+    if (row.version !== body.expectedVersion) throw new DomainError('conflict', REFUSALS.version.message);
+    if (row.state !== 'open') throw new DomainError('conflict', row.state === 'attached' ? 'この証憑は帳簿に添付されています。分けるときは、先に添付を解除して未処理に戻してください。' : REFUSALS.not_open.message);
+    const receipt = store.receipt(row.receipt_id);
+    if (!receipt) throw notFound();
+    let data: Buffer;
+    try {
+      data = store.receiptFile(receipt);
+    } catch {
+      throw new DomainError('not_found', 'PDF のファイルが見つかりません。システム課に連絡してください。');
+    }
+    let cut: Buffer[];
+    let pageCount: number;
+    try {
+      const pdf = await openFileboxPdf(data);
+      pageCount = pdf.pageCount;
+      if (pageCount > FILEBOX_LIMITS.splitPages) throw new FileboxPdfError(`ページで分けられるのは ${FILEBOX_LIMITS.splitPages} ページまでの PDF です。`);
+      if (!checkSplitParts(body.parts, pageCount)) throw new DomainError('validation', `分け方が PDF のページ（1〜${pageCount}）と合いません。画面を再読み込みしてから、もう一度選んでください。`);
+      cut = await pdf.cut(body.parts);
+    } catch (err) {
+      if (err instanceof FileboxPdfError) throw new DomainError('validation', err.message);
+      throw err;
+    }
+    const stem = row.file_name.replace(/\.pdf$/i, '');
+    const parts = body.parts.map((p, i) => {
+      const suffix = `_p${pagesLabel(p).replace('〜', '-')}.pdf`;
+      return { ...p, data: cut[i]!, name: receiptName(`${stem.slice(0, Math.max(1, BOOKS_LIMITS.receiptName - suffix.length))}${suffix}`, 'application/pdf') };
+    });
+    const saved = refusing(() => files.split(fileboxId, body.expectedVersion, parts, user.id, deps.clock()));
+    ctx.changed();
+    return answer(saved);
   });
 
   /**

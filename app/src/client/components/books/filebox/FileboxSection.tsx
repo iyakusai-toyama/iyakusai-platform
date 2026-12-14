@@ -6,6 +6,7 @@ import {
   FILEBOX_KINDS,
   FILEBOX_STATE_LABELS,
   FILEBOX_STATES,
+  pagesLabel,
   type FileboxCandidates,
   type FileboxFields,
   type FileboxFilter,
@@ -23,6 +24,7 @@ import { TxForm } from '../ledger/TxForm';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
 import { fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
+import { SplitPane } from './SplitPane';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
 // a grid of pictures (No., the state, the day, amount and partner). A file opened: its picture on the left, what it is
@@ -130,13 +132,17 @@ function useDrawnThumbs(items: FileboxItemView[] | undefined): Record<string, st
   return drawn;
 }
 
-/** Puts the chosen or dropped files in, one request each, and says how it went per file. */
+/**
+ * Puts the chosen or dropped files in, one request each, and says how it went per file; a PDF of several pages is named
+ * (2026-12-14), as it may hold several receipts to cut into files of their own (ページで分ける).
+ */
 function useUpload(onDone: (first: FileboxItemView | null) => void) {
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
-  const [result, setResult] = useState<{ added: number; failed: { name: string; message: string }[] } | null>(null);
+  const [result, setResult] = useState<{ added: number; failed: { name: string; message: string }[]; manyPages: FileboxItemView[] } | null>(null);
   const send = async (files: File[]) => {
     if (files.length === 0 || busy) return;
     const failed: { name: string; message: string }[] = [];
+    const manyPages: FileboxItemView[] = [];
     let added = 0;
     let first: FileboxItemView | null = null;
     setResult(null);
@@ -159,15 +165,18 @@ function useUpload(onDone: (first: FileboxItemView | null) => void) {
         const res = await apiForm<{ item: FileboxItemView }>('/api/books/filebox', form);
         first ??= res.item;
         added += 1;
+        if (res.item.canSplit) manyPages.push(res.item);
       } catch (err) {
         failed.push({ name: f.name, message: failureOf(err).message });
       }
     }
     setBusy(null);
-    setResult({ added, failed });
+    setResult({ added, failed, manyPages });
     onDone(first);
   };
-  return { busy, result, send, clear: () => setResult(null) };
+  /** A PDF named as several pages, once it is opened from the message: it is being seen to, no longer listed there. */
+  const seen = (id: string) => setResult((r) => (r ? { ...r, manyPages: r.manyPages.filter((i) => i.id !== id) } : r));
+  return { busy, result, send, seen, clear: () => setResult(null) };
 }
 
 export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () => void }) {
@@ -298,6 +307,27 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           )}
         </div>
       )}
+      {upload.result && upload.result.manyPages.length > 0 && (
+        <div className="status filebox-many-pages" role="status" data-testid="filebox-many-pages">
+          <p>複数ページの PDF があります。別々のレシートが 1 ページずつ入っているなら、開いて「ページで分ける」を押してください。</p>
+          <ul>
+            {upload.result.manyPages.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    upload.seen(item.id);
+                    setOpenId(item.id);
+                  }}
+                >
+                  No.{item.no}（{item.file.name}・{item.pages} ページ）を開く
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -337,7 +367,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
               const shown = shownOf(item);
               return (
                 <li key={item.id}>
-                  <button type="button" className="filebox-card" onClick={() => setOpenId(item.id)} data-testid="filebox-card" aria-label={`No.${item.no} ${FILEBOX_STATE_LABELS[item.state]} ${summaryOf(item)}${shown.memo ? ` ${shown.memo}` : ''}を開く`}>
+                  <button type="button" className="filebox-card" onClick={() => setOpenId(item.id)} data-testid="filebox-card" aria-label={`No.${item.no} ${FILEBOX_STATE_LABELS[item.state]} ${summaryOf(item)}${shown.memo ? ` ${shown.memo}` : ''}${item.pages !== null && item.pages >= 2 ? ` ${item.pages} ページの PDF` : ''}を開く`}>
                     <span className="filebox-card-top">
                       <span className="filebox-no">No.{item.no}</span>
                       <StateBadge item={item} />
@@ -367,6 +397,12 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
                         </span>
                       )}
                       {item.attached && <span className="hint">{item.attached.number} に添付</span>}
+                      {item.splitFrom && (
+                        <span className="hint">
+                          No.{item.splitFrom.no} の {pagesLabel(item.splitFrom)} ページ
+                        </span>
+                      )}
+                      {item.splitInto.length > 0 && <span className="hint">ページで {item.splitInto.length} 件に分けた元の PDF</span>}
                     </span>
                   </button>
                 </li>
@@ -431,6 +467,8 @@ function FileboxDetail({
   // What was just done, kept here: the panel below is drawn afresh with the saved version.
   const [notice, setNotice] = useState<string | null>(arrived);
   const [busy, setBusy] = useState(false);
+  // ページで分ける: choosing how to cut this PDF, in place of what is done with it.
+  const [splitting, setSplitting] = useState(false);
   const d = detail.data;
 
   const run = async (fn: () => Promise<{ item: FileboxItemView }>, after?: (item: FileboxItemView) => void) => {
@@ -552,7 +590,35 @@ function FileboxDetail({
               )}
             </div>
           )}
-          {item.state === 'ignored' && (
+          {item.splitFrom && (
+            <div className="filebox-attached" data-testid="filebox-split-from">
+              <p>
+                No.{item.splitFrom.no} の PDF の {pagesLabel(item.splitFrom)} ページから作った証憑です。
+              </p>
+              <button type="button" className="secondary" onClick={() => onOpen(item.splitFrom!.id)}>
+                元の PDF（No.{item.splitFrom.no}）を開く
+              </button>
+            </div>
+          )}
+          {item.splitInto.length > 0 && (
+            <div className="filebox-attached" data-testid="filebox-split-into">
+              <p>
+                {item.state === 'ignored'
+                  ? `${item.ignoredByName ?? ''}さんがページで ${item.splitInto.length} 件に分けたため、この PDF は対象外にしています。分けてできた証憑を帳簿に付けてください。`
+                  : `この PDF はページで ${item.splitInto.length} 件に分けてあります。同じページが帳簿に 2 回付かないよう、この PDF は「対象外にする」を押してください。`}
+              </p>
+              <ul className="filebox-split-links">
+                {item.splitInto.map((part) => (
+                  <li key={part.id}>
+                    <button type="button" className="secondary" onClick={() => onOpen(part.id)}>
+                      No.{part.no}（{pagesLabel(part)} ページ）
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {item.state === 'ignored' && item.splitInto.length === 0 && (
             <div className="filebox-attached">
               <p>{item.removedFromBooks ? '帳簿の画面で削除されたため、対象外になっています。' : `${item.ignoredByName ?? ''}さんが対象外にしました。`}</p>
               {item.canIgnore && (
@@ -562,30 +628,59 @@ function FileboxDetail({
               )}
             </div>
           )}
-          {item.canAttach && (
-            <div className="filebox-panel-tabs" role="group" aria-label="この証憑でする操作">
-              <button type="button" aria-pressed={shown === 'attach'} onClick={() => setPane('attach')} data-testid="filebox-pane-attach">
-                帳簿に付ける
-              </button>
-              <button type="button" aria-pressed={shown === 'fields'} onClick={() => setPane('fields')} data-testid="filebox-pane-fields">
-                内容
-              </button>
-            </div>
-          )}
-          {shown === 'attach' ? (
-            <AttachPane item={item} busy={busy} onAttach={attach} ledger={me.bookMode === 'ledger'} />
-          ) : (
-            <FieldsForm
-              key={item.version}
+          {splitting && item.canSplit ? (
+            <SplitPane
               item={item}
-              onSaved={() => {
-                setNotice('保存しました。');
-                setRefresh((n) => n + 1);
+              onCancel={() => setSplitting(false)}
+              onDone={(res) => {
+                onChanged();
+                const nos = res.parts.map((p) => p.no);
+                onOpen(res.parts[0]!.id, `No.${item.no} を ${res.parts.length} 件に分けました（No.${Math.min(...nos)}〜No.${Math.max(...nos)}）。1 ページ目から順に開きます。`);
               }}
-              onChanged={onChanged}
             />
+          ) : (
+            <>
+              {isPdf(item) && item.pages === 0 && item.state === 'open' && item.canEdit && (
+                <p className="hint" data-testid="filebox-split-unreadable">
+                  この PDF はページを読み取れないため、ページで分けられません（パスワードや編集の制限が付いた PDF など）。分けるときは、制限を解除して保存し直した PDF をアップロードしてください。
+                </p>
+              )}
+              {item.canSplit && (
+                <div className="filebox-split-offer" data-testid="filebox-split-offer">
+                  <p>
+                    <strong>{item.pages} ページの PDF です。</strong>別々のレシート・請求書が 1 ページずつ入っているなら、ページで分けると 1 件ずつ帳簿に付けられます。
+                  </p>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setSplitting(true)} data-testid="filebox-split-open">
+                    ページで分ける
+                  </button>
+                </div>
+              )}
+              {item.canAttach && (
+                <div className="filebox-panel-tabs" role="group" aria-label="この証憑でする操作">
+                  <button type="button" aria-pressed={shown === 'attach'} onClick={() => setPane('attach')} data-testid="filebox-pane-attach">
+                    帳簿に付ける
+                  </button>
+                  <button type="button" aria-pressed={shown === 'fields'} onClick={() => setPane('fields')} data-testid="filebox-pane-fields">
+                    内容
+                  </button>
+                </div>
+              )}
+              {shown === 'attach' ? (
+                <AttachPane item={item} busy={busy} onAttach={attach} ledger={me.bookMode === 'ledger'} />
+              ) : (
+                <FieldsForm
+                  key={item.version}
+                  item={item}
+                  onSaved={() => {
+                    setNotice('保存しました。');
+                    setRefresh((n) => n + 1);
+                  }}
+                  onChanged={onChanged}
+                />
+              )}
+            </>
           )}
-          {item.state === 'open' && item.canIgnore && (
+          {!splitting && item.state === 'open' && item.canIgnore && (
             <div className="filebox-aside">
               <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/ignore`, { expectedVersion: item.version }), () => moveOn(`No.${item.no} を対象外にしました。`))} data-testid="filebox-ignore">
                 対象外にする

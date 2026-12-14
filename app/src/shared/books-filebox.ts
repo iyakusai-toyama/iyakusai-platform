@@ -30,7 +30,43 @@ export const FILEBOX_LIMITS = {
   /** The candidates offered to attach to. */
   candidates: 20,
   query: 60,
+  /** A PDF of at most this many pages can be cut into files of its own (ページで分ける, 2026-12-14). */
+  splitPages: 50,
+  /**
+   * The files cut from one PDF, together (held in memory before they are written). A font or picture shared by the
+   * pages is copied into each file, so they can come to more than the PDF (a 4-page PDF of 592 KB: 1.5 MB, measured).
+   */
+  splitBytes: 40 * 1024 * 1024,
 } as const;
+
+/** Pages first to last (from 1) of a PDF, made into a file of its own (ページで分ける). */
+export interface FileboxSplitPart {
+  first: number;
+  last: number;
+}
+
+/** A file made from pages of another PDF, or one of the files a PDF was cut into: its number and its pages. */
+export interface FileboxSplitLink extends FileboxSplitPart {
+  id: string;
+  no: number;
+}
+
+/** "3" or "3〜4" (ページ). */
+export const pagesLabel = (p: FileboxSplitPart) => (p.first === p.last ? String(p.first) : `${p.first}〜${p.last}`);
+
+/**
+ * The parts a PDF of `pageCount` pages is cut into, as asked: at least two, in page order, every page in exactly one
+ * part (nothing is left out, so no page of a paper is lost). Null when they are not.
+ */
+export function checkSplitParts(parts: FileboxSplitPart[], pageCount: number): FileboxSplitPart[] | null {
+  if (parts.length < 2 || pageCount > FILEBOX_LIMITS.splitPages) return null;
+  let next = 1;
+  for (const p of parts) {
+    if (!Number.isInteger(p.first) || !Number.isInteger(p.last) || p.first !== next || p.last < p.first) return null;
+    next = p.last + 1;
+  }
+  return next === pageCount + 1 ? parts : null;
+}
 
 /** What a person writes about a file (all optional: it can be put in first and described later). */
 export interface FileboxFields {
@@ -69,6 +105,15 @@ export interface FileboxItemView extends FileboxFields {
    * the list shows a photo itself, or the PDF mark.
    */
   thumbUrl: string | null;
+  /**
+   * The pages of a PDF (2026-12-14), when the server has read it: 0 when it cannot be cut here (unreadable, protected),
+   * null for a photo or a PDF not read yet (opening it reads it).
+   */
+  pages: number | null;
+  /** Made from these pages of another PDF of the box (ページで分ける). */
+  splitFrom: FileboxSplitLink | null;
+  /** The files this PDF was cut into, in page order (then it is 対象外, kept as it was). */
+  splitInto: FileboxSplitLink[];
   uploadedAt: string;
   uploadedByName: string;
   attached: FileboxAttachedView | null;
@@ -82,7 +127,15 @@ export interface FileboxItemView extends FileboxFields {
   canOpenFile: boolean;
   /** A PDF without its small picture, that this member's screen draws and fills in (PUT …/thumb). */
   canFillThumb: boolean;
+  /** An open PDF of 2 to FILEBOX_LIMITS.splitPages pages that this member may cut into files of its own. */
+  canSplit: boolean;
   version: number;
+}
+
+/** The answer of ページで分ける: the PDF (now 対象外) and the files made of it, in page order. */
+export interface FileboxSplitResponse {
+  item: FileboxItemView;
+  parts: FileboxItemView[];
 }
 
 export interface FileboxList {
