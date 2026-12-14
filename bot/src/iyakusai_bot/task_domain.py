@@ -32,7 +32,15 @@ REQUIREMENT_LABELS = {
     "open_questions": "不明点",
 }
 TEXT_FIELDS = ("description",) + REQUIREMENT_FIELDS
-TASK_FIELDS = ("title", "description", "assignee_id", "helpers", "deadline", "status", "tags", "parent") + REQUIREMENT_FIELDS
+# RACI(2026-12-14 委員長決定)。実行(R)は今までの主担当・副担当のまま。承認(A)・相談(C)・報告(I)に
+# 人と部署を付ける。A は 1 つ(人か部署)、C・I は人と部署を混ぜて複数。A は表示と絞り込みだけで、状態の
+# 変え方は変えない。定義は委員会の 2027 年度の RACI チャートの凡例(R=実行・A=最終承認・C=事前の相談・I=報告)。
+RACI_FIELDS = ("accountable", "consulted", "informed")
+RACI_LABELS = {"accountable": "承認", "consulted": "相談", "informed": "報告"}
+RACI_LETTERS = {"accountable": "A", "consulted": "C", "informed": "I"}
+RACI_MAX = {"accountable": 1, "consulted": 10, "informed": 10}
+TASK_FIELDS = ("title", "description", "assignee_id", "helpers", "deadline", "status", "tags", "parent") \
+    + REQUIREMENT_FIELDS + RACI_FIELDS
 FIELD_LABELS = {
     "title": "タイトル",
     "description": "説明",
@@ -43,6 +51,7 @@ FIELD_LABELS = {
     "tags": "部局",
     "parent": "親タスク",
     **REQUIREMENT_LABELS,
+    **{f: f"{RACI_LABELS[f]}（{RACI_LETTERS[f]}）" for f in RACI_FIELDS},
 }
 
 # 部局タグ。タスクはチャンネルではなく部局に属し、複数の部局に付けてよい。
@@ -223,6 +232,61 @@ def clean_helpers(value: object) -> tuple[int, ...]:
     return tuple(out)
 
 
+def clean_raci(field: str, value: object) -> tuple[tuple[str, int | str], ...]:
+    """承認・相談・報告の組(2026-12-14)。要素は ("user", 委員のユーザー ID) か ("dept", 部局のキー)。
+
+    並びは指定の順(同じものは 1 つに)。空の組は「なし」。部署は表示名でも受け、廃止した部署のキーも受ける
+    (そのタグが付いた古いタスクを編集できるように。部局のタグと同じ)。
+    """
+    label = RACI_LABELS[field]
+    if not isinstance(value, (list, tuple)):
+        raise _invalid(f"{label}の指定が正しくありません")
+    out: list[tuple[str, int | str]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise _invalid(f"{label}の指定が正しくありません")
+        kind, ref = item
+        if kind == "user":
+            if type(ref) is not int or ref <= 0:
+                raise _invalid(f"{label}の人の指定が正しくありません")
+            entry: tuple[str, int | str] = ("user", ref)
+        elif kind == "dept":
+            key = department_key(ref, include_retired=True)
+            if key is None:
+                raise _invalid(f"{label}の部署は {_TAG_CHOICES_TEXT} から選んでください")
+            entry = ("dept", key)
+        else:
+            raise _invalid(f"{label}の指定が正しくありません")
+        if entry not in out:
+            out.append(entry)
+    if len(out) > RACI_MAX[field]:
+        if RACI_MAX[field] == 1:
+            raise _invalid(f"{label}は 1 つ（人か部署）だけです")
+        raise _invalid(f"{label}は {RACI_MAX[field]} つまでです")
+    return tuple(out)
+
+
+def format_raci(entries) -> str | None:
+    """履歴に残す承認・相談・報告の値(人は u:ID、部署は d:キー をカンマでつなぐ)。無ければ None(「なし」)。"""
+    return ",".join(f"u:{ref}" if kind == "user" else f"d:{ref}" for kind, ref in entries) or None
+
+
+def parse_raci(value: str | None) -> tuple[tuple[str, int | str], ...]:
+    """履歴の承認・相談・報告の値を組に戻す。読めない部分は飛ばす。"""
+    out: list[tuple[str, int | str]] = []
+    for part in (value or "").split(","):
+        if part.startswith("u:") and part[2:].isdigit():
+            out.append(("user", int(part[2:])))
+        elif part.startswith("d:") and part[2:]:
+            out.append(("dept", part[2:]))
+    return tuple(out)
+
+
+def raci_user_ids(entries) -> tuple[int, ...]:
+    """組のうちの人(ユーザー ID)だけ。"""
+    return tuple(ref for kind, ref in entries if kind == "user")
+
+
 def check_assignees(assignee_id: int | None, helpers: tuple[int, ...]) -> None:
     """主担当と副担当の組み合わせの規則。副担当は主担当のいるタスクにだけ付き、主担当とは別の人。"""
     if helpers and assignee_id is None:
@@ -322,9 +386,13 @@ class Task:
     parent: int | None = None
     # 副担当のユーザー ID(2026-10-28)。付けた順。主担当(assignee_id)は含まない。
     helpers: tuple[int, ...] = ()
+    # 承認・相談・報告(2026-12-14)。clean_raci の形の組。
+    accountable: tuple[tuple[str, int | str], ...] = ()
+    consulted: tuple[tuple[str, int | str], ...] = ()
+    informed: tuple[tuple[str, int | str], ...] = ()
 
     def is_assigned_to(self, user_id: int) -> bool:
-        """主担当か副担当か。「自分の担当」の絞り込みに使う。"""
+        """主担当か副担当か。「自分の担当」の絞り込みに使う(承認・相談・報告は含めない)。"""
         return self.assignee_id == user_id or user_id in self.helpers
 
 
@@ -394,6 +462,9 @@ def creation_changes(task: Task) -> list[FieldChange]:
     for f in REQUIREMENT_FIELDS:
         if task.requirements[f]:
             changes.append(FieldChange(f, None, task.requirements[f]))
+    for f in RACI_FIELDS:
+        if getattr(task, f):
+            changes.append(FieldChange(f, None, format_raci(getattr(task, f))))
     return changes
 
 
@@ -425,6 +496,8 @@ def clean_changes(changes: dict) -> dict:
             out[key] = clean_assignee(value)
         elif key == "helpers":
             out[key] = clean_helpers(value)
+        elif key in RACI_FIELDS:
+            out[key] = clean_raci(key, value)
     return out
 
 
@@ -469,6 +542,9 @@ def apply_changes(task: Task, changes: dict) -> list[FieldChange]:
     for f in REQUIREMENT_FIELDS:
         if f in changes:
             record(f, task.requirements[f], changes[f])
+    for f in RACI_FIELDS:
+        if f in changes:
+            record(f, format_raci(getattr(task, f)), format_raci(changes[f]))
     if not recorded:
         raise TaskError("NO_CHANGE", "変更点がありません。")
     for name in {c.field for c in recorded}:
@@ -478,6 +554,36 @@ def apply_changes(task: Task, changes: dict) -> list[FieldChange]:
         else:
             setattr(task, name, value)
     return recorded
+
+
+# 知らせ(2026-12-14 委員長決定)。出来事: added=承認・相談・報告に入った / done=報告先のタスクが完了した。
+NOTICE_ADDED = "added"
+NOTICE_DONE = "done"
+
+
+def raci_notices(before: Task | None, after: Task, actor_id: int) -> list[tuple[int, str, str]]:
+    """変更で知らせる相手の一覧。(相手のユーザー ID, 出来事, 役) を決まった順で返す。
+
+    - 承認・相談・報告に新しく入った人(作成のときは入っている人)。役は入った役。
+    - 完了になった(前が完了でなく、後が完了)ときの報告先の人。同じ変更で報告先に入った人には、
+      入った知らせではなく完了の知らせだけを出す。
+    部署は知らせない(v1。人だけ)。操作した本人には出さない(自分で自分を入れても届かない)。
+    """
+    done = before is not None and before.status != "done" and after.status == "done"
+    finishing = set(raci_user_ids(after.informed)) if done else set()
+    out: list[tuple[int, str, str]] = []
+    for f in RACI_FIELDS:
+        old = set(getattr(before, f)) if before is not None else set()
+        for kind, ref in getattr(after, f):
+            if kind != "user" or ("user", ref) in old or ref == actor_id:
+                continue
+            if f == "informed" and ref in finishing:
+                continue
+            out.append((ref, NOTICE_ADDED, f))
+    for ref in raci_user_ids(after.informed):
+        if ref in finishing and ref != actor_id:
+            out.append((ref, NOTICE_DONE, "informed"))
+    return out
 
 
 def fingerprint(kind: str, target: object, payload: object, scope: Scope) -> str:

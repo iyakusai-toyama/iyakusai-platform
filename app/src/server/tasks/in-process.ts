@@ -18,7 +18,7 @@ function operationIdOf(input: Record<string, unknown>): string | undefined {
 }
 
 /**
- * This Task service has no department tags, no parent tasks and no helpers (only the Bot-host Task API
+ * This Task service has no department tags, no parent tasks, no helpers and no RACI (only the Bot-host Task API
  * has); refuse them plainly.
  */
 function refuseTags(input: Record<string, unknown>): void {
@@ -32,6 +32,11 @@ function refuseTags(input: Record<string, unknown>): void {
   }
   if (sent('helperIds')) {
     throw new AppError('VALIDATION', '副担当はこのサーバーのタスク機能では使えません。', { details: [{ path: 'helperIds', message: '使えません' }] });
+  }
+  for (const field of ['accountable', 'consulted', 'informed']) {
+    if (sent(field)) {
+      throw new AppError('VALIDATION', '承認・相談・報告はこのサーバーのタスク機能では使えません。', { details: [{ path: field, message: '使えません' }] });
+    }
   }
 }
 

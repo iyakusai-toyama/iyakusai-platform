@@ -78,12 +78,13 @@ const VIEW_KEY = 'iyakusai.tasks.view';
 const FOLDED_KEY = 'iyakusai.tasks.treeFolded';
 
 // 'calendar' was one of them until 2026-12-07 (now a tab of its own); a browser that kept it opens the plain list.
-export type ListView = 'list' | 'tree' | 'bowtie' | 'people';
+// 'raci' (2026-12-14) is the RACI table; without RACI from the Task API it opens the plain list.
+export type ListView = 'list' | 'tree' | 'bowtie' | 'people' | 'raci';
 
 export function storedView(): ListView {
   try {
     const view = localStorage.getItem(VIEW_KEY);
-    return view === 'tree' || view === 'bowtie' || view === 'people' ? view : 'list';
+    return view === 'tree' || view === 'bowtie' || view === 'people' || view === 'raci' ? view : 'list';
   } catch {
     return 'list';
   }

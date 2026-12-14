@@ -132,6 +132,34 @@ describe('department tags', () => {
     expect(fake.createCalls).toBe(before);
   });
 
+  it('passes RACI (approve, consult, inform) through, people and departments alike', async () => {
+    // 2026-12-14. The Task service checks the people, the departments and how many each role takes.
+    await setup(true);
+    const raci = { accountable: [{ kind: 'department', key: 'planning' }], consulted: [{ kind: 'person', id: 'user-member-a2' }, { kind: 'department', key: 'publicity' }] };
+    const task = await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0401', title: '会場図', ...raci });
+    expect(task.status).toBe(201);
+    expect(fake.lastCreateBody).toMatchObject(raci);
+    expect(task.json.task.raci.consulted).toEqual([
+      { kind: 'person', id: 'user-member-a2', displayName: 'user-member-a2', active: true },
+      { kind: 'department', key: 'publicity', label: '部局publicity' },
+    ]);
+    // Without RACI the create body is as before (no roles), so a retry of an older form matches.
+    await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0402', title: '看板' });
+    expect(Object.keys(fake.lastCreateBody ?? {}).filter((k) => ['accountable', 'consulted', 'informed'].includes(k))).toEqual([]);
+    const changed = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 1, operationId: 'op-tags-0403', changes: { informed: [{ kind: 'person', id: 'user-chair-a' }], consulted: [] } });
+    expect([changed.status, changed.json.task.raci.informed.map((e: { id: string }) => e.id), changed.json.task.raci.consulted]).toEqual([200, ['user-chair-a'], []]);
+    // Approve takes one: the Task service refuses two.
+    const two = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 2, operationId: 'op-tags-0404', changes: { accountable: [{ kind: 'person', id: 'user-member-a1' }, { kind: 'department', key: 'planning' }] } });
+    expect(two.status).toBe(400);
+    // Malformed entries never reach the Task service.
+    const before = fake.createCalls;
+    for (const bad of [[{ kind: 'person', id: 'User A' }], [{ kind: 'department', key: 'Planning' }], [{ kind: 'team', id: 'user-member-a1' }], [{ kind: 'person', id: 'user-member-a1', label: 'x' }], ['user-member-a1'], Array.from({ length: 21 }, () => ({ kind: 'department', key: 'planning' }))]) {
+      expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0405', title: 'x', consulted: bad })).status).toBe(400);
+    }
+    expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0406', title: 'x', responsible: [] })).status).toBe(400);
+    expect(fake.createCalls).toBe(before);
+  });
+
   it('reports a Task service without the all-department read as a definitive not found', async () => {
     await setup(false);
     expect((await call('GET', '/api/tasks/all')).status).toBe(404);

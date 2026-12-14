@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  RACI_ROLES,
   REQUIREMENT_FIELDS,
   REQUIREMENT_LABELS,
   TASK_FIELD_LABELS,
@@ -12,6 +13,7 @@ import {
   type TaskHistoryEntry,
   type TaskMember,
   type TaskMutationResponse,
+  type RaciRef,
   type TaskStatus,
   type TaskView,
 } from '../../../shared/tasks';
@@ -21,9 +23,11 @@ import { LoadStatus } from '../LoadStatus';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
 import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentNames, failureText, HelperPicker, newOperationId, sinceText, StatusChip, TagChips, tasksToday, useMembers, without } from './common';
 import { childOrder, openCount, parentChoices } from './nesting';
+import { changedRoles, newPeople, raciDraftOf, type RaciDraft } from './raci';
+import { RaciEditor, RaciFacts } from './TaskRaci';
 import { openChildrenText, TaskStatusButtons } from './TaskStatusButtons';
 
-type Changes = Partial<Record<string, string | string[] | null>>;
+type Changes = Partial<Record<string, string | string[] | null | RaciRef[]>>;
 
 /** The loaded list, for a task's parent and children (2026-10-25). */
 export interface TaskFamily {
@@ -211,6 +215,7 @@ export function TaskDetailPanel({
                   <dd>{task.helpers.map((h) => h.displayName).join('、')}</dd>
                 </div>
               )}
+              <RaciFacts task={task} />
               <div>
                 <dt>期限</dt>
                 <dd className={`due due-${due.tone}`}>
@@ -447,7 +452,7 @@ function TaskFields({
   editable: boolean;
   saving: Record<string, true>;
   failed: Record<string, true>;
-  onSave: (what: string, changes: Changes, label: string) => Promise<void>;
+  onSave: (what: string, changes: Changes, label: string, note?: string) => Promise<void>;
 }) {
   const [title, setTitle] = useState(task.title);
   const [assignee, setAssignee] = useState<string | null>(task.assigneeId);
@@ -463,6 +468,8 @@ function TaskFields({
   const [reqs, setReqs] = useState(task.requirements);
   const [tags, setTags] = useState<string[]>(task.tags ?? []);
   const [parent, setParent] = useState<string | null>(task.parentId ?? null);
+  // RACI (2026-12-14), only from a Task API that has it; the three roles are one draft with one save.
+  const [raci, setRaci] = useState<RaciDraft>(() => raciDraftOf(task));
   // Follow newer server values only where this draft is untouched. A save or a
   // conflict reload must not discard edits to another field.
   const [previous, setPrevious] = useState(task);
@@ -482,6 +489,7 @@ function TaskFields({
     setReqs(nextReqs);
     if (tags.join(',') === (previous.tags ?? []).join(',')) setTags(task.tags ?? []);
     if (parent === (previous.parentId ?? null)) setParent(task.parentId ?? null);
+    if (changedRoles(raci, previous).length === 0) setRaci(raciDraftOf(task));
   }
   // Only the field being saved waits.
   const disabled = (what: string) => !editable || !!saving[what];
@@ -492,6 +500,7 @@ function TaskFields({
     deadline: (deadline || null) !== task.deadline,
     tags: (task.tags ?? []).join(',') !== tags.join(','),
     parent: (task.parentId ?? null) !== parent,
+    raci: task.raci !== undefined && changedRoles(raci, task).length > 0,
     ...Object.fromEntries(REQUIREMENT_FIELDS.map((f) => [f, reqs[f] !== task.requirements[f]])),
   } as Record<string, boolean>;
   const unsaved = [
@@ -500,8 +509,15 @@ function TaskFields({
     dirty.deadline && '期限',
     dirty.tags && '部局',
     dirty.parent && '親タスク',
+    dirty.raci && '関わる人・部署',
     ...REQUIREMENT_FIELDS.map((f) => dirty[f] && REQUIREMENT_LABELS[f]),
   ].filter(Boolean);
+  // Only the roles that changed are sent; the people newly put on a role get the Bot's DM.
+  const saveRaci = () => {
+    const roles = changedRoles(raci, task);
+    const told = newPeople(raci, task, null).length;
+    void onSave('raci', Object.fromEntries(roles.map((r) => [r, raci[r]])), '関わる人・部署', told > 0 ? '新しく入れた人には、Discord で知らせが届きます。' : '');
+  };
   const missing = task.missingRequirements.map((f) => REQUIREMENT_LABELS[f]);
 
   return (
@@ -626,6 +642,25 @@ function TaskFields({
           )}
         </div>
       </section>
+      {task.raci && (
+        <section className="detail-section" aria-label="関わる人・部署">
+          <h3 className="section-label">
+            関わる人・部署<span className="hint">RACI</span>
+          </h3>
+          <Field
+            wide
+            label={null}
+            dirty={dirty.raci!}
+            disabled={disabled('raci')}
+            {...state('raci')}
+            saveLabel="関わる人・部署を保存"
+            onSave={saveRaci}
+            onReset={() => setRaci(raciDraftOf(task))}
+          >
+            <RaciEditor value={raci} onChange={setRaci} members={members} departments={departments} known={RACI_ROLES.flatMap((r) => task.raci![r])} disabled={!editable} />
+          </Field>
+        </section>
+      )}
       <section className="detail-section" aria-label="タスクの内容">
         <h3 className="section-label">
           タスクの内容

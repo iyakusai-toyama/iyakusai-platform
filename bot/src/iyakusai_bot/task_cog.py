@@ -6,7 +6,9 @@
 - 使える場所: 許可 guild の通常テキストチャンネル(どのチャンネルからでも全タスクを扱える)
 - 部局の既定: チャンネル名から推す(「内務部todo」→内務部)。推せなければ指定が必要(一覧は全部局)
 - 担当者: 同じ guild のメンバー(Bot は不可)。主担当 1 人と副担当(2026-10-28。主担当がいるときだけ)
-自動通知・定期処理・公開投稿は行わない(候補の投稿は screening_cog が行う)。
+- 承認・相談・報告(RACI、2026-12-14): 詳細と履歴に出す。付け外しは統合アプリのタスク画面から。
+公開投稿は行わない(候補の投稿は screening_cog が行う)。定期処理は 1 つだけ: 承認・相談・報告の知らせを
+本人に DM で届ける(30 秒ごと・task_notice.py。2026-12-14 委員長決定)。
 """
 
 from __future__ import annotations
@@ -18,14 +20,15 @@ from dataclasses import dataclass
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from . import access_check
 from .task_domain import (
-    ALL_DEPARTMENTS, DEPARTMENTS, FIELD_LABELS, REQUIREMENT_FIELDS, REQUIREMENT_LABELS, STATUS_LABELS, Actor, HistoryEntry,
-    Scope, TaskError, TaskView, department_from_name, format_date_only, format_tags, format_timestamp,
-    parse_helpers,
+    ALL_DEPARTMENTS, DEPARTMENTS, FIELD_LABELS, RACI_FIELDS, RACI_LABELS, RACI_LETTERS, REQUIREMENT_FIELDS,
+    REQUIREMENT_LABELS, STATUS_LABELS, Actor, HistoryEntry, Scope, TaskError, TaskView, department_from_name,
+    format_date_only, format_tags, format_timestamp, parse_helpers, parse_raci,
 )
+from .task_notice import NOTICE_INTERVAL_SEC, deliver_pending
 from .task_store import ANY, Budget, TaskSettings, TaskStore
 
 log = logging.getLogger("iyakusai.tasks")
@@ -102,6 +105,12 @@ def _people(user_ids) -> str:
     return "、".join(_person(u) for u in user_ids)
 
 
+def _raci(entries) -> str:
+    """承認・相談・報告の組を表示にする(人はメンション、部署は名前)。"""
+    return "、".join(_person(ref) if kind == "user" else ALL_DEPARTMENTS.get(ref, (str(ref),))[0]
+                    for kind, ref in entries)
+
+
 def summary_line(view: TaskView) -> str:
     t = view.task
     overdue = "・期限超過" if view.overdue else ""
@@ -117,6 +126,10 @@ def detail_text(view: TaskView, children: list[TaskView] | None = None) -> str:
     lines = [summary_line(view), f"版: {t.version}", f"部局: {format_tags(t.tags)}"]
     if t.helpers:
         lines.append(f"副担当: {_people(t.helpers)}")
+    # 承認・相談・報告(2026-12-14)。付け外しは統合アプリのタスク画面から。
+    for f in RACI_FIELDS:
+        if getattr(t, f, ()):
+            lines.append(f"{RACI_LABELS[f]}（{RACI_LETTERS[f]}）: {_raci(getattr(t, f))}")
     # 親子(2026-10-25)。付け外しは統合アプリのタスク画面から。
     if t.parent is not None:
         lines.append(f"親タスク: #{t.parent}")
@@ -140,6 +153,8 @@ def _change_value(field: str, value: str | None) -> str:
         return _person(int(value))
     if field == "helpers":
         return _people(parse_helpers(value)) or "（なし）"
+    if field in RACI_FIELDS:
+        return _raci(parse_raci(value)) or "（なし）"
     if field == "status":
         return STATUS_LABELS.get(value, value)
     if field == "deadline":
@@ -206,6 +221,31 @@ class TaskCog(commands.Cog):
         self.settings = settings
         self.store = store
         self.timeout = timeout
+
+    # ---- 承認・相談・報告の知らせ(2026-12-14) ----
+
+    async def cog_load(self):
+        if self.store is not None:
+            self.notice_loop.start()
+            log.info("タスクの承認・相談・報告の知らせを %s 秒ごとに届けます", NOTICE_INTERVAL_SEC)
+
+    async def cog_unload(self):
+        self.notice_loop.cancel()
+
+    @tasks.loop(seconds=NOTICE_INTERVAL_SEC)
+    async def notice_loop(self):
+        try:
+            sent = await deliver_pending(self.bot, self.store, self.settings.guild_ids, self._call)
+            if sent:
+                log.info("タスクの知らせを %s 件届けました", sent)
+        except TaskError as error:
+            log.warning("タスクの知らせの送り待ちを読めません: %s", error.code)
+        except Exception as error:  # noqa: BLE001  ループを止めない
+            log.warning("タスクの知らせの処理に失敗: %s", type(error).__name__)
+
+    @notice_loop.before_loop
+    async def _before_notice_loop(self):
+        await self.bot.wait_until_ready()
 
     # ---- 権限 ----
 
