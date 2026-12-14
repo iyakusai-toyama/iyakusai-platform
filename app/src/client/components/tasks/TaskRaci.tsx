@@ -190,7 +190,9 @@ export function RaciTable({
                 </th>
                 {cols.map((c) => (
                   <th key={c.id} scope="col">
-                    {c.label}
+                    <span className="raci-col-label" title={c.label}>
+                      {c.label}
+                    </span>
                   </th>
                 ))}
               </tr>

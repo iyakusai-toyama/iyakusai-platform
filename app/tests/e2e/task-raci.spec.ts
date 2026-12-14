@@ -162,13 +162,51 @@ test('on a phone the table scrolls in its own box and the pickers fit', async ({
   await installWorld(page, { raci: true, helping: true, persona: 'officer' });
   await page.goto('/#/tasks');
   await taskList(page).getByRole('group', { name: '表示の形' }).getByRole('button', { name: 'RACI 表' }).click();
-  await page.getByTestId('task-raci').getByRole('button', { name: '人ごと' }).click();
   const scroll = page.locator('.raci-scroll');
   await expect(scroll).toBeVisible();
+  await scroll.scrollIntoViewIfNeeded();
+  await shot(page, 'table-departments-375');
+  await page.getByTestId('task-raci').getByRole('button', { name: '人ごと' }).click();
+  await scroll.scrollIntoViewIfNeeded();
   const widths = await page.evaluate(() => ({ page: document.scrollingElement!.scrollWidth, view: document.documentElement.clientWidth }));
   expect(widths.page).toBeLessThanOrEqual(widths.view);
   expect(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  // The sticky task column stays compact (~40%) so at least half the box shows RACI columns (4+ visible at 375px).
+  const geometry = await scroll.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const taskCol = el.querySelector('.raci-task-head')!.getBoundingClientRect();
+    const visibleCols = [...el.querySelectorAll('thead th:not(.raci-task-head)')].filter((th) => {
+      const r = th.getBoundingClientRect();
+      return r.left >= taskCol.right - 1 && r.right <= box.right + 1;
+    }).length;
+    return { boxWidth: box.width, taskWidth: taskCol.width, matrixWidth: box.right - taskCol.right, visibleCols };
+  });
+  expect(geometry.matrixWidth).toBeGreaterThanOrEqual(geometry.boxWidth * 0.5);
+  expect(geometry.visibleCols).toBeGreaterThanOrEqual(4);
+  // Scrolling both sideways and down inside .raci-scroll keeps the task column and column headers pinned.
+  const sticky = await scroll.evaluate((el) => {
+    el.scrollLeft = 120;
+    el.scrollTop = 180;
+    const box = el.getBoundingClientRect();
+    const head = el.querySelector('thead th:not(.raci-task-head)')!.getBoundingClientRect();
+    const task = el.querySelector('tbody th.raci-task')!.getBoundingClientRect();
+    return { scrollLeft: el.scrollLeft, scrollTop: el.scrollTop, headTopDelta: Math.abs(head.top - box.top), taskLeftDelta: Math.abs(task.left - box.left) };
+  });
+  expect(sticky.scrollLeft).toBeGreaterThan(0);
+  expect(sticky.scrollTop).toBeGreaterThan(0);
+  expect(sticky.headTopDelta).toBeLessThanOrEqual(2);
+  expect(sticky.taskLeftDelta).toBeLessThanOrEqual(2);
+  await scroll.evaluate((el) => {
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+  });
   await shot(page, 'table-people-375');
+  // Tapping a row opens the detail on a phone, and the back link returns to the RACI table.
+  await page.getByTestId('task-raci').locator('.raci-title').getByText('協賛企業へのお礼状を送る', { exact: true }).click();
+  await expect(page).toHaveURL(/task=T-101/);
+  await expect(detailPane(page)).toBeVisible();
+  await detailPane(page).getByRole('button', { name: '← 一覧に戻る' }).click();
+  await expect(page.getByTestId('task-raci')).toBeVisible();
   await page.goto('/#/tasks?task=T-101');
   const section = raciSection(page);
   await section.scrollIntoViewIfNeeded();
