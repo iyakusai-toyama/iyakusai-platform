@@ -178,7 +178,10 @@ export function SettingsView({
           { key: 'accounting', group: 'grants', label: '会計の権限', body: <AccountingAccessPanel onAvailable={report('accounting')} /> },
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
           // Webサイトの役割 (2026-12-12; named so since 2026-12-16): access administrators with the Discord login; a server from before answers 404.
-          ...(discord ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part] : []),
+          // The demo's full data answers it with synthetic roles (2026-12-16); the basic demo answers 404 and it is never listed.
+          ...(discord || session.demoAuthentication === true
+            ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part]
+            : []),
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
           // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.

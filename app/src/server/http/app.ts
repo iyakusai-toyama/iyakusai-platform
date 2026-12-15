@@ -48,6 +48,7 @@ import { INGEST_PATH } from '../mailbox/ingest.js';
 import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
 import { registerDemoMailSend, type DemoMailSend } from '../demo-extras/mail-send.js';
+import { registerDemoSiteLaunchers } from '../demo-extras/site-launchers.js';
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
 import { registerPwaRoutes } from '../pwa/routes.js';
@@ -155,6 +156,11 @@ export interface AppOptions {
    * on a mail folder of its own, for the synthetic current members; nothing goes out. Absent: those routes do not exist.
    */
   demoMail?: DemoMailSend | null;
+  /**
+   * Demo only, its full data (2026-12-16, demo-extras/site-launchers.ts): the Webサイト tab's answers (its role and the
+   * page in place of WebGenEngine) and 設定 › Webサイト's roles, in memory. Absent: those routes do not exist (404).
+   */
+  demoSite?: boolean;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
   /**
@@ -851,6 +857,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
   // synthetic inbox); the access-only administrator is answered 404 (R13).
   if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
+  if (demo && options.demoSite) registerDemoSiteLaunchers(app, { requireUser, listUsers: () => store.current.users });
   // Festival-day board (2026-11-03, dayof/routes.ts). Members as for the decision register above; temporary staff read the notices marked for them.
   registerDayOfRoutes(app, options.dayof ?? null, {
     viewer: (request) => {

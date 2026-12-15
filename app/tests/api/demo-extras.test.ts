@@ -117,6 +117,17 @@ describe('the demo with its full data', () => {
       expect(features.status, features.body).toBe(200);
       expect(features.json()).toMatchObject({ canEdit: true, line: expect.anything(), minutes: expect.anything() });
       expect((await get(runtime, EDITOR_A, '/api/feature-settings')).status).toBe(404);
+      // The Webサイト tab: synthetic roles, a launcher to the demo's page in place of WebGenEngine, and the roles screen.
+      const site = (await get(runtime, FULL_USER_ID, '/api/oidc/launchers')).json();
+      expect(site).toMatchObject({ role: 'admin', manageRoles: true, mfaEnrolled: true, launchers: [{ url: '/demo/website' }] });
+      expect((await get(runtime, EDITOR_A, '/api/oidc/launchers')).json()).toMatchObject({ role: 'editor', manageRoles: false });
+      expect((await get(runtime, ADMIN, '/api/oidc/launchers')).json()).toMatchObject({ role: null, launchers: [], manageRoles: true });
+      expect((await get(runtime, FULL_USER_ID, '/demo/website')).body).toContain('デモでは、Webサイトの編集画面（WebGenEngine）は開けません');
+      const roles = (await get(runtime, FULL_USER_ID, '/api/oidc/site-roles')).json() as { version: number };
+      const put = await runtime.app.inject({ method: 'PUT', url: '/api/oidc/site-roles', headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${FULL_USER_ID}` }, payload: { account: 'u-viewer-b', role: 'writer', expectedVersion: roles.version } });
+      expect(put.statusCode, put.body).toBe(200);
+      expect((await get(runtime, 'u-viewer-b', '/api/oidc/launchers')).json()).toMatchObject({ role: 'writer' });
+      expect((await get(runtime, EDITOR_A, '/api/oidc/site-roles')).status).toBe(404);
       const line = (await get(runtime, FULL_USER_ID, '/api/line/accounts')).json() as Array<{ access: string }>;
       expect(line.map((a) => a.access)).toEqual(['edit', 'edit', 'edit']);
       expect((await get(runtime, ADMIN, '/api/line/accounts')).json()).toEqual([]);
@@ -146,6 +157,8 @@ describe('the demo with SMM_DEMO_DATA=basic', () => {
       expect(existsSync(join(dir, 'demo-rental'))).toBe(false);
       // The features the full data opens in the demo stay closed.
       expect((await get(runtime, ADMIN, '/api/feature-settings')).status).toBe(404);
+      expect((await get(runtime, ADMIN, '/api/oidc/launchers')).status).toBe(404);
+      expect((await get(runtime, ADMIN, '/demo/website')).status).toBe(404);
     } finally {
       await runtime.app.close();
     }

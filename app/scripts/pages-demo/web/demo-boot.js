@@ -200,9 +200,7 @@
     }
     // カードの読取機（この PC のソフト）には接続しない
     if (isLocalDevice(url) && !isLocalDevice(new URL(window.location.href))) return Promise.reject(new TypeError('公開デモでは読取機に接続しません。'));
-    // The Webサイト tab's lists come through /site-editor/api/ (2026-12-16): answered like /api/.
-    const api = url.pathname.startsWith('/api/') || url.pathname.startsWith('/site-editor/api/');
-    if (url.origin !== window.location.origin || !api) return realFetch(input, init);
+    if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = String((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     return answer(url, method, input, init);
   };
@@ -233,8 +231,8 @@
 
   // /api/ のダウンロードと物品貸出の画面（/rental）は、github.io の直下を指して開けないので止める。GATCHAN（/gatchan/）と
   // 封筒印刷ツール（/envelope/）は、ログインした委員だけに配るもので、公開デモには載せない（2026-11-30）。
-  // Webサイトのエディタ（/site-editor/）と模擬の銀行の画面（/bank/）も、サーバーの画面なので開けない（2026-12-16）。
-  const memberOnly = (pathname) => ['/gatchan', '/envelope', '/site-editor', '/bank'].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // デモの Webサイトの編集画面の代わりのページ（/demo/）と模擬の銀行の画面（/bank/）も、サーバーの画面なので開けない（2026-12-16）。
+  const memberOnly = (pathname) => ['/gatchan', '/envelope', '/demo', '/bank'].some((p) => pathname === p || pathname.startsWith(`${p}/`));
   document.addEventListener(
     'click',
     (event) => {
@@ -244,7 +242,7 @@
       if (url.origin !== window.location.origin) return;
       if (url.pathname.startsWith('/api/') || url.pathname === '/rental' || url.pathname.startsWith('/rental/') || memberOnly(url.pathname)) {
         event.preventDefault();
-        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN・封筒印刷ツール・Webサイトのエディタは使えません。');
+        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN・封筒印刷ツール・Webサイトの編集画面は使えません。');
       }
     },
     true,

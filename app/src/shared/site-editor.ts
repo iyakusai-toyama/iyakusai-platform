@@ -31,11 +31,6 @@ export interface SiteEditorMetaResponse {
   editorUrl: string | null;
   /** Where the published site is seen, for a person who may edit, when the configuration says. */
   siteUrl: string | null;
-  /**
-   * The demo's stand-in for the editor's server (2026-12-16, SMM_DEMO_DATA=full): synthetic lists in the app's process, no
-   * editor's screens. Absent everywhere else.
-   */
-  mock?: true;
 }
 
 /** Who may write (edit) and who may publish: the whole site's rule, or one kind of thing's. */
