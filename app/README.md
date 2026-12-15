@@ -26,7 +26,7 @@ npm start
 ```
 
 <http://127.0.0.1:5178/> を開き、デモ用のペルソナを選びます（パスワードは要りません）。
-タスクと物品貸出も試す方法は [試し方と試験](../docs/getting-started.md) にあります。
+すべての機能を 1 人で試すときは「全権限デモ」を選びます。タスクと物品貸出も合成データ入りで動きます（[試し方と試験](../docs/getting-started.md) §1）。
 インストールなしでブラウザから触れる、保存のできない公開デモ（GitHub Pages）の作り方も同じ文書の §6 にあります。
 
 ## 認証のモード
@@ -52,8 +52,9 @@ npm start
 | `SMM_DATA_FILE` | `data/demo-state.json` | デモの変更を保存する JSON（Git の管理外）。1 プロセス用 |
 | `SMM_LINE_MODE` | `demo`：`mock`、`trusted-proxy`：`off` | LINE の模擬。`off` か `mock` だけ |
 | `SMM_LINE_DATA_FILE` | `demo`：`SMM_DATA_FILE` と同じ場所の `*.line.json` | LINE の模擬の JSON。`trusted-proxy` で `mock` にするときは必須 |
-| `SMM_TASK_DATA_FILE` | なし | 同じプロセスにタスクを置いて試す（合成データ） |
-| `SMM_RENTAL_DATA_DIR` | なし | 物品の台帳と写真の保存先。設定すると物品貸出を使える |
+| `SMM_DEMO_DATA` | `npm start`・`npm run reset-data`：`full` | `demo` だけ。`full` は全権限のペルソナ（全権限デモ）と各機能の追加の合成データを入れ、タスクと物品貸出もデータのフォルダの横（`demo-tasks.json`・`demo-rental/`）で動かす。`basic` は追加なしの今までのデモ（ブラウザの試験はこちら）。ほかのモードでは指定できない |
+| `SMM_TASK_DATA_FILE` | `demo` の `full`：`SMM_DATA_FILE` と同じ場所の `demo-tasks.json`。ほかはなし | 同じプロセスにタスクを置いて試す（合成データ） |
+| `SMM_RENTAL_DATA_DIR` | `demo` の `full`：`SMM_DATA_FILE` と同じ場所の `demo-rental/`。ほかはなし | 物品の台帳と写真の保存先。設定すると物品貸出を使える（空にすると使わない） |
 
 `trusted-proxy` では、次がそろっていないと起動しません（不備があればデータを作らず・上書きせずに終わる）。
 
