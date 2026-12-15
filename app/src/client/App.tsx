@@ -334,7 +334,7 @@ export function App() {
 function AppScreens() {
   const [route, navigate] = useHashRoute();
   const dock = useComposeDock();
-  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft } = dock;
+  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft, drop: dropDock } = dock;
   const [refresh, setRefresh] = useState(0);
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
   // The LINE list alone is read again once a conversation was marked read (2026-11-13): its unread count goes, while
@@ -354,6 +354,12 @@ function AppScreens() {
   // Mock authentication is shown only when the session explicitly confirms demo mode. Trusted-proxy
   // mode is known from the session or a proxy rejection; anything else (loading, 5xx, network) is unknown.
   const demoMode = session.data?.demoAuthentication === true;
+  // The demo's persona switch (2026-12-16, with its sending): the compose window of the persona who left closes, so the
+  // next persona never sees (or saves) it. The demo only: the other modes keep the window as before.
+  const signedOutDemo = demoMode && !user;
+  useEffect(() => {
+    if (signedOutDemo) dropDock();
+  }, [signedOutDemo, dropDock]);
   const accountSession = session.data && 'authMode' in session.data && session.data.authMode === 'account' ? session.data : null;
   const discordSession = session.data && 'authMode' in session.data && session.data.authMode === 'discord' ? session.data : null;
   const proxyMode = !accountSession && !discordSession && (session.data ? session.data.demoAuthentication === false : PROXY_ERRORS.has(session.error?.body?.error ?? ''));
@@ -1473,6 +1479,7 @@ function AppScreens() {
                   onChanged={bump}
                   onResubmit={openResubmit}
                   onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, threadId })}
+                  mock={demoMail}
                 />
               ) : route.threadId ? (
                 <ThreadDetail

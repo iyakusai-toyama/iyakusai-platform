@@ -269,6 +269,7 @@ export function MailApprovalDetailView({
   onChanged,
   onResubmit,
   onOpenThread,
+  mock: mockProp = false,
 }: {
   id: string;
   refresh: number;
@@ -278,6 +279,8 @@ export function MailApprovalDetailView({
   /** The author changes a returned mail in the compose form. */
   onResubmit: (detail: MailApprovalDetail) => void;
   onOpenThread: (threadId: string) => void;
+  /** The demo's sending (2026-12-16), known before the send options load. */
+  mock?: boolean;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -298,7 +301,7 @@ export function MailApprovalDetailView({
   const notFound = loader.error?.status === 404;
   const today = jstDay(new Date());
   // The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信), and it does not open as a thread.
-  const mock = options?.mock === true;
+  const mock = mockProp || options?.mock === true;
 
   const done = (next: MailApprovalDetail, text: string) => {
     setActed(next);

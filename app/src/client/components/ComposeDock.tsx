@@ -39,6 +39,11 @@ export interface ComposeDockControl {
   openDraft: (id: string) => void;
   /** A draft deleted from the drafts list: the window closes if it holds it. */
   forgetDraft: (id: string) => void;
+  /**
+   * Closes the window at once, without saving or asking (2026-12-16): the demo's persona switch, so one persona's mail
+   * is never shown to (or saved as) the next one. What was saved stays in the drafts of the persona who wrote it.
+   */
+  drop: () => void;
   setHost: (host: ComposeDockHost | null) => void;
   /** A mail is being written (the window is open or folded). */
   active: boolean;
@@ -297,6 +302,12 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     setSave({ kind: 'idle' });
     setView('open');
   }, []);
+
+  const drop = useCallback(() => {
+    if (!sessionRef.current) return;
+    end();
+    setNotice(null);
+  }, [end]);
 
   /** Saves what the window holds when it changed; true when it is kept (or there was nothing to keep). */
   const saveNow = useCallback(async (): Promise<boolean> => {
@@ -652,8 +663,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   }, [session]);
 
   const control = useMemo<ComposeDockControl>(
-    () => ({ openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, active: !!session, draftId, draftsTick }),
-    [openNew, openReply, openResubmit, openDraft, forgetDraft, setHost, session, draftId, draftsTick],
+    () => ({ openNew, openReply, openResubmit, openDraft, forgetDraft, drop, setHost, active: !!session, draftId, draftsTick }),
+    [openNew, openReply, openResubmit, openDraft, forgetDraft, drop, setHost, session, draftId, draftsTick],
   );
 
   // Signed out: nothing is shown. Signed in, the window keeps the send options it last had (other tabs do not read them).
