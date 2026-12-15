@@ -100,6 +100,7 @@ export function SettingsView({
   user,
   tasks,
   committeeMail = false,
+  demoMail = false,
   committeeLine = false,
   section = null,
   onSection = () => undefined,
@@ -110,6 +111,8 @@ export function SettingsView({
   tasks: TaskContextResponse | null;
   /** The committee mailbox is configured: its edit grants replace the synthetic access screen. */
   committeeMail?: boolean;
+  /** The demo's sending (2026-12-16, SessionUser.demoMail): the signature, and a line on the grants it cannot change. */
+  demoMail?: boolean;
   /**
    * The committee's official LINE account is open here (2026-10-28): its grants below the mailbox's. Only a hint since
    * 2026-11-30: with it the part is listed at once; without it (the accounts are not loaded while the mail asks for the
@@ -145,7 +148,8 @@ export function SettingsView({
     // Push notifications (2026-12-04): listed once the server says they are on for this person (push.json).
     ...(discord ? [{ key: 'notifications', group: 'self', label: '通知', body: <PushPanel onAvailable={report('notifications')} />, listedWhenKnown: true } as Part] : []),
     // The mail and official LINE signature (2026-11-10): with the committee mailbox only (the panel answers 404 otherwise).
-    ...(committeeMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
+    // The demo's sending (2026-12-16) has its own signatures (the demo's mail folder).
+    ...(committeeMail || demoMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
     // Free/busy (2026-11-20): listed once the server says the feature is on (availability.json), so it never flashes.
     { key: 'availability', group: 'self', label: 'スケジュールの共有', body: <AvailabilityPanel onAvailable={report('availability')} />, listedWhenKnown: true },
     ...(admin
@@ -155,7 +159,18 @@ export function SettingsView({
             key: 'mail',
             group: 'grants',
             label: committeeMail ? 'メールの権限' : '受信箱の権限',
-            body: committeeMail ? <MailAccessPanel /> : <AdminPanel user={user} onChanged={onChanged} demoControls={session.demoAuthentication === true} />,
+            body: committeeMail ? (
+              <MailAccessPanel />
+            ) : (
+              <>
+                {demoMail && (
+                  <p className="hint" data-testid="demo-mail-grants">
+                    デモのメールの送信と校閲（承認）の権限は、最初から入っている分だけです。この画面からは変えられません。
+                  </p>
+                )}
+                <AdminPanel user={user} onChanged={onChanged} demoControls={session.demoAuthentication === true} />
+              </>
+            ),
           },
           ...(committeeMail
             ? [{ key: 'line', group: 'grants', label: '公式LINE の権限', body: <MailAccessPanel variant="line" onAvailable={report('line')} />, listedWhenKnown: !committeeLine } as Part]

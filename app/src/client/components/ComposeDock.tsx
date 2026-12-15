@@ -4,7 +4,7 @@ import type { MailApprovalDetail, MailSendOptions, MailSendResponse } from '../.
 import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
-import { MailCompose, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
+import { MailCompose, MOCK_SENT_NOTE, MOCK_SUBMITTED_NOTE, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 import { signatureTexts, withoutSignature } from './mailDrafts';
 
@@ -613,6 +613,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
 
   const onSent = useCallback(
     (result: MailSendResponse) => {
+      // The demo's sending (2026-12-16): nothing went out, and its mail does not open (it is not one of the inbox's threads).
+      if (optionsRef.current?.mock) {
+        void finish(MOCK_SENT_NOTE, undefined);
+        return;
+      }
       const text = sentNoteText(result);
       void finish(text, result.threadId ? { label: '送信したメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
     },
@@ -622,7 +627,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const onSubmitted = useCallback(
     (detail: MailApprovalDetail) => {
       const resubmitted = !!sessionRef.current?.resubmit;
-      void finish(SUBMITTED_NOTE, { label: '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
+      void finish(optionsRef.current?.mock ? MOCK_SUBMITTED_NOTE : SUBMITTED_NOTE, { label: '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
       if (resubmitted) hostRef.current?.openApproval(detail.id);
     },
     [finish],

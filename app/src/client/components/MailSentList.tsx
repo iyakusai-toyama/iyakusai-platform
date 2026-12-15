@@ -47,7 +47,7 @@ function recipientsText(item: MailSentItem): string {
   return `宛先: ${item.to[0]}${rest > 0 ? ` ほか${rest}` : ''}`;
 }
 
-function SentRow({ item, selected, showMailbox, onOpen }: { item: MailSentItem; selected: boolean; showMailbox: boolean; onOpen: (threadId: string) => void }) {
+function SentRow({ item, selected, showMailbox, onOpen, openable }: { item: MailSentItem; selected: boolean; showMailbox: boolean; onOpen: (threadId: string) => void; openable: boolean }) {
   const meta = (
     <span className="row-meta">
       <span className="senders" title={item.to.join('、')}>
@@ -58,6 +58,22 @@ function SentRow({ item, selected, showMailbox, onOpen }: { item: MailSentItem; 
       {(item.attachments ?? 0) > 0 && <span>添付 {item.attachments}</span>}
     </span>
   );
+  // The demo's 送信箱 (2026-12-16): a 模擬送信 is a record only; its row does not open (the thread is not the inbox's).
+  if (!openable && item.subject !== null) {
+    return (
+      <li className="row thread-row" data-sent-id={item.id}>
+        <div className="row-open thread">
+          <span className="row-line">
+            <span className="subject" title={item.subject}>
+              {item.subject || '（件名なし）'}
+            </span>
+            <span className="date">{fmtListDate(item.at)}</span>
+          </span>
+          {meta}
+        </div>
+      </li>
+    );
+  }
   if (item.threadId && item.subject !== null) {
     return (
       <li className={`row thread-row ${selected ? 'selected' : ''}`}>
@@ -112,8 +128,11 @@ export function MailSentList(props: {
   onChooseMailbox: (mailboxId: string | null) => void;
   onBack: () => void;
   onReauthRequired?: () => void;
+  /** The demo's 送信箱 (2026-12-16): 模擬送信 only; the rows do not open and the list says nothing was sent. */
+  mock?: boolean;
 }) {
   const { mailboxId, refresh } = props;
+  const mock = props.mock === true;
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const [page, setPage] = useState(1);
@@ -202,9 +221,14 @@ export function MailSentList(props: {
       <header className="pane-head">
         <div className="pane-title">
           <h2>送信箱</h2>
-          <span className="pane-sub">委員会のアドレスと委員の個人アドレスから送信したメール</span>
+          <span className="pane-sub">{mock ? '委員会のアドレスから模擬送信したメール' : '委員会のアドレスと委員の個人アドレスから送信したメール'}</span>
         </div>
       </header>
+      {mock && (
+        <p className="status info" role="note" data-testid="sent-mock">
+          デモの送信箱です。ここのメールは実際には送られていません。受信箱のスレッドには加わりません。
+        </p>
+      )}
       <form className="list-tools filters" onSubmit={submit} role="search" aria-label="送信済みメールの検索">
         <div className="search-row">
           <input type="search" className="list-search" aria-label="検索語" placeholder="件名・宛先・本文で検索" value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
@@ -222,7 +246,7 @@ export function MailSentList(props: {
                   {m.name}
                 </option>
               ))}
-              <option value={PERSONAL}>委員の個人アドレス</option>
+              {!mock && <option value={PERSONAL}>委員の個人アドレス</option>}
             </select>
           </label>
           <label>
@@ -285,7 +309,7 @@ export function MailSentList(props: {
           )}
           <ul className="rows-list threads">
             {data.items.map((item) => (
-              <SentRow key={item.id} item={item} selected={!!item.threadId && item.threadId === props.selectedThreadId} showMailbox={!mailboxId && !applied.personal} onOpen={props.onOpenThread} />
+              <SentRow key={item.id} item={item} selected={!!item.threadId && item.threadId === props.selectedThreadId} showMailbox={!mailboxId && !applied.personal} onOpen={props.onOpenThread} openable={!mock} />
             ))}
           </ul>
           {data.total > data.pageSize && (

@@ -77,6 +77,10 @@ export function resubmitDraft(detail: MailApprovalDetail): { initial: ComposeDra
 /** The line shown after an approval was asked for. */
 export const SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると送信されます。';
 
+/** The lines of the demo's sending (2026-12-16, MailSendOptions.mock): nothing goes out. */
+export const MOCK_SENT_NOTE = '模擬送信しました（相手には届いていません）。送信箱に記録しました。';
+export const MOCK_SUBMITTED_NOTE = '承認を依頼しました。校閲者が承認すると模擬送信されます（相手には届きません）。';
+
 /** The line shown after a send: that it went, and whether its reply deadline was kept (the thread and the app use it). */
 export function sentNoteText(result: MailSendResponse): string {
   const base = result.threadDone ? '送信しました。スレッドを「完了」にしました。' : '送信しました。';
@@ -185,6 +189,9 @@ export function MailCompose({
   const from = options.from.find((f) => f.mailboxId === draft.mailboxId) ?? null;
   // From this mailbox the mail is not sent now: a reviewer approves it first.
   const needsApproval = !!resubmit || (options.approvalMailboxIds?.includes(draft.mailboxId) ?? false);
+  // The demo's sending (2026-12-16): nothing goes out, and every line about sending says 模擬送信.
+  const mock = options.mock === true;
+  const sendLabel = mock ? '模擬送信する' : '送信する';
   const fileCount = kept.length + files.length;
   const size = kept.reduce((n, f) => n + f.size, 0) + files.reduce((n, f) => n + f.size, 0);
   const parsed = (values: string[]) => values.flatMap((v) => parseRecipient(v) ?? []);
@@ -373,7 +380,7 @@ export function MailCompose({
         if (badField) setPreview(null);
         // No answer, or a server error other than a refusal the server explained: it may have been sent.
         const unsure = failure.status === 0 || (failure.status >= 500 && !['send_failed', 'send_unavailable'].includes(failure.body?.error ?? ''));
-        const again = needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確認できます（二重には出ません）。' : '届いたかどうかは、もう一度「送信する」を押すと確認できます（二重には送信されません）。';
+        const again = needsApproval ? '依頼できたかどうかは、もう一度「承認を依頼する」を押すと確認できます（二重には出ません）。' : `届いたかどうかは、もう一度「${sendLabel}」を押すと確認できます（二重には送信されません）。`;
         setMessage({ kind: 'error', text: unsure ? `${failure.message} ${again}` : failure.message });
       }
     } finally {
@@ -396,7 +403,13 @@ export function MailCompose({
         <div>
           {!inWindow && <h3 id={`${p}-title`}>{resubmit ? '差し戻されたメールを修正' : TITLES[mode]}</h3>}
           <p className="hint compose-sub">
-            {needsApproval ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます。' : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
+            {mock
+              ? needsApproval
+                ? 'この差出人のメールは、校閲者が承認すると模擬送信されます。'
+                : '委員会のアドレスから模擬送信します。'
+              : needsApproval
+                ? 'この差出人のメールは、校閲者が承認すると委員会のアドレスから送信されます。'
+                : '委員会のアドレスから送信します。送信したメールは、差出人の受信箱に「完了」で残ります。'}
           </p>
         </div>
         {!inWindow && (
@@ -405,6 +418,11 @@ export function MailCompose({
           </button>
         )}
       </div>
+      {mock && (
+        <p className="status info compose-mock" role="note" data-testid="compose-mock">
+          模擬モードです。メールは外部に送られず、送信箱に記録だけ残ります。
+        </p>
+      )}
       {resubmit?.returnComment && (
         <p className="status warning approval-return" role="status" data-testid="compose-return-comment">
           <strong>差し戻しの理由</strong>
@@ -466,7 +484,7 @@ export function MailCompose({
               {errorOf('bcc')}
               {options.bcc && (
                 <p className="field-hint" id={`${p}-bcc-hint`}>
-                  委員会の記録用に {options.bcc} にも BCC で届きます。
+                  {mock ? `実際の運用では、委員会の記録用に ${options.bcc} にも BCC で届きます（デモでは送られません）。` : `委員会の記録用に ${options.bcc} にも BCC で届きます。`}
                 </p>
               )}
               <label htmlFor={`${p}-reply-to`}>返信先（任意）</label>
@@ -522,6 +540,8 @@ export function MailCompose({
             }}
             onRemove={(key, addresses) => editWith(key, (text) => removeRecipients(text, addresses))}
             disabled={busy}
+            // The demo's sending has no labels of received mail to pick from (its inbox is the synthetic one): contacts only.
+            mailLabels={!mock}
           />
           {beforeBot && (
             <p className="status ok compose-bot-used" role="status" ref={usedLine} data-testid="compose-bot-used">
@@ -739,11 +759,15 @@ export function MailCompose({
           <label className="confirm-check">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy || locked} data-testid="compose-confirm" />
             {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
-            {needsApproval ? 'この宛先と内容で、承認を依頼します（校閲者が承認すると送信されます）' : 'この宛先と内容で、委員会のアドレスから送信します'}
+            {needsApproval
+              ? `この宛先と内容で、承認を依頼します（校閲者が承認すると${mock ? '模擬送信' : '送信'}されます）`
+              : mock
+                ? 'この宛先と内容で、模擬送信します（外部には送られません）'
+                : 'この宛先と内容で、委員会のアドレスから送信します'}
           </label>
           <div className="actions">
             <button type="button" onClick={() => void send()} disabled={!confirmed || busy || locked} data-testid="compose-send">
-              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? '送信中…' : '送信する'}
+              {needsApproval ? (busy ? '依頼中…' : '承認を依頼する') : busy ? '送信中…' : sendLabel}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
               編集に戻る
