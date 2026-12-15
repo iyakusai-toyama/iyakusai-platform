@@ -132,7 +132,7 @@ function demoBankConfig(dir: string): BankConfig {
     tokenKey: DEMO_BANK_TOKEN_KEY,
     tokenFile: join(dir, BANK_TOKEN_FILE),
     auditFile: join(dir, BANK_AUDIT_FILE),
-    endpoints: { authorize: DEMO_BANK_AUTHORIZE_PATH, token: `${HOST}/ganb/api/auth/v1/token`, api: `${HOST}/corporation/v1` },
+    endpoints: { authorize: DEMO_BANK_AUTHORIZE_PATH, token: `${HOST}/oauth/token`, api: `${HOST}/api/v1` },
   };
 }
 
@@ -187,17 +187,17 @@ export class DemoBank {
     if (url.origin !== HOST) return json(404, {});
     const method = (init?.method ?? 'GET').toUpperCase();
     const headers = new Headers(init?.headers);
-    if (url.pathname === '/ganb/api/auth/v1/token') return method === 'POST' ? this.#token(headers, typeof init?.body === 'string' ? init.body : '') : json(405, {});
+    if (url.pathname === '/oauth/token') return method === 'POST' ? this.#token(headers, typeof init?.body === 'string' ? init.body : '') : json(405, {});
     if (method !== 'GET') return json(405, {});
     if (!ACCESS_TOKEN.test(headers.get('x-access-token') ?? '')) return json(401, { errorCode: 'unauthorized' });
-    if (url.pathname === '/corporation/v1/accounts') {
+    if (url.pathname === '/api/v1/accounts') {
       return json(200, { accounts: [{ accountId: ACCOUNT_ID, branchName: BRANCH_NAME, accountTypeCode: '01', accountTypeName: '普通預金', accountNumber: null }] });
     }
-    if (url.pathname === '/corporation/v1/accounts/balances') {
+    if (url.pathname === '/api/v1/accounts/balances') {
       const last = this.#rows.at(-1);
       return json(200, { balances: [{ accountId: ACCOUNT_ID, balance: String(last ? last.balanceYen : OPENING_BALANCE) }] });
     }
-    if (url.pathname === '/corporation/v1/accounts/transactions') return this.#transactions(url.searchParams);
+    if (url.pathname === '/api/v1/accounts/transactions') return this.#transactions(url.searchParams);
     return json(404, {});
   }
 

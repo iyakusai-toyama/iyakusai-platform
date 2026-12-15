@@ -1,9 +1,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { loadConfig } from '../../src/server/config.js';
-import { DEMO_BANK_AUTHORIZE_PATH, DEMO_BANK_DIR, DEMO_BANK_TRANSACTIONS } from '../../src/server/demo-extras/bank.js';
+import { DEMO_BANK_AUTHORIZE_PATH, DEMO_BANK_DIR, DEMO_BANK_TRANSACTIONS, openDemoBank } from '../../src/server/demo-extras/bank.js';
 import { FULL_USER_ID } from '../../src/server/demo-extras/context.js';
 import { SESSION_COOKIE } from '../../src/server/http/app.js';
 import { composeServer, type ServerRuntime } from '../../src/server/runtime.js';
@@ -170,6 +171,37 @@ describe('銀行の連携 in the demo with its full data', () => {
       await runtime.app.close();
     }
   }, 60_000);
+});
+
+describe('the mock bank itself', () => {
+  it('uses a code once, renews the token past half its life and reads the statement over its pages', async () => {
+    let t = Date.parse('2026-12-16T01:00:00Z');
+    const bank = openDemoBank(dir, new Date(t).toISOString(), { now: () => t, clock: () => new Date(t).toISOString() });
+    const app = Fastify();
+    bank.registerPages(app);
+    try {
+      const page = await app.inject({ method: 'GET', url: bank.service.start('u-full') });
+      const back = new URLSearchParams(/href="\/bank\/callback\?(code=[^"]+)"/.exec(page.body)![1]!.replaceAll('&amp;', '&'));
+      const grant = { state: back.get('state')!, code: back.get('code')! };
+      await bank.service.complete('u-full', grant);
+      const first = bank.service.status();
+      expect(first).toMatchObject({ state: 'connected', refreshable: true, lastRefreshedAt: null });
+      // The same code again: the state is used up, and the mock bank would refuse the code too.
+      await expect(bank.service.complete('u-full', grant)).rejects.toThrow();
+
+      t += 20 * 86_400_000;
+      const read = await bank.service.statement('u-full', '2026-11-01', '2026-12-16', 3_000);
+      expect(read.transactions).toHaveLength(DEMO_BANK_TRANSACTIONS.length);
+      expect(read.account).toEqual({ branchName: '模擬支店（デモ）', accountTypeName: '普通預金', accountNumberLast4: null });
+      const renewed = bank.service.status();
+      expect(renewed.state).toBe('connected');
+      expect(renewed.lastRefreshedAt).toBe(new Date(t).toISOString());
+      expect(renewed.accessTokenExpiresAt).not.toBe(first.accessTokenExpiresAt);
+      expect(globalFetch).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('銀行の連携 in the basic demo', () => {
