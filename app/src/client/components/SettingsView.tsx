@@ -177,8 +177,8 @@ export function SettingsView({
             : []),
           { key: 'accounting', group: 'grants', label: '会計の権限', body: <AccountingAccessPanel onAvailable={report('accounting')} /> },
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
-          // Webサイト（次の版）の役割 (2026-12-12): access administrators with the Discord login; a server from before answers 404.
-          ...(discord ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト（次の版）', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part] : []),
+          // Webサイトの役割 (2026-12-12; named so since 2026-12-16): access administrators with the Discord login; a server from before answers 404.
+          ...(discord ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part] : []),
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
           // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.

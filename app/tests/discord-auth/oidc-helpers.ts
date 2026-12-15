@@ -87,7 +87,7 @@ export { CHAIR, MEMBER, PASSWORD };
 
 /** A stored client as the registry takes it back (without who saved it, and when). */
 export function asInput(c: StoredClient): Omit<StoredClient, 'updatedAt' | 'updatedBy'> {
-  return { id: c.id, name: c.name, redirectUris: c.redirectUris, roles: c.roles, roleClaim: c.roleClaim, roleValues: c.roleValues, enabled: c.enabled, skipConsent: c.skipConsent, launchUrl: c.launchUrl };
+  return { id: c.id, name: c.name, redirectUris: c.redirectUris, roles: c.roles, roleClaim: c.roleClaim, roleValues: c.roleValues, enabled: c.enabled, skipConsent: c.skipConsent, launchUrl: c.launchUrl, siteUrl: c.siteUrl };
 }
 
 export const LAUNCH = 'https://cms.example.invalid/editor/login.html#external=start';

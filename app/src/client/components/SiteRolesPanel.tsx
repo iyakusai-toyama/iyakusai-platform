@@ -6,7 +6,7 @@ import { LoadStatus } from './LoadStatus';
 import './mfa.css';
 
 /**
- * The website's roles (次の版, 2026-12-12): 管理者・編集者・書き手 per member, given by access administrators. The
+ * The website's roles (2026-12-12; WebGenEngine's, iyakusai.com since 2026-12-16): 管理者・編集者・書き手 per member, given by access administrators. The
  * website's editor reads the role at each sign-in through this app (a member without one is refused there). The
  * website of 2026 keeps its own list (書ける人・公開できる人), not this one.
  */
@@ -48,14 +48,14 @@ export function SiteRolesPanel({ onAvailable }: { onAvailable?: (ok: boolean) =>
   const shown = filter === 'given' ? people.filter((p) => p.role) : people;
   return (
     <section className="site-roles" aria-labelledby="site-roles-title" data-testid="site-roles">
-      <h3 id="site-roles-title">Webサイト（次の版）の役割</h3>
-      <p>次の版の Web サイトの編集画面に、統合システムのアカウントで入れる人と役割を決めます。入るときは 2段階認証が必要です。</p>
+      <h3 id="site-roles-title">Webサイトの役割</h3>
+      <p>Webサイトの編集画面（WebGenEngine）に、統合システムのアカウントで入れる人と役割を決めます。入るときは 2段階認証が必要です。</p>
       <ul className="hint">
         <li>管理者：編集画面の設定と利用者を管理し、公開もできる</li>
         <li>編集者：記事やページを書いて公開できる</li>
         <li>書き手：記事やページを書き、公開を依頼する</li>
       </ul>
-      <p className="hint">2026 年版のサイトの「書ける人・公開できる人」とは別の一覧です。役割を外しても、編集画面にログイン中の人はそのセッションが切れるまで入れます（すぐ止めたいときは、編集画面の管理者が利用者を無効にしてください）。</p>
+      <p className="hint">役割を外しても、編集画面にログイン中の人はそのセッションが切れるまで入れます（すぐ止めたいときは、編集画面の管理者が利用者を無効にしてください）。</p>
       <LoadStatus loader={data} what="Web サイトの役割" />
       {data.data && (
         <>

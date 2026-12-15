@@ -1,5 +1,7 @@
 # Webサイトの編集（ブログ）
 
+> **2026-12-16 から**：iyakusai.com は単独の WebGenEngine（委員はアプリのアカウントでログイン。[app/docs/oidc.md](../app/docs/oidc.md)）で編集しています。アプリの「Webサイト」タブは作り直し、WebGenEngine とサイトを開くボタン・自分の役割と 2段階認証の要否・短い使い方・（権限設定者には）役割の人数と設定への入口だけを出します（[app/docs/oidc.md](../app/docs/oidc.md) の「Webサイト」タブ）。この文書の、タブの記事とページの一覧・エディション・書ける人と公開できる人の画面の説明は、それより前のものです（画面からは外した）。中継のサーバー側（`/site-editor/`・`/api/site-editor/*`・`site-editor.json`）は、古い WGE を片付けるまで残します。
+
 委員会の公開サイトのブログを、統合アプリのログインと権限の内側から書いて公開する仕組みです（2026-11-23）。編集画面と保存には [WebGenEngine](https://github.com/MasterMk2/WebGenEngine)（WGE。MIT ライセンス）を使います。WGE の側の仕組みは、WGE の `docs/design/server.md` §6 と `docs/design/blog.md` にあります。
 
 ## 1. 構成

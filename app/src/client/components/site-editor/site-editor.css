@@ -1,173 +1,25 @@
-/* The Webサイト tab (2026-11-23): the site's pages (2026-12-03) and the blog's posts, and who may write and who may
-   publish. The app's own parts (buttons, chips, status lines); no new colours. */
+/* The Webサイト tab (2026-11-23; rebuilt 2026-12-16): the buttons that open WebGenEngine and the site, this member's role
+   and what stands in the way, a short guide, and for access administrators the roles. The app's own parts (buttons,
+   status lines); no new colours. */
 .main.site-main { width: 100%; max-width: 1020px; margin: 0 auto; }
 .site-panel { display: grid; gap: 10px; min-width: 0; }
 .site-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .site-title { margin: 0; font-size: 20px; }
 .site-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .site-head-actions .button { min-height: 44px; display: inline-flex; align-items: center; }
-/* Which edition of the site the tab works on (2026-12-04): this year's, next year's being prepared, a past one. */
-.site-editions .filter-chip { min-height: 44px; padding: 4px 14px; }
-.site-editions .filter-chip[aria-pressed='true'] .option-count { color: var(--on-fill-muted); }
-.site-edition-note { margin: 0; }
+.site-panel > .hint { margin: 0; }
 
-.site-posts h3 { margin: 4px 0 6px; display: flex; align-items: baseline; gap: 10px; }
-.site-count { color: var(--muted); font-size: 14px; font-weight: 400; }
-.site-post-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.site-post { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px 12px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
-/* 削除・元に戻す: always the last column, so the buttons line up whether a row has a state chip or not. */
-.site-post > button { grid-column: -2 / -1; justify-self: end; min-height: 36px; }
-.site-post-delete { color: var(--red); }
-/* 非公開に戻す asks in its row, across the whole row, before anything changes on the site. */
-.site-post-confirm { grid-column: 1 / -1; margin: 4px 0; }
-.site-post-confirm p { margin: 0 0 8px; }
-.site-post-confirm button { min-height: 36px; }
-.site-posts > .status button { margin-left: 8px; }
-.site-trash { margin-top: 8px; }
-.site-trash summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
-.site-post-title { display: flex; align-items: center; min-height: 44px; font-weight: 700; overflow-wrap: anywhere; }
-.site-post-date { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.chip.site-chip-live { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-line); padding: 0 7px; white-space: nowrap; }
-.chip.site-chip-draft { background: var(--neutral-bg); color: var(--ink); border: 1px solid var(--field); padding: 0 7px; white-space: nowrap; }
-/* The site's pages (2026-12-03): the rows of the posts, with where each is written for the date and its translations in
-   the last column. */
-.site-pages { margin-bottom: 8px; }
-.site-page-path { font-variant-numeric: normal; }
-.site-page-langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; min-width: 0; }
-.site-page-langs a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
-.site-page-lang-note { display: inline-block; margin-left: 2px; color: var(--muted); font-size: 14px; font-weight: 400; }
-@media (max-width: 560px) {
-  /* A phone: the title on its own line, the date and the state under it. */
-  .site-post { grid-template-columns: auto auto 1fr; }
-  .site-post-title { grid-column: 1 / -1; min-height: 36px; }
-  .site-post .chip { justify-self: start; }
-  .site-page-langs { grid-column: 1 / -1; justify-content: flex-start; }
-  .site-page-langs a { white-space: normal; }
-}
+/* Each part below the head: a heading and its lines, divided by a rule (no cards). */
+.site-section { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+.site-section h3 { margin: 0 0 6px; font-size: 16px; color: var(--navy); }
+.site-section p { margin: 4px 0; }
+.site-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 6px; }
+.site-section-head h3 { margin: 0; }
+.site-section-head .button { min-height: 44px; display: inline-flex; align-items: center; }
+.site-help { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
 
-.site-access {
-  margin-top: 20px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+@media (max-width: 640px) {
+  /* On a phone the buttons take the whole width, one under another: easy to press, nothing pushed out of the screen. */
+  .site-head-actions { width: 100%; flex-direction: column; }
+  .site-head-actions .button { justify-content: center; }
 }
-.site-access h3 {
-  margin: 0 0 4px;
-}
-.site-access-group {
-  margin: 12px 0 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.site-access-group legend {
-  padding: 0;
-  margin-bottom: 6px;
-  font-weight: 700;
-}
-.site-access-sub {
-  margin: 8px 0 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.site-access-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.site-access-chips .status-option {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.site-access-chips .status-option input[type='radio'] {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-}
-.site-access-filter {
-  display: grid;
-  gap: 4px;
-  margin-top: 12px;
-  max-width: 24em;
-}
-.site-access-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-/* 範囲ごとに分ける (2026-11-30): one row per kind of thing — its name, its rule in a few words, and the buttons; a
-   kind's own choosers open under its row. */
-.site-scopes {
-  margin-top: 16px;
-}
-.site-scopes h4 {
-  margin: 0 0 4px;
-  font-size: 16px;
-}
-.site-scope-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  border-top: 1px solid var(--line);
-}
-.site-scope {
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--line);
-}
-.site-scope-head {
-  display: grid;
-  grid-template-columns: minmax(10em, 14em) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 12px;
-}
-.site-scope-name {
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-.site-scope-gone {
-  margin-left: 4px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 400;
-}
-.site-scope-rule {
-  color: var(--muted);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.site-scope-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.site-scope-actions button {
-  min-height: 36px;
-}
-.site-scope-fields {
-  padding: 4px 0 8px 12px;
-  border-left: 3px solid var(--line);
-  margin: 6px 0 4px;
-}
-.site-scopes > .status button {
-  margin-left: 8px;
-}
-@media (max-width: 560px) {
-  /* A phone: the name and the rule on their own lines, the buttons under them. */
-  .site-scope-head {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .site-scope-actions {
-    justify-content: flex-start;
-  }
-}
-
-/* 年のサイトの管理 (2026-12-05; since 2026-12-07 only the way in to the editor's screen of the years' sites, where their
-   theme, data types and fonts are opened too). */
-.site-manage { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
-.site-manage h3 { margin: 0 0 4px; }
-.site-manage-open { margin: 8px 0; }
-/* As the tab's own buttons at its head: large enough for a finger. */
-.site-manage-open .button { min-height: 44px; display: inline-flex; align-items: center; }

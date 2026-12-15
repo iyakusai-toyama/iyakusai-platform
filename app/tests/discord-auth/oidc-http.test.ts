@@ -9,7 +9,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { createOidcRuntime } from '../../src/server/oidc/runtime.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { makeSetters } from './helpers.js';
-import { basic, CHAIR, freshMember, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
+import { asInput, basic, CHAIR, freshMember, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
 // The provider over HTTP on loopback (2026-12-12): the public parts, the consent page's calls, the token endpoint through
 // the gate without a browser Origin, and who may register clients and give the website's roles. Synthetic data only.
@@ -219,7 +219,7 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${fresh.sessionToken}`, headers: { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } })).headers.location).toMatch(consentPage);
   });
 
-  it('lists the sites to open for a member with the role, and none for the others or while the provider is off', async () => {
+  it('lists the sites to open for a member with the role, and none for the others or while the provider is off; says the role, the second factor and the ways on', async () => {
     const { w } = await build({
       prepare: (w) => {
         ownSite(w, { skipConsent: false });
@@ -232,9 +232,14 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     expect((await call('GET', '/api/oidc/launchers')).status).toBe(401);
     const listed = await call('GET', '/api/oidc/launchers', { cookie: member });
     expect(listed.headers['cache-control']).toBe('no-store');
-    expect(listed.json).toEqual({ launchers: [{ id: 'cms', name: 'サイトの編集', url: LAUNCH }] });
+    // The tab (2026-12-16): a writer without a second factor, neither giving roles nor registering sites.
+    expect(listed.json).toEqual({ launchers: [{ id: 'cms', name: 'サイトの編集', url: LAUNCH, siteUrl: null }], role: 'writer', mfaEnrolled: false, manageRoles: false, registerSites: false });
+    // With a second factor, the same member is told so.
+    const fresh = await freshMember(w);
+    expect((await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${fresh.sessionToken}` })).json).toMatchObject({ role: 'writer', mfaEnrolled: true });
+    // The chair: no role and no site, but the master gives roles and registers sites (the tab is there for them).
     const chair = `__Host-iy_session=${(await w.ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
-    expect((await call('GET', '/api/oidc/launchers', { cookie: chair })).json).toEqual({ launchers: [] });
+    expect((await call('GET', '/api/oidc/launchers', { cookie: chair })).json).toEqual({ launchers: [], role: null, mfaEnrolled: false, manageRoles: true, registerSites: true });
     await app.close();
     const off = await build({
       provider: false,
@@ -243,7 +248,20 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
         w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
       },
     });
-    expect((await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${off.w.member.sessionToken}` })).json).toEqual({ launchers: [] });
+    // The role is still said while the provider is off: the tab says there is no site to open yet.
+    expect((await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${off.w.member.sessionToken}` })).json).toMatchObject({ launchers: [], role: 'writer' });
+  });
+
+  it('gives the site\'s public address with its button (2026-12-16)', async () => {
+    const { w } = await build({
+      prepare: (w) => {
+        const cms = w.clients.current().clients.find((c) => c.id === 'cms')!;
+        w.clients.save({ ...asInput(cms), skipConsent: true, launchUrl: LAUNCH, siteUrl: 'https://site.example.invalid/' }, CHAIR, 'now', w.clients.current().version);
+        w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+      },
+    });
+    const listed = await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${w.member.sessionToken}` });
+    expect(listed.json.launchers).toEqual([{ id: 'cms', name: 'サイトの編集', url: LAUNCH, siteUrl: 'https://site.example.invalid/' }]);
   });
 
   it('saves and lists both parts for a master, and refuses them on a client without roles', async () => {
@@ -261,6 +279,13 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, launchUrl: 'http://cms.example.invalid/' } })).status).toBe(422);
     const saved = await call('PUT', '/api/oidc/clients/own', { cookie: chair, body });
     expect(saved.status).toBe(200);
-    expect(saved.json.clients.find((c: { id: string }) => c.id === 'own')).toMatchObject({ skipConsent: true, launchUrl: LAUNCH });
+    expect(saved.json.clients.find((c: { id: string }) => c.id === 'own')).toMatchObject({ skipConsent: true, launchUrl: LAUNCH, siteUrl: null });
+    // The public address (2026-12-16): optional, https only, and only with roles.
+    const version = saved.json.version as number;
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, siteUrl: 'http://site.example.invalid/', expectedVersion: version } })).status).toBe(422);
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, roles: 'none', skipConsent: false, launchUrl: null, siteUrl: 'https://site.example.invalid/', expectedVersion: version } })).status).toBe(422);
+    const withSite = await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, siteUrl: 'https://site.example.invalid/', expectedVersion: version } });
+    expect(withSite.status).toBe(200);
+    expect(withSite.json.clients.find((c: { id: string }) => c.id === 'own')).toMatchObject({ siteUrl: 'https://site.example.invalid/' });
   });
 });

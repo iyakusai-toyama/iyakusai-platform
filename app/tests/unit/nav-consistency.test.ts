@@ -123,9 +123,13 @@ describe('module tabs on every screen', () => {
     for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).toMatch(/meta\.enabled === true && meta\.canOpen === true/);
   });
 
-  it('the Webサイト link is hidden on the rental screens until the server says the person may write', () => {
+  it('the Webサイト link is hidden on the rental screens until the server says the person has a website role or gives them (2026-12-16)', () => {
     for (const page of RENTAL_PAGES) expect(read(page)).toContain('<li hidden data-site-tab><a href="/#/site" data-leave>');
-    for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).toMatch(/meta\.enabled === true && \(meta\.canEdit === true \|\| meta\.canAdminister === true\)/);
+    for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) {
+      expect(read(script)).toMatch(/typeof answer\.role === 'string' \|\| answer\.manageRoles === true/);
+      // The old editor's meta no longer decides it.
+      expect(read(script)).not.toContain('/api/site-editor/meta');
+    }
   });
 
   it('a temporary staff member keeps the rental tab alone', () => {
