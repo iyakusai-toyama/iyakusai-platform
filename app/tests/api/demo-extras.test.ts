@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../src/server/config.js';
 import { FULL_USER_ID } from '../../src/server/demo-extras/context.js';
 import { createSeedState } from '../../src/server/domain/seed.js';
@@ -82,6 +82,35 @@ describe('the demo with its full data', () => {
       for (const file of ['state.json', 'state.line.json', 'demo-tasks.json']) {
         expect(foreignAddresses(readFileSync(join(dir, file), 'utf8')), file).toEqual([]);
       }
+    } finally {
+      await runtime.app.close();
+    }
+  }, 60_000);
+
+  it('runs every feature\'s extra data without a failure, and gives u-full the tasks, the LINE and the books', async () => {
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(' ')));
+    let runtime: ServerRuntime;
+    try {
+      runtime = await start('full');
+    } finally {
+      spy.mockRestore();
+    }
+    try {
+      expect(errors.filter((e) => e.includes('デモの追加データ'))).toEqual([]);
+      const context = (await get(runtime, FULL_USER_ID, '/api/tasks/context')).json() as { bound: boolean; memberships: Array<{ role: string; workspace: { id: string } }> };
+      expect(context.bound).toBe(true);
+      expect(context.memberships.map((m) => [m.workspace.id, m.role]).sort()).toEqual([['ws-planning', 'admin'], ['ws-publicity', 'admin']]);
+      let count = 0;
+      for (const ws of ['ws-planning', 'ws-publicity']) {
+        const list = await get(runtime, FULL_USER_ID, `/api/tasks/workspaces/${ws}/tasks`);
+        expect(list.status, list.body).toBe(200);
+        count += (list.json() as unknown[]).length;
+      }
+      expect(count).toBeGreaterThanOrEqual(25);
+      const line = (await get(runtime, FULL_USER_ID, '/api/line/accounts')).json() as Array<{ access: string }>;
+      expect(line.map((a) => a.access)).toEqual(['edit', 'edit', 'edit']);
+      expect((await get(runtime, ADMIN, '/api/line/accounts')).json()).toEqual([]);
     } finally {
       await runtime.app.close();
     }
