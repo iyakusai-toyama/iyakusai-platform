@@ -56,6 +56,8 @@ export interface SiteEditorRuntime {
   fetch?: typeof fetch;
   /** Test seam: replaces SITE_EDITOR_TIMEOUTS. */
   timeouts?: { normal: number; slow: number };
+  /** The demo's stand-in for the editor's server (2026-12-16, demo-extras/site-editor.ts): the tab says so. */
+  mock?: true;
 }
 
 export interface SiteEditorViewer {
@@ -288,6 +290,7 @@ export async function registerSiteEditorRoutes(app: FastifyInstance, runtime: Si
       editorUrl: canEdit ? `${P}/editor/posts.html` : null,
       siteUrl: canEdit ? runtime.config.siteUrl : null,
       ...(Object.keys(access.scopes ?? {}).length > 0 ? { canEditPosts: posts.canEdit, canEditPages: sitePages.canEdit } : {}),
+      ...(runtime.mock ? { mock: true as const } : {}),
     };
   });
   if (!runtime) return;

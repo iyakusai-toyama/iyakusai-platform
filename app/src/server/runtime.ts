@@ -36,6 +36,7 @@ import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
 import { addRentalDemoExtras } from './demo-extras/rental.js';
 import { addVaultDemoExtras } from './demo-extras/vault.js';
 import { addWatchDemoExtras } from './demo-extras/watch.js';
+import { demoSiteEditor } from './demo-extras/site-editor.js';
 import { TaskServiceClient, type TaskBackend } from './tasks/client.js';
 import { InProcessTaskBackend } from './tasks/in-process.js';
 import { AssistantServiceClient } from './assistant/client.js';
@@ -743,7 +744,13 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     push,
     // The website editor (2026-11-23): on with site-editor.json next to the mail configuration (site-editor/config.ts).
     // Who may write and publish, as the access administrators chose: site-editor-access.json in the mail folder.
-    siteEditor: config.mailbox?.siteEditor ? { config: config.mailbox.siteEditor, access: new SiteEditorAccessStore(path.join(config.mailbox.dataDir, SITE_EDITOR_ACCESS_FILE)) } : null,
+    // Without it, the demo's full data (2026-12-16) has a stand-in for the editor's server in this process
+    // (demo-extras/site-editor.ts: synthetic lists, nothing sent out), its choice beside the demo's data file.
+    siteEditor: config.mailbox?.siteEditor
+      ? { config: config.mailbox.siteEditor, access: new SiteEditorAccessStore(path.join(config.mailbox.dataDir, SITE_EDITOR_ACCESS_FILE)) }
+      : fullDemo
+        ? demoSiteEditor(path.dirname(config.dataFile), now)
+        : null,
     rollover,
     // Google Tag Manager (2026-12-11): on with tag-manager.json next to the mail configuration (tag-manager/config.ts).
     tagManager: config.mailbox?.tagManager ?? null,

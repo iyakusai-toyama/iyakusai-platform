@@ -186,6 +186,12 @@ export function SiteView({ launchers = [] }: { launchers?: readonly OidcLauncher
               )}
             </div>
           </div>
+          {/* The demo's stand-in for the editor's server (2026-12-16): said as the LINE's mock is. */}
+          {m.mock && (
+            <p className="status info" data-testid="site-mock">
+              デモ（模擬の Webサイト）です。表示は合成データで、実際の Webサイトには接続していません。エディタは開けませんが、一覧の操作（記事の削除・元に戻す・非公開に戻す）は試せます。サーバーを起動し直すと元に戻ります。
+            </p>
+          )}
           {editions.length > 1 && edition && (
             <div className="site-editions filter-chips" role="group" aria-label="編集するサイト" data-testid="site-editions">
               {editions.map((e) => (
