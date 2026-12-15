@@ -510,9 +510,10 @@ function AppScreens() {
     (signal: AbortSignal) => {
       void refresh;
       if (!user || !mailStatusSettled) return Promise.resolve([]);
-      // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail.
+      // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail,
+      // except the demo's persona with every permission (sharedMailReader, 2026-12-16).
       if (committeeMail) return committeeMail.canOpen && !committeeMail.reauthRequired ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
-      return !user.canManageAccess ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
+      return !user.canManageAccess || user.sharedMailReader ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
     },
     [refresh, user, committeeMail, mailStatusSettled],
   );
@@ -586,7 +587,7 @@ function AppScreens() {
 
   // LINE accounts the user may read. 404 means LINE is not enabled on this server.
   // The committee's official LINE (2026-10-28) opens with its mailbox and, like it, to administrators too.
-  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && !user.canManageAccess;
+  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && (!user.canManageAccess || !!user.sharedMailReader);
   const loadLineAccounts = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -959,8 +960,11 @@ function AppScreens() {
   // With one account there is no "all" entry: the tab opens on that account.
   const lineAccountId = route.lineAccountId ?? (lineList.length === 1 ? (lineList[0]?.id ?? null) : null);
   const broadcastAccount = lineTab && route.lineBroadcast ? (lineList.find((a) => a.id === (lineAccountId ?? sendableLine?.id) && canSendFrom(a)) ?? null) : null;
-  // The synthetic inbox sends administrators to the access screen; the committee mailbox is read by everyone.
-  const isAdminView = !committeeMail && (route.view === 'admin' || user.canManageAccess);
+  // The synthetic inbox sends administrators to the access screen; the committee mailbox is read by everyone. The demo's
+  // persona with every permission (sharedMailReader, 2026-12-16) reads the mail, and opens the access screen from the
+  // mail's side column (#/admin).
+  const readsMailAsAdmin = !committeeMail && user.canManageAccess && !!user.sharedMailReader;
+  const isAdminView = !committeeMail && (route.view === 'admin' || (user.canManageAccess && !readsMailAsAdmin));
   // Approval before sending (2026-11-11): the waiting mail has its own list in the mail tab, when the server has it.
   const approvalCounts = committeeMail?.approvals ?? null;
   const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0);
@@ -1074,7 +1078,21 @@ function AppScreens() {
     );
   }
 
-  const adminHint = <p className="hint">{proxyMode ? '権限管理者' : 'デモ管理者'}は権限管理とモック同期だけを行えます。メール本文は閲覧できません。</p>;
+  // The persona with every permission (2026-12-16) is on the access screen by choice: the way back to the mail instead.
+  const adminHint = readsMailAsAdmin ? (
+    <button type="button" className="nav-item" onClick={() => navigate({ ...EMPTY_ROUTE })} data-testid="admin-back-to-mail">
+      <MailIcon name="inboxes" />
+      <span className="mailbox-name">受信箱に戻る</span>
+    </button>
+  ) : (
+    <p className="hint">{proxyMode ? '権限管理者' : 'デモ管理者'}は権限管理とモック同期だけを行えます。メール本文は閲覧できません。</p>
+  );
+  // ... and the way to the access screen, under the mailboxes.
+  const adminEntry = readsMailAsAdmin && !isAdminView && (
+    <button type="button" className="nav-item" onClick={() => navigate({ ...EMPTY_ROUTE, view: 'admin' })} data-testid="admin-open">
+      <span className="mailbox-name">権限とモック同期（デモ管理）</span>
+    </button>
+  );
 
   if (lineTab) {
     const lineName = lineAccountId ? (lineList.find((a) => a.id === lineAccountId)?.name ?? null) : null;
@@ -1296,6 +1314,7 @@ function AppScreens() {
                     </li>
                   ))}
                 </ul>
+                {adminEntry}
               </>
             )}
           </nav>

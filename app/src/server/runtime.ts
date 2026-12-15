@@ -23,6 +23,7 @@ import { LineStore } from './line/store.js';
 import type { LineState } from './line/types.js';
 import { FileLoginPersistence, fileAuditSink, LoginService, memoryAuditSink, REFERENCE_STORE_ACK, type LoginServiceOptions } from './login/index.js';
 import { parseTaskBridge, SYNTHETIC_TASK_BRIDGE_JSON, type TaskIdentityBridge } from './tasks/bridge.js';
+import { addDemoStateExtras, createFullDemoSeedState, FULL_DEMO_TASK_BRIDGE_JSON } from './demo-extras/index.js';
 import { TaskServiceClient, type TaskBackend } from './tasks/client.js';
 import { InProcessTaskBackend } from './tasks/in-process.js';
 import { AssistantServiceClient } from './assistant/client.js';
@@ -148,6 +149,11 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     existing = StateStore.load(config.dataFile);
   }
   const initial = existing ?? (await createSeedState(now));
+  // The demo's extra layer (2026-12-16, SMM_DEMO_DATA=full, src/server/demo-extras/): the persona with every permission
+  // and more synthetic data in every feature. Also put into a demo file kept from before (each part adds only what is
+  // not there yet). Off (basic, or any other mode): the demo as before.
+  const fullDemo = config.auth.mode === 'demo' && config.demoData === 'full';
+  const extrasAdded = fullDemo ? await addDemoStateExtras(initial, now) : false;
   /** Existing internal users (the live store once it exists); the identity registry is checked against them. */
   let currentUsers = (): readonly User[] => initial.users;
   if (config.auth.mode === 'trusted-proxy') {
@@ -243,7 +249,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       };
     } else {
       try {
-        bridge = parseTaskBridge(config.tasks.bridgeText ?? SYNTHETIC_TASK_BRIDGE_JSON);
+        bridge = parseTaskBridge(config.tasks.bridgeText ?? (fullDemo ? FULL_DEMO_TASK_BRIDGE_JSON : SYNTHETIC_TASK_BRIDGE_JSON));
       } catch (err) {
         refuse(err instanceof ConfigError ? err.message : 'タスク本人対応表を検証できませんでした。');
       }
@@ -365,7 +371,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
 
   const store = new StateStore(initial, config.dataFile);
-  if (!existing) store.replace(store.current);
+  if (!existing || extrasAdded) store.replace(store.current);
   currentUsers = () => store.current.users;
 
   let line: LineRuntime | undefined;
@@ -667,6 +673,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
 
   const app = await buildApp({
     store,
+    ...(fullDemo ? { reseed: createFullDemoSeedState } : {}),
     staticDir: config.staticDir,
     gatchanDir: config.gatchanDir,
     envelopeDir: config.envelopeDir,
@@ -741,6 +748,12 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       opened.store.close();
       opened.organizations?.close();
     });
+  }
+  // The rental's SQLite file too (2026-12-16): the demo's full data opens the rental by default, and a file left open
+  // keeps Windows from removing the demo's folder after app.close().
+  if (rental) {
+    const opened = rental.store;
+    app.addHook('onClose', async () => opened.close());
   }
   return { app, account, hosted };
 }

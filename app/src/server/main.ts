@@ -11,7 +11,8 @@ function refuse(message: string): never {
 
 let config: ServerConfig;
 try {
-  config = loadConfig();
+  // The demo started by hand has its full data unless SMM_DEMO_DATA=basic (2026-12-16, src/server/demo-extras/).
+  config = loadConfig(process.env, { demoData: 'full' });
 } catch (err) {
   refuse(err instanceof ConfigError ? err.message : '設定を読み込めませんでした。');
 }
@@ -51,6 +52,11 @@ if (config.auth.mode === 'trusted-proxy') {
 } else {
   console.log(`共有メール管理（テスト版・合成データのみ）: http://${config.host}:${config.port}/`);
   console.log('デモ用モック認証です。本番の認証・保存ではありません。');
+  console.log(
+    config.demoData === 'full'
+      ? 'デモのデータ: 全部（全権限のペルソナと、各機能の追加の合成データ。タスクと物品貸出もデータのフォルダの横で動きます。今までのデモは SMM_DEMO_DATA=basic）。'
+      : 'デモのデータ: 基本（SMM_DEMO_DATA=basic）。',
+  );
 }
 console.log(synthetic ? `${taskLine}（合成データ）` : taskLine);
 console.log(config.assistant.mode === 'on' ? 'Bot（アシスタント）: 有効。連携先の Bot ホストへ署名付きで接続します。' : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。');

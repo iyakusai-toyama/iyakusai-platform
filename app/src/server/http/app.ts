@@ -33,7 +33,7 @@ import { assertMappedUsers, ConfigError, IDENTITY_HEADER, isValidIdentity, norma
 import { MockInboundConnector, type MockConnectorOptions } from '../connector/mock.js';
 import type { InboundConnector } from '../connector/types.js';
 import { findUser } from '../domain/access.js';
-import { syntheticCommitteeReader } from '../domain/shared-mail-policy.js';
+import { isVerifiedCommitteeReader, syntheticCommitteeReader } from '../domain/shared-mail-policy.js';
 import { accessMatrix, auditLog, releaseMockBatch, setGrant } from '../domain/admin.js';
 import { getAttachment, getReceipt, getThread, labelFacets, listThreads, mailboxSummaries } from '../domain/queries.js';
 import { inboxLabels, listInbox } from '../domain/inbox.js';
@@ -41,7 +41,7 @@ import { createSeedState } from '../domain/seed.js';
 import type { StateStore } from '../domain/store.js';
 import { applyBatches, fetchAll } from '../domain/sync.js';
 import { addNote, assigneeCandidates, updateTriage } from '../domain/triage.js';
-import { DomainError, type User } from '../domain/types.js';
+import { DomainError, type AppState, type User } from '../domain/types.js';
 import { attachBotDatasource, BOT_DATASOURCE_PATH } from '../datasource/bot-datasource.js';
 import { WORKER_PATHS as MINUTES_WORKER_PATHS } from '../minutes/routes.js';
 import { INGEST_PATH } from '../mailbox/ingest.js';
@@ -97,6 +97,11 @@ export interface AppOptions {
   listenPort: number;
   /** Test seam: replaces the explicit mock connector (e.g. with a delayed one). */
   createConnector?: (options: MockConnectorOptions) => InboundConnector;
+  /**
+   * The demo's 「サンプルをリセット」: the fresh synthetic state (2026-12-16). Absent: createSeedState. The demo's full
+   * data (SMM_DEMO_DATA=full) gives the state with its extra layer, so a reset keeps the persona with every permission.
+   */
+  reseed?: (now: string) => Promise<AppState>;
   /** Defaults to the loopback demo persona mode. */
   auth?: AuthConfig;
   /** LINE inbox (mock connector only). Absent: no LINE routes exist. */
@@ -1020,9 +1025,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       store.current.users.map((u) => ({ id: u.id, displayName: u.displayName, roleLabel: u.roleLabel })),
     );
 
+    // The persona with every permission (2026-12-16, demo-extras/context.ts): an access administrator who is also one of
+    // the synthetic current members reads the shared mailboxes; the screen is told so (SessionUser.sharedMailReader).
+    const demoSessionUser = (u: User): SessionUser => {
+      const reader = u.canManageAccess && isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u));
+      return { ...sessionUser(u), ...(reader ? { sharedMailReader: true } : {}) };
+    };
+
     app.get('/api/session', async (request): Promise<SessionResponse> => {
       const user = currentUser(request);
-      return { demoAuthentication: true, user: user ? sessionUser(user) : null };
+      return { demoAuthentication: true, user: user ? demoSessionUser(user) : null };
     });
 
     app.post('/api/session', async (request, reply): Promise<SessionResponse> => {
@@ -1030,7 +1042,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const user = findUser(store.current, userId);
       if (!user) throw new DomainError('validation', '存在しないペルソナです。');
       reply.setCookie(SESSION_COOKIE, user.id, { path: '/', httpOnly: true, sameSite: 'strict' });
-      return { demoAuthentication: true, user: sessionUser(user) };
+      return { demoAuthentication: true, user: demoSessionUser(user) };
     });
 
     app.delete('/api/session', async (_request, reply) => {
@@ -1181,7 +1193,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (lineRoutes?.busy()) throw new DomainError('conflict', 'LINE の模擬送信を処理中のためリセットできません。完了後に再実行してください。');
       resetInProgress = true;
       try {
-        store.replace(await createSeedState(clock()));
+        store.replace(await (options.reseed ?? createSeedState)(clock()));
         lineRoutes?.reset(clock());
         taskRoutes.reset();
         Object.assign(faults, { failNextRequests: 0, delayNextRequests: 0, delayMs: 0, connectorFailMailboxId: null });
