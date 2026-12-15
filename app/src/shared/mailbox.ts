@@ -19,6 +19,15 @@ export interface MailStatusResponse {
   sentBox?: true;
 }
 
+/**
+ * GET /api/demo/mail (2026-12-16): the demo's sending (its full data), for a synthetic current member. The counts of
+ * the approvals and the 送信箱, as /api/mail/status gives them on the committee mailbox.
+ */
+export interface DemoMailStatusResponse {
+  approvals: MailApprovalCounts;
+  sentBox: true;
+}
+
 /** Error code of a mail request that needs the password again. */
 export const REAUTH_REQUIRED = 'reauth_required';
 

@@ -47,6 +47,7 @@ import { WORKER_PATHS as MINUTES_WORKER_PATHS } from '../minutes/routes.js';
 import { INGEST_PATH } from '../mailbox/ingest.js';
 import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
+import { registerDemoMailSend, type DemoMailSend } from '../demo-extras/mail-send.js';
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
 import { registerPwaRoutes } from '../pwa/routes.js';
@@ -149,6 +150,11 @@ export interface AppOptions {
   decisions?: DecisionsStore | null;
   /** Demo only: contacts, organizations and payments on synthetic data (2026-11-03). Absent: those routes do not exist. */
   demoBooks?: DemoBooks | null;
+  /**
+   * Demo only, its full data (2026-12-16, demo-extras/mail-send.ts): sending, drafts, approvals, signatures and the 送信箱
+   * on a mail folder of its own, for the synthetic current members; nothing goes out. Absent: those routes do not exist.
+   */
+  demoMail?: DemoMailSend | null;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
   /**
@@ -842,6 +848,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     parse,
   });
   if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse });
+  // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
+  // synthetic inbox); the access-only administrator is answered 404 (R13).
+  if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
   // Festival-day board (2026-11-03, dayof/routes.ts). Members as for the decision register above; temporary staff read the notices marked for them.
   registerDayOfRoutes(app, options.dayof ?? null, {
     viewer: (request) => {
@@ -1027,9 +1036,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
     // The persona with every permission (2026-12-16, demo-extras/context.ts): an access administrator who is also one of
     // the synthetic current members reads the shared mailboxes; the screen is told so (SessionUser.sharedMailReader).
+    // The demo's sending (2026-12-16, its full data) is for the same synthetic current members (SessionUser.demoMail).
     const demoSessionUser = (u: User): SessionUser => {
-      const reader = u.canManageAccess && isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u));
-      return { ...sessionUser(u), ...(reader ? { sharedMailReader: true } : {}) };
+      const member = isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u));
+      const reader = u.canManageAccess && member;
+      return { ...sessionUser(u), ...(reader ? { sharedMailReader: true } : {}), ...(options.demoMail && member ? { demoMail: true as const } : {}) };
     };
 
     app.get('/api/session', async (request): Promise<SessionResponse> => {
@@ -1196,6 +1207,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         store.replace(await (options.reseed ?? createSeedState)(clock()));
         lineRoutes?.reset(clock());
         taskRoutes.reset();
+        // The demo's sending: sent mail, drafts and approvals go, and the seed is put back (signatures stay).
+        await options.demoMail?.reset(clock());
         Object.assign(faults, { failNextRequests: 0, delayNextRequests: 0, delayMs: 0, connectorFailMailboxId: null });
         return { ok: true };
       } finally {

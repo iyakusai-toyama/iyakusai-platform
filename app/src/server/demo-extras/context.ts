@@ -22,6 +22,9 @@ export const FULL_USER: User = {
   canManageAccess: true,
 };
 
+/** メールの送信（mail-send.ts）のフォルダ。デモのデータのフォルダの下に置く。 */
+export const DEMO_MAIL_DIR = 'demo-mail';
+
 /** 追加層の関数に渡すもの。 */
 export interface DemoExtrasContext {
   /** この起動の時刻（ISO 8601）。追加のデータの日付はこれからの相対で作る。 */

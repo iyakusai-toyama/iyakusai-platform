@@ -33,6 +33,7 @@ import { addAssignmentsDemoExtras } from './demo-extras/assignments.js';
 import { openDemoBank } from './demo-extras/bank.js';
 import { addBooksDemoExtras } from './demo-extras/books.js';
 import { demoFeatureSettings } from './demo-extras/feature-settings.js';
+import { DEMO_MAIL_DIR, openDemoMailSend, type DemoMailSend } from './demo-extras/mail-send.js';
 import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
 import { addRentalDemoExtras } from './demo-extras/rental.js';
 import { addVaultDemoExtras } from './demo-extras/vault.js';
@@ -628,6 +629,15 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   if (demoBooks && fullDemo) await tryDemoExtra('会計', () => addBooksDemoExtras(demoBooks, extrasContext));
   // The demo's extra layer: 銀行の連携 with a mock bank in this process (demo-extras/bank.ts), its files in demo-bank/.
   if (demoBooks && fullDemo) await tryDemoExtra('銀行の連携', () => (demoBooks.bank = openDemoBank(path.dirname(config.dataFile), now)));
+  // The demo's sending (2026-12-16, its full data only, demo-extras/mail-send.ts): demo-mail/ beside the demo data file.
+  // Nothing goes out (模擬送信): a sent mail is only recorded in the demo's 送信箱. Not opened: the demo without it.
+  let demoMail = null as DemoMailSend | null;
+  if (fullDemo) {
+    const people = { lookup: (userId: string) => store.current.users.find((u) => u.id === userId), list: () => store.current.users.filter((u) => !u.disabled) };
+    await tryDemoExtra('メールの送信', async () => {
+      demoMail = await openDemoMailSend(path.join(path.dirname(config.dataFile), DEMO_MAIL_DIR), people, now);
+    });
+  }
 
   // Year rollover (2026-11-04): rollover.sqlite3 in the mail folder (Discord login; the backup covers it), or beside the
   // demo data file (the demo has no committee mailbox). The demo's rollover uses the demo books' organizations ledger
@@ -744,6 +754,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     botDatasourceKey: config.botDatasourceKey,
     decisions,
     demoBooks,
+    demoMail,
     dayof,
     bulletin,
     archives,
@@ -776,6 +787,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (assignments) {
     const opened = assignments;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (demoMail) {
+    const opened = demoMail;
     app.addHook('onClose', async () => opened.close());
   }
   if (push) {

@@ -1,6 +1,8 @@
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { createSeedState } from './domain/seed.js';
+import { DEMO_MAIL_DIR } from './demo-extras/context.js';
 import { createFullDemoSeedState } from './demo-extras/index.js';
 import { StateStore } from './domain/store.js';
 import { createLineSeedState } from './line/seed.js';
@@ -26,4 +28,11 @@ if (config.line.mode === 'mock') {
   reads?.clear(new Date().toISOString());
   reads?.close();
 }
-console.log('合成サンプルデータを初期化しました。');
+// The demo's sending (2026-12-16, demo-extras/mail-send.ts): its folder goes, and the next start seeds it again.
+try {
+  rmSync(path.join(path.dirname(config.dataFile), DEMO_MAIL_DIR), { recursive: true, force: true });
+  console.log('合成サンプルデータを初期化しました。');
+} catch {
+  console.error(`合成サンプルデータは初期化しましたが、デモのメールの送信のフォルダ（${DEMO_MAIL_DIR}）を消せませんでした。アプリを止めてから、もう一度実行してください。`);
+  process.exitCode = 1;
+}
