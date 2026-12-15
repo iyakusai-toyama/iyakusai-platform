@@ -31,6 +31,7 @@ import { seedDecisionsDemoExtras } from './demo-extras/decisions.js';
 import { seedTaskDemoExtras } from './demo-extras/tasks.js';
 import { addAssignmentsDemoExtras } from './demo-extras/assignments.js';
 import { addBooksDemoExtras } from './demo-extras/books.js';
+import { demoFeatureSettings } from './demo-extras/feature-settings.js';
 import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
 import { addRentalDemoExtras } from './demo-extras/rental.js';
 import { addVaultDemoExtras } from './demo-extras/vault.js';
@@ -436,6 +437,13 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('機能の設定（feature-settings.json）を読み込めないため、設定ファイルの値で動きます。ほかの機能は動きます。');
       featureSettings = null;
     }
+  }
+  // The demo's extra layer: 機能の設定 with the demo's own first values, beside the demo data. What is saved there changes
+  // nothing else (the official LINE is the mock, the demo has no minutes): the screen says so.
+  if (fullDemo && !featureSettings) {
+    await tryDemoExtra('機能の設定', () => {
+      featureSettings = demoFeatureSettings(path.dirname(config.dataFile));
+    });
   }
 
   // Committee mailbox (Discord login): its own SQLite file and attachment folder, created on first start.

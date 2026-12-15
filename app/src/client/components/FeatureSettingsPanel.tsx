@@ -46,7 +46,7 @@ const typedNumber = (text: string): number | null => (/^\s*\d+\s*$/.test(text) ?
  * part leaves the list). The files give the first values; the screen only makes them stricter. Each value is saved by
  * itself and applies at once; a change that deletes recordings or hides mail says how much first. A conflict reloads.
  */
-export function FeatureSettingsPanel({ onAvailable }: { onAvailable?: (available: boolean) => void }) {
+export function FeatureSettingsPanel({ onAvailable, demo = false }: { onAvailable?: (available: boolean) => void; demo?: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -105,6 +105,12 @@ export function FeatureSettingsPanel({ onAvailable }: { onAvailable?: (available
         サーバーの設定ファイルで決めている機能の値を、この画面で変更します。保存するとすぐ反映されます（再起動は不要です）。画面からは、設定ファイルの値より厳しくする側（上限を下げる・送信を停止する・日数を短くする・非表示の送信元を追加する）だけができます。
         {data && !data.canEdit && ' あなたは閲覧だけできます。'}
       </p>
+      {/* The demo (2026-12-16): its own first values; what is saved is kept but changes no other feature. */}
+      {demo && (
+        <p className="status info" data-testid="feature-settings-demo">
+          デモの値です。保存した値は記録されますが、ほかの機能（模擬の公式LINE など）には効きません。
+        </p>
+      )}
       <LoadStatus loader={loaded} what="機能の設定" compact />
       {data && (
         <>

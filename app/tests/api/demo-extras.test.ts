@@ -112,6 +112,11 @@ describe('the demo with its full data', () => {
       const upcoming = (await get(runtime, FULL_USER_ID, '/api/calendar/upcoming')).json() as { tasks: string; items: Array<{ kind: string }> };
       expect(upcoming.tasks).toBe('ok');
       expect(upcoming.items.some((i) => i.kind === 'task')).toBe(true);
+      // 機能の設定: the demo's own values, for the access administrators (the others are answered 404).
+      const features = await get(runtime, FULL_USER_ID, '/api/feature-settings');
+      expect(features.status, features.body).toBe(200);
+      expect(features.json()).toMatchObject({ canEdit: true, line: expect.anything(), minutes: expect.anything() });
+      expect((await get(runtime, EDITOR_A, '/api/feature-settings')).status).toBe(404);
       const line = (await get(runtime, FULL_USER_ID, '/api/line/accounts')).json() as Array<{ access: string }>;
       expect(line.map((a) => a.access)).toEqual(['edit', 'edit', 'edit']);
       expect((await get(runtime, ADMIN, '/api/line/accounts')).json()).toEqual([]);
@@ -139,6 +144,8 @@ describe('the demo with SMM_DEMO_DATA=basic', () => {
       expect(personas.map((p) => p.id)).not.toContain(FULL_USER_ID);
       expect(existsSync(join(dir, 'demo-tasks.json'))).toBe(false);
       expect(existsSync(join(dir, 'demo-rental'))).toBe(false);
+      // The features the full data opens in the demo stay closed.
+      expect((await get(runtime, ADMIN, '/api/feature-settings')).status).toBe(404);
     } finally {
       await runtime.app.close();
     }
