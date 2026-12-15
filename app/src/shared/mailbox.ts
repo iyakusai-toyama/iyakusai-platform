@@ -111,6 +111,11 @@ export interface MailSendOptions {
   signature?: SignatureParts;
   /** The person's own mail signatures and the one to start with (2026-12-07); absent on an older server: the standard one. */
   signaturePresets?: SignatureChoices;
+  /**
+   * The demo's sending (2026-12-16, its full data): nothing goes out; a sent mail is only recorded in the demo's 送信箱.
+   * The screens say 模擬送信. Absent on the committee mailbox.
+   */
+  mock?: true;
 }
 
 /** The "message" part of POST /api/mail/send (multipart/form-data; files are the "attachments" parts). */
