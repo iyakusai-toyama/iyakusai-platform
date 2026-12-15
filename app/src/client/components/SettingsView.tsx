@@ -199,8 +199,10 @@ export function SettingsView({
     // Bot の AI（Claude）(2026-12-11): those who may replace the token (CLAUDE_TOKEN_EDITORS), with the Discord login, once
     // the host tool is set up (host.json); the others are answered 404 and never see it.
     ...(admin && discord ? [{ key: 'claude', group: 'ops', label: 'Bot の AI（Claude）', body: <ClaudeTokenPanel onAvailable={report('claude')} />, listedWhenKnown: true } as Part] : []),
-    // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else).
+    // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else). The demo (2026-12-16)
+    // has a mock bank with its full data only: listed once its server answers (the basic demo answers 404).
     ...(discord && committeeMail ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: !admin } as Part] : []),
+    ...(session.demoAuthentication === true ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: true } as Part] : []),
     ...(admin ? [{ key: 'rollover', group: 'ops', label: '年度の切り替え', body: <RolloverPanel onAvailable={report('rollover')} /> } as Part] : []),
     ...(account?.composition === 'mock' ? [{ key: 'directory', group: 'ops', label: '模擬ディレクトリ', body: <MockDirectory onChanged={onChanged} /> } as Part] : []),
   ];

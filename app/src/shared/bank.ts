@@ -9,8 +9,12 @@ export type BankScope = (typeof BANK_SCOPES)[number];
 /** Where the bank sends the browser back after the member allows the connection (a screen, not an API path). */
 export const BANK_CALLBACK_PATH = '/bank/callback';
 
-export type BankEnvironment = 'sunabar';
-export const BANK_ENVIRONMENT_LABELS: Record<BankEnvironment, string> = { sunabar: 'sunabar（試験用の銀行・架空のお金）' };
+/**
+ * sunabar: the bank's test site (bank.json). demo: the mock bank of the demo with its full data (2026-12-16,
+ * server/demo-extras/bank.ts), never reached over the network and never chosen by bank.json.
+ */
+export type BankEnvironment = 'sunabar' | 'demo';
+export const BANK_ENVIRONMENT_LABELS: Record<BankEnvironment, string> = { sunabar: 'sunabar（試験用の銀行・架空のお金）', demo: 'デモ（模擬の銀行。実際の銀行には接続しません）' };
 
 /**
  * disconnected: no token held. connected: a token that can be used now. expired: the token passed its time and

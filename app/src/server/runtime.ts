@@ -30,6 +30,7 @@ import { seedDayOfDemoExtras } from './demo-extras/dayof.js';
 import { seedDecisionsDemoExtras } from './demo-extras/decisions.js';
 import { seedTaskDemoExtras } from './demo-extras/tasks.js';
 import { addAssignmentsDemoExtras } from './demo-extras/assignments.js';
+import { openDemoBank } from './demo-extras/bank.js';
 import { addBooksDemoExtras } from './demo-extras/books.js';
 import { demoFeatureSettings } from './demo-extras/feature-settings.js';
 import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
@@ -624,6 +625,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   const demoBooks = config.auth.mode === 'demo' ? openDemoBooks(path.dirname(config.dataFile), initial.users, now, { bookVersion: process.env.SMM_DEMO_BOOKS_VERSION === '2' ? '2' : '1' }) : null;
   // The demo's extra layer: u-full's accounting permissions, contacts, organisations, invoices, the books and claims.
   if (demoBooks && fullDemo) await tryDemoExtra('会計', () => addBooksDemoExtras(demoBooks, extrasContext));
+  // The demo's extra layer: 銀行の連携 with a mock bank in this process (demo-extras/bank.ts), its files in demo-bank/.
+  if (demoBooks && fullDemo) await tryDemoExtra('銀行の連携', () => (demoBooks.bank = openDemoBank(path.dirname(config.dataFile), now)));
 
   // Year rollover (2026-11-04): rollover.sqlite3 in the mail folder (Discord login; the backup covers it), or beside the
   // demo data file (the demo has no committee mailbox). The demo's rollover uses the demo books' organizations ledger
