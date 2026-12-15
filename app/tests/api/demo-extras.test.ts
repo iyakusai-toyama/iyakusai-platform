@@ -1,0 +1,121 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../../src/server/config.js';
+import { FULL_USER_ID } from '../../src/server/demo-extras/context.js';
+import { createSeedState } from '../../src/server/domain/seed.js';
+import { SESSION_COOKIE } from '../../src/server/http/app.js';
+import { composeServer, type ServerRuntime } from '../../src/server/runtime.js';
+import { ADMIN, EDITOR_A, TEST_HOST } from '../helpers.js';
+
+// The demo's extra layer (2026-12-16, src/server/demo-extras/): the persona with every permission (u-full) and more
+// synthetic data in every feature, on with SMM_DEMO_DATA=full (the default of `npm start`). The real composition.
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'iyakusai-demo-extras-'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const start = (data: 'full' | 'basic', env: Record<string, string> = {}) =>
+  composeServer(loadConfig({ SMM_AUTH_MODE: 'demo', SMM_DATA_FILE: join(dir, 'state.json'), ...env }, { demoData: data }));
+
+async function get(runtime: ServerRuntime, userId: string | null, url: string) {
+  const res = await runtime.app.inject({ method: 'GET', url, headers: { host: TEST_HOST, ...(userId ? { cookie: `${SESSION_COOKIE}=${userId}` } : {}) } });
+  return { status: res.statusCode, body: res.body, json: () => res.json() };
+}
+
+/** Every e-mail address in a text: the synthetic data uses reserved domains only. */
+function foreignAddresses(text: string): string[] {
+  return [...text.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)].map((m) => m[1]!).filter((d) => !/\.(example|invalid|test)$/i.test(d));
+}
+
+describe('the demo with its full data', () => {
+  it('lists the persona with every permission last, and opens the tasks and the rental beside the data file', async () => {
+    const runtime = await start('full');
+    try {
+      const personas = (await get(runtime, null, '/api/personas')).json() as Array<{ id: string; displayName: string }>;
+      expect(personas.map((p) => p.id)).toEqual(['u-editor-a', 'u-viewer-b', 'u-editor-c', 'u-noaccess-d', 'u-admin', FULL_USER_ID]);
+      expect(existsSync(join(dir, 'demo-tasks.json'))).toBe(true);
+      expect(existsSync(join(dir, 'demo-rental'))).toBe(true);
+    } finally {
+      await runtime.app.close();
+    }
+  }, 30_000);
+
+  it('lets u-full read and handle every shared mailbox, and keeps the access-only administrator out of mail', async () => {
+    const runtime = await start('full');
+    try {
+      const full = (await get(runtime, FULL_USER_ID, '/api/session')).json();
+      expect(full.user).toMatchObject({ id: FULL_USER_ID, canManageAccess: true, sharedMailReader: true });
+      const boxes = (await get(runtime, FULL_USER_ID, '/api/mailboxes')).json() as Array<{ id: string; access: string }>;
+      expect(boxes.map((b) => b.access)).toEqual(['edit', 'edit', 'edit']);
+      expect((await get(runtime, FULL_USER_ID, '/api/admin/access')).status).toBe(200);
+
+      // R13 unchanged: the demo administrator manages access only, and no other persona is marked.
+      const admin = (await get(runtime, ADMIN, '/api/session')).json();
+      expect(admin.user.canManageAccess).toBe(true);
+      expect(admin.user).not.toHaveProperty('sharedMailReader');
+      expect((await get(runtime, ADMIN, '/api/mailboxes')).status).toBe(403);
+      expect((await get(runtime, EDITOR_A, '/api/session')).json().user).not.toHaveProperty('sharedMailReader');
+    } finally {
+      await runtime.app.close();
+    }
+  }, 30_000);
+
+  it('adds nothing twice when started again, keeps u-full through the sample reset, and writes reserved addresses only', async () => {
+    let runtime = await start('full');
+    await runtime.app.close();
+    const first = readFileSync(join(dir, 'state.json'), 'utf8');
+    runtime = await start('full');
+    try {
+      const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
+      expect(state.users.filter((u: { id: string }) => u.id === FULL_USER_ID)).toHaveLength(1);
+      expect(state.grants.filter((g: { userId: string }) => g.userId === FULL_USER_ID)).toHaveLength(3);
+      expect(state.receipts.length).toBe(JSON.parse(first).receipts.length);
+
+      const reset = await runtime.app.inject({ method: 'POST', url: '/api/demo/reset', headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${FULL_USER_ID}` } });
+      expect(reset.statusCode, reset.body).toBe(200);
+      expect((await get(runtime, FULL_USER_ID, '/api/mailboxes')).json()).toHaveLength(3);
+
+      for (const file of ['state.json', 'state.line.json', 'demo-tasks.json']) {
+        expect(foreignAddresses(readFileSync(join(dir, file), 'utf8')), file).toEqual([]);
+      }
+    } finally {
+      await runtime.app.close();
+    }
+  }, 60_000);
+
+  it('puts u-full into a demo file kept from before', async () => {
+    writeFileSync(join(dir, 'state.json'), JSON.stringify(await createSeedState(new Date().toISOString())));
+    const runtime = await start('full');
+    try {
+      expect((await get(runtime, FULL_USER_ID, '/api/mailboxes')).json()).toHaveLength(3);
+    } finally {
+      await runtime.app.close();
+    }
+  }, 30_000);
+});
+
+describe('the demo with SMM_DEMO_DATA=basic', () => {
+  it('is the demo as before: no u-full, no tasks and no rental unless they are set', async () => {
+    const runtime = await start('basic');
+    try {
+      const personas = (await get(runtime, null, '/api/personas')).json() as Array<{ id: string }>;
+      expect(personas.map((p) => p.id)).not.toContain(FULL_USER_ID);
+      expect(existsSync(join(dir, 'demo-tasks.json'))).toBe(false);
+      expect(existsSync(join(dir, 'demo-rental'))).toBe(false);
+    } finally {
+      await runtime.app.close();
+    }
+  }, 30_000);
+
+  it('refuses SMM_DEMO_DATA outside the demo, and a value it does not know', () => {
+    expect(() => loadConfig({ SMM_AUTH_MODE: 'demo', SMM_DEMO_DATA: 'rich' })).toThrow(/full か basic/);
+    expect(() => loadConfig({ SMM_AUTH_MODE: 'account-mock', SMM_DEMO_DATA: 'full' })).toThrow(/demo モードでのみ/);
+    expect(loadConfig({ SMM_AUTH_MODE: 'demo' }).demoData).toBe('basic');
+    expect(loadConfig({ SMM_AUTH_MODE: 'demo' }, { demoData: 'full' }).demoData).toBe('full');
+    expect(loadConfig({ SMM_AUTH_MODE: 'demo', SMM_DEMO_DATA: 'basic' }, { demoData: 'full' }).demoData).toBe('basic');
+  });
+});
