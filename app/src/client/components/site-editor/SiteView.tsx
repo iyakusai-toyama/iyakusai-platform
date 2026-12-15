@@ -145,7 +145,7 @@ function SiteHelp() {
       <h3 id="site-help-title">編集のしかた</h3>
       <ul className="site-help">
         <li>ページ、出展・協賛などのデータ、ヘッダーとフッター、ブログの記事は、WebGenEngine で編集します。編集した内容は、公開するまでサイトに出ません。</li>
-        <li>来年のサイトの準備や年ごとのサイトの切り替え（エディション）も、WebGenEngine で行います。</li>
+        <li>来年のサイトの準備や年ごとのサイトの切り替え（エディション）は、WebGenEngine で管理者が行います。</li>
       </ul>
     </section>
   );
