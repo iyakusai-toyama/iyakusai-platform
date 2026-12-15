@@ -64,4 +64,10 @@ if (config.auth.mode === 'trusted-proxy') {
   );
 }
 console.log(synthetic ? `${taskLine}（合成データ）` : taskLine);
-console.log(config.assistant.mode === 'on' ? 'Bot（アシスタント）: 有効。連携先の Bot ホストへ署名付きで接続します。' : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。');
+console.log(
+  config.assistant.mode === 'on'
+    ? 'Bot（アシスタント）: 有効。連携先の Bot ホストへ署名付きで接続します。'
+    : config.auth.mode === 'demo' && config.demoData === 'full'
+      ? 'Bot（アシスタント）: デモの模擬の Bot（合成の答えだけ。AI と Discord には接続しません）。'
+      : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。',
+);

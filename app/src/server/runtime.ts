@@ -36,6 +36,7 @@ import { demoFeatureSettings } from './demo-extras/feature-settings.js';
 import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
 import { addRentalDemoExtras } from './demo-extras/rental.js';
 import { addVaultDemoExtras } from './demo-extras/vault.js';
+import { demoAssistantRuntime } from './demo-extras/bot.js';
 import { addWatchDemoExtras } from './demo-extras/watch.js';
 import { demoSiteEditor } from './demo-extras/site-editor.js';
 import { TaskServiceClient, type TaskBackend } from './tasks/client.js';
@@ -654,10 +655,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
 
   // Bot tab: the Bot host's signed assistant API, on the task API's host and key, with the same identity bridge.
+  // The demo with its full data (2026-12-16) answers from a mock Bot host in this process instead (demo-extras/bot.ts:
+  // synthetic answers, no AI, nothing sent anywhere). Every other mode and the basic demo are unchanged.
   const assistant: AssistantRuntime | null =
     config.assistant.mode === 'on' && tasks
       ? { client: new AssistantServiceClient({ baseUrl: config.assistant.serviceUrl, key: config.assistant.key }), bridge: tasks.bridge }
-      : null;
+      : fullDemo && tasks
+        ? demoAssistantRuntime({ now, bridge: tasks.bridge, people: () => store.current.users })
+        : null;
 
   // The server's state (2026-11-21, 設定 › サーバーの状態): the disks of the data folders and of the backups
   // (ops/backup.ts writes to BACKUP_OUT_DIR or /backups); a path that does not exist here is left out.

@@ -174,6 +174,11 @@ export interface AssistantMeta {
   ai?: AssistantAiStatus | null;
   /** Added by this server (not the Bot): the committee address mail drafts put in BCC to keep a copy, from the mailbox settings. */
   mailBcc?: string;
+  /**
+   * The demo's mock Bot (2026-12-16, server/demo-extras/bot.ts, demo mode with SMM_DEMO_DATA=full only): synthetic
+   * answers, no AI, nothing sent to Discord. The real Bot never sends it.
+   */
+  mock?: boolean;
 }
 
 /** One OpenCode Go window: 5 hours (rolling), the week, the month. Using 100% of any one stops the AI until it resets. */
