@@ -272,7 +272,7 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
                   </option>
                 ))}
               </select>
-              {reminderChannel && <p className="hint">通知は Discord の #{reminderChannel.name} に届きます。</p>}
+              {reminderChannel && !meta.mock && <p className="hint">通知は Discord の #{reminderChannel.name} に届きます。</p>}
               {formMessage && (
                 <p className="status error" role="alert">
                   {formMessage}

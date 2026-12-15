@@ -253,6 +253,22 @@ describe('the mock Bot host', () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it('only records a notice and a model switch (nothing is sent, the model stays as it is)', async () => {
+    const admin: User[] = [{ ...people[0]!, canManageAccess: true }];
+    const host = new DemoBotHost({ now: new Date().toISOString(), bridge, people: () => admin });
+    const member = (await (await send(host, 'GET', '/members')).json()).members[0];
+    const notice = await (await send(host, 'POST', '/notices', { clientOperationId: 'mail-approval:1:request:1', targetIds: [member.id], text: '承認の依頼が届いています。' })).json();
+    expect(notice.job).toMatchObject({ kind: 'remind', op: 'notice', state: 'done' });
+    expect(notice.job.result.message).toContain('実際には送っていません');
+    expect((await send(host, 'POST', '/notices', { clientOperationId: 'x2', targetIds: ['discord-1'], text: '本文' })).status).toBe(400);
+    const change = await send(host, 'POST', '/ai-model', { clientOperationId: 'ui-m1', model: 'other-model' });
+    expect((await change.json()).change).toMatchObject({ state: 'done', model: 'other-model' });
+    expect((await (await send(host, 'GET', '/meta')).json())).not.toHaveProperty('ai');
+    const notAdmin = new DemoBotHost({ now: new Date().toISOString(), bridge, people: () => people });
+    expect((await send(notAdmin, 'POST', '/ai-model', { clientOperationId: 'ui-m2', model: 'other-model' })).status).toBe(403);
+    expect(host.calls).toContain('POST /notices');
+  });
+
   it('answers 403 to an actor that is not a member', async () => {
     const host = new DemoBotHost({ now: new Date().toISOString(), bridge, people: () => people });
     const res = await host.fetch(`${DEMO_BOT_ORIGIN}${ASSISTANT_API_PREFIX}/meta`, { headers: { 'x-svc-actor': 'user-other' } });
