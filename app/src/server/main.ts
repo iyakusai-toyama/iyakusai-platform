@@ -30,7 +30,12 @@ await app.listen({ host: config.host, port: config.port });
 // SIGTERM / SIGINT: stop accepting, drain DM work, flush state, exit (bounded; see lifecycle.ts).
 installSignalHandlers(process, createShutdown(runtime), (code) => process.exit(code));
 
-const taskLine = config.tasks.mode === 'on' ? 'タスク: 連携先のタスクサービスへ署名付きで接続します。' : 'タスク: 未設定（受信箱だけで動作）。';
+const taskLine =
+  config.tasks.mode === 'on'
+    ? 'タスク: 連携先のタスクサービスへ署名付きで接続します。'
+    : config.tasks.mode === 'in-process'
+      ? 'タスク: このプロセスの中で動きます。'
+      : 'タスク: 未設定（受信箱だけで動作）。';
 if (config.auth.mode === 'trusted-proxy') {
   console.log(`共有メール管理（テスト版・合成データのみ）: 信頼済みリバースプロキシ認証モードでポート ${config.port} を待ち受け中`);
   console.log('モック受信の合成データだけを扱います。実メール接続・送信は未実装で、本番運用は承認されていません。');

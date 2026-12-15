@@ -108,6 +108,10 @@ describe('the demo with its full data', () => {
         count += (list.json() as unknown[]).length;
       }
       expect(count).toBeGreaterThanOrEqual(25);
+      // The home's coming deadlines read each committee's list where the Task service in this process has no combined one.
+      const upcoming = (await get(runtime, FULL_USER_ID, '/api/calendar/upcoming')).json() as { tasks: string; items: Array<{ kind: string }> };
+      expect(upcoming.tasks).toBe('ok');
+      expect(upcoming.items.some((i) => i.kind === 'task')).toBe(true);
       const line = (await get(runtime, FULL_USER_ID, '/api/line/accounts')).json() as Array<{ access: string }>;
       expect(line.map((a) => a.access)).toEqual(['edit', 'edit', 'edit']);
       expect((await get(runtime, ADMIN, '/api/line/accounts')).json()).toEqual([]);
