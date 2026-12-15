@@ -123,17 +123,25 @@ test("a master marks a site as the committee's own and gives its 開く URL; a s
   await expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
   await url.fill(LAUNCH);
   await expect(form.getByText('［合成のサイトの編集を開く］ボタンが出ます', { exact: false })).toBeVisible();
+  // The public site's address (2026-12-16): the tab's ［サイトを見る］.
+  const site = form.getByLabel('公開サイトのアドレス（任意。https）');
+  await site.fill('https://site.example.invalid/#top');
+  await expect(form.getByText('サイトのアドレスに # 以降は入れられません。')).toBeVisible();
+  await expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
+  await site.fill('https://site.example.invalid/');
   await form.getByRole('button', { name: '保存' }).click();
   await expect(page.getByText('合成のサイトの編集 を保存しました。')).toBeVisible();
-  expect(puts[0]).toMatchObject({ skipConsent: true, launchUrl: LAUNCH });
+  expect(puts[0]).toMatchObject({ skipConsent: true, launchUrl: LAUNCH, siteUrl: 'https://site.example.invalid/' });
   await expect(panel.getByTestId('oidc-client-row')).toContainText('同意の画面：条件がそろえば出さない（委員会のサイト）');
   await expect(panel.getByTestId('oidc-client-row')).toContainText(`開く URL：${LAUNCH}`);
+  await expect(panel.getByTestId('oidc-client-row')).toContainText('公開サイト：https://site.example.invalid/');
   // Without the website's role, both leave the form and are not sent.
   await panel.getByRole('button', { name: '編集' }).click();
   await form.getByLabel('役割の出し方').selectOption('none');
   await expect(form.getByLabel('同意の画面を出さない（委員会のサイト）')).toHaveCount(0);
   await expect(form.getByLabel('開く URL（任意。https）')).toHaveCount(0);
+  await expect(form.getByLabel('公開サイトのアドレス（任意。https）')).toHaveCount(0);
   await form.getByRole('button', { name: '保存' }).click();
   await expect.poll(() => puts.length).toBe(2);
-  expect(puts[1]).toMatchObject({ roles: 'none', skipConsent: false, launchUrl: null });
+  expect(puts[1]).toMatchObject({ roles: 'none', skipConsent: false, launchUrl: null, siteUrl: null });
 });

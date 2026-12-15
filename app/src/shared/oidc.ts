@@ -1,7 +1,7 @@
 // The app as a sign-in provider for other sites (OpenID Connect, 2026-12-12): shapes and rules shared by the server and
-// the settings screens. The provider answers registered clients only; the roles it can give are the website's (次の版).
+// the settings screens. The provider answers registered clients only; the roles it can give are the website's (WebGenEngine).
 
-/** The website's roles (次の版): 管理者・編集者（公開できる）・書き手（公開を依頼する）. */
+/** The website's roles (WebGenEngine): 管理者・編集者（公開できる）・書き手（公開を依頼する）. */
 export const SITE_ROLES = ['admin', 'editor', 'writer'] as const;
 export type SiteRole = (typeof SITE_ROLES)[number];
 export const SITE_ROLE_LABELS: Record<SiteRole, string> = { admin: '管理者', editor: '編集者', writer: '書き手' };
@@ -34,6 +34,8 @@ export interface OidcClientView {
   skipConsent: boolean;
   /** The address the app's 開く button opens in a tab of its own (https), for the members with a role; or null. */
   launchUrl: string | null;
+  /** The site's public address (https) for the Webサイト tab's ［サイトを見る］ (2026-12-16); or null. */
+  siteUrl: string | null;
   updatedAt: string;
   updatedByName: string | null;
   /** The secret file of this client is in place (`clients/<id>.secret`). */
@@ -59,6 +61,7 @@ export interface OidcClientInput {
   enabled: boolean;
   skipConsent: boolean;
   launchUrl: string | null;
+  siteUrl: string | null;
   expectedVersion: number;
 }
 
@@ -67,11 +70,24 @@ export interface OidcLauncher {
   id: string;
   name: string;
   url: string;
+  /** The site's public address for the tab's ［サイトを見る］ (2026-12-16), or null when the client has none. */
+  siteUrl: string | null;
 }
 
-/** GET /api/oidc/launchers */
+/**
+ * GET /api/oidc/launchers: the sites this member may open, and what the Webサイト tab (2026-12-16) says about this
+ * member — so a member learns before pressing ［開く］ why a site would refuse the sign-in (provider.ts `refusalOf`).
+ */
 export interface OidcLaunchersResponse {
   launchers: OidcLauncher[];
+  /** This member's website role; null without one, and for temporary staff (who never sign in elsewhere). */
+  role: SiteRole | null;
+  /** The account has a second factor. Without one, every site refuses the sign-in (mfa_not_enrolled). */
+  mfaEnrolled: boolean;
+  /** An access administrator: gives and takes the website's roles (設定 › 権限 › Webサイト). */
+  manageRoles: boolean;
+  /** A master administrator: registers the sites to sign in to (設定 › ほかのサイトのログイン). */
+  registerSites: boolean;
 }
 
 /** GET /api/oidc/site-roles (access administrators). */
@@ -119,6 +135,25 @@ export function launchUrlProblem(value: string): string | null {
   if (url.protocol !== 'https:') return '開く URL は https:// の URL にしてください。';
   if (url.username || url.password) return '開く URL に利用者名やパスワードは入れられません。';
   if (url.href !== value) return `開く URL は正しい形の URL で書いてください（例：${url.href}）。`;
+  return null;
+}
+
+/**
+ * A client's public site address (2026-12-16, the Webサイト tab's ［サイトを見る］): an absolute https URL in its canonical
+ * form, without a user name, password or fragment.
+ */
+export function siteUrlProblem(value: string): string | null {
+  if (value.length > OIDC_LIMITS.launchUrlLength) return `サイトのアドレスは ${OIDC_LIMITS.launchUrlLength} 文字までです。`;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'サイトのアドレスは、https:// で始まる URL で書いてください。';
+  }
+  if (url.protocol !== 'https:') return 'サイトのアドレスは https:// の URL にしてください。';
+  if (url.username || url.password) return 'サイトのアドレスに利用者名やパスワードは入れられません。';
+  if (url.hash || value.includes('#')) return 'サイトのアドレスに # 以降は入れられません。';
+  if (url.href !== value) return `サイトのアドレスは正しい形の URL で書いてください（例：${url.href}）。`;
   return null;
 }
 

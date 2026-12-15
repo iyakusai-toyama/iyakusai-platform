@@ -424,6 +424,17 @@ describe("the registration of the committee's own site (2026-12-13)", () => {
     writeFileSync(file, JSON.stringify({ version: 3, clients: [{ ...old, updatedAt: 'then', updatedBy: CHAIR }], history: [] }));
     const registry = new ClientRegistry(file);
     expect(registry.unreadable).toBeNull();
-    expect(registry.enabled('x')).toMatchObject({ skipConsent: false, launchUrl: null });
+    expect(registry.enabled('x')).toMatchObject({ skipConsent: false, launchUrl: null, siteUrl: null });
+  });
+
+  it('keeps the public address (2026-12-16) to clients with the website\'s role, as a canonical https address without a fragment', () => {
+    expect(clientProblem({ ...base, siteUrl: 'https://site.example.invalid/' })).toBeNull();
+    expect(clientProblem({ ...base, siteUrl: null })).toBeNull();
+    expect(clientProblem({ ...base, roles: 'none', siteUrl: 'https://site.example.invalid/' })).toMatch(/役割を使うクライアント/);
+    expect(clientProblem({ ...base, siteUrl: 'http://site.example.invalid/' })).toMatch(/https/);
+    expect(clientProblem({ ...base, siteUrl: 'javascript:alert(1)' })).toMatch(/https/);
+    expect(clientProblem({ ...base, siteUrl: 'https://u:p@site.example.invalid/' })).toMatch(/利用者名/);
+    expect(clientProblem({ ...base, siteUrl: 'https://site.example.invalid/#top' })).toMatch(/#/);
+    expect(clientProblem({ ...base, siteUrl: 'https://site.example.invalid' })).toMatch(/正しい形/);
   });
 });

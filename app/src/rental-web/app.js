@@ -1130,18 +1130,11 @@ fetch('/api/vault/meta', { credentials: 'same-origin' })
   })
   .catch(() => {});
 
-// Webサイト (2026-11-23): its tab, like the app's, is there only for the people who may write and the access
-// administrators, on a server that has the editor. Anything else, an error included, leaves it hidden.
-fetch('/api/site-editor/meta', { credentials: 'same-origin' })
-  .then((response) => (response.ok ? response.json() : null))
-  .then((meta) => {
-    if (meta && meta.enabled === true && (meta.canEdit === true || meta.canAdminister === true)) document.querySelectorAll('[data-site-tab]').forEach((li) => { li.hidden = false; });
-  })
-  .catch(() => {});
-// The sites a member opens from the app (2026-12-13): a member with one sees the tab too, as in the app.
+// Webサイト (2026-11-23; rebuilt 2026-12-16): its tab, like the app's (App.tsx siteTab), is there only for the members
+// with a website role and the access administrators. Anything else, an error included, leaves it hidden.
 fetch('/api/oidc/launchers', { credentials: 'same-origin' })
   .then((response) => (response.ok ? response.json() : null))
   .then((answer) => {
-    if (answer && Array.isArray(answer.launchers) && answer.launchers.length > 0) document.querySelectorAll('[data-site-tab]').forEach((li) => { li.hidden = false; });
+    if (answer && (typeof answer.role === 'string' || answer.manageRoles === true)) document.querySelectorAll('[data-site-tab]').forEach((li) => { li.hidden = false; });
   })
   .catch(() => {});
