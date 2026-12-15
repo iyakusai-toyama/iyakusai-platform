@@ -22,7 +22,8 @@ const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 // 画面の中のリンク（#/ で始まるもの）と応答の中の ID からも行き先を足す。
 const BOOKS_SECTIONS = ['todo', 'claims', 'ledger', 'reports', 'payments', 'yayoi', 'settings'];
 const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'candidates', 'minutes'];
-const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'dayof', 'login', 'bank', 'rollover', 'directory'];
+// The demo's full data (2026-12-16) opens 機能の設定・部署の割り振り・期限と見張り and the bank in the demo too.
+const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'featureconfig', 'assignments', 'dayof', 'login', 'system', 'watch', 'bank', 'rollover', 'directory'];
 const SEED_ROUTES = [
   '#/home',
   '#/board',
@@ -43,6 +44,8 @@ const SEED_ROUTES = [
   '#/decisions',
   '#/decisions?new=1',
   '#/vault',
+  // Webサイト (2026-12-16): the demo's simulated editing server (its lists are read under /site-editor/api/).
+  '#/site',
   '#/print',
   '#/books',
   ...BOOKS_SECTIONS.map((s) => `#/books/${s}`),
@@ -231,7 +234,9 @@ async function recordPersona(browser, origin, persona, maxVisits) {
   let session = null;
   const pending = [];
 
-  const isApi = (url) => url.startsWith(`${origin}/api/`);
+  // The Webサイト tab reads its lists through the editing server's relay, /site-editor/api/ (2026-12-16, the demo's
+  // simulated server): recorded and answered like /api/ (web/demo-boot.js).
+  const isApi = (url) => url.startsWith(`${origin}/api/`) || url.startsWith(`${origin}/site-editor/api/`);
   page.on('request', (req) => {
     if (isApi(req.url())) state.inflight += 1;
   });
