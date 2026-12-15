@@ -57,6 +57,8 @@ const clientBody = z.strictObject({
   enabled: z.boolean(),
   skipConsent: z.boolean(),
   launchUrl: z.string().max(600).nullable(),
+  // The public site's address (2026-12-16). Left out by a screen from before it: none.
+  siteUrl: z.string().max(600).nullable().optional(),
   expectedVersion: z.number().int().min(0),
 });
 const deleteBody = z.strictObject({ expectedVersion: z.number().int().min(0) });
@@ -196,16 +198,26 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     const identity = member(request, reply);
     if (!identity) return reply;
     reply.header('Cache-Control', 'no-store');
-    const role = d.siteRoles.roleOf(identity.discordUserId);
+    // Temporary staff never sign in elsewhere (provider.ts refusalOf): no role, no site, whatever the table says.
+    const staff = identity.temporaryStaff || identity.discordUserId.startsWith('staff:');
+    const role = staff ? null : d.siteRoles.roleOf(identity.discordUserId);
     // Nothing while the provider is off (the sign-in would not work), for temporary staff, or without a role; nor a site
     // whose secret is not in place yet (it could not finish the sign-in).
-    const launchers = !d.provider || identity.temporaryStaff || identity.discordUserId.startsWith('staff:') || !role
+    const launchers = !d.provider || !role
       ? []
       : d.clients
           .current()
           .clients.filter((c) => c.enabled && c.roles === 'site' && c.launchUrl && (d.secretReady?.(c.id) ?? false))
-          .map((c) => ({ id: c.id, name: c.name, url: c.launchUrl! }));
-    const response: OidcLaunchersResponse = { launchers };
+          .map((c) => ({ id: c.id, name: c.name, url: c.launchUrl!, siteUrl: c.siteUrl }));
+    // What the Webサイト tab (2026-12-16) says about this member: the role, whether a site would refuse for want of a
+    // second factor, and the two ways on (giving roles: access administrators; registering sites: masters).
+    const response: OidcLaunchersResponse = {
+      launchers,
+      role,
+      mfaEnrolled: identity.mfaEnrolled,
+      manageRoles: identity.admin && !staff,
+      registerSites: !staff && d.service.isMasterAccount(identity.discordUserId),
+    };
     return response;
   });
 
@@ -236,6 +248,7 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
         enabled: c.enabled,
         skipConsent: c.skipConsent,
         launchUrl: c.launchUrl,
+        siteUrl: c.siteUrl,
         updatedAt: c.updatedAt,
         updatedByName: c.updatedBy ? d.nameOf(c.updatedBy) : null,
         secretReady: d.secretReady?.(c.id) ?? false,

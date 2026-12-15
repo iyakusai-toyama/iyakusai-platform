@@ -37,7 +37,7 @@ import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { VaultView } from './components/vault/VaultView';
 import { PrintView } from './components/print/PrintView';
-import { SITE_HREF, type SiteEditorMetaResponse } from '../shared/site-editor';
+import { SITE_HREF } from '../shared/site-editor';
 import { SiteView } from './components/site-editor/SiteView';
 import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
@@ -317,8 +317,6 @@ function rememberRentalPaused(paused: boolean): void {
 const RENTAL_RETURN_KEY = 'iyakusai-return';
 const RENTAL_RETURN_PATH = /^\/(rental\/?|i\/IY-[A-Z0-9-]+)$/;
 
-/** No site to open (one list, so the loaded state keeps its identity between renders). */
-const NO_LAUNCHERS: OidcLaunchersResponse['launchers'] = [];
 /** The sites to open are read again on coming back to the app at most this often. */
 const LAUNCHERS_AGAIN_MS = 15_000;
 
@@ -436,19 +434,9 @@ function AppScreens() {
   const vaultMeta = useLoader(loadVaultMeta);
   const vaultTab = !!vaultMeta.data?.enabled && vaultMeta.data.canOpen;
 
-  // Webサイト (2026-11-23): its tab is there for the people who may write and the access administrators, once the server
-  // says the editor is on (site-editor.json). Everyone else never sees it; an error or an older server means no tab.
-  const loadSiteMeta = useCallback(
-    (signal: AbortSignal) => {
-      void refresh;
-      return user ? api<SiteEditorMetaResponse>('GET', '/api/site-editor/meta', undefined, signal).catch(() => null) : Promise.resolve(null);
-    },
-    [refresh, user],
-  );
-  const siteMeta = useLoader(loadSiteMeta);
-  // The sites a member opens from the app (2026-12-13): the next site's editor and the like, for the members with its
-  // role (a client of the sign-in provider with a launch URL). None until the first answer; an older server (404) never
-  // answers one. Read again when the person comes back to this app (at most every 15 seconds) and on opening the
+  // Webサイト (2026-11-23; rebuilt 2026-12-16): the sites a member opens with the app's sign-in (WebGenEngine, a client of
+  // the sign-in provider with a launch URL), this member's website role and what the tab says about it. None until the
+  // first answer; an older server (404) never answers one. Read again when the person comes back to this app (at most every 15 seconds) and on opening the
   // Webサイト tab, so a site registered meanwhile shows without a reload (the chair saw it only after one, 2026-12-13).
   // A read that fails keeps the list as it was (the loader keeps its last answer), so the tab does not blink away.
   const [launchersAsk, setLaunchersAsk] = useState(0);
@@ -470,9 +458,10 @@ function AppScreens() {
     },
     [refresh, user, launchersAsk],
   );
-  const launchers = useLoader(loadLaunchers).data?.launchers ?? NO_LAUNCHERS;
-  // The tab is there too for a member with only such a site (a role on the next site, none on this year's editor).
-  const siteTab = (!!siteMeta.data?.enabled && (siteMeta.data.canEdit || siteMeta.data.canAdminister)) || launchers.length > 0;
+  const siteAccess = useLoader(loadLaunchers);
+  // The tab is there for a member with a website role (none for temporary staff: the server answers none) and for the
+  // access administrators, who give the roles. A read that fails keeps the last answer, so the tab does not blink away.
+  const siteTab = !!siteAccess.data?.role || siteAccess.data?.manageRoles === true;
 
   // Coming back from the rental screen: after signing in, return to the item that was being read.
   useEffect(() => {
@@ -672,7 +661,7 @@ function AppScreens() {
     rental: rentalPaused ? null : { href: '/rental' },
     // Only for the people who can open it (see vaultTab).
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
-    // Only for the people who may write, the access administrators and the members with a site to open (see siteTab).
+    // Only for the members with a website role and the access administrators (see siteTab).
     site: siteTab
       ? {
           href: SITE_HREF,
@@ -913,7 +902,7 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <SiteView launchers={launchers} />
+        <SiteView access={siteAccess} />
       </div>
     );
   }

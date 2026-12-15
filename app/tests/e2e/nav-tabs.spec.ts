@@ -10,7 +10,7 @@ import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await resetSample(page);
   await page.route('**/api/vault/meta', (route) => route.fulfill({ json: { enabled: true, canOpen: true, canAdminister: false, revealMinutes: 10, freshUntil: null } }));
-  await page.route('**/api/site-editor/meta', (route) => route.fulfill({ json: { enabled: true, canEdit: true, canAdminister: false } }));
+  await page.route('**/api/oidc/launchers', (route) => route.fulfill({ json: { launchers: [], role: 'writer', mfaEnrolled: true, manageRoles: false, registerSites: false } }));
   if (o.rentalStopped) await page.route('**/api/rental/me', (route) => route.fulfill({ json: { enabled: false, permissions: [] } }));
   await loginAs(page, 'u-editor-a');
 }
