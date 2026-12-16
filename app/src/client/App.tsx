@@ -1412,7 +1412,10 @@ function AppScreens() {
                   mock={demoMail}
                 />
               ) : draftsView ? (
+                // One list per person (2026-12-16): its 元に戻す holds the draft just discarded, and pressed by the next
+                // person (another sign-in on this tab, without a sign-out) it would become their draft.
                 <MailDraftList
+                  key={user.id}
                   refresh={refresh + dock.draftsTick}
                   currentId={dock.draftId}
                   onOpen={openDraft}

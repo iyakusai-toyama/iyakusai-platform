@@ -95,6 +95,8 @@ async function committee(page: Page): Promise<World> {
       });
     }
     if (path === `/api/threads/${receipt.threadId}`) return respond({ threadId: receipt.threadId, mailbox: box, mailboxes: [box], subject: receipt.subject, receipts: [receipt] });
+    // The thread's status buttons: a change reads the session again (onChanged).
+    if (path === `/api/threads/${receipt.threadId}/status` && request.method() === 'PATCH') return respond({ threadId: receipt.threadId, statuses: ['in_progress'], changed: 1 });
     // Each person's own drafts only.
     if (path.startsWith('/api/mail/drafts') && (await world.drafts[who].handle(route))) return;
     return respond({ error: 'not_found' }, 404);
@@ -223,4 +225,33 @@ test('another member signed in meanwhile (another tab of this browser): the wind
   expect(world.drafts.b.calls).toEqual([]);
   expect(world.drafts.b.drafts.size).toBe(0);
   expect(world.drafts.a.drafts.get(mine.id)?.content.body).toBe(mine.content.body);
+});
+
+test('a draft discarded from the list: its 元に戻す goes when another member signs in meanwhile, so it never becomes their draft', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const world = await committee(page);
+  const old = draftOf('md_00000000000000a2', '合成 太郎の古い下書き', '合成 太郎だけが読める古い下書きの本文です。');
+  world.drafts.a.drafts.set(old.id, old);
+
+  // A reads a mail with the drafts beside it, and discards a draft there: the list offers 元に戻す.
+  await page.goto(`/#/all?thread=${receipt.threadId}`);
+  await expect(page.getByTestId('current-user')).toContainText('合成 太郎');
+  await expect(page.getByRole('heading', { name: '見積もりのご依頼' })).toBeVisible();
+  await page.getByTestId('drafts-open').click();
+  await page.getByRole('button', { name: '下書き「合成 太郎の古い下書き」を破棄' }).click();
+  const gone = page.getByTestId('draft-gone');
+  await expect(gone).toContainText('下書き「合成 太郎の古い下書き」を破棄しました。');
+  await expect(gone.getByRole('button', { name: '元に戻す' })).toBeVisible();
+  expect(world.drafts.a.calls).toEqual([`DELETE ${old.id}`]);
+
+  // B signs in on another tab: this browser's session is B's now. The next read of the session here (after the
+  // thread's status is changed) says so, without a sign-out in between.
+  world.who = 'b';
+  await page.getByRole('group', { name: '「見積もりのご依頼」の対応状況' }).getByRole('button', { name: '対応中' }).click();
+  await expect(page.getByTestId('current-user')).toContainText('合成 花子');
+  await expect(page.getByTestId('draft-list')).toBeVisible();
+  await expect(gone).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
+  expect(world.drafts.b.calls).toEqual([]);
+  expect(world.drafts.b.drafts.size).toBe(0);
 });
