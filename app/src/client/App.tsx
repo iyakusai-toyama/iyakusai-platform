@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import type { MailboxSummary, SessionResponse } from '../shared/api';
 import type { LineAccountSummary } from '../shared/line';
 import type { DemoMailStatusResponse, MailSendOptions, MailStatusResponse } from '../shared/mailbox';
@@ -332,7 +332,7 @@ export function App() {
 function AppScreens() {
   const [route, navigate] = useHashRoute();
   const dock = useComposeDock();
-  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft, drop: dropDock } = dock;
+  const { setHost: setDockHost, openNew: openNewMail, openResubmit, openDraft, forgetDraft } = dock;
   const [refresh, setRefresh] = useState(0);
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
   // The LINE list alone is read again once a conversation was marked read (2026-11-13): its unread count goes, while
@@ -352,12 +352,6 @@ function AppScreens() {
   // Mock authentication is shown only when the session explicitly confirms demo mode. Trusted-proxy
   // mode is known from the session or a proxy rejection; anything else (loading, 5xx, network) is unknown.
   const demoMode = session.data?.demoAuthentication === true;
-  // The demo's persona switch (2026-12-16, with its sending): the compose window of the persona who left closes, so the
-  // next persona never sees (or saves) it. The demo only: the other modes keep the window as before.
-  const signedOutDemo = demoMode && !user;
-  useEffect(() => {
-    if (signedOutDemo) dropDock();
-  }, [signedOutDemo, dropDock]);
   const accountSession = session.data && 'authMode' in session.data && session.data.authMode === 'account' ? session.data : null;
   const discordSession = session.data && 'authMode' in session.data && session.data.authMode === 'discord' ? session.data : null;
   const proxyMode = !accountSession && !discordSession && (session.data ? session.data.demoAuthentication === false : PROXY_ERRORS.has(session.error?.body?.error ?? ''));
@@ -522,7 +516,7 @@ function AppScreens() {
   // out). The reading of the mail (the synthetic inbox) stays as it is; only sending, drafts, approvals and 送信箱 are added.
   const demoMail = !committeeMail && user?.demoMail === true;
   const mailOpen = (committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : demoMail) && sendScreen;
-  // Read again for another person (the demo's persona switch); the same person keeps the answer.
+  // Read again for another person (another sign-in, the demo's persona switch); the same person keeps the answer.
   const sendUserId = user?.id ?? null;
   const loadSendOptions = useCallback(
     (signal: AbortSignal) => {
@@ -532,7 +526,9 @@ function AppScreens() {
     [mailOpen, sendUserId],
   );
   const sendLoader = useLoader(loadSendOptions);
-  const sendOptions = sendLoader.data;
+  // Until it is read for this person, none (2026-12-16): the answer for the one before (their name and signature) is never
+  // given to the next person's compose window.
+  const sendOptions = sendLoader.dataIsCurrent ? sendLoader.data : null;
   const canSendMail = !!sendOptions?.enabled && sendOptions.from.length > 0;
   // The person's drafts, for the count beside 下書き (read again when a draft is made, sent or discarded).
   const draftsTick = dock.draftsTick;
@@ -568,11 +564,14 @@ function AppScreens() {
   // The line after a new mail was sent (2026-11-03): shown once on its thread, and forgotten when another thread opens.
   const [newMailNote, setNewMailNote] = useState<{ threadId: string; text: string } | null>(null);
   if (newMailNote && route.threadId !== newMailNote.threadId) setNewMailNote(null);
-  // The compose window (2026-12-04) lives above the screens: it is told who writes, and where a sent mail opens.
-  useEffect(() => {
+  // The compose window (2026-12-04) lives above the screens: it is told who writes, and where a sent mail opens. Another
+  // person (a sign-out, a session that ended, another sign-in, the demo's persona switch) closes the window (2026-12-16):
+  // told before the screen is painted, so the window of the one before is never shown under the next one's name.
+  useLayoutEffect(() => {
     setDockHost(
       user
         ? {
+            userId: user.id,
             options: canSendMail && sendOptions ? sendOptions : null,
             openThread: (threadId, note) => {
               navigate({ ...EMPTY_ROUTE, threadId });
@@ -585,7 +584,7 @@ function AppScreens() {
     );
   }, [setDockHost, user, canSendMail, sendOptions, navigate, bump]);
   // An older link (`compose=1`, e.g. from the home screen) opens the window once and leaves the address (after the
-  // window was told who writes, just above: effects run in order).
+  // window was told who writes, just above: its layout effect runs before this one).
   useEffect(() => {
     if (!route.mailCompose || !canSendMail) return;
     openNewMail({ mailboxId: route.mailboxId });
@@ -1413,7 +1412,10 @@ function AppScreens() {
                   mock={demoMail}
                 />
               ) : draftsView ? (
+                // One list per person (2026-12-16): its 元に戻す holds the draft just discarded, and pressed by the next
+                // person (another sign-in on this tab, without a sign-out) it would become their draft.
                 <MailDraftList
+                  key={user.id}
                   refresh={refresh + dock.draftsTick}
                   currentId={dock.draftId}
                   onOpen={openDraft}
