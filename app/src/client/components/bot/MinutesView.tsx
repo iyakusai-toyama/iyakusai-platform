@@ -1,5 +1,5 @@
 import { MinutesDecisionPanel } from '../decisions/MinutesDecisionPanel';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactElement } from 'react';
 import {
   doubtsOf,
   fmtOffset,
@@ -35,6 +35,8 @@ const PROCESSING: MinutesStage[] = ['transcribe_wait', 'transcribe_run', 'summar
 const POLL_MS = 15_000;
 /** Reading the meeting again while the AI makes its guesses (the whole transcript comes each time, so not too often). */
 const SUGGEST_POLL_MS = 30_000;
+/** The demo's mock (2026-12-16): its worker moves on as the screen reads, so the screen reads more often. */
+const MOCK_POLL_MS = 3_000;
 const SUGGEST_FOLLOW_MS = 30 * 60_000;
 
 const stageTone = (stage: MinutesStage) => (stage === 'confirmed' ? 'ok' : stage === 'draft' ? 'warn' : stage === 'failed' ? 'error' : 'info');
@@ -112,8 +114,11 @@ export function MinutesView({ meetingId, onOpen }: MinutesViewProps) {
   }
   if (!meta.data) return <LoadStatus loader={meta} what="議事録" />;
 
+  const mock = meta.data.mock === true;
+  const poll = mock ? { processing: MOCK_POLL_MS, guessing: MOCK_POLL_MS } : { processing: POLL_MS, guessing: SUGGEST_POLL_MS };
+  let shown: ReactElement;
   if (creating) {
-    return (
+    shown = (
       <MinutesNew
         meta={meta.data}
         onCancel={() => setCreating(false)}
@@ -124,26 +129,38 @@ export function MinutesView({ meetingId, onOpen }: MinutesViewProps) {
         }}
       />
     );
-  }
-  if (meetingId) {
-    return (
+  } else if (meetingId) {
+    shown = (
       <MinutesDetailView
         key={meetingId}
         meetingId={meetingId}
         people={meta.data.people}
+        poll={poll}
         onBack={() => {
           setListVersion((v) => v + 1);
           onOpen(null);
         }}
       />
     );
+  } else {
+    shown = <MinutesList version={listVersion} pollMs={poll.processing} onOpen={onOpen} onNew={() => setCreating(true)} />;
   }
-  return <MinutesList version={listVersion} onOpen={onOpen} onNew={() => setCreating(true)} />;
+  return (
+    <>
+      {/* The demo's mock minutes (2026-12-16, demo-extras/minutes.ts). */}
+      {mock && (
+        <p className="status info" data-testid="minutes-mock-notice">
+          デモ（模擬）の議事録です。AI と音声認識には接続していません。文字起こしと下書きは合成の定型文で、録音の中身は読みません（画面を開いていれば数秒でできます）。録音はこのデモのデータのフォルダに置くだけで、外へは送りません。最初から入っている会議の録音は無音です。
+        </p>
+      )}
+      {shown}
+    </>
+  );
 }
 
 // ---- list
 
-function MinutesList({ version, onOpen, onNew }: { version: number; onOpen: (id: string) => void; onNew: () => void }) {
+function MinutesList({ version, pollMs, onOpen, onNew }: { version: number; pollMs: number; onOpen: (id: string) => void; onNew: () => void }) {
   const load = useCallback(
     (signal: AbortSignal) => {
       void version;
@@ -157,9 +174,9 @@ function MinutesList({ version, onOpen, onNew }: { version: number; onOpen: (id:
   const { retry } = list;
   useEffect(() => {
     if (!processing) return;
-    const timer = setInterval(retry, POLL_MS);
+    const timer = setInterval(retry, pollMs);
     return () => clearInterval(timer);
-  }, [processing, retry]);
+  }, [processing, retry, pollMs]);
 
   return (
     <div className="bot-minutes" data-testid="minutes-list">
@@ -673,7 +690,18 @@ function MinutesSettings({ m, people, onSaved, onCancel }: { m: MinutesDetail; p
   );
 }
 
-function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; people: MinutesPerson[]; onBack: () => void }) {
+function MinutesDetailView({
+  meetingId,
+  people,
+  poll,
+  onBack,
+}: {
+  meetingId: string;
+  people: MinutesPerson[];
+  /** How often the meeting is read again while the server works, and while the AI makes its guesses. */
+  poll: { processing: number; guessing: number };
+  onBack: () => void;
+}) {
   const [version, setVersion] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -710,9 +738,9 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
 
   useEffect(() => {
     if (!processing) return;
-    const timer = setInterval(retry, POLL_MS);
+    const timer = setInterval(retry, poll.processing);
     return () => clearInterval(timer);
-  }, [processing, retry]);
+  }, [processing, retry, poll.processing]);
 
   // While the AI makes its guesses (a part every minute or two), the meeting is read again now and then, so the guesses
   // appear in the list as they come (2026-11-10). A run that does not move for half an hour (no worker takes it) is not
@@ -725,9 +753,9 @@ function MinutesDetailView({ meetingId, people, onBack }: { meetingId: string; p
     const since = Date.now();
     const timer = setInterval(() => {
       if (Date.now() - since < SUGGEST_FOLLOW_MS) retry();
-    }, SUGGEST_POLL_MS);
+    }, poll.guessing);
     return () => clearInterval(timer);
-  }, [guessing, processing, retry, guessStep]);
+  }, [guessing, processing, retry, guessStep, poll.guessing]);
 
   // The editor starts from the saved minutes, and follows them when nothing was typed since.
   const editing = body && m && body.base === m.version ? body.text : (m?.body ?? '');

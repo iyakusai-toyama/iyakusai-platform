@@ -105,10 +105,10 @@ export function FeatureSettingsPanel({ onAvailable, demo = false }: { onAvailabl
         サーバーの設定ファイルで決めている機能の値を、この画面で変更します。保存するとすぐ反映されます（再起動は不要です）。画面からは、設定ファイルの値より厳しくする側（上限を下げる・送信を停止する・日数を短くする・非表示の送信元を追加する）だけができます。
         {data && !data.canEdit && ' あなたは閲覧だけできます。'}
       </p>
-      {/* The demo (2026-12-16): its own first values; what is saved is kept but changes no other feature. */}
+      {/* The demo (2026-12-16): its own first values; of what is saved, only the days the recordings are kept apply (to the demo's minutes). */}
       {demo && (
         <p className="status info" data-testid="feature-settings-demo">
-          デモの値です。保存した値は記録されますが、ほかの機能（模擬の公式LINE など）には効きません。
+          デモの値です。議事録の録音を残す日数は、デモ（模擬）の議事録に効きます。ほかの値は記録されますが、ほかの機能（模擬の公式LINE など）には効きません。
         </p>
       )}
       <LoadStatus loader={loaded} what="機能の設定" compact />

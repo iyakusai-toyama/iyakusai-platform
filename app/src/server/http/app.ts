@@ -48,6 +48,7 @@ import { INGEST_PATH } from '../mailbox/ingest.js';
 import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
 import { registerDemoMailSend, type DemoMailSend } from '../demo-extras/mail-send.js';
+import { registerDemoMinutes, type DemoMinutes } from '../demo-extras/minutes.js';
 import { registerDemoSiteLaunchers } from '../demo-extras/site-launchers.js';
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
@@ -156,6 +157,12 @@ export interface AppOptions {
    * on a mail folder of its own, for the synthetic current members; nothing goes out. Absent: those routes do not exist.
    */
   demoMail?: DemoMailSend | null;
+  /**
+   * Demo only, its full data (2026-12-16, demo-extras/minutes.ts): the Bot tab's minutes on a folder of their own, with a
+   * mock worker in this process (fixed synthetic text, nothing goes out), for the synthetic current members. Absent: the
+   * minutes routes do not exist (404).
+   */
+  demoMinutes?: DemoMinutes | null;
   /**
    * Demo only, its full data (2026-12-16, demo-extras/site-launchers.ts): the Webサイト tab's answers (its role and the
    * page in place of WebGenEngine) and 設定 › Webサイト's roles, in memory. Absent: those routes do not exist (404).
@@ -419,7 +426,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const tagManager = options.tagManager ?? null;
   // The app's policy, with Google Tag Manager's sources when its container is on (tag-manager/routes.ts).
   const appCsp = tagManager ? withTagManager(APP_CSP) : APP_CSP;
-  const minutesOn = !!mailbox?.config.minutes;
+  // The demo's minutes (its full data, 2026-12-16) record in the browser too.
+  const minutesOn = !!mailbox?.config.minutes || (demo && !!options.demoMinutes);
   if (mailbox && (auth.mode !== 'discord' || options.line)) throw new ConfigError('委員会の受信箱は discord モードでだけ使えます（LINE の模擬受信とは併用できません）。');
   const botDatasourceKey = options.botDatasourceKey ?? null;
   if (botDatasourceKey && auth.mode !== 'discord') throw new ConfigError('Bot のデータソースは discord モードでだけ使えます。');
@@ -858,6 +866,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // synthetic inbox); the access-only administrator is answered 404 (R13).
   if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
   if (demo && options.demoSite) registerDemoSiteLaunchers(app, { requireUser, listUsers: () => store.current.users });
+  // The demo's minutes (2026-12-16, its full data): the same synthetic current members as the demo's sending; the
+  // access-only administrator is answered 404. Retention as saved on the demo's 設定 › 機能の設定.
+  if (demo && options.demoMinutes) {
+    registerDemoMinutes(app, options.demoMinutes, {
+      requireUser,
+      isMember: (u) => isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u)),
+      listUsers: () => store.current.users,
+      sessionCookie: SESSION_COOKIE,
+      settings: options.featureSettings ?? null,
+      decisions: options.decisions ?? null,
+      parse,
+      clock,
+    });
+  }
   // Festival-day board (2026-11-03, dayof/routes.ts). Members as for the decision register above; temporary staff read the notices marked for them.
   registerDayOfRoutes(app, options.dayof ?? null, {
     viewer: (request) => {

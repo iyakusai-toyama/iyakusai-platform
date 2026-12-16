@@ -71,3 +71,5 @@ console.log(
       ? 'Bot（アシスタント）: デモの模擬の Bot（合成の答えだけ。AI と Discord には接続しません）。'
       : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。',
 );
+// The demo's minutes (2026-12-16, its full data, demo-extras/minutes.ts).
+if (config.auth.mode === 'demo' && config.demoData === 'full') console.log('議事録: デモの模擬（文字起こしと下書きは合成の定型文。AI と音声認識には接続しません）。');

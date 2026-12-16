@@ -34,6 +34,7 @@ import { openDemoBank } from './demo-extras/bank.js';
 import { addBooksDemoExtras } from './demo-extras/books.js';
 import { demoFeatureSettings } from './demo-extras/feature-settings.js';
 import { DEMO_MAIL_DIR, openDemoMailSend, type DemoMailSend } from './demo-extras/mail-send.js';
+import { DEMO_MINUTES_DIR, openDemoMinutes, type DemoMinutes } from './demo-extras/minutes.js';
 import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
 import { addRentalDemoExtras } from './demo-extras/rental.js';
 import { addVaultDemoExtras } from './demo-extras/vault.js';
@@ -441,11 +442,19 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       featureSettings = null;
     }
   }
-  // The demo's extra layer: 機能の設定 with the demo's own first values, beside the demo data. What is saved there changes
-  // nothing else (the official LINE is the mock, the demo has no minutes): the screen says so.
+  // The demo's minutes (2026-12-16, its full data only, demo-extras/minutes.ts): demo-minutes/ beside the demo data file,
+  // with a mock worker in this process (fixed synthetic text, nothing goes out). Not opened: the demo without minutes.
+  let demoMinutes = null as DemoMinutes | null;
+  if (fullDemo) {
+    await tryDemoExtra('議事録', () => {
+      demoMinutes = openDemoMinutes(path.join(path.dirname(config.dataFile), DEMO_MINUTES_DIR), now);
+    });
+  }
+  // The demo's extra layer: 機能の設定 with the demo's own first values, beside the demo data. Of what is saved there, only
+  // the days the recordings are kept apply (to the demo's minutes); the rest changes nothing (the official LINE is the mock).
   if (fullDemo && !featureSettings) {
     await tryDemoExtra('機能の設定', () => {
-      featureSettings = demoFeatureSettings(path.dirname(config.dataFile));
+      featureSettings = demoFeatureSettings(path.dirname(config.dataFile), demoMinutes?.store ?? null);
     });
   }
 
@@ -755,6 +764,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     decisions,
     demoBooks,
     demoMail,
+    demoMinutes,
     dayof,
     bulletin,
     archives,
@@ -785,6 +795,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (demoMail) {
     const opened = demoMail;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (demoMinutes) {
+    const opened = demoMinutes;
     app.addHook('onClose', async () => opened.close());
   }
   if (push) {
