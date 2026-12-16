@@ -15,9 +15,11 @@ import { createServer } from 'node:net';
 
 export type ServerKind = 'demo' | 'ledger' | 'account' | 'proxy';
 
+// The browser tests count the demo's synthetic data: they run the demo as before, without its extra layer
+// (SMM_DEMO_DATA=basic; `npm start` has the full data, 2026-12-16, src/server/demo-extras/).
 const ENV: Record<Exclude<ServerKind, 'proxy'>, Record<string, string>> = {
-  demo: {},
-  ledger: { SMM_DEMO_BOOKS_VERSION: '2' },
+  demo: { SMM_DEMO_DATA: 'basic' },
+  ledger: { SMM_DEMO_BOOKS_VERSION: '2', SMM_DEMO_DATA: 'basic' },
   account: { SMM_AUTH_MODE: 'account-mock' },
 };
 

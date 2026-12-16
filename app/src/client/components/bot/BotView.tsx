@@ -85,9 +85,14 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
       <div className="page-head">
         <div>
           <h1 id="bot-title">Bot</h1>
-          <p className="hint">結果や通知は Discord にも届きます。</p>
+          {!meta.data?.mock && <p className="hint">結果や通知は Discord にも届きます。</p>}
         </div>
       </div>
+      {meta.data?.mock && (
+        <p className="status info" data-testid="bot-mock-notice">
+          デモ（模擬の Bot）です。AI には接続していません。答えは合成の定型文で、Discord には何も送りません。
+        </p>
+      )}
       <nav className="bot-sections" aria-label="Bot の機能">
         <ul>
           {sections.map((item) => (

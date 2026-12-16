@@ -94,9 +94,11 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
   };
 
   const connected = s?.state === 'connected';
+  // The demo's mock bank (2026-12-16): its own authorization page in this app, no real bank, no sunabar portal.
+  const demo = s?.environment === 'demo';
   return (
     <section ref={ref} className="bank-panel" aria-label="銀行の連携" id="bank-connection">
-      <h3>銀行の連携（GMOあおぞらネット銀行）</h3>
+      <h3>{demo ? '銀行の連携（模擬の銀行）' : '銀行の連携（GMOあおぞらネット銀行）'}</h3>
       <LoadStatus loader={status} what="銀行の連携の状態" compact />
       {s && !s.configured && (
         <p className="hint">
@@ -165,15 +167,24 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
               )}
             </div>
           )}
-          {s.canConnect && !connected && (
-            <p className="hint">銀行の画面でログインし「許可する」を押すと、接続が完了します。60 秒以内に戻らないと許可は無効になります。</p>
+          {demo && (
+            <p className="hint" data-testid="bank-demo-note">
+              デモです。模擬の銀行につなぐだけで、実際の銀行には接続しません。読める口座と入出金明細は合成のデータです。接続したあとは、会計の入金確認の「明細を取り込む」で「銀行から（API）」を選ぶと、模擬の銀行の明細を取り込めます。
+            </p>
           )}
-          {s.canConnect && s.redirectUri && (
+          {s.canConnect && !connected && (
+            <p className="hint">
+              {demo
+                ? '模擬の銀行の画面で「許可する」を押すと、接続が完了します（ログインは要りません）。'
+                : '銀行の画面でログインし「許可する」を押すと、接続が完了します。60 秒以内に戻らないと許可は無効になります。'}
+            </p>
+          )}
+          {!demo && s.canConnect && s.redirectUri && (
             <p className="hint">
               銀行の画面（sunabar ポータルのアカウント設定）の Redirect_uri には <code>{s.redirectUri}</code> を登録してください。スコープは private:account と private:virtual-account だけを ON にします（振込の権限は使いません）。
             </p>
           )}
-          <p className="hint">サーバーを復元したときは、再接続してください。</p>
+          {!demo && <p className="hint">サーバーを復元したときは、再接続してください。</p>}
           {s.canConnect && connected && (
             <div className="bank-disconnect">
               <button type="button" className="secondary" disabled={busy !== null} onClick={() => void disconnect()}>

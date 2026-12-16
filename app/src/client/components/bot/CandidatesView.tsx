@@ -198,7 +198,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
             <option value="recent">直近7日の全状態</option>
           </select>
         </div>
-        <p className="hint">操作すると、Discord の候補の投稿も同じように書き換わります。</p>
+        {!meta.mock && <p className="hint">操作すると、Discord の候補の投稿も同じように書き換わります。</p>}
         {list.loading && !(quiet && list.data) && (
           <p className="status loading" role="status">
             読み込み中…

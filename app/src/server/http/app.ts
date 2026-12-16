@@ -33,7 +33,7 @@ import { assertMappedUsers, ConfigError, IDENTITY_HEADER, isValidIdentity, norma
 import { MockInboundConnector, type MockConnectorOptions } from '../connector/mock.js';
 import type { InboundConnector } from '../connector/types.js';
 import { findUser } from '../domain/access.js';
-import { syntheticCommitteeReader } from '../domain/shared-mail-policy.js';
+import { isVerifiedCommitteeReader, syntheticCommitteeReader } from '../domain/shared-mail-policy.js';
 import { accessMatrix, auditLog, releaseMockBatch, setGrant } from '../domain/admin.js';
 import { getAttachment, getReceipt, getThread, labelFacets, listThreads, mailboxSummaries } from '../domain/queries.js';
 import { inboxLabels, listInbox } from '../domain/inbox.js';
@@ -41,12 +41,14 @@ import { createSeedState } from '../domain/seed.js';
 import type { StateStore } from '../domain/store.js';
 import { applyBatches, fetchAll } from '../domain/sync.js';
 import { addNote, assigneeCandidates, updateTriage } from '../domain/triage.js';
-import { DomainError, type User } from '../domain/types.js';
+import { DomainError, type AppState, type User } from '../domain/types.js';
 import { attachBotDatasource, BOT_DATASOURCE_PATH } from '../datasource/bot-datasource.js';
 import { WORKER_PATHS as MINUTES_WORKER_PATHS } from '../minutes/routes.js';
 import { INGEST_PATH } from '../mailbox/ingest.js';
 import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
+import { registerDemoMailSend, type DemoMailSend } from '../demo-extras/mail-send.js';
+import { registerDemoSiteLaunchers } from '../demo-extras/site-launchers.js';
 import { attachRentalDriveSync, SYNC_ACK_PATH } from '../rental/drive-sync.js';
 import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
 import { registerPwaRoutes } from '../pwa/routes.js';
@@ -97,6 +99,11 @@ export interface AppOptions {
   listenPort: number;
   /** Test seam: replaces the explicit mock connector (e.g. with a delayed one). */
   createConnector?: (options: MockConnectorOptions) => InboundConnector;
+  /**
+   * The demo's 「サンプルをリセット」: the fresh synthetic state (2026-12-16). Absent: createSeedState. The demo's full
+   * data (SMM_DEMO_DATA=full) gives the state with its extra layer, so a reset keeps the persona with every permission.
+   */
+  reseed?: (now: string) => Promise<AppState>;
   /** Defaults to the loopback demo persona mode. */
   auth?: AuthConfig;
   /** LINE inbox (mock connector only). Absent: no LINE routes exist. */
@@ -144,6 +151,16 @@ export interface AppOptions {
   decisions?: DecisionsStore | null;
   /** Demo only: contacts, organizations and payments on synthetic data (2026-11-03). Absent: those routes do not exist. */
   demoBooks?: DemoBooks | null;
+  /**
+   * Demo only, its full data (2026-12-16, demo-extras/mail-send.ts): sending, drafts, approvals, signatures and the 送信箱
+   * on a mail folder of its own, for the synthetic current members; nothing goes out. Absent: those routes do not exist.
+   */
+  demoMail?: DemoMailSend | null;
+  /**
+   * Demo only, its full data (2026-12-16, demo-extras/site-launchers.ts): the Webサイト tab's answers (its role and the
+   * page in place of WebGenEngine) and 設定 › Webサイト's roles, in memory. Absent: those routes do not exist (404).
+   */
+  demoSite?: boolean;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
   /**
@@ -837,6 +854,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     parse,
   });
   if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse });
+  // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
+  // synthetic inbox); the access-only administrator is answered 404 (R13).
+  if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
+  if (demo && options.demoSite) registerDemoSiteLaunchers(app, { requireUser, listUsers: () => store.current.users });
   // Festival-day board (2026-11-03, dayof/routes.ts). Members as for the decision register above; temporary staff read the notices marked for them.
   registerDayOfRoutes(app, options.dayof ?? null, {
     viewer: (request) => {
@@ -1020,9 +1041,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       store.current.users.map((u) => ({ id: u.id, displayName: u.displayName, roleLabel: u.roleLabel })),
     );
 
+    // The persona with every permission (2026-12-16, demo-extras/context.ts): an access administrator who is also one of
+    // the synthetic current members reads the shared mailboxes; the screen is told so (SessionUser.sharedMailReader).
+    // The demo's sending (2026-12-16, its full data) is for the same synthetic current members (SessionUser.demoMail).
+    const demoSessionUser = (u: User): SessionUser => {
+      const member = isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u));
+      const reader = u.canManageAccess && member;
+      return { ...sessionUser(u), ...(reader ? { sharedMailReader: true } : {}), ...(options.demoMail && member ? { demoMail: true as const } : {}) };
+    };
+
     app.get('/api/session', async (request): Promise<SessionResponse> => {
       const user = currentUser(request);
-      return { demoAuthentication: true, user: user ? sessionUser(user) : null };
+      return { demoAuthentication: true, user: user ? demoSessionUser(user) : null };
     });
 
     app.post('/api/session', async (request, reply): Promise<SessionResponse> => {
@@ -1030,7 +1060,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const user = findUser(store.current, userId);
       if (!user) throw new DomainError('validation', '存在しないペルソナです。');
       reply.setCookie(SESSION_COOKIE, user.id, { path: '/', httpOnly: true, sameSite: 'strict' });
-      return { demoAuthentication: true, user: sessionUser(user) };
+      return { demoAuthentication: true, user: demoSessionUser(user) };
     });
 
     app.delete('/api/session', async (_request, reply) => {
@@ -1181,9 +1211,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (lineRoutes?.busy()) throw new DomainError('conflict', 'LINE の模擬送信を処理中のためリセットできません。完了後に再実行してください。');
       resetInProgress = true;
       try {
-        store.replace(await createSeedState(clock()));
+        store.replace(await (options.reseed ?? createSeedState)(clock()));
         lineRoutes?.reset(clock());
         taskRoutes.reset();
+        // The demo's sending: sent mail, drafts and approvals go, and the seed is put back (signatures stay).
+        await options.demoMail?.reset(clock());
         Object.assign(faults, { failNextRequests: 0, delayNextRequests: 0, delayMs: 0, connectorFailMailboxId: null });
         return { ok: true };
       } finally {

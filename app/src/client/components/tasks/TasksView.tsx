@@ -862,6 +862,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             helping={current.some((t) => t.helperIds !== undefined)}
             members={people}
             botAlive={drafting.botAlive}
+            mock={drafting.mock}
             onOpenTask={(id) => onNavigate({ workspaceId: wsParam, taskId: id, creating: false })}
             onListChanged={draftListChanged}
           />

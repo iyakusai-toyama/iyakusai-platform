@@ -44,7 +44,7 @@ import { attachMailIngest } from './ingest.js';
 import { MailApprovals } from './approval.js';
 import type { ApprovalNotifier } from './approval-notice.js';
 import { registerApprovalFormRoutes, registerApprovalRoutes, type ApprovalRouteDeps } from './approval-routes.js';
-import { openMailDrafts, registerMailDraftRoutes } from './drafts.js';
+import { openMailDrafts, registerMailDraftRoutes, type MailDraftStore } from './drafts.js';
 import { MailSender } from './send.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
@@ -605,12 +605,6 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     return service.listThreads(user, deps.parse(threadQuery, request.query));
   });
 
-  // 送信箱 (2026-11-23): mail sent from the committee mailboxes, read like the thread list.
-  app.get('/api/mail/sent', async (request): Promise<MailSentResponse> => {
-    const user = reader(request, true);
-    return service.listSent(user, deps.parse(sentQuery, request.query), (address) => signatures?.ownerOf(address) ?? null);
-  });
-
   app.get('/api/inbox', async (request): Promise<InboxResponse> => {
     const user = reader(request, true);
     const q = deps.parse(inboxQuery, request.query);
@@ -748,97 +742,12 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     return service.setApprovalMarks(user, body.items, body.approval, body.restore ?? false, deps.clock());
   });
 
-  // ---- sending (only with "send" in the configuration)
-
-  // The mailboxes this person writes from: the ones they send from at once and, in mailbox order with them, the ones
-  // where their mail waits for an approval (2026-11-11). The send options and the drafts (2026-12-04) use the same.
-  const fromChoices = (user: User) => {
-    if (!sender) return [];
-    const approval = service.writeMailboxes(user).approval;
-    const direct = new Set(sender.options(user).from.map((f) => f.mailboxId));
-    return rt.addresses.mailboxes.filter((m) => direct.has(m.id) || approval.has(m.id)).map((m) => ({ mailboxId: m.id, name: m.name, address: m.address }));
-  };
-
-  // What this person can send: names and addresses only, so it is not mail use (like the mailbox list).
-  app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => {
-    const user = reader(request, false);
-    if (!sender) return { enabled: false, from: [], fromName: '', bcc: null, maxAttachmentBytes: 0, maxRecipients: 0, senderName: user.displayName };
-    // The committee's signature (2026-11-10); without its settings file, the name alone.
-    const signature = signatures?.parts(user, organization) ?? { organization, name: user.displayName, title: '', address: '', contactEmail: '', personalEmail: '' };
-    const options = sender.options(user);
-    const approval = service.writeMailboxes(user).approval;
-    const from = fromChoices(user);
-    const editable = service.grantedMailboxes(user, 'edit');
-    // The person's own signatures (2026-12-07); none without the settings file (the form keeps the standard one).
-    const signaturePresets = signatures?.choices(user);
-    return {
-      ...options,
-      from,
-      approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId),
-      dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId),
-      signature,
-      ...(signaturePresets ? { signaturePresets } : {}),
-    };
-  });
-
-  // One message: the "message" part (JSON, MailSendRequest) and up to ten "attachments" files.
-  if (sender && sendConfig) {
-    /** The "message" part (JSON) and the "attachments" files of a send form. */
-    const readForm = async (request: FastifyRequest): Promise<{ message: unknown; files: OutgoingAttachment[] }> => {
-      if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data 形式で送信してください。');
-      let message: unknown;
-      const files: OutgoingAttachment[] = [];
-      let total = 0;
-      try {
-        for await (const part of request.parts()) {
-          if (part.fieldname === 'message' && part.type === 'field' && message === undefined && !part.valueTruncated) {
-            try {
-              message = JSON.parse(String(part.value));
-            } catch {
-              throw new DomainError('validation', '送信データを読み取れませんでした。');
-            }
-          } else if (part.fieldname === 'attachments' && part.type === 'file') {
-            const content = await part.toBuffer();
-            total += content.length;
-            if (total > sendConfig.maxAttachmentBytes) throw new DomainError('validation', `添付ファイルは合わせて ${Math.floor(sendConfig.maxAttachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
-            files.push({ filename: attachmentName(part.filename), contentType: attachmentType(part.mimetype), content });
-          } else {
-            throw new DomainError('validation', '送信フィールドを確認してください。');
-          }
-        }
-      } catch (err) {
-        sendFormError(err, sendConfig);
-      }
-      if (message === undefined) throw new DomainError('validation', '送信データ（message）がありません。');
-      return { message, files };
-    };
-    // Drafts (2026-12-04): their own file beside mail.sqlite3; without it the compose window keeps the text in memory.
-    const drafts = openMailDrafts(rt.config.dataDir);
-    if (drafts) {
-      app.addHook('onClose', async () => drafts.close());
-      registerMailDraftRoutes(app, { drafts, reader, fromChoices, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null, parse: deps.parse, clock: deps.clock });
-    }
-    // A mail sent or asked for takes its draft (the same send token) with it: a draft left after a send could be
-    // changed and "sent" again with that token, which only answers the first send.
-    const sentDraft = (user: User, clientToken: string) => drafts?.deleteByToken(user.id, clientToken);
-    const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: deps.parse, now, readForm, onAsked: sentDraft } : null;
-    if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
-    void app.register(async (scope) => {
-      await scope.register(multipart, {
-        limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },
-      });
-      const bodyLimit = sendConfig.maxAttachmentBytes + 1024 * 1024;
-      scope.post('/api/mail/send', { bodyLimit }, async (request) => {
-        const user = reader(request, true);
-        const { message, files } = await readForm(request);
-        const body = deps.parse(sendBody, message);
-        const result = await sender.sendMail(user, body, files, new Date(now()));
-        sentDraft(user, body.clientToken);
-        return result;
-      });
-      if (approvalDeps) registerApprovalFormRoutes(scope, approvalDeps, bodyLimit);
-    });
-  }
+  // ---- sending (only with "send" in the configuration): the send options, the sent box, drafts, approvals and the send
+  // itself (registerMailSendRoutes, below). Drafts (2026-12-04): their own file beside mail.sqlite3, opened with sending;
+  // without it the compose window keeps the text in memory.
+  const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
+  if (drafts) app.addHook('onClose', async () => drafts.close());
+  registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now });
 
   // Task links show a message's subject; the trial list applies, the idle limit does not (no session here).
   const caseReader = (user: User) => {
@@ -862,4 +771,127 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // The year rollover (rollover/) reads these stores; it never opens a second copy of their files.
   // bank and lineFeed: read by 設定 › 期限と見張り (ops/watch.ts, 2026-12-11).
   return { service, cases, organizations, line: line?.store ?? null, lineReader, bank, lineFeed: line?.feed.status ?? null };
+}
+
+/**
+ * What the send routes are given (2026-12-16): the committee mailbox's (registerMailboxRoutes), or the demo's sending on
+ * a mail folder of its own (demo-extras/mail-send.ts). The routes are the same; only who reads and what goes out differ.
+ */
+export interface MailSendRouteContext {
+  service: MailboxService;
+  addresses: CommitteeAddresses;
+  /** Null without "send" in the configuration: the options answer enabled: false and the other send routes do not exist. */
+  sender: MailSender | null;
+  sendConfig: MailSendConfig | null;
+  /** Approval before sending (2026-11-11), with sending. */
+  approvals: MailApprovals | null;
+  /** signatures.json; null when it cannot be read (the forms sign with the name alone). */
+  signatures: SignatureStore | null;
+  /** The organization line of the signature. */
+  organization: string;
+  /** The drafts (2026-12-04); null: their routes do not exist and the compose window keeps the text in memory. */
+  drafts: MailDraftStore | null;
+  /** The mail reader of this request; `use` marks mail as used on this device. */
+  reader: (request: FastifyRequest, use: boolean) => User;
+  parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
+  clock: () => string;
+  now: () => number;
+  /** The demo's sending (2026-12-16): nothing goes out, and the options say so (MailSendOptions.mock). */
+  mock?: boolean;
+}
+
+/** The routes of sending: the send options, 送信箱, the drafts, the approvals and the send. */
+export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteContext): void {
+  const { service, sender, sendConfig, approvals, signatures, organization, drafts, reader, now } = ctx;
+
+  // 送信箱 (2026-11-23): mail sent from the committee mailboxes, read like the thread list.
+  app.get('/api/mail/sent', async (request): Promise<MailSentResponse> => {
+    const user = reader(request, true);
+    return service.listSent(user, ctx.parse(sentQuery, request.query), (address) => signatures?.ownerOf(address) ?? null);
+  });
+
+  // The mailboxes this person writes from: the ones they send from at once and, in mailbox order with them, the ones
+  // where their mail waits for an approval (2026-11-11). The send options and the drafts (2026-12-04) use the same.
+  const fromChoices = (user: User) => {
+    if (!sender) return [];
+    const approval = service.writeMailboxes(user).approval;
+    const direct = new Set(sender.options(user).from.map((f) => f.mailboxId));
+    return ctx.addresses.mailboxes.filter((m) => direct.has(m.id) || approval.has(m.id)).map((m) => ({ mailboxId: m.id, name: m.name, address: m.address }));
+  };
+
+  // What this person can send: names and addresses only, so it is not mail use (like the mailbox list).
+  app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => {
+    const user = reader(request, false);
+    if (!sender) return { enabled: false, from: [], fromName: '', bcc: null, maxAttachmentBytes: 0, maxRecipients: 0, senderName: user.displayName };
+    // The committee's signature (2026-11-10); without its settings file, the name alone.
+    const signature = signatures?.parts(user, organization) ?? { organization, name: user.displayName, title: '', address: '', contactEmail: '', personalEmail: '' };
+    const options = sender.options(user);
+    const approval = service.writeMailboxes(user).approval;
+    const from = fromChoices(user);
+    const editable = service.grantedMailboxes(user, 'edit');
+    // The person's own signatures (2026-12-07); none without the settings file (the form keeps the standard one).
+    const signaturePresets = signatures?.choices(user);
+    return {
+      ...options,
+      from,
+      approvalMailboxIds: from.filter((f) => approval.has(f.mailboxId)).map((f) => f.mailboxId),
+      dueMailboxIds: from.filter((f) => editable.has(f.mailboxId)).map((f) => f.mailboxId),
+      signature,
+      ...(signaturePresets ? { signaturePresets } : {}),
+      ...(ctx.mock ? { mock: true as const } : {}),
+    };
+  });
+
+  // One message: the "message" part (JSON, MailSendRequest) and up to ten "attachments" files.
+  if (!sender || !sendConfig) return;
+  /** The "message" part (JSON) and the "attachments" files of a send form. */
+  const readForm = async (request: FastifyRequest): Promise<{ message: unknown; files: OutgoingAttachment[] }> => {
+    if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data 形式で送信してください。');
+    let message: unknown;
+    const files: OutgoingAttachment[] = [];
+    let total = 0;
+    try {
+      for await (const part of request.parts()) {
+        if (part.fieldname === 'message' && part.type === 'field' && message === undefined && !part.valueTruncated) {
+          try {
+            message = JSON.parse(String(part.value));
+          } catch {
+            throw new DomainError('validation', '送信データを読み取れませんでした。');
+          }
+        } else if (part.fieldname === 'attachments' && part.type === 'file') {
+          const content = await part.toBuffer();
+          total += content.length;
+          if (total > sendConfig.maxAttachmentBytes) throw new DomainError('validation', `添付ファイルは合わせて ${Math.floor(sendConfig.maxAttachmentBytes / 1024 / 1024)} MB までです。`, { field: 'attachments' });
+          files.push({ filename: attachmentName(part.filename), contentType: attachmentType(part.mimetype), content });
+        } else {
+          throw new DomainError('validation', '送信フィールドを確認してください。');
+        }
+      }
+    } catch (err) {
+      sendFormError(err, sendConfig);
+    }
+    if (message === undefined) throw new DomainError('validation', '送信データ（message）がありません。');
+    return { message, files };
+  };
+  if (drafts) registerMailDraftRoutes(app, { drafts, reader, fromChoices, mailboxName: (id) => ctx.addresses.mailboxes.find((m) => m.id === id)?.name ?? null, parse: ctx.parse, clock: ctx.clock });
+  // A mail sent or asked for takes its draft (the same send token) with it: a draft left after a send could be
+  // changed and "sent" again with that token, which only answers the first send.
+  const sentDraft = (user: User, clientToken: string) => drafts?.deleteByToken(user.id, clientToken);
+  const approvalDeps: ApprovalRouteDeps | null = approvals ? { approvals, reader, parse: ctx.parse, now, readForm, onAsked: sentDraft } : null;
+  if (approvalDeps) registerApprovalRoutes(app, approvalDeps);
+  void app.register(async (scope) => {
+    await scope.register(multipart, {
+      limits: { fileSize: sendConfig.maxAttachmentBytes, files: MAIL_ATTACHMENTS_MAX, fields: 1, fieldSize: 512 * 1024, parts: MAIL_ATTACHMENTS_MAX + 1 },
+    });
+    const bodyLimit = sendConfig.maxAttachmentBytes + 1024 * 1024;
+    scope.post('/api/mail/send', { bodyLimit }, async (request) => {
+      const user = reader(request, true);
+      const { message, files } = await readForm(request);
+      const body = ctx.parse(sendBody, message);
+      const result = await sender.sendMail(user, body, files, new Date(now()));
+      sentDraft(user, body.clientToken);
+      return result;
+    });
+    if (approvalDeps) registerApprovalFormRoutes(scope, approvalDeps, bodyLimit);
+  });
 }

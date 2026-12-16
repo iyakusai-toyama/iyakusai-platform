@@ -171,3 +171,16 @@
   - 権限は会計の確定（`accounting.confirm`）で、CSV と同じ。
   - 振込入金口座ごとの入金明細（`/va/deposit-transactions`）を請求に結び付ける処理は、まだ無い。入金は親口座の入出金明細として取り込まれる。
 - 本番の銀行（`environment: "production"`）。照会の URL の前置きが違う（`/ganb/api/corporation/v1`）。接続契約のあとに、別に有効にする。
+
+## 9. デモ（模擬の銀行、2026-12-16）
+
+`demo` モードの全データ（`SMM_DEMO_DATA=full`、`npm start` の既定）では、銀行の連携が模擬の銀行で動く（委員長の依頼「デモで動かない機能も動くように」）。実装は `app/src/server/demo-extras/bank.ts`。
+
+- 本物の `BankService`（接続・`state`・トークンの暗号化・更新・明細の読み込み）を使う。銀行の側だけが偽物で、トークンと照会の API にはこのプロセスの中の `fetch` が答える。グローバルの `fetch` は呼ばない。宛先は予約ドメイン（`bank.demo.invalid`）だけ。
+- 認可の画面は `/bank/demo-authorize`。「デモ（模擬の銀行）」と書いた短い画面で、「許可する」で `/bank/callback` に戻る（ログインは無い）。
+- 画面では、接続先が「デモ（模擬の銀行。実際の銀行には接続しません）」と出る。sunabar の Redirect_uri の案内は出さない。
+- 入出金明細は普通預金 1 口座の合成の 24 行（入金 9・出金 15）。日付は最初に起動した日（`demo-bank/demo-statement.json`）からの相対。会計の追加データの未入金の請求（合成薬局・合成出版・合成ドラッグストアの残り）に当たる入金を含む。口座番号は持たない。
+- 権限は bank.json のときと同じ（§4）。全権限デモとデモ管理者が接続・切断し、会計を見る人が確かめる。
+- 保存先は `SMM_DATA_FILE` の横の `demo-bank/`。トークンは公開のデモ鍵で暗号化する（秘密の値は無い）。最初は未接続で始まる。
+- `environment: "demo"` は bank.json では選べない（`validateBankConfig` は sunabar だけを受け付ける）。`SMM_DEMO_DATA=basic` とほかのモードには無く、銀行の API は 404 になる。
+- 試験は `tests/api/demo-bank.test.ts`。

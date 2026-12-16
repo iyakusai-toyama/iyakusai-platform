@@ -23,6 +23,7 @@ export default defineConfig({
     command: 'node dist/server/main.js',
     url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false,
-    env: { SMM_PORT: String(port), SMM_DATA_FILE: '.tmp/ux-demo.json' },
+    // The demo as before (its counts), without the extra layer of `npm start` (SMM_DEMO_DATA=full, 2026-12-16).
+    env: { SMM_PORT: String(port), SMM_DATA_FILE: '.tmp/ux-demo.json', SMM_DEMO_DATA: 'basic' },
   },
 });
