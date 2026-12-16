@@ -25,6 +25,15 @@ export const FULL_USER: User = {
 /** メールの送信（mail-send.ts）のフォルダ。デモのデータのフォルダの下に置く。 */
 export const DEMO_MAIL_DIR = 'demo-mail';
 
+/** 議事録（minutes.ts）のフォルダ。デモのデータのフォルダの下に置く。 */
+export const DEMO_MINUTES_DIR = 'demo-minutes';
+
+/**
+ * デモの議事録の録音を残す日数（本番の minutes.json の audioRetentionDays にあたる値）。設定 › 機能の設定 の最初の値で、
+ * 画面からはこれより短くだけできる（feature-settings.ts）。
+ */
+export const DEMO_MINUTES_RETENTION_DAYS = 90;
+
 /** 追加層の関数に渡すもの。 */
 export interface DemoExtrasContext {
   /** この起動の時刻（ISO 8601）。追加のデータの日付はこれからの相対で作る。 */
