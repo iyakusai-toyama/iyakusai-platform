@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 // How the app's own SQLite files are opened (2026-12-18, #316): every store that writes one calls this right after
 // new DatabaseSync(file), so the settings that last only as long as the connection are set every time it is opened.
 //  - busy_timeout first, then journal_mode=WAL, synchronous=FULL and the store's own (foreign_keys, secure_delete):
-//    the values each store had before, unchanged.
+//    the values each store had before, unchanged. Only the order is new (most stores set busy_timeout last), so a
+//    file another process is writing now waits up to the busy timeout here instead of failing at once.
 //  - journal_size_limit: SQLite never shrinks the -wal file by itself (its automatic checkpoint is PASSIVE), so one
 //    large transaction, or a long reader that held the checkpoint back, left it at tens of MB for good. With the limit,
 //    the next write after a full checkpoint truncates it back to WAL_SIZE_LIMIT_BYTES. No checkpoint on a timer: a
