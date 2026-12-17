@@ -56,7 +56,7 @@ describe('the source worker', () => {
   it('the build writes the name: vite.config.ts runs the step on the built worker', () => {
     const config = read('vite.config.ts');
     expect(config).toContain("import { stampRentalShellCacheName } from './src/server/pwa/rental-shell-cache.js';");
-    expect(config).toMatch(/plugins: \[react\(\), rentalShellCacheName\(\)\]/);
+    expect(config).toMatch(/plugins: \[react\(\), rentalShellCacheName\(\)[,\]]/);
     expect(config).toContain("apply: 'build'");
   });
 });

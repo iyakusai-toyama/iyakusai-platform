@@ -1,7 +1,8 @@
+// First: the order of the stylesheets (stylesheets.ts).
+import './stylesheets';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import './styles.css';
 import { CardLanding } from './components/CardLogin';
 import { BankReturn } from './components/bank/BankReturn';
 import { OidcConsent } from './components/OidcConsent';
