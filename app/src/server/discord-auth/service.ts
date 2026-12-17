@@ -87,6 +87,12 @@ export const EMAIL_SENDS_PER_HOUR = 5;
  * and the state file is rewritten as a whole, so the record may be up to this much behind.
  */
 export const ACCESS_RECORD_MS = 5 * 60_000;
+/**
+ * A cached membership answer older than this share of memberCacheMinutes is checked again in the background, and a
+ * failed background check waits this long before the next (2026-12-18, #313): the answer still ends on time.
+ */
+export const MEMBER_REFRESH_SHARE = 0.8;
+export const MEMBER_REFRESH_RETRY_MS = 30_000;
 /** Open e-mail challenges kept at most (memory only: after a restart people ask for a new code). */
 const EMAIL_CHALLENGES_MAX = 2000;
 const EMAIL_CHALLENGE_ID = /^ec_[a-f0-9]{32}$/;
@@ -288,6 +294,9 @@ export function normalizeStudentId(input: string): string | null {
   const value = input.normalize('NFKC').trim().toUpperCase();
   return STUDENT_ID.test(value) ? value : null;
 }
+
+/** What one lookup of a guild member found, before any caller's fallback (2026-12-18, #313). */
+type MemberLookup = { kind: 'member'; member: MemberObservation } | { kind: 'gone' } | { kind: 'unavailable' };
 
 /** The Bot host's answer about one guild member (contract of /v1/discord/member). */
 export interface MemberObservation {
@@ -576,6 +585,14 @@ export class DiscordAccountService {
   private readonly now: () => number;
   /** discordUserId -> last successful live observation, reused for memberCacheMinutes. */
   private readonly memberCache = new Map<string, { at: number; member: MemberObservation }>();
+  /** discordUserId -> the newest answer applied (also of one gone): an answer observed before it is not applied. */
+  private readonly memberSeen = new Map<string, MemberObservation>();
+  /** discordUserId -> the lookup of requests without `live` under way, which those arriving meanwhile join. */
+  private readonly memberLookups = new Map<string, Promise<MemberLookup>>();
+  /** Background checks of cached answers under way (tests wait for them). */
+  private readonly memberRefreshes = new Set<Promise<void>>();
+  /** discordUserId -> when its last background check failed. */
+  private readonly memberRefreshFailedAt = new Map<string, number>();
   /** challenge ID -> sign-in by e-mail code in progress. */
   private readonly emailChallenges = new Map<string, EmailChallenge>();
   /** discordUserId -> times a code mail went to the account in the last hour. */
@@ -773,12 +790,14 @@ export class DiscordAccountService {
     if (!this.permitsRegistrationSubject(uid)) reject();
     const now = this.now();
     const cached = this.memberCache.get(uid);
-    if (!live && cached && now - cached.at < this.config.memberCacheMinutes * 60_000) return { roleIds: cached.member.roleIds, degraded: false, member: cached.member };
-    let m: MemberObservation;
-    try {
-      m = await this.bounded((signal) => this.o.member(uid, signal));
-      if (!this.validObservation(m, uid)) throw new Error('MEMBER_REJECTED');
-    } catch {
+    const cacheMs = this.config.memberCacheMinutes * 60_000;
+    if (!live && cached && now - cached.at < cacheMs) {
+      if (now - cached.at > cacheMs * MEMBER_REFRESH_SHARE) this.refreshMember(uid, now);
+      return { roleIds: cached.member.roleIds, degraded: false, member: cached.member };
+    }
+    // `live` always asks itself; the others join a lookup under way (2026-12-18, #313). The fallback stays each caller's.
+    const found = live ? await this.lookUpMember(uid) : await this.sharedMemberLookup(uid);
+    if (found.kind === 'unavailable') {
       const stored = this.o.store.read((s) => s.accounts[uid]);
       if (stored && stored.status === 'active') {
         if (fallback === 'stored') return { roleIds: stored.existingRoleIds, degraded: true, member: null };
@@ -788,21 +807,84 @@ export class DiscordAccountService {
       }
       throw new AccountError('DEPENDENCY_UNAVAILABLE');
     }
+    if (found.kind === 'gone') reject();
+    const m = (found as { member: MemberObservation }).member;
+    return { roleIds: m.roleIds, degraded: false, member: m };
+  }
+
+  /** The lookup of `uid` under way for requests without `live`, else a new one they share. */
+  private sharedMemberLookup(uid: string): Promise<MemberLookup> {
+    const running = this.memberLookups.get(uid);
+    if (running) return running;
+    const lookup: Promise<MemberLookup> = this.lookUpMember(uid).finally(() => {
+      if (this.memberLookups.get(uid) === lookup) this.memberLookups.delete(uid);
+    });
+    this.memberLookups.set(uid, lookup);
+    return lookup;
+  }
+
+  /** Asks the Bot host about `uid` and applies the answer (no fallback: each caller applies its own). */
+  private async lookUpMember(uid: string): Promise<MemberLookup> {
+    const askedAt = this.now();
+    let m: MemberObservation;
+    try {
+      m = await this.bounded((signal) => this.o.member(uid, signal));
+      if (!this.validObservation(m, uid)) throw new Error('MEMBER_REJECTED');
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    return this.applyMember(uid, m, askedAt);
+  }
+
+  /**
+   * Saves an answer: a member who left (or rejoined) is retired, else the roles and the cache are updated, counted from
+   * when it was asked. An answer observed before the newest applied one changes nothing and gives way to it (2026-12-18).
+   */
+  private applyMember(uid: string, m: MemberObservation, askedAt: number): MemberLookup {
+    const newest = this.memberSeen.get(uid);
+    if (newest && m.observedAtMs < newest.observedAtMs) {
+      const cached = this.memberCache.get(uid);
+      return newest.current && !newest.bot && cached ? { kind: 'member', member: cached.member } : { kind: 'gone' };
+    }
     const eligible = m.current && !m.bot;
     this.o.store.transact((s) => {
       const a = s.accounts[uid];
       if (a && (!eligible || a.joinEpochMs !== m.joinEpochMs)) this.retire(s, a);
       if (a && eligible) {
         a.existingRoleIds = [...m.roleIds];
-        a.memberVerifiedAt = now;
+        a.memberVerifiedAt = askedAt;
       }
     });
+    this.memberSeen.set(uid, m);
     if (!eligible) {
       this.memberCache.delete(uid);
-      reject();
+      return { kind: 'gone' };
     }
-    this.memberCache.set(uid, { at: now, member: m });
-    return { roleIds: m.roleIds, degraded: false, member: m };
+    this.memberCache.set(uid, { at: askedAt, member: m });
+    return { kind: 'member', member: m };
+  }
+
+  /** Checks a cached answer again in the background, at most once at a time, and not again soon after a failure. */
+  private refreshMember(uid: string, now: number): void {
+    if (this.memberLookups.has(uid)) return;
+    const failedAt = this.memberRefreshFailedAt.get(uid);
+    if (failedAt !== undefined && now - failedAt < MEMBER_REFRESH_RETRY_MS) return;
+    const refresh = this.sharedMemberLookup(uid).then(
+      (found) => {
+        if (found.kind === 'unavailable') this.memberRefreshFailedAt.set(uid, this.now());
+        else this.memberRefreshFailedAt.delete(uid);
+      },
+      () => {
+        this.memberRefreshFailedAt.set(uid, this.now());
+      },
+    );
+    this.memberRefreshes.add(refresh);
+    void refresh.finally(() => this.memberRefreshes.delete(refresh));
+  }
+
+  /** Waits for the background checks of cached answers under way (tests). */
+  async settleMemberLookups(): Promise<void> {
+    await Promise.all([...this.memberRefreshes]);
   }
 
   /** Called only by the signed issuer route after an authenticated Discord self-interaction. */
