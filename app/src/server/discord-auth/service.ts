@@ -14,6 +14,7 @@ import {
   type AccountState,
   type AccountStore,
   type MfaMethod,
+  type MfaRememberedDevice,
   type Session,
   type SessionVia,
 } from './store.js';
@@ -110,6 +111,10 @@ export class AccountError extends Error {
 //   work until used. The details are the AI's proposal (docs/mfa.md): never on a session that began with an e-mail code
 //   (one mailbox would pass both steps); a new code at every send, tied to the step it was sent for; the setup code's way
 //   of sending, its digits and its time; wrong ones count as wrong second factors.
+// - 委員長 2026-12-17「（覚えた端末でのログインを 2 段目を）通したものとみなしましょう」: a password sign-in on a
+//   remembered browser counts as the second factor passed, for signing in to other sites (OIDC) only (`mfaDeviceAt`).
+//   A screen that asks for the factor again (the login e-mail change) still needs it typed (the AI's reading: the
+//   chair's words were about opening the site; the e-mail change is the hole closed above).
 
 /** A password sign-in waiting for its second factor, and a passkey challenge: 5 minutes. */
 export const MFA_LOGIN_MS = 5 * 60_000;
@@ -557,6 +562,12 @@ export interface SessionIdentity extends AccountIdentity {
   /** When and how the second factor was last passed on this session, or null (not passed here). */
   mfaAt: number | null;
   mfaMethod: MfaMethod | null;
+  /**
+   * When this session signed in with the password on a remembered browser (the second factor counted as passed, for
+   * other sites only), and the method the browser was remembered with (null when unknown); else null.
+   */
+  mfaDeviceAt: number | null;
+  mfaDeviceMethod: MfaMethod | null;
 }
 
 export class DiscordAccountService {
@@ -1054,7 +1065,13 @@ export class DiscordAccountService {
       v.dailyFailures = [];
       v.failedSinceLogin = 0;
       v.lastLoginAt = this.now();
-      return { sessionToken: this.newSession(s, v, signIn, email ? { via: 'email_password', emailRef: this.emailRef(email) } : null), ...signIn };
+      const sessionToken = this.newSession(s, v, signIn, email ? { via: 'email_password', emailRef: this.emailRef(email) } : null);
+      // The remembered browser counts as the second factor passed (2026-12-17), for other sites only.
+      const device = v.mfa ? this.rememberedDevice(v, input.mfaDevice ?? null) : null;
+      // Forgotten or a factor added since the check above: not without the second factor.
+      if (v.mfa && !device) reject();
+      if (device) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaDeviceAt: this.now(), mfaDeviceHash: device.hash, ...(device.method ? { mfaDeviceMethod: device.method } : {}) });
+      return { sessionToken, ...signIn };
     });
     if (email) this.log('email_login_ok', { account, client, reason: 'email_password' });
     else this.log('login_ok', { loginId, account, client });
@@ -1260,9 +1277,13 @@ export class DiscordAccountService {
     });
     if (!session) reject();
     this.recordAccess(a.discordUserId);
-    const { studentId, loginEmail, mfaEnrolled } = this.o.store.read((s) => {
+    const { studentId, loginEmail, mfaEnrolled, deviceAlive } = this.o.store.read((s) => {
       const current = s.accounts[a.discordUserId]!;
-      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa };
+      // The remembered browser's pass (2026-12-17) counts only while its record is still there and valid (review).
+      const now = this.now();
+      const hash = session!.mfaDeviceAt !== undefined ? session!.mfaDeviceHash : undefined;
+      const alive = !!hash && !!current.mfa && current.mfa.devices.some((d) => d.version === current.version && d.expiresAt > now && same(d.hash, hash));
+      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa, deviceAlive: alive };
     });
     return {
       initialLoginId: a.initialLoginId,
@@ -1281,6 +1302,8 @@ export class DiscordAccountService {
       // A pass of a factor the account no longer has (removed since) does not count.
       mfaAt: mfaEnrolled ? (session!.mfaAt ?? null) : null,
       mfaMethod: mfaEnrolled ? (session!.mfaMethod ?? null) : null,
+      mfaDeviceAt: mfaEnrolled && deviceAlive ? (session!.mfaDeviceAt ?? null) : null,
+      mfaDeviceMethod: mfaEnrolled && deviceAlive ? (session!.mfaDeviceMethod ?? null) : null,
     };
   }
 
@@ -1722,6 +1745,7 @@ export class DiscordAccountService {
       const sessionToken = this.newSession(s, v, signIn, start);
       // The same device: a second factor passed here still counts (the password typed again does not undo it).
       if (old!.mfaAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaAt: old!.mfaAt, mfaMethod: old!.mfaMethod });
+      if (old!.mfaDeviceAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaDeviceAt: old!.mfaDeviceAt, mfaDeviceHash: old!.mfaDeviceHash, ...(old!.mfaDeviceMethod ? { mfaDeviceMethod: old!.mfaDeviceMethod } : {}) });
       return { sessionToken };
     });
   }
@@ -1908,11 +1932,16 @@ export class DiscordAccountService {
     return this.o.store.read((s) => {
       const a = s.accounts[uid];
       if (!a?.mfa) return false;
-      if (!deviceToken || !SESSION_TOKEN.test(deviceToken)) return true;
-      const hash = this.deviceHash(uid, deviceToken);
-      const now = this.now();
-      return !a.mfa.devices.some((d) => d.version === a.version && d.expiresAt > now && same(d.hash, hash));
+      return !this.rememberedDevice(a, deviceToken);
     });
+  }
+
+  /** The account's remembered browser this device cookie names, still valid; null when none. */
+  private rememberedDevice(a: Account, deviceToken: string | null): MfaRememberedDevice | null {
+    if (!a.mfa || !deviceToken || !SESSION_TOKEN.test(deviceToken)) return null;
+    const hash = this.deviceHash(a.discordUserId, deviceToken);
+    const now = this.now();
+    return a.mfa.devices.find((d) => d.version === a.version && d.expiresAt > now && same(d.hash, hash)) ?? null;
   }
 
   private passkeyRequest(mfa: AccountMfa, rp: RelyingParty, challenge: string): PasskeyRequestOptions {
@@ -2089,7 +2118,7 @@ export class DiscordAccountService {
   }
 
   /** Remembers this browser for the account's second factor (30 days); returns the device cookie's secret to set. */
-  private rememberDevice(s: AccountState, uid: string, deviceToken: string | null): string {
+  private rememberDevice(s: AccountState, uid: string, deviceToken: string | null, method: MfaMethod): string {
     const a = s.accounts[uid]!;
     // A new secret every time (review): a value someone read or planted on a shared computer before is not the one kept.
     const old = deviceToken && SESSION_TOKEN.test(deviceToken) ? this.deviceHash(uid, deviceToken) : null;
@@ -2098,7 +2127,7 @@ export class DiscordAccountService {
     const hash = this.deviceHash(uid, token);
     const kept = a.mfa!.devices.filter((d) => d.version === a.version && d.expiresAt > now && !(old && same(d.hash, old))).sort((x, y) => x.expiresAt - y.expiresAt);
     while (kept.length >= MFA_MAX_DEVICES) kept.shift();
-    a.mfa!.devices = [...kept, { hash, version: a.version, expiresAt: now + MFA_REMEMBER_DAYS * DAY_MS }];
+    a.mfa!.devices = [...kept, { hash, version: a.version, expiresAt: now + MFA_REMEMBER_DAYS * DAY_MS, method }];
     return token;
   }
 
@@ -2144,7 +2173,7 @@ export class DiscordAccountService {
       v.lastLoginAt = this.now();
       const sessionToken = this.newSession(s, v, signIn, pending.start);
       Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaAt: this.now(), mfaMethod: method });
-      const deviceToken = this.rememberDevice(s, pending.uid, input.deviceToken);
+      const deviceToken = this.rememberDevice(s, pending.uid, input.deviceToken, method);
       return { method, sessionToken, deviceToken, signIn } as const;
     });
     if (!outcome) {
@@ -2551,6 +2580,9 @@ export class DiscordAccountService {
       if (session.discordUserId === uid) {
         delete session.mfaAt;
         delete session.mfaMethod;
+        delete session.mfaDeviceAt;
+        delete session.mfaDeviceMethod;
+        delete session.mfaDeviceHash;
       }
     }
   }
@@ -2591,6 +2623,14 @@ export class DiscordAccountService {
     this.o.store.transact((s) => {
       const mfa = s.accounts[identity.discordUserId]?.mfa;
       if (mfa) mfa.devices = [];
+      // Sessions that signed in on a remembered browser no longer count it as the second factor (2026-12-17).
+      for (const session of Object.values(s.sessions)) {
+        if (session.discordUserId === identity.discordUserId) {
+          delete session.mfaDeviceAt;
+          delete session.mfaDeviceMethod;
+          delete session.mfaDeviceHash;
+        }
+      }
     });
   }
 

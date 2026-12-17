@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual } from 'node:crypto';
 import type { OidcRefusal, OidcRequestView } from '../../shared/oidc.js';
 import type { SessionIdentity } from '../discord-auth/service.js';
+import type { MfaMethod } from '../discord-auth/store.js';
 import type { OidcSecrets, SigningKey } from './secrets.js';
 import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 
@@ -345,18 +346,31 @@ export class OidcProvider {
     return null;
   }
 
+  /**
+   * The second factor this session counts for the request: typed on it (`mfaAt`), or, unless the client asked for a new
+   * sign-in (prompt=login), a password sign-in on a remembered browser (`mfaDeviceAt`, 委員長 2026-12-17「通したものと
+   * みなしましょう」). The later of the two; its method is null when the browser was remembered before methods were kept.
+   */
+  private secondFactorOf(identity: SessionIdentity, request: RequestAsk): { at: number; method: MfaMethod | null } | null {
+    const typed = identity.mfaAt !== null && identity.mfaMethod !== null ? { at: identity.mfaAt, method: identity.mfaMethod } : null;
+    const device = !request.fresh && identity.mfaDeviceAt !== null ? { at: identity.mfaDeviceAt, method: identity.mfaDeviceMethod } : null;
+    if (typed && device) return device.at > typed.at ? device : typed;
+    return typed ?? device;
+  }
+
   private freshness(identity: SessionIdentity, request: RequestAsk): { password: boolean; mfa: boolean } {
     const since = request.fresh ? request.createdAt : this.now() - request.windowSeconds * 1000;
+    const factor = this.secondFactorOf(identity, request);
     return {
       password: identity.passwordAt > 0 && identity.passwordAt >= since,
-      mfa: identity.mfaAt !== null && identity.mfaAt >= since,
+      mfa: factor !== null && factor.at >= since,
     };
   }
 
-  /** The password and the second factor were both typed within the request's window, with a method to name. */
+  /** The password and the second factor were both passed within the request's window. */
   private signedInWithin(identity: SessionIdentity, request: RequestAsk): boolean {
     const fresh = this.freshness(identity, request);
-    return fresh.password && fresh.mfa && identity.mfaAt !== null && identity.mfaMethod !== null;
+    return fresh.password && fresh.mfa;
   }
 
   /** What the consent page shows for this member. */
@@ -393,14 +407,16 @@ export class OidcProvider {
    * (refusalOf, signedInWithin): the approval on the consent page, or the page left out.
    */
   private issue(request: RequestAsk, client: StoredClient, identity: SessionIdentity): string {
-    if (identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
+    const factor = this.secondFactorOf(identity, request);
+    if (!factor) throw new OidcRequestError('stale');
     const role = client.roles === 'site' ? this.o.siteRoles.roleOf(identity.discordUserId) : null;
     const name = this.o.nameOf(identity);
     const claims: Record<string, unknown> = {
       sub: this.o.secrets.subjectOf(client.id, identity.discordUserId),
-      auth_time: Math.floor(Math.min(identity.passwordAt, identity.mfaAt) / 1000),
+      auth_time: Math.floor(Math.min(identity.passwordAt, factor.at) / 1000),
       nonce: request.nonce,
-      amr: ['pwd', identity.mfaMethod, 'mfa'],
+      // A browser remembered before its method was kept names none: the second factor still, without its kind.
+      amr: factor.method ? ['pwd', factor.method, 'mfa'] : ['pwd', 'mfa'],
       // The roster's name (§2.1: WGE shows it), whatever the scopes asked. Without one, none (review): a student ID would
       // be the same at every client and undo the per-client subject.
       ...(name ? { name } : {}),
