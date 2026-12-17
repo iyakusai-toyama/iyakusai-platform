@@ -11,6 +11,8 @@ import { ReportOpenings } from './ledger/ReportOpenings';
 // names), and the opening balances. Viewers read them; the editor changes them. After the switch to the single-entry
 // book (版 '2') the opening balances are each account's 期首 and the day the books are closed through (期首と締め,
 // ReportOpenings), which were a view of 残高と予算 until 2026-12-11; the journals' opening balances are not shown.
+// Each part says what it is used for (2026-12-13): the rules are what the app books with by itself, and the spreadsheet
+// is a copy to read when the app is down.
 
 interface SettingsData {
   settings: BooksSettings;
@@ -68,6 +70,7 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
       <div className="pay-head">
         <div className="pane-title">
           <h2>設定</h2>
+          <span className="pane-sub">会計のほかの画面のもとになる決まりと科目</span>
         </div>
       </div>
       {notice && (
@@ -93,6 +96,10 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
                 </button>
               )}
             </div>
+            {/* What the rules are used for (2026-12-13, 委員長「ぱっと見でわかりづらい」): the app books with them by itself. */}
+            <p className="hint" data-testid="settings-what">
+              アプリが自分で帳簿に記帳するときに使う科目と口座です。「立替金の科目」は立替精算を承認したとき、「入金確認の入金先」と「◯◯からの入金」は請求の入金を帳簿に入れるとき（入金から記帳・口座の明細の照合）に使います。
+            </p>
             {pane === 'settings' ? (
               <SettingsForm data={data} onCancel={() => setPane('none')} onSaved={() => reload('設定を保存しました。')} />
             ) : (
@@ -255,6 +262,9 @@ function SheetsPanel({ canEdit, initial }: { canEdit: boolean; initial: SheetsSt
           )}
         </div>
       </div>
+      <p className="hint" data-testid="sheets-what">
+        帳簿の写しを共有ドライブのスプレッドシートに書き込みます。アプリが止まっても委員が帳簿を読めるようにするためのもので、表は読むだけです。
+      </p>
       {!s ? (
         <p className="hint">読み込んでいます…</p>
       ) : !s.configured ? (
@@ -338,9 +348,11 @@ function SettingsForm({ data, onCancel, onSaved }: { data: SettingsData; onCance
           <option value="">選んでください</option>
           {options(active.filter((a) => a.money))}
         </select>
+        <span className="hint">「入金から記帳」で入金を帳簿に入れるとき、最初から選んでおく口座です（請求書に書いた振込先の口座）。</span>
       </label>
       <fieldset className="books-forms">
         <legend>団体の種類ごとの収入の科目</legend>
+        <p className="hint">その種類の団体からの入金を帳簿に入れるときの収入の科目です（入金から記帳と、口座の明細の照合で使います）。決めないと、そのたびに選びます。</p>
         {data.orgKinds.map((k) => (
           <label key={k.key}>
             {k.label}
