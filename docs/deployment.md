@@ -152,7 +152,7 @@ services:
 - `excludedSharedDiscordUserIds`（共用の PC などの個人でない Discord アカウント。登録もログインもさせない。Bot ホストの登録の `site.json` の `sharedAccountIds` にも別に同じ役目の一覧がある）と `bulkRegistrationUntil`（一括登録の受付の終わり）は**初めの値**。マスター管理者が設定 →「登録と臨時スタッフ」で一度保存したあとは、`stateFile` と同じフォルダの `auth-settings.json` が効き、ここを変えても効かない（[app/docs/auth-settings.md](../app/docs/auth-settings.md)）。
 - `departmentRoleIds` は Discord のロール ID → 部署名の**初めの値**。マスター管理者が設定 →「ロールと部署」で一度保存したあとは、`stateFile` と同じフォルダの `department-roles.json` が効き、ここを変えても効かない。`department-roles.json` が壊れて読めないときは、ここの値で動き、画面に理由を出す（[app/docs/department-roles.md](../app/docs/department-roles.md)）。
 - `namesFile` は委員の氏名の名簿の**初めの値**。マスター管理者が設定 →「委員の氏名」で一度保存したあとは、`stateFile` と同じフォルダの `member-names.json` が効き、このファイルを直しても効かない（最初に画面で保存するとき、このファイルの名前をすべて写してから変える）。`member-names.json` が壊れて読めないときは、ここの名前で動き、画面に理由を出す（[app/docs/member-names.md](../app/docs/member-names.md)）。
-- 知らない項目があると起動を断ります。ほかに `sessionDays`・`memberGraceHours`・`memberCacheMinutes` で、ログインの期間・Bot ホストに届かないときの猶予・参加の確認を使い回す時間を変えられます。
+- 知らない項目があると起動を断ります。ほかに `sessionDays`・`memberGraceHours`・`memberCacheMinutes` で、ログインの期間・Bot ホストに届かないときの猶予・参加の確認を使い回す時間を変えられます。`memberCacheMinutes` の 8 割を過ぎた確認は、その値を使いながら裏で確かめ直します（同じ人について同時には 1 件だけで、失敗したら 30 秒あけます。使い回す時間の上限は変わりません）。
 
 権限設定者の救済（2026-12-11）：マスター管理者がいなくなって誰も設定を開けないとき、利用登録を済ませた委員をマスター管理者に戻します（1 行で流す）。
 
