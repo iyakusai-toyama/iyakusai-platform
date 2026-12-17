@@ -5,9 +5,10 @@ import type { TaskSummaryResponse } from '../../src/shared/task-summary.js';
 // The first requests of the home (#314, 2026-12-18). With the Discord sign-in the screen used to wait three times in a
 // row: /api/session, then /api/tasks/context and /api/mail/status, then the task counts, the mailboxes, the unhandled
 // mail and the official LINE. The session now says what this app alone knows (`startup`), so the third row starts with
-// the second. The whole API is answered here (synthetic values only); every answer comes back after the same delay.
+// the second. The whole API is answered here (synthetic values only), each answer after a short delay; the order is seen by
+// holding the second row's answers back, not by timing.
 
-const D = 400;
+const D = 100;
 const SESSION_USER = { id: 'iy-000002', displayName: '合成 太郎', roleLabel: '企画部', canManageAccess: false };
 const SUMMARY: TaskSummaryResponse = {
   today: '2026-12-18', generatedAt: '2026-12-18T01:00:00Z', total: 3,
@@ -29,9 +30,6 @@ interface World {
 
 interface Seen {
   path: string;
-  /** 1 + the deepest answer that had arrived when this request started (the session is 1). */
-  stage: number;
-  startedAt: number;
   answeredAt: number | null;
 }
 
@@ -40,7 +38,6 @@ async function serve(page: Page, world: World) {
   const held: { route: Route; seen: Seen; body: () => unknown }[] = [];
   let release = false;
   const t0 = Date.now();
-  const answered = () => seen.filter((s) => s.answeredAt !== null);
   const answer = (route: Route, s: Seen, body: unknown, status = 200) => {
     s.answeredAt = Date.now() - t0;
     return route.fulfill({ status, json: body });
@@ -81,8 +78,7 @@ async function serve(page: Page, world: World) {
   };
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
-    const stage = 1 + Math.max(0, ...answered().map((s) => s.stage));
-    const s: Seen = { path, stage, startedAt: Date.now() - t0, answeredAt: null };
+    const s: Seen = { path, answeredAt: null };
     seen.push(s);
     const { status, json } = bodyOf(path);
     if (!release && world.hold?.includes(path)) {
@@ -157,16 +153,3 @@ test('the mail status wins when it disagrees with the session', async ({ page })
   await expect(page.getByTestId('home-attention')).not.toContainText('未対応のメール');
   await expect(page.locator('main.home')).toContainText('パスワード');
 });
-
-for (const startup of [false, true]) {
-  test(`counts the rows of waiting with every answer ${D} ms late (${startup ? 'with' : 'without'} startup)`, async ({ page }, info) => {
-    const api = await serve(page, startup ? { startup: STARTUP } : {});
-    await page.goto('/#/home');
-    await expect(page.getByTestId('task-remaining-total')).toHaveText('3件');
-    for (const path of THIRD_ROW) await expect.poll(() => api.first(path)?.answeredAt ?? null, { message: path }).not.toBeNull();
-    const stages = Object.fromEntries(THIRD_ROW.map((path) => [path, api.first(path)!.stage]));
-    const last = Math.max(...THIRD_ROW.map((path) => api.first(path)!.answeredAt!));
-    info.annotations.push({ type: 'rows', description: JSON.stringify({ startup, delayMs: D, stages, lastAnsweredMs: last, order: api.seen.map((s) => `${s.stage}:${s.path}`) }) });
-    expect(stages).toEqual(Object.fromEntries(THIRD_ROW.map((path) => [path, startup ? 2 : 3])));
-  });
-}
