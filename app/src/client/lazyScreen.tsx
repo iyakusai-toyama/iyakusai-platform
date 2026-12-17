@@ -135,10 +135,10 @@ class ScreenBoundary extends Component<BoundaryProps, { error: unknown; failure:
   }
 }
 
-/** Where a screen's wait and failure stand: the content area under the header and the tabs, at the screens' height. */
+/** Where a screen's wait and failure stand: the content area under the header and the tabs, at the screens' height (.layout). */
 function ScreenFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="layout home-layout">
+    <div className="layout">
       <main className="main">
         {children}
       </main>
