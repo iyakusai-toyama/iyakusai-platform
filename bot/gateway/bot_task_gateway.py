@@ -11,6 +11,7 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import importlib
 import importlib.util
 import ipaddress
@@ -18,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import signal
 import socket
@@ -28,9 +30,7 @@ import threading
 import time
 import tomllib
 import types
-import urllib.error
 import urllib.parse
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -271,15 +271,96 @@ def role_for(guild: dict, channel: dict, member: dict, bot_member: dict) -> str 
     return "admin" if permissions & (ADMIN | MANAGE_CHANNEL) else "editor"
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class DiscordReadClient:
-    def __init__(self, token: str):
+    """Read-only Discord REST client.
+
+    2026-12-18: connections are kept alive and reused (urllib opened a new TCP/TLS connection for
+    every call). http.client neither reads proxy settings nor follows redirects, so a 3xx still fails.
+    A reused connection the server already closed is retried once on a new one (GET only).
+    """
+
+    HOST, PORT, BASE = "discord.com", 443, "/api/v10"
+    # Idle connections kept for reuse, and how long one may sit idle (below common 60 s server idle limits).
+    MAX_IDLE, IDLE_TTL = 4, 45.0
+    STALE_ERRORS = (ConnectionError, http.client.RemoteDisconnected, ssl.SSLEOFError, ssl.SSLZeroReturnError)
+
+    def __init__(self, token: str, *, host: str | None = None, port: int | None = None,
+                 tls: ssl.SSLContext | None = None, clock=time.monotonic):
         self.token = token
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.host, self.port = host or self.HOST, port or self.PORT
+        self.tls = tls or ssl.create_default_context()
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.idle = []  # [(connection, idle since)]
+
+    def connect(self, timeout: float):
+        return http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.tls)
+
+    def acquire(self, timeout: float):
+        """(connection, reused). Reuses the most recent idle connection that is young and not closed by the server."""
+        discard = []
+        found = None
+        with self.lock:
+            now = self.clock()
+            while self.idle:
+                connection, since = self.idle.pop()
+                if now - since < self.IDLE_TTL and connection.sock is not None and not readable(connection.sock):
+                    found = connection
+                    break
+                discard.append(connection)
+            # Older ones are older still: drop the expired ones.
+            keep = [(c, s) for c, s in self.idle if now - s < self.IDLE_TTL]
+            discard.extend(c for c, s in self.idle if now - s >= self.IDLE_TTL)
+            self.idle = keep
+        for connection in discard:
+            connection.close()
+        if found is not None:
+            found.sock.settimeout(timeout)
+            return found, True
+        return self.connect(timeout), False
+
+    def release(self, connection) -> None:
+        dropped = None
+        with self.lock:
+            self.idle.append((connection, self.clock()))
+            if len(self.idle) > self.MAX_IDLE:
+                dropped = self.idle.pop(0)[0]
+        if dropped is not None:
+            dropped.close()
+
+    def close(self) -> None:
+        with self.lock:
+            idle, self.idle = self.idle, []
+        for connection, _ in idle:
+            connection.close()
+
+    def send(self, connection, path: str):
+        connection.request("GET", self.BASE + path, headers={
+            "Authorization": "Bot " + self.token, "User-Agent": "IyakusaiTaskWeb/1.0"})
+        return connection.getresponse()
+
+    def exchange(self, path: str, deadline: float):
+        """Send one GET; returns (connection, response). Only when a reused connection fails before
+        any response arrived (the server had closed it), retry once on a new connection."""
+        connection, reused = self.acquire(min(2.5, deadline - time.monotonic()))
+        try:
+            return connection, self.send(connection, path)
+        except self.STALE_ERRORS:
+            connection.close()
+            if not reused:
+                raise
+        except BaseException:
+            connection.close()
+            raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        connection = self.connect(min(2.5, remaining))
+        try:
+            return connection, self.send(connection, path)
+        except BaseException:
+            connection.close()
+            raise
 
     def get(self, path: str, deadline: float, optional_member: bool = False):
         if not re.fullmatch(r"/(?:users/@me|guilds/[0-9]+(?:/channels|/members(?:/[0-9]+|\?limit=1000(?:&after=[0-9]+)?)?)?)", path):
@@ -288,30 +369,53 @@ class DiscordReadClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ApiError(503, "LOAD_FAILED")
-            request = urllib.request.Request(
-                "https://discord.com/api/v10" + path,
-                headers={"Authorization": "Bot " + self.token,
-                         "User-Agent": "IyakusaiTaskWeb/1.0"},
-            )
+            connection = None
             try:
-                with self.opener.open(request, timeout=min(2.5, remaining)) as response:
+                connection, response = self.exchange(path, deadline)
+                if 200 <= response.status < 300:
                     body = response.read(2097153)
                     if len(body) > 2097152 or time.monotonic() > deadline:
                         raise ApiError(503, "LOAD_FAILED")
-                    return json.loads(body)
-            except urllib.error.HTTPError as error:
-                if error.code == 404 and optional_member:
+                    result = json.loads(body)
+                    self.keep(connection, response)
+                    connection = None
+                    return result
+                if response.status == 404 and optional_member:
+                    response.read(4096)
+                    self.keep(connection, response)
+                    connection = None
                     return None
                 # Rate limited (2026-10-14): wait as Discord asks, if that still fits the deadline.
-                if error.code == 429 and attempt < 2:
-                    wait = retry_after(error)
+                if response.status == 429 and attempt < 2:
+                    wait = retry_after(response)
                     if wait is not None and time.monotonic() + wait + 0.3 < deadline:
+                        self.keep(connection, response)
+                        connection = None
                         time.sleep(wait + 0.05)
                         continue
+                raise ApiError(503, "LOAD_FAILED")
+            except (OSError, ValueError, TimeoutError, http.client.HTTPException):
                 raise ApiError(503, "LOAD_FAILED") from None
-            except (OSError, ValueError, TimeoutError):
-                raise ApiError(503, "LOAD_FAILED") from None
+            finally:
+                if connection is not None:
+                    connection.close()
         raise ApiError(503, "LOAD_FAILED")
+
+    def keep(self, connection, response) -> None:
+        """Pool the connection only when the whole response was read and the server keeps it open."""
+        if response.isclosed() and not response.will_close and connection.sock is not None:
+            self.release(connection)
+        else:
+            connection.close()
+
+
+def readable(sock) -> bool:
+    """An idle keep-alive socket with something to read has been closed (or broken) by the server."""
+    try:
+        ready, _, _ = select.select([sock], [], [], 0)
+    except (OSError, ValueError):
+        return True
+    return bool(ready)
 
 
 def retry_after(error) -> float | None:
@@ -329,6 +433,14 @@ def retry_after(error) -> float | None:
     return max(values) if values else None
 
 
+class MemberFlightFailed(Exception):
+    """The member lookup this request was waiting for failed (never leaves SharedDiscordCache)."""
+
+    def __init__(self, status: int, code: str, leader_deadline: float):
+        super().__init__(code)
+        self.status, self.code, self.leader_deadline = status, code, leader_deadline
+
+
 class SharedDiscordCache:
     """Discord data reused across requests for a short time (added 2026-10-14).
 
@@ -340,11 +452,13 @@ class SharedDiscordCache:
       (up to GUILD_STALE seconds only while Discord itself fails);
     - member records are reused for MEMBER_TTL seconds, and a task list loads the whole
       member list once instead of one lookup per assignee;
-    - the same guild data or member list is fetched by one request at a time.
+    - the same guild data or member list is fetched by one request at a time, and since
+      2026-12-18 so is the same person's member record.
     So a permission change in Discord reaches this API within those seconds, not instantly.
     """
 
     GUILD_TTL, GUILD_STALE, MEMBER_TTL = 60.0, 180.0, 20.0
+    RETRY_MARGIN = 1.0  # seconds a waiter must have beyond the failed lookup's deadline to ask again
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -354,6 +468,7 @@ class SharedDiscordCache:
         self.guilds = {}   # guild_id -> (at, guild, channels)
         self.members = {}  # (guild_id, member_id) -> (at, member or None)
         self.lists = {}    # guild_id -> (at, {member_id: member})
+        self.flights = {}  # (guild_id, member_id) -> lookup in progress (2026-12-18)
 
     def guild(self, guild_id: str, fetch):
         entry = self.guilds.get(guild_id)
@@ -374,10 +489,13 @@ class SharedDiscordCache:
 
     def member(self, key):
         """(known, member). member is None when the person is known not to be a member."""
-        now = self.clock()
         with self.lock:
-            entry = self.members.get(key)
-            listed = self.lists.get(key[0])
+            return self.fresh_member(key)
+
+    def fresh_member(self, key):
+        now = self.clock()
+        entry = self.members.get(key)
+        listed = self.lists.get(key[0])
         fresh_entry = entry if entry and now - entry[0] < self.MEMBER_TTL else None
         fresh_list = listed if listed and now - listed[0] < self.MEMBER_TTL else None
         if fresh_entry and (not fresh_list or fresh_entry[0] >= fresh_list[0]):
@@ -389,6 +507,57 @@ class SharedDiscordCache:
     def put_member(self, key, member) -> None:
         with self.lock:
             self.members[key] = (self.clock(), member)
+
+    def load_member(self, key, fetch, deadline: float):
+        """One Discord lookup for the same person at a time (2026-12-18).
+
+        Requests arriving while a lookup is in flight wait for its result instead of asking Discord
+        again, but never past their own deadline. If the lookup fails, the waiters fail too (with
+        their own error object) rather than all asking Discord again at once. Only a waiter whose own
+        deadline is clearly later than the failed request's asks once more (again one lookup at a
+        time): that request may have failed just because its own time ran out.
+        """
+        try:
+            return self.join_member(key, fetch, deadline)
+        except MemberFlightFailed as failed:
+            now = time.monotonic()
+            if deadline - failed.leader_deadline < self.RETRY_MARGIN or deadline - now < self.RETRY_MARGIN:
+                raise ApiError(failed.status, failed.code) from None
+        try:
+            return self.join_member(key, fetch, deadline)
+        except MemberFlightFailed as failed:
+            raise ApiError(failed.status, failed.code) from None
+
+    def join_member(self, key, fetch, deadline: float):
+        """Lead the lookup, or wait for the one in flight (MemberFlightFailed when that one failed)."""
+        with self.lock:
+            known, member = self.fresh_member(key)
+            if known:
+                return member
+            flight = self.flights.get(key)
+            leader = flight is None
+            if leader:
+                flight = self.flights[key] = {"done": threading.Event(), "result": None, "deadline": deadline}
+        if leader:
+            try:
+                member = fetch()
+                self.put_member(key, member)
+                flight["result"] = ("member", member)
+                return member
+            except ApiError as error:
+                flight["result"] = ("error", error.status, error.code)
+                raise
+            finally:
+                with self.lock:
+                    self.flights.pop(key, None)
+                flight["done"].set()
+        if not flight["done"].wait(max(0.0, deadline - time.monotonic())):
+            raise ApiError(503, "LOAD_FAILED")
+        result = flight["result"]
+        if result is not None and result[0] == "member":
+            return result[1]
+        status, code = result[1:] if result is not None else (503, "LOAD_FAILED")
+        raise MemberFlightFailed(status, code, flight["deadline"])
 
     def member_list(self, guild_id: str):
         with self.lock:
@@ -462,11 +631,13 @@ class LiveContext:
         if key not in self.members:
             known, member = self.cache.member(key)
             if not known:
-                member = self.client.get(
-                    f"/guilds/{guild_id}/members/{member_id}", self.deadline, optional_member=True,
-                )
-                self.check_member(member, member_id)
-                self.cache.put_member(key, member)
+                def fetch():
+                    found = self.client.get(
+                        f"/guilds/{guild_id}/members/{member_id}", self.deadline, optional_member=True,
+                    )
+                    self.check_member(found, member_id)
+                    return found
+                member = self.cache.load_member(key, fetch, self.deadline)
             self.members[key] = member
         member = self.members[key]
         self.check_member(member, member_id)
@@ -796,6 +967,47 @@ class SqliteGateway:
                             "today": sum(t.deadline == today.isoformat() for t in held)}
         return body
 
+    def mine(self, context):
+        """自分の持ちの一覧(2026-12-18 追加)。主担当か副担当の、未完了で期限のあるタスクを期限の早い順に。
+
+        summary と同じく権限の確認 1 回と SQLite の読み取り 1 回だけで、名簿や担当者の個別の照会はしない。
+        古いタスク API ではこの経路が 404 になり、アプリは全件の一覧に落ちる。"""
+        context.authorize(None, "viewer")
+        views = self.store.list_tasks(context.scope(self.domain))
+        if len(views) > 2000:
+            raise ApiError(503, "LOAD_FAILED")
+        me = user_id(context.actor_id)
+        held = [v.task for v in views if v.task.status != "done" and v.task.deadline is not None
+                and (getattr(v.task, "assignee_id", None) == me or me in getattr(v.task, "helpers", ()))]
+        held.sort(key=lambda t: (t.deadline, t.number))
+        return {"tasks": [{"id": task_key(t.number), "title": t.title, "deadline": t.deadline, "status": t.status}
+                          for t in held]}
+
+    def read_then_authorize(self, context, read, department=None):
+        """一覧の読み取りと権限の確認(2026-12-18)。戻り値を呼ぶと一覧(読めなかった・多すぎるときはその失敗)。
+
+        名簿が要る一覧(人が 2 人以上)では、先に名簿を読み、本人の権限もそこから判定する。以前は本人の
+        個別の取得のすぐあとに名簿を取っていた。名簿が読めなければ従来どおり個別の取得に落ちる。
+        人数を数えるためにタスクを先に読むが、読み取りの失敗と件数超過は権限の確認のあとにだけ出す
+        (権限の無い人には、タスクの有無や件数によらず同じ 404・403 を返す)。
+        権限の無い人の要求でもタスクと名簿を読むが、名簿は 20 秒共有なので Discord への呼び出しは増え続けない。"""
+        try:
+            views, failure = read(), None
+        except Exception as error:
+            views, failure = None, error
+        prefetch = getattr(context, "prefetch_members", None)
+        if prefetch and failure is None and len(views) <= 2000 and len(self.people(views)) >= 2:
+            prefetch(department)
+        context.authorize(department, "viewer")
+
+        def result():
+            if failure is not None:
+                raise failure
+            if len(views) > 2000:
+                raise ApiError(503, "LOAD_FAILED")
+            return views
+        return result
+
     def dispatch(self, method: str, path: str, payload: dict, context):
         parsed = urllib.parse.urlsplit(path)
         prefix = "/api/integration/v1"
@@ -811,19 +1023,21 @@ class SqliteGateway:
         if method == "GET" and route == "/tasks" and not parsed.query:
             # 2026-10-25 追加: ギルドの全タスクを 1 回で返す。画面で部局を複数選ぶとき、部局ごとに呼ばずに済む。
             # 委員なら全部局を読めるので、権限の確認も 1 回(summary と同じ)。
-            context.authorize(None, "viewer")
-            views = self.store.list_tasks(context.scope(self.domain))
-            if len(views) > 2000:
-                raise ApiError(503, "LOAD_FAILED")
-            prefetch = getattr(context, "prefetch_members", None)
-            if prefetch and len(self.people(views)) >= 2:
-                prefetch()
+            views = self.read_then_authorize(context, lambda: self.store.list_tasks(context.scope(self.domain)))()
             return 200, [self.task_view(view, context) for view in views]
+        if method == "GET" and route == "/tasks/mine" and not parsed.query:
+            return 200, self.mine(context)
         workspace = re.fullmatch(r"/workspaces/([^/]+)/(tasks|members)", route)
         task_route = re.fullmatch(r"/tasks/([^/]+)(?:/(history|reopen))?", route)
         if workspace:
             department = department_from_workspace(workspace[1], self.departments)
-            context.authorize(department, "editor" if method == "POST" else "viewer")
+            listed = None
+            if workspace[2] == "tasks" and method == "GET":
+                listed = self.read_then_authorize(
+                    context, lambda: self.store.list_tasks(context.scope(self.domain, department), tag=department),
+                    department)
+            else:
+                context.authorize(department, "editor" if method == "POST" else "viewer")
             scope = context.scope(self.domain, department)
             if workspace[2] == "members" and method == "GET" and not parsed.query:
                 return 200, context.list_members(department)
@@ -839,12 +1053,7 @@ class SqliteGateway:
                     invalid()
                 if assignee and assignee not in {"me", "none", "unassigned", "all"}:
                     user_id(assignee)
-                views = self.store.list_tasks(scope, tag=department)
-                if len(views) > 2000:
-                    raise ApiError(503, "LOAD_FAILED")
-                prefetch = getattr(context, "prefetch_members", None)
-                if prefetch and len(self.people(views)) >= 2:
-                    prefetch(department)
+                views = listed()
                 result = []
                 for view in views:
                     row = view.task

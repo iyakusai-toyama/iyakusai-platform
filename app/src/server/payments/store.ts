@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ACCOUNTING_PERMISSIONS, invoiceState, type AccountingPermission, type InvoiceInput, type InvoiceState, type PaymentHistoryAction } from '../../shared/payments.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Payments (入金確認, 2026-11-03): one SQLite file (payments.sqlite3) in the mail folder next to organizations.sqlite3,
 // so the folder's backup carries it. Invoices, the deposits of the bank statements, the confirmed matches between
@@ -242,7 +243,7 @@ export class PaymentsStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, PAYMENTS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

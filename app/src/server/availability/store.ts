@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AvailabilityAudience, AvailabilityDetail } from '../../shared/availability.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Free/busy connections (2026-11-20): one SQLite file (availability.sqlite3) next to mail.sqlite3, so the backups of
 // the mail folder carry it. It keeps each member's own choices only: which Google calendar, who may see it, how
@@ -87,7 +88,7 @@ export class AvailabilityStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, AVAILABILITY_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

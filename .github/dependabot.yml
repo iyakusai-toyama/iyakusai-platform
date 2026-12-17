@@ -13,6 +13,10 @@ updates:
       # 下限の Node に無い API を書いても型検査が通ってしまう。下限を上げるときに手で上げる。
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # lint の typescript-eslint が TypeScript 6.1 未満しか受け付けない（8.76.0 まで・2026-12-18 確認）。
+      # 上げると npm ci が止まる。typescript-eslint が対応した版に上げるときに、この除外を外して一緒に上げる。
+      - dependency-name: typescript
+        versions: [">=6.1"]
     groups:
       app-minor-patch:
         update-types: [minor, patch]

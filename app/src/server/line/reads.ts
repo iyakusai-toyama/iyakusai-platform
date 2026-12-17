@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openWal } from '../sqlite-wal.js';
 
 // Where each person last read each official LINE conversation (2026-11-13), so a conversation opens just below that
 // place on every device (the screen's "ここから未読"). One SQLite file beside line-state.json (the mail folder in
@@ -31,7 +32,7 @@ export class LineReadStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, LINE_READS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

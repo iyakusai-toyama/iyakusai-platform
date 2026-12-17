@@ -19,6 +19,7 @@ import {
   type MailDraftView,
 } from '../../shared/mailDrafts.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Drafts of mail (2026-12-04, shared/mailDrafts.ts): one SQLite file beside mail.sqlite3, apart from it so the
 // mailbox's own file (and the deploy's check of its tables) is not changed, and so a draft that cannot be saved never
@@ -62,7 +63,7 @@ export class MailDraftStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, MAIL_DRAFTS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

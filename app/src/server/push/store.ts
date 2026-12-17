@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PUSH_DEVICES_MAX, PUSH_KINDS, type PushDevice, type PushKind } from '../../shared/push.js';
 import type { PushTarget } from './webpush.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Push notifications (2026-12-04): push.sqlite3 next to mail.sqlite3. Which devices receive whose notifications
 // (the browser's endpoint and keys) and which kinds each person wants. Nothing here is the committee's record: losing
@@ -59,7 +60,7 @@ export class PushStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, PUSH_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
