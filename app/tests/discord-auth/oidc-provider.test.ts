@@ -484,6 +484,30 @@ describe('a password sign-in on a remembered browser (2026-12-17)', () => {
     expect(readJwt(String(w.provider.token(form, basic('cms', secretOf(w.dir, 'cms'))).body.id_token), w.provider.jwks()).payload.amr).toEqual(['pwd', 'mfa']);
   });
 
+  it('only while the browser record is still there: not past its 30 days, nor once it is gone without the session being told', async () => {
+    const w = await made();
+    ownSite(w);
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    // Signed in on the 29th day; two days later the record has expired though the session has not.
+    w.ctx.clock.now += 29 * 86_400_000;
+    const late = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
+    expect((await w.ctx.service.authenticate(late.sessionToken)).mfaDeviceAt).toBe(w.ctx.clock.now);
+    w.ctx.clock.now += 2 * 86_400_000;
+    const expired = await w.ctx.service.authenticate(late.sessionToken);
+    expect(expired).toMatchObject({ mfaDeviceAt: null, mfaDeviceMethod: null });
+    expect(w.provider.authorize(query(), null, expired).kind).toBe('consent');
+  });
+
+  it('not once the record is gone without the session being told (forgotten by an older version, after a rollback)', async () => {
+    const { w, remembered } = await rememberedSignIn();
+    expect((await w.ctx.service.authenticate(remembered.sessionToken)).mfaDeviceAt).not.toBeNull();
+    w.ctx.store.transact((s) => {
+      s.accounts[MEMBER]!.mfa!.devices = [];
+    });
+    expect((await w.ctx.service.authenticate(remembered.sessionToken)).mfaDeviceAt).toBeNull();
+  });
+
   it('no more once a factor is removed (the browsers and the passes go with it)', async () => {
     const { w, fresh, remembered } = await rememberedSignIn();
     const begun = await w.ctx.service.beginMfaSetup({ sessionToken: fresh.sessionToken, password: PASSWORD, rp: RP });

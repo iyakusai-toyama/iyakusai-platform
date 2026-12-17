@@ -147,6 +147,11 @@ export interface Session {
    */
   mfaDeviceAt?: number;
   mfaDeviceMethod?: MfaMethod;
+  /**
+   * The remembered browser's record it signed in with (its `hash`): the pass counts only while that record is still
+   * there and valid, so forgetting, removing a factor, the 30 days and an older version's changes all end it.
+   */
+  mfaDeviceHash?: string;
   discordUserId: string;
   version: number;
   createdAt: number;
@@ -256,7 +261,8 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (session.failedBefore !== undefined && (!Number.isSafeInteger(session.failedBefore) || session.failedBefore < 0)) fail();
     if (session.mfaAt !== undefined && (!Number.isSafeInteger(session.mfaAt) || session.mfaAt <= 0 || !['hwk', 'swk', 'otp'].includes(session.mfaMethod ?? ''))) fail();
     if (session.mfaAt === undefined && session.mfaMethod !== undefined) fail();
-    if (session.mfaDeviceAt !== undefined && (!Number.isSafeInteger(session.mfaDeviceAt) || session.mfaDeviceAt <= 0)) fail();
+    if (session.mfaDeviceAt !== undefined && (!Number.isSafeInteger(session.mfaDeviceAt) || session.mfaDeviceAt <= 0 || !DIGEST.test(session.mfaDeviceHash ?? ''))) fail();
+    if (session.mfaDeviceAt === undefined && session.mfaDeviceHash !== undefined) fail();
     if (session.mfaDeviceMethod !== undefined && (session.mfaDeviceAt === undefined || !['hwk', 'swk', 'otp'].includes(session.mfaDeviceMethod))) fail();
   }
   for (const [hash, expiresAt] of Object.entries(s.issuerNonces)) if (!DIGEST.test(hash) || !Number.isSafeInteger(expiresAt)) fail();
