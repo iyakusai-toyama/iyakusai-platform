@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionUser } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionStartup, type SessionUser } from '../../shared/api.js';
 import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
 import { departmentOrderFromAssignments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
@@ -499,7 +499,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
+    // The session's startup (2026-12-18, #314): the task identity and the mailbox's lock, from this process alone. The
+    // committee mailbox is registered further down; it is looked up when a request comes.
+    const sessionStartup = (request: FastifyRequest, user: User): SessionStartup | null => {
+      const tasks = options.tasks ?? null;
+      const access = committeeMail ? committeeMail.access(request) : null;
+      if (committeeMail && !access) return null;
+      return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null };
+    };
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;

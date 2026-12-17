@@ -404,6 +404,12 @@ function AppScreens() {
   );
   const taskContext = useLoader(loadTaskContext);
   const caseTasks = !!taskContext.data?.enabled && !!taskContext.data.bound;
+  // The session's startup (2026-12-18, #314): what the home may start with before /api/tasks/context and /api/mail/status
+  // answer for this session. Read from the session each time (never kept), so another person never gets the one before's.
+  // Those answers decide once they are in; without a startup (an older server, another sign-in) all waits as before.
+  const startup = discordSession && user ? (discordSession.startup ?? null) : null;
+  const taskStartup = startup && taskContext.loading && !taskContext.dataIsCurrent ? startup.tasks : null;
+  const homeTaskBound = taskStartup ? taskStartup.enabled && taskStartup.bound : undefined;
 
   // Rental permissions of the signed-in account: the 物品 entry appears only when the account holds one.
   // Not configured (404), not signed in (401) and no permission all mean no entry.
@@ -494,17 +500,25 @@ function AppScreens() {
   const mailLocked = !!committeeMail && committeeMail.canOpen && committeeMail.reauthRequired;
   // Until the first answer, the kind of inbox is unknown: nothing about mail is loaded or decided yet.
   const mailStatusSettled = !discordSession || !mailStatus.loading || mailStatus.data !== null;
+  // Until the status answers for this session, the startup says whether the mail may be read (2026-12-18): the mailboxes,
+  // the official LINE and the home's unhandled mail start with it. undefined: no startup in use; null: no committee mailbox.
+  const mailStartup = startup && mailStatus.loading && !mailStatus.dataIsCurrent ? startup.mail : undefined;
+  const mailKnown = mailStartup !== undefined || mailStatusSettled;
+  const mailGate = mailStartup !== undefined ? mailStartup : committeeMail;
+  const committeeOpen = !!mailGate && mailGate.canOpen && !mailGate.reauthRequired;
+  // Read again for another person; the same person keeps the answer (the values below, not the objects, are the keys).
+  const readerId = user?.id ?? null;
+  const mailboxesWanted = !!user && mailKnown && (mailGate ? committeeOpen : !user.canManageAccess || !!user.sharedMailReader);
 
   const loadMailboxes = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      if (!user || !mailStatusSettled) return Promise.resolve([]);
+      void readerId;
       // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail,
       // except the demo's persona with every permission (sharedMailReader, 2026-12-16).
-      if (committeeMail) return committeeMail.canOpen && !committeeMail.reauthRequired ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
-      return !user.canManageAccess || user.sharedMailReader ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
+      return mailboxesWanted ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
     },
-    [refresh, user, committeeMail, mailStatusSettled],
+    [refresh, readerId, mailboxesWanted],
   );
   const mailboxes = useLoader(loadMailboxes);
 
@@ -599,26 +613,32 @@ function AppScreens() {
 
   // LINE accounts the user may read. 404 means LINE is not enabled on this server.
   // The committee's official LINE (2026-10-28) opens with its mailbox and, like it, to administrators too.
-  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && (!user.canManageAccess || !!user.sharedMailReader);
+  const lineOpen = mailGate ? committeeOpen : !!user && (!user.canManageAccess || !!user.sharedMailReader);
+  const lineWanted = !!user && mailKnown && lineOpen;
   const loadLineAccounts = useCallback(
     (signal: AbortSignal) => {
       void refresh;
       void lineReadTick;
-      if (!user || !mailStatusSettled || !lineOpen) return Promise.resolve([] as LineAccountSummary[]);
+      void readerId;
+      if (!lineWanted) return Promise.resolve([] as LineAccountSummary[]);
       return api<LineAccountSummary[]>('GET', '/api/line/accounts', undefined, signal).catch((err: unknown) => {
         if (err instanceof ApiFailure && err.status === 404) return [] as LineAccountSummary[];
         throw err;
       });
     },
-    [refresh, lineReadTick, user, mailStatusSettled, lineOpen],
+    [refresh, lineReadTick, readerId, lineWanted],
   );
   const lineAccounts = useLoader(loadLineAccounts);
+  // Read with the startup, shown with the status (2026-12-18): until it answers the screens see none, as before.
+  const statusPending = !!discordSession && !mailStatusSettled;
+  const mailboxData = statusPending && mailboxes.data !== null ? [] : mailboxes.data;
+  const lineData = statusPending && lineAccounts.data !== null ? [] : lineAccounts.data;
 
   // The unified app hides the inbox until a mailbox or LINE account is connected, and opens on the home
   // screen (an empty address, or the inbox address while there is no inbox).
-  const inboxCount = (mailboxes.data?.length ?? 0) + (lineAccounts.data?.length ?? 0);
+  const inboxCount = (mailboxData?.length ?? 0) + (lineData?.length ?? 0);
   const inboxEntry = !discordSession || (committeeMail ? committeeMail.canOpen : inboxCount > 0);
-  const inboxKnown = mailStatusSettled && mailboxes.data !== null && lineAccounts.data !== null;
+  const inboxKnown = mailStatusSettled && mailboxData !== null && lineData !== null;
   const landing = /^#?\/?$/.test(window.location.hash);
   useEffect(() => {
     if (user && discordSession && route.view === 'mail' && landing) navigate({ ...EMPTY_ROUTE, view: 'home' });
@@ -718,8 +738,10 @@ function AppScreens() {
             userName={user.displayName}
             rental={rentalEntry}
             tasks={taskContext.data ?? null}
-            mailboxes={mailboxes.data ?? []}
-            lineAccounts={lineAccounts.data ?? []}
+            taskBound={homeTaskBound}
+            mailReadable={mailStartup ? mailStartup.canOpen && !mailStartup.reauthRequired : undefined}
+            mailboxes={mailboxData ?? []}
+            lineAccounts={lineData ?? []}
             inbox={committeeMail ? committeeMail.canOpen : inboxEntry && inboxCount > 0}
             inboxLocked={mailLocked}
             inboxUnhandledTotal={committeeMail?.unhandledTotal ?? null}
@@ -953,7 +975,7 @@ function AppScreens() {
             tasks={taskContext.data ?? null}
             committeeMail={!!committeeMail}
             demoMail={demoMail}
-            committeeLine={!!committeeMail && (lineAccounts.data?.length ?? 0) > 0}
+            committeeLine={!!committeeMail && (lineData?.length ?? 0) > 0}
             section={route.settingsSection}
             onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
             onChanged={bump}
@@ -963,8 +985,8 @@ function AppScreens() {
     );
   }
 
-  const mailboxList = mailboxes.data ?? [];
-  const lineList = lineAccounts.data ?? [];
+  const mailboxList = mailboxData ?? [];
+  const lineList = lineData ?? [];
   // メール and 公式LINE are separate tabs (2026-11-03): each lists, opens and sends only its own kind.
   const lineTab = isLineRoute(route);
   const canSendFrom = (a: LineAccountSummary) => a.kind === 'official_account' && a.canReply && a.sending !== 'none';
@@ -1076,7 +1098,7 @@ function AppScreens() {
     );
   }
 
-  if (lineTab && !isAdminView && lineAccounts.data !== null && lineList.length === 0) {
+  if (lineTab && !isAdminView && lineData !== null && lineList.length === 0) {
     return (
       <div className="app">
         {bar}
@@ -1306,7 +1328,7 @@ function AppScreens() {
                 ) : (
                   <>
                     <LoadStatus loader={mailboxes} what="受信箱" compact />
-                    {mailboxes.data && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
+                    {mailboxData && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
                   </>
                 )}
                 <ul className="mailbox-list">
