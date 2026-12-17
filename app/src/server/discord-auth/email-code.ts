@@ -60,6 +60,24 @@ export function mfaSetupCodeText(code: string, minutes: number): string {
   ].join('\n');
 }
 
+/**
+ * The code that passes the second factor when the passkey and the authenticator app cannot be used (2026-12-17): at the
+ * sign-in after the password, on a screen that asks for it again, or before the second factor is changed. Sent the setup
+ * code's way, under its subject and mark; only the text differs (it is not a registration).
+ */
+export function mfaFactorCodeText(code: string, minutes: number): string {
+  return [
+    '医薬祭 統合システムで、2段階認証の確認コードが求められました（パスキーや認証アプリの代わりに、このメールで本人を確かめます）。',
+    '',
+    `確認コード: ${code}`,
+    '',
+    `このコードは ${minutes} 分間、コードを求めた画面でだけ使えます。`,
+    'コードはだれにも教えないでください。委員会からコードを聞くことはありません。',
+    '',
+    '心当たりがないときは、パスワードが知られているおそれがあります。コードは入れずに、設定 › アカウント でパスワードを変えるか、Discord の /register で再設定し、委員会のシステム担当に知らせてください。',
+  ].join('\n');
+}
+
 /** The time in Japan, as the notices say it (e.g. 2026年12月12日 21:05). */
 const japanTime = (at: number) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(at));
 
@@ -104,8 +122,8 @@ function markedMail(from: { name: string; address: string }, to: string, subject
 export function emailCodeSender(options: { transport: MailTransport; from: { name: string; address: string }; now?: () => Date }): EmailCodeSender {
   const now = options.now ?? (() => new Date());
   return async ({ to, code, minutes, purpose }) => {
-    const subject = purpose === 'confirm' ? CONFIRM_CODE_SUBJECT : purpose === 'mfa_setup' ? MFA_SETUP_CODE_SUBJECT : LOGIN_CODE_SUBJECT;
-    const text = purpose === 'confirm' ? confirmCodeText(code, minutes) : purpose === 'mfa_setup' ? mfaSetupCodeText(code, minutes) : loginCodeText(code, minutes);
+    const subject = purpose === 'confirm' ? CONFIRM_CODE_SUBJECT : purpose === 'mfa_setup' || purpose === 'mfa_factor' ? MFA_SETUP_CODE_SUBJECT : LOGIN_CODE_SUBJECT;
+    const text = purpose === 'confirm' ? confirmCodeText(code, minutes) : purpose === 'mfa_setup' ? mfaSetupCodeText(code, minutes) : purpose === 'mfa_factor' ? mfaFactorCodeText(code, minutes) : loginCodeText(code, minutes);
     await options.transport.send({ from: options.from.address, to: [to] }, markedMail(options.from, to, subject, text, now()));
   };
 }

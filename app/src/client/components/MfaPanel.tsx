@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { MfaAddedResponse, MfaSetupResponse, MfaStatusResponse, MfaTotpBeginResponse, PasskeyCreationOptions, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
+import type { MfaAddedResponse, MfaEmailCodeSent, MfaSetupResponse, MfaStatusResponse, MfaTotpBeginResponse, PasskeyCreationOptions, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { encodeQr, qrPath } from '../../shared/qr';
 import { api, fmtDate, toFailure } from '../api';
 import { createPasskey, passkeyFailureMessage, passkeysSupported } from '../passkey';
@@ -9,10 +9,11 @@ import './mfa.css';
 import { SecondFactorForm } from './SecondFactorForm';
 
 /**
- * The member's own second factor (2026-12-12): passkeys first, an authenticator app as well, and backup codes. A
- * change starts with the password, then the proof — a code to the login e-mail for the first factor, the current
- * factor afterwards — and is open for 10 minutes. A lost one is removed by an access administrator who made sure the
- * request is the person's own (how is theirs to judge; no self-service way around it: /register does not remove it).
+ * The member's own second factor (2026-12-12): passkeys first, an authenticator app as well. A change starts with the
+ * password, then the proof — a code to the login e-mail for the first factor, the current factor afterwards (or, when the
+ * passkey is lost, a code to the login e-mail: 2026-12-17) — and is open for 10 minutes. No backup codes are made any
+ * more (2026-12-17); those given out before are counted here until used. A factor lost together with the login e-mail is
+ * removed by an access administrator who made sure the request is the person's own (/register does not remove it).
  */
 export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; onAvailable?: (ok: boolean) => void }) {
   const [refresh, setRefresh] = useState(0);
@@ -36,7 +37,6 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
   const [totp, setTotp] = useState<MfaTotpBeginResponse | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [label, setLabel] = useState('');
-  const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const s = status.data;
@@ -98,9 +98,8 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
     setOpenUntil(Date.parse(answer.openUntil));
   };
 
-  const afterAdded = (answer: MfaAddedResponse, what: string) => {
-    if (answer.backupCodes) setBackupCodes(answer.backupCodes);
-    setMessage({ text: `${what}を登録しました。${answer.backupCodes ? '下の予備のコードを控えてください（この画面を閉じると二度と表示されません）。' : ''}`, error: false });
+  const afterAdded = (what: string) => {
+    setMessage({ text: `${what}を登録しました。`, error: false });
     reload();
   };
 
@@ -109,7 +108,8 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
       if (!setup) return;
       const options = await api<PasskeyCreationOptions>('POST', '/api/auth/mfa/passkey/begin', { setupId: setup.setupId });
       const credential = await createPasskey(options);
-      afterAdded(await api<MfaAddedResponse>('POST', '/api/auth/mfa/passkey/finish', { setupId: setup.setupId, label: label.trim() || 'パスキー', credential }), 'パスキー');
+      await api<MfaAddedResponse>('POST', '/api/auth/mfa/passkey/finish', { setupId: setup.setupId, label: label.trim() || 'パスキー', credential });
+      afterAdded('パスキー');
       setLabel('');
     });
 
@@ -124,7 +124,8 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
     e.preventDefault();
     if (!setup) return;
     void run(async () => {
-      afterAdded(await api<MfaAddedResponse>('POST', '/api/auth/mfa/totp/finish', { setupId: setup.setupId, code: totpCode.trim() }), '認証アプリ');
+      await api<MfaAddedResponse>('POST', '/api/auth/mfa/totp/finish', { setupId: setup.setupId, code: totpCode.trim() });
+      afterAdded('認証アプリ');
       setTotp(null);
       setTotpCode('');
     });
@@ -136,21 +137,10 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
     if (!window.confirm(`${what}しますか？`)) return;
     void run(async () => {
       const answer = await api<{ enrolled: boolean }>('POST', '/api/auth/mfa/remove', { setupId: setup.setupId, kind, ...(id ? { id } : {}) });
-      if (!answer.enrolled) {
-        reset();
-        setBackupCodes(null);
-      }
+      if (!answer.enrolled) reset();
       reload();
     }, kind === 'all' ? '2段階認証をすべて削除しました。' : '削除しました。');
   };
-
-  const newBackupCodes = () =>
-    void run(async () => {
-      if (!setup) return;
-      const answer = await api<{ backupCodes: string[] }>('POST', '/api/auth/mfa/backup-codes', { setupId: setup.setupId });
-      setBackupCodes(answer.backupCodes);
-      reload();
-    }, '予備のコードを作り直しました。前のコードは使えません。下の新しいコードを控えてください。');
 
   const forgetDevices = () =>
     void run(async () => {
@@ -193,9 +183,9 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
                     )}
                   </li>
                 )}
-                <li>
-                  予備のコード：残り {s.backupCodesLeft} 個{s.backupCodesAt ? `（${fmtDate(s.backupCodesAt)} に作成）` : ''}
-                </li>
+                {s.backupCodesLeft > 0 && (
+                  <li data-testid="mfa-backup-left">予備のコード：残り {s.backupCodesLeft} 個（新しくは作れません。使えないときはメールのコードを使えます）</li>
+                )}
               </ul>
               <p className="hint">
                 {s.thisDeviceRemembered ? 'このブラウザでは、2 段目を確かめ済みです（覚えている間は求めません）。' : 'このブラウザでは、次のパスワードのログインで 2 段目を求めます。'}覚えているブラウザ：{s.rememberedDevices} 台
@@ -216,7 +206,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
           {!setup && (s.enrolled || s.canEnroll) && (
             <form className="account-form" onSubmit={start}>
               <h4>{s.enrolled ? '追加・削除する' : '登録する'}</h4>
-              <p className="hint">{s.enrolled ? 'パスワードと、今の 2 段目（パスキーか認証アプリか予備のコード）で確かめてから変更できます。' : `パスワードと、ログイン用メール（${s.loginEmail ?? ''}）に届く確認コードで確かめてから登録します。`}</p>
+              <p className="hint">{s.enrolled ? `パスワードと、今の 2 段目（パスキーか認証アプリ${s.emailFactor ? '、どちらも使えないときはログイン用メールに届くコード' : ''}）で確かめてから変更できます。` : `パスワードと、ログイン用メール（${s.loginEmail ?? ''}）に届く確認コードで確かめてから登録します。`}</p>
               <label>
                 パスワード
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required data-testid="mfa-password" />
@@ -248,7 +238,14 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
 
           {setup && !open && setup.proof === 'mfa' && (
             <div className="account-form">
-              <SecondFactorForm title="今の 2 段目で確かめる" methods={setup.methods} passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/setup/passkey', { setupId: setup.setupId })).passkey} onFactor={proveByFactor} testId="mfa-prove" />
+              <SecondFactorForm
+                title="今の 2 段目で確かめる"
+                methods={setup.methods}
+                passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/setup/passkey', { setupId: setup.setupId })).passkey}
+                onFactor={proveByFactor}
+                sendEmailCode={() => api<MfaEmailCodeSent>('POST', '/api/auth/mfa/setup/email', { setupId: setup.setupId })}
+                testId="mfa-prove"
+              />
               <button type="button" className="secondary" onClick={reset}>
                 キャンセル
               </button>
@@ -295,10 +292,7 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
               )}
               {s.enrolled && (
                 <>
-                  <h4>予備のコード・すべて削除</h4>
-                  <button type="button" className="secondary" onClick={newBackupCodes} disabled={busy}>
-                    予備のコードを作り直す
-                  </button>
+                  <h4>すべて削除</h4>
                   <button type="button" className="secondary danger" onClick={() => remove('all')} disabled={busy}>
                     2段階認証をすべて削除
                   </button>
@@ -307,28 +301,12 @@ export function MfaPanel({ onChanged, onAvailable }: { onChanged: () => void; on
             </div>
           )}
 
-          {backupCodes && (
-            <div className="mfa-backup" role="group" aria-label="予備のコード" data-testid="mfa-backup-codes">
-              <h4>予備のコード</h4>
-              <p className="status warning">パスキーも認証アプリも使えないときに、1 つずつ 1 回だけ使えます。紙に書き留めるか印刷して、ほかの人に見せないところに保管してください。この画面を閉じると二度と表示されません。</p>
-              <ol className="mfa-codes">
-                {backupCodes.map((c) => (
-                  <li key={c}>
-                    <code>{c}</code>
-                  </li>
-                ))}
-              </ol>
-              <button type="button" onClick={() => setBackupCodes(null)}>
-                控えました
-              </button>
-            </div>
-          )}
           {message && (
             <p className={message.error ? 'status error' : 'status ok'} role={message.error ? 'alert' : 'status'} data-testid="mfa-message">
               {message.text}
             </p>
           )}
-          <p className="hint">2 段目をすべて無くしたとき（予備のコードも無いとき）は、委員会の権限設定者に連絡し、本人からの依頼であることを確かめてもらってから解除してもらってください（解除されたことはログイン用メールに届きます）。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
+          <p className="hint">パスキーも認証アプリも使えないときは、ログインや変更の画面で、ログイン用メールに確認コードを送信して確かめられます（パスワードでログインしたときだけ。メールのコードでログインしたときは使えません）。ログイン用メールも受け取れないときは、委員会の権限設定者に連絡し、本人からの依頼であることを確かめてもらってから解除してもらってください（解除されたことはログイン用メールに届きます）。Discord の /register でパスワードを再設定しても、2段階認証は外れません。</p>
         </>
       )}
     </section>

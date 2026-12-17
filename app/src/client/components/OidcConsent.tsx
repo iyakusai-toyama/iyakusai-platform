@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, SessionResponse } from '../../shared/api';
-import type { MfaFactorKind, MfaStatusResponse, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
+import type { MfaEmailCodeSent, MfaFactorKind, MfaStatusResponse, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { SITE_ROLE_LABELS, type OidcRedirect, type OidcRequestView } from '../../shared/oidc';
 import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -40,7 +40,8 @@ export function OidcConsent() {
       let methods: MfaFactorKind[] = [];
       if (view.needsMfa && !view.refused) {
         const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa', undefined, signal);
-        methods = [...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])];
+        // The code to the login e-mail (2026-12-17) only when the server says this session may use it.
+        methods = [...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.emailFactor ? ['email' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])];
       }
       return { session: s, view, methods };
     },
@@ -86,6 +87,7 @@ export function OidcConsent() {
     reload();
   };
   const passkeyOptions = async () => (await api<{ passkey: PasskeyRequestOptions | null }>('POST', '/api/auth/mfa/verify/options', {})).passkey;
+  const sendEmailCode = () => api<MfaEmailCodeSent>('POST', '/api/auth/mfa/verify/email', {});
 
   if (pageError) {
     const text: Record<string, string> = {
@@ -160,7 +162,7 @@ export function OidcConsent() {
                     </button>
                   </form>
                 )}
-                {!view.needsPassword && view.needsMfa && <SecondFactorForm title="2段階認証" methods={methods} passkey={passkeyOptions} onFactor={passFactor} testId="oidc-second-factor" />}
+                {!view.needsPassword && view.needsMfa && <SecondFactorForm title="2段階認証" methods={methods} passkey={passkeyOptions} onFactor={passFactor} sendEmailCode={sendEmailCode} testId="oidc-second-factor" />}
                 {!view.needsPassword && !view.needsMfa && (
                   <button type="button" disabled={busy} onClick={() => leave('approve')} data-testid="oidc-approve">
                     {view.clientName} に進む

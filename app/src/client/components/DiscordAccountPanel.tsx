@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, OwnEmailCodeResponse } from '../../shared/api';
+import { MFA_REQUIRED, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
 import { api, toFailure } from '../api';
+import { SecondFactorForm } from './SecondFactorForm';
+import './mfa.css';
 import { forgetThisDevice, stopOtherDevices } from '../push';
 
 /** Settings for the Discord account: student ID (the login ID), login e-mail, password, and signing out everywhere. */
@@ -103,7 +106,9 @@ export function DiscordAccountPanel({ session, onChanged }: { session: DiscordSe
 
 /**
  * The member's own login e-mail (2026-12-01): the new address and the password, then the code sent to that address.
- * Its own messages stay beside it, so a mistake here is not mixed up with the other forms of the panel.
+ * Its own messages stay beside it, so a mistake here is not mixed up with the other forms of the panel. A member with a
+ * second factor passes it here first when the server asks (2026-12-17: within 10 minutes on this session), then sends the
+ * same entry again.
  */
 function OwnLoginEmail({ current, onChanged }: { current: string | null; onChanged: () => void }) {
   const [email, setEmail] = useState('');
@@ -112,6 +117,8 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
   const [code, setCode] = useState('');
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The second factor asked before the change (2026-12-17): the ways this session can pass it, from GET /api/auth/mfa.
+  const [stepUp, setStepUp] = useState<MfaFactorKind[] | null>(null);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -119,11 +126,29 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
     try {
       await action();
     } catch (err) {
-      setMessage({ text: toFailure(err).message, error: true });
+      const failure = toFailure(err);
+      setMessage({ text: failure.message, error: true });
+      if (failure.body?.error === MFA_REQUIRED) {
+        // Asked at the confirmation: the code was tied to this session, whose key the pass replaces. Start from the address again.
+        setPending(null);
+        setCode('');
+        try {
+          const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa');
+          setStepUp([...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.emailFactor ? ['email' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])]);
+        } catch (loadErr) {
+          setMessage({ text: toFailure(loadErr).message, error: true });
+        }
+      }
     } finally {
       setBusy(false);
     }
   }
+
+  const passFactor = async (factor: SecondFactorInput) => {
+    await api('POST', '/api/auth/mfa/verify', { factor });
+    setStepUp(null);
+    setMessage({ text: '2 段目を確認しました。入力はそのままです。もう一度［確認コードを送信］を押してください。', error: false });
+  };
 
   const send = (e: FormEvent) => {
     e.preventDefault();
@@ -168,7 +193,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
             パスワード（確認のため）
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy || !!stepUp}>
             {busy ? '送信中…' : '確認コードを送信'}
           </button>
         </form>
@@ -202,6 +227,22 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
         <p className={message.error ? 'status error' : 'status ok'} role={message.error ? 'alert' : 'status'} data-testid="own-login-email-message">
           {message.text}
         </p>
+      )}
+      {stepUp && (
+        <div className="account-form">
+          <SecondFactorForm
+            title="2段階認証"
+            methods={stepUp}
+            passkey={async () => (await api<{ passkey: PasskeyRequestOptions | null }>('POST', '/api/auth/mfa/verify/options', {})).passkey}
+            onFactor={passFactor}
+            sendEmailCode={() => api<MfaEmailCodeSent>('POST', '/api/auth/mfa/verify/email', {})}
+            testId="own-login-email-second-factor"
+            intro={<p className="hint">ログイン用メールを変更する前に、登録したパスキーか認証アプリで本人であることを確認します{stepUp.includes('email') ? '（今のアドレスに届くコードも使えます）' : ''}。</p>}
+          />
+          <button type="button" className="secondary" onClick={() => setStepUp(null)}>
+            キャンセル
+          </button>
+        </div>
       )}
     </div>
   );

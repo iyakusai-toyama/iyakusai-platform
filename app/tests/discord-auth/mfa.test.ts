@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
-import { AccountError, MfaError, MfaRequiredError, MFA_TRIES, type RelyingParty, type SecondFactor } from '../../src/server/discord-auth/service.js';
+import { base32Decode, hotp, newTotpSecret, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
+import { backupCodeDigest, newBackupCodes, normalizeBackupCode, sealSecret } from '../../src/server/discord-auth/mfa/secrets.js';
+import { AccountError, MfaError, MfaRequiredError, MFA_TRIES, OwnEmailError, type RelyingParty, type SecondFactor } from '../../src/server/discord-auth/service.js';
 import { MFA_REMEMBER_DAYS } from '../../src/shared/mfa.js';
 import { mfaNoticeText } from '../../src/server/discord-auth/email-code.js';
 import { FakeAuthenticator } from './fake-authenticator.js';
@@ -20,7 +21,7 @@ const outcome = async (p: Promise<unknown>) => {
   try {
     await p;
   } catch (err) {
-    if (err instanceof AccountError || err instanceof MfaError) return err.code;
+    if (err instanceof AccountError || err instanceof MfaError || err instanceof OwnEmailError) return err.code;
     if (err instanceof MfaRequiredError) return 'MFA_REQUIRED';
     throw err;
   }
@@ -46,14 +47,34 @@ async function openSetup(ctx: Ctx, sessionToken: string) {
 
 const totpNow = (ctx: Ctx, secret: string) => hotp(base32Decode(secret)!, totpStep(ctx.clock.now));
 
-/** Sets the authenticator app as the first factor; returns its secret, the backup codes and the session's new token. */
+/** Sets the authenticator app as the first factor; returns its secret and the session's new token (no backup codes). */
 async function enrollTotp(ctx: Ctx, sessionToken: string) {
   const { setupId } = await openSetup(ctx, sessionToken);
   const { secret } = await ctx.service.beginTotpSetup({ sessionToken, setupId, accountLabel: '21110002' });
   const added = await ctx.service.finishTotpSetup({ sessionToken, setupId, code: totpNow(ctx, secret) });
+  expect(added.backupCodes).toBeNull();
   ctx.clock.now += 30_000;
-  return { secret, backupCodes: added.backupCodes!, sessionToken: added.sessionToken! };
+  return { secret, sessionToken: added.sessionToken! };
 }
+
+/** Backup codes as an earlier version gave them out (2026-12-12 to 12-17), written to the store as it kept them. */
+function givenBackupCodes(ctx: Ctx, uid: string): string[] {
+  const codes = newBackupCodes();
+  ctx.store.transact((s) => {
+    const mfa = s.accounts[uid]!.mfa!;
+    mfa.backupCodes = codes.map((c) => backupCodeDigest(ctx.config.pepper, uid, normalizeBackupCode(c)!));
+    mfa.backupCodesAt = ctx.clock.now;
+  });
+  return codes;
+}
+
+/** The code mails wait a minute between two of the same account's (the setup's code went out just before). */
+const nextMailMinute = (ctx: Ctx) => {
+  ctx.clock.now += 60_000;
+};
+
+/** A code that is not `right` (8 digits). */
+const wrongOf = (right: string) => (right === '00000000' ? '00000001' : '00000000');
 
 /** A password sign-in that stops at the second factor: its challenge. */
 async function passwordStep(ctx: Ctx, deviceToken: string | null = null) {
@@ -67,7 +88,7 @@ async function passwordStep(ctx: Ctx, deviceToken: string | null = null) {
 }
 
 describe('the second factor', () => {
-  it('is set first with the password and a code to the login e-mail, and gives backup codes once', async () => {
+  it('is set first with the password and a code to the login e-mail, and gives no backup codes (2026-12-17)', async () => {
     const { ctx, member } = await ready();
     const begun = await ctx.service.beginMfaSetup({ sessionToken: member.sessionToken, password: PASSWORD, rp: RP });
     expect(begun).toMatchObject({ proof: 'email', emailHint: 'me****@example.invalid' });
@@ -79,7 +100,9 @@ describe('the second factor', () => {
     const { secret } = await ctx.service.beginTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, accountLabel: '21110002' });
     expect(await outcome(ctx.service.finishTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: '000000' === totpNow(ctx, secret) ? '000001' : '000000' }))).toBe('wrong_code');
     const added = await ctx.service.finishTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: totpNow(ctx, secret) });
-    expect(added.backupCodes).toHaveLength(10);
+    // No backup codes any more; the stored list stays, empty (an older version reads its length).
+    expect(added.backupCodes).toBeNull();
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfa!.backupCodes)).toEqual([]);
     // The session got a new key that remembers the factor passed; the old key ended.
     expect(await outcome(ctx.service.authenticate(member.sessionToken))).toBe('REJECTED');
     const identity = await ctx.service.authenticate(added.sessionToken!);
@@ -99,7 +122,7 @@ describe('the second factor', () => {
     const { ctx, member } = await ready();
     const { secret } = await enrollTotp(ctx, member.sessionToken);
     const challenge = await passwordStep(ctx);
-    expect(challenge.methods).toEqual(['totp', 'backup']);
+    expect(challenge.methods).toEqual(['totp', 'email']);
     // Another browser (no binding cookie) cannot finish it.
     expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: 'x'.repeat(43), factor: { method: 'totp', code: totpNow(ctx, secret) }, deviceToken: null }))).toBe('REJECTED');
     const done = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, secret) }, deviceToken: null });
@@ -128,10 +151,12 @@ describe('the second factor', () => {
     expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, rp: RP }))).toBe('MFA_REQUIRED');
   });
 
-  it('takes a backup code once, and five wrong factors end the sign-in', async () => {
+  it('takes a backup code given out before once, and five wrong factors end the sign-in', async () => {
     const { ctx, member } = await ready();
-    const { backupCodes } = await enrollTotp(ctx, member.sessionToken);
+    await enrollTotp(ctx, member.sessionToken);
+    const backupCodes = givenBackupCodes(ctx, MEMBER);
     let challenge = await passwordStep(ctx);
+    expect(challenge.methods).toEqual(['totp', 'email', 'backup']);
     for (let i = 0; i < MFA_TRIES - 1; i++) {
       expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'backup', code: 'aaaaa-aaaaa' }, deviceToken: null }))).toBe('REJECTED');
     }
@@ -153,9 +178,9 @@ describe('the second factor', () => {
     expect(options.rp.id).toBe(RP.id);
     expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -8, -257]);
     const added = await ctx.service.finishPasskeySetup({ sessionToken: member.sessionToken, setupId, credential: authenticator.register(options, RP.origin), label: 'ノートPC' });
-    expect(added.backupCodes).toHaveLength(10);
+    expect(added.backupCodes).toBeNull();
     const challenge = await passwordStep(ctx);
-    expect(challenge.methods).toEqual(['passkey', 'backup']);
+    expect(challenge.methods).toEqual(['passkey', 'email']);
     // A key signing for another site's challenge is refused.
     const forged = authenticator.assert(challenge.passkey!, RP.origin, { origin: 'https://phishing.example.invalid' });
     expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'passkey', credential: forged }, deviceToken: null }))).toBe('REJECTED');
@@ -188,12 +213,13 @@ describe('the second factor', () => {
     const { ctx, member } = await ready();
     const enrolled = await enrollTotp(ctx, member.sessionToken);
     const begun = await ctx.service.beginMfaSetup({ sessionToken: enrolled.sessionToken, password: PASSWORD, rp: RP });
-    expect(begun).toMatchObject({ proof: 'mfa', methods: ['totp', 'backup'] });
+    expect(begun).toMatchObject({ proof: 'mfa', methods: ['totp', 'email'] });
+    // The e-mail code is offered, not sent: nothing goes until the member asks for it.
     const mails = ctx.mail.sent.length;
     expect(ctx.mail.sent.length).toBe(mails);
     await ctx.service.proveMfaSetup({ sessionToken: enrolled.sessionToken, setupId: begun.setupId, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) } });
-    const codes = await ctx.service.regenerateBackupCodes({ sessionToken: enrolled.sessionToken, setupId: begun.setupId });
-    expect(codes.backupCodes).toHaveLength(10);
+    // No way to make backup codes any more.
+    expect('regenerateBackupCodes' in ctx.service).toBe(false);
     expect(await ctx.service.removeMfaFactor({ sessionToken: enrolled.sessionToken, setupId: begun.setupId, kind: 'totp' })).toEqual({ enrolled: false });
     const identity = await ctx.service.authenticate(enrolled.sessionToken);
     expect(identity).toMatchObject({ mfaEnrolled: false, mfaAt: null });
@@ -254,6 +280,286 @@ describe('the second factor', () => {
   });
 });
 
+// 委員長 2026-12-17 「予備コード発行でバックアップにしてるけどあれメール認証でいいかも」: a code to the login e-mail passes
+// the second factor when the passkey and the authenticator app cannot be used. The details are the AI's proposal
+// (docs/mfa.md §1.1): not on a session that began with an e-mail code; a new code at every send, for its step only.
+describe('the code to the login e-mail as the second factor', () => {
+  it('passes the second step of a password sign-in (amr otp), once', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    const challenge = await passwordStep(ctx);
+    expect(challenge.methods).toContain('email');
+    // Not before a code was sent.
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'email', code: '12345678' }, deviceToken: null }))).toBe('REJECTED');
+    // Only in the browser that typed the password.
+    expect(await outcome(ctx.service.sendLoginEmailFactor({ challengeId: challenge.challengeId, binding: 'x'.repeat(43) }))).toBe('REJECTED');
+    const sent = await ctx.service.sendLoginEmailFactor({ challengeId: challenge.challengeId, binding: challenge.binding });
+    expect(sent).toMatchObject({ emailHint: 'me****@example.invalid' });
+    // The waiting sign-in ends in 5 minutes: the code does not outlive it.
+    expect(sent.expiresInSeconds).toBeLessThanOrEqual(300);
+    expect(ctx.mail.sent.at(-1)).toMatchObject({ to: MAIL, purpose: 'mfa_factor' });
+    expect(ctx.mail.sent.at(-1)!.minutes).toBeLessThanOrEqual(5);
+    const code = ctx.mail.lastCode();
+    const done = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'email', code }, deviceToken: null });
+    const identity = await ctx.service.authenticate(done.sessionToken);
+    expect(identity).toMatchObject({ mfaMethod: 'otp', mfaAt: ctx.clock.now, via: null });
+    const events = ctx.audit.recent(0, 300);
+    expect(events.some((e) => e.kind === 'login_ok' && e.reason === 'mfa_email_code')).toBe(true);
+    expect(events.some((e) => e.kind === 'email_code_issued' && e.reason === 'mfa_email_code')).toBe(true);
+    // The same code once more, for a new sign-in: refused (used, and tied to the other sign-in).
+    const again = await passwordStep(ctx);
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: again.challengeId, binding: again.binding, factor: { method: 'email', code }, deviceToken: null }))).toBe('REJECTED');
+  });
+
+  it('passes the second step of a sign-in with the address and the password too', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    let challenge;
+    try {
+      await ctx.service.login({ loginId: MAIL, password: PASSWORD, rp: RP });
+    } catch (err) {
+      challenge = (err as MfaRequiredError).challenge;
+    }
+    expect(challenge!.methods).toContain('email');
+    await ctx.service.sendLoginEmailFactor({ challengeId: challenge!.challengeId, binding: challenge!.binding });
+    const done = await ctx.service.completeMfaLogin({ challengeId: challenge!.challengeId, binding: challenge!.binding, factor: { method: 'email', code: ctx.mail.lastCode() }, deviceToken: null });
+    expect(await ctx.service.authenticate(done.sessionToken)).toMatchObject({ via: 'email_password', mfaMethod: 'otp' });
+  });
+
+  it('works only for the sign-in it was sent for, and a new send makes the earlier code stop working', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    const first = await passwordStep(ctx);
+    const second = await passwordStep(ctx);
+    await ctx.service.sendLoginEmailFactor({ challengeId: first.challengeId, binding: first.binding });
+    const firstCode = ctx.mail.lastCode();
+    // A resend within the minute is refused.
+    expect(await outcome(ctx.service.sendLoginEmailFactor({ challengeId: first.challengeId, binding: first.binding }))).toBe('RATE_LIMITED');
+    nextMailMinute(ctx);
+    await ctx.service.sendLoginEmailFactor({ challengeId: second.challengeId, binding: second.binding });
+    const secondCode = ctx.mail.lastCode();
+    // Each waiting sign-in has its own code: the other's is refused (when the two happen to differ).
+    if (firstCode !== secondCode) expect(await outcome(ctx.service.completeMfaLogin({ challengeId: second.challengeId, binding: second.binding, factor: { method: 'email', code: firstCode }, deviceToken: null }))).toBe('REJECTED');
+    // The refused resend left the first code working.
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: first.challengeId, binding: first.binding, factor: { method: 'email', code: firstCode }, deviceToken: null }))).toBe('OK');
+    // Past the account's tries (5 in 10 minutes, each password typed included) and the waiting sign-ins' 5 minutes.
+    ctx.clock.now += 11 * 60_000;
+    const fresh = await passwordStep(ctx);
+    await ctx.service.sendLoginEmailFactor({ challengeId: fresh.challengeId, binding: fresh.binding });
+    nextMailMinute(ctx);
+    await ctx.service.sendLoginEmailFactor({ challengeId: fresh.challengeId, binding: fresh.binding });
+    const older = ctx.mail.sent.at(-2)!.code;
+    const newer = ctx.mail.lastCode();
+    if (older !== newer) expect(await outcome(ctx.service.completeMfaLogin({ challengeId: fresh.challengeId, binding: fresh.binding, factor: { method: 'email', code: older }, deviceToken: null }))).toBe('REJECTED');
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: fresh.challengeId, binding: fresh.binding, factor: { method: 'email', code: newer }, deviceToken: null }))).toBe('OK');
+  });
+
+  it('counts wrong codes as wrong second factors (10 a day)', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    let token = enrolled.sessionToken;
+    for (let i = 0; i < 10; i++) {
+      nextMailMinute(ctx);
+      if (i % 3 === 0) token = (await ctx.service.reauthenticate({ sessionToken: token, password: PASSWORD })).sessionToken;
+      // The code mails: 5 an hour per account.
+      if (i % 4 === 0) ctx.clock.now += 3_600_000;
+      await ctx.service.sendStepUpEmailFactor({ sessionToken: token });
+      expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: token, factor: { method: 'email', code: wrongOf(ctx.mail.lastCode()) } }))).toBe('REJECTED');
+    }
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfaFailures!.length)).toBe(10);
+    nextMailMinute(ctx);
+    await ctx.service.sendStepUpEmailFactor({ sessionToken: token });
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: token, factor: { method: 'email', code: ctx.mail.lastCode() } }))).toBe('RATE_LIMITED');
+    expect(ctx.audit.recent(0, 500).filter((e) => e.kind === 'mfa_failed' && e.reason === 'mfa_email_code')).toHaveLength(10);
+  });
+
+  it('passes the second factor again on a session (step-up), and the code expires', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    expect(await ctx.service.mfaStatus(enrolled.sessionToken, null)).toMatchObject({ emailFactor: true });
+    const sent = await ctx.service.sendStepUpEmailFactor({ sessionToken: enrolled.sessionToken });
+    expect(sent.expiresInSeconds).toBe(600);
+    // 10 minutes later: expired.
+    ctx.clock.now += 600_000;
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: enrolled.sessionToken, factor: { method: 'email', code: ctx.mail.lastCode() } }))).toBe('REJECTED');
+    await ctx.service.sendStepUpEmailFactor({ sessionToken: enrolled.sessionToken });
+    const raised = await ctx.service.verifySecondFactor({ sessionToken: enrolled.sessionToken, factor: { method: 'email', code: ctx.mail.lastCode() } });
+    expect(await ctx.service.authenticate(raised.sessionToken)).toMatchObject({ mfaMethod: 'otp', mfaAt: ctx.clock.now });
+    expect(ctx.audit.recent(0, 300).some((e) => e.kind === 'mfa_ok' && e.reason === 'mfa_email_code')).toBe(true);
+    // Used once.
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: raised.sessionToken, factor: { method: 'email', code: ctx.mail.lastCode() } }))).toBe('REJECTED');
+    // A code sent for this session (step-up) does not prove a setup that has a code of its own, nor the other way round.
+    nextMailMinute(ctx);
+    await ctx.service.sendStepUpEmailFactor({ sessionToken: raised.sessionToken });
+    const stepUpCode = ctx.mail.lastCode();
+    const { setupId } = await ctx.service.beginMfaSetup({ sessionToken: raised.sessionToken, password: PASSWORD, rp: RP });
+    nextMailMinute(ctx);
+    await ctx.service.sendSetupEmailFactor({ sessionToken: raised.sessionToken, setupId });
+    const setupCode = ctx.mail.lastCode();
+    if (stepUpCode !== setupCode) {
+      expect(await outcome(ctx.service.proveMfaSetup({ sessionToken: raised.sessionToken, setupId, factor: { method: 'email', code: stepUpCode } }))).toBe('wrong_code');
+      expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: raised.sessionToken, factor: { method: 'email', code: setupCode } }))).toBe('REJECTED');
+    }
+    expect(await outcome(ctx.service.proveMfaSetup({ sessionToken: raised.sessionToken, setupId, factor: { method: 'email', code: setupCode } }))).toBe('OK');
+  });
+
+  it('proves a setup, so that a member who lost the passkey sets a new one', async () => {
+    const { ctx, member } = await ready();
+    const { setupId: first } = await openSetup(ctx, member.sessionToken);
+    const lost = new FakeAuthenticator();
+    const options = await ctx.service.beginPasskeySetup({ sessionToken: member.sessionToken, setupId: first, userName: 'm', displayName: 'm' });
+    const added = await ctx.service.finishPasskeySetup({ sessionToken: member.sessionToken, setupId: first, credential: lost.register(options, RP.origin), label: 'なくした端末' });
+    nextMailMinute(ctx);
+    // The phone is gone: the password, then the code to the login e-mail.
+    const begun = await ctx.service.beginMfaSetup({ sessionToken: added.sessionToken!, password: PASSWORD, rp: RP });
+    expect(begun).toMatchObject({ proof: 'mfa', methods: ['passkey', 'email'] });
+    expect(await ctx.service.sendSetupEmailFactor({ sessionToken: added.sessionToken!, setupId: begun.setupId })).toMatchObject({ emailHint: 'me****@example.invalid' });
+    await ctx.service.proveMfaSetup({ sessionToken: added.sessionToken!, setupId: begun.setupId, factor: { method: 'email', code: ctx.mail.lastCode() } });
+    const replacement = new FakeAuthenticator();
+    const next = await ctx.service.beginPasskeySetup({ sessionToken: added.sessionToken!, setupId: begun.setupId, userName: 'm', displayName: 'm' });
+    const saved = await ctx.service.finishPasskeySetup({ sessionToken: added.sessionToken!, setupId: begun.setupId, credential: replacement.register(next, RP.origin), label: '新しい端末' });
+    await ctx.service.removeMfaFactor({ sessionToken: saved.sessionToken!, setupId: begun.setupId, kind: 'passkey', id: lost.id });
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfa!.passkeys.map((p) => p.label))).toEqual(['新しい端末']);
+  });
+
+  it('is not offered, and refused, on a session that began with an e-mail code', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    const { challengeId, binding } = ctx.service.requestEmailCode({ email: MAIL });
+    await ctx.service.settleEmailCodes();
+    const byCode = await ctx.service.verifyEmailCode({ challengeId, binding, code: ctx.mail.lastCode() });
+    expect(await ctx.service.mfaStatus(byCode.sessionToken, null)).toMatchObject({ emailFactor: false });
+    nextMailMinute(ctx);
+    const mails = ctx.mail.sent.length;
+    expect(await outcome(ctx.service.sendStepUpEmailFactor({ sessionToken: byCode.sessionToken }))).toBe('email_unavailable');
+    // The password typed again does not change how the session began.
+    const typed = await ctx.service.reauthenticate({ sessionToken: byCode.sessionToken, password: PASSWORD });
+    expect(await outcome(ctx.service.sendStepUpEmailFactor({ sessionToken: typed.sessionToken }))).toBe('email_unavailable');
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: typed.sessionToken, factor: { method: 'email', code: '12345678' } }))).toBe('email_unavailable');
+    const begun = await ctx.service.beginMfaSetup({ sessionToken: typed.sessionToken, password: PASSWORD, rp: RP });
+    expect(begun.methods).toEqual(['totp']);
+    expect(await outcome(ctx.service.sendSetupEmailFactor({ sessionToken: typed.sessionToken, setupId: begun.setupId }))).toBe('email_unavailable');
+    expect(await outcome(ctx.service.proveMfaSetup({ sessionToken: typed.sessionToken, setupId: begun.setupId, factor: { method: 'email', code: '12345678' } }))).toBe('email_unavailable');
+    expect(ctx.mail.sent.length).toBe(mails);
+    // Refused, not counted as wrong.
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfaFailures ?? [])).toEqual([]);
+  });
+
+  it('is not offered without a second factor, without a login e-mail, or with login by e-mail off', async () => {
+    // No second factor: nothing to pass.
+    const plain = await ready();
+    expect(await plain.ctx.service.mfaStatus(plain.member.sessionToken, null)).toMatchObject({ enrolled: false, emailFactor: false });
+    expect(await outcome(plain.ctx.service.sendStepUpEmailFactor({ sessionToken: plain.member.sessionToken }))).toBe('not_enrolled');
+    // The login e-mail taken off after the factor was set.
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: '' }], true);
+    nextMailMinute(ctx);
+    const challenge = await passwordStep(ctx);
+    expect(challenge.methods).toEqual(['totp']);
+    expect(await outcome(ctx.service.sendLoginEmailFactor({ challengeId: challenge.challengeId, binding: challenge.binding }))).toBe('email_unavailable');
+    expect(await outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'email', code: '12345678' }, deviceToken: null }))).toBe('email_unavailable');
+    // Login by e-mail off (no way to send): a factor set in the store as an earlier server did.
+    const off = setup({ emailLogin: false });
+    await register(off, CHAIR, '21110001');
+    const offMember = await register(off, MEMBER, '21110002');
+    off.store.transact((s) => {
+      s.accounts[MEMBER]!.loginEmail = MAIL;
+      s.accounts[MEMBER]!.mfa = { userHandle: 'h'.repeat(43), totp: { secret: sealSecret(off.config.pepper, MEMBER, newTotpSecret()), createdAt: off.clock.now, lastStep: 0 }, passkeys: [], backupCodes: [], backupCodesAt: null, enrolledAt: off.clock.now, devices: [] };
+    });
+    expect(await off.service.mfaStatus(offMember.sessionToken, null)).toMatchObject({ emailFactor: false });
+    let offChallenge;
+    try {
+      await off.service.login({ loginId: '21110002', password: PASSWORD, rp: RP });
+    } catch (err) {
+      offChallenge = (err as MfaRequiredError).challenge;
+    }
+    expect(offChallenge!.methods).toEqual(['totp']);
+    expect(await outcome(off.service.sendLoginEmailFactor({ challengeId: offChallenge!.challengeId, binding: offChallenge!.binding }))).toBe('email_unavailable');
+    expect(await outcome(off.service.sendStepUpEmailFactor({ sessionToken: offMember.sessionToken }))).toBe('email_unavailable');
+  });
+
+  it('drops a code sent to an address that is no longer the login e-mail', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    nextMailMinute(ctx);
+    await ctx.service.sendStepUpEmailFactor({ sessionToken: enrolled.sessionToken });
+    const code = ctx.mail.lastCode();
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: 'member2@example.invalid' }], true);
+    expect(await outcome(ctx.service.verifySecondFactor({ sessionToken: enrolled.sessionToken, factor: { method: 'email', code } }))).toBe('REJECTED');
+  });
+});
+
+// 2026-12-17 (the AI's proposal, docs/mfa.md §1.1): with the e-mail code as a second factor, a member with a second factor
+// changes their own login e-mail only within 10 minutes after passing it on the session; otherwise the password and a
+// remembered browser would be enough to move the address and then pass (and replace) the second factor.
+describe('the own login e-mail of a member with a second factor', () => {
+  const NEW = 'member-new@example.invalid';
+
+  it('is refused on a remembered browser without the second factor, and changed after a step-up by the authenticator app', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    const challenge = await passwordStep(ctx);
+    const done = await ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) }, deviceToken: null });
+    ctx.clock.now += 30_000;
+    // The remembered browser: the password alone signs in, and the session has no second factor passed.
+    const remembered = await ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: done.deviceToken, rp: RP });
+    nextMailMinute(ctx);
+    const mails = ctx.mail.sent.length;
+    expect(await outcome(ctx.service.requestOwnEmailCode({ sessionToken: remembered.sessionToken, password: PASSWORD, email: NEW }))).toBe('mfa_required');
+    expect(ctx.mail.sent.length).toBe(mails);
+    // Refused before the password is checked: no try taken.
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.loginFailures)).toEqual([]);
+    const raised = await ctx.service.verifySecondFactor({ sessionToken: remembered.sessionToken, factor: { method: 'totp', code: totpNow(ctx, enrolled.secret) } });
+    const asked = await ctx.service.requestOwnEmailCode({ sessionToken: raised.sessionToken, password: PASSWORD, email: NEW });
+    expect(await ctx.service.confirmOwnEmail({ sessionToken: raised.sessionToken, challengeId: asked.challengeId, code: ctx.mail.lastCode(NEW) })).toEqual({ loginEmail: NEW });
+  });
+
+  it('is changed after a step-up by the code sent to the current address', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    ctx.clock.now += 10 * 60_000;
+    expect(await outcome(ctx.service.requestOwnEmailCode({ sessionToken: enrolled.sessionToken, password: PASSWORD, email: NEW }))).toBe('mfa_required');
+    await ctx.service.sendStepUpEmailFactor({ sessionToken: enrolled.sessionToken });
+    expect(ctx.mail.sent.at(-1)).toMatchObject({ to: MAIL, purpose: 'mfa_factor' });
+    const raised = await ctx.service.verifySecondFactor({ sessionToken: enrolled.sessionToken, factor: { method: 'email', code: ctx.mail.lastCode(MAIL) } });
+    nextMailMinute(ctx);
+    const asked = await ctx.service.requestOwnEmailCode({ sessionToken: raised.sessionToken, password: PASSWORD, email: NEW });
+    expect(await ctx.service.confirmOwnEmail({ sessionToken: raised.sessionToken, challengeId: asked.challengeId, code: ctx.mail.lastCode(NEW) })).toEqual({ loginEmail: NEW });
+  });
+
+  it('is refused 10 minutes after the second factor, at the request and at the confirmation', async () => {
+    const { ctx, member } = await ready();
+    const enrolled = await enrollTotp(ctx, member.sessionToken);
+    // The first factor's setup raised the session 30 seconds ago: a request now is within the 10 minutes.
+    nextMailMinute(ctx);
+    const asked = await ctx.service.requestOwnEmailCode({ sessionToken: enrolled.sessionToken, password: PASSWORD, email: NEW });
+    // The code still works (10 minutes from its mail), the pass of the second factor no longer does.
+    ctx.clock.now += 9 * 60_000;
+    expect(await outcome(ctx.service.confirmOwnEmail({ sessionToken: enrolled.sessionToken, challengeId: asked.challengeId, code: ctx.mail.lastCode(NEW) }))).toBe('mfa_required');
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.loginEmail)).toBe(MAIL);
+    expect(await outcome(ctx.service.requestOwnEmailCode({ sessionToken: enrolled.sessionToken, password: PASSWORD, email: NEW }))).toBe('mfa_required');
+  });
+
+  it('is changed as before by a member without a second factor', async () => {
+    const { ctx, member } = await ready();
+    const asked = await ctx.service.requestOwnEmailCode({ sessionToken: member.sessionToken, password: PASSWORD, email: NEW });
+    expect(await ctx.service.confirmOwnEmail({ sessionToken: member.sessionToken, challengeId: asked.challengeId, code: ctx.mail.lastCode(NEW) })).toEqual({ loginEmail: NEW });
+  });
+
+  it('is still set by an access administrator from the roster without the member\'s second factor', async () => {
+    const { ctx, member } = await ready();
+    await enrollTotp(ctx, member.sessionToken);
+    ctx.service.setLoginEmails(CHAIR, [{ loginId: '21110002', email: NEW }], true);
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.loginEmail)).toBe(NEW);
+  });
+});
+
 // The independent review of PR #289 (2026-12-12): what it found, kept fixed.
 describe('the second factor after the review', () => {
   it('counts wrong second factors apart: typing the password again buys no more guesses', async () => {
@@ -293,8 +599,9 @@ describe('the second factor after the review', () => {
   it('forgets the remembered browsers when any one factor is removed', async () => {
     const { ctx, member } = await ready();
     const enrolled = await enrollTotp(ctx, member.sessionToken);
+    const backupCodes = givenBackupCodes(ctx, MEMBER);
     const { setupId } = await ctx.service.beginMfaSetup({ sessionToken: enrolled.sessionToken, password: PASSWORD, rp: RP });
-    await ctx.service.proveMfaSetup({ sessionToken: enrolled.sessionToken, setupId, factor: { method: 'backup', code: enrolled.backupCodes[0]! } });
+    await ctx.service.proveMfaSetup({ sessionToken: enrolled.sessionToken, setupId, factor: { method: 'backup', code: backupCodes[0]! } });
     const authenticator = new FakeAuthenticator();
     const options = await ctx.service.beginPasskeySetup({ sessionToken: enrolled.sessionToken, setupId, userName: 'm', displayName: 'm' });
     const added = await ctx.service.finishPasskeySetup({ sessionToken: enrolled.sessionToken, setupId, credential: authenticator.register(options, RP.origin), label: 'なくした端末' });

@@ -52,6 +52,7 @@ const REASON: Record<string, string> = {
   passkey_removed: 'パスキーを削除',
   mfa_cleared: '2 段目をすべて削除',
   backup_codes: '予備のコードを作り直し',
+  mfa_email_code: 'メールのコード（2 段目）',
   removed_by_admin: '権限設定者が解除',
   removed_other: 'ほかの委員の 2 段目を解除',
   notice_no_email: '知らせのメールを送れない（ログイン用メールが無い）',
