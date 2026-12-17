@@ -30,7 +30,7 @@ import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mai
 import { isAssignedTo, type TaskView } from '../../shared/tasks.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
-import { TaskServiceError } from '../tasks/client.js';
+import { TaskServiceError, type OwnTaskView } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { buildIcs, clientAddress, FailureCounter, FeedCache, icalPath, newIcalToken, tokenFromFile, tokenHash, type IcsItem } from './ical.js';
 import { CalendarStore, type CalendarEventRow } from './store.js';
@@ -82,6 +82,8 @@ const HOME_HORIZON_DAYS = 60;
 const FEED_BACK_DAYS = 365;
 const FEED_FORWARD_DAYS = 400;
 const FEED_TTL_MS = 10 * 60_000;
+/** A Task API without GET /tasks/mine (404) is not asked it again for this long (2026-12-18): the whole list is read instead. */
+const NO_MINE_RETRY_MS = 10 * 60_000;
 
 /** Two dates of a list request, checked and kept within the range the screen may ask for. */
 function checkedRange(from: string, to: string): { from: string; to: string } {
@@ -124,12 +126,29 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     return user;
   }
 
-  /** This person's open tasks from the Task service, or null when there is no task identity or the service is down. */
-  async function ownTasks(user: User): Promise<TaskView[] | null> {
+  /** Until when the Task API is known to have no GET /tasks/mine (ms; 0: ask it). */
+  let noMineUntil = 0;
+
+  /**
+   * This person's tasks as assignee or helper, or null when there is no task identity or the service is down. The
+   * callers leave out the done ones and those without a deadline. Since 2026-12-18 (#314) the Task API's own list of
+   * them is asked first (no whole list, no names); a Task API without it answers 404 and the whole list is read, as
+   * before. An answer of another shape counts as not read.
+   */
+  async function ownTasks(user: User): Promise<OwnTaskView[] | null> {
     if (!deps.tasks) return null;
     const actor = deps.tasks.bridge.taskUserFor(user.id);
     if (!actor) return null;
+    const nowMs = Date.parse(deps.clock());
     try {
+      if (!(nowMs < noMineUntil)) {
+        try {
+          return await deps.tasks.client.myTasks(actor);
+        } catch (err) {
+          if (!(err instanceof TaskServiceError && err.kind === 'definitive' && err.status === 404)) return null;
+          noMineUntil = nowMs + NO_MINE_RETRY_MS;
+        }
+      }
       return (await everyTask(deps.tasks, actor)).filter((t) => isAssignedTo(t, actor));
     } catch {
       return null;

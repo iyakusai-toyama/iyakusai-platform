@@ -52,6 +52,11 @@ const badRaci = (raci: Partial<Record<RaciRole, RaciRef[]>>) => RACI_KEYS.some((
 export interface TaskFakeOptions {
   /** Answer like the Bot-host Task API: departments as workspaces (dept-<key>) and tasks with tags. */
   departments?: boolean;
+  /**
+   * GET /tasks/mine (2026-12-18): 'yes' answers the actor's own open tasks with a deadline, 'malformed' answers
+   * another shape. Absent: an older Task API, where the path is a task ID that is not found (404).
+   */
+  mine?: 'yes' | 'malformed';
 }
 
 export interface TaskFake {
@@ -64,6 +69,8 @@ export interface TaskFake {
   listCalls: number;
   /** Reads of every task at once (GET /tasks, departments only). */
   allCalls: number;
+  /** Asks for the actor's own tasks (GET /tasks/mine), answered or not. */
+  mineCalls: number;
   /** Body of the last create request (to check what the gateway passed on). */
   lastCreateBody: Record<string, unknown> | null;
   faults: FakeFault[];
@@ -102,7 +109,7 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
   const tasks = new Map<string, FakeTask>();
   const ops = new Map<string, { fp: string; taskId: string }>();
   const nonces = new Set<string>();
-  const state = { summaryCalls: 0, listCalls: 0, allCalls: 0, createCalls: 0, faults: [] as FakeFault[], lastCreateBody: null as Record<string, unknown> | null };
+  const state = { summaryCalls: 0, listCalls: 0, allCalls: 0, mineCalls: 0, createCalls: 0, faults: [] as FakeFault[], lastCreateBody: null as Record<string, unknown> | null };
   let seq = 0;
   const app: FastifyInstance = Fastify({ logger: false });
   app.removeContentTypeParser('application/json');
@@ -157,6 +164,16 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
     state.allCalls++;
     return [...tasks.values()].filter((t) => role(t.workspaceId, actor(request))).map(view);
   });
+
+  if (options.mine) {
+    app.get('/api/integration/v1/tasks/mine', async (request) => {
+      state.mineCalls++;
+      if (options.mine === 'malformed') return { tasks: [{ id: 1, title: null }] };
+      const me = actor(request);
+      const own = [...tasks.values()].filter((t) => role(t.workspaceId, me) && (t.assigneeId === me || (t.helperIds ?? []).includes(me)) && t.status !== 'done' && t.deadline !== null);
+      return { tasks: own.map(({ id, title, deadline, status }) => ({ id, title, deadline, status })) };
+    });
+  }
 
   app.get('/api/integration/v1/summary', async (request) => {
     state.summaryCalls++;
@@ -247,6 +264,8 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
   };
 
   app.get<{ Params: { id: string } }>('/api/integration/v1/tasks/:id', async (request, reply) => {
+    // An older Task API takes GET /tasks/mine for a task ID (not found); counted as an ask all the same.
+    if (request.params.id === 'mine') state.mineCalls++;
     const t = readable(request, request.params.id);
     return t ? view(t) : reply.code(404).send(error('NOT_FOUND', 'タスクが見つからないか、表示する権限がありません。'));
   });
@@ -293,6 +312,7 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
     get summaryCalls() { return state.summaryCalls; },
     get listCalls() { return state.listCalls; },
     get allCalls() { return state.allCalls; },
+    get mineCalls() { return state.mineCalls; },
     get createCalls() {
       return state.createCalls;
     },

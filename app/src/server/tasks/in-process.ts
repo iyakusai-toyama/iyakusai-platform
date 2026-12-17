@@ -2,7 +2,7 @@ import { summarizeTaskGroups, type TaskSummaryResponse } from '../../shared/task
 import { AppError } from '../../task-service/server/domain/errors.js';
 import type { ActorContext, TaskService } from '../../task-service/server/domain/taskService.js';
 import type { TaskContextResponse, TaskHistoryEntry, TaskMember, TaskMutationResponse, TaskView } from '../../shared/tasks.js';
-import { TaskServiceError, type TaskBackend } from './client.js';
+import { TaskServiceError, type OwnTaskView, type TaskBackend } from './client.js';
 
 // The Task service running in this process. It answers exactly as the protected integration API
 // (src/task-service/server/integration/app.ts) does for the web gateway, so the routes and the
@@ -80,6 +80,13 @@ export class InProcessTaskBackend implements TaskBackend {
   listAllTasks(): Promise<TaskView[]> {
     return this.run(() => {
       throw new AppError('NOT_FOUND', '部局をまとめた一覧はこのサーバーのタスク機能では使えません。');
+    });
+  }
+
+  /** Not here either (2026-12-18): the callers fall back to the lists, as for listAllTasks. */
+  myTasks(): Promise<OwnTaskView[]> {
+    return this.run(() => {
+      throw new AppError('NOT_FOUND', '自分のタスクの一覧はこのサーバーのタスク機能では使えません。');
     });
   }
 
