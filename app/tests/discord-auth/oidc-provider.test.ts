@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { base32Decode, hotp, totpStep } from '../../src/server/discord-auth/mfa/totp.js';
 import { OidcProvider, OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
 import { clientProblem, ClientRegistry } from '../../src/server/oidc/state.js';
 import { asInput, basic, CHAIR, freshMember, ISSUER, RP, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
@@ -400,23 +401,95 @@ describe("the committee's own site: the consent page left out (2026-12-13)", () 
     expect(kind()).toBe('error_page');
   });
 
-  it('never leaves the page out for a member without a second factor, on a remembered browser, or signed in by the e-mail code only', async () => {
+  it('never leaves the page out for a member without a second factor, or signed in by the e-mail code only', async () => {
     const w = await made();
     ownSite(w);
     w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
     const plain = await w.ctx.service.authenticate(w.member.sessionToken);
     expect(w.provider.authorize(query(), null, plain).kind).toBe('consent');
-    const fresh = await freshMember(w);
-    // A remembered browser (30 days) signs in with the password alone: no second factor on the session, the page.
-    const remembered = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
-    const rememberedIdentity = await w.ctx.service.authenticate(remembered.sessionToken);
-    expect(rememberedIdentity.mfaAt).toBeNull();
-    expect(w.provider.authorize(query(), null, rememberedIdentity).kind).toBe('consent');
+    await freshMember(w);
     w.ctx.clock.now += 60_000;
     const { challengeId, binding } = w.ctx.service.requestEmailCode({ email: 'member@example.invalid' });
     await w.ctx.service.settleEmailCodes();
     const byCode = await w.ctx.service.verifyEmailCode({ challengeId, binding, code: w.ctx.mail.lastCode() });
     expect(w.provider.authorize(query(), null, await w.ctx.service.authenticate(byCode.sessionToken)).kind).toBe('consent');
+  });
+});
+
+// 委員長 2026-12-17「（覚えた端末でのログインを 2 段目を）通したものとみなしましょう」.
+describe('a password sign-in on a remembered browser (2026-12-17)', () => {
+  async function rememberedSignIn() {
+    const w = await made();
+    ownSite(w);
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    w.ctx.clock.now += 3 * 86_400_000;
+    const signedInAt = w.ctx.clock.now;
+    const remembered = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
+    return { w, fresh, signedInAt, remembered };
+  }
+
+  it('counts as the second factor passed: straight back, with the method the browser was remembered with', async () => {
+    const { w, signedInAt, remembered } = await rememberedSignIn();
+    const identity = await w.ctx.service.authenticate(remembered.sessionToken);
+    // Not typed on this session: a screen that asks for the factor again still asks (mfa.test.ts, the login e-mail).
+    expect(identity).toMatchObject({ mfaAt: null, mfaMethod: null, mfaDeviceAt: signedInAt, mfaDeviceMethod: 'otp' });
+    w.ctx.clock.now += 5 * 86_400_000;
+    const { verifier, challenge } = pkce();
+    const out = w.provider.authorize(query({ code_challenge: challenge }), null, await w.ctx.service.authenticate(remembered.sessionToken));
+    if (out.kind !== 'signed_in') throw new Error(JSON.stringify(out));
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: new URL(out.url).searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier });
+    const jwt = readJwt(String(w.provider.token(form, basic('cms', secretOf(w.dir, 'cms'))).body.id_token), w.provider.jwks());
+    expect(jwt.payload).toMatchObject({ amr: ['pwd', 'otp', 'mfa'], auth_time: Math.floor(signedInAt / 1000) });
+    // The consent page (another client) needs neither.
+    const o = w.provider.authorize(query({ client_id: 'other', redirect_uri: 'https://other.example.invalid/cb' }));
+    if (o.kind !== 'consent') throw new Error('not opened');
+    expect(w.provider.view(o.requestId, o.binding, await w.ctx.service.authenticate(remembered.sessionToken))).toMatchObject({ needsPassword: false, needsMfa: false });
+  });
+
+  it('not for prompt=login or a max_age shorter than the time since, and no more once the browsers are forgotten', async () => {
+    const { w, remembered } = await rememberedSignIn();
+    const identity = await w.ctx.service.authenticate(remembered.sessionToken);
+    const forced = w.provider.authorize(query({ prompt: 'login' }));
+    if (forced.kind !== 'consent') throw new Error('not opened');
+    expect(w.provider.view(forced.requestId, forced.binding, identity)).toMatchObject({ needsMfa: true });
+    w.ctx.clock.now += 10 * 60_000;
+    expect(w.provider.authorize(query({ max_age: '300' }), null, await w.ctx.service.authenticate(remembered.sessionToken)).kind).toBe('consent');
+    expect(w.provider.authorize(query(), null, await w.ctx.service.authenticate(remembered.sessionToken)).kind).toBe('signed_in');
+    await w.ctx.service.forgetMfaDevices(remembered.sessionToken);
+    const forgotten = await w.ctx.service.authenticate(remembered.sessionToken);
+    expect(forgotten).toMatchObject({ mfaDeviceAt: null, mfaDeviceMethod: null });
+    const o = w.provider.authorize(query(), null, forgotten);
+    expect(o.kind).toBe('consent');
+    if (o.kind !== 'consent') throw new Error('not opened');
+    expect(refusal(() => w.provider.approve(o.requestId, o.binding, forgotten))).toBe('stale');
+  });
+
+  it('a browser remembered before the method was kept still counts, naming no method', async () => {
+    const w = await made();
+    ownSite(w);
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    w.ctx.store.transact((s) => {
+      for (const d of s.accounts[MEMBER]!.mfa!.devices) delete d.method;
+    });
+    w.ctx.clock.now += 60_000;
+    const remembered = await w.ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: fresh.deviceToken, rp: RP });
+    const identity = await w.ctx.service.authenticate(remembered.sessionToken);
+    expect(identity).toMatchObject({ mfaDeviceAt: w.ctx.clock.now, mfaDeviceMethod: null });
+    const { verifier, challenge } = pkce();
+    const out = w.provider.authorize(query({ code_challenge: challenge }), null, identity);
+    if (out.kind !== 'signed_in') throw new Error(JSON.stringify(out));
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: new URL(out.url).searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier });
+    expect(readJwt(String(w.provider.token(form, basic('cms', secretOf(w.dir, 'cms'))).body.id_token), w.provider.jwks()).payload.amr).toEqual(['pwd', 'mfa']);
+  });
+
+  it('no more once a factor is removed (the browsers and the passes go with it)', async () => {
+    const { w, fresh, remembered } = await rememberedSignIn();
+    const begun = await w.ctx.service.beginMfaSetup({ sessionToken: fresh.sessionToken, password: PASSWORD, rp: RP });
+    await w.ctx.service.proveMfaSetup({ sessionToken: fresh.sessionToken, setupId: begun.setupId, factor: { method: 'totp', code: hotp(base32Decode(fresh.secret)!, totpStep(w.ctx.clock.now)) } });
+    await w.ctx.service.removeMfaFactor({ sessionToken: fresh.sessionToken, setupId: begun.setupId, kind: 'all' });
+    expect(await w.ctx.service.authenticate(remembered.sessionToken)).toMatchObject({ mfaEnrolled: false, mfaDeviceAt: null });
   });
 });
 

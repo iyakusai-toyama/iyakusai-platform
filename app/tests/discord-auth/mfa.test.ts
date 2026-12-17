@@ -130,9 +130,13 @@ describe('the second factor', () => {
     // The same code once more: refused even within its 30 seconds.
     const again = await passwordStep(ctx);
     expect(await outcome(ctx.service.completeMfaLogin({ challengeId: again.challengeId, binding: again.binding, factor: { method: 'totp', code: totpNow(ctx, secret) }, deviceToken: null }))).toBe('REJECTED');
-    // The remembered browser signs in with the password alone, without a second factor passed on the session.
+    // The remembered browser signs in with the password alone. The factor is not typed on the session (mfaAt), but counts
+    // as passed for other sites (2026-12-17, oidc-provider.test.ts), with the method it was remembered with.
     const remembered = await ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: done.deviceToken, rp: RP });
-    expect((await ctx.service.authenticate(remembered.sessionToken)).mfaAt).toBeNull();
+    expect(await ctx.service.authenticate(remembered.sessionToken)).toMatchObject({ mfaAt: null, mfaDeviceAt: ctx.clock.now, mfaDeviceMethod: 'otp' });
+    // The password typed again keeps it (the same browser).
+    const again2 = await ctx.service.reauthenticate({ sessionToken: remembered.sessionToken, password: PASSWORD });
+    expect(await ctx.service.authenticate(again2.sessionToken)).toMatchObject({ mfaAt: null, mfaDeviceAt: ctx.clock.now, mfaDeviceMethod: 'otp' });
     ctx.clock.now += MFA_REMEMBER_DAYS * 86_400_000 + 1000;
     expect(await outcome(ctx.service.login({ loginId: '21110002', password: PASSWORD, mfaDevice: done.deviceToken, rp: RP }))).toBe('MFA_REQUIRED');
   });
