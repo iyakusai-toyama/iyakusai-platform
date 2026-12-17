@@ -81,6 +81,8 @@ python3 bot_task_gateway.py --config <設定の JSON>
 - 待ち受けのアドレスと、受け付ける接続元は、同じフォルダの `site.json`（所有者だけが読める権限）から読みます。形は `site.example.json`。既定の値はありません。
 - TLS で待ち受け、`svc-auth/v1` の署名・接続元・`Host` を確かめます。
 - 統合アプリのホームのための集計（`GET /api/integration/v1/summary`）は、閲覧の権限を確かめてからタスク DB を 1 回読み、部署別・期限別の件数だけを返します。取れなかったときは 0 件ではなく失敗を返します。
+- 自分の持ちの一覧（`GET /api/integration/v1/tasks/mine`、クエリなし）は、集計と同じく閲覧の権限を確かめてからタスク DB を 1 回読み、本人が主担当か副担当の、未完了で期限のあるタスクだけを `{"tasks":[{"id","title","deadline","status"}]}` の形で期限の早い順に返します。名簿や担当者の照会はしません。この経路の無い古いタスク API では 404 になります。
+- Discord REST への接続は使い回します（待機は 4 本まで・45 秒で捨てる）。同じ人の照会は同時に 1 回にまとめ、名簿の要る一覧では名簿から本人の権限も判定します。権限の反映までの時間（ギルド 60 秒・メンバー 20 秒）は変えていません。
 - Bot タブの連携口は、設定の JSON の `assistant_enabled`・`assistant_store_path`・`assistant_files_dir`・`screening_store_path` で有効にします（パスはどれも絶対パス）。無効なら `/api/integration/v1/assistant/*` は 404 です。
 
 API の取り決めは [`app/docs/task-service/integration-api.md`](../app/docs/task-service/integration-api.md) にあります。
