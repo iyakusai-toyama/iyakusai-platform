@@ -1,4 +1,4 @@
-import type { TaskContextResponse, TaskHistoryEntry, TaskMember, TaskMutationResponse, TaskView } from '../../shared/tasks.js';
+import { TASK_STATUSES, type TaskContextResponse, type TaskHistoryEntry, type TaskMember, type TaskMutationResponse, type TaskView } from '../../shared/tasks.js';
 import type { TaskSummaryResponse } from '../../shared/task-summary.js';
 import { signedHeaders } from './signing.js';
 
@@ -37,6 +37,24 @@ export interface TaskServiceClientOptions {
 
 type Method = 'GET' | 'POST' | 'PATCH';
 
+/** One of the viewer's own open tasks with a deadline (GET /tasks/mine): what the home and the iCal feed show. */
+export type OwnTaskView = Pick<TaskView, 'id' | 'title' | 'deadline' | 'status'>;
+
+/** The answer of GET /tasks/mine, or null when it is not that shape (then nothing of it is used). */
+function ownTasksOf(json: unknown): OwnTaskView[] | null {
+  const tasks = (json as { tasks?: unknown } | null)?.tasks;
+  if (!Array.isArray(tasks)) return null;
+  const out: OwnTaskView[] = [];
+  for (const t of tasks as unknown[]) {
+    if (!t || typeof t !== 'object') return null;
+    const { id, title, deadline, status } = t as Record<string, unknown>;
+    if (typeof id !== 'string' || typeof title !== 'string' || !(deadline === null || typeof deadline === 'string')) return null;
+    if (typeof status !== 'string' || !(TASK_STATUSES as readonly string[]).includes(status)) return null;
+    out.push({ id, title, deadline, status: status as TaskView['status'] });
+  }
+  return out;
+}
+
 /**
  * The eight Task operations the common Web uses. Implemented over signed HTTP
  * (TaskServiceClient) or in process (InProcessTaskBackend); both report failures as
@@ -48,6 +66,12 @@ export interface TaskBackend {
   listTasks(actor: string, workspaceId: string, query: Record<string, string | undefined>): Promise<TaskView[]>;
   /** Every task of every department in one read (2026-10-25; only a Task service with department tags). */
   listAllTasks(actor: string): Promise<TaskView[]>;
+  /**
+   * The actor's own open tasks with a deadline, as assignee or helper (2026-12-18, #314): the home's near deadlines
+   * without the whole list and its names. A Task API without it answers a definitive 404; an answer of another shape
+   * is "unavailable".
+   */
+  myTasks(actor: string): Promise<OwnTaskView[]>;
   members(actor: string, workspaceId: string): Promise<TaskMember[]>;
   createTask(actor: string, workspaceId: string, input: Record<string, unknown>): Promise<TaskMutationResponse>;
   getTask(actor: string, taskId: string): Promise<TaskView>;
@@ -112,6 +136,12 @@ export class TaskServiceClient implements TaskBackend {
 
   listAllTasks(actor: string): Promise<TaskView[]> {
     return this.call(actor, 'GET', '/tasks');
+  }
+
+  async myTasks(actor: string): Promise<OwnTaskView[]> {
+    const tasks = ownTasksOf(await this.call<unknown>(actor, 'GET', '/tasks/mine'));
+    if (tasks === null) throw new TaskServiceError('unavailable', 200, null);
+    return tasks;
   }
 
   members(actor: string, workspaceId: string): Promise<TaskMember[]> {

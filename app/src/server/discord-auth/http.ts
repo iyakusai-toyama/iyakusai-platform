@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionUser, SignInSummary } from '../../shared/api.js';
+import type { AccessManagersResponse, DiscordSessionResponse, EmailCodeResponse, LoginActivityResponse, LoginEmailsResponse, LoginEmailsUpdateResponse, OwnEmailCodeResponse, SessionStartup, SessionUser, SignInSummary } from '../../shared/api.js';
 import { LOGIN_EMAIL_MAX, normalizeLoginEmail } from '../../shared/login-email.js';
 import { SITE_EDITOR_PREFIX } from '../../shared/site-editor.js';
 import { GATCHAN_PREFIX } from '../gatchan/routes.js';
@@ -63,6 +63,11 @@ interface Deps {
   listenPort: number;
   isAllowedLoopbackHost: (host: string | undefined, port: number) => boolean;
   sessionUser: (user: User) => SessionUser;
+  /**
+   * What the first screens may start with (2026-12-18, #314): worked out in this process only (no Task service, no Bot
+   * host). Not asked for temporary staff or a disabled account; null or a throw leaves it out of the answer.
+   */
+  sessionStartup?: (request: FastifyRequest, user: User) => SessionStartup | null;
   /** Further signed server-to-server routes (no browser Origin), each verified by its own handler. */
   serverToServerPaths?: readonly string[];
   /**
@@ -328,8 +333,18 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     }
   });
 
+  const startupOf = (request: FastifyRequest, current: { user: User; identity: SessionIdentity } | undefined): SessionStartup | null => {
+    if (!current || !deps.sessionStartup || current.identity.temporaryStaff === true || current.user.disabled) return null;
+    try {
+      return deps.sessionStartup(request, current.user);
+    } catch {
+      return null;
+    }
+  };
+
   const sessionResponse = (request: FastifyRequest): DiscordSessionResponse => {
     const current = users.get(request);
+    const startup = startupOf(request, current);
     return {
       demoAuthentication: false,
       authMode: 'discord',
@@ -349,6 +364,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       passwordPolicy: { minLength: PASSWORD_POLICY.minLength, maxLength: PASSWORD_POLICY.maxLength },
       sessionDays: rt.config.sessionDays,
       emailLogin: rt.service.emailLoginEnabled,
+      ...(startup ? { startup } : {}),
     };
   };
 

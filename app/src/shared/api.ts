@@ -103,6 +103,20 @@ export interface DiscordSessionResponse {
   sessionDays: number;
   /** Login by e-mail is on (a code to the registered address, or that address with the password). Absent: off. */
   emailLogin?: boolean;
+  /** What the first screens may start with (2026-12-18, #314). Absent: signed out, temporary staff, or an older server. */
+  startup?: SessionStartup;
+}
+
+/**
+ * What this app knows without the Task service or the Bot host (2026-12-18, #314): the home starts the task counts, the
+ * mailboxes, the unhandled mail and the official LINE with it, without waiting for /api/tasks/context and
+ * /api/mail/status. Those two answers still decide; the screen follows them where they differ.
+ */
+export interface SessionStartup {
+  /** As /api/tasks/context answers enabled and bound (a task identity in the bridge), without asking the Task service. */
+  tasks: { enabled: boolean; bound: boolean };
+  /** The committee mailbox as /api/mail/status judges it, without the counts; null where this server has none. */
+  mail: { enabled: true; canOpen: boolean; reauthRequired: boolean } | null;
 }
 
 /** POST /api/auth/email/code: the same answer whether or not the address is registered. */
