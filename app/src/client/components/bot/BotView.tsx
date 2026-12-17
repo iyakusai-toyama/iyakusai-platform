@@ -1,6 +1,6 @@
 import { useCallback, type MouseEvent } from 'react';
 import type { AssistantMeta } from '../../../shared/assistant';
-import { api, ApiFailure } from '../../api';
+import { api } from '../../api';
 import type { MailBotLink } from '../../../shared/mailHandoff';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -13,13 +13,9 @@ import { MinutesView, useRecordingActive } from './MinutesView';
 import { PendingJobs } from './PendingJobs';
 import { RemindView } from './RemindView';
 import { AiStatus } from './AiStatus';
+import { BOT_SECTIONS, isBotDisabled, type BotSection } from './botSections';
 
-/**
- * The Bot sub-views (../docs/contracts/bot-front.md §5), in this order. メール was added 2026-10-25, 議事録 (α,
- * 2026-11-02) is the app's own and works without the Bot host; it shows only where the server has the minutes on.
- */
-export const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'candidates', 'minutes'] as const;
-export type BotSection = (typeof BOT_SECTIONS)[number];
+export { BOT_SECTIONS, isBotDisabled, parseBotSection, type BotSection } from './botSections';
 
 export const BOT_SECTION_LABELS: Record<BotSection, string> = {
   ask: '質問',
@@ -30,15 +26,6 @@ export const BOT_SECTION_LABELS: Record<BotSection, string> = {
   candidates: 'タスク候補',
   minutes: '議事録',
 };
-
-export function parseBotSection(value: string | undefined): BotSection {
-  return BOT_SECTIONS.find((section) => section === value) ?? 'ask';
-}
-
-/** The Bot host answered with a feature that is switched off on this server. */
-export function isBotDisabled(err: ApiFailure): boolean {
-  return err.status === 404 && err.body?.error === 'ASSISTANT_DISABLED';
-}
 
 export interface BotViewProps {
   section: BotSection;

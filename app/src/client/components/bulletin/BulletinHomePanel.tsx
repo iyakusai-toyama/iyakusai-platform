@@ -3,7 +3,7 @@ import { ApiFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import type { BulletinSummaryResponse } from '../../../shared/bulletin';
 import { BOARD_HREF, bulletinApi } from './bulletinApi';
-import { BulletinRowLink } from './BulletinView';
+import { BulletinRowLink } from './BulletinRowLink';
 
 /**
  * 掲示板の新着 on the home screen: the notices on the board this person has not opened yet (重要 first). Shown only

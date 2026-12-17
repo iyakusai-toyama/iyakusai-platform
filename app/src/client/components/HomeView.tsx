@@ -13,7 +13,7 @@ import type { TaskSummaryResponse } from '../../shared/task-summary';
 import { api, ApiFailure, fmtDate, fmtListDate } from '../api';
 import { useLoader } from '../useLoader';
 import { BotSummaryCard } from './bot/BotSummaryCard';
-import { isBotDisabled } from './bot/BotView';
+import { isBotDisabled } from './bot/botSections';
 import { LoadStatus } from './LoadStatus';
 import { MailDueCard } from './MailDueCard';
 import { TaskSummaryCard } from './tasks/TaskSummaryCard';
