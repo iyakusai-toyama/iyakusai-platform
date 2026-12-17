@@ -589,7 +589,7 @@ export class DiscordAccountService {
   private readonly memberSeen = new Map<string, MemberObservation>();
   /** discordUserId -> the lookup of requests without `live` under way, which those arriving meanwhile join. */
   private readonly memberLookups = new Map<string, Promise<MemberLookup>>();
-  /** Background checks of cached answers under way (tests and shutdown wait for them). */
+  /** Background checks of cached answers under way (tests wait for them). */
   private readonly memberRefreshes = new Set<Promise<void>>();
   /** discordUserId -> when its last background check failed. */
   private readonly memberRefreshFailedAt = new Map<string, number>();
@@ -882,7 +882,7 @@ export class DiscordAccountService {
     void refresh.finally(() => this.memberRefreshes.delete(refresh));
   }
 
-  /** Waits for the background checks of cached answers under way (tests and shutdown). */
+  /** Waits for the background checks of cached answers under way (tests). */
   async settleMemberLookups(): Promise<void> {
     await Promise.all([...this.memberRefreshes]);
   }

@@ -131,6 +131,24 @@ describe('a cached answer past 8 tenths of memberCacheMinutes', () => {
     expect(ctx.host.memberCalls - before).toBe(1);
   });
 
+  it('does not undo a sign-in that ended while it was asking', async () => {
+    const ctx = setup();
+    const { sessionToken } = await register(ctx, MEMBER, '21123456', [ROLE_PLANNING]);
+    const before = ctx.host.memberCalls;
+    ctx.clock.now += CACHE_MS * 0.8 + 1;
+    const release = ctx.host.holdNext();
+    expect((await ctx.service.authenticate(sessionToken)).departments).toEqual(['企画部']);
+    expect(ctx.host.memberCalls - before).toBe(1);
+    ctx.clock.now += 1_000;
+    ctx.host.members.get(MEMBER)!.roleIds = [ROLE_GENERAL_AFFAIRS];
+    const { sessionToken: later } = await ctx.service.login({ loginId: '21123456', password: PASSWORD });
+    const verifiedAt = stored(ctx).memberVerifiedAt;
+    release();
+    await ctx.service.settleMemberLookups();
+    expect(stored(ctx)).toMatchObject({ existingRoleIds: [ROLE_GENERAL_AFFAIRS], memberVerifiedAt: verifiedAt });
+    expect((await ctx.service.authenticate(later)).departments).toEqual(['総務部']);
+  });
+
   it('stays as it is when the background lookup fails, which is not tried again for 30 seconds', async () => {
     const ctx = setup();
     const { sessionToken } = await register(ctx, MEMBER, '21123456');
