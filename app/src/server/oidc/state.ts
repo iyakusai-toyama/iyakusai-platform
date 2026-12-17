@@ -1,6 +1,6 @@
 import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { OIDC_CLAIM_NAME, OIDC_CLIENT_ID, OIDC_LIMITS, OIDC_RESERVED_CLAIMS, OIDC_ROLE_VALUE, redirectUriProblem, SITE_ROLES, type SiteRole } from '../../shared/oidc.js';
+import { launchUrlProblem, siteUrlProblem, OIDC_CLAIM_NAME, OIDC_CLIENT_ID, OIDC_LIMITS, OIDC_RESERVED_CLAIMS, OIDC_ROLE_VALUE, redirectUriProblem, SITE_ROLES, type SiteRole } from '../../shared/oidc.js';
 import { writeFileDurable } from '../durable-file.js';
 
 // What the provider keeps beside the account file (2026-12-12), each saved on a settings screen and copied by the app's
@@ -85,6 +85,12 @@ export interface StoredClient {
   roleClaim: string;
   roleValues: Record<SiteRole, string>;
   enabled: boolean;
+  /** No consent page when everything holds (2026-12-13; provider.ts). Only with roles 'site'; absent in older files: false. */
+  skipConsent: boolean;
+  /** The app's 開く button (2026-12-13): https, for the members with a role. Only with roles 'site'; absent: null. */
+  launchUrl: string | null;
+  /** The site's public address for the Webサイト tab's ［サイトを見る］ (2026-12-16). Only with roles 'site'; absent: null. */
+  siteUrl: string | null;
   updatedAt: string;
   /** Discord user ID of the master who saved. */
   updatedBy: string;
@@ -96,8 +102,11 @@ export interface ClientsState {
   history: { at: string; actor: string; clientId: string; action: 'saved' | 'deleted' }[];
 }
 
+/** A client as it is saved: `siteUrl` may be left out (2026-12-16; callers from before it, and older files): none. */
+export type ClientInput = Omit<StoredClient, 'updatedAt' | 'updatedBy' | 'siteUrl'> & { siteUrl?: string | null };
+
 /** Why `c` cannot be a client, or null (said to the master as it is). */
-export function clientProblem(c: Omit<StoredClient, 'updatedAt' | 'updatedBy'>): string | null {
+export function clientProblem(c: ClientInput): string | null {
   if (!OIDC_CLIENT_ID.test(c.id)) return 'クライアントの ID は、英小文字・数字・- の 1〜40 文字にしてください（先頭と末尾は英数字）。';
   const name = c.name.trim();
   // eslint-disable-next-line no-control-regex
@@ -113,6 +122,20 @@ export function clientProblem(c: Omit<StoredClient, 'updatedAt' | 'updatedBy'>):
   const values = SITE_ROLES.map((r) => c.roleValues[r]);
   if (values.some((v) => typeof v !== 'string' || !OIDC_ROLE_VALUE.test(v))) return '役割の値は、英数字と _ . : - の 40 文字までにしてください。';
   if (new Set(values).size !== values.length) return '役割の値は 3 つとも別の値にしてください。';
+  if (typeof c.skipConsent !== 'boolean') return '同意の画面の設定が正しくありません。';
+  // Both rest on the website's role: a client without roles has no one to open it for, and "a role" is one of the
+  // conditions for leaving the consent page out.
+  if (c.skipConsent && c.roles !== 'site') return '同意の画面を出さない設定は、役割を使うクライアント（Web サイトの役割）だけにできます。';
+  if (c.launchUrl !== null) {
+    const problem = typeof c.launchUrl === 'string' ? launchUrlProblem(c.launchUrl) : '開く URL が正しくありません。';
+    if (problem) return problem;
+    if (c.roles !== 'site') return '開く URL は、役割を使うクライアント（Web サイトの役割）だけに入れられます（ボタンは役割を持つ委員に出すため）。';
+  }
+  if (c.siteUrl !== undefined && c.siteUrl !== null) {
+    const problem = typeof c.siteUrl === 'string' ? siteUrlProblem(c.siteUrl) : 'サイトのアドレスが正しくありません。';
+    if (problem) return problem;
+    if (c.roles !== 'site') return 'サイトのアドレスは、役割を使うクライアント（Web サイトの役割）だけに入れられます（ボタンは役割を持つ委員に出すため）。';
+  }
   return null;
 }
 
@@ -129,6 +152,11 @@ function parseClients(raw: unknown): ClientsState | string {
       roleClaim: String(c.roleClaim),
       roleValues: { admin: String(c.roleValues.admin), editor: String(c.roleValues.editor), writer: String(c.roleValues.writer) },
       enabled: c.enabled === true,
+      // Absent in a file saved before 2026-12-13: the consent page as before, no button.
+      skipConsent: c.skipConsent === true,
+      launchUrl: typeof c.launchUrl === 'string' ? c.launchUrl : null,
+      // Absent in a file saved before 2026-12-16: no ［サイトを見る］.
+      siteUrl: typeof c.siteUrl === 'string' ? c.siteUrl : null,
       updatedAt: String(c.updatedAt ?? ''),
       updatedBy: String(c.updatedBy ?? ''),
     };
@@ -169,9 +197,10 @@ export class ClientRegistry {
   }
 
   /** Adds or replaces a client; throws StateConflict on an old version, Error with the reason on a bad client. */
-  save(client: Omit<StoredClient, 'updatedAt' | 'updatedBy'>, actor: string, at: string, expectedVersion: number): ClientsState {
-    const problem = clientProblem(client);
+  save(input: ClientInput, actor: string, at: string, expectedVersion: number): ClientsState {
+    const problem = clientProblem(input);
     if (problem) throw new ClientInputError(problem);
+    const client = { ...input, siteUrl: input.siteUrl ?? null };
     return this.store.save(expectedVersion, (s) => {
       const rest = s.clients.filter((c) => c.id !== client.id);
       if (rest.length >= OIDC_LIMITS.clients) throw new ClientInputError(`クライアントは ${OIDC_LIMITS.clients} 個までです。`);

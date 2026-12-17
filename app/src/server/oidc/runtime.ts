@@ -15,7 +15,7 @@ export interface OidcRuntime {
 }
 
 /** Throws ConfigError (the start is refused) when SMM_OIDC_DIR is set but its keys cannot be used. */
-export function createOidcRuntime(o: { stateFile: string; oidcDir: string | null; issuer: string; names: NameRoster; now?: () => number }): OidcRuntime {
+export function createOidcRuntime(o: { stateFile: string; oidcDir: string | null; issuer: string; names: NameRoster; sessionDays?: number; now?: () => number }): OidcRuntime {
   const clients = ClientRegistry.besideAccounts(o.stateFile);
   const siteRoles = SiteRoleTable.besideAccounts(o.stateFile);
   if (!o.oidcDir) return { provider: null, clients, siteRoles, secretReady: null };
@@ -26,6 +26,8 @@ export function createOidcRuntime(o: { stateFile: string; oidcDir: string | null
     clients,
     siteRoles,
     nameOf: (identity) => o.names.nameOf(identity.discordUserId),
+    // The window for the password and the second factor: a session's lifetime (委員長 2026-12-17).
+    ...(o.sessionDays ? { sessionSeconds: o.sessionDays * 86_400 } : {}),
     ...(o.now ? { now: o.now } : {}),
   });
   return { provider, clients, siteRoles, secretReady: secrets.clientSecretReady };

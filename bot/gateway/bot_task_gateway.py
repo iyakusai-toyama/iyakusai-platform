@@ -45,6 +45,8 @@ FIELD_MAP = {
 }
 REVERSE_FIELDS = {value: key for key, value in FIELD_MAP.items()}
 STATUSES = {"unconfirmed", "todo", "in_progress", "blocked", "done"}
+# 2026-12-14 追加: 承認・相談・報告(RACI)。API と保存の項目名は同じ。履歴の値は u:<ユーザー ID>・d:<部局のキー> をカンマでつなぐ。
+RACI_KEYS = ("accountable", "consulted", "informed")
 VIEW, SEND, ADMIN, MANAGE_CHANNEL = 1 << 10, 1 << 11, 1 << 3, 1 << 4
 ID_PATTERN = re.compile(r"[1-9][0-9]{16,19}\Z")
 MAX_BODY = 65536
@@ -606,15 +608,49 @@ class SqliteGateway:
         self.parents = "parent" in getattr(domain, "TASK_FIELDS", ())
         # 2026-10-28: 副担当を保存できる Bot か(副担当の前の Bot では helperIds を出さず、受け付けない)
         self.helpers = "helpers" in getattr(domain, "TASK_FIELDS", ())
+        # 2026-12-14: 承認・相談・報告を保存できる Bot か(前の Bot では raci を出さず、受け付けない)
+        self.raci = "accountable" in getattr(domain, "TASK_FIELDS", ())
 
     @staticmethod
     def person(user, context):
         return {"id": uid(user), "displayName": context.name(user), "active": context.role(None, str(user)) is not None}
 
     @staticmethod
-    def people(views) -> set:
-        """一覧に出る人(主担当・副担当・起票者)。名簿をまとめて読むかの判断に使う。"""
-        return {u for v in views for u in (v.task.assignee_id, *getattr(v.task, "helpers", ()), v.task.created_by) if u is not None}
+    def raci_people(task) -> tuple:
+        """承認・相談・報告に入っている人(ユーザー ID)。"""
+        return tuple(ref for key in RACI_KEYS for kind, ref in getattr(task, key, ()) if kind == "user")
+
+    @classmethod
+    def people(cls, views) -> set:
+        """一覧に出る人(主担当・副担当・起票者・承認・相談・報告の人)。名簿をまとめて読むかの判断に使う。"""
+        return {u for v in views for u in (v.task.assignee_id, *getattr(v.task, "helpers", ()), v.task.created_by,
+                                           *cls.raci_people(v.task)) if u is not None}
+
+    def raci_entry(self, entry, context):
+        kind, ref = entry
+        if kind == "user":
+            return {"kind": "person", **self.person(ref, context)}
+        return {"kind": "department", "key": ref, "label": self.all_departments.get(ref, (ref,))[0]}
+
+    def raci_refs(self, value, context):
+        """承認・相談・報告の並び({kind:'person', id} か {kind:'department', key})→ 保存の形の組。
+
+        人は委員だけ、部署は知っている部局のキーだけ(廃止した部署も古いタスクのために受ける)。
+        数の上限と同じものの重複は保存処理が確かめる。"""
+        if not self.raci or not isinstance(value, list) or len(value) > 20:
+            invalid()
+        out = []
+        for item in value:
+            if not isinstance(item, dict):
+                invalid()
+            if item.get("kind") == "person" and set(item) == {"kind", "id"}:
+                out.append(("user", self.assigned(item["id"], context)))
+            elif (item.get("kind") == "department" and set(item) == {"kind", "key"} and isinstance(item["key"], str)
+                  and item["key"] in self.all_departments):
+                out.append(("dept", item["key"]))
+            else:
+                invalid()
+        return out
 
     def task_view(self, view, context, _department=None):
         task = view.task
@@ -640,6 +676,9 @@ class SqliteGateway:
             # 2026-10-28 追加: 副担当(付けた順)。副担当を保存できない Bot では項目ごと出さない
             **({"helperIds": [uid(u) for u in helpers], "helpers": [self.person(u, context) for u in helpers]}
                if self.helpers else {}),
+            # 2026-12-14 追加: 承認・相談・報告(付けた順)。保存できない Bot では項目ごと出さない
+            **({"raci": {key: [self.raci_entry(e, context) for e in getattr(task, key, ())] for key in RACI_KEYS}}
+               if self.raci else {}),
         }
 
     def home(self, tags) -> str:
@@ -824,11 +863,12 @@ class SqliteGateway:
                     result.append(self.task_view(view, context))
                 return 200, result
             if method == "POST" and not parsed.query:
-                if set(payload) - {"title", "description", "assigneeId", "deadline", "requirements", "operationId", "tags", "parentId", "helperIds"}:
+                if set(payload) - {"title", "description", "assigneeId", "deadline", "requirements", "operationId", "tags", "parentId", "helperIds", *RACI_KEYS}:
                     invalid()
                 operation = self.operation(payload.get("operationId"), required=True)
                 parent = self.parent(payload["parentId"]) if "parentId" in payload else None
                 helpers = self.helper_ids(payload["helperIds"], context) if "helperIds" in payload else []
+                raci = {key: self.raci_refs(payload[key], context) for key in RACI_KEYS if key in payload}
                 created = self.store.create(
                     self.actor(context, operation), scope,
                     title=payload.get("title"), description=payload.get("description", ""),
@@ -839,6 +879,8 @@ class SqliteGateway:
                     # 親なしは従来と同じ呼び方(親子の前の Bot の保存処理でも作成できる)
                     **({"parent": parent} if parent is not None else {}),
                     **({"helpers": helpers} if helpers else {}),
+                    # 承認・相談・報告が無い作成は従来と同じ呼び方
+                    **({"raci": raci} if any(raci.values()) else {}),
                 )
                 return 201, {"task": self.task_view(created.view, context), "replayed": created.replayed}
         if task_route and not parsed.query:
@@ -855,14 +897,29 @@ class SqliteGateway:
                     raise ApiError(503, "LOAD_FAILED")
                 tags = list(current.task.tags)
                 # 2026-10-28: 担当者・副担当の変更は、画面に出す側(displayChanges)を表示名にする
-                people = {int(u) for e in entries for c in e.changes if c.field in ("assignee_id", "helpers")
-                          for u in (c.before or "").split(",") + (c.after or "").split(",") if u.isdigit()}
+                # 2026-12-14: 承認・相談・報告(u:<ID>・d:<部局>)も、人は表示名・部署は名前にする
+                def refs(value):
+                    return [part[2:] if part[:2] in ("u:", "d:") else part for part in (value or "").split(",")]
+
+                people = {int(u) for e in entries for c in e.changes if c.field in ("assignee_id", "helpers", *RACI_KEYS)
+                          for u in refs(c.before) + refs(c.after) if u.isdigit()}
                 prefetch = getattr(context, "prefetch_members", None)
                 if prefetch and len(people) >= 2:
                     prefetch()
 
+                def raci_name(part):
+                    if part.startswith("u:") and part[2:].isdigit():
+                        return context.name(int(part[2:]))
+                    if part.startswith("d:"):
+                        return self.all_departments.get(part[2:], (part[2:],))[0]
+                    return None
+
                 def shown(field, value):
-                    if value is None or field not in ("assignee_id", "helpers"):
+                    if value is None:
+                        return value
+                    if field in RACI_KEYS:
+                        return "、".join(n for n in (raci_name(p) for p in value.split(",")) if n) or None
+                    if field not in ("assignee_id", "helpers"):
                         return value
                     return "、".join(context.name(int(u)) for u in value.split(",") if u.isdigit()) or None
 
@@ -883,7 +940,7 @@ class SqliteGateway:
                 if set(payload) - {"changes", "expectedVersion", "operationId"}:
                     invalid()
                 changes = payload.get("changes")
-                if not isinstance(changes, dict) or set(changes) - {"title", "description", "assigneeId", "deadline", "status", "requirements", "tags", "parentId", "helperIds"}:
+                if not isinstance(changes, dict) or set(changes) - {"title", "description", "assigneeId", "deadline", "status", "requirements", "tags", "parentId", "helperIds", *RACI_KEYS}:
                     invalid()
                 translated = {}
                 for key, value in changes.items():
@@ -897,6 +954,8 @@ class SqliteGateway:
                         translated["parent"] = self.parent(value)
                     elif key == "helperIds":
                         translated["helpers"] = self.helper_ids(value, context)
+                    elif key in RACI_KEYS:
+                        translated[key] = self.raci_refs(value, context)
                     else:
                         translated[key] = value
                 updated = self.store.update(

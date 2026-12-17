@@ -27,6 +27,8 @@ import { PeopleView } from './PeopleView';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { CreateModeSwitch, storeCreateMode, storedCreateMode, TaskDraftPanel, useDraftAvailability, type CreateMode } from './TaskDraftPanel';
 import { childrenByParent, groupRows, openCount, parentChoices, type RowGroup } from './nesting';
+import { hasRaci, involves, ME_ACCOUNTABLE, ME_CONSULTED_INFORMED, roleText } from './raci';
+import { RaciTable } from './TaskRaci';
 import { openChildrenText, TaskStatusButtons } from './TaskStatusButtons';
 import { departmentTree, openingView, storedFolded, storedView, storeFolded, storeView, treeKeys, type ListView, type TreeNode } from './tree';
 
@@ -72,13 +74,20 @@ function matchesDeadline(t: TaskView, f: DeadlineFilter, today: string): boolean
   return t.deadline >= today && t.deadline <= addDays(today, 7);
 }
 
-/** A person's tasks include those they help with (副担当, 2026-10-28); "unassigned" is no main assignee. */
+/**
+ * A person's tasks include those they help with (副担当, 2026-10-28); "unassigned" is no main assignee. The RACI
+ * chips (2026-12-14) are the tasks this person approves, or is consulted on or informed of (as a person).
+ */
 function matchesAssignee(t: TaskView, f: AssigneeFilter, me: string | null): boolean {
   if (f === '') return true;
   if (f === 'none') return t.assigneeId === null;
   if (f === 'me') return me !== null && isAssignedTo(t, me);
+  if (f === ME_ACCOUNTABLE || f === ME_CONSULTED_INFORMED) return involves(t, f, me);
   return isAssignedTo(t, f);
 }
+
+/** The filter values that are not a person (the select of people shows none of them). */
+const NOT_A_PERSON = new Set(['', 'me', 'none', ME_ACCOUNTABLE, ME_CONSULTED_INFORMED]);
 
 /** Open tasks first, by deadline (none last); done tasks at the end, newest change first. */
 function byDeadline(a: TaskView, b: TaskView): number {
@@ -345,12 +354,15 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     return coversTask(keys, t) || (!!parent && coversTask(keys, parent));
   };
   const inSelection = (t: TaskView) => !multi || everything || covers(covered, t);
+  // RACI (2026-12-14): offered when the Task service reports it (raci on its tasks). Its names are searched too.
+  const raciShown = hasRaci(current);
+  const raciNames = (t: TaskView) => (t.raci ? [roleText(t, 'accountable'), roleText(t, 'consulted'), roleText(t, 'informed')] : []);
   const searchedAll = !searchText
     ? current
-    : current.filter((t) => [t.title, t.assignee?.displayName ?? '', ...(t.tagLabels ?? [])].join(' ').normalize('NFKC').toLocaleLowerCase('ja').includes(searchText));
+    : current.filter((t) => [t.title, t.assignee?.displayName ?? '', ...(t.tagLabels ?? []), ...raciNames(t)].join(' ').normalize('NFKC').toLocaleLowerCase('ja').includes(searchText));
   const searched = searchedAll.filter(inSelection);
   const people = members.data ?? [];
-  const otherPerson = assignee !== '' && assignee !== 'me' && assignee !== 'none' ? assignee : '';
+  const otherPerson = NOT_A_PERSON.has(assignee) ? '' : assignee;
   // Each group's counts leave that group's own choice out, so a count says what choosing it would show.
   const statusShown = (t: TaskView) => statuses.includes(t.status) || keptDone.has(t.id);
   const forDepartments = multi ? searchedAll.filter((t) => statusShown(t) && matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today)) : [];
@@ -371,6 +383,8 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
   const bowtieMode = multi && view === 'bowtie';
   // The people view (人ごと, 2026-11-03) counts the chosen departments' tasks, whatever the status, search or filter.
   const peopleMode = view === 'people';
+  // The RACI table (2026-12-14) shows the list's rows (its filters and order) against departments or people.
+  const raciMode = multi && raciShown && view === 'raci';
   const scoped = current.filter(inSelection);
   const tree = treeMode ? departmentTree(list, byId, departments, covered) : [];
   const allFolded = tree.filter((n) => n.tasks.length > 0).every((n) => foldedDepartments.has(n.key));
@@ -470,6 +484,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             {/* Beside the status buttons (wider lists) the details keep to one line: 担当 first, the other departments
                 last and shortened with …, and what does not fit is left out whole (styles.css). */}
             <span className={t.assignee ? 'row-assignee' : 'row-assignee meta-warn'}>担当: {assigneeText(t)}</span>
+            {t.raci && t.raci.accountable.length > 0 && <span className="row-raci">承認: {roleText(t, 'accountable')}</span>}
             {others.length > 0 && <span className="row-departments">{others.map((d) => d.label).join('・')}</span>}
             {t.missingRequirements.length > 0 && <span>記入不足 {t.missingRequirements.length}</span>}
             <span>更新 {sinceText(t.updatedAt)}</span>
@@ -619,7 +634,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             人ごと is offered in every committee; the department views need several departments (tags). */}
         <div className="view-switch-row">
           <div className="view-switch" role="group" aria-label="表示の形">
-            <button type="button" aria-pressed={!treeMode && !bowtieMode && !peopleMode} onClick={() => chooseView('list')}>
+            <button type="button" aria-pressed={!treeMode && !bowtieMode && !peopleMode && !raciMode} onClick={() => chooseView('list')}>
               一覧
             </button>
             <button type="button" aria-pressed={peopleMode} onClick={() => chooseView('people')}>
@@ -633,6 +648,11 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
                 <button type="button" aria-pressed={bowtieMode} onClick={() => chooseView('bowtie')}>
                   関係図
                 </button>
+                {raciShown && (
+                  <button type="button" aria-pressed={raciMode} onClick={() => chooseView('raci')}>
+                    RACI 表
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -667,6 +687,12 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
               <FilterChip label="自分の担当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && userId !== null && isAssignedTo(t, userId)).length : null} pressed={assignee === 'me'} onToggle={(on) => setAssignee(on ? 'me' : '')} />
             )}
             <FilterChip label="未割当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && t.assigneeId === null).length : null} pressed={assignee === 'none'} onToggle={(on) => setAssignee(on ? 'none' : '')} />
+            {userId && raciShown && (
+              <>
+                <FilterChip label="自分が承認" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && involves(t, ME_ACCOUNTABLE, userId)).length : null} pressed={assignee === ME_ACCOUNTABLE} onToggle={(on) => setAssignee(on ? ME_ACCOUNTABLE : '')} />
+                <FilterChip label="自分に相談・報告" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && involves(t, ME_CONSULTED_INFORMED, userId)).length : null} pressed={assignee === ME_CONSULTED_INFORMED} onToggle={(on) => setAssignee(on ? ME_CONSULTED_INFORMED : '')} />
+              </>
+            )}
             <select className={`chip-select ${otherPerson ? 'selected' : ''}`} aria-label="担当者で絞り込み" value={otherPerson} onChange={(e) => setAssignee(e.target.value)}>
               <option value="">担当者を選ぶ</option>
               {people.map((m) => (
@@ -777,6 +803,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
               today={today}
               userId={userId}
               editable={editable}
+              raci={raciShown}
               onOpen={(id) => onNavigate({ workspaceId: wsParam, taskId: id, creating: false })}
               onAssign={assign}
             />
@@ -786,6 +813,17 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             <ul className="task-tree" data-testid="task-tree">
               {tree.map((n) => departmentNode(n, 0))}
             </ul>
+          )
+        ) : raciMode ? (
+          list.length > 0 && (
+            <RaciTable
+              rows={list}
+              departments={departments.filter((d) => covered.has(d.key))}
+              today={today}
+              userId={userId}
+              selectedId={route.taskId}
+              onOpen={(id) => onNavigate({ workspaceId: wsParam, taskId: id, creating: false })}
+            />
           )
         ) : bowtieMode ? (
           list.length > 0 && (
@@ -824,6 +862,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             helping={current.some((t) => t.helperIds !== undefined)}
             members={people}
             botAlive={drafting.botAlive}
+            mock={drafting.mock}
             onOpenTask={(id) => onNavigate({ workspaceId: wsParam, taskId: id, creating: false })}
             onListChanged={draftListChanged}
           />
@@ -852,6 +891,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
             departments={departments}
             canEditRole={canEditRole}
             canReopen={canReopen}
+            self={userId}
             refreshKey={detailRefresh}
             onChanged={(task, listChanged) => {
               // A saved task replaces its row at once; the list is fetched again only after a reload or a change

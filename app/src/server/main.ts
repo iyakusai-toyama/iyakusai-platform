@@ -11,7 +11,8 @@ function refuse(message: string): never {
 
 let config: ServerConfig;
 try {
-  config = loadConfig();
+  // The demo started by hand has its full data unless SMM_DEMO_DATA=basic (2026-12-16, src/server/demo-extras/).
+  config = loadConfig(process.env, { demoData: 'full' });
 } catch (err) {
   refuse(err instanceof ConfigError ? err.message : '設定を読み込めませんでした。');
 }
@@ -29,7 +30,12 @@ await app.listen({ host: config.host, port: config.port });
 // SIGTERM / SIGINT: stop accepting, drain DM work, flush state, exit (bounded; see lifecycle.ts).
 installSignalHandlers(process, createShutdown(runtime), (code) => process.exit(code));
 
-const taskLine = config.tasks.mode === 'on' ? 'タスク: 連携先のタスクサービスへ署名付きで接続します。' : 'タスク: 未設定（受信箱だけで動作）。';
+const taskLine =
+  config.tasks.mode === 'on'
+    ? 'タスク: 連携先のタスクサービスへ署名付きで接続します。'
+    : config.tasks.mode === 'in-process'
+      ? 'タスク: このプロセスの中で動きます。'
+      : 'タスク: 未設定（受信箱だけで動作）。';
 if (config.auth.mode === 'trusted-proxy') {
   console.log(`共有メール管理（テスト版・合成データのみ）: 信頼済みリバースプロキシ認証モードでポート ${config.port} を待ち受け中`);
   console.log('モック受信の合成データだけを扱います。実メール接続・送信は未実装で、本番運用は承認されていません。');
@@ -51,6 +57,19 @@ if (config.auth.mode === 'trusted-proxy') {
 } else {
   console.log(`共有メール管理（テスト版・合成データのみ）: http://${config.host}:${config.port}/`);
   console.log('デモ用モック認証です。本番の認証・保存ではありません。');
+  console.log(
+    config.demoData === 'full'
+      ? 'デモのデータ: 全部（全権限のペルソナと、各機能の追加の合成データ。タスクと物品貸出もデータのフォルダの横で動きます。今までのデモは SMM_DEMO_DATA=basic）。'
+      : 'デモのデータ: 基本（SMM_DEMO_DATA=basic）。',
+  );
 }
 console.log(synthetic ? `${taskLine}（合成データ）` : taskLine);
-console.log(config.assistant.mode === 'on' ? 'Bot（アシスタント）: 有効。連携先の Bot ホストへ署名付きで接続します。' : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。');
+console.log(
+  config.assistant.mode === 'on'
+    ? 'Bot（アシスタント）: 有効。連携先の Bot ホストへ署名付きで接続します。'
+    : config.auth.mode === 'demo' && config.demoData === 'full'
+      ? 'Bot（アシスタント）: デモの模擬の Bot（合成の答えだけ。AI と Discord には接続しません）。'
+      : 'Bot（アシスタント）: 無効（SMM_ASSISTANT_MODE=off）。',
+);
+// The demo's minutes (2026-12-16, its full data, demo-extras/minutes.ts).
+if (config.auth.mode === 'demo' && config.demoData === 'full') console.log('議事録: デモの模擬（文字起こしと下書きは合成の定型文。AI と音声認識には接続しません）。');

@@ -60,7 +60,7 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
   return (
     <section className="mfa-admin" aria-labelledby="mfa-admin-title" data-testid="mfa-admin">
       <h3 id="mfa-admin-title">2段階認証の解除</h3>
-      <p>パスキー・認証アプリ・予備のコードをすべて無くした委員の 2段階認証を解除します。解除する前に、本人からの依頼であることを確かめてください。確かめ方（会う・ビデオ通話・LINE や Discord の連絡など）は、あなたが判断してください。なりすましの依頼で解除すると、パスワードだけで入れる状態になります。</p>
+      <p>パスキーも認証アプリも無くし、ログイン用メールのコードも使えない委員の 2段階認証を解除します。解除する前に、本人からの依頼であることを確かめてください。確かめ方（会う・ビデオ通話・LINE や Discord の連絡など）は、あなたが判断してください。なりすましの依頼で解除すると、パスワードだけで入れる状態になります。</p>
       <p className="hint">解除すると、本人のログイン用メールに「いつ・だれ（の役割）が解除したか」の知らせが届きます。権限設定者・マスター管理者の分はマスター管理者だけが解除できます。自分の分はここでは解除できません。解除したことはログインの記録に残ります。</p>
       <LoadStatus loader={list} what="2段階認証の一覧" />
       {list.data && (
@@ -73,7 +73,7 @@ export function MfaAdminPanel({ onAvailable }: { onAvailable?: (ok: boolean) => 
               .filter((p) => p.enrolled)
               .map((p) => (
                 <li key={p.account} data-testid="mfa-admin-row">
-                  <strong>{p.name}</strong>（{p.departments.join('・') || '委員'}）パスキー {p.passkeys}・認証アプリ {p.totp ? 'あり' : 'なし'}・予備のコード残り {p.backupCodesLeft}
+                  <strong>{p.name}</strong>（{p.departments.join('・') || '委員'}）パスキー {p.passkeys}・認証アプリ {p.totp ? 'あり' : 'なし'}・ログイン用メール {p.hasLoginEmail ? 'あり' : 'なし'}{p.backupCodesLeft > 0 ? `・予備のコード残り ${p.backupCodesLeft}` : ''}
                   {p.enrolledAt && `・登録 ${fmtDate(p.enrolledAt)}`}
                   {p.removable && (
                     <button

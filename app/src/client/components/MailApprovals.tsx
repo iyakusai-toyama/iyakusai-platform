@@ -67,7 +67,20 @@ function Row({ item, selectedId, onSelect, showAuthor }: { item: MailApprovalSum
   );
 }
 
-export function MailApprovalList({ refresh, selectedId, onSelect, onBack }: { refresh: number; selectedId: string | null; onSelect: (id: string) => void; onBack: () => void }) {
+export function MailApprovalList({
+  refresh,
+  selectedId,
+  onSelect,
+  onBack,
+  mock = false,
+}: {
+  refresh: number;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onBack: () => void;
+  /** The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信). */
+  mock?: boolean;
+}) {
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -98,7 +111,7 @@ export function MailApprovalList({ refresh, selectedId, onSelect, onBack }: { re
         ← 受信箱の一覧へ
       </button>
       <h2>承認待ちのメール</h2>
-      <p className="hint">校閲者が承認すると送信されるメールです。承認されるまで、相手には届きません。</p>
+      <p className="hint">{mock ? '校閲者が承認すると模擬送信されるメールです。デモなので、承認しても相手には届きません。' : '校閲者が承認すると送信されるメールです。承認されるまで、相手には届きません。'}</p>
       <LoadStatus loader={list} what="承認待ちのメール" compact />
       {data && (
         <>
@@ -256,6 +269,7 @@ export function MailApprovalDetailView({
   onChanged,
   onResubmit,
   onOpenThread,
+  mock: mockProp = false,
 }: {
   id: string;
   refresh: number;
@@ -265,6 +279,8 @@ export function MailApprovalDetailView({
   /** The author changes a returned mail in the compose form. */
   onResubmit: (detail: MailApprovalDetail) => void;
   onOpenThread: (threadId: string) => void;
+  /** The demo's sending (2026-12-16), known before the send options load. */
+  mock?: boolean;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -284,6 +300,8 @@ export function MailApprovalDetailView({
   const [message, setMessage] = useState<{ kind: 'ok' | 'error' | 'warning'; text: string } | null>(null);
   const notFound = loader.error?.status === 404;
   const today = jstDay(new Date());
+  // The demo's sending (2026-12-16): an approved mail is only recorded (模擬送信), and it does not open as a thread.
+  const mock = mockProp || options?.mock === true;
 
   const done = (next: MailApprovalDetail, text: string) => {
     setActed(next);
@@ -369,14 +387,15 @@ export function MailApprovalDetailView({
           <span className="approval-comment">{detail.returnComment}</span>
         </p>
       )}
-      {waitingMine && <p className="status info">校閲者の承認を待っています。承認されると、委員会のアドレスから送信されます。</p>}
+      {waitingMine && <p className="status info">{mock ? '校閲者の承認を待っています。承認されると模擬送信されます（外部には送られません）。' : '校閲者の承認を待っています。承認されると、委員会のアドレスから送信されます。'}</p>}
       {detail.state === 'pending' && !detail.mine && !detail.canReview && <p className="status info">この受信箱の校閲権限が無いため、承認・差し戻しはできません。</p>}
       {detail.state === 'sending' && <p className="status info">承認され、いま送信しています。少し待ってから開き直してください。</p>}
       {detail.state === 'sent' && (
         <p className="status ok" role="status">
-          送信済みです（承認：{detail.decidedByName ?? '校閲者'}
+          {mock ? '模擬送信済みです' : '送信済みです'}（承認：{detail.decidedByName ?? '校閲者'}
           {detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）。
-          {detail.sentThreadId && (
+          {mock && '相手には届いていません。送信箱に記録しました。'}
+          {detail.sentThreadId && !mock && (
             <button type="button" className="secondary" onClick={() => onOpenThread(detail.sentThreadId!)} data-testid="approval-open-sent">
               送信したメールを開く
             </button>
@@ -515,11 +534,12 @@ export function MailApprovalDetailView({
             <>
               <label className="confirm-check">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="approval-confirm" />
-                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この宛先と内容で、委員会のアドレスから送信します
+                {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
+                {mock ? 'この宛先と内容で、模擬送信します（外部には送られません）' : 'この宛先と内容で、委員会のアドレスから送信します'}
               </label>
               <div className="actions">
-                <button type="button" disabled={!confirmed || busy} onClick={() => void act('approve', {}, '承認して送信しました。')} data-testid="approval-approve">
-                  {busy ? '送信中…' : '承認して送信'}
+                <button type="button" disabled={!confirmed || busy} onClick={() => void act('approve', {}, mock ? '承認して模擬送信しました（相手には届いていません）。送信箱に記録しました。' : '承認して送信しました。')} data-testid="approval-approve">
+                  {busy ? '送信中…' : mock ? '承認して模擬送信' : '承認して送信'}
                 </button>
                 <button type="button" className="secondary" disabled={busy} onClick={() => setMode('edit')} data-testid="approval-edit-open">
                   編集

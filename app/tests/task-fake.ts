@@ -39,7 +39,15 @@ interface FakeTask {
   parentId?: string | null;
   /** Departments only (2026-10-28): the helpers (副担当). */
   helperIds?: string[];
+  /** Departments only (2026-12-14): approve, consult, inform, as sent (people and departments). */
+  raci?: Record<RaciRole, RaciRef[]>;
 }
+
+const RACI_KEYS = ['accountable', 'consulted', 'informed'] as const;
+type RaciRole = (typeof RACI_KEYS)[number];
+type RaciRef = { kind: 'person'; id: string } | { kind: 'department'; key: string };
+/** The Bot's limits: approve takes one; each role at most ten. */
+const badRaci = (raci: Partial<Record<RaciRole, RaciRef[]>>) => RACI_KEYS.some((r) => (raci[r]?.length ?? 0) > (r === 'accountable' ? 1 : 10));
 
 export interface TaskFakeOptions {
   /** Answer like the Bot-host Task API: departments as workspaces (dept-<key>) and tasks with tags. */
@@ -62,9 +70,16 @@ export interface TaskFake {
   close: () => Promise<void>;
 }
 
-const view = ({ tags, ...t }: FakeTask) => ({
+const view = ({ tags, raci, ...t }: FakeTask) => ({
   ...t,
   ...(tags.length ? { tags, tagLabels: tags.map((k) => `部局${k}`) } : {}),
+  ...(raci
+    ? {
+        raci: Object.fromEntries(
+          RACI_KEYS.map((r) => [r, raci[r].map((e) => (e.kind === 'person' ? { ...e, displayName: e.id, active: true } : { ...e, label: `部局${e.key}` }))]),
+        ),
+      }
+    : {}),
   assignee: t.assigneeId ? { id: t.assigneeId, displayName: t.assigneeId, active: true } : null,
   ...(t.helperIds ? { helpers: t.helperIds.map((id) => ({ id, displayName: id, active: true })) } : {}),
   creator: { id: t.createdBy, displayName: t.createdBy, active: true },
@@ -193,6 +208,10 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
     if (helperIds.length && (!options.departments || badAssignees(assigneeId, helperIds))) {
       return reply.code(400).send(error(options.departments ? 'INVALID_ASSIGNEES' : 'VALIDATION', '操作を反映できませんでした。'));
     }
+    const sentRaci = Object.fromEntries(RACI_KEYS.filter((r) => r in payload).map((r) => [r, payload[r] as RaciRef[]])) as Partial<Record<RaciRole, RaciRef[]>>;
+    if (Object.keys(sentRaci).length && (!options.departments || badRaci(sentRaci))) {
+      return reply.code(400).send(error('VALIDATION', '入力内容を確認してください。'));
+    }
     seq += 1;
     const now = new Date().toISOString();
     const task: FakeTask = {
@@ -210,7 +229,7 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
       updatedAt: now,
       updatedBy: who,
       tags: options.departments ? ((payload.tags as string[] | undefined) ?? [ws.replace(/^dept-/, '')]) : [],
-      ...(options.departments ? { parentId, helperIds } : {}),
+      ...(options.departments ? { parentId, helperIds, raci: { accountable: [], consulted: [], informed: [], ...sentRaci } } : {}),
     };
     tasks.set(task.id, task);
     ops.set(opKey, { fp, taskId: task.id });
@@ -252,6 +271,12 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
       changes.helperIds = helperIds;
     } else if ('helperIds' in changes) {
       return reply.code(400).send(error('VALIDATION', '操作を反映できませんでした。'));
+    }
+    const sentRaci = Object.fromEntries(RACI_KEYS.filter((r) => r in changes).map((r) => [r, changes[r] as RaciRef[]])) as Partial<Record<RaciRole, RaciRef[]>>;
+    if (Object.keys(sentRaci).length) {
+      if (!t.raci || badRaci(sentRaci)) return reply.code(400).send(error('VALIDATION', '入力内容を確認してください。'));
+      for (const r of RACI_KEYS) delete changes[r];
+      t.raci = { ...t.raci, ...sentRaci };
     }
     Object.assign(t, changes);
     t.version += 1;

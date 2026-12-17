@@ -4,7 +4,7 @@ import type { MailApprovalDetail, MailSendOptions, MailSendResponse } from '../.
 import type { MailDraftContent, MailDraftReply, MailDraftView } from '../../shared/mailDrafts';
 import { botReplyRequest, type BotReplyRequest, type DraftToSend } from '../../shared/mailHandoff';
 import { api, ApiFailure, toFailure } from '../api';
-import { MailCompose, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
+import { MailCompose, MOCK_SENT_NOTE, MOCK_SUBMITTED_NOTE, newDraft, replyDraft, resubmitDraft, sentNoteText, SUBMITTED_NOTE, type ComposeDraft, type ComposeMode, type ComposeSnapshot } from './MailCompose';
 import { MailIcon } from './MailIcons';
 import { signatureTexts, withoutSignature } from './mailDrafts';
 
@@ -17,9 +17,14 @@ import { signatureTexts, withoutSignature } from './mailDrafts';
 // itself keeps it). A server without drafts: the text stays in memory and closing it asks first.
 // Replies are written here too (2026-12-07; before, under the thread, which scrolled the mail answered away): the
 // draft keeps which message it answers, and the Bot's draft form gets that message (read again when a draft opens).
+// The window belongs to the person who writes (2026-12-16): signing out, a session that ended, or another person
+// signed in on the same tab closes it and its line at once, without saving (the sign-in screen is the app's own, so
+// the window outlived a sign-out and came back to the next person, who saved it as their own draft).
 
 /** What the screens around the window give it, once they know the person. */
 export interface ComposeDockHost {
+  /** Who writes: when this changes (or the host goes, signed out), the window and its line close unsaved. */
+  userId: string;
   /**
    * What this person can send: null on screens that do not read it (the window then keeps the last it was given, so
    * it stays open over every tab) and when they cannot send (no new window opens).
@@ -237,18 +242,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   // What opened the window (「返信」 under a message, 「メールを送信」): the keyboard goes back there when it closes.
   const opener = useRef<HTMLElement | null>(null);
   const giveBackFocus = useCallback(() => focusComposeButton(opener.current), []);
-
-  const setHost = useCallback((next: ComposeDockHost | null) => {
-    hostRef.current = next;
-    setHostState(next);
-    if (next?.options) {
-      optionsRef.current = next.options;
-      setKnownOptions(next.options);
-    } else if (!next) {
-      optionsRef.current = null;
-      setKnownOptions(null);
-    }
-  }, []);
+  // Who the window and its line belong to (the host's person; null: signed out). A mail opened after a wait (a draft
+  // read, a save) opens only for the person who asked.
+  const ownerRef = useRef<string | null>(null);
 
   const stopTimer = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -297,6 +293,32 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
     setSave({ kind: 'idle' });
     setView('open');
   }, []);
+
+  /**
+   * The person changed (signed out, the session ended, another person signed in): the window closes at once, without
+   * saving or asking, and its line goes (元に戻す holds the mail). After a sign-out nothing can be saved, and saved in
+   * the next person's name it would be theirs; what was saved stays in the drafts of the person who wrote it.
+   */
+  const setHost = useCallback(
+    (next: ComposeDockHost | null) => {
+      const owner = next?.userId ?? null;
+      if (owner !== ownerRef.current) {
+        ownerRef.current = owner;
+        if (sessionRef.current) end();
+        setNotice(null);
+        opener.current = null;
+        optionsRef.current = null;
+        setKnownOptions(null);
+      }
+      hostRef.current = next;
+      setHostState(next);
+      if (next?.options) {
+        optionsRef.current = next.options;
+        setKnownOptions(next.options);
+      }
+    },
+    [end],
+  );
 
   /** Saves what the window holds when it changed; true when it is kept (or there was nothing to keep). */
   const saveNow = useCallback(async (): Promise<boolean> => {
@@ -385,12 +407,16 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const makeRoom = useCallback(async (): Promise<boolean> => {
     const s = sessionRef.current;
     if (!s) return true;
+    const owner = ownerRef.current;
     const unchanged = !!snapshot.current && JSON.stringify(contentOf(snapshot.current, s, tokenRef.current)) === startJson.current;
     if ((!draftIdRef.current && (isEmpty(snapshot.current, s, optionsRef.current) || (unchanged && !s.keepAsIs))) || (s.resubmit && unchanged)) {
       end();
       return true;
     }
-    if (!s.resubmit && (await saveNow())) {
+    const kept = !s.resubmit && (await saveNow());
+    // Another person meanwhile: the window was closed for them, and nothing opens.
+    if (ownerRef.current !== owner) return false;
+    if (kept) {
       const files = snapshot.current?.files.length ?? 0;
       end();
       notify({ text: `書いていたメールを下書きに保存しました。${files > 0 ? '添付ファイルは下書きに残りません。' : ''}` });
@@ -489,15 +515,16 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
           return;
         }
         const from = activeElement();
+        const owner = ownerRef.current;
         let d: MailDraftView;
         try {
           d = await api<MailDraftView>('GET', `/api/mail/drafts/${id}`);
         } catch (err) {
-          notify({ text: `下書きを開けませんでした。${toFailure(err).message}` });
+          if (ownerRef.current === owner) notify({ text: `下書きを開けませんでした。${toFailure(err).message}` });
           return;
         }
         const answered = await answeredMessage(d.content.reply);
-        if (!(await makeRoom())) return;
+        if (ownerRef.current !== owner || !(await makeRoom())) return;
         opener.current = from;
         keyRef.current += 1;
         begin({ key: keyRef.current, ...fromContent(options, d.content, answered) }, { id: d.id, version: d.version, json: JSON.stringify(d.content) });
@@ -530,7 +557,10 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       giveBackFocus();
       return;
     }
-    if (await saveNow()) {
+    const owner = ownerRef.current;
+    const kept = await saveNow();
+    if (ownerRef.current !== owner) return;
+    if (kept) {
       const files = snapshot.current?.files.length ?? 0;
       end();
       giveBackFocus();
@@ -548,8 +578,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       void (async () => {
         const options = hostRef.current?.options;
         if (!options) return;
+        const owner = ownerRef.current;
         const answered = await answeredMessage(content.reply);
-        if (!(await makeRoom())) return;
+        if (ownerRef.current !== owner || !(await makeRoom())) return;
         keyRef.current += 1;
         begin({ key: keyRef.current, ...fromContent(options, content, answered), keepAsIs: true }, null);
       })();
@@ -566,7 +597,9 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       return;
     }
     stopTimer();
+    const owner = ownerRef.current;
     while (inflight.current) await inflight.current;
+    if (ownerRef.current !== owner) return;
     const id = draftIdRef.current;
     const snap = snapshot.current;
     const written = !!id || !isEmpty(snap, s, optionsRef.current);
@@ -583,6 +616,8 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
       }
       setDraftsTick((n) => n + 1);
     }
+    // Signed out (or another person) while the draft was deleted: no line, for 元に戻す would open this mail again.
+    if (ownerRef.current !== owner) return;
     end();
     giveBackFocus();
     if (written && content) notify({ text: 'メールを破棄しました。', action: { label: '元に戻す', run: () => reopen(content) } });
@@ -592,6 +627,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const finish = useCallback(
     async (text: string, action: Notice['action'] | undefined) => {
       stopTimer();
+      const owner = ownerRef.current;
       while (inflight.current) await inflight.current;
       const id = draftIdRef.current;
       end();
@@ -605,6 +641,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
         }
         setDraftsTick((n) => n + 1);
       }
+      if (ownerRef.current !== owner) return;
       hostRef.current?.onChanged();
       notify({ text: left ? `${text} 下書きは破棄できませんでした。「下書き」から破棄してください。` : text, ...(action ? { action } : {}) });
     },
@@ -613,6 +650,11 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
 
   const onSent = useCallback(
     (result: MailSendResponse) => {
+      // The demo's sending (2026-12-16): nothing went out, and its mail does not open (it is not one of the inbox's threads).
+      if (optionsRef.current?.mock) {
+        void finish(MOCK_SENT_NOTE, undefined);
+        return;
+      }
       const text = sentNoteText(result);
       void finish(text, result.threadId ? { label: '送信したメールを開く', run: () => hostRef.current?.openThread(result.threadId!, text) } : undefined);
     },
@@ -622,7 +664,7 @@ export function ComposeDockRoot({ children }: { children: ReactNode }) {
   const onSubmitted = useCallback(
     (detail: MailApprovalDetail) => {
       const resubmitted = !!sessionRef.current?.resubmit;
-      void finish(SUBMITTED_NOTE, { label: '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
+      void finish(optionsRef.current?.mock ? MOCK_SUBMITTED_NOTE : SUBMITTED_NOTE, { label: '依頼を開く', run: () => hostRef.current?.openApproval(detail.id) });
       if (resubmitted) hostRef.current?.openApproval(detail.id);
     },
     [finish],

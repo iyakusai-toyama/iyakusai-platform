@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import type { MailboxSummary, SessionResponse } from '../shared/api';
 import type { LineAccountSummary } from '../shared/line';
-import type { MailSendOptions, MailStatusResponse } from '../shared/mailbox';
+import type { DemoMailStatusResponse, MailSendOptions, MailStatusResponse } from '../shared/mailbox';
 import type { MailDraftsResponse } from '../shared/mailDrafts';
 import type { TaskContextResponse } from '../shared/tasks';
 import { calendarDateParam } from '../shared/calendar';
@@ -34,9 +34,10 @@ import { ContactsView, type ContactPrefill } from './components/contacts/Contact
 import { BulletinView } from './components/bulletin/BulletinView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
+import type { OidcLaunchersResponse } from '../shared/oidc';
 import { VaultView } from './components/vault/VaultView';
 import { PrintView } from './components/print/PrintView';
-import { SITE_HREF, type SiteEditorMetaResponse } from '../shared/site-editor';
+import { SITE_HREF } from '../shared/site-editor';
 import { SiteView } from './components/site-editor/SiteView';
 import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
@@ -316,6 +317,9 @@ function rememberRentalPaused(paused: boolean): void {
 const RENTAL_RETURN_KEY = 'iyakusai-return';
 const RENTAL_RETURN_PATH = /^\/(rental\/?|i\/IY-[A-Z0-9-]+)$/;
 
+/** The sites to open are read again on coming back to the app at most this often. */
+const LAUNCHERS_AGAIN_MS = 15_000;
+
 /** The app's screens with the compose window above them (2026-12-04): the window stays open across every screen. */
 export function App() {
   return (
@@ -430,17 +434,34 @@ function AppScreens() {
   const vaultMeta = useLoader(loadVaultMeta);
   const vaultTab = !!vaultMeta.data?.enabled && vaultMeta.data.canOpen;
 
-  // Webサイト (2026-11-23): its tab is there for the people who may write and the access administrators, once the server
-  // says the editor is on (site-editor.json). Everyone else never sees it; an error or an older server means no tab.
-  const loadSiteMeta = useCallback(
+  // Webサイト (2026-11-23; rebuilt 2026-12-16): the sites a member opens with the app's sign-in (WebGenEngine, a client of
+  // the sign-in provider with a launch URL), this member's website role and what the tab says about it. None until the
+  // first answer; an older server (404) never answers one. Read again when the person comes back to this app (at most every 15 seconds) and on opening the
+  // Webサイト tab, so a site registered meanwhile shows without a reload (the chair saw it only after one, 2026-12-13).
+  // A read that fails keeps the list as it was (the loader keeps its last answer), so the tab does not blink away.
+  const [launchersAsk, setLaunchersAsk] = useState(0);
+  useEffect(() => {
+    let askedAt = Date.now();
+    const again = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - askedAt < LAUNCHERS_AGAIN_MS) return;
+      askedAt = Date.now();
+      setLaunchersAsk((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
+  const loadLaunchers = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return user ? api<SiteEditorMetaResponse>('GET', '/api/site-editor/meta', undefined, signal).catch(() => null) : Promise.resolve(null);
+      void launchersAsk;
+      return user ? api<OidcLaunchersResponse>('GET', '/api/oidc/launchers', undefined, signal) : Promise.resolve(null);
     },
-    [refresh, user],
+    [refresh, user, launchersAsk],
   );
-  const siteMeta = useLoader(loadSiteMeta);
-  const siteTab = !!siteMeta.data?.enabled && (siteMeta.data.canEdit || siteMeta.data.canAdminister);
+  const siteAccess = useLoader(loadLaunchers);
+  // The tab is there for a member with a website role (none for temporary staff: the server answers none) and for the
+  // access administrators, who give the roles. A read that fails keeps the last answer, so the tab does not blink away.
+  const siteTab = !!siteAccess.data?.role || siteAccess.data?.manageRoles === true;
 
   // Coming back from the rental screen: after signing in, return to the item that was being read.
   useEffect(() => {
@@ -478,9 +499,10 @@ function AppScreens() {
     (signal: AbortSignal) => {
       void refresh;
       if (!user || !mailStatusSettled) return Promise.resolve([]);
-      // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail.
+      // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail,
+      // except the demo's persona with every permission (sharedMailReader, 2026-12-16).
       if (committeeMail) return committeeMail.canOpen && !committeeMail.reauthRequired ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
-      return !user.canManageAccess ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
+      return !user.canManageAccess || user.sharedMailReader ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
     },
     [refresh, user, committeeMail, mailStatusSettled],
   );
@@ -490,13 +512,23 @@ function AppScreens() {
   // when the mailbox or the Bot's mail screen is on screen (the other screens never need it; the Bot's mail screen
   // offers its own draft form only to those who cannot write in the mailbox).
   const sendScreen = route.view === 'mail' || route.view === 'contacts' || (route.view === 'bot' && route.botSection === 'mail');
-  const mailOpen = !!committeeMail && committeeMail.canOpen && !committeeMail.reauthRequired && sendScreen;
+  // The demo's sending (2026-12-16, its full data): the synthetic current members write mail too (模擬送信, nothing goes
+  // out). The reading of the mail (the synthetic inbox) stays as it is; only sending, drafts, approvals and 送信箱 are added.
+  const demoMail = !committeeMail && user?.demoMail === true;
+  const mailOpen = (committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : demoMail) && sendScreen;
+  // Read again for another person (another sign-in, the demo's persona switch); the same person keeps the answer.
+  const sendUserId = user?.id ?? null;
   const loadSendOptions = useCallback(
-    (signal: AbortSignal) => (mailOpen ? api<MailSendOptions>('GET', '/api/mail/send/options', undefined, signal).catch(() => null) : Promise.resolve(null)),
-    [mailOpen],
+    (signal: AbortSignal) => {
+      void sendUserId;
+      return mailOpen ? api<MailSendOptions>('GET', '/api/mail/send/options', undefined, signal).catch(() => null) : Promise.resolve(null);
+    },
+    [mailOpen, sendUserId],
   );
   const sendLoader = useLoader(loadSendOptions);
-  const sendOptions = sendLoader.data;
+  // Until it is read for this person, none (2026-12-16): the answer for the one before (their name and signature) is never
+  // given to the next person's compose window.
+  const sendOptions = sendLoader.dataIsCurrent ? sendLoader.data : null;
   const canSendMail = !!sendOptions?.enabled && sendOptions.from.length > 0;
   // The person's drafts, for the count beside 下書き (read again when a draft is made, sent or discarded).
   const draftsTick = dock.draftsTick;
@@ -513,6 +545,16 @@ function AppScreens() {
     [refresh, draftsTick, canSendMail],
   );
   const draftList = useLoader(loadDraftList);
+  // The demo's sending: the approvals' counts and the 送信箱, as /api/mail/status gives them on the committee mailbox.
+  const loadDemoMailStatus = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      void sendUserId;
+      return demoMail ? api<DemoMailStatusResponse>('GET', '/api/demo/mail', undefined, signal).catch(() => null) : Promise.resolve(null);
+    },
+    [refresh, demoMail, sendUserId],
+  );
+  const demoStatus = useLoader(loadDemoMailStatus).data;
   // Contacts <-> mail (memory only): a sender to add as a contact. New mail (to a contact, from a Bot draft, or a
   // returned request) opens in the compose window (2026-12-04). The search typed on home is handed over the same way
   // (never in the address bar, so not in the history). Each is forgotten as soon as its screen is left.
@@ -522,11 +564,14 @@ function AppScreens() {
   // The line after a new mail was sent (2026-11-03): shown once on its thread, and forgotten when another thread opens.
   const [newMailNote, setNewMailNote] = useState<{ threadId: string; text: string } | null>(null);
   if (newMailNote && route.threadId !== newMailNote.threadId) setNewMailNote(null);
-  // The compose window (2026-12-04) lives above the screens: it is told who writes, and where a sent mail opens.
-  useEffect(() => {
+  // The compose window (2026-12-04) lives above the screens: it is told who writes, and where a sent mail opens. Another
+  // person (a sign-out, a session that ended, another sign-in, the demo's persona switch) closes the window (2026-12-16):
+  // told before the screen is painted, so the window of the one before is never shown under the next one's name.
+  useLayoutEffect(() => {
     setDockHost(
       user
         ? {
+            userId: user.id,
             options: canSendMail && sendOptions ? sendOptions : null,
             openThread: (threadId, note) => {
               navigate({ ...EMPTY_ROUTE, threadId });
@@ -539,7 +584,7 @@ function AppScreens() {
     );
   }, [setDockHost, user, canSendMail, sendOptions, navigate, bump]);
   // An older link (`compose=1`, e.g. from the home screen) opens the window once and leaves the address (after the
-  // window was told who writes, just above: effects run in order).
+  // window was told who writes, just above: its layout effect runs before this one).
   useEffect(() => {
     if (!route.mailCompose || !canSendMail) return;
     openNewMail({ mailboxId: route.mailboxId });
@@ -554,7 +599,7 @@ function AppScreens() {
 
   // LINE accounts the user may read. 404 means LINE is not enabled on this server.
   // The committee's official LINE (2026-10-28) opens with its mailbox and, like it, to administrators too.
-  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && !user.canManageAccess;
+  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && (!user.canManageAccess || !!user.sharedMailReader);
   const loadLineAccounts = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -640,8 +685,16 @@ function AppScreens() {
     rental: rentalPaused ? null : { href: '/rental' },
     // Only for the people who can open it (see vaultTab).
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
-    // Only for the people who may write and the access administrators (see siteTab).
-    site: siteTab ? { href: SITE_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'site' }) } : null,
+    // Only for the members with a website role and the access administrators (see siteTab).
+    site: siteTab
+      ? {
+          href: SITE_HREF,
+          onSelect: () => {
+            setLaunchersAsk((n) => n + 1);
+            navigate({ ...EMPTY_ROUTE, view: 'site' });
+          },
+        }
+      : null,
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },
@@ -670,7 +723,7 @@ function AppScreens() {
             inbox={committeeMail ? committeeMail.canOpen : inboxEntry && inboxCount > 0}
             inboxLocked={mailLocked}
             inboxUnhandledTotal={committeeMail?.unhandledTotal ?? null}
-            approvals={committeeMail?.approvals ?? null}
+            approvals={committeeMail?.approvals ?? demoStatus?.approvals ?? null}
             onOpenApprovals={() => navigate({ ...EMPTY_ROUTE, approval: 'list' })}
             refresh={refresh}
             onRefresh={bump}
@@ -873,7 +926,7 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <SiteView />
+        <SiteView access={siteAccess} />
       </div>
     );
   }
@@ -899,6 +952,7 @@ function AppScreens() {
             user={user}
             tasks={taskContext.data ?? null}
             committeeMail={!!committeeMail}
+            demoMail={demoMail}
             committeeLine={!!committeeMail && (lineAccounts.data?.length ?? 0) > 0}
             section={route.settingsSection}
             onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
@@ -919,10 +973,14 @@ function AppScreens() {
   // With one account there is no "all" entry: the tab opens on that account.
   const lineAccountId = route.lineAccountId ?? (lineList.length === 1 ? (lineList[0]?.id ?? null) : null);
   const broadcastAccount = lineTab && route.lineBroadcast ? (lineList.find((a) => a.id === (lineAccountId ?? sendableLine?.id) && canSendFrom(a)) ?? null) : null;
-  // The synthetic inbox sends administrators to the access screen; the committee mailbox is read by everyone.
-  const isAdminView = !committeeMail && (route.view === 'admin' || user.canManageAccess);
+  // The synthetic inbox sends administrators to the access screen; the committee mailbox is read by everyone. The demo's
+  // persona with every permission (sharedMailReader, 2026-12-16) reads the mail, and opens the access screen from the
+  // mail's side column (#/admin).
+  const readsMailAsAdmin = !committeeMail && user.canManageAccess && !!user.sharedMailReader;
+  const isAdminView = !committeeMail && (route.view === 'admin' || (user.canManageAccess && !readsMailAsAdmin));
   // Approval before sending (2026-11-11): the waiting mail has its own list in the mail tab, when the server has it.
-  const approvalCounts = committeeMail?.approvals ?? null;
+  // The demo's sending (2026-12-16) reads its counts from /api/demo/mail.
+  const approvalCounts = committeeMail?.approvals ?? demoStatus?.approvals ?? null;
   const approvalTotal = (approvalCounts?.toReview ?? 0) + (approvalCounts?.returned ?? 0);
   const approvalView = !lineTab && !isAdminView && !!approvalCounts && !!route.approval;
   const approvalId = approvalView && route.approval !== 'list' ? route.approval : null;
@@ -933,7 +991,8 @@ function AppScreens() {
     </span>
   );
   // 送信箱 (2026-11-23): mail sent from the committee mailboxes, for everyone who reads the mail (sending or not).
-  const sentEntry = !lineTab && !isAdminView && committeeMail?.sentBox === true && committeeMail.canOpen && !committeeMail.reauthRequired;
+  // The demo's 送信箱 (2026-12-16) lists its 模擬送信 only.
+  const sentEntry = !lineTab && !isAdminView && (committeeMail ? committeeMail.sentBox === true && committeeMail.canOpen && !committeeMail.reauthRequired : demoMail);
   const sentView = sentEntry && route.mailSent && !approvalView;
   // 下書き (2026-12-04): the person's own; the entry is there once the server answers the list (an older one has none).
   const draftsEntry = !lineTab && !isAdminView && canSendMail && !!draftList.data;
@@ -1034,7 +1093,21 @@ function AppScreens() {
     );
   }
 
-  const adminHint = <p className="hint">{proxyMode ? '権限管理者' : 'デモ管理者'}は権限管理とモック同期だけを行えます。メール本文は閲覧できません。</p>;
+  // The persona with every permission (2026-12-16) is on the access screen by choice: the way back to the mail instead.
+  const adminHint = readsMailAsAdmin ? (
+    <button type="button" className="nav-item" onClick={() => navigate({ ...EMPTY_ROUTE })} data-testid="admin-back-to-mail">
+      <MailIcon name="inboxes" />
+      <span className="mailbox-name">受信箱に戻る</span>
+    </button>
+  ) : (
+    <p className="hint">{proxyMode ? '権限管理者' : 'デモ管理者'}は権限管理とモック同期だけを行えます。メール本文は閲覧できません。</p>
+  );
+  // ... and the way to the access screen, under the mailboxes.
+  const adminEntry = readsMailAsAdmin && !isAdminView && (
+    <button type="button" className="nav-item" onClick={() => navigate({ ...EMPTY_ROUTE, view: 'admin' })} data-testid="admin-open">
+      <span className="mailbox-name">権限とモック同期（デモ管理）</span>
+    </button>
+  );
 
   if (lineTab) {
     const lineName = lineAccountId ? (lineList.find((a) => a.id === lineAccountId)?.name ?? null) : null;
@@ -1206,7 +1279,7 @@ function AppScreens() {
                 <MailIcon name="compose" size={22} />
                 メールを送信
               </button>
-              <p className="hint">委員会のアドレスから送信します。</p>
+              <p className="hint">{sendOptions?.mock ? '模擬送信です。外部には送られず、送信箱に記録だけ残ります。' : '委員会のアドレスから送信します。'}</p>
             </section>
           )}
           <nav aria-label="受信箱">
@@ -1256,6 +1329,7 @@ function AppScreens() {
                     </li>
                   ))}
                 </ul>
+                {adminEntry}
               </>
             )}
           </nav>
@@ -1324,7 +1398,7 @@ function AppScreens() {
                 </section>
               )}
               {approvalView ? (
-                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} />
+                <MailApprovalList refresh={refresh} selectedId={approvalId} onSelect={(id) => navigate({ ...EMPTY_ROUTE, approval: id })} onBack={() => navigate({ ...EMPTY_ROUTE })} mock={demoMail} />
               ) : sentView ? (
                 <MailSentList
                   mailboxId={route.mailboxId}
@@ -1335,9 +1409,13 @@ function AppScreens() {
                   onChooseMailbox={(mailboxId) => navigate({ ...EMPTY_ROUTE, mailboxId, mailSent: true })}
                   onBack={() => navigate({ ...EMPTY_ROUTE })}
                   onReauthRequired={bump}
+                  mock={demoMail}
                 />
               ) : draftsView ? (
+                // One list per person (2026-12-16): its 元に戻す holds the draft just discarded, and pressed by the next
+                // person (another sign-in on this tab, without a sign-out) it would become their draft.
                 <MailDraftList
+                  key={user.id}
                   refresh={refresh + dock.draftsTick}
                   currentId={dock.draftId}
                   onOpen={openDraft}
@@ -1392,6 +1470,7 @@ function AppScreens() {
                   onChanged={bump}
                   onResubmit={openResubmit}
                   onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, threadId })}
+                  mock={demoMail}
                 />
               ) : route.threadId ? (
                 <ThreadDetail
@@ -1402,7 +1481,8 @@ function AppScreens() {
                   onChanged={bump}
                   caseTasks={caseTasks}
                   onReauthRequired={bump}
-                  sendOptions={canSendMail ? sendOptions : null}
+                  // The demo's sending (2026-12-16) makes no replies: its threads are the synthetic inbox's.
+                  sendOptions={canSendMail && !demoMail ? sendOptions : null}
                   contacts={
                     contactsEnabled
                       ? {
@@ -1417,8 +1497,18 @@ function AppScreens() {
                 />
               ) : (
                 <div className="detail-placeholder">
-                  <h2>{approvalView ? '依頼を選択' : sentView ? '送信済みメールを選択' : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
-                  <p>{approvalView ? '一覧から選ぶと、送信する内容と、承認・差し戻しなどの操作がここに出ます。' : sentView ? '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。' : draftsView ? '一覧から選ぶと、右下の窓で続きを書けます。' : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}</p>
+                  <h2>{approvalView ? '依頼を選択' : sentView ? (demoMail ? 'デモの送信箱' : '送信済みメールを選択') : draftsView ? '下書きを選択' : '受信内容を選択'}</h2>
+                  <p>
+                    {approvalView
+                      ? '一覧から選ぶと、送信する内容と、承認・差し戻しなどの操作がここに出ます。'
+                      : sentView
+                        ? demoMail
+                          ? 'デモの送信箱のメールは開けません。一覧の件名・宛先・送信者で、模擬送信の記録を確かめられます。'
+                          : '一覧から選ぶと、そのメールのスレッド（相手からの返信も）がここに出ます。'
+                        : draftsView
+                          ? '一覧から選ぶと、右下の窓で続きを書けます。'
+                          : '一覧から選ぶと、本文と対応状況・担当・ラベル・内部メモがここに出ます。'}
+                  </p>
                 </div>
               )}
             </section>

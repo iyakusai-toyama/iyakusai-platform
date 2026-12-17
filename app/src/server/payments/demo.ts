@@ -3,11 +3,13 @@ import type { z } from 'zod';
 import { orgNameKey, type OrgInput } from '../../shared/organizations.js';
 import { depositKey, normalizePayerName, tokyoDate } from '../../shared/payments.js';
 import type { ContactInput } from '../../shared/contacts.js';
+import { registerBankRoutes } from '../bank/routes.js';
 import { seedDemoLedger } from '../books/demo.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { BooksStore } from '../books/store.js';
 import { registerContactRoutes, type ContactRouteDeps } from '../contacts/routes.js';
 import { ContactsStore } from '../contacts/store.js';
+import type { DemoBank } from '../demo-extras/bank.js';
 import { DomainError, type User } from '../domain/types.js';
 import { registerOrganizationRoutes } from '../organizations/routes.js';
 import { OrganizationsStore } from '../organizations/store.js';
@@ -28,6 +30,11 @@ export interface DemoBooks {
   payments: PaymentsStore;
   /** The books (会計の帳簿, 2026-11-05). */
   ledger: BooksStore;
+  /**
+   * The mock bank of the demo with its full data (2026-12-16, demo-extras/bank.ts): 設定 › 銀行の連携 and 入金確認's
+   * import from the bank. Absent (SMM_DEMO_DATA=basic): no bank route exists, as before.
+   */
+  bank?: DemoBank | null;
 }
 
 export interface DemoBooksDeps {
@@ -105,8 +112,15 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
       list: () => deps.listUsers().map(whole),
     },
   };
-  registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now });
+  const bank = books.bank ?? null;
+  registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now, ...(bank ? { bank: bank.service } : {}) });
   registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, refundKey: DEMO_REFUND_KEY, permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+  // The mock bank: the same routes and permissions as with bank.json (権限管理者 connect, 会計を見る see and check), and
+  // its authorization page. Only when there is one, so the basic demo answers 404 and the settings part hides itself.
+  if (bank) {
+    registerBankRoutes(app, bank.service, { ...accounting, permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+    bank.registerPages(app);
+  }
   app.addHook('onClose', async () => {
     books.ledger.close();
     books.payments.close();

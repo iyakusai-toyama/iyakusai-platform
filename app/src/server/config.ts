@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { GOOGLE_CUSTOMER_ID, GOOGLE_GROUP_ID } from './account/google-directory.js';
 import { ConfigError, normalizeAddress, parseAuthMode, parsePublicOrigin, parseTrustedProxies, parseUserMap, type AuthConfig } from './auth.js';
 import { LINK_EVIDENCE, type LinkEvidence } from './login/types.js';
@@ -121,6 +121,52 @@ export interface ServerConfig {
   oidcDir: string | null;
   /** Account production only: a missing mail data file may be seeded with the synthetic sample. */
   allowSampleSeed: boolean;
+  /**
+   * Demo mode only (2026-12-16, SMM_DEMO_DATA): `full` (the default of `npm start`) adds the demo's extra layer, the
+   * persona with every permission (u-full) and more synthetic data in every feature (src/server/demo-extras/), and opens
+   * the tasks and the rental beside the data file when they are not given. `basic` is the demo as before. Absent (a
+   * configuration built by hand, as the tests do): `basic`.
+   */
+  demoData?: DemoDataMode;
+}
+
+export type DemoDataMode = 'full' | 'basic';
+
+/** What a program's entry gives loadConfig beyond the environment. */
+export interface ConfigDefaults {
+  /**
+   * The demo's data when SMM_DEMO_DATA is not set (2026-12-16). The programs people start (main.ts, reset.ts) give
+   * `full`; anything else that reads the configuration (the tests) gets `basic`, the demo as before.
+   */
+  demoData?: DemoDataMode;
+}
+
+/**
+ * SMM_DEMO_DATA=full|basic, demo mode only (default: the entry's, else basic). With `full`, the tasks (in this process)
+ * and the rental are on beside the demo data file unless set otherwise, so `npm start` opens every feature that can run
+ * in the demo.
+ */
+function parseDemoData(env: NodeJS.ProcessEnv, mode: ReturnType<typeof parseAuthMode>, fallback: DemoDataMode): DemoDataMode | undefined {
+  const raw = env.SMM_DEMO_DATA;
+  if (mode !== 'demo') {
+    if (raw !== undefined) throw new ConfigError('SMM_DEMO_DATA は demo モードでのみ指定できます。');
+    return undefined;
+  }
+  if (raw === undefined || raw === '') return fallback;
+  if (raw === 'full' || raw === 'basic') return raw;
+  throw new ConfigError('SMM_DEMO_DATA は full か basic を指定してください。');
+}
+
+/** The demo's `full` data: the tasks and the rental beside the data file, where nothing else was chosen for them. */
+function withFullDemoDefaults(env: NodeJS.ProcessEnv, dataFile: string): NodeJS.ProcessEnv {
+  const dir = dirname(dataFile);
+  const tasksChosen = env.SMM_TASK_DATA_FILE !== undefined || env.SMM_TASK_SERVICE_URL !== undefined || env.SMM_TASK_GATEWAY_KEY_FILE !== undefined;
+  return {
+    ...env,
+    ...(tasksChosen ? {} : { SMM_TASK_DATA_FILE: join(dir, 'demo-tasks.json') }),
+    // An empty SMM_RENTAL_DATA_DIR keeps the rental off, as before.
+    ...(env.SMM_RENTAL_DATA_DIR !== undefined ? {} : { SMM_RENTAL_DATA_DIR: join(dir, 'demo-rental') }),
+  };
 }
 
 /**
@@ -404,12 +450,12 @@ function parseAccountProduction(env: NodeJS.ProcessEnv): Extract<AccountProvider
  * account (production) additionally permit a container-private bind address, but only after
  * every required origin, proxy allowlist, provider and secret validated. Nothing here writes data.
  */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const base = loadBaseConfig(env);
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, defaults: ConfigDefaults = {}): ServerConfig {
+  const base = loadBaseConfig(env, defaults);
   return { ...base, assistant: parseAssistantConfig(env, base.tasks), calendar: parseCalendarConfig(env, parseAuthMode(env)) };
 }
 
-function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' | 'calendar'> {
+function loadBaseConfig(env: NodeJS.ProcessEnv, defaults: ConfigDefaults): Omit<ServerConfig, 'assistant' | 'calendar'> {
   const mode = parseAuthMode(env);
   const host = env.SMM_HOST ?? '127.0.0.1';
   const port = Number(env.SMM_PORT ?? '5178');
@@ -432,19 +478,23 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
     if (env.SMM_ALLOW_SAMPLE_SEED !== undefined) throw new ConfigError('SMM_ALLOW_SAMPLE_SEED は SMM_AUTH_MODE=account でのみ指定できます。');
   }
 
+  const demoData = parseDemoData(env, mode, defaults.demoData ?? 'basic');
+
   if (mode === 'demo' || mode === 'account-mock') {
     if (!LOOPBACK.has(host)) {
       throw new ConfigError(`SMM_HOST must be a loopback address for this demo (got "${host}").`);
     }
     const auth: AuthConfig = mode === 'demo' ? { mode: 'demo' } : { mode: 'account', composition: 'mock', publicOrigin: null, publicHost: null, trustedProxies: new Set() };
+    // The demo's full data (2026-12-16) opens the tasks and the rental too, unless they were set otherwise.
+    const featureEnv = demoData === 'full' ? withFullDemoDefaults(env, paths.dataFile) : env;
     return {
       host,
       port,
       ...paths,
       auth,
       line: parseLineConfig(env, 'demo', paths.dataFile),
-      tasks: parseTaskGatewayConfig(env, mode, paths.dataFile),
-      rental: parseRentalConfig(env, mode),
+      tasks: parseTaskGatewayConfig(featureEnv, mode, paths.dataFile),
+      rental: parseRentalConfig(featureEnv, mode),
       account: mode === 'demo' ? null : { composition: 'mock' },
       discord: null,
       mailbox,
@@ -452,6 +502,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv): Omit<ServerConfig, 'assistant' 
       botDatasourceKey: null,
       oidcDir: null,
       allowSampleSeed: true,
+      ...(demoData ? { demoData } : {}),
     };
   }
 

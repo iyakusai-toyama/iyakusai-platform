@@ -50,7 +50,7 @@ export function useDraftAvailability(enabled: boolean) {
     [enabled],
   );
   const meta = useLoader(load);
-  return { available: meta.data?.features.taskdraft === true, botAlive: meta.data?.bot.alive ?? true };
+  return { available: meta.data?.features.taskdraft === true, botAlive: meta.data?.bot.alive ?? true, mock: meta.data?.mock === true };
 }
 
 /** 自分で書く / Bot に下書きを頼む, above the create form. */
@@ -109,6 +109,7 @@ export function TaskDraftPanel({
   helping,
   members,
   botAlive,
+  mock = false,
   onOpenTask,
   onListChanged,
 }: {
@@ -123,6 +124,8 @@ export function TaskDraftPanel({
   helping: boolean;
   members: TaskMember[];
   botAlive: boolean;
+  /** The demo's simulated Bot (2026-12-16): the tasks are made here only, never seen from Discord. */
+  mock?: boolean;
   onOpenTask: (taskId: string) => void;
   onListChanged: () => void;
 }) {
@@ -214,6 +217,7 @@ export function TaskDraftPanel({
           nesting={nesting}
           helping={helping}
           members={members}
+          mock={mock}
           onOpenTask={onOpenTask}
           onListChanged={onListChanged}
           onRestart={restart}
@@ -353,6 +357,7 @@ function DraftReview({
   nesting,
   helping,
   members,
+  mock,
   onOpenTask,
   onListChanged,
   onRestart,
@@ -366,6 +371,7 @@ function DraftReview({
   nesting: boolean;
   helping: boolean;
   members: TaskMember[];
+  mock: boolean;
   onOpenTask: (taskId: string) => void;
   onListChanged: () => void;
   onRestart: () => void;
@@ -478,7 +484,7 @@ function DraftReview({
           </h2>
         </header>
         <p className="status ok" role="status">
-          タスクを登録しました。Discord の /todo からも同じタスクが見えます。
+          {mock ? 'タスクを登録しました。' : 'タスクを登録しました。Discord の /todo からも同じタスクが見えます。'}
         </p>
         <ul className="task-draft-made">
           {made.map((t) => (

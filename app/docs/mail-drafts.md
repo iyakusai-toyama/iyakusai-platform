@@ -10,6 +10,7 @@
 - 帯の「最小化」で帯だけにたためます（一覧やほかのメールが見えます）。「大きくする」で広げられます（901px 以上）。
 - 窓は 1 つです。書いている途中に別のメールを開くと、書いていたメールを下書きに残して、そう知らせます。
 - 送ったら窓を閉じ、「送信しました。」と「送ったメールを開く」を出します。承認の依頼も同じです（「依頼を開く」）。読んでいたメールから移りません。
+- 窓は書いている人のものです（2026-12-16）。ログアウトしたとき、ログインが切れていたと分かったとき、同じタブで別の人がログインしていたとき（別のタブでのログインなど・デモのペルソナの切り替えも）は、窓と知らせ（「元に戻す」）を、保存も確認もせずにすぐ閉じます。それまでに保存した分は、書いた人の下書きに残ります。最後の保存より後に書いた分（変えてから 1.5 秒以内）は残りません。それまでは、ログインの画面がアプリの中の画面のため窓が残り、次にログインした人の画面に前の人の書きかけが出て、その人の下書きとして保存されていました。
 - 返信は今までどおりスレッドの中で書きます（下書きにはなりません）。
 - 古いリンク `#/all?compose=1` は、窓を開いてアドレスから `compose=1` を外します。
 
@@ -51,4 +52,4 @@
 | `PUT /api/mail/drafts/:id` | 上書き `{ expectedVersion, content }`。版が違えば 409（`details.version` に今の版） |
 | `DELETE /api/mail/drafts/:id` | 消す |
 
-`content` の形は `app/src/shared/mailDrafts.ts`。試験は `tests/mailbox/drafts.test.ts`・`drafts-backup.test.ts`・`tests/e2e/compose-dock.spec.ts`。
+`content` の形は `app/src/shared/mailDrafts.ts`。試験は `tests/mailbox/drafts.test.ts`・`drafts-backup.test.ts`・`tests/e2e/compose-dock.spec.ts`・`compose-dock-signout.spec.ts`（ログアウトと別の人のログイン）。

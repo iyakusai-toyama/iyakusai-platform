@@ -150,6 +150,8 @@ describe('meeting minutes', () => {
     expect(String(meta.headers['permissions-policy'])).toContain('microphone=(self)');
     expect(String(meta.headers['permissions-policy'])).toContain('display-capture=(self)');
     expect(meta.json).toMatchObject({ enabled: true, audioRetentionDays: 14 });
+    // Only the demo's mock minutes say so (2026-12-16, demo-extras/minutes.ts).
+    expect(meta.json).not.toHaveProperty('mock');
     const otherId = meta.json.people.find((p: { name: string }) => p.name === '合成 花子').id as string;
 
     const created = await upload(recorder, audio, { title: '役員会\n## 偽の見出し', heldOn: '2026-11-02', visibility: 'selected', viewers: [otherId] });

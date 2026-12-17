@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { OIDC_CLIENT_ID, SITE_ROLES, type OidcClientsResponse, type OidcRedirect, type SiteRolesResponse } from '../../shared/oidc.js';
+import { OIDC_CLIENT_ID, SITE_ROLES, type OidcClientsResponse, type OidcLaunchersResponse, type OidcRedirect, type SiteRolesResponse } from '../../shared/oidc.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
 import { AttemptLimiter, FailureLimiter } from '../discord-auth/http.js';
 import type { DiscordAccountService, SessionIdentity } from '../discord-auth/service.js';
@@ -34,6 +34,11 @@ export interface OidcRouteDeps {
   service: DiscordAccountService;
   nameOf: (discordUserId: string) => string | null;
   identityOf: (request: FastifyRequest) => SessionIdentity | null;
+  /**
+   * This browser's sign-in at the authorization endpoint (outside /api/, where the request hooks do not read it): null
+   * when there is none or it cannot be read now. Only for leaving the consent page out; never a refusal by itself.
+   */
+  sessionOf?: (request: FastifyRequest) => Promise<SessionIdentity | null>;
   clientKey: (request: FastifyRequest) => string | null;
   singleCookie: (request: FastifyRequest, name: string) => string | null;
   audit?: LoginAudit;
@@ -50,6 +55,10 @@ const clientBody = z.strictObject({
   roleClaim: z.string().max(40),
   roleValues: z.strictObject({ admin: z.string().max(60), editor: z.string().max(60), writer: z.string().max(60) }),
   enabled: z.boolean(),
+  skipConsent: z.boolean(),
+  launchUrl: z.string().max(600).nullable(),
+  // The public site's address (2026-12-16). Left out by a screen from before it: none.
+  siteUrl: z.string().max(600).nullable().optional(),
   expectedVersion: z.number().int().min(0),
 });
 const deleteBody = z.strictObject({ expectedVersion: z.number().int().min(0) });
@@ -77,9 +86,21 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     if (!d.provider) return off(reply);
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (!authorizeLimiter.allow(d.clientKey(request))) return reply.redirect(`${OIDC_CONSENT_PATH}#error=busy`, 302);
-    const outcome = d.provider.authorize((request.query ?? {}) as Record<string, unknown>, d.clientKey(request));
+    // The sign-in is read only for a client that may leave the consent page out (2026-12-13), and only on the browser's
+    // own top-level navigation (review): a frame, a fetch or an image of another page of the same site gets the page,
+    // where nothing goes on without the member; so does a prefetch or prerender (Sec-Purpose, or the older Purpose),
+    // which the member never asked for. For any other, and when it cannot be read, the page as before.
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const asked = typeof query.client_id === 'string' ? d.clients.enabled(query.client_id) : null;
+    const topLevel = request.headers['sec-fetch-dest'] === 'document' && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-purpose'] === undefined && request.headers.purpose === undefined;
+    const identity = asked?.skipConsent && topLevel && d.sessionOf ? await d.sessionOf(request).catch(() => null) : null;
+    const outcome = d.provider.authorize(query, d.clientKey(request), identity);
     if (outcome.kind === 'error_page') return reply.redirect(`${OIDC_CONSENT_PATH}#error=${outcome.reason}`, 302);
     if (outcome.kind === 'redirect') return reply.redirect(outcome.url, 302);
+    if (outcome.kind === 'signed_in') {
+      d.audit?.record({ at: now(), kind: 'oidc_ok', loginId: null, account: identity!.initialLoginId, client: d.clientKey(request), site: outcome.clientId, reason: 'consent_skipped' });
+      return reply.redirect(outcome.url, 302);
+    }
     reply.setCookie(OIDC_REQUEST_COOKIE, outcome.binding, { ...COOKIE, maxAge: 600 });
     return reply.redirect(`${OIDC_CONSENT_PATH}#${outcome.requestId}`, 302);
   });
@@ -172,6 +193,34 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
     }
   });
 
+  // ---- The sites this member may open from the app (2026-12-13): a client with a launch URL and a role for them
+  app.get('/api/oidc/launchers', async (request, reply) => {
+    const identity = member(request, reply);
+    if (!identity) return reply;
+    reply.header('Cache-Control', 'no-store');
+    // Temporary staff never sign in elsewhere (provider.ts refusalOf): no role, no site, whatever the table says.
+    const staff = identity.temporaryStaff || identity.discordUserId.startsWith('staff:');
+    const role = staff ? null : d.siteRoles.roleOf(identity.discordUserId);
+    // Nothing while the provider is off (the sign-in would not work), for temporary staff, or without a role; nor a site
+    // whose secret is not in place yet (it could not finish the sign-in).
+    const launchers = !d.provider || !role
+      ? []
+      : d.clients
+          .current()
+          .clients.filter((c) => c.enabled && c.roles === 'site' && c.launchUrl && (d.secretReady?.(c.id) ?? false))
+          .map((c) => ({ id: c.id, name: c.name, url: c.launchUrl!, siteUrl: c.siteUrl }));
+    // What the Webサイト tab (2026-12-16) says about this member: the role, whether a site would refuse for want of a
+    // second factor, and the two ways on (giving roles: access administrators; registering sites: masters).
+    const response: OidcLaunchersResponse = {
+      launchers,
+      role,
+      mfaEnrolled: identity.mfaEnrolled,
+      manageRoles: identity.admin && !staff,
+      registerSites: !staff && d.service.isMasterAccount(identity.discordUserId),
+    };
+    return response;
+  });
+
   // ---- Registered clients (master administrators; others are answered 404 and never see the part)
   const master = (request: FastifyRequest, reply: FastifyReply): SessionIdentity | null => {
     const identity = d.identityOf(request);
@@ -197,6 +246,9 @@ export function registerOidcRoutes(app: FastifyInstance, d: OidcRouteDeps) {
         roleClaim: c.roleClaim,
         roleValues: c.roleValues,
         enabled: c.enabled,
+        skipConsent: c.skipConsent,
+        launchUrl: c.launchUrl,
+        siteUrl: c.siteUrl,
         updatedAt: c.updatedAt,
         updatedByName: c.updatedBy ? d.nameOf(c.updatedBy) : null,
         secretReady: d.secretReady?.(c.id) ?? false,

@@ -87,10 +87,12 @@ async function enrolled() {
   const secret = begin.json.secret as string;
   const finish = await call('POST', '/api/auth/mfa/totp/finish', { cookie, body: { setupId, code: hotp(base32Decode(secret)!, totpStep(ctx.clock.now)) } });
   expect(finish.status).toBe(200);
-  expect(finish.json.backupCodes).toHaveLength(10);
+  // No backup codes any more (2026-12-17).
+  expect(finish.json.backupCodes).toBeNull();
   cookie = header(cookiesOf(finish.headers['set-cookie']));
-  ctx.clock.now += 30_000;
-  return { secret, cookie, backupCodes: finish.json.backupCodes as string[] };
+  // Past the code mails' minute (the setup's code went just now).
+  ctx.clock.now += 60_000;
+  return { secret, cookie };
 }
 
 describe('the second factor over HTTP', () => {
@@ -100,7 +102,7 @@ describe('the second factor over HTTP', () => {
     expect((await call('GET', '/api/session', { cookie })).json.account.mfaEnrolled).toBe(true);
     const first = await call('POST', '/api/auth/login', { body: { loginId: '21110002', password: PASSWORD } });
     expect(first.status).toBe(200);
-    expect(first.json.mfa).toMatchObject({ methods: ['totp', 'backup'], passkey: null });
+    expect(first.json.mfa).toMatchObject({ methods: ['totp', 'email'], passkey: null });
     const firstCookies = cookiesOf(first.headers['set-cookie']);
     expect(Object.keys(firstCookies)).toEqual(['__Host-iy_mfa_login']);
     const code = hotp(base32Decode(secret)!, totpStep(ctx.clock.now));
@@ -116,17 +118,22 @@ describe('the second factor over HTTP', () => {
     const again = await call('POST', '/api/auth/login', { cookie: `__Host-iy_mfa_device=${signedIn['__Host-iy_mfa_device']}`, body: { loginId: '21110002', password: PASSWORD } });
     expect(again.json).toMatchObject({ ok: true, signIn: expect.any(Object) });
     const status = await call('GET', '/api/auth/mfa', { cookie: `__Host-iy_session=${cookiesOf(again.headers['set-cookie'])['__Host-iy_session']}; __Host-iy_mfa_device=${signedIn['__Host-iy_mfa_device']}` });
-    expect(status.json).toMatchObject({ enrolled: true, thisDeviceRemembered: true, rememberedDevices: 1, backupCodesLeft: 10, rememberDays: 30 });
+    expect(status.json).toMatchObject({ enrolled: true, thisDeviceRemembered: true, rememberedDevices: 1, backupCodesLeft: 0, rememberDays: 30, emailFactor: true });
   });
 
   it('adds a passkey for the page origin after the current factor, and lists it', async () => {
     await build();
-    const { cookie, backupCodes } = await enrolled();
+    const { cookie } = await enrolled();
     const setupRes = await call('POST', '/api/auth/mfa/setup', { cookie, body: { password: PASSWORD } });
-    expect(setupRes.json).toMatchObject({ proof: 'mfa', methods: ['totp', 'backup'] });
+    expect(setupRes.json).toMatchObject({ proof: 'mfa', methods: ['totp', 'email'] });
     const setupId = setupRes.json.setupId as string;
     expect((await call('POST', '/api/auth/mfa/passkey/begin', { cookie, body: { setupId } })).status).toBe(409);
-    expect((await call('POST', '/api/auth/mfa/setup/prove', { cookie, body: { setupId, factor: { method: 'backup', code: backupCodes[0] } } })).status).toBe(200);
+    // The proof by a code to the login e-mail (the authenticator app at hand would do as well).
+    const sent = await call('POST', '/api/auth/mfa/setup/email', { cookie, body: { setupId } });
+    expect(sent.status).toBe(200);
+    expect(sent.headers['cache-control']).toBe('no-store');
+    expect(sent.json).toEqual({ ok: true, emailHint: 'me****@example.invalid', expiresInSeconds: 600 });
+    expect((await call('POST', '/api/auth/mfa/setup/prove', { cookie, body: { setupId, factor: { method: 'email', code: ctx.mail.lastCode() } } })).status).toBe(200);
     const options = await call('POST', '/api/auth/mfa/passkey/begin', { cookie, body: { setupId } });
     expect(options.json).toMatchObject({ rp: { id: new URL(ORIGIN).hostname }, attestation: 'none', user: { name: '21110002', displayName: '合成 太郎' } });
     const authenticator = new FakeAuthenticator();
@@ -141,7 +148,70 @@ describe('the second factor over HTTP', () => {
     const status = await call('GET', '/api/auth/mfa', { cookie: header(cookiesOf(saved.headers['set-cookie'])) });
     expect((await call('GET', '/api/auth/mfa', { cookie })).status).toBe(401);
     expect(status.json.passkeys).toEqual([expect.objectContaining({ id: authenticator.id, label: '手元のスマホ', synced: false })]);
-    expect(status.json.backupCodesLeft).toBe(9);
+    expect(status.json.backupCodesLeft).toBe(0);
+    // The route that made new backup codes is gone.
+    expect((await call('POST', '/api/auth/mfa/backup-codes', { cookie: header(cookiesOf(saved.headers['set-cookie'])), body: { setupId } })).status).toBe(404);
+  });
+
+  it('passes the second step of a sign-in with a code to the login e-mail, in the browser that typed the password', async () => {
+    await build();
+    await enrolled();
+    const first = await call('POST', '/api/auth/login', { body: { loginId: '21110002', password: PASSWORD } });
+    const binding = header(cookiesOf(first.headers['set-cookie']));
+    const challengeId = first.json.mfa.challengeId as string;
+    // Another browser cannot ask for the code.
+    expect((await call('POST', '/api/auth/mfa/login/email', { body: { challengeId } })).status).toBe(401);
+    const sent = await call('POST', '/api/auth/mfa/login/email', { cookie: binding, body: { challengeId } });
+    expect(sent.status).toBe(200);
+    expect(sent.json).toMatchObject({ ok: true, emailHint: 'me****@example.invalid' });
+    expect(ctx.mail.sent.at(-1)).toMatchObject({ to: MAIL, purpose: 'mfa_factor' });
+    // Once a minute.
+    expect((await call('POST', '/api/auth/mfa/login/email', { cookie: binding, body: { challengeId } })).status).toBe(429);
+    const done = await call('POST', '/api/auth/mfa/login', { cookie: binding, body: { challengeId, factor: { method: 'email', code: ctx.mail.lastCode() } } });
+    expect(done.status).toBe(200);
+    expect(cookiesOf(done.headers['set-cookie'])['__Host-iy_session']).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('passes the second factor again on a session with a code to the login e-mail', async () => {
+    await build();
+    const { cookie } = await enrolled();
+    expect((await call('GET', '/api/auth/mfa', { cookie })).json.emailFactor).toBe(true);
+    const sent = await call('POST', '/api/auth/mfa/verify/email', { cookie });
+    expect(sent.status).toBe(200);
+    expect(sent.json).toEqual({ ok: true, emailHint: 'me****@example.invalid', expiresInSeconds: 600 });
+    expect((await call('POST', '/api/auth/mfa/verify', { cookie, body: { factor: { method: 'email', code: '1234567' } } })).status).toBe(401);
+    const passed = await call('POST', '/api/auth/mfa/verify', { cookie, body: { factor: { method: 'email', code: ctx.mail.lastCode() } } });
+    expect(passed.status).toBe(200);
+    const raised = header(cookiesOf(passed.headers['set-cookie']));
+    expect((await call('GET', '/api/session', { cookie: raised })).status).toBe(200);
+  });
+
+  it('asks a member with a second factor to pass it before changing the own login e-mail (403 mfa_required)', async () => {
+    await build();
+    const { cookie, secret } = await enrolled();
+    ctx.clock.now += 10 * 60_000;
+    const refused = await call('POST', '/api/auth/login-email/code', { cookie, body: { email: 'member-new@example.invalid', password: PASSWORD } });
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toBe('mfa_required');
+    const passed = await call('POST', '/api/auth/mfa/verify', { cookie, body: { factor: { method: 'totp', code: hotp(base32Decode(secret)!, totpStep(ctx.clock.now)) } } });
+    expect(passed.status).toBe(200);
+    const raised = header(cookiesOf(passed.headers['set-cookie']));
+    expect((await call('POST', '/api/auth/login-email/code', { cookie: raised, body: { email: 'member-new@example.invalid', password: PASSWORD } })).status).toBe(202);
+  });
+
+  it('refuses the e-mail code as the second factor on a session that began with an e-mail code', async () => {
+    await build();
+    await enrolled();
+    const { challengeId, binding } = ctx.service.requestEmailCode({ email: MAIL });
+    await ctx.service.settleEmailCodes();
+    const byCode = await ctx.service.verifyEmailCode({ challengeId, binding, code: ctx.mail.lastCode() });
+    const cookie = `__Host-iy_session=${byCode.sessionToken}`;
+    expect((await call('GET', '/api/auth/mfa', { cookie })).json.emailFactor).toBe(false);
+    ctx.clock.now += 60_000;
+    const refused = await call('POST', '/api/auth/mfa/verify/email', { cookie });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe('mfa_email_unavailable');
+    expect((await call('POST', '/api/auth/mfa/verify', { cookie, body: { factor: { method: 'email', code: '12345678' } } })).json.error).toBe('mfa_email_unavailable');
   });
 
   it('keeps the administrators\' list and the settings from those who may not see them', async () => {

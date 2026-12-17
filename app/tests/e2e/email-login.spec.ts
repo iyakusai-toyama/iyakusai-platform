@@ -34,7 +34,7 @@ interface Person {
   shared?: boolean;
 }
 
-async function serve(page: Page, o: { session: () => unknown; posts?: (path: string, body: Record<string, unknown>, route: Route) => Promise<void> | void; people?: () => Person[]; enabled?: boolean }) {
+async function serve(page: Page, o: { session: () => unknown; posts?: (path: string, body: Record<string, unknown>, route: Route) => Promise<void> | void; people?: () => Person[]; enabled?: boolean; mfa?: unknown }) {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
@@ -46,6 +46,9 @@ async function serve(page: Page, o: { session: () => unknown; posts?: (path: str
         return respond({ cards: [], devices: [], deviceRegistered: false, people: [] });
       case '/api/auth/admin/login-emails':
         return respond({ enabled: o.enabled ?? true, people: o.people?.() ?? [] });
+      case '/api/auth/mfa':
+        if (o.mfa) return respond(o.mfa);
+        return respond({ error: 'not_found', message: 'API が見つかりません。' }, 404);
       default:
         return respond({ error: 'not_found', message: 'API が見つかりません。' }, 404);
     }
@@ -236,6 +239,55 @@ test('a member changes their own address: password, then the code sent to the ne
   await expect(own).toContainText('いまのアドレス：member-new@example.invalid');
   await expect(page.locator('.pay-facts')).toContainText('member-new@example.invalid');
   expect(posts.map((p) => p.path)).toEqual(['/api/auth/login-email/code', '/api/auth/login-email/code', '/api/auth/login-email/confirm']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('a member with a second factor passes it before changing the address, then sends the same entry again (2026-12-17)', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let passed = false;
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  await serve(page, {
+    session: () => signedIn(false),
+    mfa: { enrolled: true, totp: { createdAt: '2026-12-12T00:00:00.000Z' }, passkeys: [], backupCodesLeft: 0, backupCodesAt: null, enrolledAt: '2026-12-12T00:00:00.000Z', rememberedDevices: 1, thisDeviceRemembered: true, canEnroll: true, loginEmail: 'member@example.invalid', rememberDays: 30, emailFactor: true },
+    posts: async (path, body, route) => {
+      posts.push({ path, body });
+      if (path === '/api/auth/login-email/code') {
+        if (!passed) return route.fulfill({ status: 403, json: { error: 'mfa_required', message: '2段階認証を登録しているため、ログイン用メールを変更する前に 2 段目の確認が必要です。' } });
+        return route.fulfill({ status: 202, json: { ok: true, challengeId: 'oc_' + '4'.repeat(32), expiresInSeconds: 600 } });
+      }
+      // The code for the second factor goes to the current address.
+      if (path === '/api/auth/mfa/verify/email') return route.fulfill({ json: { ok: true, emailHint: 'me****@example.invalid', expiresInSeconds: 600 } });
+      if (path === '/api/auth/mfa/verify') {
+        if ((body.factor as { code?: string }).code !== '13572468') return route.fulfill({ status: 401, json: { error: 'unauthenticated', message: '2段目が正しくありません。' } });
+        passed = true;
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (path === '/api/auth/login-email/confirm') return route.fulfill({ json: { loginEmail: 'member-new@example.invalid' } });
+      return route.fulfill({ status: 404, json: { error: 'not_found' } });
+    },
+  });
+  await page.goto('/#/settings/account');
+  const own = page.getByTestId('own-login-email');
+  await own.getByLabel('新しいメールアドレス').fill('member-new@example.invalid');
+  await own.getByLabel('パスワード（確認のため）').fill('synthetic-password-0001');
+  await own.getByRole('button', { name: '確認コードを送信' }).click();
+  await expect(own.getByRole('alert')).toContainText('2 段目の確認が必要です');
+  const step = own.getByTestId('own-login-email-second-factor');
+  await expect(step.getByRole('heading', { name: '2段階認証' })).toBeVisible();
+  await expect(own.getByRole('button', { name: '確認コードを送信' })).toBeDisabled();
+  await step.getByTestId('own-login-email-second-factor-email').click();
+  await expect(step.getByTestId('own-login-email-second-factor-email-sent')).toContainText('me****@example.invalid に確認コード（8 桁）を送信しました。');
+  await step.getByLabel('メールの確認コード（8 桁）').fill('13572468');
+  await step.getByRole('button', { name: '確かめる', exact: true }).click();
+  await expect(own.getByTestId('own-login-email-second-factor')).toHaveCount(0);
+  await expect(page.getByTestId('own-login-email-message')).toContainText('2 段目を確認しました');
+  // The same entry, sent again.
+  await expect(own.getByLabel('新しいメールアドレス')).toHaveValue('member-new@example.invalid');
+  await expect(own.getByLabel('パスワード（確認のため）')).toHaveValue('synthetic-password-0001');
+  await own.getByRole('button', { name: '確認コードを送信' }).click();
+  await expect(own.getByRole('status')).toContainText('member-new@example.invalid に確認コードを送信しました');
+  expect(posts.map((p) => p.path)).toEqual(['/api/auth/login-email/code', '/api/auth/mfa/verify/email', '/api/auth/mfa/verify', '/api/auth/login-email/code']);
+  expect(posts.at(-1)!.body).toEqual({ email: 'member-new@example.invalid', password: 'synthetic-password-0001' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 

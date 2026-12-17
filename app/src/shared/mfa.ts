@@ -1,7 +1,13 @@
-// The second factor of the Discord login (2026-12-12): passkeys first, an authenticator app (6 digits) as well, and
-// backup codes. Shapes shared by the server and the page.
+// The second factor of the Discord login (2026-12-12): passkeys first, an authenticator app (6 digits) as well, and a
+// code sent to the login e-mail when neither can be used (2026-12-17; it replaced the backup codes, of which those given
+// out before still work until used). Shapes shared by the server and the page.
 
-export type MfaFactorKind = 'passkey' | 'totp' | 'backup';
+/**
+ * 'email': a code sent to the login e-mail (2026-12-17), offered only to an account with a passkey or an authenticator
+ * app, a login e-mail and login by e-mail on, and never on a session that began with an e-mail code. 'backup': a backup
+ * code given out before 2026-12-17 (no new ones are made).
+ */
+export type MfaFactorKind = 'passkey' | 'totp' | 'email' | 'backup';
 
 /** A browser where the second factor was passed is not asked again for this many days (委員長 2026-12-12). */
 export const MFA_REMEMBER_DAYS = 30;
@@ -44,7 +50,16 @@ export interface PasskeyRegistrationJSON {
 }
 
 /** One second factor as the page sends it. */
-export type SecondFactorInput = { method: 'totp'; code: string } | { method: 'backup'; code: string } | { method: 'passkey'; credential: PasskeyAssertionJSON };
+export type SecondFactorInput = { method: 'totp'; code: string } | { method: 'email'; code: string } | { method: 'backup'; code: string } | { method: 'passkey'; credential: PasskeyAssertionJSON };
+
+/** POST /api/auth/mfa/login/email, /verify/email and /setup/email: the code went to the login e-mail (2026-12-17). */
+export interface MfaEmailCodeSent {
+  ok: true;
+  /** The address, partly hidden (as the first setup shows it). */
+  emailHint: string;
+  /** The code works this long (and only for the step it was sent for). */
+  expiresInSeconds: number;
+}
 
 /** POST /api/auth/login (and /api/auth/register) when the account asks for its second factor: no session yet. */
 export interface MfaLoginRequired {
@@ -57,6 +72,7 @@ export interface MfaStatusResponse {
   enrolled: boolean;
   totp: { createdAt: string } | null;
   passkeys: { id: string; label: string; createdAt: string; lastUsedAt: string | null; synced: boolean }[];
+  /** Backup codes given out before 2026-12-17 and not used yet (no new ones are made). */
   backupCodesLeft: number;
   backupCodesAt: string | null;
   enrolledAt: string | null;
@@ -66,6 +82,11 @@ export interface MfaStatusResponse {
   canEnroll: boolean;
   loginEmail: string | null;
   rememberDays: number;
+  /**
+   * A code to the login e-mail can pass the second factor on this session (2026-12-17): enrolled, a login e-mail, login
+   * by e-mail on, and the session did not begin with an e-mail code. Absent from older servers.
+   */
+  emailFactor?: boolean;
 }
 
 /** POST /api/auth/mfa/setup: the proof asked before the second factor can be changed. */
@@ -85,7 +106,7 @@ export interface MfaTotpBeginResponse {
   uri: string;
 }
 
-/** A factor was added: the backup codes when it was the first one (shown once), else null. */
+/** A factor was added. `backupCodes` is always null since 2026-12-17 (kept for the shape; no new codes are made). */
 export interface MfaAddedResponse {
   ok: true;
   backupCodes: string[] | null;

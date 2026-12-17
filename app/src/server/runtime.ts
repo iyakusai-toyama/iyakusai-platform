@@ -23,6 +23,23 @@ import { LineStore } from './line/store.js';
 import type { LineState } from './line/types.js';
 import { FileLoginPersistence, fileAuditSink, LoginService, memoryAuditSink, REFERENCE_STORE_ACK, type LoginServiceOptions } from './login/index.js';
 import { parseTaskBridge, SYNTHETIC_TASK_BRIDGE_JSON, type TaskIdentityBridge } from './tasks/bridge.js';
+import { addDemoLineExtras, addDemoStateExtras, createFullDemoSeedState, demoExtrasContext, FULL_DEMO_TASK_BRIDGE_JSON, tryDemoExtra } from './demo-extras/index.js';
+import { seedBulletinDemoExtras } from './demo-extras/board.js';
+import { seedCalendarDemoExtras } from './demo-extras/calendar.js';
+import { seedDayOfDemoExtras } from './demo-extras/dayof.js';
+import { seedDecisionsDemoExtras } from './demo-extras/decisions.js';
+import { seedTaskDemoExtras } from './demo-extras/tasks.js';
+import { addAssignmentsDemoExtras } from './demo-extras/assignments.js';
+import { openDemoBank } from './demo-extras/bank.js';
+import { addBooksDemoExtras } from './demo-extras/books.js';
+import { demoFeatureSettings } from './demo-extras/feature-settings.js';
+import { DEMO_MAIL_DIR, openDemoMailSend, type DemoMailSend } from './demo-extras/mail-send.js';
+import { DEMO_MINUTES_DIR, openDemoMinutes, type DemoMinutes } from './demo-extras/minutes.js';
+import { addAvailabilityDemoExtras } from './demo-extras/availability.js';
+import { addRentalDemoExtras } from './demo-extras/rental.js';
+import { addVaultDemoExtras } from './demo-extras/vault.js';
+import { demoAssistantRuntime } from './demo-extras/bot.js';
+import { addWatchDemoExtras } from './demo-extras/watch.js';
 import { TaskServiceClient, type TaskBackend } from './tasks/client.js';
 import { InProcessTaskBackend } from './tasks/in-process.js';
 import { AssistantServiceClient } from './assistant/client.js';
@@ -148,6 +165,12 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     existing = StateStore.load(config.dataFile);
   }
   const initial = existing ?? (await createSeedState(now));
+  // The demo's extra layer (2026-12-16, SMM_DEMO_DATA=full, src/server/demo-extras/): the persona with every permission
+  // and more synthetic data in every feature. Also put into a demo file kept from before (each part adds only what is
+  // not there yet). Off (basic, or any other mode): the demo as before.
+  const fullDemo = config.auth.mode === 'demo' && config.demoData === 'full';
+  const extrasAdded = fullDemo ? await addDemoStateExtras(initial, now) : false;
+  const extrasContext = demoExtrasContext(initial, now);
   /** Existing internal users (the live store once it exists); the identity registry is checked against them. */
   let currentUsers = (): readonly User[] => initial.users;
   if (config.auth.mode === 'trusted-proxy') {
@@ -218,7 +241,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // the provider itself when SMM_OIDC_DIR gives its keys (keys that cannot be used refuse the start).
     let oidc;
     try {
-      oidc = createOidcRuntime({ stateFile: d.stateFile, oidcDir: config.oidcDir, issuer: config.auth.publicOrigin, names });
+      oidc = createOidcRuntime({ stateFile: d.stateFile, oidcDir: config.oidcDir, issuer: config.auth.publicOrigin, names, sessionDays: d.sessionDays });
     } catch (err) {
       if (err instanceof ConfigError) refuse(err.message);
       throw err;
@@ -243,7 +266,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       };
     } else {
       try {
-        bridge = parseTaskBridge(config.tasks.bridgeText ?? SYNTHETIC_TASK_BRIDGE_JSON);
+        bridge = parseTaskBridge(config.tasks.bridgeText ?? (fullDemo ? FULL_DEMO_TASK_BRIDGE_JSON : SYNTHETIC_TASK_BRIDGE_JSON));
       } catch (err) {
         refuse(err instanceof ConfigError ? err.message : 'タスク本人対応表を検証できませんでした。');
       }
@@ -259,6 +282,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       const taskStore = new TaskFileStore(config.tasks.dataFile, 'タスクの保存ファイル');
       let service: TaskService;
       try {
+        // The demo's extra layer: the extra tasks, and 管理役 A (u-full's task user) in both committees.
+        if (fullDemo) await tryDemoExtra('タスク', () => seedTaskDemoExtras(taskStore, new Date(now)));
         service = await TaskService.open({ store: taskStore, seedIfMissing: !hosted });
       } catch (err) {
         if (err instanceof TaskAppError && err.code === 'LOAD_FAILED' && hosted) {
@@ -365,14 +390,20 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
 
   const store = new StateStore(initial, config.dataFile);
-  if (!existing) store.replace(store.current);
+  if (!existing || extrasAdded) store.replace(store.current);
   currentUsers = () => store.current.users;
 
   let line: LineRuntime | undefined;
   if (config.line.mode === 'mock') {
-    const lineStore = new LineStore(lineExisting ?? createLineSeedState(now, lineSeedOptions), config.line.dataFile);
-    if (!lineExisting) lineStore.replace(lineStore.current);
-    line = { store: lineStore, connector: new MockLinePushConnector(), seed: (at) => createLineSeedState(at, lineSeedOptions), inboundImages: new MockInboundImages(), reads: openLineReads(path.dirname(config.line.dataFile), now) };
+    // The demo's extra layer: u-full's grants and more conversations, in a fresh LINE state, one kept from before and
+    // the one the sample reset makes (each adds only what is not there yet).
+    const lineSeed = fullDemo
+      ? (at: string) => addDemoLineExtras(createLineSeedState(at, lineSeedOptions), store.current.users, at)
+      : (at: string) => createLineSeedState(at, lineSeedOptions);
+    const lineInitial = lineExisting ? (fullDemo ? addDemoLineExtras(lineExisting, store.current.users, now) : lineExisting) : lineSeed(now);
+    const lineStore = new LineStore(lineInitial, config.line.dataFile);
+    if (!lineExisting || fullDemo) lineStore.replace(lineStore.current);
+    line = { store: lineStore, connector: new MockLinePushConnector(), seed: lineSeed, inboundImages: new MockInboundImages(), reads: openLineReads(path.dirname(config.line.dataFile), now) };
   }
 
   let rental: RentalRuntime | null = null;
@@ -384,6 +415,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       refuse('物品の保存先（SMM_RENTAL_DATA_DIR）を開けないか、試用データと本番データが同じ保存先にあります。');
     }
     if (config.rental.demo) seedRentalDemo(rentalStore);
+    if (config.rental.demo && fullDemo) await tryDemoExtra('物品貸出', () => addRentalDemoExtras(rentalStore, extrasContext));
     rental = { store: rentalStore, itemOrigin: config.rental.itemOrigin, webDir: config.rental.webDir, driveSyncKey: config.rental.driveSyncKey, allMembersAdmin: config.rental.allMembersAdmin };
   }
 
@@ -409,6 +441,21 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('機能の設定（feature-settings.json）を読み込めないため、設定ファイルの値で動きます。ほかの機能は動きます。');
       featureSettings = null;
     }
+  }
+  // The demo's minutes (2026-12-16, its full data only, demo-extras/minutes.ts): demo-minutes/ beside the demo data file,
+  // with a mock worker in this process (fixed synthetic text, nothing goes out). Not opened: the demo without minutes.
+  let demoMinutes = null as DemoMinutes | null;
+  if (fullDemo) {
+    await tryDemoExtra('議事録', () => {
+      demoMinutes = openDemoMinutes(path.join(path.dirname(config.dataFile), DEMO_MINUTES_DIR), now);
+    });
+  }
+  // The demo's extra layer: 機能の設定 with the demo's own first values, beside the demo data. Of what is saved there, only
+  // the days the recordings are kept apply (to the demo's minutes); the rest changes nothing (the official LINE is the mock).
+  if (fullDemo && !featureSettings) {
+    await tryDemoExtra('機能の設定', () => {
+      featureSettings = demoFeatureSettings(path.dirname(config.dataFile), demoMinutes?.store ?? null);
+    });
   }
 
   // Committee mailbox (Discord login): its own SQLite file and attachment folder, created on first start.
@@ -438,6 +485,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('決定事項の保存ファイル（decisions.sqlite3）を開けないか、形式が正しくないため、決定事項だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
     }
     if (decisions && config.auth.mode === 'demo') seedDecisionsDemo(decisions, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
+    if (decisions && fullDemo) await tryDemoExtra('決定事項', () => seedDecisionsDemoExtras(decisions!, extrasContext));
   }
 
   // Committee calendar (2026-11-03): its own SQLite file in the mail folder (Discord login, the production backup covers it),
@@ -451,6 +499,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     try {
       const store = new CalendarStore(calendarDir);
       if (config.auth.mode === 'demo') seedCalendarDemo(store, now);
+      if (fullDemo) await tryDemoExtra('カレンダー', () => seedCalendarDemoExtras(store, extrasContext));
       calendar = { store, icalEnabled: config.calendar.ical };
     } catch {
       calendar = null;
@@ -467,6 +516,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       if (config.mailbox) refuse('当日の連絡板の保存先（受信箱の保存先）を開けないか、保存ファイルの形式が正しくありません。ファイルは変更していません。');
     }
     if (dayof && config.auth.mode === 'demo') seedDayOfDemo(dayof, decisions, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
+    if (dayof && fullDemo) await tryDemoExtra('当日の連絡板', () => seedDayOfDemoExtras(dayof!, extrasContext));
   }
 
   // Notice board (2026-11-11): bulletin.sqlite3 beside the decision register (the mail folder in production, so its backup
@@ -480,6 +530,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('掲示板の保存ファイル（bulletin.sqlite3）を開けないか、形式が正しくないため、掲示板だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
     }
     if (bulletin && config.auth.mode === 'demo') seedBulletinDemo(bulletin, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
+    if (bulletin && fullDemo) await tryDemoExtra('掲示板', () => seedBulletinDemoExtras(bulletin!, extrasContext));
   }
 
   // ログ tab's past chat logs (2026-12-08): imported once into archives/gchat beside the notice board (the mail folder in
@@ -506,6 +557,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   if (decisionsDir) {
     try {
       assignments = new AssignmentsStore(decisionsDir);
+      // The demo's extra layer: a synthetic organisation of this year (before it, the demo starts empty).
+      if (fullDemo) await tryDemoExtra('部署の割り振り', () => addAssignmentsDemoExtras(assignments!, extrasContext));
     } catch {
       console.error('部署の割り振りの保存ファイル（assignments.sqlite3）を開けないか、形式が正しくないため、部署の割り振りだけを止めました。ファイルは変更していません。ほかの機能は動きます。');
     }
@@ -528,6 +581,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
         const others = initial.users.filter((u) => !u.canManageAccess && !u.disabled && !u.roleLabel.includes('臨時')).map((u) => u.id);
         const department = initial.users.find((u) => !u.canManageAccess && !u.disabled && !u.roleLabel.includes('・') && !u.roleLabel.includes('臨時'))?.roleLabel ?? null;
         seedVaultDemo(vaultStore, cipher, { admin, others, department }, now);
+        if (fullDemo) await tryDemoExtra('パスワード帳', () => addVaultDemoExtras(vaultStore, cipher, extrasContext));
       }
     } catch {
       console.error('パスワード帳の保存ファイル（vault.sqlite3）を開けないか、形式が正しくないため、パスワード帳だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
@@ -567,6 +621,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
         ? { store: availabilityStore, source: new GoogleFreeBusy(google.key), serviceAccount: google.key.clientEmail, refreshMinutes: google.refreshMinutes, horizonDays: google.horizonDays }
         : { store: availabilityStore, source: new DemoFreeBusy(), serviceAccount: 'iyakusai-demo@demo-project.iam.gserviceaccount.com', refreshMinutes: 15, horizonDays: 42 };
       if (!google) seedAvailabilityDemo(availabilityStore, initial.users.filter((u) => !u.disabled && !u.roleLabel.includes('臨時')), now);
+      if (!google && fullDemo) await tryDemoExtra('スケジュールの共有', () => addAvailabilityDemoExtras(availabilityStore, extrasContext));
       features?.started('availability');
     } catch {
       console.error('空き具合の保存ファイル（availability.sqlite3）を開けないか、形式が正しくないため、空き具合だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
@@ -578,6 +633,19 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   // Contacts, organizations and payments on synthetic data next to the demo data file (2026-11-03); null if they cannot be opened.
   // SMM_DEMO_BOOKS_VERSION=2: the demo's books after the switch to the single-entry book (the screens of 版 '2').
   const demoBooks = config.auth.mode === 'demo' ? openDemoBooks(path.dirname(config.dataFile), initial.users, now, { bookVersion: process.env.SMM_DEMO_BOOKS_VERSION === '2' ? '2' : '1' }) : null;
+  // The demo's extra layer: u-full's accounting permissions, contacts, organisations, invoices, the books and claims.
+  if (demoBooks && fullDemo) await tryDemoExtra('会計', () => addBooksDemoExtras(demoBooks, extrasContext));
+  // The demo's extra layer: 銀行の連携 with a mock bank in this process (demo-extras/bank.ts), its files in demo-bank/.
+  if (demoBooks && fullDemo) await tryDemoExtra('銀行の連携', () => (demoBooks.bank = openDemoBank(path.dirname(config.dataFile), now)));
+  // The demo's sending (2026-12-16, its full data only, demo-extras/mail-send.ts): demo-mail/ beside the demo data file.
+  // Nothing goes out (模擬送信): a sent mail is only recorded in the demo's 送信箱. Not opened: the demo without it.
+  let demoMail = null as DemoMailSend | null;
+  if (fullDemo) {
+    const people = { lookup: (userId: string) => store.current.users.find((u) => u.id === userId), list: () => store.current.users.filter((u) => !u.disabled) };
+    await tryDemoExtra('メールの送信', async () => {
+      demoMail = await openDemoMailSend(path.join(path.dirname(config.dataFile), DEMO_MAIL_DIR), people, now);
+    });
+  }
 
   // Year rollover (2026-11-04): rollover.sqlite3 in the mail folder (Discord login; the backup covers it), or beside the
   // demo data file (the demo has no committee mailbox). The demo's rollover uses the demo books' organizations ledger
@@ -605,10 +673,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
 
   // Bot tab: the Bot host's signed assistant API, on the task API's host and key, with the same identity bridge.
+  // The demo with its full data (2026-12-16) answers from a mock Bot host in this process instead (demo-extras/bot.ts:
+  // synthetic answers, no AI, nothing sent anywhere). Every other mode and the basic demo are unchanged.
   const assistant: AssistantRuntime | null =
     config.assistant.mode === 'on' && tasks
       ? { client: new AssistantServiceClient({ baseUrl: config.assistant.serviceUrl, key: config.assistant.key }), bridge: tasks.bridge }
-      : null;
+      : fullDemo && tasks
+        ? demoAssistantRuntime({ now, bridge: tasks.bridge, people: () => store.current.users })
+        : null;
 
   // The server's state (2026-11-21, 設定 › サーバーの状態): the disks of the data folders and of the backups
   // (ops/backup.ts writes to BACKUP_OUT_DIR or /backups); a path that does not exist here is left out.
@@ -641,6 +713,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     updateLink: publicOrigin ? `${publicOrigin}/#/settings/update` : null,
     claudeTokenLink: publicOrigin ? `${publicOrigin}/#/settings/claude` : null,
   });
+  // The demo's extra layer: a few synthetic outside deadlines (domain, certificates, contracts) in the watch's own store.
+  if (fullDemo) await tryDemoExtra('期限と見張り', () => addWatchDemoExtras(watch.deadlines, extrasContext));
   // 設定 › システムの更新 (2026-12-11): the folder the host's updater prepares (~/app/state/updates/ on the host, under
   // the /data mount, so the compose file does not change). Never created here: without it the screen says so.
   // ログ › システムの更新 (2026-12-12): the record of changes the host's tool places (update-log.json) and the button's runs
@@ -667,6 +741,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
 
   const app = await buildApp({
     store,
+    // The demo's full data: the reset keeps its extra layer, and the Webサイト tab answers with synthetic roles.
+    ...(fullDemo ? { reseed: createFullDemoSeedState, demoSite: true } : {}),
     staticDir: config.staticDir,
     gatchanDir: config.gatchanDir,
     envelopeDir: config.envelopeDir,
@@ -687,6 +763,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     botDatasourceKey: config.botDatasourceKey,
     decisions,
     demoBooks,
+    demoMail,
+    demoMinutes,
     dayof,
     bulletin,
     archives,
@@ -715,6 +793,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     const opened = assignments;
     app.addHook('onClose', async () => opened.close());
   }
+  if (demoMail) {
+    const opened = demoMail;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (demoMinutes) {
+    const opened = demoMinutes;
+    app.addHook('onClose', async () => opened.close());
+  }
   if (push) {
     const opened = push.store;
     app.addHook('onClose', async () => opened.close());
@@ -741,6 +827,12 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       opened.store.close();
       opened.organizations?.close();
     });
+  }
+  // The rental's SQLite file too (2026-12-16): the demo's full data opens the rental by default, and a file left open
+  // keeps Windows from removing the demo's folder after app.close().
+  if (rental) {
+    const opened = rental.store;
+    app.addHook('onClose', async () => opened.close());
   }
   return { app, account, hosted };
 }

@@ -35,7 +35,7 @@ test('asks for the password and the second factor when they are old, then goes o
   const posts: string[] = [];
   await page.route('**/landed**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>landed</title><p>サイトに戻りました</p>' }));
   await serve(page, {
-    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: 'editor', refused: null, needsPassword: !password, needsMfa: !mfa, windowMinutes: 60, expiresInSeconds: 500 }),
+    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: 'editor', refused: null, needsPassword: !password, needsMfa: !mfa, windowMinutes: 60, sessionWindow: false, expiresInSeconds: 500 }),
     posts: (path, body, route) => {
       posts.push(path);
       if (path === '/api/auth/reauth') {
@@ -75,7 +75,7 @@ test('says why a member cannot go in, and sends them back', async ({ page, baseU
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.route('**/landed**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>landed</title><p>拒否で戻りました</p>' }));
   await serve(page, {
-    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: null, refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60, expiresInSeconds: 500 }),
+    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: null, refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60, sessionWindow: false, expiresInSeconds: 500 }),
     posts: (path, _body, route) => (path === '/api/oidc/request/deny' ? route.fulfill({ json: { redirect: `${baseURL}/landed?error=access_denied` } }) : route.fulfill({ status: 404, json: {} })),
   });
   await page.goto(`/oidc/consent#${REQUEST}`);
@@ -88,4 +88,60 @@ test('shows an unregistered redirect URI on its own page', async ({ page }) => {
   await serve(page, { view: () => ({}), posts: (_p, _b, route) => route.fulfill({ status: 404, json: {} }) });
   await page.goto('/oidc/consent#error=bad_redirect_uri');
   await expect(page.getByRole('alert')).toContainText('偽のサイトから来たおそれ');
+});
+
+test("a master marks a site as the committee's own and gives its 開く URL; a site without roles has neither (2026-12-13)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const puts: Record<string, unknown>[] = [];
+  const LAUNCH = 'https://cms.example.invalid/editor/login.html#external=start';
+  let client: Record<string, unknown> = { id: 'cms', name: '合成のサイトの編集', redirectUris: ['https://cms.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'admin', editor: 'editor', writer: 'writer' }, enabled: true, skipConsent: false, launchUrl: null, updatedAt: '2026-12-13T00:00:00.000Z', updatedByName: '合成 委員長', secretReady: true };
+  let version = 1;
+  const list = () => ({ version, issuer: 'https://app.example.invalid', discovery: 'https://app.example.invalid/.well-known/openid-configuration', clients: [client] });
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/session') return route.fulfill({ json: { ...session, user: { ...session.user, canManageAccess: true } } });
+    if (path === '/api/oidc/clients' && request.method() === 'GET') return route.fulfill({ json: list() });
+    if (path === '/api/oidc/clients/cms' && request.method() === 'PUT') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      delete body.expectedVersion;
+      puts.push(body);
+      client = { ...client, ...body };
+      version += 1;
+      return route.fulfill({ json: list() });
+    }
+    return route.fulfill({ status: 404, json: { error: 'not_found', message: 'API が見つかりません。' } });
+  });
+  await page.goto('/#/settings/oidc');
+  const panel = page.getByTestId('oidc-clients');
+  await panel.getByRole('button', { name: '編集' }).click();
+  const form = page.getByTestId('oidc-client-form');
+  await form.getByLabel('同意の画面を出さない（委員会のサイト）').check();
+  const url = form.getByLabel('開く URL（任意。https）');
+  await url.fill('http://cms.example.invalid/');
+  await expect(form.getByText('開く URL は https:// の URL にしてください。')).toBeVisible();
+  await expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
+  await url.fill(LAUNCH);
+  await expect(form.getByText('［合成のサイトの編集を開く］ボタンが出ます', { exact: false })).toBeVisible();
+  // The public site's address (2026-12-16): the tab's ［サイトを見る］.
+  const site = form.getByLabel('公開サイトのアドレス（任意。https）');
+  await site.fill('https://site.example.invalid/#top');
+  await expect(form.getByText('サイトのアドレスに # 以降は入れられません。')).toBeVisible();
+  await expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
+  await site.fill('https://site.example.invalid/');
+  await form.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('合成のサイトの編集 を保存しました。')).toBeVisible();
+  expect(puts[0]).toMatchObject({ skipConsent: true, launchUrl: LAUNCH, siteUrl: 'https://site.example.invalid/' });
+  await expect(panel.getByTestId('oidc-client-row')).toContainText('同意の画面：条件がそろえば出さない（委員会のサイト）');
+  await expect(panel.getByTestId('oidc-client-row')).toContainText(`開く URL：${LAUNCH}`);
+  await expect(panel.getByTestId('oidc-client-row')).toContainText('公開サイト：https://site.example.invalid/');
+  // Without the website's role, both leave the form and are not sent.
+  await panel.getByRole('button', { name: '編集' }).click();
+  await form.getByLabel('役割の出し方').selectOption('none');
+  await expect(form.getByLabel('同意の画面を出さない（委員会のサイト）')).toHaveCount(0);
+  await expect(form.getByLabel('開く URL（任意。https）')).toHaveCount(0);
+  await expect(form.getByLabel('公開サイトのアドレス（任意。https）')).toHaveCount(0);
+  await form.getByRole('button', { name: '保存' }).click();
+  await expect.poll(() => puts.length).toBe(2);
+  expect(puts[1]).toMatchObject({ roles: 'none', skipConsent: false, launchUrl: null, siteUrl: null });
 });

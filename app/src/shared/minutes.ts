@@ -272,6 +272,11 @@ export interface MinutesMeta {
   audioRetentionDays: number;
   maxAudioBytes: number;
   consentText: string;
+  /**
+   * The demo's mock minutes (2026-12-16, its full data): the transcripts and drafts are fixed synthetic text, nothing
+   * goes out. Absent elsewhere.
+   */
+  mock?: true;
 }
 
 /**

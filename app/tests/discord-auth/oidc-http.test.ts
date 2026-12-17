@@ -9,7 +9,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { createOidcRuntime } from '../../src/server/oidc/runtime.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { makeSetters } from './helpers.js';
-import { basic, CHAIR, freshMember, MEMBER, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
+import { asInput, basic, CHAIR, freshMember, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
 // The provider over HTTP on loopback (2026-12-12): the public parts, the consent page's calls, the token endpoint through
 // the gate without a browser Origin, and who may register clients and give the website's roles. Synthetic data only.
@@ -23,8 +23,10 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function build(options: { provider?: boolean } = {}) {
+async function build(options: { provider?: boolean; prepare?: (w: Awaited<ReturnType<typeof world>>) => void } = {}) {
   const w = await world();
+  // Before the runtime reads the registry and the roles (once, at its start).
+  options.prepare?.(w);
   const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-oidc-http-'));
   dirs.push(w.dir, w.stateDir, dir);
   writeFileSync(path.join(dir, 'names.json'), JSON.stringify({ version: 1, names: { [MEMBER]: '合成 太郎', [CHAIR]: '合成 委員長' } }));
@@ -44,7 +46,7 @@ async function build(options: { provider?: boolean } = {}) {
   return { w, oidc };
 }
 
-async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body?: unknown; form?: string; cookie?: string; browser?: boolean; authorization?: string } = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body?: unknown; form?: string; cookie?: string; browser?: boolean; authorization?: string; headers?: Record<string, string> } = {}) {
   const browser = options.browser !== false;
   const res = await app.inject({
     method,
@@ -56,6 +58,7 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, options: { body
       ...(options.form !== undefined ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
       ...(options.cookie ? { cookie: options.cookie } : {}),
       ...(options.authorization ? { authorization: options.authorization } : {}),
+      ...(options.headers ?? {}),
     },
     ...(options.body !== undefined ? { payload: JSON.stringify(options.body) } : options.form !== undefined ? { payload: options.form } : {}),
   });
@@ -146,12 +149,149 @@ describe('the sign-in provider over HTTP', () => {
     const chair = `__Host-iy_session=${(await w.ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
     const list = await call('GET', '/api/oidc/clients', { cookie: chair });
     expect(list.json).toMatchObject({ issuer: null, clients: [expect.objectContaining({ id: 'cms', secretReady: false }), expect.objectContaining({ id: 'other' })] });
-    const body = { name: '試験', redirectUris: ['http://evil.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, expectedVersion: list.json.version };
+    const body = { name: '試験', redirectUris: ['http://evil.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, skipConsent: false, launchUrl: null, expectedVersion: list.json.version };
     expect((await call('PUT', '/api/oidc/clients/new-one', { cookie: chair, body })).status).toBe(422);
     expect((await call('PUT', '/api/oidc/clients/new-one', { cookie: chair, body: { ...body, roleClaim: 'sub', redirectUris: ['https://x.example.invalid/cb'] } })).status).toBe(422);
     const saved = await call('PUT', '/api/oidc/clients/new-one', { cookie: chair, body: { ...body, redirectUris: ['https://x.example.invalid/cb'] } });
     expect(saved.status).toBe(200);
     expect((await call('PUT', '/api/oidc/clients/new-one', { cookie: chair, body: { ...body, redirectUris: ['https://x.example.invalid/cb'] } })).status).toBe(409);
     expect((await call('POST', '/api/oidc/clients/new-one/delete', { cookie: chair, body: { expectedVersion: saved.json.version } })).status).toBe(200);
+  });
+});
+
+describe("the committee's own site over HTTP (2026-12-13)", () => {
+  const consentPage = /^\/oidc\/consent#oa_[a-f0-9]{32}$/;
+
+  it('sends a member signed in here straight back with a code, records it, and keeps the page otherwise', async () => {
+    const { w } = await build({
+      prepare: (w) => {
+        ownSite(w);
+        w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+      },
+    });
+    const fresh = await freshMember(w);
+    const session = `__Host-iy_session=${fresh.sessionToken}`;
+    const { verifier, challenge } = pkce();
+    const q = new URLSearchParams({ response_type: 'code', client_id: 'cms', redirect_uri: REDIRECT, scope: 'openid', state: 's1', nonce: 'n1', code_challenge: challenge, code_challenge_method: 'S256', max_age: '3600' });
+    // The browser's own navigation to the page (what a top-level redirect sends).
+    const navigation = { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'same-site' };
+    const straight = await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: navigation });
+    expect(straight.status).toBe(302);
+    expect(straight.headers['cache-control']).toBe('no-store');
+    // No request kept for a page: no cookie of a request.
+    expect(straight.headers['set-cookie']).toBeUndefined();
+    const back = new URL(String(straight.headers.location));
+    expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+    expect(back.searchParams.get('state')).toBe('s1');
+    expect(back.searchParams.get('iss')).toBe(ORIGIN);
+    expect(w.ctx.audit.recent(0, 500).find((e) => e.kind === 'oidc_ok')).toMatchObject({ account: 'iy-00000002', site: 'cms', reason: 'consent_skipped' });
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier }).toString();
+    const token = await call('POST', '/oidc/token', { form, browser: false, authorization: basic('cms', secretOf(w.dir, 'cms')) });
+    expect(token.status).toBe(200);
+    expect(readJwt(token.json.id_token, (await call('GET', '/oidc/jwks')).json).payload).toMatchObject({ aud: 'cms', nonce: 'n1', roles: ['editor'] });
+
+    // Signed out, a session that ended, or a prompt from the site: the consent page as before.
+    expect((await call('GET', `/oidc/authorize?${q}`, { headers: navigation })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${'x'.repeat(43)}`, headers: navigation })).headers.location).toMatch(consentPage);
+    for (const prompt of ['login', '']) {
+      const asked = new URLSearchParams(q);
+      asked.set('prompt', prompt);
+      expect((await call('GET', `/oidc/authorize?${asked}`, { cookie: session, headers: navigation })).headers.location).toMatch(consentPage);
+    }
+    // Not the browser's own navigation (a frame, a fetch), or a browser that does not say: the page.
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-fetch-dest': 'iframe' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session })).headers.location).toMatch(consentPage);
+    // A prefetch or prerender the member never asked for: the page.
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-purpose': 'prefetch;prerender' } })).headers.location).toMatch(consentPage);
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, purpose: 'prefetch' } })).headers.location).toMatch(consentPage);
+    // Past 60 minutes: the page for this site's max_age=3600; without a max_age, straight back (the window is the
+    // sign-in, 委員長 2026-12-17).
+    w.ctx.clock.now += 61 * 60_000;
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: navigation })).headers.location).toMatch(consentPage);
+    const noMaxAge = new URLSearchParams(q);
+    noMaxAge.delete('max_age');
+    const later = await call('GET', `/oidc/authorize?${noMaxAge}`, { cookie: session, headers: navigation });
+    expect(later.status).toBe(302);
+    expect(String(later.headers.location).startsWith(`${REDIRECT}?`)).toBe(true);
+    expect(w.ctx.audit.recent(0, 500).filter((e) => e.kind === 'oidc_ok')).toHaveLength(2);
+  });
+
+  it('never reads the sign-in for a client that shows the page', async () => {
+    const { w } = await build({ prepare: (w) => w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0) });
+    const fresh = await freshMember(w);
+    const { challenge } = pkce();
+    const q = new URLSearchParams({ response_type: 'code', client_id: 'cms', redirect_uri: REDIRECT, scope: 'openid', state: 's', nonce: 'n', code_challenge: challenge, code_challenge_method: 'S256' });
+    expect((await call('GET', `/oidc/authorize?${q}`, { cookie: `__Host-iy_session=${fresh.sessionToken}`, headers: { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } })).headers.location).toMatch(consentPage);
+  });
+
+  it('lists the sites to open for a member with the role, and none for the others or while the provider is off; says the role, the second factor and the ways on', async () => {
+    const { w } = await build({
+      prepare: (w) => {
+        ownSite(w, { skipConsent: false });
+        // A site whose secret is not in place yet: no button (it could not finish the sign-in).
+        w.clients.save({ id: 'no-secret', name: '秘密の無いサイト', redirectUris: ['https://n.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, skipConsent: false, launchUrl: 'https://n.example.invalid/' }, CHAIR, 'now', w.clients.current().version);
+        w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+      },
+    });
+    const member = `__Host-iy_session=${w.member.sessionToken}`;
+    expect((await call('GET', '/api/oidc/launchers')).status).toBe(401);
+    const listed = await call('GET', '/api/oidc/launchers', { cookie: member });
+    expect(listed.headers['cache-control']).toBe('no-store');
+    // The tab (2026-12-16): a writer without a second factor, neither giving roles nor registering sites.
+    expect(listed.json).toEqual({ launchers: [{ id: 'cms', name: 'サイトの編集', url: LAUNCH, siteUrl: null }], role: 'writer', mfaEnrolled: false, manageRoles: false, registerSites: false });
+    // With a second factor, the same member is told so.
+    const fresh = await freshMember(w);
+    expect((await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${fresh.sessionToken}` })).json).toMatchObject({ role: 'writer', mfaEnrolled: true });
+    // The chair: no role and no site, but the master gives roles and registers sites (the tab is there for them).
+    const chair = `__Host-iy_session=${(await w.ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    expect((await call('GET', '/api/oidc/launchers', { cookie: chair })).json).toEqual({ launchers: [], role: null, mfaEnrolled: false, manageRoles: true, registerSites: true });
+    await app.close();
+    const off = await build({
+      provider: false,
+      prepare: (w) => {
+        ownSite(w);
+        w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+      },
+    });
+    // The role is still said while the provider is off: the tab says there is no site to open yet.
+    expect((await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${off.w.member.sessionToken}` })).json).toMatchObject({ launchers: [], role: 'writer' });
+  });
+
+  it('gives the site\'s public address with its button (2026-12-16)', async () => {
+    const { w } = await build({
+      prepare: (w) => {
+        const cms = w.clients.current().clients.find((c) => c.id === 'cms')!;
+        w.clients.save({ ...asInput(cms), skipConsent: true, launchUrl: LAUNCH, siteUrl: 'https://site.example.invalid/' }, CHAIR, 'now', w.clients.current().version);
+        w.siteRoles.set(MEMBER, 'editor', CHAIR, 'now', 0);
+      },
+    });
+    const listed = await call('GET', '/api/oidc/launchers', { cookie: `__Host-iy_session=${w.member.sessionToken}` });
+    expect(listed.json.launchers).toEqual([{ id: 'cms', name: 'サイトの編集', url: LAUNCH, siteUrl: 'https://site.example.invalid/' }]);
+  });
+
+  it('saves and lists both parts for a master, and refuses them on a client without roles', async () => {
+    const { w } = await build();
+    const chair = `__Host-iy_session=${(await w.ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const list = await call('GET', '/api/oidc/clients', { cookie: chair });
+    expect(list.json.clients.find((c: { id: string }) => c.id === 'cms')).toMatchObject({ skipConsent: false, launchUrl: null });
+    const body = { name: '合成のサイト', redirectUris: ['https://x.example.invalid/cb'], roles: 'site', roleClaim: 'roles', roleValues: { admin: 'a', editor: 'e', writer: 'w' }, enabled: true, skipConsent: true, launchUrl: LAUNCH, expectedVersion: list.json.version };
+    const older: Record<string, unknown> = { ...body };
+    delete older.skipConsent;
+    delete older.launchUrl;
+    // An older screen that sends neither: refused, never saved as "the page every time" by mistake.
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: older })).status).toBe(400);
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, roles: 'none' } })).status).toBe(422);
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, launchUrl: 'http://cms.example.invalid/' } })).status).toBe(422);
+    const saved = await call('PUT', '/api/oidc/clients/own', { cookie: chair, body });
+    expect(saved.status).toBe(200);
+    expect(saved.json.clients.find((c: { id: string }) => c.id === 'own')).toMatchObject({ skipConsent: true, launchUrl: LAUNCH, siteUrl: null });
+    // The public address (2026-12-16): optional, https only, and only with roles.
+    const version = saved.json.version as number;
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, siteUrl: 'http://site.example.invalid/', expectedVersion: version } })).status).toBe(422);
+    expect((await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, roles: 'none', skipConsent: false, launchUrl: null, siteUrl: 'https://site.example.invalid/', expectedVersion: version } })).status).toBe(422);
+    const withSite = await call('PUT', '/api/oidc/clients/own', { cookie: chair, body: { ...body, siteUrl: 'https://site.example.invalid/', expectedVersion: version } });
+    expect(withSite.status).toBe(200);
+    expect(withSite.json.clients.find((c: { id: string }) => c.id === 'own')).toMatchObject({ siteUrl: 'https://site.example.invalid/' });
   });
 });

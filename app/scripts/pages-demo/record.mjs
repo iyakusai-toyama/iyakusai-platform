@@ -22,7 +22,10 @@ const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 // 画面の中のリンク（#/ で始まるもの）と応答の中の ID からも行き先を足す。
 const BOOKS_SECTIONS = ['todo', 'claims', 'ledger', 'reports', 'payments', 'yayoi', 'settings'];
 const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'candidates', 'minutes'];
-const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'features', 'dayof', 'login', 'bank', 'rollover', 'directory'];
+// The demo's full data (2026-12-16) opens 機能の設定・部署の割り振り・期限と見張り・Webサイトの役割 and the bank in the demo too.
+// The demo's minutes (2026-12-16): the meetings it starts with (DEMO_MINUTES_IDS in src/server/demo-extras/minutes.ts).
+const DEMO_MINUTES_IDS = ['mt_d0d0000000000001', 'mt_d0d0000000000002', 'mt_d0d0000000000003', 'mt_d0d0000000000004', 'mt_d0d0000000000005', 'mt_d0d0000000000006'];
+const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'features', 'featureconfig', 'assignments', 'dayof', 'login', 'system', 'watch', 'bank', 'rollover', 'directory'];
 const SEED_ROUTES = [
   '#/home',
   '#/board',
@@ -43,10 +46,15 @@ const SEED_ROUTES = [
   '#/decisions',
   '#/decisions?new=1',
   '#/vault',
+  // Webサイト (2026-12-16): the demo's full data answers the tab with synthetic roles.
+  '#/site',
   '#/print',
   '#/books',
   ...BOOKS_SECTIONS.map((s) => `#/books/${s}`),
   ...BOT_SECTIONS.map((s) => `#/bot/${s}`),
+  // 議事録（2026-12-16、全データのデモの模擬）: 最初から入っている会議の画面。応答の中の ID からも行き先になるが、
+  // 巡回の上限より先に回るよう起点にも置く。
+  ...DEMO_MINUTES_IDS.map((id) => `#/bot/minutes?job=${id}`),
   // ログ (2026-12-08): the Bot's requests and the demo's synthetic chat logs (a picture is an <img>, not a fetch: not recorded).
   '#/logs',
   '#/logs/gchat',
@@ -231,17 +239,19 @@ async function recordPersona(browser, origin, persona, maxVisits) {
   let session = null;
   const pending = [];
 
-  const isApi = (url) => url.startsWith(`${origin}/api/`);
+  // 議事録の録音（<audio> が読む、2026-12-16）は window.fetch を通らないので、公開デモでは返せない。数えず、録らない
+  // （録っても数 MB ふくらむだけ）。
+  const isApi = (req) => req.url().startsWith(`${origin}/api/`) && req.resourceType() !== 'media';
   page.on('request', (req) => {
-    if (isApi(req.url())) state.inflight += 1;
+    if (isApi(req)) state.inflight += 1;
   });
   const done = (req) => {
-    if (isApi(req.url())) state.inflight = Math.max(0, state.inflight - 1);
+    if (isApi(req)) state.inflight = Math.max(0, state.inflight - 1);
   };
   page.on('requestfailed', done);
   page.on('response', (res) => {
     const req = res.request();
-    if (!isApi(req.url())) return;
+    if (!isApi(req)) return;
     const task = (async () => {
       const url = new URL(req.url());
       const entry = await captureResponse(res);

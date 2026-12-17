@@ -3,7 +3,7 @@ import type { TaskMember, TaskView } from '../../../shared/tasks';
 import type { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AssigneeSelect, assigneeText, deadlineInfo, failureText, StatusChip } from './common';
-import { FREE_LEAD_LIMIT, PEOPLE_SORT_LABELS, peopleListState, personLoads, personTasks, sortPeople, unassignedTasks, type PeopleSort, type PersonLoad } from './people';
+import { FREE_LEAD_LIMIT, PEOPLE_SORT_LABELS, peopleListState, personLoads, personTasks, sortPeople, unassignedTasks, type PeopleSort, type PersonLoad, type PersonTaskLists } from './people';
 import './people.css';
 
 // The people view of the tasks list (人ごと, 2026-11-03). It shows the list the parent has already loaded and
@@ -26,6 +26,8 @@ export interface PeopleViewProps {
   userId: string | null;
   /** Editors and officers may assign; the Task service refuses anyone else anyway. */
   editable: boolean;
+  /** The Task service keeps RACI (2026-12-14): also count approve, consult and inform. */
+  raci?: boolean;
   onOpen: (taskId: string) => void;
   /** Resolves once the change is saved; rejects with the failure, which the row shows. */
   onAssign: (task: TaskView, assigneeId: string) => Promise<void>;
@@ -33,7 +35,7 @@ export interface PeopleViewProps {
 
 const SORTS = Object.keys(PEOPLE_SORT_LABELS) as PeopleSort[];
 
-export function PeopleView({ scoped, whole, multi, members, today, userId, editable, onOpen, onAssign }: PeopleViewProps) {
+export function PeopleView({ scoped, whole, multi, members, today, userId, editable, raci = false, onOpen, onAssign }: PeopleViewProps) {
   const [sort, setSort] = useState<PeopleSort>('load-desc');
   const [focus, setFocus] = useState<Focus>({ kind: 'people' });
   const roster = useMemo(() => members.data ?? [], [members.data]);
@@ -91,7 +93,7 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
 
   if (focus.kind === 'person') {
     const person = people.find((p) => p.id === focus.id);
-    if (person) return <PersonTasks person={person} tasks={personTasks(scoped, person.id)} today={today} onBack={() => setFocus({ kind: 'people' })} onOpen={onOpen} />;
+    if (person) return <PersonTasks person={person} tasks={personTasks(scoped, person.id)} raci={raci} today={today} onBack={() => setFocus({ kind: 'people' })} onOpen={onOpen} />;
   }
 
   const sorted = sortPeople(people, sort);
@@ -114,7 +116,7 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
         </label>
       </div>
       <p className="people-note">
-        持ちは、未完了の主担当と副担当の合計です。「手が空いていそう」は、{multi ? '全部局で' : 'この委員会の中で'}未完了の主担当が {FREE_LEAD_LIMIT} 件以下の編集者・管理者に出す目安です。
+        持ちは、未完了の主担当と副担当の合計です{raci ? '（承認・相談・報告は持ちに入れません）' : ''}。「手が空いていそう」は、{multi ? '全部局で' : 'この委員会の中で'}未完了の主担当が {FREE_LEAD_LIMIT} 件以下の編集者・管理者に出す目安です。
       </p>
       <LoadStatus loader={members} what="委員の名簿" />
       {listState === 'empty' && <p className="empty">名簿に委員がいません。</p>}
@@ -139,6 +141,13 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
                   <span>保留 <strong>{p.blocked}</strong></span>
                   <span className={p.overdue > 0 ? 'count-overdue' : undefined}>期限超過 <strong>{p.overdue}</strong></span>
                   <span>7日以内 <strong>{p.week}</strong></span>
+                  {raci && (
+                    <>
+                      <span>承認 <strong>{p.accountable}</strong></span>
+                      <span>相談 <strong>{p.consulted}</strong></span>
+                      <span>報告 <strong>{p.informed}</strong></span>
+                    </>
+                  )}
                 </span>
               </button>
             </li>
@@ -149,7 +158,15 @@ export function PeopleView({ scoped, whole, multi, members, today, userId, edita
   );
 }
 
-function PersonTasks({ person, tasks, today, onBack, onOpen }: { person: PersonLoad; tasks: { lead: TaskView[]; helper: TaskView[] }; today: string; onBack: () => void; onOpen: (taskId: string) => void }) {
+function PersonTasks({ person, tasks, raci, today, onBack, onOpen }: { person: PersonLoad; tasks: PersonTaskLists; raci: boolean; today: string; onBack: () => void; onOpen: (taskId: string) => void }) {
+  const section = (key: keyof PersonTaskLists, label: string) => (
+    <section key={key} aria-labelledby={`person-${key}`}>
+      <h3 id={`person-${key}`} className="people-subheading">
+        {label}（{tasks[key].length} 件）
+      </h3>
+      {tasks[key].length === 0 ? <p className="empty">{label}の未完了のタスクはありません。</p> : <TaskLines tasks={tasks[key]} today={today} onOpen={onOpen} />}
+    </section>
+  );
   return (
     <div className="people-view people-detail" data-testid="person-tasks">
       <button type="button" className="quiet people-back" onClick={onBack}>
@@ -157,16 +174,19 @@ function PersonTasks({ person, tasks, today, onBack, onOpen }: { person: PersonL
       </button>
       <h2 className="people-heading">{person.name}の未完了のタスク</h2>
       <p className="people-note">
-        主担当 {tasks.lead.length} 件・副担当 {tasks.helper.length} 件{!person.active ? '（無効な所属）' : ''}。期限が近い順です。
+        主担当 {tasks.lead.length} 件・副担当 {tasks.helper.length} 件
+        {raci ? `・承認 ${tasks.accountable.length} 件・相談 ${tasks.consulted.length} 件・報告 ${tasks.informed.length} 件` : ''}
+        {!person.active ? '（無効な所属）' : ''}。期限が近い順です。
       </p>
-      <section aria-labelledby="person-lead">
-        <h3 id="person-lead" className="people-subheading">主担当（{tasks.lead.length} 件）</h3>
-        {tasks.lead.length === 0 ? <p className="empty">主担当の未完了のタスクはありません。</p> : <TaskLines tasks={tasks.lead} today={today} onOpen={onOpen} />}
-      </section>
-      <section aria-labelledby="person-helper">
-        <h3 id="person-helper" className="people-subheading">副担当（{tasks.helper.length} 件）</h3>
-        {tasks.helper.length === 0 ? <p className="empty">副担当の未完了のタスクはありません。</p> : <TaskLines tasks={tasks.helper} today={today} onOpen={onOpen} />}
-      </section>
+      {section('lead', '主担当')}
+      {section('helper', '副担当')}
+      {raci && (
+        <>
+          {section('accountable', '承認')}
+          {section('consulted', '相談')}
+          {section('informed', '報告')}
+        </>
+      )}
     </div>
   );
 }

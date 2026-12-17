@@ -15,10 +15,15 @@
 - 副担当(2026-10-28): task_helpers 表を足す(形式は 2 のまま)。主担当は今までどおり tasks.assignee_id。
   旧コードは表を読まないので、副担当が見えないだけで動く。既存 DB への追加は add_helpers_table を
   配置時に明示的に行い、表の無い DB はこの版では開かない。
+- RACI(2026-12-14): 承認・相談・報告の task_raci 表と、その知らせの送り待ちの task_notices 表を足す
+  (形式は 2 のまま)。知らせは変更と同じトランザクションで積み、Bot が DM で届ける(task_notice.py)。
+  旧コードは 2 つの表を読まないので、承認・相談・報告が見えず知らせが出ないだけで動く。既存 DB への追加は
+  add_raci_tables を配置時に明示的に行い、表の無い DB はこの版では開かない。
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -29,15 +34,16 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
 from .task_domain import (
-    ALL_DEPARTMENTS, CREATE_STATUSES, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange, HistoryEntry, Scope,
-    Task, TaskError, TaskView, apply_changes, check_assignees, clean_assignee, clean_changes, clean_deadline,
-    clean_helpers, clean_operation_id, clean_parent, clean_status, clean_tags, clean_text, clean_title, _invalid,
-    creation_changes, department_filter, fingerprint, not_found, to_view, today_jst,
+    ALL_DEPARTMENTS, CREATE_STATUSES, RACI_FIELDS, REQUIREMENT_FIELDS, STATUS_ORDER, TASK_STATUSES, Actor, FieldChange,
+    HistoryEntry, Scope, Task, TaskError, TaskView, apply_changes, check_assignees, clean_assignee, clean_changes,
+    clean_deadline, clean_helpers, clean_operation_id, clean_parent, clean_raci, clean_status, clean_tags, clean_text,
+    clean_title, _invalid, creation_changes, department_filter, fingerprint, not_found, raci_notices, to_view,
+    today_jst,
 )
 
 log = logging.getLogger("iyakusai.tasks")
@@ -270,7 +276,37 @@ CREATE TABLE task_helpers(
 );
 CREATE INDEX task_helpers_by_user ON task_helpers(user_id, task_id);
 """
+# RACI(2026-12-14)。形式 2 のまま表を 2 つ足す。新規作成時・形式 1 からの移行時・add_raci_tables で同じ文を使う。
+# task_raci: 承認(accountable)・相談(consulted)・報告(informed)。kind は user(ref=ユーザー ID の 10 進)か
+# dept(ref=部局のキー)。task_notices: 知らせの送り待ち(Bot が DM で届けて state を変える)。
+_SCHEMA_RACI = """
+CREATE TABLE task_raci(
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  role TEXT NOT NULL CHECK (role IN ('accountable','consulted','informed')),
+  kind TEXT NOT NULL CHECK (kind IN ('user','dept')),
+  ref TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (task_id, role, kind, ref)
+);
+CREATE INDEX task_raci_by_ref ON task_raci(kind, ref, task_id);
+CREATE TABLE task_notices(
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  user_id INTEGER NOT NULL,
+  event TEXT NOT NULL CHECK (event IN ('added','done')),
+  role TEXT NOT NULL CHECK (role IN ('accountable','consulted','informed')),
+  actor_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','sent','failed','expired')),
+  attempts INTEGER NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX task_notices_by_state ON task_notices(state, id);
+"""
 _TABLES = {"meta", "tasks", "history", "operations", "task_tags", "legacy_numbers"}
+NOTICE_MAX_ATTEMPTS = 5
+NOTICE_MAX_AGE_SEC = 24 * 3600   # これより古い送り待ちは送らずに閉じる(Bot が長く止まったあとに古い知らせを出さない)
+MAX_NOTICE_RECORDS = 2000        # 送り終えた記録はこの件数だけ残す
 _TASK_COLUMNS = ("number, title, description, assignee_id, deadline, status, purpose, deliverable, "
                  "completion_criteria, open_questions, version, created_at, created_by, updated_at, updated_by")
 
@@ -287,6 +323,12 @@ def _has_helpers_table(con) -> bool:
     return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_helpers'").fetchone() is not None
 
 
+def _raci_tables(con) -> set[str]:
+    """RACI の 2 つの表のうち、ある方の名前。"""
+    return {r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('task_raci','task_notices')")}
+
+
 _OLD_STATUS_CHECK = "CHECK (status IN ('todo','in_progress','blocked','done'))"
 _NEW_STATUS_CHECK = "CHECK (status IN ('unconfirmed','todo','in_progress','blocked','done'))"
 
@@ -299,16 +341,17 @@ def _has_unconfirmed_status(con) -> bool:
     return _NEW_STATUS_CHECK in _tasks_sql(con)
 
 
-def _row_to_task(row, tags=(), parent: int | None = None, helpers=()) -> Task:
+def _row_to_task(row, tags=(), parent: int | None = None, helpers=(), raci=None) -> Task:
     (number, title, description, assignee_id, deadline, status, purpose, deliverable,
      completion, questions, version, created_at, created_by, updated_at, updated_by) = row
+    raci = raci or {}
     return Task(number=number, title=title, description=description, assignee_id=assignee_id,
                 deadline=deadline, status=status,
                 requirements={"purpose": purpose, "deliverable": deliverable,
                               "completion_criteria": completion, "open_questions": questions},
                 version=version, created_at=created_at, created_by=created_by,
                 updated_at=updated_at, updated_by=updated_by, tags=tuple(tags), parent=parent,
-                helpers=tuple(helpers))
+                helpers=tuple(helpers), **{f: tuple(raci.get(f, ())) for f in RACI_FIELDS})
 
 
 def _ordered_tags(tags) -> tuple[str, ...]:
@@ -362,8 +405,8 @@ def migrate_v1_to_v2(db_path: Path, channel_tags: dict[int, tuple[str, ...]]) ->
                             (guild, channel, number, task_id))
                 for tag in clean_tags(list(channel_tags[channel])):
                     con.execute("INSERT INTO task_tags(task_id, tag) VALUES (?,?)", (task_id, tag))
-            # 今の形式 2 には親子の列(2026-10-25)と副担当の表(2026-10-28)もある
-            for statement in _statements(_SCHEMA_PARENT + _SCHEMA_HELPERS):
+            # 今の形式 2 には親子の列(2026-10-25)・副担当の表(2026-10-28)・RACI の表(2026-12-14)もある
+            for statement in _statements(_SCHEMA_PARENT + _SCHEMA_HELPERS + _SCHEMA_RACI):
                 con.execute(statement)
             con.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
             con.execute("COMMIT")
@@ -428,6 +471,44 @@ def add_helpers_table(db_path: Path) -> bool:
                 con.execute("ROLLBACK")
                 return False
             for statement in _statements(_SCHEMA_HELPERS):
+                con.execute(statement)
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+        return True
+    finally:
+        con.close()
+
+
+def add_raci_tables(db_path: Path) -> bool:
+    """形式 2 の既存 DB に RACI の 2 つの表を足す(2026-12-14)。配置時に、旧コードが動いたまま 1 回だけ明示的に行う。
+
+    表と索引を足すだけで、既存の行は変えない(全タスクの承認・相談・報告は「なし」、知らせの送り待ちは 0 件)。
+    旧コードは 2 つの表を読まないので、足したあとも旧コードはそのまま動く。副担当の表が無い DB では行わない
+    (先に add_helpers_table)。2 つともあれば何もしない(戻り値 False)。片方だけあるのは想定外の形なので止める。
+    1 トランザクション。失敗したら何も変えない。状態「未確認」(allow_unconfirmed_status)とは独立で、
+    どちらを先に流してもよい。
+    """
+    con = sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=BUSY_TIMEOUT_SEC, isolation_level=None)
+    try:
+        con.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT_SEC * 1000)}")
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("PRAGMA synchronous = FULL")
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() != (SCHEMA_VERSION,):
+                raise TaskStoreUnavailable("schema_version")
+            if not (_has_parent_column(con) and _has_helpers_table(con)):
+                raise TaskStoreUnavailable("helpers_table")
+            present = _raci_tables(con)
+            if present == {"task_raci", "task_notices"}:
+                con.execute("ROLLBACK")
+                return False
+            if present:
+                raise TaskStoreUnavailable("raci_tables_partial")
+            for statement in _statements(_SCHEMA_RACI):
                 con.execute(statement)
             con.execute("COMMIT")
         except BaseException:
@@ -524,6 +605,23 @@ class Mutation:
     replayed: bool
 
 
+@dataclass(frozen=True)
+class Notice:
+    """送り待ちの知らせ 1 件(2026-12-14)。task は今のタスク(本文は送るときに今の題名で作る)。"""
+    id: int
+    guild_id: int
+    user_id: int
+    event: str          # added / done
+    role: str           # accountable / consulted / informed
+    actor_id: int
+    created_at: str
+    attempts: int
+    task: Task
+
+
+NOTICE_OUTCOMES = ("sent", "retry", "failed")
+
+
 class TaskStore:
     """1 つの SQLite ファイル。操作ごとに接続を開き、スレッドから呼ばれる前提。"""
 
@@ -574,7 +672,7 @@ class TaskStore:
             if fresh:
                 # executescript は暗黙の COMMIT を挟むため、文ごとに同じトランザクションで実行する。
                 con.execute("BEGIN IMMEDIATE")
-                for statement in _statements(_SCHEMA + _SCHEMA_V2 + _SCHEMA_PARENT + _SCHEMA_HELPERS):
+                for statement in _statements(_SCHEMA + _SCHEMA_V2 + _SCHEMA_PARENT + _SCHEMA_HELPERS + _SCHEMA_RACI):
                     con.execute(statement)
                 con.execute("INSERT INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
                 con.execute("COMMIT")
@@ -596,6 +694,9 @@ class TaskStore:
             # 状態「未確認」も allow_unconfirmed_status で足してから開く(2026-12-04)
             if not _has_unconfirmed_status(con):
                 raise TaskStoreUnavailable("unconfirmed_status")
+            # RACI の 2 つの表も add_raci_tables で足してから開く(2026-12-14)
+            if _raci_tables(con) != {"task_raci", "task_notices"}:
+                raise TaskStoreUnavailable("raci_tables")
         except sqlite3.Error as error:
             raise TaskStoreUnavailable(type(error).__name__) from None
         finally:
@@ -697,12 +798,25 @@ class TaskStore:
                 found[task_id].append(user_id)
         return {i: tuple(users) for i, users in found.items()}
 
+    @staticmethod
+    def _raci(con, task_ids) -> dict[int, dict[str, list]]:
+        """タスクの行 ID → 役 → 承認・相談・報告の組(付けた順)。"""
+        ids = list(task_ids)
+        found: dict[int, dict[str, list]] = {i: {} for i in ids}
+        for start in range(0, len(ids), 500):
+            part = ids[start:start + 500]
+            for task_id, role, kind, ref in con.execute(
+                    f"SELECT task_id, role, kind, ref FROM task_raci WHERE task_id IN ({','.join('?' * len(part))}) "
+                    "ORDER BY task_id, role, position", part):
+                found[task_id].setdefault(role, []).append(("user", int(ref)) if kind == "user" else ("dept", ref))
+        return found
+
     @classmethod
     def _tasks(cls, con, rows) -> list[tuple[int, Task]]:
-        """(行 ID, 列…) の行を、部局・親・副担当を付けたタスクにする。"""
+        """(行 ID, 列…) の行を、部局・親・副担当・承認・相談・報告を付けたタスクにする。"""
         ids = [r[0] for r in rows]
-        tags, parents, helpers = cls._tags(con, ids), cls._parents(con, ids), cls._helpers(con, ids)
-        return [(r[0], _row_to_task(r[1:], tags[r[0]], parents.get(r[0]), helpers[r[0]])) for r in rows]
+        tags, parents, helpers, raci = cls._tags(con, ids), cls._parents(con, ids), cls._helpers(con, ids), cls._raci(con, ids)
+        return [(r[0], _row_to_task(r[1:], tags[r[0]], parents.get(r[0]), helpers[r[0]], raci[r[0]])) for r in rows]
 
     @classmethod
     def _load(cls, con, scope: Scope, number: int) -> tuple[int, Task] | None:
@@ -745,6 +859,22 @@ class TaskStore:
         for position, user_id in enumerate(helpers):
             con.execute("INSERT INTO task_helpers(task_id, user_id, position) VALUES (?,?,?)",
                         (task_id, user_id, position))
+
+    @staticmethod
+    def _write_raci(con, task_id: int, task: Task, fields) -> None:
+        """承認・相談・報告のうち fields の役を書き直す。"""
+        for role in fields:
+            con.execute("DELETE FROM task_raci WHERE task_id=? AND role=?", (task_id, role))
+            for position, (kind, ref) in enumerate(getattr(task, role)):
+                con.execute("INSERT INTO task_raci(task_id, role, kind, ref, position) VALUES (?,?,?,?,?)",
+                            (task_id, role, kind, str(ref), position))
+
+    @staticmethod
+    def _insert_notices(con, task_id: int, notices, actor: Actor, now: str) -> None:
+        """知らせを送り待ちに積む(変更と同じトランザクション。再送の操作はここまで来ないので二重にならない)。"""
+        for user_id, event, role in notices:
+            con.execute("INSERT INTO task_notices(task_id, user_id, event, role, actor_id, created_at, state, attempts) "
+                        "VALUES (?,?,?,?,?,?, 'pending', 0)", (task_id, user_id, event, role, actor.user_id, now))
 
     # -- 読み取り(すべて guild で限定。部局はタグで絞る) --
 
@@ -839,9 +969,11 @@ class TaskStore:
     def create(self, actor: Actor, scope: Scope, *, title: str, description: str = "",
                assignee_id: int | None = None, deadline: str | None = None,
                requirements: dict[str, str] | None = None, tags=None, parent: int | None = None,
-               helpers=(), status: str = "todo", budget: Budget | None = None) -> Mutation:
+               helpers=(), status: str = "todo", raci: dict | None = None,
+               budget: Budget | None = None) -> Mutation:
         """タスクを作る。番号はギルドの通し番号、tags(部局)は 1 つ以上必須。parent は親タスクの番号(任意)。
-        helpers は副担当のユーザー ID(任意。主担当がいるときだけ)。status は未着手(既定)か未確認(自動起票)。"""
+        helpers は副担当のユーザー ID(任意。主担当がいるときだけ)。status は未着手(既定)か未確認(自動起票)。
+        raci は {役: 組}(承認・相談・報告。任意。clean_raci の形)。入った人には知らせを積む。"""
         reqs = {f: clean_text((requirements or {}).get(f, "")) for f in REQUIREMENT_FIELDS}
         payload = {"title": clean_title(title), "description": clean_text(description),
                    "assignee_id": clean_assignee(assignee_id),
@@ -859,6 +991,12 @@ class TaskStore:
             raise _invalid("作成時の状態は未着手か未確認です")
         if status != "todo":
             payload["status"] = status
+        if not isinstance(raci, (dict, type(None))) or set(raci or {}) - set(RACI_FIELDS):
+            raise _invalid("承認・相談・報告の指定が正しくありません")
+        roles = {f: clean_raci(f, (raci or {}).get(f, ())) for f in RACI_FIELDS}
+        # 承認・相談・報告の無い作成は従来と同じ指紋にする
+        if any(roles.values()):
+            payload["raci"] = {f: [list(e) for e in entries] for f, entries in roles.items() if entries}
 
         def apply(con, now: str) -> int:
             parent_id = None if parent is None else self._parent_id(con, scope, None, payload["parent"])
@@ -868,7 +1006,7 @@ class TaskStore:
                         assignee_id=payload["assignee_id"], deadline=payload["deadline"], status=status,
                         requirements=dict(reqs), version=1, created_at=now, created_by=actor.user_id,
                         updated_at=now, updated_by=actor.user_id, tags=tuple(payload["tags"]),
-                        parent=payload.get("parent"), helpers=helper_ids)
+                        parent=payload.get("parent"), helpers=helper_ids, **roles)
             cur = con.execute(
                 f"INSERT INTO tasks(guild_id, channel_id, {_TASK_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (scope.guild_id, scope.channel_id, task.number, task.title, task.description, task.assignee_id,
@@ -878,8 +1016,10 @@ class TaskStore:
                 con.execute("UPDATE tasks SET parent_id=? WHERE id=?", (parent_id, cur.lastrowid))
             self._write_tags(con, cur.lastrowid, task.tags)
             self._write_helpers(con, cur.lastrowid, task.helpers)
+            self._write_raci(con, cur.lastrowid, task, [f for f in RACI_FIELDS if roles[f]])
             self._insert_history(con, cur.lastrowid, scope, actor, task.version, "created",
                                  creation_changes(task), now)
+            self._insert_notices(con, cur.lastrowid, raci_notices(None, task, actor.user_id), actor, now)
             return cur.lastrowid
 
         return self._mutate(actor, scope, "create-task", None, payload, apply, budget)
@@ -901,6 +1041,7 @@ class TaskStore:
             parent_id = None
             if cleaned.get("parent") is not None and cleaned["parent"] != task.parent:
                 parent_id = self._parent_id(con, scope, task_id, cleaned["parent"])
+            before = copy.copy(task)   # 知らせの相手を決めるため(apply_changes は task を書き換える)
             recorded = apply_changes(task, cleaned)
             task.version += 1
             cur = con.execute(
@@ -920,7 +1061,9 @@ class TaskStore:
             # 副担当の人を主担当にしたときも、副担当の表から外す(apply_changes が helpers の変更を記録する)
             if any(c.field == "helpers" for c in recorded):
                 self._write_helpers(con, task_id, task.helpers)
+            self._write_raci(con, task_id, task, [f for f in RACI_FIELDS if any(c.field == f for c in recorded)])
             self._insert_history(con, task_id, scope, actor, task.version, "updated", recorded, now)
+            self._insert_notices(con, task_id, raci_notices(before, task, actor.user_id), actor, now)
             return task_id
 
         return self._mutate(actor, scope, "update-task", number,
@@ -950,6 +1093,62 @@ class TaskStore:
             return task_id
 
         return self._mutate(actor, scope, "reopen-task", number, {"expected_version": version}, apply, budget)
+
+    # -- 知らせ(2026-12-14) --
+
+    def pending_notices(self, *, limit: int = 20, budget: Budget | None = None) -> list[Notice]:
+        """送り待ちの知らせを古い順に返す(全ギルド。送る側がギルドを選ぶ)。
+
+        送り待ちがあるときだけ書き込みに入り、NOTICE_MAX_AGE_SEC より古い送り待ちを送らずに閉じ(expired)、
+        送り終えた記録を MAX_NOTICE_RECORDS 件だけ残す。
+        """
+        limit = max(1, min(limit, 100))
+        with self._session(write=False, budget=budget) as con:
+            if con.execute("SELECT 1 FROM task_notices WHERE state='pending' LIMIT 1").fetchone() is None:
+                return []
+        with self._session(write=True, budget=budget) as con:
+            now = self._now()
+            cutoff = (self.clock() - timedelta(seconds=NOTICE_MAX_AGE_SEC)).astimezone(timezone.utc) \
+                .isoformat(timespec="milliseconds")
+            con.execute("UPDATE task_notices SET state='expired', finished_at=? WHERE state='pending' AND created_at < ?",
+                        (now, cutoff))
+            con.execute("DELETE FROM task_notices WHERE state<>'pending' AND id <= (SELECT id FROM task_notices "
+                        "WHERE state<>'pending' ORDER BY id DESC LIMIT 1 OFFSET ?)", (MAX_NOTICE_RECORDS,))
+            rows = con.execute("SELECT id, task_id, user_id, event, role, actor_id, created_at, attempts FROM task_notices "
+                               "WHERE state='pending' ORDER BY id LIMIT ?", (limit,)).fetchall()
+            ids = sorted({r[1] for r in rows})
+            marks = ",".join("?" * len(ids))
+            tasks = dict(self._tasks(con, con.execute(
+                f"SELECT id, {_TASK_COLUMNS} FROM tasks WHERE id IN ({marks})", ids).fetchall())) if ids else {}
+            guilds = dict(con.execute(f"SELECT id, guild_id FROM tasks WHERE id IN ({marks})", ids).fetchall()) if ids else {}
+        return [Notice(id=r[0], guild_id=guilds[r[1]], user_id=r[2], event=r[3], role=r[4], actor_id=r[5],
+                       created_at=r[6], attempts=r[7], task=tasks[r[1]]) for r in rows if r[1] in tasks]
+
+    def claim_notice(self, notice_id: int, *, budget: Budget | None = None) -> bool:
+        """送る前に「送った」と書く(送り待ちのものだけ。書けたら True)。
+
+        先に書くのは、送ったあとの書き込みに失敗して同じ DM を何度も出さないため(リマインドと同じ考え)。
+        送れなかったら release_notice で戻す。戻せなければその知らせは 1 回落ちる(重複より取りこぼしを選ぶ)。
+        """
+        with self._session(write=True, budget=budget) as con:
+            cur = con.execute("UPDATE task_notices SET state='sent', attempts=attempts+1, finished_at=? "
+                              "WHERE id=? AND state='pending'", (self._now(), notice_id))
+            return cur.rowcount == 1
+
+    def release_notice(self, notice_id: int, outcome: str, *, budget: Budget | None = None) -> None:
+        """claim_notice のあとで送れなかったとき。retry は送り待ちに戻す(NOTICE_MAX_ATTEMPTS 回で failed)、
+        failed は送らないことにする(相手が委員でなくなった・届け先が無いなど)。"""
+        if outcome not in NOTICE_OUTCOMES or outcome == "sent":
+            raise ValueError(outcome)
+        with self._session(write=True, budget=budget) as con:
+            now = self._now()
+            if outcome == "retry":
+                con.execute("UPDATE task_notices SET state=CASE WHEN attempts >= ? THEN 'failed' ELSE 'pending' END, "
+                            "finished_at=CASE WHEN attempts >= ? THEN ? ELSE NULL END WHERE id=? AND state='sent'",
+                            (NOTICE_MAX_ATTEMPTS, NOTICE_MAX_ATTEMPTS, now, notice_id))
+            else:
+                con.execute("UPDATE task_notices SET state='failed', finished_at=? WHERE id=? AND state='sent'",
+                            (now, notice_id))
 
     # -- 内部 --
 

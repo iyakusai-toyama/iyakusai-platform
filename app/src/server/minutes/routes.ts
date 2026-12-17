@@ -101,6 +101,18 @@ export interface MinutesRouteDeps {
    * read at each use. Absent: minutes.json's.
    */
   retentionDays?: () => number;
+  /**
+   * The cookie a piece of a recording must carry before its body is read (absent: the Discord login's). The demo with its
+   * full data (2026-12-16, demo-extras/minutes.ts) gives the demo persona's.
+   */
+  sessionCookie?: string;
+  /**
+   * False: the signed routes of the minutes worker are not registered (the demo's mock worker works in this process,
+   * demo-extras/minutes.ts). Absent: registered, as in production.
+   */
+  workerRoutes?: boolean;
+  /** The demo's mock (2026-12-16): the meta says so (`mock: true`). Absent: the meta is as before. */
+  mock?: boolean;
 }
 
 const meetingParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/) });
@@ -401,7 +413,15 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   app.get('/api/minutes/meta', async (request): Promise<MinutesMeta> => {
     const user = member(request);
     const days = retentionDays();
-    return { enabled: true, people: committee(), canAdminister: user.canManageAccess, audioRetentionDays: days, maxAudioBytes: MINUTES_LIMITS.audioBytes, consentText: minutesConsentText(days) };
+    return {
+      enabled: true,
+      people: committee(),
+      canAdminister: user.canManageAccess,
+      audioRetentionDays: days,
+      maxAudioBytes: MINUTES_LIMITS.audioBytes,
+      consentText: minutesConsentText(days),
+      ...(deps.mock ? { mock: true as const } : {}),
+    };
   });
 
   app.get('/api/minutes', async (request): Promise<MinutesListResponse> => {
@@ -561,8 +581,9 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: UPLOAD_CHUNK_BYTES }, (_request, body, done) => done(null, body));
     // A request without the sign-in cookie is refused before the piece is read, so a stranger cannot make the server
     // hold 8 MB bodies (the sign-in itself is resolved after the body, and checked in the handler as everywhere).
+    const cookie = deps.sessionCookie ?? SESSION_COOKIE;
     const signedIn = async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!String(request.headers.cookie ?? '').includes(`${SESSION_COOKIE}=`)) return reply.code(401).send({ error: 'unauthenticated', message: 'ログインしてください。' });
+      if (!String(request.headers.cookie ?? '').includes(`${cookie}=`)) return reply.code(401).send({ error: 'unauthenticated', message: 'ログインしてください。' });
     };
     scope.put('/api/minutes/uploads/:uploadId', { bodyLimit: UPLOAD_CHUNK_BYTES, onRequest: signedIn }, async (request, reply) => {
       const user = member(request);
@@ -912,7 +933,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     return [...words].filter((w) => w && w.length <= 40).slice(0, 300);
   };
 
-  void app.register(async (scope) => {
+  if (deps.workerRoutes !== false) void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('application/json', { parseAs: 'buffer', bodyLimit: WORKER_BODY_MAX }, (_request, body, done) => done(null, body));
     // Before the body is read: only requests that name the worker and a current time go on (the signature itself

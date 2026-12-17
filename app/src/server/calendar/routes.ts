@@ -30,6 +30,7 @@ import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mai
 import { isAssignedTo, type TaskView } from '../../shared/tasks.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
+import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { buildIcs, clientAddress, FailureCounter, FeedCache, icalPath, newIcalToken, tokenFromFile, tokenHash, type IcsItem } from './ical.js';
 import { CalendarStore, type CalendarEventRow } from './store.js';
@@ -129,9 +130,25 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     const actor = deps.tasks.bridge.taskUserFor(user.id);
     if (!actor) return null;
     try {
-      return (await deps.tasks.client.listAllTasks(actor)).filter((t) => isAssignedTo(t, actor));
+      return (await everyTask(deps.tasks, actor)).filter((t) => isAssignedTo(t, actor));
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Every task this person can see. The Bot host's Task API lists them in one request; the Task service in this process
+   * (the demos, 2026-12-16) has no such list and answers 404, so each of the person's committees is read instead
+   * (before, the home's 「近づいている予定と期限」 said the task deadlines could not be read there).
+   */
+  async function everyTask(tasks: TaskRuntime, actor: string): Promise<TaskView[]> {
+    try {
+      return await tasks.client.listAllTasks(actor);
+    } catch (err) {
+      if (!(err instanceof TaskServiceError && err.kind === 'definitive' && err.status === 404)) throw err;
+      const { memberships } = await tasks.client.me(actor);
+      const lists = await Promise.all(memberships.map((m) => tasks.client.listTasks(actor, m.workspace.id, {})));
+      return [...new Map(lists.flat().map((t) => [t.id, t])).values()];
     }
   }
 

@@ -92,6 +92,11 @@ export interface MfaRememberedDevice {
   /** The account's version when remembered: a password change or reset forgets every device. */
   version: number;
   expiresAt: number;
+  /**
+   * How the second factor was passed when this browser was remembered (2026-12-17). Absent on browsers remembered
+   * before: a sign-in there still counts as passed, without a method to name. Older versions skip it.
+   */
+  method?: MfaMethod;
 }
 
 export interface AccountMfa {
@@ -134,6 +139,19 @@ export interface Session {
    */
   mfaAt?: number;
   mfaMethod?: MfaMethod;
+  /**
+   * 委員長 2026-12-17「通したものとみなしましょう」: a password sign-in on a remembered browser counts as the second factor
+   * passed, at the sign-in's time, for signing in to other sites (oidc/provider.ts) only. Kept apart from `mfaAt` so a
+   * screen that asks for the factor again (the login e-mail change) is not satisfied by it. The method is the one the
+   * browser was remembered with, absent when unknown. Older versions skip both.
+   */
+  mfaDeviceAt?: number;
+  mfaDeviceMethod?: MfaMethod;
+  /**
+   * The remembered browser's record it signed in with (its `hash`): the pass counts only while that record is still
+   * there and valid, so forgetting, removing a factor, the 30 days and an older version's changes all end it.
+   */
+  mfaDeviceHash?: string;
   discordUserId: string;
   version: number;
   createdAt: number;
@@ -243,6 +261,9 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (session.failedBefore !== undefined && (!Number.isSafeInteger(session.failedBefore) || session.failedBefore < 0)) fail();
     if (session.mfaAt !== undefined && (!Number.isSafeInteger(session.mfaAt) || session.mfaAt <= 0 || !['hwk', 'swk', 'otp'].includes(session.mfaMethod ?? ''))) fail();
     if (session.mfaAt === undefined && session.mfaMethod !== undefined) fail();
+    if (session.mfaDeviceAt !== undefined && (!Number.isSafeInteger(session.mfaDeviceAt) || session.mfaDeviceAt <= 0 || !DIGEST.test(session.mfaDeviceHash ?? ''))) fail();
+    if (session.mfaDeviceAt === undefined && session.mfaDeviceHash !== undefined) fail();
+    if (session.mfaDeviceMethod !== undefined && (session.mfaDeviceAt === undefined || !['hwk', 'swk', 'otp'].includes(session.mfaDeviceMethod))) fail();
   }
   for (const [hash, expiresAt] of Object.entries(s.issuerNonces)) if (!DIGEST.test(hash) || !Number.isSafeInteger(expiresAt)) fail();
   if (s.accessManagers !== undefined && !validAccessManagers(s.accessManagers)) fail();
@@ -264,7 +285,7 @@ function validMfa(m: AccountMfa): boolean {
   // A set with no factor left is removed whole (null), so none here means a broken file.
   if (m.totp === null && m.passkeys.length === 0) return false;
   if (!Array.isArray(m.backupCodes) || m.backupCodes.length > 20 || m.backupCodes.some((c) => !DIGEST.test(c)) || (m.backupCodesAt !== null && !time(m.backupCodesAt))) return false;
-  if (!Array.isArray(m.devices) || m.devices.length > MFA_MAX_DEVICES || m.devices.some((d) => !d || !DIGEST.test(d.hash) || !Number.isSafeInteger(d.version) || !time(d.expiresAt))) return false;
+  if (!Array.isArray(m.devices) || m.devices.length > MFA_MAX_DEVICES || m.devices.some((d) => !d || !DIGEST.test(d.hash) || !Number.isSafeInteger(d.version) || !time(d.expiresAt) || (d.method !== undefined && !['hwk', 'swk', 'otp'].includes(d.method)))) return false;
   return true;
 }
 

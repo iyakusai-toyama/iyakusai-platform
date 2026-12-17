@@ -14,12 +14,13 @@ import {
   type AccountState,
   type AccountStore,
   type MfaMethod,
+  type MfaRememberedDevice,
   type Session,
   type SessionVia,
 } from './store.js';
 import { matchTotp, newTotpSecret, otpauthUri, base32Encode } from './mfa/totp.js';
 import { SUPPORTED_ALGORITHMS, verifyAssertion, verifyRegistration, WebAuthnError, type AssertionResponse, type RegistrationResponse } from './mfa/webauthn.js';
-import { backupCodeDigest, newBackupCodes, normalizeBackupCode, openSecret, sealSecret } from './mfa/secrets.js';
+import { backupCodeDigest, normalizeBackupCode, openSecret, sealSecret } from './mfa/secrets.js';
 import { formatStaffNumber, isStaffStudentId, isTemporaryStaffAccount, isTemporaryStaffId, temporaryStaffDisabled } from './temporary-staff.js';
 import { CARD_DAYS, DEVICE_DAYS, CardAuthError, cardView, type CardAuthState } from './cards.js';
 import { DepartmentRoleConflict, DepartmentRoleTable, type DepartmentRoleTableState } from './department-roles.js';
@@ -104,6 +105,16 @@ export class AccountError extends Error {
 //   current factor; `/register` (a password reset from Discord) never removes it;
 // - lost: an access administrator removes it once sure the request is the person's own, by any means they judge right
 //   (a master for another administrator's); the person is told at their login e-mail.
+// - 委員長 2026-12-17 「予備コード発行でバックアップにしてるけどあれメール認証でいいかも」: when the passkey and the
+//   authenticator app cannot be used, a code sent to the login e-mail passes the second factor (at the sign-in after the
+//   password, on a screen that asks for it again, before a change). No new backup codes are made; those given out before
+//   work until used. The details are the AI's proposal (docs/mfa.md): never on a session that began with an e-mail code
+//   (one mailbox would pass both steps); a new code at every send, tied to the step it was sent for; the setup code's way
+//   of sending, its digits and its time; wrong ones count as wrong second factors.
+// - 委員長 2026-12-17「（覚えた端末でのログインを 2 段目を）通したものとみなしましょう」: a password sign-in on a
+//   remembered browser counts as the second factor passed, for signing in to other sites (OIDC) only (`mfaDeviceAt`).
+//   A screen that asks for the factor again (the login e-mail change) still needs it typed (the AI's reading: the
+//   chair's words were about opening the site; the e-mail change is the hole closed above).
 
 /** A password sign-in waiting for its second factor, and a passkey challenge: 5 minutes. */
 export const MFA_LOGIN_MS = 5 * 60_000;
@@ -116,6 +127,8 @@ export const MFA_TRIES = 5;
 export const MFA_FAILURES_PER_DAY = 10;
 /** After the proof (password and e-mail code, or the current factor), factors can be changed for 10 minutes. */
 export const MFA_SETUP_MS = 10 * 60_000;
+/** A code to the login e-mail as the second factor (2026-12-17) works as long as the setup's code: 10 minutes at most. */
+export const MFA_EMAIL_CODE_MS = MFA_SETUP_MS;
 const MFA_PENDING_MAX = 2000;
 const MFA_ID = /^mf_[a-f0-9]{32}$/;
 const MFA_SETUP_ID = /^ms_[a-f0-9]{32}$/;
@@ -129,7 +142,27 @@ export interface RelyingParty {
 }
 
 /** One second factor as the page sends it. */
-export type SecondFactor = { method: 'totp'; code: string } | { method: 'backup'; code: string } | { method: 'passkey'; credential: AssertionResponse };
+export type SecondFactor = { method: 'totp'; code: string } | { method: 'email'; code: string } | { method: 'backup'; code: string } | { method: 'passkey'; credential: AssertionResponse };
+
+/** Where a code to the login e-mail was sent as the second factor (2026-12-17): it works only for that step. */
+type EmailFactorScope = 'login' | 'step_up' | 'setup';
+
+/** A code to the login e-mail waiting to pass the second factor (memory only): its digest, never the code. */
+interface PendingEmailFactor {
+  hash: string;
+  /** Digest of the address it went to: refused once the login e-mail is another. */
+  emailRef: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+/** The step a code to the login e-mail is checked for: the code sent for it, and how the session began (null: password). */
+interface EmailFactorCheck {
+  scope: EmailFactorScope;
+  id: string;
+  code: PendingEmailFactor | null;
+  via: SessionVia | null;
+}
 
 /** A password sign-in that needs the second factor: the page asks for it, in the same browser (the binding cookie). */
 export interface MfaLoginChallenge {
@@ -150,7 +183,22 @@ export class MfaRequiredError extends Error {
 /** Why a change of the second factor was refused (said to the person as it is). */
 export class MfaError extends Error {
   constructor(
-    readonly code: 'email_required' | 'send_failed' | 'wrong_code' | 'no_setup' | 'not_enrolled' | 'exists' | 'limit' | 'duplicate' | 'invalid' | 'forbidden' | 'self' | 'temporary_staff',
+    readonly code:
+      | 'email_required'
+      | 'send_failed'
+      | 'wrong_code'
+      | 'no_setup'
+      | 'not_enrolled'
+      | 'exists'
+      | 'limit'
+      | 'duplicate'
+      | 'invalid'
+      | 'forbidden'
+      | 'self'
+      | 'temporary_staff'
+      // The code to the login e-mail cannot pass the second factor here (2026-12-17): no login e-mail, login by e-mail
+      // off, or a session that began with an e-mail code.
+      | 'email_unavailable',
   ) {
     super(code);
   }
@@ -170,6 +218,8 @@ export interface MfaStatus {
   /** The first factor can be set here: login by e-mail is on and the account has a login e-mail. */
   canEnroll: boolean;
   loginEmail: string | null;
+  /** A code to the login e-mail can pass the second factor on this session (2026-12-17). */
+  emailFactor: boolean;
 }
 
 /** A committee member's second factor, for access administrators (no secrets). */
@@ -198,6 +248,8 @@ interface PendingMfaLogin {
   rp: RelyingParty | null;
   expiresAt: number;
   attempts: number;
+  /** A code sent to the login e-mail for this sign-in (2026-12-17), or null. */
+  emailCode: PendingEmailFactor | null;
 }
 
 interface PendingMfaSetup {
@@ -216,6 +268,8 @@ interface PendingMfaSetup {
   newTotp: Buffer | null;
   /** A passkey being added: the challenge of its creation. */
   newPasskeyChallenge: string | null;
+  /** A code sent to the login e-mail as the proof by the current factor (proof 'mfa', 2026-12-17), or null. */
+  factorEmailCode: PendingEmailFactor | null;
 }
 
 const maskEmail = (email: string): string => {
@@ -297,9 +351,10 @@ export interface AccountServiceOptions {
 /**
  * Sends one code by e-mail; resolves once the mail server has taken the message. `purpose` 'confirm' is the code that
  * confirms an address a member sets for themselves (2026-12-01); 'mfa_setup' the code that lets a member set their first
- * second factor (2026-12-12); otherwise a login code.
+ * second factor (2026-12-12); 'mfa_factor' the code that passes the second factor when the passkey and the authenticator
+ * app cannot be used (2026-12-17, the setup code's subject and mark); otherwise a login code.
  */
-export type EmailCodeSender = (message: { to: string; code: string; minutes: number; purpose?: 'login' | 'confirm' | 'mfa_setup' }) => Promise<void>;
+export type EmailCodeSender = (message: { to: string; code: string; minutes: number; purpose?: 'login' | 'confirm' | 'mfa_setup' | 'mfa_factor' }) => Promise<void>;
 
 /**
  * A notice without a code to the login e-mail (2026-12-12): the second factor was added or removed — when, and for a
@@ -317,7 +372,8 @@ export type NoticeOutcome = 'sending' | 'no_email' | 'off';
 
 /** Why a member's change of their own login e-mail was refused (2026-12-01). */
 export class OwnEmailError extends Error {
-  constructor(readonly code: 'unchanged' | 'shared' | 'taken' | 'send_failed' | 'wrong_code') {
+  /** 'mfa_required' (2026-12-17): the member has a second factor and did not pass it on this session in the last 10 minutes. */
+  constructor(readonly code: 'unchanged' | 'shared' | 'taken' | 'send_failed' | 'wrong_code' | 'mfa_required') {
     super(code);
   }
 }
@@ -506,6 +562,12 @@ export interface SessionIdentity extends AccountIdentity {
   /** When and how the second factor was last passed on this session, or null (not passed here). */
   mfaAt: number | null;
   mfaMethod: MfaMethod | null;
+  /**
+   * When this session signed in with the password on a remembered browser (the second factor counted as passed, for
+   * other sites only), and the method the browser was remembered with (null when unknown); else null.
+   */
+  mfaDeviceAt: number | null;
+  mfaDeviceMethod: MfaMethod | null;
 }
 
 export class DiscordAccountService {
@@ -530,6 +592,8 @@ export class DiscordAccountService {
   private readonly passkeyHandles = new Map<string, string>();
   /** session key -> the passkey challenge for passing the second factor again on that session. */
   private readonly stepUps = new Map<string, { challenge: string; rp: RelyingParty; expiresAt: number }>();
+  /** session key -> a code sent to the login e-mail for passing the second factor again on that session (2026-12-17). */
+  private readonly stepUpEmailCodes = new Map<string, PendingEmailFactor>();
   /** Discord role -> department: saved on the settings screen, else the configuration's (2026-12-07). */
   private readonly departmentRoles: DepartmentRoleTable;
   /** The bulk issue's window, the shared accounts and the staff range: saved on the settings screen, else the first values. */
@@ -1001,7 +1065,13 @@ export class DiscordAccountService {
       v.dailyFailures = [];
       v.failedSinceLogin = 0;
       v.lastLoginAt = this.now();
-      return { sessionToken: this.newSession(s, v, signIn, email ? { via: 'email_password', emailRef: this.emailRef(email) } : null), ...signIn };
+      const sessionToken = this.newSession(s, v, signIn, email ? { via: 'email_password', emailRef: this.emailRef(email) } : null);
+      // The remembered browser counts as the second factor passed (2026-12-17), for other sites only.
+      const device = v.mfa ? this.rememberedDevice(v, input.mfaDevice ?? null) : null;
+      // Forgotten or a factor added since the check above: not without the second factor.
+      if (v.mfa && !device) reject();
+      if (device) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaDeviceAt: this.now(), mfaDeviceHash: device.hash, ...(device.method ? { mfaDeviceMethod: device.method } : {}) });
+      return { sessionToken, ...signIn };
     });
     if (email) this.log('email_login_ok', { account, client, reason: 'email_password' });
     else this.log('login_ok', { loginId, account, client });
@@ -1037,6 +1107,8 @@ export class DiscordAccountService {
     const email = this.emailLoginEnabled ? normalizeLoginEmail(input.email) : null;
     if (!email) reject();
     const client = input.client ?? null;
+    // Asked before the password is checked, so the step-up and the same entry again cost no password try.
+    if (this.ownEmailNeedsSecondFactor(await this.authenticate(input.sessionToken))) throw new OwnEmailError('mfa_required');
     const { account, sessionHash } = await this.withVerifiedPassword(input.sessionToken, input.password, client);
     if (isTemporaryStaffAccount(account)) reject();
     const uid = account.discordUserId;
@@ -1046,9 +1118,7 @@ export class DiscordAccountService {
     if (this.o.sharedLoginEmail?.(email!)) throw new OwnEmailError('shared');
     if (state.taken) throw new OwnEmailError('taken');
     const now = this.now();
-    const sends = (this.emailSends.get(uid) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
-    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) throw new AccountError('RATE_LIMITED');
-    this.emailSends.set(uid, [...sends, now]);
+    if (!this.takeEmailSend(uid)) throw new AccountError('RATE_LIMITED');
     for (const [id, c] of this.ownEmailChallenges) if (c.expiresAt <= now || c.uid === uid) this.ownEmailChallenges.delete(id);
     if (this.ownEmailChallenges.size >= EMAIL_CHALLENGES_MAX) throw new AccountError('RATE_LIMITED');
     const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
@@ -1071,6 +1141,8 @@ export class DiscordAccountService {
   async confirmOwnEmail(input: { sessionToken: string; challengeId: string; code: string; client?: string | null }): Promise<{ loginEmail: string }> {
     const client = input.client ?? null;
     const identity = await this.authenticate(input.sessionToken);
+    // The same rule again when the address changes (the 10 minutes may have run out since the code was asked for).
+    if (this.ownEmailNeedsSecondFactor(identity)) throw new OwnEmailError('mfa_required');
     const sessionHash = this.digest('session', input.sessionToken);
     const c = /^oc_[a-f0-9]{32}$/.test(input.challengeId) ? this.ownEmailChallenges.get(input.challengeId) : undefined;
     if (!c || c.sessionHash !== sessionHash || c.uid !== identity.discordUserId || c.expiresAt <= this.now() || c.attempts >= EMAIL_CODE_TRIES) {
@@ -1099,24 +1171,40 @@ export class DiscordAccountService {
     return { loginEmail: c.email };
   }
 
+  /**
+   * A member with a second factor changes their own login e-mail only within 10 minutes after passing it on this session
+   * (2026-12-17, the AI's proposal in docs/mfa.md §1.1). Since a code to the login e-mail passes the second factor, an
+   * address changed with the password alone (on a remembered browser, say) would let anyone with the password pass the
+   * second factor and replace it. Members without one change it as before.
+   */
+  private ownEmailNeedsSecondFactor(identity: SessionIdentity): boolean {
+    return identity.mfaEnrolled && (identity.mfaAt === null || identity.mfaAt <= this.now() - MFA_SETUP_MS);
+  }
+
+  /** Takes one code mail of the account's: at most one a minute and EMAIL_SENDS_PER_HOUR an hour, every kind of code together. */
+  private takeEmailSend(uid: string): boolean {
+    const now = this.now();
+    const sends = (this.emailSends.get(uid) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
+    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) return false;
+    this.emailSends.set(uid, [...sends, now]);
+    return true;
+  }
+
   /** Waits for the code mails on their way (tests). */
   async settleEmailCodes(): Promise<void> {
     await Promise.all([...this.emailDeliveries]);
   }
 
   private async sendEmailCode(challengeId: string, email: string, client: string | null): Promise<void> {
-    const now = this.now();
     const a = this.o.store.read((s) => this.findByEmail(s, email) ?? null);
     if (!a || a.status !== 'active' || !this.permitsRegistrationSubject(a.discordUserId)) {
       this.log('email_code_failed', { client, reason: 'unknown_email' });
       return;
     }
-    const sends = (this.emailSends.get(a.discordUserId) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
-    if (sends.length >= EMAIL_SENDS_PER_HOUR || sends.some((t) => now - t < EMAIL_SEND_GAP_MS)) {
+    if (!this.takeEmailSend(a.discordUserId)) {
       this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'account_limit' });
       return;
     }
-    this.emailSends.set(a.discordUserId, [...sends, now]);
     const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
     try {
       await this.o.emailCode!({ to: email, code, minutes: EMAIL_CODE_MS / 60_000 });
@@ -1189,9 +1277,13 @@ export class DiscordAccountService {
     });
     if (!session) reject();
     this.recordAccess(a.discordUserId);
-    const { studentId, loginEmail, mfaEnrolled } = this.o.store.read((s) => {
+    const { studentId, loginEmail, mfaEnrolled, deviceAlive } = this.o.store.read((s) => {
       const current = s.accounts[a.discordUserId]!;
-      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa };
+      // The remembered browser's pass (2026-12-17) counts only while its record is still there and valid (review).
+      const now = this.now();
+      const hash = session!.mfaDeviceAt !== undefined ? session!.mfaDeviceHash : undefined;
+      const alive = !!hash && !!current.mfa && current.mfa.devices.some((d) => d.version === current.version && d.expiresAt > now && same(d.hash, hash));
+      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa, deviceAlive: alive };
     });
     return {
       initialLoginId: a.initialLoginId,
@@ -1210,6 +1302,8 @@ export class DiscordAccountService {
       // A pass of a factor the account no longer has (removed since) does not count.
       mfaAt: mfaEnrolled ? (session!.mfaAt ?? null) : null,
       mfaMethod: mfaEnrolled ? (session!.mfaMethod ?? null) : null,
+      mfaDeviceAt: mfaEnrolled && deviceAlive ? (session!.mfaDeviceAt ?? null) : null,
+      mfaDeviceMethod: mfaEnrolled && deviceAlive ? (session!.mfaDeviceMethod ?? null) : null,
     };
   }
 
@@ -1651,6 +1745,7 @@ export class DiscordAccountService {
       const sessionToken = this.newSession(s, v, signIn, start);
       // The same device: a second factor passed here still counts (the password typed again does not undo it).
       if (old!.mfaAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaAt: old!.mfaAt, mfaMethod: old!.mfaMethod });
+      if (old!.mfaDeviceAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaDeviceAt: old!.mfaDeviceAt, mfaDeviceHash: old!.mfaDeviceHash, ...(old!.mfaDeviceMethod ? { mfaDeviceMethod: old!.mfaDeviceMethod } : {}) });
       return { sessionToken };
     });
   }
@@ -1837,11 +1932,16 @@ export class DiscordAccountService {
     return this.o.store.read((s) => {
       const a = s.accounts[uid];
       if (!a?.mfa) return false;
-      if (!deviceToken || !SESSION_TOKEN.test(deviceToken)) return true;
-      const hash = this.deviceHash(uid, deviceToken);
-      const now = this.now();
-      return !a.mfa.devices.some((d) => d.version === a.version && d.expiresAt > now && same(d.hash, hash));
+      return !this.rememberedDevice(a, deviceToken);
     });
+  }
+
+  /** The account's remembered browser this device cookie names, still valid; null when none. */
+  private rememberedDevice(a: Account, deviceToken: string | null): MfaRememberedDevice | null {
+    if (!a.mfa || !deviceToken || !SESSION_TOKEN.test(deviceToken)) return null;
+    const hash = this.deviceHash(a.discordUserId, deviceToken);
+    const now = this.now();
+    return a.mfa.devices.find((d) => d.version === a.version && d.expiresAt > now && same(d.hash, hash)) ?? null;
   }
 
   private passkeyRequest(mfa: AccountMfa, rp: RelyingParty, challenge: string): PasskeyRequestOptions {
@@ -1854,37 +1954,104 @@ export class DiscordAccountService {
     };
   }
 
-  private static methodsOf(mfa: AccountMfa): MfaFactorKind[] {
-    return [...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.backupCodes.length ? ['backup' as const] : [])];
+  /**
+   * A code to the login e-mail can pass the second factor (2026-12-17): the account has a passkey or an authenticator app,
+   * a login e-mail, and login by e-mail is on; and the session did not begin with an e-mail code (`via`; a waiting sign-in
+   * always follows the password), or one mailbox would pass both steps.
+   */
+  private emailFactorAvailable(a: Account | undefined, via: SessionVia | null): boolean {
+    const mfa = a?.mfa;
+    if (!a || !mfa || (!mfa.passkeys.length && !mfa.totp) || isTemporaryStaffAccount(a)) return false;
+    return this.emailLoginEnabled && !!a.loginEmail && via !== 'email_code';
+  }
+
+  /** The ways the account can pass its second factor now, on a session that began as `via` (null: with the password). */
+  private methodsOf(a: Account, via: SessionVia | null): MfaFactorKind[] {
+    const mfa = a.mfa!;
+    return [
+      ...(mfa.passkeys.length ? ['passkey' as const] : []),
+      ...(mfa.totp ? ['totp' as const] : []),
+      ...(this.emailFactorAvailable(a, via) ? ['email' as const] : []),
+      // Backup codes given out before 2026-12-17 work until used; no new ones are made.
+      ...(mfa.backupCodes.length ? ['backup' as const] : []),
+    ];
+  }
+
+  private emailFactorDigest(scope: EmailFactorScope, id: string, uid: string, code: string): string {
+    return this.digest('mfa-email-factor', scope, id, uid, code);
+  }
+
+  /**
+   * Sends a new code to the login e-mail for one step (the sign-in waiting, a session, a setup). `forget` drops the code
+   * sent before for it, once this one is sure to be sent (a refused resend leaves the earlier code working). Counted in the
+   * account's code mails. Returns the code waiting (its digest) and the address's hint.
+   */
+  private async sendEmailFactor(uid: string, scope: EmailFactorScope, id: string, via: SessionVia | null, until: number, client: string | null, forget: () => void): Promise<{ code: PendingEmailFactor; emailHint: string }> {
+    const a = this.o.store.read((s) => s.accounts[uid]);
+    if (!a || a.status !== 'active' || !this.emailFactorAvailable(a, via)) throw new MfaError('email_unavailable');
+    if (!this.takeEmailSend(uid)) {
+      this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'account_limit' });
+      throw new AccountError('RATE_LIMITED');
+    }
+    // Before the mail is awaited: the earlier code stops working even when this one then fails to go.
+    forget();
+    const now = this.now();
+    const expiresAt = Math.min(now + MFA_EMAIL_CODE_MS, until);
+    const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
+    try {
+      await this.o.emailCode!({ to: a.loginEmail!, code, minutes: Math.max(1, Math.floor((expiresAt - now) / 60_000)), purpose: 'mfa_factor' });
+    } catch {
+      this.log('email_code_failed', { account: a.initialLoginId, client, reason: 'send_failed' });
+      throw new MfaError('send_failed');
+    }
+    this.log('email_code_issued', { account: a.initialLoginId, client, reason: 'mfa_email_code' });
+    return { code: { hash: this.emailFactorDigest(scope, id, uid, code), emailRef: this.emailRef(a.loginEmail!), expiresAt, attempts: 0 }, emailHint: maskEmail(a.loginEmail!) };
   }
 
   private pendMfaLogin(uid: string, version: number, start: PendingMfaLogin['start'], rp: RelyingParty | null): MfaLoginChallenge {
     const now = this.now();
     for (const [id, p] of this.mfaLogins) if (p.expiresAt <= now) this.mfaLogins.delete(id);
     if (this.mfaLogins.size >= MFA_PENDING_MAX) throw new AccountError('RATE_LIMITED');
-    const mfa = this.o.store.read((s) => s.accounts[uid]!.mfa!);
+    const account = this.o.store.read((s) => s.accounts[uid]!);
+    const mfa = account.mfa!;
     const challengeId = `mf_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
     const passkeyChallenge = mfa.passkeys.length && rp ? randomBytes(32).toString('base64url') : null;
-    this.mfaLogins.set(challengeId, { bindingHash: this.digest('mfa-binding', challengeId, binding), uid, version, start, passkeyChallenge, rp, expiresAt: now + MFA_LOGIN_MS, attempts: 0 });
+    this.mfaLogins.set(challengeId, { bindingHash: this.digest('mfa-binding', challengeId, binding), uid, version, start, passkeyChallenge, rp, expiresAt: now + MFA_LOGIN_MS, attempts: 0, emailCode: null });
     return {
       challengeId,
       binding,
       expiresInSeconds: MFA_LOGIN_MS / 1000,
-      methods: DiscordAccountService.methodsOf(mfa).filter((m) => m !== 'passkey' || passkeyChallenge),
+      // The password was just typed here: the e-mail code is offered (a sign-in with the address and the password too).
+      methods: this.methodsOf(account, null).filter((m) => m !== 'passkey' || passkeyChallenge),
       passkey: passkeyChallenge && rp ? this.passkeyRequest(mfa, rp, passkeyChallenge) : null,
     };
   }
 
   /**
    * Checks one second factor of `uid` inside a write: a code of the authenticator app (a step after the last one used),
-   * an unused backup code (used up now), or a passkey's signature over `passkeyChallenge`. Returns how it was passed, or
-   * null when it is wrong. What it uses up is written with the rest of the write.
+   * the code sent to the login e-mail for this step (used up now), an unused backup code (used up now), or a passkey's
+   * signature over `passkeyChallenge`. Returns how it was passed, or null when it is wrong. What it uses up is written
+   * with the rest of the write.
    */
-  private checkFactor(s: AccountState, uid: string, factor: SecondFactor, passkeyChallenge: string | null, rp: RelyingParty | null): MfaMethod | null {
+  private checkFactor(s: AccountState, uid: string, factor: SecondFactor, passkeyChallenge: string | null, rp: RelyingParty | null, email: EmailFactorCheck | null = null): MfaMethod | null {
     const a = s.accounts[uid];
     const mfa = a?.mfa;
     if (!a || !mfa) return null;
+    if (factor.method === 'email') {
+      const pending = email?.code;
+      if (!email || !pending || !this.emailFactorAvailable(a, email.via)) return null;
+      if (pending.expiresAt <= this.now() || pending.attempts >= EMAIL_CODE_TRIES || !same(this.emailRef(a.loginEmail!), pending.emailRef)) return null;
+      const code = typeof factor.code === 'string' ? factor.code.normalize('NFKC').trim() : '';
+      if (!/^\d{8}$/.test(code) || !same(pending.hash, this.emailFactorDigest(email.scope, email.id, uid, code))) {
+        pending.attempts += 1;
+        return null;
+      }
+      // Used once: gone wherever it is kept.
+      pending.expiresAt = 0;
+      // RFC 8176: a one-time code.
+      return 'otp';
+    }
     if (factor.method === 'totp') {
       if (!mfa.totp || typeof factor.code !== 'string') return null;
       const secret = openSecret(this.config.pepper, uid, mfa.totp.secret);
@@ -1951,7 +2118,7 @@ export class DiscordAccountService {
   }
 
   /** Remembers this browser for the account's second factor (30 days); returns the device cookie's secret to set. */
-  private rememberDevice(s: AccountState, uid: string, deviceToken: string | null): string {
+  private rememberDevice(s: AccountState, uid: string, deviceToken: string | null, method: MfaMethod): string {
     const a = s.accounts[uid]!;
     // A new secret every time (review): a value someone read or planted on a shared computer before is not the one kept.
     const old = deviceToken && SESSION_TOKEN.test(deviceToken) ? this.deviceHash(uid, deviceToken) : null;
@@ -1960,7 +2127,7 @@ export class DiscordAccountService {
     const hash = this.deviceHash(uid, token);
     const kept = a.mfa!.devices.filter((d) => d.version === a.version && d.expiresAt > now && !(old && same(d.hash, old))).sort((x, y) => x.expiresAt - y.expiresAt);
     while (kept.length >= MFA_MAX_DEVICES) kept.shift();
-    a.mfa!.devices = [...kept, { hash, version: a.version, expiresAt: now + MFA_REMEMBER_DAYS * DAY_MS }];
+    a.mfa!.devices = [...kept, { hash, version: a.version, expiresAt: now + MFA_REMEMBER_DAYS * DAY_MS, method }];
     return token;
   }
 
@@ -1978,6 +2145,7 @@ export class DiscordAccountService {
     }
     const pending = p!;
     const account = this.o.store.read((s) => s.accounts[pending.uid]?.initialLoginId ?? null);
+    if (input.factor.method === 'email' && !this.o.store.read((s) => this.emailFactorAvailable(s.accounts[pending.uid], null))) throw new MfaError('email_unavailable');
     await this.qualify(pending.uid, true, pending.start ? 'stored' : 'grace');
     const limited = this.secondFactorLimited(pending.uid);
     const permitted = limited ? 'account_limit' : this.takeTry(pending.uid, pending.version);
@@ -1996,7 +2164,7 @@ export class DiscordAccountService {
       const v = s.accounts[pending.uid];
       if (!v || v.status !== 'active' || v.version !== pending.version || !v.mfa) return null;
       if (pending.start && (!v.loginEmail || !same(this.emailRef(v.loginEmail), pending.start.emailRef))) return null;
-      const method = this.checkFactor(s, pending.uid, input.factor, passkeyChallenge, pending.rp);
+      const method = this.checkFactor(s, pending.uid, input.factor, passkeyChallenge, pending.rp, { scope: 'login', id: input.challengeId, code: pending.emailCode, via: null });
       if (!method) return { method: null } as const;
       const signIn: SignInRecord = { previousLoginAt: v.lastLoginAt ?? null, failedSince: v.failedSinceLogin ?? 0 };
       this.factorPassed(s, pending.uid);
@@ -2005,7 +2173,7 @@ export class DiscordAccountService {
       v.lastLoginAt = this.now();
       const sessionToken = this.newSession(s, v, signIn, pending.start);
       Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaAt: this.now(), mfaMethod: method });
-      const deviceToken = this.rememberDevice(s, pending.uid, input.deviceToken);
+      const deviceToken = this.rememberDevice(s, pending.uid, input.deviceToken, method);
       return { method, sessionToken, deviceToken, signIn } as const;
     });
     if (!outcome) {
@@ -2016,13 +2184,37 @@ export class DiscordAccountService {
       pending.attempts += 1;
       if (pending.attempts >= MFA_TRIES) this.mfaLogins.delete(input.challengeId);
       this.countWrongFactor(pending.uid);
-      this.log('mfa_failed', { account, client, reason: input.factor.method === 'passkey' ? 'passkey' : input.factor.method === 'backup' ? 'backup_code' : 'wrong_code' });
+      this.log('mfa_failed', { account, client, reason: DiscordAccountService.factorReason(input.factor, 'wrong_code') });
       reject();
     }
     this.mfaLogins.delete(input.challengeId);
     const done = outcome as { method: MfaMethod; sessionToken: string; deviceToken: string; signIn: SignInRecord };
-    this.log(pending.start ? 'email_login_ok' : 'login_ok', { account, client, reason: input.factor.method === 'backup' ? 'backup_code' : 'mfa' });
+    this.log(pending.start ? 'email_login_ok' : 'login_ok', { account, client, reason: DiscordAccountService.factorReason(input.factor, 'mfa') });
     return { sessionToken: done.sessionToken, deviceToken: done.deviceToken, ...done.signIn };
+  }
+
+  /** The sign-in log's reason for a factor tried: `otherwise` for the authenticator app (and a passkey that passed). */
+  private static factorReason(factor: SecondFactor, otherwise: 'mfa' | 'wrong_code'): LoginEventReason {
+    if (factor.method === 'email') return 'mfa_email_code';
+    if (factor.method === 'backup') return 'backup_code';
+    if (factor.method === 'passkey' && otherwise === 'wrong_code') return 'passkey';
+    return otherwise;
+  }
+
+  /**
+   * Sends a code to the login e-mail for a waiting sign-in (2026-12-17), in the browser that started it: the second factor
+   * when the passkey and the authenticator app cannot be used. A new code each time; it works for this sign-in only.
+   */
+  async sendLoginEmailFactor(input: { challengeId: string; binding: string | null; client?: string | null }): Promise<{ emailHint: string; expiresInSeconds: number }> {
+    const p = MFA_ID.test(input.challengeId) ? this.mfaLogins.get(input.challengeId) : undefined;
+    const bound = !!p && !!input.binding && same(p.bindingHash, this.digest('mfa-binding', input.challengeId, input.binding));
+    if (!p || !bound || p.expiresAt <= this.now() || p.attempts >= MFA_TRIES) reject();
+    const pending = p!;
+    const version = this.o.store.read((s) => s.accounts[pending.uid]?.version ?? -1);
+    if (version !== pending.version) reject();
+    const { code, emailHint } = await this.sendEmailFactor(pending.uid, 'login', input.challengeId, null, pending.expiresAt, input.client ?? null, () => (pending.emailCode = null));
+    pending.emailCode = code;
+    return { emailHint, expiresInSeconds: Math.round((code.expiresAt - this.now()) / 1000) };
   }
 
   /** A new passkey challenge for a waiting sign-in (each try uses one up), in the browser that started it. */
@@ -2069,6 +2261,8 @@ export class DiscordAccountService {
     const client = input.client ?? null;
     const identity = await this.authenticate(input.sessionToken);
     if (identity.temporaryStaff || !identity.mfaEnrolled) throw new MfaError('not_enrolled');
+    // A session that began with an e-mail code (and any account the e-mail code is not for): refused, not counted.
+    if (input.factor.method === 'email' && !this.o.store.read((s) => this.emailFactorAvailable(s.accounts[identity.discordUserId], identity.via))) throw new MfaError('email_unavailable');
     await this.qualify(identity.discordUserId, true, identity.via ? 'stored' : 'grace');
     const permitted = this.secondFactorLimited(identity.discordUserId) ? 'account_limit' : this.takeTry(identity.discordUserId, null);
     if (permitted !== 'ok') {
@@ -2078,19 +2272,36 @@ export class DiscordAccountService {
     const stepUp = this.stepUps.get(identity.sessionKey);
     if (input.factor.method === 'passkey') this.stepUps.delete(identity.sessionKey);
     const live = stepUp && stepUp.expiresAt > this.now() ? stepUp : null;
+    const emailCode = this.stepUpEmailCodes.get(identity.sessionKey) ?? null;
     const outcome = this.o.store.transact((s) => {
-      const method = this.checkFactor(s, identity.discordUserId, input.factor, live?.challenge ?? null, live?.rp ?? null);
+      const method = this.checkFactor(s, identity.discordUserId, input.factor, live?.challenge ?? null, live?.rp ?? null, { scope: 'step_up', id: identity.sessionKey, code: emailCode, via: identity.via });
       if (!method) return null;
       this.factorPassed(s, identity.discordUserId);
       return { method, sessionToken: this.replaceSession(s, identity.sessionKey, { mfaAt: this.now(), mfaMethod: method }) };
     });
+    if (emailCode && (outcome || emailCode.expiresAt <= this.now() || emailCode.attempts >= EMAIL_CODE_TRIES)) this.stepUpEmailCodes.delete(identity.sessionKey);
     if (!outcome) {
       this.countWrongFactor(identity.discordUserId);
-      this.log('mfa_failed', { account: identity.initialLoginId, client, reason: input.factor.method === 'passkey' ? 'passkey' : 'wrong_code' });
+      this.log('mfa_failed', { account: identity.initialLoginId, client, reason: DiscordAccountService.factorReason(input.factor, 'wrong_code') });
       reject();
     }
-    this.log('mfa_ok', { account: identity.initialLoginId, client, reason: input.factor.method === 'backup' ? 'backup_code' : 'mfa' });
+    this.log('mfa_ok', { account: identity.initialLoginId, client, reason: DiscordAccountService.factorReason(input.factor, 'mfa') });
     return { sessionToken: outcome!.sessionToken };
+  }
+
+  /**
+   * Sends a code to the login e-mail for passing the second factor again on this session (2026-12-17). Refused on a session
+   * that began with an e-mail code (the same mailbox would pass both steps). A new code each time; this session only.
+   */
+  async sendStepUpEmailFactor(input: { sessionToken: string; client?: string | null }): Promise<{ emailHint: string; expiresInSeconds: number }> {
+    const identity = await this.authenticate(input.sessionToken);
+    if (identity.temporaryStaff || !identity.mfaEnrolled) throw new MfaError('not_enrolled');
+    const now = this.now();
+    for (const [key, c] of this.stepUpEmailCodes) if (c.expiresAt <= now) this.stepUpEmailCodes.delete(key);
+    if (this.stepUpEmailCodes.size >= MFA_PENDING_MAX && !this.stepUpEmailCodes.has(identity.sessionKey)) throw new AccountError('RATE_LIMITED');
+    const { code, emailHint } = await this.sendEmailFactor(identity.discordUserId, 'step_up', identity.sessionKey, identity.via, Number.POSITIVE_INFINITY, input.client ?? null, () => this.stepUpEmailCodes.delete(identity.sessionKey));
+    this.stepUpEmailCodes.set(identity.sessionKey, code);
+    return { emailHint, expiresInSeconds: Math.round((code.expiresAt - this.now()) / 1000) };
   }
 
   /** Gives a session a new key with the same facts and `changes`; the old key ends. */
@@ -2108,6 +2319,7 @@ export class DiscordAccountService {
     const identity = await this.authenticate(sessionToken);
     if (identity.temporaryStaff) throw new MfaError('temporary_staff');
     const remembered = !this.secondFactorNeeded(identity.discordUserId, deviceToken);
+    const via = identity.via;
     return this.o.store.read((s) => {
       const a = s.accounts[identity.discordUserId]!;
       const mfa = a.mfa ?? null;
@@ -2123,6 +2335,7 @@ export class DiscordAccountService {
         thisDeviceRemembered: !!mfa && remembered,
         canEnroll: this.emailLoginEnabled && !!a.loginEmail,
         loginEmail: a.loginEmail ?? null,
+        emailFactor: this.emailFactorAvailable(a, via),
       };
     });
   }
@@ -2134,14 +2347,14 @@ export class DiscordAccountService {
    */
   async beginMfaSetup(input: { sessionToken: string; password: string; rp: RelyingParty; client?: string | null }): Promise<{ setupId: string; proof: 'email' | 'mfa'; emailHint: string | null; methods: MfaFactorKind[]; passkey: PasskeyRequestOptions | null; expiresInSeconds: number }> {
     const client = input.client ?? null;
-    const { account, sessionHash } = await this.withVerifiedPassword(input.sessionToken, input.password, client);
+    const { account, sessionHash, start } = await this.withVerifiedPassword(input.sessionToken, input.password, client);
     if (isTemporaryStaffAccount(account)) throw new MfaError('temporary_staff');
     const uid = account.discordUserId;
     const now = this.now();
     for (const [id, p] of this.mfaSetups) if (p.expiresAt <= now || p.uid === uid) this.mfaSetups.delete(id);
     if (this.mfaSetups.size >= MFA_PENDING_MAX) throw new AccountError('RATE_LIMITED');
     const setupId = `ms_${randomBytes(16).toString('hex')}`;
-    const base = { sessionHash, uid, version: account.version, rp: input.rp, expiresAt: now + MFA_SETUP_MS, attempts: 0, openUntil: null, newTotp: null, newPasskeyChallenge: null };
+    const base = { sessionHash, uid, version: account.version, rp: input.rp, expiresAt: now + MFA_SETUP_MS, attempts: 0, openUntil: null, newTotp: null, newPasskeyChallenge: null, factorEmailCode: null };
     if (account.mfa) {
       const passkeyChallenge = account.mfa.passkeys.length ? randomBytes(32).toString('base64url') : null;
       this.mfaSetups.set(setupId, { ...base, proof: 'mfa', codeHash: null, passkeyChallenge });
@@ -2149,7 +2362,8 @@ export class DiscordAccountService {
         setupId,
         proof: 'mfa',
         emailHint: null,
-        methods: DiscordAccountService.methodsOf(account.mfa),
+        // A lost passkey: the code to the login e-mail lets a new one be set, unless this session began with an e-mail code.
+        methods: this.methodsOf(account, start?.via ?? null),
         passkey: passkeyChallenge ? this.passkeyRequest(account.mfa, input.rp, passkeyChallenge) : null,
         expiresInSeconds: MFA_SETUP_MS / 1000,
       };
@@ -2187,6 +2401,8 @@ export class DiscordAccountService {
     const { setup, identity } = await this.setupOf(input.sessionToken, input.setupId, true);
     if (setup.openUntil !== null) return { openUntil: setup.openUntil };
     if (setup.attempts >= MFA_TRIES) throw new MfaError('no_setup');
+    // Not a wrong factor: the e-mail code is not offered here (refused before any try is taken).
+    if (setup.proof === 'mfa' && input.factor?.method === 'email' && !this.o.store.read((s) => this.emailFactorAvailable(s.accounts[setup.uid], identity.via))) throw new MfaError('email_unavailable');
     const permitted = setup.proof === 'mfa' && this.secondFactorLimited(setup.uid) ? 'account_limit' : this.takeTry(identity.discordUserId, setup.version);
     if (permitted !== 'ok') throw new AccountError('RATE_LIMITED');
     let ok: boolean;
@@ -2196,14 +2412,16 @@ export class DiscordAccountService {
     } else {
       const challenge = setup.passkeyChallenge;
       if (input.factor?.method === 'passkey') setup.passkeyChallenge = null;
-      ok = !!input.factor && !!this.o.store.transact((s) => this.checkFactor(s, setup.uid, input.factor!, challenge, setup.rp));
+      const email: EmailFactorCheck = { scope: 'setup', id: input.setupId, code: setup.factorEmailCode, via: identity.via };
+      ok = !!input.factor && !!this.o.store.transact((s) => this.checkFactor(s, setup.uid, input.factor!, challenge, setup.rp, email));
+      if (setup.factorEmailCode && (ok || setup.factorEmailCode.expiresAt <= this.now() || setup.factorEmailCode.attempts >= EMAIL_CODE_TRIES)) setup.factorEmailCode = null;
     }
     if (!ok) {
       setup.attempts += 1;
       if (setup.attempts >= MFA_TRIES) this.mfaSetups.delete(input.setupId);
       if (setup.proof === 'mfa') this.countWrongFactor(setup.uid);
       else this.countWrongCode(setup.uid);
-      this.log(setup.proof === 'email' ? 'email_code_failed' : 'mfa_failed', { account: identity.initialLoginId, client, reason: 'mfa_setup' });
+      this.log(setup.proof === 'email' ? 'email_code_failed' : 'mfa_failed', { account: identity.initialLoginId, client, reason: input.factor?.method === 'email' ? 'mfa_email_code' : 'mfa_setup' });
       throw new MfaError('wrong_code');
     }
     this.o.store.transact((s) => {
@@ -2213,6 +2431,19 @@ export class DiscordAccountService {
     setup.openUntil = this.now() + MFA_SETUP_MS;
     setup.expiresAt = setup.openUntil;
     return { openUntil: setup.openUntil };
+  }
+
+  /**
+   * Sends a code to the login e-mail as the proof of a setup by the current factor (2026-12-17): a member who lost the
+   * passkey sets a new one with the password and this code. Not on a session that began with an e-mail code. A new code
+   * each time; it works for this setup only.
+   */
+  async sendSetupEmailFactor(input: { sessionToken: string; setupId: string; client?: string | null }): Promise<{ emailHint: string; expiresInSeconds: number }> {
+    const { setup, identity } = await this.setupOf(input.sessionToken, input.setupId, true);
+    if (setup.proof !== 'mfa' || setup.openUntil !== null || setup.attempts >= MFA_TRIES) throw new MfaError('no_setup');
+    const { code, emailHint } = await this.sendEmailFactor(setup.uid, 'setup', input.setupId, identity.via, setup.expiresAt, input.client ?? null, () => (setup.factorEmailCode = null));
+    setup.factorEmailCode = code;
+    return { emailHint, expiresInSeconds: Math.round((code.expiresAt - this.now()) / 1000) };
   }
 
   /** Starts adding an authenticator app: its secret, shown once as a QR code and as text. */
@@ -2225,8 +2456,8 @@ export class DiscordAccountService {
   }
 
   /**
-   * Adds the authenticator app once a code from it is right. The first factor of the account also makes its backup codes
-   * (returned once) and counts as the second factor passed on this session (a new key, as after passing it).
+   * Adds the authenticator app once a code from it is right. It counts as the second factor passed on this session (a new
+   * key, as after passing it). No backup codes are made any more (2026-12-17): `backupCodes` is always null.
    */
   async finishTotpSetup(input: { sessionToken: string; setupId: string; code: string; client?: string | null }): Promise<{ sessionToken: string | null; backupCodes: string[] | null }> {
     const { setup, identity } = await this.setupOf(input.sessionToken, input.setupId);
@@ -2258,20 +2489,19 @@ export class DiscordAccountService {
     return a.mfa;
   }
 
-  /** After a factor was added inside a write: backup codes for a first factor, and this session raised (a new key). */
-  private afterFactorAdded(s: AccountState, setup: PendingMfaSetup, first: boolean, method: MfaMethod): { sessionToken: string | null; backupCodes: string[] | null } {
-    let backupCodes: string[] | null = null;
+  /**
+   * After a factor was added inside a write: this session raised (a new key). No backup codes for a first factor any more
+   * (委員長 2026-12-17: the code to the login e-mail takes their place); the stored list stays (empty), as older versions read it.
+   */
+  private afterFactorAdded(s: AccountState, setup: PendingMfaSetup, first: boolean, method: MfaMethod): { sessionToken: string | null; backupCodes: null } {
     const mfa = s.accounts[setup.uid]!.mfa!;
     if (first) {
       s.accounts[setup.uid]!.mfaFailures = [];
-      backupCodes = newBackupCodes();
-      mfa.backupCodes = backupCodes.map((c) => backupCodeDigest(this.config.pepper, setup.uid, normalizeBackupCode(c)!));
-      mfa.backupCodesAt = this.now();
       mfa.enrolledAt = this.now();
     }
     const sessionToken = s.sessions[setup.sessionHash] ? this.replaceSession(s, setup.sessionHash, { mfaAt: this.now(), mfaMethod: method }) : null;
     if (sessionToken) setup.sessionHash = this.digest('session', sessionToken);
-    return { sessionToken, backupCodes };
+    return { sessionToken, backupCodes: null };
   }
 
   /** Starts adding a passkey: the page's argument to navigator.credentials.create(). */
@@ -2350,6 +2580,9 @@ export class DiscordAccountService {
       if (session.discordUserId === uid) {
         delete session.mfaAt;
         delete session.mfaMethod;
+        delete session.mfaDeviceAt;
+        delete session.mfaDeviceMethod;
+        delete session.mfaDeviceHash;
       }
     }
   }
@@ -2384,26 +2617,20 @@ export class DiscordAccountService {
     return { enrolled };
   }
 
-  /** New backup codes after the proof; the old ones stop working. Shown once. */
-  async regenerateBackupCodes(input: { sessionToken: string; setupId: string; client?: string | null }): Promise<{ backupCodes: string[] }> {
-    const { setup, identity } = await this.setupOf(input.sessionToken, input.setupId);
-    const codes = newBackupCodes();
-    this.o.store.transact((s) => {
-      const mfa = s.accounts[setup.uid]!.mfa;
-      if (!mfa) throw new MfaError('not_enrolled');
-      mfa.backupCodes = codes.map((c) => backupCodeDigest(this.config.pepper, setup.uid, normalizeBackupCode(c)!));
-      mfa.backupCodesAt = this.now();
-    });
-    this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: 'backup_codes' });
-    return { backupCodes: codes };
-  }
-
   /** Forgets every remembered browser of the account (the next password sign-in asks for the second factor everywhere). */
   async forgetMfaDevices(sessionToken: string): Promise<void> {
     const identity = await this.authenticate(sessionToken);
     this.o.store.transact((s) => {
       const mfa = s.accounts[identity.discordUserId]?.mfa;
       if (mfa) mfa.devices = [];
+      // Sessions that signed in on a remembered browser no longer count it as the second factor (2026-12-17).
+      for (const session of Object.values(s.sessions)) {
+        if (session.discordUserId === identity.discordUserId) {
+          delete session.mfaDeviceAt;
+          delete session.mfaDeviceMethod;
+          delete session.mfaDeviceHash;
+        }
+      }
     });
   }
 

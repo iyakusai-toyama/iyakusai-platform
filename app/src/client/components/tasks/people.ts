@@ -1,5 +1,5 @@
 // With extensions, so that the unit tests (Node's module resolution) can import this file too.
-import type { TaskMember, TaskView } from '../../../shared/tasks.js';
+import { RACI_ROLES, type RaciRole, type TaskMember, type TaskView } from '../../../shared/tasks.js';
 import { addDays } from '../../../task-service/shared/dates.js';
 
 // The people view (人ごと, 2026-11-03): who holds which open tasks, from the list already loaded and the
@@ -32,10 +32,18 @@ export interface PersonLoad {
   week: number;
   /** Shown as "手が空いていそう": see FREE_LEAD_LIMIT. Never for a viewer or a former member. */
   free: boolean;
+  /**
+   * Open tasks this person approves, is consulted on, is informed of (RACI, 2026-12-14; as a person). Not part of
+   * the load: they do the work only as the assignee or a helper.
+   */
+  accountable: number;
+  consulted: number;
+  informed: number;
 }
 
 const isOpen = (t: TaskView): boolean => t.status !== 'done';
 const helperIdsOf = (t: TaskView): string[] => t.helperIds ?? [];
+const raciPeopleOf = (t: TaskView, role: RaciRole) => (t.raci?.[role] ?? []).flatMap((e) => (e.kind === 'person' ? [e] : []));
 
 /** The people with their counts. `scoped` is the list the view shows (the chosen departments); `whole` is every loaded task, used only for the guide. */
 export function personLoads(scoped: TaskView[], roster: TaskMember[], today: string, whole: TaskView[] = scoped): PersonLoad[] {
@@ -48,7 +56,7 @@ export function personLoads(scoped: TaskView[], roster: TaskMember[], today: str
   const row = (id: string, name: string | undefined, active: boolean): PersonLoad => {
     const existing = rows.get(id);
     if (existing) return existing;
-    const created: PersonLoad = { id, name: name || '（名前なし）', active, lead: 0, helper: 0, load: 0, inProgress: 0, blocked: 0, overdue: 0, week: 0, free: false };
+    const created: PersonLoad = { id, name: name || '（名前なし）', active, lead: 0, helper: 0, load: 0, inProgress: 0, blocked: 0, overdue: 0, week: 0, free: false, accountable: 0, consulted: 0, informed: 0 };
     rows.set(id, created);
     return created;
   };
@@ -74,6 +82,9 @@ export function personLoads(scoped: TaskView[], roster: TaskMember[], today: str
       const r = row(id, helper?.displayName, helper?.active ?? true);
       r.helper++;
       count(r, t);
+    }
+    for (const role of RACI_ROLES) {
+      for (const person of raciPeopleOf(t, role)) row(person.id, person.displayName, person.active)[role]++;
     }
   }
   for (const r of rows.values()) {
@@ -104,12 +115,25 @@ export function unassignedTasks(scoped: TaskView[]): TaskView[] {
   return scoped.filter((t) => isOpen(t) && t.assigneeId === null).sort(byDue);
 }
 
-/** One person's open tasks, split into the main ones and the ones they help with, each earliest deadline first. */
-export function personTasks(scoped: TaskView[], personId: string): { lead: TaskView[]; helper: TaskView[] } {
+export interface PersonTaskLists {
+  lead: TaskView[];
+  helper: TaskView[];
+  /** RACI (2026-12-14): a task can be in one of these and in lead or helper too (A/R). */
+  accountable: TaskView[];
+  consulted: TaskView[];
+  informed: TaskView[];
+}
+
+/** One person's open tasks: the main ones, the ones they help with, and the ones they approve, are consulted on or informed of; each earliest deadline first. */
+export function personTasks(scoped: TaskView[], personId: string): PersonTaskLists {
   const open = scoped.filter(isOpen);
+  const on = (role: RaciRole) => open.filter((t) => raciPeopleOf(t, role).some((p) => p.id === personId)).sort(byDue);
   return {
     lead: open.filter((t) => t.assigneeId === personId).sort(byDue),
     helper: open.filter((t) => t.assigneeId !== personId && helperIdsOf(t).includes(personId)).sort(byDue),
+    accountable: on('accountable'),
+    consulted: on('consulted'),
+    informed: on('informed'),
   };
 }
 

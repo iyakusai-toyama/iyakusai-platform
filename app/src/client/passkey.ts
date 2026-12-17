@@ -24,7 +24,7 @@ export function passkeyFailureMessage(err: unknown): string {
   if (name === 'NotAllowedError') return 'パスキーの操作が取り消されたか、時間切れになりました。もう一度押してください。';
   if (name === 'InvalidStateError') return 'このパスキーはもう登録されています。';
   if (name === 'SecurityError') return 'このページではパスキーを使えません（アドレスを確かめてください）。';
-  return 'パスキーを使えませんでした。別の方法（認証アプリのコードか予備のコード）を使ってください。';
+  return 'パスキーを使えませんでした。別の方法（認証アプリのコードか、ログイン用メールに届くコード）を使ってください。';
 }
 
 /** navigator.credentials.get() for a sign-in or for passing the second factor again. */

@@ -58,6 +58,7 @@ export function MailLabelPicker({
   onAppend,
   onRemove,
   disabled,
+  mailLabels = true,
 }: {
   idPrefix: string;
   to: string;
@@ -68,6 +69,8 @@ export function MailLabelPicker({
   onAppend: (field: MailRecipientField, people: PickedAddress[]) => void;
   onRemove: (field: MailRecipientField, addresses: Set<string>) => void;
   disabled: boolean;
+  /** The labels of received mail as a second place to pick from; false (the demo's sending): the contacts' tags only. */
+  mailLabels?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<Source>('contacts');
@@ -125,30 +128,34 @@ export function MailLabelPicker({
 
   const head = (
     <div className="label-pick-head">
-      <fieldset className="label-pick-source" disabled={disabled}>
-        <legend>どのラベルから選ぶか</legend>
-        {(
-          [
-            ['contacts', '連絡先のタグ'],
-            ['mail', '受信メールのラベル'],
-          ] as const
-        ).map(([value, name]) => (
-          <label key={value} className="confirm-check plain">
-            <input
-              type="radio"
-              name={`${idPrefix}-label-source`}
-              value={value}
-              checked={source === value}
-              onChange={() => {
-                setSource(value);
-                setChosen([]);
-              }}
-              data-testid={`label-source-${value}`}
-            />
-            {name}
-          </label>
-        ))}
-      </fieldset>
+      {mailLabels ? (
+        <fieldset className="label-pick-source" disabled={disabled}>
+          <legend>どのラベルから選ぶか</legend>
+          {(
+            [
+              ['contacts', '連絡先のタグ'],
+              ['mail', '受信メールのラベル'],
+            ] as const
+          ).map(([value, name]) => (
+            <label key={value} className="confirm-check plain">
+              <input
+                type="radio"
+                name={`${idPrefix}-label-source`}
+                value={value}
+                checked={source === value}
+                onChange={() => {
+                  setSource(value);
+                  setChosen([]);
+                }}
+                data-testid={`label-source-${value}`}
+              />
+              {name}
+            </label>
+          ))}
+        </fieldset>
+      ) : (
+        <p className="field-hint">連絡先のタグから選びます。</p>
+      )}
       <label htmlFor={fieldId}>入れる欄</label>
       <select id={fieldId} value={field} onChange={(e) => setField(e.target.value as MailRecipientField)} disabled={disabled} data-testid="label-pick-field">
         <option value="bcc">BCC（受け取った人どうしでアドレスが見えない）</option>

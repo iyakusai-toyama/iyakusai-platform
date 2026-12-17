@@ -100,6 +100,7 @@ export function SettingsView({
   user,
   tasks,
   committeeMail = false,
+  demoMail = false,
   committeeLine = false,
   section = null,
   onSection = () => undefined,
@@ -110,6 +111,8 @@ export function SettingsView({
   tasks: TaskContextResponse | null;
   /** The committee mailbox is configured: its edit grants replace the synthetic access screen. */
   committeeMail?: boolean;
+  /** The demo's sending (2026-12-16, SessionUser.demoMail): the signature, and a line on the grants it cannot change. */
+  demoMail?: boolean;
   /**
    * The committee's official LINE account is open here (2026-10-28): its grants below the mailbox's. Only a hint since
    * 2026-11-30: with it the part is listed at once; without it (the accounts are not loaded while the mail asks for the
@@ -145,7 +148,8 @@ export function SettingsView({
     // Push notifications (2026-12-04): listed once the server says they are on for this person (push.json).
     ...(discord ? [{ key: 'notifications', group: 'self', label: '通知', body: <PushPanel onAvailable={report('notifications')} />, listedWhenKnown: true } as Part] : []),
     // The mail and official LINE signature (2026-11-10): with the committee mailbox only (the panel answers 404 otherwise).
-    ...(committeeMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
+    // The demo's sending (2026-12-16) has its own signatures (the demo's mail folder).
+    ...(committeeMail || demoMail ? [{ key: 'signature', group: 'self', label: '署名', body: <SignaturePanel onAvailable={report('signature')} /> } as Part] : []),
     // Free/busy (2026-11-20): listed once the server says the feature is on (availability.json), so it never flashes.
     { key: 'availability', group: 'self', label: 'スケジュールの共有', body: <AvailabilityPanel onAvailable={report('availability')} />, listedWhenKnown: true },
     ...(admin
@@ -155,19 +159,36 @@ export function SettingsView({
             key: 'mail',
             group: 'grants',
             label: committeeMail ? 'メールの権限' : '受信箱の権限',
-            body: committeeMail ? <MailAccessPanel /> : <AdminPanel user={user} onChanged={onChanged} demoControls={session.demoAuthentication === true} />,
+            body: committeeMail ? (
+              <MailAccessPanel />
+            ) : (
+              <>
+                {demoMail && (
+                  <p className="hint" data-testid="demo-mail-grants">
+                    デモのメールの送信と校閲（承認）の権限は、最初から入っている分だけです。この画面からは変えられません。
+                  </p>
+                )}
+                <AdminPanel user={user} onChanged={onChanged} demoControls={session.demoAuthentication === true} />
+              </>
+            ),
           },
           ...(committeeMail
             ? [{ key: 'line', group: 'grants', label: '公式LINE の権限', body: <MailAccessPanel variant="line" onAvailable={report('line')} />, listedWhenKnown: !committeeLine } as Part]
             : []),
           { key: 'accounting', group: 'grants', label: '会計の権限', body: <AccountingAccessPanel onAvailable={report('accounting')} /> },
           { key: 'rental', group: 'grants', label: '物品の権限', body: <RentalAccessPanel onChanged={onChanged} onAvailable={report('rental')} /> },
-          // Webサイト（次の版）の役割 (2026-12-12): access administrators with the Discord login; a server from before answers 404.
-          ...(discord ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト（次の版）', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part] : []),
+          // Webサイトの役割 (2026-12-12; named so since 2026-12-16): access administrators with the Discord login; a server from before answers 404.
+          // The demo's full data answers it with synthetic roles (2026-12-16); the basic demo answers 404 and it is never listed.
+          ...(discord || session.demoAuthentication === true
+            ? [{ key: 'siteroles', group: 'grants', label: 'Webサイト', body: <SiteRolesPanel onAvailable={report('siteroles')} />, listedWhenKnown: true } as Part]
+            : []),
           // Stopping a feature for a while (2026-11-09: rental); first of the committee's settings.
           { key: 'features', group: 'ops', label: '機能の有効・無効', body: <FeaturesPanel onChanged={onChanged} onAvailable={report('features')} /> },
           // 機能の設定 (2026-12-11): with the committee mailbox only; a server from before answers 404 and it leaves the list.
-          ...(committeeMail ? [{ key: 'featureconfig', group: 'ops', label: '機能の設定', body: <FeatureSettingsPanel onAvailable={report('featureconfig')} />, listedWhenKnown: true } as Part] : []),
+          // The demo has its own (2026-12-16, its full data only; the basic demo answers 404 and the part is never listed).
+          ...(committeeMail || session.demoAuthentication === true
+            ? [{ key: 'featureconfig', group: 'ops', label: '機能の設定', body: <FeatureSettingsPanel onAvailable={report('featureconfig')} demo={!committeeMail} />, listedWhenKnown: true } as Part]
+            : []),
           // 部署の割り振り (2026-12-04): a server from before answers 404 and the part leaves the list.
           { key: 'assignments', group: 'ops', label: '部署の割り振り', body: <AssignmentsPanel onAvailable={report('assignments')} rolesListed={usable.roles === true} />, listedWhenKnown: true },
           // ロールと部署 (2026-12-07): masters only, with the Discord login; others are answered 404 and never see it.
@@ -196,8 +217,10 @@ export function SettingsView({
     // Bot の AI（Claude）(2026-12-11): those who may replace the token (CLAUDE_TOKEN_EDITORS), with the Discord login, once
     // the host tool is set up (host.json); the others are answered 404 and never see it.
     ...(admin && discord ? [{ key: 'claude', group: 'ops', label: 'Bot の AI（Claude）', body: <ClaudeTokenPanel onAvailable={report('claude')} />, listedWhenKnown: true } as Part] : []),
-    // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else).
+    // 権限管理者 and 会計を見る: the panel says which (its status answers 403 for everyone else). The demo (2026-12-16)
+    // has a mock bank with its full data only: listed once its server answers (the basic demo answers 404).
     ...(discord && committeeMail ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: !admin } as Part] : []),
+    ...(session.demoAuthentication === true ? [{ key: 'bank', group: 'ops', label: '銀行の連携', body: <BankPanel onAvailable={report('bank')} />, listedWhenKnown: true } as Part] : []),
     ...(admin ? [{ key: 'rollover', group: 'ops', label: '年度の切り替え', body: <RolloverPanel onAvailable={report('rollover')} /> } as Part] : []),
     ...(account?.composition === 'mock' ? [{ key: 'directory', group: 'ops', label: '模擬ディレクトリ', body: <MockDirectory onChanged={onChanged} /> } as Part] : []),
   ];

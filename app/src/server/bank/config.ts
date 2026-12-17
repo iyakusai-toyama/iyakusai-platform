@@ -42,10 +42,12 @@ export interface BankEndpoints {
   api: string;
 }
 
-const HOSTS: Record<BankEnvironment, string> = { sunabar: 'https://api.sunabar.gmo-aozora.com' };
+/** The environments bank.json may name (the demo's mock bank has its own addresses, demo-extras/bank.ts). */
+type OperatedEnvironment = Exclude<BankEnvironment, 'demo'>;
+const HOSTS: Record<OperatedEnvironment, string> = { sunabar: 'https://api.sunabar.gmo-aozora.com' };
 
 /** The bank's addresses for an environment (fixed in code; see the note at the top). */
-export function bankEndpoints(environment: BankEnvironment, accountType: BankAccountType): BankEndpoints {
+export function bankEndpoints(environment: OperatedEnvironment, accountType: BankAccountType): BankEndpoints {
   const host = HOSTS[environment];
   return { authorize: `${host}/ganb/api/auth/v1/authorization`, token: `${host}/ganb/api/auth/v1/token`, api: `${host}/${accountType}/v1` };
 }
@@ -141,7 +143,7 @@ export function validateBankConfig(raw: unknown, dataDir: string, clientSecret: 
   const clientAuth = o.clientAuth ?? 'basic';
   if (clientAuth !== 'basic' && clientAuth !== 'post') throw new ConfigError('clientAuth は "basic"（ベーシック認証）か "post"（クライアントシークレット認証）にしてください。');
   if (clientSecret.includes(':') && clientAuth === 'basic') throw new ConfigError('クライアントシークレットに「:」が含まれるときは clientAuth を "post" にしてください。');
-  const environment: BankEnvironment = 'sunabar';
+  const environment: OperatedEnvironment = 'sunabar';
   const dir = resolve(dataDir);
   return {
     environment,

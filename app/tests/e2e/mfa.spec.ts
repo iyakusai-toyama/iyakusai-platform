@@ -1,10 +1,10 @@
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures.js';
 
-// The second factor (2026-12-12) in the browser: the sign-in's second step (a code, and a passkey whose browser answer
-// is stubbed: WebAuthn does not run on the tests' IP address origin), and the first setup in the settings with the QR
-// code and the backup codes. The server is answered by the test (synthetic data only); its own rules are in
-// tests/discord-auth/mfa*.test.ts.
+// The second factor (2026-12-12) in the browser: the sign-in's second step (a code, a code to the login e-mail
+// (2026-12-17), and a passkey whose browser answer is stubbed: WebAuthn does not run on the tests' IP address origin), and
+// the first setup in the settings with the QR code (no backup codes since 2026-12-17). The server is answered by the test
+// (synthetic data only); its own rules are in tests/discord-auth/mfa*.test.ts.
 
 const signedOut = {
   demoAuthentication: false,
@@ -35,7 +35,7 @@ async function serve(page: Page, o: { session: () => unknown; get?: (path: strin
   });
 }
 
-test('a password sign-in asks for the second factor: a code, or a passkey', async ({ page }) => {
+test('a password sign-in asks for the second factor: a code, a code to the login e-mail, or a passkey', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // The browser's passkey answer, as an authenticator's would be (bytes chosen by the test).
   await page.addInitScript(() => {
@@ -53,16 +53,21 @@ test('a password sign-in asks for the second factor: a code, or a passkey', asyn
   });
   let signed = false;
   const factors: unknown[] = [];
+  const emailSends: string[] = [];
   await serve(page, {
     session: () => (signed ? signedIn(true) : signedOut),
     posts: (path, body, route) => {
-      if (path === '/api/auth/login') return route.fulfill({ json: { ok: true, mfa: { challengeId: 'mf_' + '1'.repeat(32), expiresInSeconds: 300, methods: ['passkey', 'totp', 'backup'], passkey: passkeyOptions } } });
+      if (path === '/api/auth/login') return route.fulfill({ json: { ok: true, mfa: { challengeId: 'mf_' + '1'.repeat(32), expiresInSeconds: 300, methods: ['passkey', 'totp', 'email'], passkey: passkeyOptions } } });
+      if (path === '/api/auth/mfa/login/email') {
+        emailSends.push(body.challengeId as string);
+        return route.fulfill({ json: { ok: true, emailHint: 'me****@example.invalid', expiresInSeconds: 290 } });
+      }
       // Each passkey try asks for a new challenge.
       if (path === '/api/auth/mfa/login/passkey') return route.fulfill({ json: { passkey: passkeyOptions } });
       if (path === '/api/auth/mfa/login') {
         factors.push(body.factor);
         const factor = body.factor as { method: string; code?: string };
-        if (factor.method === 'totp' && factor.code !== '123456') return route.fulfill({ status: 401, json: { error: 'unauthenticated', message: '2段目が正しくないか、期限が切れています。' } });
+        if (factor.method !== 'passkey' && factor.code !== '123456') return route.fulfill({ status: 401, json: { error: 'unauthenticated', message: '2段目が正しくないか、期限が切れています。' } });
         signed = true;
         return route.fulfill({ json: { ok: true, signIn: { previousLoginAt: null, failedSince: 0 } } });
       }
@@ -79,10 +84,22 @@ test('a password sign-in asks for the second factor: a code, or a passkey', asyn
   await step.getByTestId('login-second-factor-code').fill('000000');
   await step.getByRole('button', { name: '確かめる', exact: true }).click();
   await expect(step.getByRole('alert')).toContainText('2段目が正しくない');
-  // The other way: a backup code; and back to the authenticator app.
-  await step.getByRole('button', { name: '予備のコードを使う' }).click();
-  await expect(step.getByLabel('予備のコード（10 文字）')).toBeVisible();
+  // The other way: a code to the login e-mail (sent only when asked; no backup codes since 2026-12-17).
+  await expect(step.getByRole('button', { name: '予備のコードを使う' })).toHaveCount(0);
+  expect(emailSends).toEqual([]);
+  await step.getByTestId('login-second-factor-email').click();
+  await expect(step.getByTestId('login-second-factor-email-sent')).toContainText('me****@example.invalid に確認コード（8 桁）を送信しました。4 分以内に入力してください。');
+  expect(emailSends).toEqual(['mf_' + '1'.repeat(32)]);
+  // A resend waits for the minute.
+  await expect(step.getByTestId('login-second-factor-email')).toBeDisabled();
+  await expect(step.getByTestId('login-second-factor-email')).toContainText('コードを再送信');
+  await step.getByLabel('メールの確認コード（8 桁）').fill('11111111');
+  await step.getByRole('button', { name: '確かめる', exact: true }).click();
+  await expect(step.getByRole('alert')).toContainText('2段目が正しくない');
+  expect(factors.at(-1)).toEqual({ method: 'email', code: '11111111' });
+  // And back to the authenticator app.
   await step.getByRole('button', { name: '認証アプリのコードを使う' }).click();
+  await expect(step.getByLabel('認証アプリの 6 桁のコード')).toBeVisible();
   // The passkey: the browser's answer goes to the server in base64url.
   await step.getByTestId('login-second-factor-passkey').click();
   await expect(page.getByTestId('discord-login')).toHaveCount(0);
@@ -93,11 +110,10 @@ test('a password sign-in asks for the second factor: a code, or a passkey', asyn
   });
 });
 
-test('the first setup: the password, the e-mail code, an authenticator app from its QR code, then the backup codes', async ({ page }) => {
+test('the first setup: the password, the e-mail code, an authenticator app from its QR code (no backup codes)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   let enrolled = false;
   const posts: string[] = [];
-  const codes = Array.from({ length: 10 }, (_, i) => `abcde-${String(10000 + i).replace(/\d/g, (d) => 'fghjkmnpqr'[Number(d)]!)}`);
   await serve(page, {
     session: () => signedIn(enrolled),
     get: (path) =>
@@ -106,14 +122,15 @@ test('the first setup: the password, the e-mail code, an authenticator app from 
             enrolled,
             totp: enrolled ? { createdAt: '2026-12-12T12:00:00.000Z' } : null,
             passkeys: [],
-            backupCodesLeft: enrolled ? 10 : 0,
-            backupCodesAt: enrolled ? '2026-12-12T12:00:00.000Z' : null,
+            backupCodesLeft: 0,
+            backupCodesAt: null,
             enrolledAt: enrolled ? '2026-12-12T12:00:00.000Z' : null,
             rememberedDevices: 0,
             thisDeviceRemembered: false,
             canEnroll: true,
             loginEmail: 'member@example.invalid',
             rememberDays: 30,
+            emailFactor: enrolled,
           }
         : path === '/api/auth/cards'
           ? { cards: [], devices: [], deviceRegistered: false, people: [] }
@@ -126,7 +143,7 @@ test('the first setup: the password, the e-mail code, an authenticator app from 
       if (path === '/api/auth/mfa/totp/finish') {
         expect(body.code).toBe('654321');
         enrolled = true;
-        return route.fulfill({ json: { ok: true, backupCodes: codes } });
+        return route.fulfill({ json: { ok: true, backupCodes: null } });
       }
       return route.fulfill({ status: 404, json: { error: 'not_found' } });
     },
@@ -144,11 +161,10 @@ test('the first setup: the password, the e-mail code, an authenticator app from 
   await expect(panel.getByText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP')).toBeVisible();
   await panel.getByTestId('mfa-totp-code').fill('654321');
   await panel.getByRole('button', { name: '登録する' }).click();
-  const backup = panel.getByTestId('mfa-backup-codes');
-  await expect(backup.getByRole('listitem')).toHaveCount(10);
-  await expect(backup).toContainText(codes[0]!);
-  await backup.getByRole('button', { name: '控えました' }).click();
-  await expect(panel.getByTestId('mfa-backup-codes')).toHaveCount(0);
+  await expect(panel.getByTestId('mfa-message')).toHaveText('認証アプリを登録しました。');
   await expect(panel.getByTestId('mfa-totp')).toBeVisible();
+  // No backup codes are shown or counted, and none can be made.
+  await expect(panel.getByTestId('mfa-backup-left')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: '予備のコードを作り直す' })).toHaveCount(0);
   expect(posts).toEqual(['/api/auth/mfa/setup', '/api/auth/mfa/setup/prove', '/api/auth/mfa/totp/begin', '/api/auth/mfa/totp/finish']);
 });

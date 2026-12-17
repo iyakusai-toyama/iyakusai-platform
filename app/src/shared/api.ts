@@ -36,6 +36,18 @@ export interface SessionUser {
   roleLabel: string;
   canManageAccess: boolean;
   /**
+   * The synthetic inbox of the demo (2026-12-16): this access administrator is also a current member who reads the shared
+   * mailboxes and the official LINE (the persona with every permission, u-full). Absent for everyone else: an access
+   * administrator without it is kept out of mail (requirements R13), and the others read mail as before.
+   */
+  sharedMailReader?: boolean;
+  /**
+   * The demo's sending (2026-12-16, its full data): this synthetic current member writes mail, asks for and gives
+   * approvals, and sees the demo's 送信箱 (GET /api/demo/mail). Nothing goes out (模擬送信). Absent for everyone else
+   * (the access-only administrator, the basic demo and the other modes).
+   */
+  demoMail?: true;
+  /**
    * The departments in use, in the committee's order, while 部署の割り振り sets it (2026-12-11, shared/departments.ts).
    * Absent: the built-in order (no department in use, no 部署の割り振り, or an earlier server).
    */

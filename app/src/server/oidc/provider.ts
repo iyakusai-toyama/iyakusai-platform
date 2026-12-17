@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual } from 'node:crypto';
-import { OIDC_FRESH_SECONDS, type OidcRefusal, type OidcRequestView } from '../../shared/oidc.js';
+import type { OidcRefusal, OidcRequestView } from '../../shared/oidc.js';
 import type { SessionIdentity } from '../discord-auth/service.js';
+import type { MfaMethod } from '../discord-auth/store.js';
 import type { OidcSecrets, SigningKey } from './secrets.js';
 import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 
@@ -9,10 +10,14 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 // - a request is checked against the client's registration before anything goes back to its redirect URI; a wrong
 //   client or redirect URI is shown on this app's page and never redirected;
 // - the browser that started a request is tied to it (a cookie), and the consent page runs on this app's origin, where
-//   a committee member whose password and second factor were typed within the window (委員長: 60 minutes, or the
-//   client's max_age when shorter) is let through; others type them there first. Temporary staff, shared accounts
+//   a committee member whose password and second factor were typed within the window (委員長 2026-12-17: this
+//   sign-in's session, or the client's max_age when shorter; 60 minutes before) is let through; others type them there first. Temporary staff, shared accounts
 //   (who cannot sign in), members without the website's role (when the client wants one) and members without a second
 //   factor are refused;
+// - a client registered as the committee's own site (skipConsent, 2026-12-13) gets no consent page when everything holds
+//   at the request: this browser's sign-in here (its session cookie), the password and the second factor within the
+//   window, nothing that would refuse the member (a role among it), and no prompt from the client. Then the code goes
+//   straight back. Anything short of that is the consent page, as before;
 // - a code works once, for 60 seconds, with the redirect URI and the PKCE verifier of its request, and only for the
 //   client that asked, authenticated by its secret (client_secret_basic);
 // - the ID token is signed with ES256 and carries a subject made per client, the sign-in's times and methods (amr,
@@ -30,6 +35,10 @@ const MAX_PENDING = 10_000;
  * someone with many addresses pushes out their own requests before anyone else's.
  */
 const MAX_PENDING_PER_CLIENT = 200;
+/** Codes kept at most (each lives 60 seconds): a new one replaces the oldest (review, 2026-12-13). */
+const MAX_CODES = 10_000;
+/** The window when the app's configuration gives none: the accounts' default sessionDays (14). */
+const DEFAULT_SESSION_SECONDS = 14 * 86_400;
 
 /**
  * The bucket a request's cap counts by: the limiters' client key, with an IPv6 /64 widened to its /48 (review) — someone
@@ -50,13 +59,13 @@ export type AuthorizeOutcome =
   | { kind: 'error_page'; reason: 'invalid_request' | 'unknown_client' | 'bad_redirect_uri' }
   /** Back to the client with an error (its redirect URI was checked). */
   | { kind: 'redirect'; url: string }
+  /** The consent page left out (skipConsent, 2026-12-13): back to the client with the code. */
+  | { kind: 'signed_in'; url: string; clientId: string }
   /** The consent page: the request and the secret for this browser's cookie. */
   | { kind: 'consent'; requestId: string; binding: string };
 
-interface PendingRequest {
-  /** The client address that opened it (the limiters' bucket), for the per-address cap. */
-  owner: string;
-  bindingHash: string;
+/** What a request asks, before it is kept for the consent page (or answered at once). */
+interface RequestAsk {
   clientId: string;
   redirectUri: string;
   state: string;
@@ -67,6 +76,12 @@ interface PendingRequest {
   /** prompt=login or max_age=0: the password and the second factor typed after the request began. */
   fresh: boolean;
   createdAt: number;
+}
+
+interface PendingRequest extends RequestAsk {
+  /** The client address that opened it (the limiters' bucket), for the per-address cap. */
+  owner: string;
+  bindingHash: string;
   expiresAt: number;
 }
 
@@ -120,6 +135,7 @@ export class OidcProvider {
   private readonly usedCodes = new Map<string, { tokenHash: string | null; until: number }>();
   private readonly tokens = new Map<string, AccessToken>();
   private readonly now: () => number;
+  private readonly sessionSeconds: number;
   /** A digest key for this process's memory (codes, tokens and bindings are kept by digest). */
   private readonly memoryKey = randomBytes(32);
 
@@ -131,10 +147,16 @@ export class OidcProvider {
       siteRoles: SiteRoleTable;
       /** The member's display name from the roster, or null (then no `name` claim: never the student ID or login ID). */
       nameOf: (identity: SessionIdentity) => string | null;
+      /**
+       * The longest window (seconds): a session's lifetime (sessionDays). The password and the second factor typed at
+       * any time in this sign-in count, unless the client's max_age is shorter (委員長 2026-12-17). Default 14 days.
+       */
+      sessionSeconds?: number;
       now?: () => number;
     },
   ) {
     this.now = o.now ?? Date.now;
+    this.sessionSeconds = o.sessionSeconds ?? DEFAULT_SESSION_SECONDS;
   }
 
   get issuer(): string {
@@ -202,7 +224,8 @@ export class OidcProvider {
       authorization_response_iss_parameter_supported: true,
       request_parameter_supported: false,
       request_uri_parameter_supported: false,
-      prompt_values_supported: ['none', 'login'],
+      // consent: the consent page even for a client that may leave it out (2026-12-13).
+      prompt_values_supported: ['none', 'login', 'consent'],
     };
   }
 
@@ -210,8 +233,11 @@ export class OidcProvider {
     return { keys: this.o.secrets.keys.map((k) => k.jwk) };
   }
 
-  /** Checks an authorization request (its query, each parameter once) and opens it for the consent page. */
-  authorize(query: Record<string, unknown>, owner: string | null = null): AuthorizeOutcome {
+  /**
+   * Checks an authorization request (its query, each parameter once) and opens it for the consent page; or, for a
+   * client that may leave the page out, answers at once when this browser's sign-in (`identity`) passes everything.
+   */
+  authorize(query: Record<string, unknown>, owner: string | null = null, identity: SessionIdentity | null = null): AuthorizeOutcome {
     const one = (name: string): string | null | undefined => {
       const v = query[name];
       if (v === undefined) return null;
@@ -241,9 +267,27 @@ export class OidcProvider {
     if (one('code_challenge_method') !== 'S256' || !codeChallenge || !CHALLENGE.test(codeChallenge)) return back('invalid_request', 'PKCE with code_challenge_method=S256 is required.');
     const maxAgeText = one('max_age');
     if (maxAgeText !== null && (maxAgeText === undefined || !/^\d{1,9}$/.test(maxAgeText))) return back('invalid_request', 'max_age must be a number of seconds.');
-    const maxAge = maxAgeText === null ? OIDC_FRESH_SECONDS : Math.min(Number(maxAgeText), OIDC_FRESH_SECONDS);
-    const prompts = (one('prompt') ?? '').split(' ').filter(Boolean);
+    const maxAge = maxAgeText === null ? this.sessionSeconds : Math.min(Number(maxAgeText), this.sessionSeconds);
+    const promptText = one('prompt');
+    const prompts = (promptText ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
+    const now = this.now();
+    const ask: RequestAsk = {
+      clientId: client.id,
+      redirectUri,
+      state,
+      nonce,
+      codeChallenge,
+      scopes: scopes.filter((s) => s === 'openid' || s === 'profile'),
+      windowSeconds: maxAge,
+      fresh: prompts.includes('login') || maxAge === 0,
+      createdAt: now,
+    };
+    // The consent page left out (2026-12-13): only without a prompt parameter at all (login, consent, select_account,
+    // even an empty one: the page), and through the same checks and the same issuing as the page's approval.
+    if (identity && client.skipConsent && client.roles === 'site' && promptText === null && !ask.fresh && !this.refusalOf(identity, client) && this.signedInWithin(identity, ask)) {
+      return { kind: 'signed_in', url: this.issue(ask, client, identity), clientId: client.id };
+    }
     this.prune();
     // Never refused for being many (review): the address's oldest make room; when the table is full, the oldest of the
     // address that holds the most.
@@ -258,21 +302,7 @@ export class OidcProvider {
     if (this.requests.size >= MAX_PENDING) this.evictFromLargest();
     const requestId = `oa_${randomBytes(16).toString('hex')}`;
     const binding = randomBytes(32).toString('base64url');
-    const now = this.now();
-    this.requests.set(requestId, {
-      owner: ownerKey,
-      bindingHash: this.digest('binding', `${requestId}\u0000${binding}`),
-      clientId: client.id,
-      redirectUri,
-      state,
-      nonce,
-      codeChallenge,
-      scopes: scopes.filter((s) => s === 'openid' || s === 'profile'),
-      windowSeconds: maxAge,
-      fresh: prompts.includes('login') || maxAge === 0,
-      createdAt: now,
-      expiresAt: now + REQUEST_MS,
-    });
+    this.requests.set(requestId, { ...ask, owner: ownerKey, bindingHash: this.digest('binding', `${requestId}\u0000${binding}`), expiresAt: now + REQUEST_MS });
     const list = this.byOwner.get(ownerKey);
     if (list) list.push(requestId);
     else this.byOwner.set(ownerKey, [requestId]);
@@ -316,12 +346,31 @@ export class OidcProvider {
     return null;
   }
 
-  private freshness(identity: SessionIdentity, request: PendingRequest): { password: boolean; mfa: boolean } {
+  /**
+   * The second factor this session counts for the request: typed on it (`mfaAt`), or, unless the client asked for a new
+   * sign-in (prompt=login), a password sign-in on a remembered browser (`mfaDeviceAt`, 委員長 2026-12-17「通したものと
+   * みなしましょう」). The later of the two; its method is null when the browser was remembered before methods were kept.
+   */
+  private secondFactorOf(identity: SessionIdentity, request: RequestAsk): { at: number; method: MfaMethod | null } | null {
+    const typed = identity.mfaAt !== null && identity.mfaMethod !== null ? { at: identity.mfaAt, method: identity.mfaMethod } : null;
+    const device = !request.fresh && identity.mfaDeviceAt !== null ? { at: identity.mfaDeviceAt, method: identity.mfaDeviceMethod } : null;
+    if (typed && device) return device.at > typed.at ? device : typed;
+    return typed ?? device;
+  }
+
+  private freshness(identity: SessionIdentity, request: RequestAsk): { password: boolean; mfa: boolean } {
     const since = request.fresh ? request.createdAt : this.now() - request.windowSeconds * 1000;
+    const factor = this.secondFactorOf(identity, request);
     return {
       password: identity.passwordAt > 0 && identity.passwordAt >= since,
-      mfa: identity.mfaAt !== null && identity.mfaAt >= since,
+      mfa: factor !== null && factor.at >= since,
     };
+  }
+
+  /** The password and the second factor were both passed within the request's window. */
+  private signedInWithin(identity: SessionIdentity, request: RequestAsk): boolean {
+    const fresh = this.freshness(identity, request);
+    return fresh.password && fresh.mfa;
   }
 
   /** What the consent page shows for this member. */
@@ -336,6 +385,7 @@ export class OidcProvider {
       needsPassword: !fresh.password,
       needsMfa: !fresh.mfa,
       windowMinutes: request.fresh ? 0 : Math.floor(request.windowSeconds / 60),
+      sessionWindow: !request.fresh && request.windowSeconds >= this.sessionSeconds,
       expiresInSeconds: Math.max(0, Math.floor((request.expiresAt - this.now()) / 1000)),
     };
   }
@@ -347,16 +397,26 @@ export class OidcProvider {
   approve(requestId: string, binding: string | null, identity: SessionIdentity): { redirect: string; clientId: string } {
     const { request, client } = this.requestOf(requestId, binding);
     if (this.refusalOf(identity, client)) throw new OidcRequestError('refused', client.id);
-    const fresh = this.freshness(identity, request);
-    if (!fresh.password || !fresh.mfa || identity.mfaAt === null || identity.mfaMethod === null) throw new OidcRequestError('stale');
+    if (!this.signedInWithin(identity, request)) throw new OidcRequestError('stale');
     this.dropRequest(requestId);
+    return { redirect: this.issue(request, client, identity), clientId: client.id };
+  }
+
+  /**
+   * A code for the request, kept 60 seconds; the redirect back to the client with it. Callers checked the member first
+   * (refusalOf, signedInWithin): the approval on the consent page, or the page left out.
+   */
+  private issue(request: RequestAsk, client: StoredClient, identity: SessionIdentity): string {
+    const factor = this.secondFactorOf(identity, request);
+    if (!factor) throw new OidcRequestError('stale');
     const role = client.roles === 'site' ? this.o.siteRoles.roleOf(identity.discordUserId) : null;
     const name = this.o.nameOf(identity);
     const claims: Record<string, unknown> = {
       sub: this.o.secrets.subjectOf(client.id, identity.discordUserId),
-      auth_time: Math.floor(Math.min(identity.passwordAt, identity.mfaAt) / 1000),
+      auth_time: Math.floor(Math.min(identity.passwordAt, factor.at) / 1000),
       nonce: request.nonce,
-      amr: ['pwd', identity.mfaMethod, 'mfa'],
+      // A browser remembered before its method was kept names none: the second factor still, without its kind.
+      amr: factor.method ? ['pwd', factor.method, 'mfa'] : ['pwd', 'mfa'],
       // The roster's name (§2.1: WGE shows it), whatever the scopes asked. Without one, none (review): a student ID would
       // be the same at every client and undo the per-client subject.
       ...(name ? { name } : {}),
@@ -364,8 +424,12 @@ export class OidcProvider {
     };
     const code = randomBytes(32).toString('base64url');
     this.prune();
+    if (this.codes.size >= MAX_CODES) {
+      const oldest = this.codes.keys().next().value;
+      if (oldest !== undefined) this.codes.delete(oldest);
+    }
     this.codes.set(this.digest('code', code), { clientId: client.id, redirectUri: request.redirectUri, codeChallenge: request.codeChallenge, claims, scope: request.scopes.join(' '), expiresAt: this.now() + CODE_MS });
-    return { redirect: this.withParams(request.redirectUri, { code, state: request.state, iss: this.o.issuer }), clientId: client.id };
+    return this.withParams(request.redirectUri, { code, state: request.state, iss: this.o.issuer });
   }
 
   /** The member goes back without signing in (or is refused): access_denied to the client. */

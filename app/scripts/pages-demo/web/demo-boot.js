@@ -231,7 +231,8 @@
 
   // /api/ のダウンロードと物品貸出の画面（/rental）は、github.io の直下を指して開けないので止める。GATCHAN（/gatchan/）と
   // 封筒印刷ツール（/envelope/）は、ログインした委員だけに配るもので、公開デモには載せない（2026-11-30）。
-  const memberOnly = (pathname) => ['/gatchan', '/envelope'].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // デモの Webサイトの編集画面の代わりのページ（/demo/）と模擬の銀行の画面（/bank/）も、サーバーの画面なので開けない（2026-12-16）。
+  const memberOnly = (pathname) => ['/gatchan', '/envelope', '/demo', '/bank'].some((p) => pathname === p || pathname.startsWith(`${p}/`));
   document.addEventListener(
     'click',
     (event) => {
@@ -241,7 +242,7 @@
       if (url.origin !== window.location.origin) return;
       if (url.pathname.startsWith('/api/') || url.pathname === '/rental' || url.pathname.startsWith('/rental/') || memberOnly(url.pathname)) {
         event.preventDefault();
-        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN・封筒印刷ツールは使えません。');
+        showNotice('公開デモでは、ファイルのダウンロード・物品貸出の画面・GATCHAN・封筒印刷ツール・Webサイトの編集画面は使えません。');
       }
     },
     true,

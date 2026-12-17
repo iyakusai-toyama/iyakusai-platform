@@ -66,6 +66,7 @@ class UnconfirmedMigrationTests(unittest.TestCase):
     def test_allow_once_keeps_rows_and_links(self):
         self.assertTrue(S.allow_unconfirmed_status(self.db))
         self.assertFalse(S.allow_unconfirmed_status(self.db))                         # 2 回目は何もしない
+        S.add_raci_tables(self.db)                                                    # 今の版は RACI の表も要る(12/14)
         store = S.TaskStore.open(self.dir)
         views = {v.task.number: v.task for v in store.list_tasks(D.Scope(G))}
         self.assertEqual({n: (t.title, t.status, t.tags) for n, t in views.items()},

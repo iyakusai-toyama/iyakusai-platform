@@ -64,7 +64,12 @@ export type LoginEventReason =
   // The notice to the login e-mail could not go: no address, no way to send, or the send failed (2026-12-12).
   | 'notice_no_email'
   | 'notice_off'
-  | 'notice_failed';
+  | 'notice_failed'
+  // The second factor passed (or tried) with a code sent to the login e-mail, and that code sent (2026-12-17). Apart from
+  // 'email_code', which is a sign-in by e-mail code alone. 'backup_codes' (new backup codes) is no longer written.
+  | 'mfa_email_code'
+  // A sign-in to the committee's own site without the consent page (oidc_ok, 2026-12-13).
+  | 'consent_skipped';
 
 export interface LoginEvent {
   at: number;
