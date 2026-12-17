@@ -57,6 +57,8 @@ export interface TaskFakeOptions {
    * another shape. Absent: an older Task API, where the path is a task ID that is not found (404).
    */
   mine?: 'yes' | 'malformed';
+  /** Actors who may read nothing: 404 from both task lists and 403 from /me, as the Bot host's Task API answers. */
+  outsiders?: string[];
 }
 
 export interface TaskFake {
@@ -151,7 +153,9 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
   const actor = (request: FastifyRequest) => String(request.headers[SVC_HEADERS.actor] ?? '');
   const role = (ws: string, user: string) => MEMBERS[ws]?.[user];
 
-  app.get('/api/integration/v1/me', async (request) => ({
+  const outsider = (request: FastifyRequest) => options.outsiders?.includes(actor(request)) ?? false;
+
+  app.get('/api/integration/v1/me', async (request, reply) => outsider(request) ? reply.code(403).send(error('FORBIDDEN', 'no membership')) : ({
     user: { id: actor(request), displayName: actor(request) },
     memberships: Object.entries(MEMBERS)
       .filter(([, m]) => m[actor(request)])
@@ -162,12 +166,14 @@ export async function startTaskFake(options: TaskFakeOptions = {}): Promise<Task
   app.get('/api/integration/v1/tasks', async (request, reply) => {
     if (!options.departments) return reply.code(404).send(error('NOT_FOUND', 'not found'));
     state.allCalls++;
+    if (outsider(request)) return reply.code(404).send(error('NOT_FOUND', 'not found'));
     return [...tasks.values()].filter((t) => role(t.workspaceId, actor(request))).map(view);
   });
 
   if (options.mine) {
-    app.get('/api/integration/v1/tasks/mine', async (request) => {
+    app.get('/api/integration/v1/tasks/mine', async (request, reply) => {
       state.mineCalls++;
+      if (outsider(request)) return reply.code(404).send(error('NOT_FOUND', 'not found'));
       if (options.mine === 'malformed') return { tasks: [{ id: 1, title: null }] };
       const me = actor(request);
       const own = [...tasks.values()].filter((t) => role(t.workspaceId, me) && (t.assigneeId === me || (t.helperIds ?? []).includes(me)) && t.status !== 'done' && t.deadline !== null);

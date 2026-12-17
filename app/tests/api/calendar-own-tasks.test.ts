@@ -9,7 +9,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { parseTaskBridge, SYNTHETIC_TASK_BRIDGE_JSON } from '../../src/server/tasks/bridge.js';
 import { TaskServiceClient } from '../../src/server/tasks/client.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
-import { EDITOR_A, seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
+import { EDITOR_A, EDITOR_C, seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { startTaskFake, type TaskFake, type TaskFakeOptions } from '../task-fake.js';
 
 // The home's near deadlines and the iCal feed read the person's own tasks (2026-12-18, #314): GET /tasks/mine of the
@@ -69,7 +69,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const upcoming = async () => (await app.inject({ method: 'GET', url: '/api/calendar/upcoming', headers: { host: TEST_HOST, cookie: `smm_demo_persona=${EDITOR_A}` } })).json() as { items: unknown[]; tasks: string };
+const upcoming = async (persona = EDITOR_A) => (await app.inject({ method: 'GET', url: '/api/calendar/upcoming', headers: { host: TEST_HOST, cookie: `smm_demo_persona=${persona}` } })).json() as { items: unknown[]; tasks: string };
 
 async function feed(): Promise<string> {
   const issued = await app.inject({
@@ -107,6 +107,15 @@ describe('the own tasks of the home and the feed', () => {
     now = '2026-11-03T01:10:00.000Z';
     expect(await upcoming()).toEqual({ items: EXPECTED_HOME, tasks: 'ok' });
     expect([fake.mineCalls, fake.allCalls]).toEqual([2, 3]);
+  });
+
+  it('does not take the 404 of someone who may read nothing for an older Task API', async () => {
+    await build({ mine: 'yes', outsiders: ['user-chair-b'] });
+    expect((await upcoming(EDITOR_C)).tasks).toBe('unavailable');
+    const before = fake.allCalls;
+    expect(await upcoming()).toEqual({ items: EXPECTED_HOME, tasks: 'ok' });
+    expect(fake.allCalls).toBe(before);
+    expect(fake.mineCalls).toBe(2);
   });
 
   it('says the tasks could not be read when the answer has another shape (no fall back)', async () => {

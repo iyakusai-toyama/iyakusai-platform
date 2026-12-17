@@ -141,15 +141,20 @@ export function registerCalendarRoutes(app: FastifyInstance, runtime: CalendarRu
     if (!actor) return null;
     const nowMs = Date.parse(deps.clock());
     try {
+      let noMine = false;
       if (!(nowMs < noMineUntil)) {
         try {
           return await deps.tasks.client.myTasks(actor);
         } catch (err) {
           if (!(err instanceof TaskServiceError && err.kind === 'definitive' && err.status === 404)) return null;
-          noMineUntil = nowMs + NO_MINE_RETRY_MS;
+          noMine = true;
         }
       }
-      return (await everyTask(deps.tasks, actor)).filter((t) => isAssignedTo(t, actor));
+      const all = await everyTask(deps.tasks, actor);
+      // Only now is it an older Task API: a newer one answers the same 404 to someone who may not read any task, and
+      // that person's whole list fails too. Their visits must not put everyone back on the whole list.
+      if (noMine) noMineUntil = nowMs + NO_MINE_RETRY_MS;
+      return all.filter((t) => isAssignedTo(t, actor));
     } catch {
       return null;
     }
