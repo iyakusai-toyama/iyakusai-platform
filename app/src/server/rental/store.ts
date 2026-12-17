@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkPhoto, type CheckedPhoto } from './image-probe.js';
 import { BORROWER_ID_RE, borrowerName, canonical, itemCode, MAX_PHOTOS, MIN_BORROW_PHOTOS, operationUuid, RentalError, textField, utcNow, validateMetadata, type IrregularDetails } from './validate.js';
+import { openWal } from '../sqlite-wal.js';
 
 // The rental ledger. A TypeScript port of reference/rental-python/server/store.py that opens the same
 // SQLite file with the same tables, so switching from the Python server is a copy of its data
@@ -214,7 +215,7 @@ export class RentalStore {
   }
 
   private prepareSchema(demo: boolean): void {
-    this.db.exec('PRAGMA busy_timeout=15000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
+    openWal(this.db, { busyTimeoutMs: 15000, foreignKeys: true });
     this.db.exec(SCHEMA);
     const opColumns = new Set(this.all('PRAGMA table_info(operations)').map((r) => r.name));
     for (const [field, definition] of [

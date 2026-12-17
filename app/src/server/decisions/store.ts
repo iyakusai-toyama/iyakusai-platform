@@ -14,6 +14,7 @@ import {
   type DecisionVenue,
 } from '../../shared/decisions.js';
 import { DomainError } from '../domain/types.js';
+import { openWal } from '../sqlite-wal.js';
 
 /** A form's retry with the same token but other content: the first one is saved, so the second cannot be. */
 const SAME_TOKEN_OTHER_CONTENT ='同じ送信が別の内容ですでに保存されています。一覧で内容を確認し、変更は「内容を編集」か「変更として登録」から行ってください。';
@@ -136,7 +137,7 @@ export class DecisionsStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, DECISIONS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ONCE_PER_YEAR_STEPS, type RolloverStep } from '../../shared/rollover.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Records of the year rollover (年度の切り替え): one SQLite file (rollover.sqlite3) in the mail folder, so the app's backup
 // carries it. Only the records live here: the organizations and events a run makes are written by their own stores
@@ -113,7 +114,7 @@ export class RolloverStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, ROLLOVER_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
