@@ -1,7 +1,7 @@
 # Unified app (tasks, inbox, rental) for the app host. Build from the repository root:
 #   docker build -f deploy/unified/Dockerfile -t iyakusai-app:<tag> .
 # The image holds code only: no keys, accounts, names or ledgers (they are mounted, see compose.yaml).
-FROM node:24.22.3-bookworm-slim AS build
+FROM node:26.14.0-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -10,7 +10,7 @@ RUN npm run build && npm prune --omit=dev
 # The app runs as UID 1002: every shipped file must be readable whatever modes the source arrived with.
 RUN chmod -R a+rX dist node_modules package.json
 
-FROM node:24.22.3-bookworm-slim
+FROM node:26.14.0-bookworm-slim
 # The base image's Debian packages lag behind the security updates, so take them at build time. The app runs
 # `node` only: npm, npx, corepack and yarn are dropped from the runtime image (their bundled packages carry
 # their own advisories and nothing here calls them). The vulnerability scan of 2026-11-12 found both.
