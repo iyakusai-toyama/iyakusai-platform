@@ -116,4 +116,66 @@ class SummaryLivePermissions(unittest.TestCase):
         self.assertEqual(len(calls),2)
         store.list_tasks.assert_called_once()
 
+
+class MineList(unittest.TestCase):
+    """2026-12-18: GET /tasks/mine は自分の持ちのうち期限のある未完了だけを、期限の早い順に 1 回の読み取りで返す。"""
+    ME, OTHER = 1000000000000000002, 1000000000000000003
+    PATH = "/api/integration/v1/tasks/mine"
+    def setUp(self):
+        self.store = types.SimpleNamespace(list_tasks=Mock(return_value=[]))
+        self.gateway = api.SqliteGateway(types.SimpleNamespace(DEPARTMENTS=DEPTS), self.store)
+        self.context = types.SimpleNamespace(authorize=Mock(), scope=Mock(return_value="synthetic-scope"), actor_id=f"discord-{self.ME}")
+    def row(self, number, assignee=None, helpers=(), deadline=None, status="todo", **extra):
+        fields = dict(number=number, title=f"Synthetic {number}", deadline=deadline, tags=("kikaku",), status=status, assignee_id=assignee, helpers=tuple(helpers), **extra)
+        return types.SimpleNamespace(task=types.SimpleNamespace(**fields))
+    def test_open_tasks_with_deadlines_that_I_lead_or_help_earliest_first(self):
+        self.store.list_tasks.return_value = [
+            self.row(1, self.ME, deadline="2026-10-20"),
+            self.row(2, self.OTHER, [self.ME], "2026-10-14", "in_progress"),
+            self.row(3, self.ME, deadline="2026-10-14", status="blocked"),
+            self.row(4, self.ME, deadline="2026-10-10", status="done"),
+            self.row(5, self.ME),
+            self.row(6, self.OTHER, deadline="2026-10-11"),
+        ]
+        status, body = self.gateway.dispatch("GET", self.PATH, {}, self.context)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"tasks": [
+            {"id": "task-2", "title": "Synthetic 2", "deadline": "2026-10-14", "status": "in_progress"},
+            {"id": "task-3", "title": "Synthetic 3", "deadline": "2026-10-14", "status": "blocked"},
+            {"id": "task-1", "title": "Synthetic 1", "deadline": "2026-10-20", "status": "todo"}]})
+        self.context.authorize.assert_called_once_with(None, "viewer")
+        self.store.list_tasks.assert_called_once_with("synthetic-scope")
+    def test_bot_without_helpers(self):
+        task = types.SimpleNamespace(number=1, title="Synthetic", deadline="2026-10-14", tags=("kikaku",), status="todo", assignee_id=self.ME)
+        self.store.list_tasks.return_value = [types.SimpleNamespace(task=task)]
+        self.assertEqual([t["id"] for t in self.gateway.dispatch("GET", self.PATH, {}, self.context)[1]["tasks"]], ["task-1"])
+    def test_denied_access_does_not_read_tasks(self):
+        self.context.authorize.side_effect = api.ApiError(404, "NOT_FOUND")
+        with self.assertRaises(api.ApiError) as e: self.gateway.dispatch("GET", self.PATH, {}, self.context)
+        self.assertEqual(e.exception.status, 404)
+        self.store.list_tasks.assert_not_called()
+    def test_too_many_tasks_fails_like_the_lists(self):
+        self.store.list_tasks.return_value = [self.row(n, self.ME, deadline="2026-10-14") for n in range(2001)]
+        with self.assertRaises(api.ApiError) as e: self.gateway.dispatch("GET", self.PATH, {}, self.context)
+        self.assertEqual(e.exception.status, 503)
+    def test_query_is_not_accepted(self):
+        with self.assertRaises(api.ApiError) as e: self.gateway.dispatch("GET", self.PATH + "?status=todo", {}, self.context)
+        self.assertEqual(e.exception.status, 404)
+        self.store.list_tasks.assert_not_called()
+    def test_only_the_reader_is_looked_up_in_discord(self):
+        guild, actor, bot = ('1000000000000000001', str(self.ME), '1000000000000000004')
+        calls = []
+        def get(path, _deadline, optional_member=False):
+            calls.append(path)
+            if path == '/guilds/'+guild:
+                return {'id':guild,'owner_id':actor,'roles':[{'id':guild,'permissions':'0'}]}
+            if path == '/guilds/'+guild+'/members/'+actor:
+                return {'user':{'id':actor,'username':'Synthetic member'},'roles':[]}
+            raise AssertionError('mine must not load assignees or member lists')
+        context = api.LiveContext(types.SimpleNamespace(get=get), types.SimpleNamespace(guild_ids={int(guild)}), api.uid(actor), bot, departments=DEPTS)
+        self.gateway.domain = types.SimpleNamespace(DEPARTMENTS=DEPTS, Scope=lambda *_: 'synthetic')
+        self.store.list_tasks.return_value = [self.row(n, self.OTHER + n, [self.ME], "2026-10-14") for n in range(1, 500)]
+        self.assertEqual(len(self.gateway.dispatch("GET", self.PATH, {}, context)[1]["tasks"]), 499)
+        self.assertEqual(len(calls), 2)
+
 if __name__ == "__main__": unittest.main()

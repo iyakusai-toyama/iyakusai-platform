@@ -5,19 +5,23 @@ from email.message import Message
 import hashlib
 import hmac
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import ssl
 import subprocess
 import tempfile
 import threading
 import time
+import traceback
 import types
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("bot_task_gateway", Path(__file__).with_name("bot_task_gateway.py"))
@@ -800,44 +804,420 @@ class SharedCacheTests(unittest.TestCase):
         self.assertEqual(sum(p.startswith(f"/guilds/{GUILD}/members?limit=1000") for p in self.calls), 1)
 
 
-class RateLimitTests(unittest.TestCase):
-    class Response:
-        def __enter__(self):
-            return self
+OK = (200, b'{"id": "1"}', [])
+TOKEN = "synthetic-token-never-logged"
 
-        def __exit__(self, *args):
-            return False
 
-        def read(self, limit=-1):
-            return b'{"id": "1"}'
+class FakeDiscord:
+    """Synthetic HTTPS stand-in for Discord REST (2026-12-18). Counts accepted connections and requests.
 
-    def client(self, retry_after):
-        attempts = []
+    answer(path, nth) decides each reply; nth counts requests on that connection from 1. A reply is
+    (status, body, headers), "drop" (close without answering), "hang" (never answer) or
+    "close-after" wrapped as ("close-after", reply) (answer, then close without saying so)."""
 
-        def open_(request, timeout):
-            attempts.append(request.full_url)
-            if len(attempts) == 1:
-                headers = Message()
-                headers["Retry-After"] = str(retry_after)
-                raise api.urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", headers,
-                                                 io.BytesIO(json.dumps({"retry_after": retry_after}).encode()))
-            return self.Response()
-        client = api.DiscordReadClient("synthetic-token")
-        client.opener = types.SimpleNamespace(open=open_)
-        return client, attempts
+    def __init__(self, cert, key, answer):
+        self.answer, self.connections, self.paths = answer, 0, []
+        self.release = threading.Event()
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def setup(self):
+                super().setup()
+                self.nth = 0
+
+            def do_GET(self):
+                self.nth += 1
+                fake.paths.append(self.path)
+                reply = fake.answer(self.path, self.nth)
+                if reply == "drop":
+                    self.close_connection = True
+                    return
+                if reply == "hang":
+                    fake.release.wait(10)
+                    self.close_connection = True
+                    return
+                close_after = reply[0] == "close-after"
+                status, body, headers = reply[1] if close_after else reply
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                if not any(name == "Content-Length" for name, _ in headers):
+                    self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                if close_after or any(name == "Content-Length" for name, _ in headers):
+                    self.close_connection = True
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def get_request(self):
+                sock, address = self.socket.accept()
+                fake.connections += 1
+                # Headers and body go out in separate writes; without this, Nagle's algorithm and delayed
+                # ACKs add ~40 ms to every reused-connection reply (a real server does not behave so).
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                return tls.wrap_socket(sock, server_side=True), address
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class DiscordClientTests(unittest.TestCase):
+    """2026-12-18: the Discord client keeps connections alive, with the old safety properties."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cert_dir = tempfile.TemporaryDirectory(prefix="task-api-discord-tls-")
+        cls.addClassCleanup(cls.cert_dir.cleanup)
+        cls.cert = str(Path(cls.cert_dir.name) / "certificate.pem")
+        cls.key_file = str(Path(cls.cert_dir.name) / "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-days", "1", "-subj", "/CN=Synthetic Discord",
+                        "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", cls.key_file, "-out", cls.cert],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def fake(self, answer):
+        fake = FakeDiscord(self.cert, self.key_file, answer)
+        self.addCleanup(fake.stop)
+        client = api.DiscordReadClient(TOKEN, host="127.0.0.1", port=fake.port,
+                                       tls=ssl.create_default_context(cafile=self.cert))
+        self.addCleanup(client.close)
+        return fake, client
+
+    def failed(self, client, path="/users/@me", deadline=3.0, **kwargs):
+        with self.assertRaises(api.ApiError) as failure:
+            client.get(path, time.monotonic() + deadline, **kwargs)
+        self.assertEqual(failure.exception.status, 503)
+        shown = "".join(traceback.format_exception(failure.exception)) + repr(failure.exception)
+        self.assertNotIn(TOKEN, shown)
+        return failure.exception
+
+    def test_one_connection_serves_consecutive_calls(self):
+        fake, client = self.fake(lambda path, nth: OK)
+        for _ in range(3):
+            self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
+        self.assertEqual((fake.connections, len(fake.paths)), (1, 3))
+        self.assertEqual(fake.paths[0], "/api/v10/users/@me")
+
+    def test_reused_connection_closed_by_server_is_retried_once_on_a_new_one(self):
+        fake, client = self.fake(lambda path, nth: OK if nth == 1 else "drop")
+        client.get("/users/@me", time.monotonic() + 3)
+        self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
+        self.assertEqual(fake.connections, 2)
+
+    def test_connection_closed_after_an_answer_is_not_reused(self):
+        fake, client = self.fake(lambda path, nth: ("close-after", OK))
+        for _ in range(2):
+            self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
+        self.assertEqual((fake.connections, len(fake.paths)), (2, 2))
+
+    def test_new_connection_failure_is_not_retried(self):
+        fake, client = self.fake(lambda path, nth: "drop")
+        self.failed(client)
+        self.assertEqual((fake.connections, len(fake.paths)), (1, 1))
+
+    def test_redirect_fails_and_is_not_followed(self):
+        fake, client = self.fake(lambda path, nth: (301, b"", [("Location", f"/api/v10/guilds/{GUILD}")])
+                                 if path.endswith("@me") else OK)
+        self.failed(client)
+        self.assertEqual(fake.paths, ["/api/v10/users/@me"])
+
+    def test_body_over_two_megabytes_fails_and_the_connection_is_dropped(self):
+        big = b'"' + b"x" * 2097152 + b'"'
+        fake, client = self.fake(lambda path, nth: (200, big, []) if path.endswith("@me") else OK)
+        self.failed(client)
+        self.assertEqual(client.idle, [])
+        client.get(f"/guilds/{GUILD}", time.monotonic() + 3)
+        self.assertEqual(fake.connections, 2)
+
+    def test_cut_off_body_fails_and_the_connection_is_dropped(self):
+        fake, client = self.fake(lambda path, nth: (200, b'{"id"', [("Content-Length", "100")]))
+        self.failed(client)
+        self.assertEqual(client.idle, [])
+
+    def test_missing_member_is_none_and_keeps_the_connection(self):
+        fake, client = self.fake(lambda path, nth: (404, b'{"code": 10007}', []))
+        self.assertIsNone(client.get(f"/guilds/{GUILD}/members/{ALICE}", time.monotonic() + 3, optional_member=True))
+        self.failed(client, f"/guilds/{GUILD}/members/{ALICE}")
+        self.assertEqual(fake.connections, 1)
 
     def test_429_is_retried_when_it_fits_the_deadline(self):
-        client, attempts = self.client(0.05)
+        fake, client = self.fake(lambda path, nth: (429, b'{"retry_after": 0.05}', [("Retry-After", "0.05")])
+                                 if len(fake.paths) == 1 else OK)
         self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual((len(fake.paths), fake.connections), (2, 1))
 
     def test_429_beyond_the_deadline_fails_at_once(self):
-        client, attempts = self.client(4.0)
-        started = time.monotonic()
-        with self.assertRaises(api.ApiError):
-            client.get("/users/@me", time.monotonic() + 1)
-        self.assertLess(time.monotonic() - started, 0.5)
-        self.assertEqual(len(attempts), 1)
+        fake, client = self.fake(lambda path, nth: (429, b'{"retry_after": 4.0}', [("Retry-After", "4.0")]))
+        with mock.patch.object(api.time, "sleep") as sleep:
+            self.failed(client, deadline=1)
+        sleep.assert_not_called()
+        self.assertEqual(len(fake.paths), 1)
+
+    def test_deadline_is_kept(self):
+        fake, client = self.fake(lambda path, nth: "hang")
+        self.failed(client, deadline=-1)
+        self.assertEqual(fake.connections, 0)
+        self.failed(client, deadline=0.3)
+        self.assertEqual((len(fake.paths), client.idle), (1, []))
+
+    def test_unlisted_paths_never_connect(self):
+        fake, client = self.fake(lambda path, nth: OK)
+        for path in ("/channels/1/messages", f"/guilds/{GUILD}/members/{ALICE}/roles", "https://example.invalid/"):
+            self.failed(client, path)
+        self.assertEqual(fake.connections, 0)
+
+    def test_proxy_settings_are_ignored(self):
+        fake, client = self.fake(lambda path, nth: OK)
+        proxy = "http://127.0.0.1:9"
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": proxy, "https_proxy": proxy, "ALL_PROXY": proxy}):
+            self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
+
+    def test_certificate_is_verified_by_default(self):
+        fake, _ = self.fake(lambda path, nth: OK)
+        client = api.DiscordReadClient(TOKEN, host="127.0.0.1", port=fake.port)
+        self.failed(client)
+        self.assertEqual(fake.paths, [])
+
+
+class FakeConnection:
+    def __init__(self):
+        self.sock, self.peer = socket.socketpair()
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        self.sock.close()
+        self.peer.close()
+
+
+class ConnectionPoolTests(unittest.TestCase):
+    def setUp(self):
+        self.now = [100.0]
+        self.client = api.DiscordReadClient(TOKEN, clock=lambda: self.now[0])
+        self.made = []
+        self.client.connect = lambda timeout: self.made.append(FakeConnection()) or self.made[-1]
+        self.addCleanup(lambda: [c.close() for c in self.made])
+        self.addCleanup(self.client.close)
+
+    def test_idle_connections_are_capped(self):
+        connections = [FakeConnection() for _ in range(api.DiscordReadClient.MAX_IDLE + 2)]
+        for connection in connections:
+            self.client.release(connection)
+        self.assertEqual(len(self.client.idle), api.DiscordReadClient.MAX_IDLE)
+        self.assertEqual([c.closed for c in connections], [True, True] + [False] * api.DiscordReadClient.MAX_IDLE)
+        self.assertEqual(self.client.acquire(1), (connections[-1], True))
+
+    def test_old_idle_connections_are_closed_not_reused(self):
+        old = [FakeConnection() for _ in range(2)]
+        for connection in old:
+            self.client.release(connection)
+        self.now[0] += api.DiscordReadClient.IDLE_TTL
+        connection, reused = self.client.acquire(1)
+        self.assertEqual((connection, reused), (self.made[0], False))
+        self.assertTrue(all(c.closed for c in old))
+        self.assertEqual(self.client.idle, [])
+
+    def test_idle_connection_closed_by_peer_is_not_reused(self):
+        closed = FakeConnection()
+        self.client.release(closed)
+        closed.peer.close()
+        self.assertEqual(self.client.acquire(1), (self.made[0], False))
+        self.assertTrue(closed.closed)
+
+
+class MemberSingleFlightTests(unittest.TestCase):
+    """2026-12-18: concurrent lookups of one person ask Discord once; waiters keep their own deadline."""
+
+    def setUp(self):
+        self.progress = threading.Condition()
+        self.waiting, self.calls = [0], []
+        self.gate, self.fail = threading.Event(), False
+        progress, waiting = self.progress, self.waiting
+
+        class Event(threading.Event):
+            def wait(inner, timeout=None):
+                with progress:
+                    waiting[0] += 1
+                    progress.notify_all()
+                return super().wait(timeout)
+
+        patcher = mock.patch.object(api, "threading", types.SimpleNamespace(Lock=threading.Lock, Event=Event))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.gate.set)
+        self.cache = api.SharedDiscordCache()
+
+        def get(path, deadline, optional_member=False):
+            with self.progress:
+                self.calls.append(path)
+                self.progress.notify_all()
+            self.gate.wait(5)
+            if self.fail:
+                raise api.ApiError(503, "LOAD_FAILED")
+            return synthetic_member(ALICE)
+        self.client = types.SimpleNamespace(get=get)
+
+    def lookup(self, results, deadline=None):
+        ctx = api.LiveContext(self.client, SETTINGS, api.uid(ALICE), BOT, self.cache, DEPTS)
+        if deadline is not None:
+            ctx.deadline = time.monotonic() + deadline
+        def run():
+            try:
+                results.append(ctx.member(GUILD, ALICE))
+            except api.ApiError as error:
+                results.append(error)
+        thread = threading.Thread(target=run)
+        thread.start()
+        return thread
+
+    def until(self, condition):
+        with self.progress:
+            self.assertTrue(self.progress.wait_for(condition, timeout=5))
+
+    def test_concurrent_lookups_ask_discord_once(self):
+        results = []
+        threads = [self.lookup(results)]
+        self.until(lambda: len(self.calls) == 1)
+        threads += [self.lookup(results) for _ in range(5)]
+        self.until(lambda: self.waiting[0] >= 5 or len(self.calls) >= 6)
+        self.gate.set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual([r["user"]["id"] for r in results], [ALICE] * 6)
+
+    def test_failed_lookup_is_not_repeated_by_the_waiters(self):
+        self.fail = True
+        results = []
+        threads = [self.lookup(results)]
+        self.until(lambda: len(self.calls) == 1)
+        threads += [self.lookup(results) for _ in range(5)]
+        self.until(lambda: self.waiting[0] >= 5 or len(self.calls) >= 6)
+        self.gate.set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(all(isinstance(r, api.ApiError) and r.status == 503 for r in results))
+        self.assertEqual(len({id(r) for r in results}), 6)                 # no error object is shared
+
+    def test_waiter_does_not_wait_past_its_own_deadline(self):
+        leader_results, results = [], []
+        leader = self.lookup(leader_results)
+        self.until(lambda: len(self.calls) == 1)
+        waiter = self.lookup(results, deadline=0.05)
+        waiter.join(5)
+        self.assertFalse(self.gate.is_set())
+        self.assertTrue(leader.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertIsInstance(results[0], api.ApiError)
+        self.gate.set()
+        leader.join(5)
+        self.assertEqual(leader_results[0]["user"]["id"], ALICE)
+        self.assertEqual(len(self.calls), 1)
+
+
+def list_row(number, assignee, creator=BOT, status="todo", deadline=None):
+    task = types.SimpleNamespace(
+        number=number, title=f"Synthetic task {number}", description="", assignee_id=int(assignee) if assignee else None,
+        deadline=deadline, status=status, requirements={}, version=1, created_at="2026-12-01T00:00:00Z",
+        created_by=int(creator), updated_at="2026-12-01T00:00:00Z", updated_by=int(creator), tags=("kikaku",), helpers=())
+    return types.SimpleNamespace(task=task, overdue=False, missing=())
+
+
+class ListRosterTests(unittest.TestCase):
+    """2026-12-18: a list that needs the member list reads it first and judges the reader from it."""
+
+    PATHS = ("/api/integration/v1/tasks", "/api/integration/v1/workspaces/dept-naimu/tasks")
+    OUTSIDER = "1000000000000000097"
+
+    def setUp(self):
+        self.members = {ALICE: synthetic_member(ALICE), BOB: synthetic_member(BOB), BOT: synthetic_member(BOT, True)}
+        self.store = types.SimpleNamespace(list_tasks=mock.Mock(return_value=[]))
+        domain = types.SimpleNamespace(DEPARTMENTS=DEPTS, Scope=lambda *_: "synthetic-scope")
+        self.gateway = api.SqliteGateway(domain, self.store)
+
+    def run_list(self, path, actor=ALICE, client=None, method="GET"):
+        calls = []
+        client = client or counting_discord(calls, self.members)
+        ctx = api.LiveContext(client, SETTINGS, api.uid(actor), BOT, api.SharedDiscordCache(), DEPTS)
+        return calls, self.gateway.dispatch(method, path, {}, ctx)
+
+    def test_reader_is_judged_from_the_member_list(self):
+        self.store.list_tasks.return_value = [list_row(1, ALICE), list_row(2, BOB)]
+        for path in self.PATHS:
+            calls, (status, rows) = self.run_list(path)
+            self.assertEqual((status, len(rows)), (200, 2))
+            self.assertEqual(sum(p.startswith(f"/guilds/{GUILD}/members?limit=1000") for p in calls), 1)
+            self.assertFalse([p for p in calls if p.startswith(f"/guilds/{GUILD}/members/")], path)
+
+    def test_one_person_list_does_not_read_the_member_list(self):
+        self.store.list_tasks.return_value = [list_row(1, ALICE, creator=ALICE)]
+        for path in self.PATHS:
+            calls, (status, _) = self.run_list(path)
+            self.assertEqual(status, 200)
+            self.assertEqual(calls, [f"/guilds/{GUILD}", f"/guilds/{GUILD}/members/{ALICE}"])
+
+    def test_member_list_failure_falls_back_to_individual_lookups(self):
+        self.store.list_tasks.return_value = [list_row(1, ALICE), list_row(2, BOB)]
+        for path in self.PATHS:
+            calls = []
+            inner = counting_discord(calls, self.members)
+            def get(p, deadline, optional_member=False):
+                if "?limit=" in p:
+                    calls.append(p)
+                    raise api.ApiError(503, "LOAD_FAILED")
+                return inner.get(p, deadline, optional_member)
+            _, (status, rows) = self.run_list(path, client=types.SimpleNamespace(get=get))
+            self.assertEqual((status, [r["assignee"]["active"] for r in rows]), (200, [True, True]))
+            self.assertIn(f"/guilds/{GUILD}/members/{ALICE}", calls)
+
+    def test_outsider_gets_the_same_404_whatever_the_tasks(self):
+        for tasks in ([], [list_row(1, ALICE), list_row(2, BOB)], [list_row(n, ALICE) for n in range(1, 2002)], RuntimeError):
+            if tasks is RuntimeError:
+                self.store.list_tasks.side_effect = RuntimeError("synthetic failure")
+            else:
+                self.store.list_tasks.return_value = tasks
+            for path in self.PATHS + (self.PATHS[1] + "?status=bogus",):
+                with self.subTest(path=path, tasks=tasks if tasks is RuntimeError else len(tasks)):
+                    with self.assertRaises(api.ApiError) as failure:
+                        self.run_list(path, actor=self.OUTSIDER)
+                    self.assertEqual((failure.exception.status, failure.exception.code), (404, "NOT_FOUND"))
+
+    def test_list_failures_come_after_permission_and_validation(self):
+        self.store.list_tasks.return_value = [list_row(n, ALICE) for n in range(1, 2002)]
+        with self.assertRaises(api.ApiError) as failure:
+            self.run_list(self.PATHS[1] + "?status=bogus")
+        self.assertEqual(failure.exception.status, 400)
+        for path in self.PATHS:
+            with self.assertRaises(api.ApiError) as failure:
+                self.run_list(path)
+            self.assertEqual(failure.exception.status, 503)
+
+    def test_pending_member_still_reads_but_cannot_create(self):
+        self.members[ALICE]["pending"] = True
+        self.store.list_tasks.return_value = [list_row(1, ALICE), list_row(2, BOB)]
+        for path in self.PATHS:
+            self.assertEqual(self.run_list(path)[1][0], 200)
+        with self.assertRaises(api.ApiError) as failure:
+            self.run_list(self.PATHS[1], method="POST")
+        self.assertEqual(failure.exception.status, 403)
 
 
 class ListPrefetchTests(unittest.TestCase):
