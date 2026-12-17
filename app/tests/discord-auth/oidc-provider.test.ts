@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
+import { OidcProvider, OidcRequestError, pendingBucket } from '../../src/server/oidc/provider.js';
 import { clientProblem, ClientRegistry } from '../../src/server/oidc/state.js';
 import { asInput, basic, CHAIR, freshMember, ISSUER, RP, LAUNCH, MEMBER, ownSite, PASSWORD, pkce, readJwt, REDIRECT, secretOf, world } from './oidc-helpers.js';
 
@@ -127,7 +127,7 @@ describe('the sign-in provider', () => {
     expect(w.provider.discovery().authorization_response_iss_parameter_supported).toBe(true);
   });
 
-  it('lets through only a member with the role and a second factor, both typed within 60 minutes', async () => {
+  it('lets through only a member with the role and a second factor, both typed within this sign-in (委員長 2026-12-17)', async () => {
     const w = await made();
     const fresh = await freshMember(w);
     const open = () => {
@@ -138,21 +138,39 @@ describe('the sign-in provider', () => {
     let o = open();
     let identity = await w.ctx.service.authenticate(fresh.sessionToken);
     // No role yet: refused, and the page says why.
-    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60 });
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 14 * 24 * 60, sessionWindow: true });
     expect(refusal(() => w.provider.approve(o.requestId, o.binding, identity))).toBe('refused');
     w.siteRoles.set(MEMBER, 'admin', CHAIR, 'now', 0);
     // Another browser (no cookie of this request): nothing.
     expect(refusal(() => w.provider.approve(o.requestId, 'x'.repeat(43), identity))).toBe('no_request');
-    // 61 minutes later the password and the second factor are asked again.
+    // 61 minutes later (the window was 60 minutes until 2026-12-17): still let through, the same sign-in.
     w.ctx.clock.now += 61 * 60_000;
     o = open();
     identity = await w.ctx.service.authenticate(fresh.sessionToken);
-    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: null, needsPassword: true, needsMfa: true });
-    expect(refusal(() => w.provider.approve(o.requestId, o.binding, identity))).toBe('stale');
-    // The password typed again keeps the old second factor: still not enough.
-    const { sessionToken } = await w.ctx.service.reauthenticate({ sessionToken: fresh.sessionToken, password: PASSWORD });
-    identity = await w.ctx.service.authenticate(sessionToken);
-    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ needsPassword: false, needsMfa: true });
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ refused: null, needsPassword: false, needsMfa: false });
+    expect(w.provider.approve(o.requestId, o.binding, identity).redirect).toMatch(/[?&]code=/);
+    // Ten days on, the session still alive: the same.
+    w.ctx.clock.now += 10 * 86_400_000;
+    o = open();
+    identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    expect(w.provider.view(o.requestId, o.binding, identity)).toMatchObject({ needsPassword: false, needsMfa: false });
+  });
+
+  it('takes the window from the session lifetime it is given', async () => {
+    const w = await made();
+    w.siteRoles.set(MEMBER, 'writer', CHAIR, 'now', 0);
+    const fresh = await freshMember(w);
+    const hourly = new OidcProvider({ issuer: ISSUER, secrets: w.secrets, clients: w.clients, siteRoles: w.siteRoles, nameOf: () => null, sessionSeconds: 3600, now: () => w.ctx.clock.now });
+    w.ctx.clock.now += 61 * 60_000;
+    const identity = await w.ctx.service.authenticate(fresh.sessionToken);
+    const o = hourly.authorize(query());
+    if (o.kind !== 'consent') throw new Error('not opened');
+    expect(hourly.view(o.requestId, o.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 60, sessionWindow: true });
+    expect(refusal(() => hourly.approve(o.requestId, o.binding, identity))).toBe('stale');
+    // A longer max_age than the session does not widen it.
+    const longer = hourly.authorize(query({ max_age: '86400' }));
+    if (longer.kind !== 'consent') throw new Error('not opened');
+    expect(hourly.view(longer.requestId, longer.binding, identity)).toMatchObject({ needsPassword: true, windowMinutes: 60 });
   });
 
   it('takes a shorter max_age from the client, and prompt=login asks for both after the request', async () => {
@@ -163,10 +181,11 @@ describe('the sign-in provider', () => {
     const identity = await w.ctx.service.authenticate(fresh.sessionToken);
     const short = w.provider.authorize(query({ max_age: '300' }));
     if (short.kind !== 'consent') throw new Error('not opened');
-    expect(w.provider.view(short.requestId, short.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 5 });
+    expect(w.provider.view(short.requestId, short.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 5, sessionWindow: false });
+    expect(refusal(() => w.provider.approve(short.requestId, short.binding, identity))).toBe('stale');
     const forced = w.provider.authorize(query({ prompt: 'login' }));
     if (forced.kind !== 'consent') throw new Error('not opened');
-    expect(w.provider.view(forced.requestId, forced.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 0 });
+    expect(w.provider.view(forced.requestId, forced.binding, identity)).toMatchObject({ needsPassword: true, needsMfa: true, windowMinutes: 0, sessionWindow: false });
   });
 
   it('refuses a member without a second factor and one signed in by the e-mail code only', async () => {
@@ -368,11 +387,13 @@ describe("the committee's own site: the consent page left out (2026-12-13)", () 
     w.ctx.clock.now += 2 * 60_000;
     expect(kind({ max_age: '300' })).toBe('consent');
     expect(kind()).toBe('signed_in');
-    // Past 60 minutes: the page; the password typed again keeps the old second factor, still the page.
+    // Past 60 minutes: straight back still (the window is the sign-in, 委員長 2026-12-17), but the page for a client
+    // asking max_age=3600; the password typed again keeps the old second factor, still the page for it.
     w.ctx.clock.now += 55 * 60_000;
-    expect(kind()).toBe('consent');
+    expect(kind()).toBe('signed_in');
+    expect(kind({ max_age: '3600' })).toBe('consent');
     const { sessionToken } = await w.ctx.service.reauthenticate({ sessionToken: fresh.sessionToken, password: PASSWORD });
-    expect(kind({}, await w.ctx.service.authenticate(sessionToken))).toBe('consent');
+    expect(kind({ max_age: '3600' }, await w.ctx.service.authenticate(sessionToken))).toBe('consent');
     // The client turned off: nothing at all.
     const cms = w.clients.current().clients.find((c) => c.id === 'cms')!;
     w.clients.save({ ...asInput(cms), enabled: false }, CHAIR, 'now', w.clients.current().version);

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual } from 'node:crypto';
-import { OIDC_FRESH_SECONDS, type OidcRefusal, type OidcRequestView } from '../../shared/oidc.js';
+import type { OidcRefusal, OidcRequestView } from '../../shared/oidc.js';
 import type { SessionIdentity } from '../discord-auth/service.js';
 import type { OidcSecrets, SigningKey } from './secrets.js';
 import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
@@ -9,8 +9,8 @@ import type { ClientRegistry, SiteRoleTable, StoredClient } from './state.js';
 // - a request is checked against the client's registration before anything goes back to its redirect URI; a wrong
 //   client or redirect URI is shown on this app's page and never redirected;
 // - the browser that started a request is tied to it (a cookie), and the consent page runs on this app's origin, where
-//   a committee member whose password and second factor were typed within the window (委員長: 60 minutes, or the
-//   client's max_age when shorter) is let through; others type them there first. Temporary staff, shared accounts
+//   a committee member whose password and second factor were typed within the window (委員長 2026-12-17: this
+//   sign-in's session, or the client's max_age when shorter; 60 minutes before) is let through; others type them there first. Temporary staff, shared accounts
 //   (who cannot sign in), members without the website's role (when the client wants one) and members without a second
 //   factor are refused;
 // - a client registered as the committee's own site (skipConsent, 2026-12-13) gets no consent page when everything holds
@@ -36,6 +36,8 @@ const MAX_PENDING = 10_000;
 const MAX_PENDING_PER_CLIENT = 200;
 /** Codes kept at most (each lives 60 seconds): a new one replaces the oldest (review, 2026-12-13). */
 const MAX_CODES = 10_000;
+/** The window when the app's configuration gives none: the accounts' default sessionDays (14). */
+const DEFAULT_SESSION_SECONDS = 14 * 86_400;
 
 /**
  * The bucket a request's cap counts by: the limiters' client key, with an IPv6 /64 widened to its /48 (review) — someone
@@ -132,6 +134,7 @@ export class OidcProvider {
   private readonly usedCodes = new Map<string, { tokenHash: string | null; until: number }>();
   private readonly tokens = new Map<string, AccessToken>();
   private readonly now: () => number;
+  private readonly sessionSeconds: number;
   /** A digest key for this process's memory (codes, tokens and bindings are kept by digest). */
   private readonly memoryKey = randomBytes(32);
 
@@ -143,10 +146,16 @@ export class OidcProvider {
       siteRoles: SiteRoleTable;
       /** The member's display name from the roster, or null (then no `name` claim: never the student ID or login ID). */
       nameOf: (identity: SessionIdentity) => string | null;
+      /**
+       * The longest window (seconds): a session's lifetime (sessionDays). The password and the second factor typed at
+       * any time in this sign-in count, unless the client's max_age is shorter (委員長 2026-12-17). Default 14 days.
+       */
+      sessionSeconds?: number;
       now?: () => number;
     },
   ) {
     this.now = o.now ?? Date.now;
+    this.sessionSeconds = o.sessionSeconds ?? DEFAULT_SESSION_SECONDS;
   }
 
   get issuer(): string {
@@ -257,7 +266,7 @@ export class OidcProvider {
     if (one('code_challenge_method') !== 'S256' || !codeChallenge || !CHALLENGE.test(codeChallenge)) return back('invalid_request', 'PKCE with code_challenge_method=S256 is required.');
     const maxAgeText = one('max_age');
     if (maxAgeText !== null && (maxAgeText === undefined || !/^\d{1,9}$/.test(maxAgeText))) return back('invalid_request', 'max_age must be a number of seconds.');
-    const maxAge = maxAgeText === null ? OIDC_FRESH_SECONDS : Math.min(Number(maxAgeText), OIDC_FRESH_SECONDS);
+    const maxAge = maxAgeText === null ? this.sessionSeconds : Math.min(Number(maxAgeText), this.sessionSeconds);
     const promptText = one('prompt');
     const prompts = (promptText ?? '').split(' ').filter(Boolean);
     if (prompts.includes('none')) return back('login_required', 'A sign-in here is needed: the password and the second factor are asked every time.');
@@ -362,6 +371,7 @@ export class OidcProvider {
       needsPassword: !fresh.password,
       needsMfa: !fresh.mfa,
       windowMinutes: request.fresh ? 0 : Math.floor(request.windowSeconds / 60),
+      sessionWindow: !request.fresh && request.windowSeconds >= this.sessionSeconds,
       expiresInSeconds: Math.max(0, Math.floor((request.expiresAt - this.now()) / 1000)),
     };
   }

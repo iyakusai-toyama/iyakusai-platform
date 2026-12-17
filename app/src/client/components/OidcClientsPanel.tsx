@@ -89,7 +89,7 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
   return (
     <section className="oidc-clients" aria-labelledby="oidc-clients-title" data-testid="oidc-clients">
       <h3 id="oidc-clients-title">ほかのサイトのログイン</h3>
-      <p>統合システムのアカウントでログインできるサイト（OpenID Connect のクライアント）を登録します。登録したサイトにだけ答えます。ログインには、パスワードと 2段階認証を 60 分以内に入れたことが必要です。</p>
+      <p>統合システムのアカウントでログインできるサイト（OpenID Connect のクライアント）を登録します。登録したサイトにだけ答えます。ログインには、そのときのログインのあいだにパスワードと 2段階認証を入れたことが必要です（サイトがもっと短い時間を求めれば、そちら）。</p>
       <LoadStatus loader={data} what="登録したサイト" />
       {d && (
         <>
@@ -184,7 +184,7 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
                     同意の画面を出さない（委員会のサイト）
                   </label>
                   <p className="hint" id="oidc-skip-consent-help">
-                    次がすべてそろうときだけ省き、そのままサイトに戻します：この端末でアプリにログイン中、パスワードと 2段階認証を 60 分以内に入れた、その委員に役割がある、サイトが入れ直しを求めていない。そろわなければ、今までどおり同意の画面を出します。省いたことはログインの記録に残ります。委員会が運営するサイトにだけ使ってください。
+                    次がすべてそろうときだけ省き、そのままサイトに戻します：この端末でアプリにログイン中、このログインのあいだにパスワードと 2段階認証を入れた、その委員に役割がある、サイトが入れ直しを求めていない。そろわなければ、今までどおり同意の画面を出します。省いたことはログインの記録に残ります。委員会が運営するサイトにだけ使ってください。
                   </p>
                   <label>
                     開く URL（任意。https）

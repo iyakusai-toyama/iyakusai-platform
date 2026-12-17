@@ -205,10 +205,16 @@ describe("the committee's own site over HTTP (2026-12-13)", () => {
     // A prefetch or prerender the member never asked for: the page.
     expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, 'sec-purpose': 'prefetch;prerender' } })).headers.location).toMatch(consentPage);
     expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: { ...navigation, purpose: 'prefetch' } })).headers.location).toMatch(consentPage);
-    // Past 60 minutes: the page too.
+    // Past 60 minutes: the page for this site's max_age=3600; without a max_age, straight back (the window is the
+    // sign-in, 委員長 2026-12-17).
     w.ctx.clock.now += 61 * 60_000;
     expect((await call('GET', `/oidc/authorize?${q}`, { cookie: session, headers: navigation })).headers.location).toMatch(consentPage);
-    expect(w.ctx.audit.recent(0, 500).filter((e) => e.kind === 'oidc_ok')).toHaveLength(1);
+    const noMaxAge = new URLSearchParams(q);
+    noMaxAge.delete('max_age');
+    const later = await call('GET', `/oidc/authorize?${noMaxAge}`, { cookie: session, headers: navigation });
+    expect(later.status).toBe(302);
+    expect(String(later.headers.location).startsWith(`${REDIRECT}?`)).toBe(true);
+    expect(w.ctx.audit.recent(0, 500).filter((e) => e.kind === 'oidc_ok')).toHaveLength(2);
   });
 
   it('never reads the sign-in for a client that shows the page', async () => {
