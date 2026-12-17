@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DayOfPostInput, DayOfPostStatus, DayOfPriority } from '../../shared/dayof.js';
 import { DomainError } from '../domain/types.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Festival-day board (2026-11-03): one SQLite file (dayof.sqlite3) next to mail.sqlite3, so the backups of the mail
 // folder carry it. It holds the period and the decision rules (one settings row with a version), who may post besides
@@ -139,7 +140,7 @@ export class DayOfStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, DAYOF_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

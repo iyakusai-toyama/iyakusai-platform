@@ -15,6 +15,7 @@ import {
 import { BUILTIN_DEPARTMENT_ORDER } from '../../shared/departments.js';
 import { DomainError } from '../domain/types.js';
 import { chooseUnitKeys, leadUnitId } from './unit-keys.js';
+import { openWal } from '../sqlite-wal.js';
 
 // 部署の割り振り (2026-12-04): one SQLite file (assignments.sqlite3) beside bulletin.sqlite3, so the backups of the mail
 // folder carry it. Departments (units) and posts (positions) are never deleted, only retired, so the record of who was
@@ -133,7 +134,7 @@ export class AssignmentsStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, ASSIGNMENTS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) {
