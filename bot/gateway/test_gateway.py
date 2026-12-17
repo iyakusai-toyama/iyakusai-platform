@@ -1151,6 +1151,27 @@ class MemberSingleFlightTests(unittest.TestCase):
         self.assertTrue(all(isinstance(r, api.ApiError) and r.status == 503 for r in results))
         self.assertEqual(len({id(r) for r in results}), 6)                 # no error object is shared
 
+    def test_waiter_with_clearly_more_time_asks_once_more(self):
+        # The first request fails as its own time runs out; the later ones still have theirs.
+        leader_results, results = [], []
+        self.fail = True
+        leader = self.lookup(leader_results, deadline=2)
+        self.until(lambda: len(self.calls) == 1)
+        waiters = [self.lookup(results, deadline=60) for _ in range(3)]
+        self.until(lambda: self.waiting[0] >= 3)
+
+        original = self.client.get
+        def recovered(path, deadline, optional_member=False):
+            self.fail = False
+            return original(path, deadline, optional_member)
+        self.client.get = recovered
+        self.gate.set()
+        for thread in [leader, *waiters]:
+            thread.join(5)
+        self.assertIsInstance(leader_results[0], api.ApiError)
+        self.assertEqual([r["user"]["id"] for r in results], [ALICE] * 3)
+        self.assertEqual(len(self.calls), 2)                               # one more lookup, shared
+
     def test_waiter_does_not_wait_past_its_own_deadline(self):
         leader_results, results = [], []
         leader = self.lookup(leader_results)

@@ -433,6 +433,14 @@ def retry_after(error) -> float | None:
     return max(values) if values else None
 
 
+class MemberFlightFailed(Exception):
+    """The member lookup this request was waiting for failed (never leaves SharedDiscordCache)."""
+
+    def __init__(self, status: int, code: str, leader_deadline: float):
+        super().__init__(code)
+        self.status, self.code, self.leader_deadline = status, code, leader_deadline
+
+
 class SharedDiscordCache:
     """Discord data reused across requests for a short time (added 2026-10-14).
 
@@ -450,6 +458,7 @@ class SharedDiscordCache:
     """
 
     GUILD_TTL, GUILD_STALE, MEMBER_TTL = 60.0, 180.0, 20.0
+    RETRY_MARGIN = 1.0  # seconds a waiter must have beyond the failed lookup's deadline to ask again
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -504,8 +513,23 @@ class SharedDiscordCache:
 
         Requests arriving while a lookup is in flight wait for its result instead of asking Discord
         again, but never past their own deadline. If the lookup fails, the waiters fail too (with
-        their own error object) rather than all asking Discord again at once.
+        their own error object) rather than all asking Discord again at once. Only a waiter whose own
+        deadline is clearly later than the failed request's asks once more (again one lookup at a
+        time): that request may have failed just because its own time ran out.
         """
+        try:
+            return self.join_member(key, fetch, deadline)
+        except MemberFlightFailed as failed:
+            now = time.monotonic()
+            if deadline - failed.leader_deadline < self.RETRY_MARGIN or deadline - now < self.RETRY_MARGIN:
+                raise ApiError(failed.status, failed.code) from None
+        try:
+            return self.join_member(key, fetch, deadline)
+        except MemberFlightFailed as failed:
+            raise ApiError(failed.status, failed.code) from None
+
+    def join_member(self, key, fetch, deadline: float):
+        """Lead the lookup, or wait for the one in flight (MemberFlightFailed when that one failed)."""
         with self.lock:
             known, member = self.fresh_member(key)
             if known:
@@ -513,7 +537,7 @@ class SharedDiscordCache:
             flight = self.flights.get(key)
             leader = flight is None
             if leader:
-                flight = self.flights[key] = {"done": threading.Event(), "result": None}
+                flight = self.flights[key] = {"done": threading.Event(), "result": None, "deadline": deadline}
         if leader:
             try:
                 member = fetch()
@@ -532,9 +556,8 @@ class SharedDiscordCache:
         result = flight["result"]
         if result is not None and result[0] == "member":
             return result[1]
-        if result is not None:
-            raise ApiError(result[1], result[2])
-        raise ApiError(503, "LOAD_FAILED")
+        status, code = result[1:] if result is not None else (503, "LOAD_FAILED")
+        raise MemberFlightFailed(status, code, flight["deadline"])
 
     def member_list(self, guild_id: str):
         with self.lock:
@@ -966,7 +989,8 @@ class SqliteGateway:
         名簿が要る一覧(人が 2 人以上)では、先に名簿を読み、本人の権限もそこから判定する。以前は本人の
         個別の取得のすぐあとに名簿を取っていた。名簿が読めなければ従来どおり個別の取得に落ちる。
         人数を数えるためにタスクを先に読むが、読み取りの失敗と件数超過は権限の確認のあとにだけ出す
-        (権限の無い人には、タスクの有無や件数によらず同じ 404・403 を返す)。"""
+        (権限の無い人には、タスクの有無や件数によらず同じ 404・403 を返す)。
+        権限の無い人の要求でもタスクと名簿を読むが、名簿は 20 秒共有なので Discord への呼び出しは増え続けない。"""
         try:
             views, failure = read(), None
         except Exception as error:
