@@ -6,8 +6,10 @@ export const SITE_ROLES = ['admin', 'editor', 'writer'] as const;
 export type SiteRole = (typeof SITE_ROLES)[number];
 export const SITE_ROLE_LABELS: Record<SiteRole, string> = { admin: '管理者', editor: '編集者', writer: '書き手' };
 
-/** How long ago the password and the second factor may have been typed for a sign-in elsewhere (委員長 2026-12-12: 60 分). */
-export const OIDC_FRESH_SECONDS = 3600;
+// How long ago the password and the second factor may have been typed for a sign-in elsewhere: within this sign-in's
+// session (委員長 2026-12-17「基盤システムの期間にそろえて」; 2026-12-12 to 12-17 it was 60 minutes). A client's
+// max_age, when shorter, still narrows it; prompt=login and max_age=0 still mean typed there and then. The length is the
+// account configuration's sessionDays (the provider's sessionSeconds).
 
 export const OIDC_CLIENT_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 export const OIDC_CLAIM_NAME = /^[a-z][a-z0-9_]{0,31}$/;
@@ -112,6 +114,8 @@ export interface OidcRequestView {
   needsMfa: boolean;
   /** The window the password and the second factor must be within (minutes); 0 means typed here, now. */
   windowMinutes: number;
+  /** The window is this sign-in's session (the client asked for no shorter max_age): the page says so, not minutes. */
+  sessionWindow: boolean;
   expiresInSeconds: number;
 }
 

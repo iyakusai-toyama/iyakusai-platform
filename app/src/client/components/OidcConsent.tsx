@@ -150,7 +150,7 @@ export function OidcConsent() {
                 {view.needsPassword && (
                   <form className="account-form" onSubmit={typePassword} data-testid="oidc-password">
                     <h3>パスワード</h3>
-                    <p className="hint">{view.windowMinutes > 0 ? `本人であることを確かめるため、パスワードを入れてください（${view.windowMinutes} 分以内に入れていれば不要です）。` : 'このサイトは、その場でのパスワードの入力を求めています。'}</p>
+                    <p className="hint">{view.sessionWindow ? '本人であることを確かめるため、パスワードを入れてください（このログインのあいだに一度入れていれば不要です）。' : view.windowMinutes > 0 ? `本人であることを確かめるため、パスワードを入れてください（${view.windowMinutes} 分以内に入れていれば不要です）。` : 'このサイトは、その場でのパスワードの入力を求めています。'}</p>
                     <label>
                       パスワード
                       <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={1024} required />

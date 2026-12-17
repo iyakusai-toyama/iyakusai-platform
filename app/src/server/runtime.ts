@@ -241,7 +241,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     // the provider itself when SMM_OIDC_DIR gives its keys (keys that cannot be used refuse the start).
     let oidc;
     try {
-      oidc = createOidcRuntime({ stateFile: d.stateFile, oidcDir: config.oidcDir, issuer: config.auth.publicOrigin, names });
+      oidc = createOidcRuntime({ stateFile: d.stateFile, oidcDir: config.oidcDir, issuer: config.auth.publicOrigin, names, sessionDays: d.sessionDays });
     } catch (err) {
       if (err instanceof ConfigError) refuse(err.message);
       throw err;

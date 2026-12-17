@@ -5,7 +5,7 @@ import { useLoader } from '../../useLoader';
 import './site-editor.css';
 
 /** Under the 開く buttons (2026-12-13): where it opens, and what the sign-in asks. */
-const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（パスワードと 2段階認証を 60 分より前に入れたときは、入れ直しの画面が出ます）。';
+const LAUNCH_HINT = '別のタブで開きます。統合システムのアカウントでそのまま入れます（このログインのあいだに 2段階認証をまだ入れていないときは、一度だけ入れる画面が出ます）。';
 
 /** What each website role may do in WebGenEngine (its roles: 管理者・編集者・書き手, docs/oidc.md). */
 const ROLE_CAN: Record<SiteRole, string> = {

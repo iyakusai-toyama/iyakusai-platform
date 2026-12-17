@@ -35,7 +35,7 @@ test('asks for the password and the second factor when they are old, then goes o
   const posts: string[] = [];
   await page.route('**/landed**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>landed</title><p>サイトに戻りました</p>' }));
   await serve(page, {
-    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: 'editor', refused: null, needsPassword: !password, needsMfa: !mfa, windowMinutes: 60, expiresInSeconds: 500 }),
+    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: 'editor', refused: null, needsPassword: !password, needsMfa: !mfa, windowMinutes: 60, sessionWindow: false, expiresInSeconds: 500 }),
     posts: (path, body, route) => {
       posts.push(path);
       if (path === '/api/auth/reauth') {
@@ -75,7 +75,7 @@ test('says why a member cannot go in, and sends them back', async ({ page, baseU
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.route('**/landed**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>landed</title><p>拒否で戻りました</p>' }));
   await serve(page, {
-    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: null, refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60, expiresInSeconds: 500 }),
+    view: () => ({ clientName: 'サイトの編集', returnHost: 'cms.example.invalid', role: null, refused: 'no_role', needsPassword: false, needsMfa: false, windowMinutes: 60, sessionWindow: false, expiresInSeconds: 500 }),
     posts: (path, _body, route) => (path === '/api/oidc/request/deny' ? route.fulfill({ json: { redirect: `${baseURL}/landed?error=access_denied` } }) : route.fulfill({ status: 404, json: {} })),
   });
   await page.goto(`/oidc/consent#${REQUEST}`);
