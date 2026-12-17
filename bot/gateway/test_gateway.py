@@ -848,10 +848,17 @@ class FakeDiscord:
                 self.send_response(status)
                 for name, value in headers:
                     self.send_header(name, value)
-                if not any(name == "Content-Length" for name, _ in headers):
+                chunked = ("Transfer-Encoding", "chunked") in headers
+                if not chunked and not any(name == "Content-Length" for name, _ in headers):
                     self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if chunked:
+                    for start in range(0, len(body), 65536):
+                        piece = body[start:start + 65536]
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+                    self.wfile.write(b"0\r\n\r\n")
+                else:
+                    self.wfile.write(body)
                 if close_after or any(name == "Content-Length" for name, _ in headers):
                     self.close_connection = True
 
@@ -914,6 +921,33 @@ class DiscordClientTests(unittest.TestCase):
             self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
         self.assertEqual((fake.connections, len(fake.paths)), (1, 3))
         self.assertEqual(fake.paths[0], "/api/v10/users/@me")
+
+    def test_chunked_replies_keep_the_connection_and_keep_the_limits(self):
+        chunked = [("Transfer-Encoding", "chunked")]
+        big = b'"' + b"x" * 2097152 + b'"'
+
+        def answer(path, nth):
+            if path.endswith(f"/members/{ALICE}"):
+                return 404, b'{"code": 10007}', chunked
+            if path.endswith("/channels"):
+                return 200, big, chunked
+            if path.endswith(f"/guilds/{GUILD}") and sum(p.endswith(f"/guilds/{GUILD}") for p in fake.paths) == 1:
+                return 429, b'{"retry_after": 0.05}', chunked + [("Retry-After", "0.05")]
+            return 200, b'{"id": "1"}', chunked
+        fake, client = self.fake(answer)
+        for _ in range(3):
+            self.assertEqual(client.get("/users/@me", time.monotonic() + 3), {"id": "1"})
+        self.assertIsNone(client.get(f"/guilds/{GUILD}/members/{ALICE}", time.monotonic() + 3, optional_member=True))
+        self.assertEqual(client.get(f"/guilds/{GUILD}", time.monotonic() + 3), {"id": "1"})
+        self.assertEqual((fake.connections, len(fake.paths)), (1, 6))
+        self.failed(client, f"/guilds/{GUILD}/channels")
+        self.assertEqual(client.idle, [])
+
+    def test_retry_on_a_new_connection_happens_only_once(self):
+        fake, client = self.fake(lambda path, nth: OK if len(fake.paths) == 1 else "drop")
+        client.get("/users/@me", time.monotonic() + 3)
+        self.failed(client)
+        self.assertEqual((fake.connections, len(fake.paths)), (2, 3))
 
     def test_reused_connection_closed_by_server_is_retried_once_on_a_new_one(self):
         fake, client = self.fake(lambda path, nth: OK if nth == 1 else "drop")
