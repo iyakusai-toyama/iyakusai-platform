@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { VAULT_LIMITS, vaultRoleRank, type VaultAction, type VaultMemberKind, type VaultRole } from '../../shared/vault.js';
 import type { Sealed } from './cipher.js';
 import { VAULT_FILE } from './config.js';
+import { openWal } from '../sqlite-wal.js';
 
 // パスワード帳 (2026-11-23): one SQLite file (vault.sqlite3) next to mail.sqlite3, so the app's backup of the mail
 // folder carries it. It holds sealed entries only (cipher.ts): the names, addresses, IDs, passwords and notes are never
@@ -119,7 +120,7 @@ export class VaultStore {
     this.db = new DatabaseSync(path.join(root, VAULT_FILE));
     try {
       // secure_delete: a removed entry, and the sealed message an update replaced, are overwritten in the file.
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;');
+      openWal(this.db, { busyTimeoutMs: 5000, secureDelete: true });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

@@ -6,6 +6,7 @@ import type { SheetsFailure } from './sheets.js';
 import { BOOKS_MODULE_SCHEMAS } from './tables.js';
 import { DEFAULT_FISCAL_START_MONTH, DEFAULT_TAX_CLASS, type AccountInput, type AccountKind, type EntryForm, type EntryInput, type JournalSource, type ReceiptType } from '../../shared/books.js';
 import { isSuspenseAccount } from '../../shared/books-ledger.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Books (会計の帳簿, 2026-11-05): one SQLite file (books.sqlite3) in the mail folder next to payments.sqlite3, so the
 // folder's backup carries it, and the receipts' files in books-receipts/ beside it.
@@ -310,7 +311,7 @@ export class BooksStore {
     this.receiptsDir = path.join(root, RECEIPTS_DIR);
     this.db = new DatabaseSync(path.join(root, BOOKS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       for (const schema of BOOKS_MODULE_SCHEMAS) this.db.exec(schema);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
