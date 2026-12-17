@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
@@ -324,6 +325,19 @@ function rawHeaderValues(request: FastifyRequest, name: string): string[] {
 function isApiRequest(request: FastifyRequest): boolean {
   const path = request.url.split('?')[0] ?? '';
   return path.startsWith('/api/') || (request.routeOptions.url ?? '').startsWith('/api/');
+}
+
+/**
+ * The built client's files named after their contents (2026-12-18, Issue #315): Vite writes the bundle as
+ * assets/<name>-<8 characters of hash>.<ext>, so a browser may keep one for a year without asking again. Only files
+ * directly in assets/ and of that shape; anything else there (and index.html, the service worker, the manifest, the
+ * icons, /pdfjs/) keeps @fastify/static's own header, so a release still reaches the next page load.
+ */
+const HASHED_ASSET_NAME = /^[^/\\]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+const HASHED_ASSET_CACHE = 'public, max-age=31536000, immutable';
+
+function isHashedAsset(staticDir: string, file: string): boolean {
+  return dirname(resolve(file)) === join(resolve(staticDir), 'assets') && HASHED_ASSET_NAME.test(basename(file));
 }
 
 type ProxyCheck = { ok: true; user: User | null } | { ok: false; status: number; body: ApiError };
@@ -1266,7 +1280,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   registerEnvelopeRoutes(app, { dir: options.envelopeDir ?? null, access: memberToolAccess });
 
   if (options.staticDir && existsSync(options.staticDir)) {
-    await app.register(fastifyStatic, { root: options.staticDir, index: 'index.html' });
+    const staticDir = options.staticDir;
+    // setHeaders runs only for a file that is sent (200, 206, 304, and HEAD); a miss or an error keeps no-store (onSend).
+    await app.register(fastifyStatic, {
+      root: staticDir,
+      index: 'index.html',
+      setHeaders: (reply, file) => {
+        if (isHashedAsset(staticDir, file)) reply.header('Cache-Control', HASHED_ASSET_CACHE);
+      },
+    });
     // Sign-in and first registration (the link in the registration DM) open the same screen. The bank sends the browser
     // back to /bank/callback with the one-time code in the query: the same screen, never stored (bank/routes.ts).
     // The sign-in provider's consent page (2026-12-12) opens the same screen too.
