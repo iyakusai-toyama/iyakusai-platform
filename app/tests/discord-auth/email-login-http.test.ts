@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { emailCodeSender, LOGIN_CODE_HEADER } from '../../src/server/discord-auth/email-code.js';
+import { emailCodeSender, LOGIN_CODE_HEADER, MFA_SETUP_CODE_SUBJECT } from '../../src/server/discord-auth/email-code.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
@@ -212,5 +212,17 @@ describe('the code mail', () => {
     expect(confirm.loginCode).toBe(true);
     expect(confirm.text).toContain('確認コード: 87654321');
     expect(isSignInMail(confirm.subject, confirm.from.address, confirm.text, [])).toBe(true);
+
+    // The code that passes the second factor (2026-12-17): the setup code's subject and mark, its own text (no registration).
+    await send({ to: MEMBER_MAIL, code: '24681357', minutes: 4, purpose: 'mfa_factor' });
+    const factor = await parseRawMail(sent[2]!.raw);
+    expect(sent[2]!.raw.toString('latin1')).toContain(`${LOGIN_CODE_HEADER}: 1`);
+    expect(sent[2]!.raw.toString('latin1')).not.toMatch(/^Bcc:/im);
+    expect(factor.subject).toBe(MFA_SETUP_CODE_SUBJECT);
+    expect(factor.loginCode).toBe(true);
+    expect(factor.text).toContain('確認コード: 24681357');
+    expect(factor.text).toContain('4 分間');
+    expect(factor.text).not.toContain('登録する手続き');
+    expect(isSignInMail(factor.subject, factor.from.address, factor.text, [])).toBe(true);
   });
 });

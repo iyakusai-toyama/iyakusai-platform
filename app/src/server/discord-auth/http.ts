@@ -15,7 +15,7 @@ import type { DiscordAuthConfig } from './config.js';
 import type { NameRoster } from './names.js';
 import type { OidcRuntime } from '../oidc/runtime.js';
 import { installMfaRoutes, MFA_DEVICE_COOKIE, MFA_LOGIN_COOKIE } from './mfa-http.js';
-import type { MfaLoginRequired } from '../../shared/mfa.js';
+import { MFA_REQUIRED, type MfaLoginRequired } from '../../shared/mfa.js';
 import { ACCOUNT_FAILURES_PER_DAY, ACCOUNT_TRIES_PER_10_MIN, AccessManagerError, AccountError, MfaRequiredError, OwnEmailError, type RelyingParty, type AccountIdentity, type DiscordAccountService, type SessionIdentity, type SignInRecord, type StoredAccount } from './service.js';
 import type { AccountStore } from './store.js';
 import { CardAuthError, DEVICE_DAYS } from './cards.js';
@@ -565,6 +565,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
       taken: [409, 'conflict', 'このアドレスはほかの委員がログイン用に使っています。別のアドレスにするか、委員会の権限管理者に相談してください。'],
       send_failed: [503, 'unavailable', '確認コードのメールを送信できませんでした。アドレスを確認して、しばらくしてからやり直してください。'],
       wrong_code: [400, 'validation', '確認コードが正しくないか、期限が切れています。間違いが続いたときや 10 分を過ぎたときは、コードを再送信してください。'],
+      mfa_required: [403, MFA_REQUIRED, '2段階認証を登録しているため、ログイン用メールを変更する前に 2 段目の確認が必要です（10 分以内に確認していれば不要です）。'],
     } as const;
     const [status, code, message] = answers[err.code];
     return reply.code(status).send(fail(code, message));

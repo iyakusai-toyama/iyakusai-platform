@@ -5,15 +5,15 @@
 .mfa-list li button, .mfa-admin-list li button { margin-left: auto; }
 .mfa-add { display: grid; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
 .mfa-qr { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.mfa-secret code, .mfa-codes code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; letter-spacing: 0.04em; overflow-wrap: anywhere; }
-.mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5em, 1fr)); gap: 4px 16px; margin: 0; padding-left: 1.6em; }
-.mfa-backup { display: grid; gap: 8px; padding: 10px; border: 2px solid var(--amber); border-radius: 8px; }
-.mfa-backup > button { justify-self: start; }
+.mfa-secret code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 .mfa-admin .checkbox { flex-direction: row; align-items: start; gap: 8px; font-weight: 600; }
 .mfa-admin .checkbox input { width: 20px; height: 20px; min-height: 0; margin-top: 2px; flex: none; }
 .second-factor { display: grid; gap: 10px; }
 .second-factor > button { justify-self: start; min-width: 12em; }
 .second-factor h2 { margin: 0; }
+/* The other ways (2026-12-17): the e-mail code when the passkey and the authenticator app cannot be used. */
+.second-factor-other { display: grid; gap: 8px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--line); }
+.second-factor-other p { margin: 0; }
 /* ほかのサイトのログイン (2026-12-12): the consent page, the website's roles and the registered sites. */
 .oidc-consent .oidc-target { font-size: 17px; }
 .site-roles, .oidc-clients { display: grid; gap: 10px; max-width: 720px; }

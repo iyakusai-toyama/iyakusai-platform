@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, EmailCodeResponse } from '../../shared/api';
-import type { MfaLoginRequired, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
+import type { MfaEmailCodeSent, MfaLoginRequired, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
 import { looksLikeEmail, normalizeLoginEmail } from '../../shared/login-email';
 
 /** The server sends an account at most one code mail a minute: asking again sooner would only replace the code. */
@@ -106,11 +106,12 @@ export function DiscordLogin({ session, onLoggedIn }: { session: DiscordSessionR
             methods={mfa.methods}
             passkey={async () => (await api<{ passkey: PasskeyRequestOptions }>('POST', '/api/auth/mfa/login/passkey', { challengeId: mfa.challengeId })).passkey}
             onFactor={finish}
+            sendEmailCode={() => api<MfaEmailCodeSent>('POST', '/api/auth/mfa/login/email', { challengeId: mfa.challengeId })}
             testId="login-second-factor"
             intro={<p className="hint">パスワードを確認しました。登録したパスキーか認証アプリで、本人であることを確かめてください。確かめたこのブラウザでは、30 日間は 2 段目を求めません。</p>}
             footer={
               <>
-                <p className="hint">パスキーも認証アプリも予備のコードも使えないときは、委員会の権限設定者に連絡し、本人からの依頼であることを確かめてもらってから、2段目を解除してもらってください。</p>
+                <p className="hint">パスキーも認証アプリも使えず、ログイン用メールも受け取れないときは、委員会の権限設定者に連絡し、本人からの依頼であることを確かめてもらってから、2段目を解除してもらってください。</p>
                 <button type="button" className="secondary" onClick={() => { setMfa(null); setError(null); }}>
                   ログインへ戻る
                 </button>

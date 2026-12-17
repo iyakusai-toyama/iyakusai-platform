@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, type MfaAdminResponse, type MfaSetupResponse, type MfaStatusResponse, type MfaTotpBeginResponse } from '../../shared/mfa.js';
+import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, type MfaAdminResponse, type MfaEmailCodeSent, type MfaSetupResponse, type MfaStatusResponse, type MfaTotpBeginResponse } from '../../shared/mfa.js';
 import type { NameRoster } from './names.js';
 import { AccountError, MfaError, type DiscordAccountService, type RelyingParty, type SecondFactor, type SessionIdentity } from './service.js';
 import type { AttemptLimiter, FailureLimiter } from './http.js';
 
 // Browser routes of the second factor (2026-12-12): the second step of a password sign-in, passing it again on a
-// signed-in session, the member's own settings, and access administrators removing a lost one. Behind the same gate
+// signed-in session, the member's own settings, and access administrators removing a lost one. A code to the login
+// e-mail passes it when the passkey and the authenticator app cannot be used (2026-12-17; no new backup codes). Behind the same gate
 // as every /api/ route (proxy, Host, Origin, X-SMM-CSRF); temporary staff never reach them (not on their allow-list).
 
 /** Ties the second step of a sign-in to the browser that typed the password. */
@@ -53,6 +54,7 @@ const registration = z.strictObject({
 });
 const factor = z.discriminatedUnion('method', [
   z.strictObject({ method: z.literal('totp'), code: z.string().min(1).max(16) }),
+  z.strictObject({ method: z.literal('email'), code: z.string().min(1).max(16) }),
   z.strictObject({ method: z.literal('backup'), code: z.string().min(1).max(32) }),
   z.strictObject({ method: z.literal('passkey'), credential: assertion }),
 ]);
@@ -79,6 +81,7 @@ const MFA_ANSWERS: Record<MfaError['code'], [number, string, string]> = {
   forbidden: [403, 'forbidden', 'この委員の2段目を解除できるのはマスター管理者だけです（権限設定者・マスター管理者の分）。'],
   self: [403, 'forbidden', '自分の2段目は、ここでは解除できません。設定 › アカウント で削除するか、ほかの権限設定者に頼んでください。'],
   temporary_staff: [403, 'forbidden', '臨時スタッフのアカウントには2段目を登録できません。'],
+  email_unavailable: [409, 'mfa_email_unavailable', 'ここでは、メールのコードを2段目に使えません（メールのコードでログインしたとき、ログイン用メールが無いとき、メールでのログインが無効のとき）。パスキーか認証アプリを使ってください。'],
 };
 
 export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
@@ -100,6 +103,11 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     return token;
   };
   const accountLabel = (identity: SessionIdentity) => identity.studentId ?? identity.initialLoginId;
+  const emailSent = (reply: FastifyReply, sent: { emailHint: string; expiresInSeconds: number }) => {
+    const response: MfaEmailCodeSent = { ok: true, ...sent };
+    return reply.header('Cache-Control', 'no-store').send(response);
+  };
+  const tooMany = (reply: FastifyReply) => reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
 
   // The second step of a password sign-in, in the browser that typed the password (the binding cookie).
   app.post('/api/auth/mfa/login', async (request, reply) => {
@@ -125,7 +133,22 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
         d.loginFailures.fail(client);
         return reply.code(401).send(fail('unauthenticated', '2段目が正しくないか、期限が切れています。パスキーをもう一度使うか、コードを入れ直してください。5 回まちがえたときや 5 分を過ぎたときは、パスワードからやり直してください。'));
       }
-      return d.sendError(reply, err);
+      return mfaError(reply, err);
+    }
+  });
+
+  // A code to the login e-mail for a waiting sign-in (2026-12-17), in the browser that typed the password.
+  app.post('/api/auth/mfa/login/email', async (request, reply) => {
+    const body = z.strictObject({ challengeId: z.string().max(64) }).safeParse(request.body ?? {});
+    if (!body.success) return invalid(reply);
+    const client = d.clientKey(request);
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    try {
+      return emailSent(reply, await d.service.sendLoginEmailFactor({ challengeId: body.data.challengeId, binding: d.singleCookie(request, MFA_LOGIN_COOKIE), client }));
+    } catch (err) {
+      if (err instanceof AccountError && err.code === 'REJECTED') return reply.code(401).send(fail('unauthenticated', '2段目の期限が切れました。パスワードからやり直してください。'));
+      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
+      return mfaError(reply, err);
     }
   });
 
@@ -149,6 +172,20 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     try {
       return { passkey: await d.service.stepUpPasskeyOptions(token, d.relyingParty(request)) };
     } catch (err) {
+      return mfaError(reply, err);
+    }
+  });
+
+  // A code to the login e-mail for passing the second factor again on this session (2026-12-17).
+  app.post('/api/auth/mfa/verify/email', async (request, reply) => {
+    const token = member(request, reply);
+    if (!token) return reply;
+    const client = d.clientKey(request);
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    try {
+      return emailSent(reply, await d.service.sendStepUpEmailFactor({ sessionToken: token, client }));
+    } catch (err) {
+      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
       return mfaError(reply, err);
     }
   });
@@ -219,6 +256,22 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
       return { ok: true, openUntil: iso(openUntil) };
     } catch (err) {
       if (err instanceof MfaError && err.code === 'wrong_code') d.loginFailures.fail(d.clientKey(request));
+      return mfaError(reply, err);
+    }
+  });
+
+  // A code to the login e-mail as the proof by the current factor (2026-12-17): a lost passkey can be replaced.
+  app.post('/api/auth/mfa/setup/email', async (request, reply) => {
+    const body = setupIdBody.safeParse(request.body ?? {});
+    if (!body.success) return invalid(reply);
+    const token = member(request, reply);
+    if (!token) return reply;
+    const client = d.clientKey(request);
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    try {
+      return emailSent(reply, await d.service.sendSetupEmailFactor({ sessionToken: token, setupId: body.data.setupId, client }));
+    } catch (err) {
+      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
       return mfaError(reply, err);
     }
   });
@@ -304,19 +357,6 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!token) return reply;
     try {
       return { ok: true, ...(await d.service.removeMfaFactor({ sessionToken: token, setupId: body.data.setupId, kind: body.data.kind, id: body.data.id, client: d.clientKey(request) })) };
-    } catch (err) {
-      return mfaError(reply, err);
-    }
-  });
-
-  app.post('/api/auth/mfa/backup-codes', async (request, reply) => {
-    const body = setupIdBody.safeParse(request.body ?? {});
-    if (!body.success) return invalid(reply);
-    const token = member(request, reply);
-    if (!token) return reply;
-    try {
-      const { backupCodes } = await d.service.regenerateBackupCodes({ sessionToken: token, setupId: body.data.setupId, client: d.clientKey(request) });
-      return reply.header('Cache-Control', 'no-store').send({ ok: true, backupCodes });
     } catch (err) {
       return mfaError(reply, err);
     }

@@ -65,6 +65,9 @@ export type LoginEventReason =
   | 'notice_no_email'
   | 'notice_off'
   | 'notice_failed'
+  // The second factor passed (or tried) with a code sent to the login e-mail, and that code sent (2026-12-17). Apart from
+  // 'email_code', which is a sign-in by e-mail code alone. 'backup_codes' (new backup codes) is no longer written.
+  | 'mfa_email_code'
   // A sign-in to the committee's own site without the consent page (oidc_ok, 2026-12-13).
   | 'consent_skipped';
 
