@@ -6,10 +6,10 @@
  * top, and the ::after rules beside each pane's own rule add that much space under its end.
  *
  * The panes: the same as those ::after rules (styles.css, components/help.css,
- * components/organizations/organizations.css, components/payments/payments.css; tests/unit/head-room.test.ts holds the
- * two lists together).
+ * components/organizations/organizations.css, components/payments/payments.css,
+ * components/books/ui/books-v2.css; tests/unit/head-room.test.ts holds the two lists together).
  */
-export const HEAD_ROOM_PANES = ['.sidebar', '.list-pane', '.orgs-list-pane', '.settings-nav', '.minutes-columns > .minutes-ai', '.pay-list'] as const;
+export const HEAD_ROOM_PANES = ['.sidebar', '.list-pane', '.orgs-list-pane', '.settings-nav', '.minutes-columns > .minutes-ai', '.pay-list', '.books-v2-sidenav'] as const;
 
 const SELECTOR = HEAD_ROOM_PANES.join(', ');
 

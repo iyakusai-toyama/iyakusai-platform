@@ -6,12 +6,12 @@ import { departmentChoices } from '../../../../shared/departments';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
-import { YearSelect } from '../common';
 import { TxForm } from './TxForm';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxPane } from './TxPane';
 import { flowLine, txAmount } from './txText';
 import { TxTable } from './TxTable';
+import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { saveText, txCsv } from './txCsv';
 import { clearLedgerFilter, readLedgerFilter } from './ledgerHandoff';
 import './tx.css';
@@ -56,7 +56,7 @@ function useWide(): boolean {
   return wide;
 }
 
-export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
+export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   // レポート may have asked for an account or a 科目 (read once: cleared after the first paint).
@@ -67,7 +67,7 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
   // The other conditions are folded (the list first); the button says how many are set (open when one came set).
   const [more, setMore] = useState(handed.categoryId !== undefined);
   const wide = useWide();
-  const [pane, setPane] = useState<Pane>({ kind: 'none' });
+  const [pane, setPane] = useState<Pane>(() => (handed.openNew && me.canEdit ? { kind: 'new' } : { kind: 'none' }));
   const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -239,32 +239,34 @@ export function TxSection({ me, year, onYear, onChanged }: { me: BooksMe; year: 
   return (
     // On a phone an opened transaction or the form is shown alone: the search and the conditions wait in the list.
     <div className={`pay-view ${pane.kind !== 'none' ? 'ledger-tx-open' : ''}`} data-testid="ledger-tx">
-      <div className="pay-head">
-        <div className="pane-title">
-          <h2>帳簿</h2>
-          <span className="pane-sub">お金の出入り（取引）の一覧と記帳</span>
-        </div>
-        <div className="actions">
-          <YearSelect
-            year={year}
-            onChange={(y) => {
-              onYear(y);
-              setPane({ kind: 'none' });
-            }}
-          />
-          {me.canEdit && (
+      <BooksPageHeader
+        title="帳簿（取引一覧）"
+        purpose="お金の出入りを検索・修正・記帳します。口座を 1 つ選ぶと出納帳モードになります"
+        primary={
+          me.canEdit ? (
             <button type="button" onClick={() => open({ kind: 'new' })} data-testid="ledger-tx-new">
-              記帳する
+              ＋ 取引を記帳
             </button>
-          )}
-        </div>
-      </div>
-      {/* What a row is and what its 区分 mean (2026-12-13): 移動 and 付け替え are not 収入・支出. */}
-      <p className="hint ledger-tx-what" data-testid="ledger-tx-what">
-        1 件の取引が 1 行です。区分の「収入」「支出」は口座にお金が入った・出たもの、「移動」は口座から口座へ移したもの（預け入れ・引き出し）、「付け替え」はお金を動かさずに科目から科目へ金額を移したものです（移動と付け替えは、表の下の入金・出金の合計に入りません）。
-      </p>
+          ) : undefined
+        }
+        help={[
+          '1 件の取引が 1 行です。「収入」「支出」は口座のお金の増減、「移動」は口座間の預入・引出、「付け替え」はお金を動かさずに科目を振り替えます。',
+          '下のフィルタで「口座」を 1 つ選ぶと、残高列つきの出納帳モードに切り替わり、そのまま印刷できます。',
+        ]}
+      />
       {!me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
       {data?.closedThrough && <p className="hint">{data.closedThrough} までは締めてあります。</p>}
+      {filters.accountId && (
+        <div className="books-v2-status-bar is-info" data-testid="ledger-tx-cashbook-bar">
+          <div>
+            <strong>出納帳モード：{accounts.find((a) => a.id === filters.accountId)?.title ?? '選択中の口座'}</strong>
+            <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--muted)' }}>残高列つきで表示しています</span>
+          </div>
+          <button type="button" className="secondary" onClick={() => window.print()} data-testid="ledger-tx-cashbook-print">
+            出納帳を印刷
+          </button>
+        </div>
+      )}
       {notice?.error && (
         <p className="status error" role="alert" data-testid="ledger-tx-receipt-error">
           {notice.error}

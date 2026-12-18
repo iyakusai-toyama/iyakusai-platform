@@ -2,7 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
 import type { TxDetailResponse, TxDraft } from '../../../../shared/books-ledger-tx';
-import { STATEMENT_CANDIDATE_SOURCE_LABELS, STATEMENT_LINE_STATE_LABELS, STATEMENT_RULE_LIMITS, STATEMENT_YAYOI_NOTE, type StatementCandidate, type StatementLineCandidates, type StatementLineView } from '../../../../shared/books-statements';
+import {
+  STATEMENT_CANDIDATE_SOURCE_LABELS,
+  STATEMENT_LINE_STATE_LABELS,
+  STATEMENT_RULE_LIMITS,
+  STATEMENT_YAYOI_NOTE,
+  type StatementCandidate,
+  type StatementLineCandidates,
+  type StatementLineView,
+  type StatementOpenInvoice,
+  type StatementOpenInvoicesResponse,
+} from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { Facts, failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
@@ -55,12 +65,28 @@ export function StatementLinePane({
   const [offer, setOffer] = useState<TxOffer | null>(null);
   const [depositCategory, setDepositCategory] = useState('');
   const [makeRule, setMakeRule] = useState(false);
+  const hasMatchCand = Boolean(cands?.candidates.some((c) => c.source === 'match' || c.source === 'notice'));
+  const [paneTab, setPaneTab] = useState<'match' | 'new' | 'other'>(() => (hasMatchCand || line.direction === 'in' ? 'match' : 'new'));
+  const [openInvoices, setOpenInvoices] = useState<StatementOpenInvoice[]>([]);
+  const [pickedInvId, setPickedInvId] = useState('');
+  const [invMode, setInvMode] = useState<'short' | 'partial'>('short');
+  const [shortNote, setShortNote] = useState('振込手数料差し引き');
+  const [invCategory, setInvCategory] = useState('');
   /** What became of the rule asked for with the registration (said with it). */
   const ruleWords = useRef('');
   const titleOf = (id: string | null) => accounts.find((a) => a.id === id)?.title ?? '';
   const closed = closedThrough !== null && line.date <= closedThrough;
   const canEdit = me.canEdit;
   const incomeCategories = accounts.filter((a) => a.active && !a.money && a.kind === 'income');
+
+  useEffect(() => {
+    if (line.state !== 'open' || line.direction !== 'in' || !canEdit || closed) return;
+    const ac = new AbortController();
+    api<StatementOpenInvoicesResponse>('GET', '/api/books/ledger/statements/open-invoices', undefined, ac.signal)
+      .then((r) => setOpenInvoices(r.invoices))
+      .catch(() => setOpenInvoices([]));
+    return () => ac.abort();
+  }, [line.id, line.state, line.direction, canEdit, closed]);
 
   // A 証憑 the candidates found for the line is offered to the form once, when the line is opened.
   const draftBox = cands?.draft.fileboxId ?? null;
@@ -89,12 +115,16 @@ export function StatementLinePane({
   };
   const run = (action: RowAction) => act(async () => ({ text: await runRowAction(line, action), next: true }));
   const offerOf = (c: StatementCandidate) => {
-    if (c.kind === 'precedent' || c.kind === 'rule') setOffer((o) => ({ seq: (o?.seq ?? 0) + 1, label: STATEMENT_CANDIDATE_SOURCE_LABELS[c.source], values: { categoryId: c.categoryId, counterparty: c.counterparty, department: c.department } }));
+    if (c.kind === 'precedent' || c.kind === 'rule') {
+      setOffer((o) => ({ seq: (o?.seq ?? 0) + 1, label: STATEMENT_CANDIDATE_SOURCE_LABELS[c.source], values: { categoryId: c.categoryId, counterparty: c.counterparty, department: c.department } }));
+      setPaneTab('new');
+    }
   };
   const pickBox = async (fileboxId: string) => {
     try {
       const r = await api<{ item: FileboxItemView }>('GET', `/api/books/filebox/${encodeURIComponent(fileboxId)}`);
       setOffer((o) => ({ seq: (o?.seq ?? 0) + 1, label: `証憑 No.${r.item.no}`, values: {}, picked: r.item }));
+      setPaneTab('new');
     } catch (err) {
       setError(failureOf(err).message);
     }
@@ -187,17 +217,25 @@ export function StatementLinePane({
           )}
           {!canEdit && <p className="hint">登録・照合は「会計の確定」の権限がある人が行います。</p>}
           <p className="hint stmt-phone-note">明細の片付け（登録・照合）はパソコンの画面で行います。</p>
-          {!line.conflict && (
+
+          <div className="books-v2-utabs" role="tablist" aria-label="明細行の処理方法" data-testid="stmt-pane-tabs">
+            <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'match'} onClick={() => setPaneTab('match')} data-testid="stmt-pane-tab-match">
+              ① 照合・消込
+            </button>
+            <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'new'} onClick={() => setPaneTab('new')} data-testid="stmt-pane-tab-new">
+              ② 新しく記帳
+            </button>
+            <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'other'} onClick={() => setPaneTab('other')} data-testid="stmt-pane-tab-other">
+              ③ 対象外・その他
+            </button>
+          </div>
+
+          {paneTab === 'match' && !line.conflict && (
             <section className="stmt-cands" aria-labelledby="stmt-cands-head">
-              <h4 id="stmt-cands-head">候補</h4>
-              {cands && cands.candidates.length > 0 && canEdit && !closed && (
-                <p className="hint stmt-cands-what stmt-pc-only" data-testid="stmt-cands-what">
-                  この行に当たりそうなものです。「照合」は帳簿にもうあるものと結び付けます（新しく記帳しません）。「フォームに入力」「この証憑を使う」は、下のフォームの空いている欄に入れるだけで、登録はフォームの［登録する］で行います。
-                </p>
-              )}
+              <h4 id="stmt-cands-head">照合・消込の候補</h4>
               {!cands || cands.candidates.length === 0 ? (
                 <p className="hint" data-testid="stmt-cands-none">
-                  候補はありません。下のフォームで登録してください。
+                  自動一致する候補はありません。下の請求指定、または「② 新しく記帳」から処理してください。
                 </p>
               ) : (
                 <ul className="stmt-cand-list" data-testid="stmt-cands">
@@ -300,10 +338,89 @@ export function StatementLinePane({
                   ))}
                 </ul>
               )}
+              {canEdit && !closed && line.direction === 'in' && openInvoices.length > 0 && (() => {
+                const picked = openInvoices.find((i) => i.invoiceId === pickedInvId) ?? null;
+                const catId = picked?.categoryId || invCategory || incomeCategories[0]?.id || '';
+                const isShort = picked !== null && line.amountYen < picked.remainingYen;
+                const isOver = picked !== null && line.amountYen > picked.remainingYen;
+                return (
+                  <form
+                    className="pay-form"
+                    style={{ marginTop: 12, padding: 12, border: '1px solid var(--line)', borderRadius: 8 }}
+                    data-testid="stmt-flex-invoice-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!picked || !catId || isOver) return;
+                      void act(async () => {
+                        const r = await api<{ number: string; invoiceNumber: string; org: string }>('POST', '/api/books/ledger/statements/match-invoice', {
+                          lineId: line.id,
+                          expectedVersion: line.version,
+                          invoiceId: picked.invoiceId,
+                          invoiceVersion: picked.invoiceVersion,
+                          categoryId: catId,
+                          ...(isShort && invMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き' } : {}),
+                          ...(isShort && invMode === 'partial' ? { allowPartial: true } : {}),
+                        });
+                        const orgMsg = r.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : '';
+                        return { text: `請求 ${r.invoiceNumber} に消込し、${r.number} を記帳しました。${orgMsg}`, next: true };
+                      });
+                    }}
+                  >
+                    <h4 style={{ margin: '0 0 8px' }}>請求を選んで消込（手数料差引・一部入金にも対応）</h4>
+                    <label>
+                      未入金・一部入金の請求
+                      <select value={pickedInvId} onChange={(e) => setPickedInvId(e.target.value)} data-testid="stmt-flex-invoice-select">
+                        <option value="">請求を選んでください</option>
+                        {openInvoices.map((i) => (
+                          <option key={i.invoiceId} value={i.invoiceId}>
+                            {`${i.number} ${i.orgName}（残額 ${yen(i.remainingYen)}）`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {picked && !picked.categoryId && (
+                      <label>
+                        収入の科目
+                        <select value={invCategory} onChange={(e) => setInvCategory(e.target.value)}>
+                          <option value="">選ぶ</option>
+                          {incomeCategories.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {isShort && (
+                      <>
+                        <label>
+                          差額（{yen(picked!.remainingYen - line.amountYen)}）の扱い
+                          <select value={invMode} onChange={(e) => setInvMode(e.target.value as 'short' | 'partial')} data-testid="stmt-flex-invoice-mode">
+                            <option value="short">振込手数料差引などで完済として確定</option>
+                            <option value="partial">一部入金として記録（残額を残す）</option>
+                          </select>
+                        </label>
+                        {invMode === 'short' && (
+                          <label>
+                            差額のメモ
+                            <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} data-testid="stmt-flex-short-note" />
+                          </label>
+                        )}
+                      </>
+                    )}
+                    {isOver && <p className="status error">この行の金額が請求の残額を超えています。</p>}
+                    <div className="actions">
+                      <button type="submit" disabled={busy || !picked || !catId || isOver} data-testid="stmt-flex-invoice-submit">
+                        確認して請求に消込・記帳する
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
             </section>
           )}
           {canEdit && !line.conflict && !closed && (
-            <div className="stmt-form stmt-pc-only">
+            <div className="stmt-form stmt-pc-only" hidden={paneTab !== 'new'}>
               <label className="checkbox stmt-make-rule">
                 <input type="checkbox" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} data-testid="stmt-make-rule" />
                 次から同じ摘要は、この科目を候補にする
@@ -330,7 +447,7 @@ export function StatementLinePane({
               />
             </div>
           )}
-          {canEdit && (
+          {paneTab === 'other' && canEdit && (
             <div className="stmt-pane-block stmt-other stmt-pc-only">
               <h3>ほかの片付け方</h3>
               {!line.conflict && !closed && (

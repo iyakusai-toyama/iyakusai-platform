@@ -7,6 +7,7 @@ import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf, yearChoices, y
 import { DepositPane } from './DepositPane';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoicePane } from './InvoicePane';
+import type { IntegratedBooksOptions } from './InvoiceSettleIntegrated';
 import { StatementImport } from './StatementImport';
 import './payments.css';
 
@@ -48,6 +49,7 @@ export function AccountingView({
   title = '会計（入金の確認）',
   onChanged,
   importNote,
+  integratedBooks,
 }: {
   me: PaymentsMe;
   onBack?: () => void;
@@ -59,6 +61,8 @@ export function AccountingView({
   onChanged?: () => void;
   /** A line at the top of 明細を取り込む (会計 tab: where else the same statement is taken in). */
   importNote?: string;
+  /** v2 会計統合モード: 銀行明細への CSV 一本化・連動バー・現金受領統合 */
+  integratedBooks?: IntegratedBooksOptions;
 }) {
   const [ownYear, setOwnYear] = useState<number | null>(null);
   const year = tabYear ?? ownYear;
@@ -222,7 +226,7 @@ export function AccountingView({
       return (
         <>
           {back}
-          <InvoicePane key={pane.id} id={pane.id} canConfirm={me.canConfirm} onChanged={reload} onOpenDeposit={(id) => open({ kind: 'deposit', id })} />
+          <InvoicePane key={pane.id} id={pane.id} canConfirm={me.canConfirm} onChanged={reload} onOpenDeposit={(id) => open({ kind: 'deposit', id })} integratedBooks={integratedBooks} />
         </>
       );
     }
@@ -291,34 +295,48 @@ export function AccountingView({
           <span className="pane-sub">銀行に入ったお金が、どの請求の支払いかを結び付けて確定します</span>
         </div>
         <div className="actions">
-          <label className="pay-year">
-            年度
-            <select
-              value={shownYear}
-              onChange={(e) => {
-                setYear(Number(e.target.value));
-                setPane({ kind: 'none' });
-              }}
-            >
-              {yearChoices(shownYear, currentYear ?? THIS_YEAR).map((y) => (
-                <option key={y} value={y}>
-                  {yearLabel(y, currentYear ?? THIS_YEAR)}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!integratedBooks && (
+            <label className="pay-year">
+              年度
+              <select
+                value={shownYear}
+                onChange={(e) => {
+                  setYear(Number(e.target.value));
+                  setPane({ kind: 'none' });
+                }}
+              >
+                {yearChoices(shownYear, currentYear ?? THIS_YEAR).map((y) => (
+                  <option key={y} value={y}>
+                    {yearLabel(y, currentYear ?? THIS_YEAR)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {me.canConfirm && (
             <>
               <button type="button" onClick={() => open({ kind: 'new' })} data-testid="accounting-new-invoice">
-                請求を作成
+                ＋ 請求を作成
               </button>
-              <button type="button" className="secondary" onClick={() => open({ kind: 'import' })} data-testid="accounting-import">
-                明細を取り込む
-              </button>
+              {!integratedBooks?.statementsOn && (
+                <button type="button" className="secondary" onClick={() => open({ kind: 'import' })} data-testid="accounting-import">
+                  明細を取り込む
+                </button>
+              )}
             </>
           )}
         </div>
       </div>
+      {integratedBooks?.statementsOn && integratedBooks.openBankCount > 0 && (
+        <div className="books-v2-status-bar is-info" data-testid="accounting-bank-link-bar">
+          <span>
+            取り込み済みで未処理の銀行明細が <strong>{integratedBooks.openBankCount} 件</strong>あります（請求詳細からも銀行明細からも消込できます）。
+          </span>
+          <button type="button" className="secondary" onClick={integratedBooks.onGoBank}>
+            銀行明細で消込する ›
+          </button>
+        </div>
+      )}
       {!me.canConfirm && <p className="hint">閲覧の権限だけがあります。請求の作成と入金の確定には「請求と入金の確定」の権限が必要です。</p>}
       {notice && (
         <p className="status ok" role="status">
@@ -326,12 +344,14 @@ export function AccountingView({
         </p>
       )}
 
-      <div className="pay-tabs filter-chips" role="group" aria-label="一覧の切り替え">
-        {TABS.map((t) => (
+      <div className="books-v2-utabs" role="tablist" aria-label="一覧の切り替え">
+        {TABS.filter((t) => !integratedBooks?.statementsOn || t.key !== 'unmatched').map((t) => (
           <button
             key={t.key}
             type="button"
-            className={`filter-chip ${t.key === 'unpaid' && overdue > 0 ? 'tone-overdue' : ''}`}
+            role="tab"
+            className="books-v2-utab"
+            aria-selected={tab === t.key}
             aria-pressed={tab === t.key}
             onClick={() => {
               setTab(t.key);
@@ -339,7 +359,7 @@ export function AccountingView({
               setPane({ kind: 'none' });
             }}
           >
-            {t.label} <span className="option-count">{data ? counts[t.key] : '…'}</span>
+            {t.label} <span className="books-v2-utab-count">{data ? counts[t.key] : '…'}</span>
           </button>
         ))}
       </div>

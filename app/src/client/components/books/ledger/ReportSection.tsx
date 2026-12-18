@@ -2,93 +2,145 @@ import { useState } from 'react';
 import type { BooksMe } from '../../../../shared/books';
 import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
 import { FINANCIAL_REPORT_FEATURE } from '../../../../shared/books-financial-report';
-import { YearSelect } from '../common';
+import type { BooksSection } from '../BooksView';
+import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashbookPane } from './CashbookPane';
 import { FinancialReportPane } from './FinancialReportPane';
 import { GeneralLedgerPane } from './GeneralLedgerPane';
 import { JournalPane } from './JournalPane';
 import { ReportBalances } from './ReportBalances';
-import type { BooksSection } from '../BooksView';
 import { ReportBalanceSheet, ReportOpenItems } from './ReportPosition';
 import './report-screens.css';
 
-// レポート (残高と予算 until 2026-12-11) after the switch to the single-entry book (版 '2', P1-5, 2026-12-04), at the
-// same place as before (#/books/reports). Its views, most used first: the money in each account and the budget against
-// what was spent (残高と予算), one account's book by day (出納帳, printable; the one 出納帳 of 会計 since 2026-12-11, also
-// for the cash, and where 口座's cards lead: cashbookHandoff.ts), what is owed on a day (未収・未払, where 会計の確定 marks an
-// item of 移行・弥生 清算済 or withdraws it: P1-9), and the balance sheet of a day with the year's check (貸借対照表).
-// Each account's starting balance and the day the books are closed through (期首と締め) moved to 設定 on 2026-12-11.
-// One year for the whole 会計 tab (p.year). Every figure comes from the server, which counts with ledger/read.ts only;
-// the screens never count. No 借方・貸方 here, but for the two views of the books to hand in (仕訳帳・総勘定元帳,
-// 2026-12-12, behind the switch 'double-entry'): they are the book as debit and credit, and say so. 財務レポート
-// (2026-12-12, behind the switch 'financial-report'): the year up to a day on one report to print or save as CSV.
-// Under the views' switch, one line on what the view shown is and what it is for (2026-12-13, 委員長「ぱっと見で
-// わかりづらい」): 未収・未払, 貸借対照表, 仕訳帳 and 総勘定元帳 are words of accounting a new 会計課 may not know.
+// 分析・レポート (v2 再構成 2026-12-18):
+// 7 つの小タブ並列を解体し、日常の確認 2 タブ（予算と実績 / 未収・未払）＋ 提出・監査向け書類ハブ 1 タブ
+// （カードから財務レポート・貸借対照表・仕訳帳・総勘定元帳・出納帳を開く）の 3 タブ構成へ整理。
 
-const VIEWS = [
-  { key: 'balances', label: '残高と予算', what: '口座ごとの帳簿の残高と、科目ごとの予算に対する実績（収入・支出）です。' },
-  { key: 'cashbook', label: '出納帳', what: '1 つの口座の出入りを、日付の順に残高つきで並べます（通帳と同じ形）。銀行の通帳や金庫と見比べるときに使います。' },
-  { key: 'open', label: '未収・未払', what: '収入・支出は決まったが、まだお金が動いていないものです。未収＝まだ受け取っていないお金、未払＝まだ払っていないお金（返金待ちの立替など）。お金が先に動いた前払・前受もここに出ます。' },
-  { key: 'sheet', label: '貸借対照表', what: 'ある日の終わりに、持っているもの（口座の残高・未収など）と、払う・返す予定のもの（未払・預り金など）と、その差（正味財産）を並べます。' },
-  { key: 'financial', label: '財務レポート', what: '役員会や決算に出す 1 本です（収支計算書・貸借対照表・月別の収支など）。印刷と CSV ができます。', feature: FINANCIAL_REPORT_FEATURE },
-  { key: 'journal', label: '仕訳帳', what: '監査・決算に出す帳簿です。取引を借方・貸方の形にして、日付の順に並べます。', feature: DOUBLE_ENTRY_FEATURE },
-  { key: 'general', label: '総勘定元帳', what: '監査・決算に出す帳簿です。科目ごとの出入りと残高を借方・貸方の形で並べます。まず科目の一覧、科目を押すとその科目の元帳です。', feature: DOUBLE_ENTRY_FEATURE },
-] as const;
-type View = (typeof VIEWS)[number]['key'];
+type TopTab = 'balances' | 'open' | 'docs';
+type DocKey = 'financial' | 'sheet' | 'journal' | 'general' | 'cashbook';
 
-const STORE_KEY = 'books-ledger-report-view';
-const remembered = (): View => {
+const TOP_TABS: readonly { key: TopTab; label: string }[] = [
+  { key: 'balances', label: '予算と実績' },
+  { key: 'open', label: '未収・未払' },
+  { key: 'docs', label: '書類・帳票出力' },
+];
+
+const DOC_CARDS: readonly { key: DocKey; group: 'exec' | 'audit'; label: string; desc: string; feature?: string }[] = [
+  { key: 'financial', group: 'exec', label: '財務レポート（グラフ・表紙つき）', desc: '役員会や決算に出す 1 本（収支計算書・貸借対照表・月別推移・5万円超支出）。印刷と CSV 出力。', feature: FINANCIAL_REPORT_FEATURE },
+  { key: 'sheet', group: 'exec', label: '貸借対照表（BS）', desc: '指定日の終わりに持っている資産（口座・未収）と負債（未払・預り金）、正味財産を並べます。' },
+  { key: 'journal', group: 'audit', label: '仕訳帳（借方・貸方）', desc: '監査・決算に出す帳簿です。取引を借方・貸方の形にして日付順に並べます。', feature: DOUBLE_ENTRY_FEATURE },
+  { key: 'general', group: 'audit', label: '総勘定元帳（試算表入口）', desc: '科目ごとの借方・貸方合計（試算表）から、各科目の元帳へドリルダウンします。', feature: DOUBLE_ENTRY_FEATURE },
+  { key: 'cashbook', group: 'audit', label: '出納帳（提出・印刷用）', desc: '1 つの口座の出入りを通帳形式で印刷・CSV 出力します（日常確認は「帳簿」でも可）。' },
+];
+
+const REPORT_HELP = [
+  '日常の残高・予算チェックは「予算と実績」、未回収・未払の確認は「未収・未払」で行います。',
+  '科目名や口座名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
+  '役員会や監査に出す印刷物・CSV は「書類・帳票出力」から用途別に選んで開きます。',
+];
+
+function initialReportView(): { tab: TopTab; doc: DocKey | null } {
   try {
-    const v = sessionStorage.getItem(STORE_KEY);
-    return VIEWS.some((x) => x.key === v) ? (v as View) : 'balances';
-  } catch {
-    return 'balances';
-  }
-};
-
-export function LedgerReportSection({ me, year, onYear, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
-  const [wanted, setView] = useState<View>(remembered);
-  const choose = (v: View) => {
-    setView(v);
-    try {
-      sessionStorage.setItem(STORE_KEY, v);
-    } catch {
-      // a private window: the view is not remembered, nothing else changes
+    const v = sessionStorage.getItem('books-ledger-report-view');
+    if (v === 'cashbook') {
+      sessionStorage.removeItem('books-ledger-report-view');
+      return { tab: 'docs', doc: 'cashbook' };
     }
-  };
-  // A view behind a switch is there only while the switch is on (a view remembered from before it was turned off: the first).
+  } catch {
+    // private window
+  }
+  return { tab: 'balances', doc: null };
+}
+
+export function LedgerReportSection({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
+  const [initial] = useState(initialReportView);
+  const [tab, setTab] = useState<TopTab>(initial.tab);
+  const [doc, setDoc] = useState<DocKey | null>(initial.doc);
   const features = me.features as Record<string, boolean> | undefined;
-  const views = VIEWS.filter((v) => !('feature' in v) || features?.[v.feature] === true);
-  const shown = views.find((v) => v.key === wanted) ?? views[0]!;
-  const view = shown.key;
+  const availableDocs = DOC_CARDS.filter((d) => !d.feature || features?.[d.feature] === true);
+  const execDocs = availableDocs.filter((d) => d.group === 'exec');
+  const auditDocs = availableDocs.filter((d) => d.group === 'audit');
+
   return (
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
-      <div className="pay-head">
-        <div className="pane-title">
-          <h2>レポート</h2>
-          <span className="pane-sub">{`${year}年度・${shown.label}`}</span>
-        </div>
-        <div className="actions">
-          <YearSelect year={year} onChange={onYear} />
-        </div>
-      </div>
-      <nav className="ledger-rep-tabs" aria-label="レポートの画面">
-        {views.map((v) => (
-          <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => choose(v.key)} data-testid={`ledger-rep-view-${v.key}`}>
-            {v.label}
+      <BooksPageHeader title="分析・レポート" purpose="予算の進み具合の確認と、役員会・監査向け書類の出力を行います" help={REPORT_HELP} />
+
+      <nav className="books-v2-utabs" aria-label="レポートの画面" role="tablist">
+        {TOP_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            className="books-v2-utab"
+            aria-selected={tab === t.key}
+            aria-pressed={tab === t.key}
+            onClick={() => {
+              setTab(t.key);
+              setDoc(null);
+            }}
+            data-testid={`ledger-rep-view-${t.key}`}
+          >
+            {t.label}
           </button>
         ))}
       </nav>
-      <p className="hint ledger-rep-what" data-testid="ledger-rep-what">
-        {shown.what}
-      </p>
-      {view === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
-      {view === 'cashbook' && <CashbookPane key={year} year={year} />}
-      {view === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
-      {view === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
-      {view === 'financial' && <FinancialReportPane key={year} year={year} />}
-      {view === 'journal' && <JournalPane key={year} year={year} />}
-      {view === 'general' && <GeneralLedgerPane key={year} year={year} />}
+
+      {tab === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
+      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
+      {tab === 'docs' && !doc && (
+        <div data-testid="ledger-rep-doc-hub">
+          {execDocs.length > 0 && (
+            <section aria-labelledby="rep-exec-h">
+              <h3 id="rep-exec-h" style={{ fontSize: 15, color: 'var(--muted)', margin: '0 0 8px' }}>
+                役員会・決算向け（収入・支出・正味財産）
+              </h3>
+              <div className="books-v2-report-cards">
+                {execDocs.map((d) => (
+                  <button key={d.key} type="button" className="books-v2-report-card" onClick={() => setDoc(d.key)} data-testid={`ledger-rep-view-${d.key}`}>
+                    <div>
+                      <h4>{d.label}</h4>
+                      <p>{d.desc}</p>
+                    </div>
+                    <span style={{ color: 'var(--blue)', fontWeight: 700, fontSize: 13 }}>開く ›</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {auditDocs.length > 0 && (
+            <section aria-labelledby="rep-audit-h">
+              <h3 id="rep-audit-h" style={{ fontSize: 15, color: 'var(--muted)', margin: '4px 0 8px' }}>
+                監査・法定帳簿（借方・貸方）と提出用出納帳
+              </h3>
+              <div className="books-v2-report-cards">
+                {auditDocs.map((d) => (
+                  <button key={d.key} type="button" className="books-v2-report-card" onClick={() => setDoc(d.key)} data-testid={`ledger-rep-view-${d.key}`}>
+                    <div>
+                      <h4>{d.label}</h4>
+                      <p>{d.desc}</p>
+                    </div>
+                    <span style={{ color: 'var(--blue)', fontWeight: 700, fontSize: 13 }}>開く ›</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+      {tab === 'docs' && doc && (
+        <div>
+          <p style={{ margin: '0 0 12px' }}>
+            <button type="button" className="secondary" onClick={() => setDoc(null)} data-testid="ledger-rep-doc-back">
+              ← 書類・帳票一覧へ戻る
+            </button>
+          </p>
+          {doc === 'financial' && <FinancialReportPane key={year} year={year} />}
+          {doc === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
+          {doc === 'journal' && <JournalPane key={year} year={year} />}
+          {doc === 'general' && <GeneralLedgerPane key={year} year={year} />}
+          {doc === 'cashbook' && <CashbookPane key={year} year={year} />}
+        </div>
+      )}
     </div>
   );
 }

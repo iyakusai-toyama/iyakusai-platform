@@ -28,8 +28,9 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   // 注意 (A-2b): the money is very likely in the books already (入金から記帳): the row marks it, never registers it.
   if (top?.kind === 'notice') return top.exact ? { kind: 'mark', label: '記帳済みにする', note: top.note } : null;
   if (top?.kind === 'tx') return { kind: 'match', label: '照合', txIds: top.txs.map((t) => t.id) };
-  if (top?.kind === 'invoice' && top.onePress && top.categoryId) return { kind: 'invoice', label: '照合', invoiceId: top.invoiceId, invoiceVersion: top.invoiceVersion, categoryId: top.categoryId, number: top.number };
-  if (top?.kind === 'claims' && top.onePress && !top.own) return { kind: 'claims', label: '照合', claims: top.claims.map((x) => ({ id: x.id, expectedVersion: x.version })), numbers: top.claims.map((x) => x.number).join('・') };
+  // v2 委員長合意 (2026-12-18): 請求消込と立替返金消込は誤操作防止のため一覧から 1 クリック即確定せず、
+  // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。
+  if (top?.kind === 'invoice' || top?.kind === 'claims') return null;
   if (top?.kind === 'deposit' && top.categoryId) return { kind: 'deposit', label: '照合', depositId: top.depositId, categoryId: top.categoryId };
   if (top?.kind === 'transfer') return { kind: 'mark', label: '照合', note: top.note };
   if (top?.source === 'match') return null;
@@ -38,6 +39,12 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
     return { kind: 'register', label: '登録', c, filebox: box ? { id: box.fileboxId, version: box.version } : null };
   }
   return null;
+}
+
+/** Whether a statement line's top candidate is an invoice/claim settlement that requires drawer confirmation (v2). */
+export function rowNeedsConfirm(c: StatementLineCandidates | undefined): boolean {
+  const top = c?.candidates[0];
+  return top?.kind === 'invoice' || top?.kind === 'claims';
 }
 
 /** A candidate in words: what it is and why (the 札 is shown beside it). */

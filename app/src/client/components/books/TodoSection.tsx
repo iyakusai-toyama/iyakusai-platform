@@ -1,23 +1,56 @@
-import type { MouseEvent } from 'react';
+import { useCallback, type MouseEvent } from 'react';
 import { yen, type BooksMe, type BooksSummary } from '../../../shared/books';
-import { MONTH_CLOSE_FEATURE } from '../../../shared/books-month-close';
+import { MONTH_CLOSE_FEATURE, type MonthCloseView } from '../../../shared/books-month-close';
+import { api } from '../../api';
+import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksGroup, BooksSection, BooksSectionDef, BooksSummaryState } from './BooksView';
 import { YearSelect } from './common';
-import { MonthCloseBlock } from './MonthCloseBlock';
+import { openLedgerWith } from './ledger/ledgerHandoff';
+import { BooksPageHeader } from './ui/BooksPageHeader';
 
-// やること (2026-12-05, docs/ui-guidelines.md §11): the first screen of 会計 for the accounting section, after freee会計's
-// home. What waits for someone, in words, each with the way to the screen where it is done; the year's figures; and a
-// map of the screens with one line each. Everything comes from the summary the tabs already read and from the sections'
-// own counts (count, countMeaning), so a part that adds a section with a count shows here without a change.
-// 今月の締め (月の締め, 2026-12-12) comes after what waits, while its switch is on and after the switch to the
-// single-entry book: it reads its own answer (/api/books/ledger/month-close), not the summary; off, it asks nothing.
+// ホーム / やること (2026-12-05 / v2 再構成 2026-12-18):
+// - 版 '2'（単式）: 状況把握コックピット。右上主役 CTA「＋ 取引を記帳」、要対応キュー、月次締め 1 行進捗バー、
+//   2 カラム概況（口座別残高→帳簿の出納帳モード直行 / 今年度の収支サマリー）。左サイドナビと重複する画面案内カードは出さない。
+// - 版 '1'（旧仕訳帳）: 従来の「やること」画面を互換維持。
 
 const GROUP_HEADS: Record<Exclude<BooksGroup, 'home'>, string> = {
   work: '届いたものを処理する',
   books: '帳簿とレポート',
   admin: '設定と弥生',
 };
+
+const HOME_HELP = [
+  '上から順に「いま対応が必要なもの」を片付けると、月末の締めがスムーズに進みます。',
+  '口座名を押すと、その口座の出納帳（残高列つきの帳簿）が開きます。',
+];
+
+function MonthCloseSummaryBar({ onOpen }: { onOpen: () => void }) {
+  const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', '/api/books/ledger/month-close', undefined, signal), []);
+  const loader = useLoader(load);
+  const v = loader.data;
+  if (!v) return null;
+  const t = v.target;
+  const done = t.checks.filter((c) => c.state === 'ok').length;
+  const leftLabels = t.checks
+    .filter((c) => c.state === 'open')
+    .map((c) => c.label)
+    .slice(0, 2)
+    .join('・');
+  return (
+    <div className={`books-v2-status-bar ${t.ready ? 'is-ok' : ''}`} data-testid="books-home-month-close">
+      <div>
+        <strong>{`${t.label}の締め進捗：${t.checks.length}項目中 ${done}項目済み`}</strong>
+        <span style={{ color: 'var(--muted)', marginLeft: 8, fontSize: 13 }}>
+          {leftLabels ? `残り：${leftLabels}` : t.ready ? '締めを実行できます' : `${t.closableFrom} から締められます`}
+        </span>
+      </div>
+      <button type="button" className="secondary" onClick={onOpen} data-testid="books-home-open-month-close">
+        月次締めを開く ›
+      </button>
+    </div>
+  );
+}
 
 export function TodoSection({
   me,
@@ -27,21 +60,19 @@ export function TodoSection({
   sections,
   groups,
   onSection,
-  onChanged,
 }: {
   me: BooksMe;
   year: number;
   onYear: (year: number) => void;
   summary: BooksSummaryState;
-  /** The other sections this person sees, in the order of the tabs. */
   sections: readonly BooksSectionDef[];
   groups: (sections: readonly BooksSectionDef[]) => { group: BooksGroup; sections: BooksSectionDef[] }[];
   onSection: (section: BooksSection) => void;
-  /** After a close or its 解除: the summary and the tabs' counts are read again. */
   onChanged: () => void;
 }) {
   const data: BooksSummary | null = summary.data;
-  const monthClose = me.bookMode === 'ledger' && (me.features as Record<string, boolean> | undefined)?.[MONTH_CLOSE_FEATURE] === true;
+  const isLedger = me.bookMode === 'ledger';
+  const monthClose = isLedger && (me.features as Record<string, boolean> | undefined)?.[MONTH_CLOSE_FEATURE] === true;
   const go = (key: BooksSection) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -49,9 +80,139 @@ export function TodoSection({
   };
   const waiting = data ? sections.map((s) => ({ s, count: s.count ? s.count(data) : 0 })).filter((w) => w.count > 0) : [];
   const has = (key: BooksSection) => sections.some((s) => s.key === key);
-  // The map shows the tabs: a step of a tab's work (入金から記帳 of 請求) is told by its tab (2026-12-11).
   const tabs = sections.filter((s) => !s.tab || !sections.some((t) => t.key === s.tab));
   const balance = data ? data.balances.reduce((sum, b) => sum + b.balanceYen, 0) : 0;
+
+  if (isLedger) {
+    const openNewTx = () => {
+      openLedgerWith({ openNew: true });
+      onSection('ledger');
+    };
+    const openCashbook = (accountId: string) => {
+      openLedgerWith({ accountId });
+      onSection('ledger');
+    };
+
+    return (
+      <div className="pay-view" data-testid="books-todo">
+        <BooksPageHeader
+          title="ホーム"
+          purpose={`${data ? `${data.fiscalYear}年度（${data.from}〜${data.to}）` : `${year}年度`}の要対応と財政状況をひと目で確認します`}
+          primary={
+            me.canEdit && has('ledger') ? (
+              <button type="button" onClick={openNewTx} data-testid="books-home-new-tx">
+                ＋ 取引を記帳
+              </button>
+            ) : undefined
+          }
+          help={HOME_HELP}
+        />
+
+        <section className="books-v2-surface" aria-labelledby="todo-waiting">
+          <h3 id="todo-waiting" style={{ margin: '0 0 10px' }}>
+            いま対応が必要なもの
+          </h3>
+          {(summary.loading || summary.error || summary.cancelled) && <LoadStatus loader={summary} what="件数" />}
+          {data && !summary.error && waiting.length === 0 && (
+            <p className="books-todo-none" data-testid="books-todo-none">
+              いま対応が必要なものはありません。
+            </p>
+          )}
+          {waiting.length > 0 && (
+            <ul className="books-todo-list">
+              {waiting.map(({ s, count }) => (
+                <li key={s.key}>
+                  <a href={`#/books/${s.key}`} onClick={go(s.key)} data-testid={`books-todo-${s.key}`}>
+                    <span className="books-todo-what">{s.countMeaning ?? s.label}</span>
+                    <span className="books-todo-count">{count} 件</span>
+                    <span className="books-todo-go">
+                      {s.label}を開く<span aria-hidden="true"> ›</span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {monthClose && <MonthCloseSummaryBar onOpen={() => onSection('month-close')} />}
+
+        {data && (
+          <div className="books-v2-grid-2">
+            <section className="books-v2-surface" aria-labelledby="todo-balances">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+                <h3 id="todo-balances" style={{ margin: 0 }}>
+                  口座ごとの現在残高
+                </h3>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>合計 {yen(balance)}</span>
+              </div>
+              {data.balances.length === 0 ? (
+                <p className="hint">口座がまだありません。</p>
+              ) : (
+                <table className="books-table" style={{ maxWidth: 'none' }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">口座（押すと出納帳）</th>
+                      <th scope="col" className="num">
+                        帳簿の残高
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.balances.map((b) => (
+                      <tr key={b.accountId}>
+                        <td>
+                          <button type="button" className="link-button pay-link ledger-rep-link" onClick={() => openCashbook(b.accountId)}>
+                            {b.title}
+                          </button>
+                        </td>
+                        <td className="num">
+                          <strong>{yen(b.balanceYen)}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+
+            <section className="books-v2-surface" aria-labelledby="todo-figures">
+              <h3 id="todo-figures" style={{ margin: '0 0 10px' }}>
+                {data.fiscalYear}年度の収支と残高
+              </h3>
+              <dl className="books-todo-figures" data-testid="books-todo-figures">
+                <div>
+                  <dt>収入</dt>
+                  <dd className="pay-amount">{yen(data.incomeYen)}</dd>
+                </div>
+                <div>
+                  <dt>支出</dt>
+                  <dd className="pay-amount">{yen(data.expenseYen)}</dd>
+                </div>
+                <div>
+                  <dt>口座の残高</dt>
+                  <dd className="pay-amount">{yen(balance)}</dd>
+                </div>
+                {data.owedYen > 0 && (
+                  <div>
+                    <dt>返金待ちの立替</dt>
+                    <dd className="pay-amount">{yen(data.owedYen)}</dd>
+                  </div>
+                )}
+              </dl>
+              {has('reports') && (
+                <p className="books-todo-more">
+                  <a href="#/books/reports" onClick={go('reports')}>
+                    分析・レポート（予算と実績）を見る<span aria-hidden="true"> ›</span>
+                  </a>
+                </p>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="pay-view books-todo" data-testid="books-todo">
@@ -89,8 +250,6 @@ export function TodoSection({
           </ul>
         )}
       </section>
-
-      {monthClose && <MonthCloseBlock me={me} sections={sections} onSection={onSection} onChanged={onChanged} />}
 
       {data && (
         <section className="books-todo-block" aria-labelledby="todo-figures">

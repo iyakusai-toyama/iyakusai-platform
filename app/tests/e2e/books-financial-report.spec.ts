@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { LedgerFinancialReport } from '../../src/shared/books-financial-report.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 財務レポート (2026-12-12) on the demo after the switch to the single-entry book (版 '2', server: 'ledger'). The view is
 // in レポート only while the switch 'financial-report' is on; it shows what the server made, follows the day chosen,
@@ -36,8 +36,9 @@ async function setSwitch(ctx: APIRequestContext, enabled: boolean) {
 async function openReports(page: Page, persona = VIEWER) {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-reports').click();
+  await openBooksSection(page, 'reports');
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
+  await page.getByTestId('ledger-rep-view-docs').click();
 }
 
 async function noSideScroll(page: Page, where: string) {

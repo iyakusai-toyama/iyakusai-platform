@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { bookYear, daysOf } from './books-year.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 口座 › 銀行の明細 › 残高照合 (A-4a, 2026-12-12): the line above a bank account's statement saying whether its balance
 // and the book's agree day by day, the days that differ when opened (one row a run of days), a day's lines below with
@@ -161,7 +161,7 @@ test('PC: やること’s 口座ごとに残高が一致 says the difference at
     await page.setViewportSize({ width: 1280, height: 900 });
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await page.getByTestId('books-section-todo').click();
+    await openBooksSection(page, 'month-close');
     const balances = page.getByTestId('books-close-balances');
     await expect(balances).toHaveAttribute('data-state', 'unknown');
     await expect(balances).toContainText('の残高が明細と合わない口座があります');
@@ -185,7 +185,7 @@ test.describe('on a phone', () => {
     await editor.dispose();
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await page.getByTestId('books-section-accounts').click();
+    await openBooksSection(page, 'accounts');
     await expect(page.getByTestId('stmt-rec')).toBeVisible();
     await page.getByTestId('stmt-rec-toggle').click();
     await expect(page.getByTestId('stmt-rec-row').first()).toBeVisible();
@@ -206,7 +206,7 @@ test.describe('on a phone', () => {
     await withMonthClose(editor, async () => {
       await loginAs(page, 'u-editor-c');
       await openTab(page, 'books');
-      await page.getByTestId('books-section-todo').click();
+      await openBooksSection(page, 'month-close');
       await expect(page.getByTestId('books-close-balances')).toContainText('説明のつかない差');
       await noSidewaysScroll(page);
       await shot(page, 'a4-e2e-phone-3-close');

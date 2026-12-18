@@ -1,25 +1,23 @@
 import { useCallback, useState } from 'react';
-import type { BooksMe } from '../../../../shared/books';
+import { yen, type BooksMe } from '../../../../shared/books';
 import type { CashScreen } from '../../../../shared/books-cash';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import type { BooksSection } from '../BooksView';
+import { openLedgerWith } from '../ledger/ledgerHandoff';
+import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashCount } from './CashCount';
 import { CashEntries } from './CashEntries';
-import { CashSettings } from './CashSettings';
 import './cash.css';
 
-// 現金 (現金出納帳・金庫, 担当 B, 2026-12-04): a part of 会計 after the switch to the single-entry book (版 '2'), on
-// while its switch 'cash' is on. Used on a phone at the safe as much as on a PC. Its views, most used first: 出し入れ
-// (what waits for a check, the form, the year's movements), 実査 (counting the safe), and 現金の設定 for 会計の確定.
-// Since 2026-12-11 it is a part of 口座 (AccountsSection), under the cards of the accounts that show the balances and the
-// year: its own 出納帳 view went to レポート › 出納帳 (one 出納帳 for every account, printable there), and its 設定 is
-// called 現金の設定, apart from 会計's tab 設定.
+// 現金（金庫）(v2 独立画面, 2026-12-18):
+// - 口座タブから独立し、金庫の出し入れ・2人目確認・金種実査に純化。
+// - 「現金の設定」は「会計設定 › 記帳・照合ルール」へ移管したため、画面内は 2 タブ（出し入れ / 金種実査）。
 
 const VIEWS = [
   { key: 'entries', label: '出し入れ' },
-  { key: 'count', label: '実査' },
-  { key: 'settings', label: '現金の設定' },
+  { key: 'count', label: '金種実査' },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 
@@ -33,7 +31,13 @@ const remembered = (): View => {
   }
 };
 
-export function CashSection({ year, onChanged }: { me: BooksMe; year: number; onChanged: () => void }) {
+const HELP = [
+  '金庫の現金の出し入れを記録し、基準金額以上の記録は別の会計課員が確認します。',
+  '月末は「金種実査」タブで金種ごとの枚数を入力し、帳簿残高との差額がないか確かめます。',
+  '現金確認の基準金額や対象口座は「会計設定 › 記帳・照合ルール」で変更できます。',
+];
+
+export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection?: (s: BooksSection) => void }) {
   const [view, setView] = useState<View>(remembered);
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
@@ -54,31 +58,65 @@ export function CashSection({ year, onChanged }: { me: BooksMe; year: number; on
     try {
       sessionStorage.setItem(STORE_KEY, v);
     } catch {
-      // a private window: the view is not remembered, nothing else changes
+      // private window
     }
   };
-  const views = VIEWS.filter((v) => v.key !== 'settings' || screen?.me.canEdit === true);
-  const current = views.some((v) => v.key === view) ? view : 'entries';
+  const current = VIEWS.some((v) => v.key === view) ? view : 'entries';
+  const totalCash = screen ? screen.cashAccounts.reduce((s, a) => s + a.balanceYen, 0) : 0;
+  const firstCashId = screen?.cashAccounts[0]?.accountId ?? null;
 
   return (
-    <section className="pay-view cash" data-testid="cash-view" aria-labelledby="cash-head">
-      <h3 id="cash-head" className="cash-head">
-        現金
-      </h3>
-      <p className="hint cash-lead" data-testid="cash-lead">
-        金庫の現金の出し入れを「出し入れ」で登録し、「実査」で金庫の現金を数えて帳簿の残高と比べます。
-      </p>
-      <nav className="cash-tabs" aria-label="現金の画面">
-        {views.map((v) => (
-          <button key={v.key} type="button" aria-pressed={current === v.key} onClick={() => choose(v.key)} data-testid={`cash-tab-${v.key}`}>
-            {v.key === 'entries' && screen && screen.pending.length > 0 ? `${v.label}（確認待ち ${screen.pending.length}）` : v.label}
+    <section className="pay-view cash" data-testid="cash-view">
+      <BooksPageHeader title="現金（金庫）" purpose="金庫の現金の出し入れを記録し、実査で残高を合わせます" help={HELP} />
+
+      {screen && (
+        <div className="books-v2-status-bar" data-testid="cash-status-bar">
+          <div className="books-v2-metrics">
+            <div className="books-v2-metric">
+              <span className="books-v2-metric-label">帳簿の現金残高</span>
+              <span className="books-v2-metric-value">{yen(totalCash)}</span>
+            </div>
+            <div className="books-v2-metric">
+              <span className="books-v2-metric-label">2人目確認待ち</span>
+              <span className="books-v2-metric-value">{screen.pending.length} 件</span>
+            </div>
+          </div>
+          {firstCashId && onSection && (
+            <button
+              type="button"
+              className="link-button pay-link"
+              data-testid="cash-open-cashbook"
+              onClick={() => {
+                openLedgerWith({ accountId: firstCashId });
+                onSection('ledger');
+              }}
+            >
+              現金出納帳を見る ›
+            </button>
+          )}
+        </div>
+      )}
+
+      <nav className="books-v2-utabs" aria-label="現金の画面" role="tablist">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            role="tab"
+            className="books-v2-utab"
+            aria-selected={current === v.key}
+            aria-pressed={current === v.key}
+            onClick={() => choose(v.key)}
+            data-testid={`cash-tab-${v.key}`}
+          >
+            {v.label}
+            {v.key === 'entries' && screen && screen.pending.length > 0 && <span className="books-v2-utab-count">{screen.pending.length}</span>}
           </button>
         ))}
       </nav>
       <LoadStatus loader={loader} what="現金" />
       {screen && current === 'entries' && <CashEntries key={`${year}-${screen.settings.version}`} screen={screen} onChanged={changed} />}
       {screen && current === 'count' && <CashCount key={year} screen={screen} onChanged={changed} />}
-      {screen && current === 'settings' && screen.me.canEdit && <CashSettings key={screen.settings.version} screen={screen} onSaved={changed} />}
     </section>
   );
 }

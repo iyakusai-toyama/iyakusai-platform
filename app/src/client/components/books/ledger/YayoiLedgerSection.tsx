@@ -4,7 +4,8 @@ import type { YayoiLedgerEntryView, YayoiLedgerExportResponse, YayoiLedgerPlan }
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
-import { failureOf, YearSelect } from '../common';
+import { failureOf } from '../common';
+import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { YayoiLedgerImport } from './YayoiLedgerImport';
 import { YayoiOpeningsCheckSection } from './YayoiLedgerImportParts';
 import { YayoiBridgesForm, YayoiExportList, YayoiFixList } from './YayoiLedgerParts';
@@ -40,7 +41,8 @@ function shapeOf(g: TxGroup): { text: string; split: boolean; half: boolean } {
 
 const PIECE_WORDS: Record<YayoiLedgerEntryView['piece'], string> = { both: '1 本', whole: '1 本', accrual: '発生', payment: '決済' };
 
-export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; onYear: (year: number) => void; onChanged: () => void }) {
+export function YayoiLedgerSection({ year, onChanged }: { year: number; onYear: (year: number) => void; onChanged: () => void }) {
+  const [yTab, setYTab] = useState<'export' | 'import' | 'openings'>('export');
   const [to, setTo] = useState('');
   const [refresh, setRefresh] = useState(0);
   const loadPlan = useCallback(
@@ -117,29 +119,28 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
 
   return (
     <div className="pay-view yl" data-testid="yayoi-ledger">
-      <div className="pay-head">
-        <div className="pane-title">
-          <h2>弥生会計連携</h2>
-          <span className="pane-sub">帳簿と弥生会計のあいだで、仕訳を書き出す・取り込む</span>
-        </div>
-        <div className="actions">
-          <YearSelect
-            year={year}
-            onChange={(y) => {
-              onYear(y);
-              setExported(null);
-              setError(null);
-              setShownTx(PAGE);
-            }}
-          />
-        </div>
-      </div>
+      <BooksPageHeader
+        title="弥生会計連携"
+        purpose="弥生会計との並走期間中、仕訳の書き出し・取り込み・期首照合を行います"
+        help={[
+          'アプリで記帳した分は「弥生へ書き出す」でファイルにして弥生で読み込みます。',
+          '弥生だけで記帳した分は「弥生から取り込む」でアプリに取り込めます。',
+        ]}
+      />
 
-      {/* What the screen is for and which part is used when (2026-12-13, 委員長「ぱっと見でわかりづらい」). */}
-      <p className="books-lead" data-testid="yayoi-ledger-lead">
-        弥生会計と並べて記帳しているあいだ、このアプリの帳簿と弥生の帳簿を同じにする画面です。アプリで記帳した分は「弥生へ書き出す」でファイルにして弥生で読み込み、弥生だけで記帳した分は「弥生から取り込む」でアプリに入れます。弥生との並走が終わるまで使います。
-      </p>
+      <nav className="books-v2-utabs" role="tablist" aria-label="弥生会計連携の作業">
+        <button type="button" role="tab" className="books-v2-utab" aria-selected={yTab === 'export'} onClick={() => setYTab('export')} data-testid="yayoi-tab-export">
+          弥生へ書き出す {p && p.count > 0 && <span className="books-v2-utab-count">{p.count}</span>}
+        </button>
+        <button type="button" role="tab" className="books-v2-utab" aria-selected={yTab === 'import'} onClick={() => setYTab('import')} data-testid="yayoi-tab-import">
+          弥生から取り込む
+        </button>
+        <button type="button" role="tab" className="books-v2-utab" aria-selected={yTab === 'openings'} onClick={() => setYTab('openings')} data-testid="yayoi-tab-openings">
+          期首残高を照合
+        </button>
+      </nav>
 
+      {yTab === 'export' && (
       <section className="books-report" aria-labelledby="yl-out">
         <h3 id="yl-out">弥生へ書き出す</h3>
         <p className="hint">取引を「弥生インポート形式」で書き出し、弥生会計の仕訳のインポートで読み込みます。弥生にもうある分と、一度書き出した分は書き出しません。</p>
@@ -286,9 +287,10 @@ export function YayoiLedgerSection({ year, onYear, onChanged }: { year: number; 
           </>
         )}
       </section>
+      )}
 
-      <YayoiLedgerImport onImported={reload} />
-      <YayoiOpeningsCheckSection />
+      {yTab === 'import' && <YayoiLedgerImport onImported={reload} />}
+      {yTab === 'openings' && <YayoiOpeningsCheckSection />}
     </div>
   );
 }

@@ -18,7 +18,8 @@ import './month-close.css';
 const BADGE: Record<CloseCheckState, string> = { ok: 'paid', open: 'partial', off: '', unknown: 'books-close-unknown' };
 
 function CheckRow({ c, sections, onSection }: { c: CloseCheck; sections: readonly BooksSectionDef[]; onSection: (s: BooksSection) => void }) {
-  const target = c.section ? sections.find((s) => s.key === c.section) : undefined;
+  const sectionKey = c.key === 'cash' && sections.some((s) => s.key === 'cash') ? 'cash' : c.section;
+  const target = sectionKey ? sections.find((s) => s.key === sectionKey) : undefined;
   const go = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();

@@ -39,5 +39,6 @@ import './components/books/ledger/report-screens.css';
 import './components/books/ledger/yayoi-ledger.css';
 import './components/books/month-close.css';
 import './components/books/books.css';
+import './components/books/ui/books-v2.css';
 import './components/logtab/logs.css';
 import './styles.css';

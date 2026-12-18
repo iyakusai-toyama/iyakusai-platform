@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID } from '../../../shared/books.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID } from '../../../shared/books.js';
 import { LEDGER_LIMITS, TX_ID } from '../../../shared/books-ledger.js';
-import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_LINE_ID } from '../../../shared/books-statements.js';
+import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_LINE_ID, type StatementOpenDepositsResponse, type StatementOpenInvoicesResponse } from '../../../shared/books-statements.js';
 import { depositKey, normalizePayerName } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
@@ -16,7 +16,7 @@ import { ownedBySelf } from '../not-self.js';
 import { openStatements } from './access.js';
 import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
 import { invoiceBlock, settleSources } from './settle-sources.js';
-import { statementLineRef } from './state.js';
+import { lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore } from './store.js';
 
 // 口座：明細から記帳 A-2b (2026-12-12; 見直し_v1 §5.1・§5.3 (a), 委員長の決定 Q3「照合で取引を作る」) under
@@ -37,7 +37,14 @@ import { StatementsStore } from './store.js';
 
 const version = z.number().int().min(1);
 const lineRef = { lineId: z.string().regex(STATEMENT_LINE_ID), expectedVersion: version };
-const invoiceBody = z.strictObject({ ...lineRef, invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/), invoiceVersion: version, categoryId: z.string().regex(ACCOUNT_ID) });
+const invoiceBody = z.strictObject({
+  ...lineRef,
+  invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/),
+  invoiceVersion: version,
+  categoryId: z.string().regex(ACCOUNT_ID),
+  allowPartial: z.boolean().optional(),
+  acceptShortNote: z.string().max(200).optional(),
+});
 const claimsBody = z.strictObject({
   ...lineRef,
   claims: z
@@ -96,8 +103,14 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     if (invoice.version !== body.invoiceVersion) conflict('ほかの人が先にこの請求を変更しました。再読み込みしてから、もう一度操作してください。');
     const state = stateOf(invoice);
     if (state !== 'open' && state !== 'partial') conflict('この請求は、もう入金済みか取り消されています。再読み込みしてください。');
-    if (invoice.amount_yen - invoice.paid_yen !== row.amountYen) {
+    const remaining = invoice.amount_yen - invoice.paid_yen;
+    const shortNote = body.acceptShortNote?.trim() ?? '';
+    const flexible = body.allowPartial === true || shortNote.length > 0;
+    if (!flexible && remaining !== row.amountYen) {
       conflict('この行の金額は、請求の残りの金額と違います。手数料が引かれた入金・一部の入金は、「請求」の画面で確定してください。');
+    }
+    if (flexible && row.amountYen > remaining) {
+      conflict(`この行の金額（${row.amountYen.toLocaleString('ja-JP')}円）が請求の残額（${remaining.toLocaleString('ja-JP')}円）を超えています。`);
     }
     // 入金確認's deposit of the same bank line, or one made from the line (its key must come out as the line's). The same
     // money under another key there (read without the balance column) is not made twice (settle-sources.ts).
@@ -119,7 +132,8 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     }
     // (1) 入金確認: the one confirmation (payments.sqlite3, then the organization's stage).
     const now = deps.clock();
-    const confirmed = paymentsChecked(() => confirmInvoicePayment(payments, deps.organizations, { invoiceId: invoice.id, expectedVersion: body.invoiceVersion, depositIds: [deposit!.id], acceptShort: null, actor: user.id, now }));
+    const acceptShort = shortNote.length > 0 && row.amountYen < remaining ? { note: shortNote } : null;
+    const confirmed = paymentsChecked(() => confirmInvoicePayment(payments, deps.organizations, { invoiceId: invoice.id, expectedVersion: body.invoiceVersion, depositIds: [deposit!.id], acceptShort, actor: user.id, now }));
     if (!confirmed) throw notFound();
     // (2) The books: the 収入, tied to the line. A failure here leaves the deposit confirmed and not booked (see above).
     const orgName = deps.organizations?.get(invoice.org_id)?.data.name ?? invoice.org_name;
@@ -198,5 +212,50 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     );
     ctx.changed();
     return { matched: matched.length };
+  });
+
+  // ---- v2 フロー統合: 銀行明細ドロワーから全未入金請求を選ぶ / 請求詳細から未処理銀行入金を選ぶ
+
+  app.get('/api/books/ledger/statements/open-invoices', async (request): Promise<StatementOpenInvoicesResponse> => {
+    const { user } = openStatements(ctx, request, 'viewer');
+    const sources = settleSources(ctx, user.id);
+    return {
+      invoices: sources.invoices
+        .filter((i) => stateOf(i.row) !== 'void')
+        .map((i) => ({
+          invoiceId: i.row.id,
+          invoiceVersion: i.row.version,
+          number: i.row.number,
+          orgName: i.orgName,
+          amountYen: i.row.amount_yen,
+          paidYen: i.row.paid_yen,
+          remainingYen: i.remainingYen,
+          dueOn: i.row.due_on,
+          categoryId: i.categoryId,
+        })),
+    };
+  });
+
+  app.get('/api/books/ledger/statements/open-deposits', async (request): Promise<StatementOpenDepositsResponse> => {
+    const { ledger } = openStatements(ctx, request, 'viewer');
+    const allIn = statements.liveLines().filter((l) => l.direction === 'in');
+    const statusMap = lineStatuses(ledger, statements, allIn);
+    const accNames = new Map(ctx.store.accounts().map((a) => [a.id, accountTitle(a)]));
+    const deposits = allIn
+      .filter((l) => {
+        const st = statusMap.get(l.id);
+        return st?.state === 'open' && !st.conflict;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))
+      .map((l) => ({
+        lineId: l.id,
+        version: l.version,
+        accountId: l.accountId,
+        accountName: accNames.get(l.accountId) ?? l.accountId,
+        date: l.date,
+        description: l.description,
+        amountYen: l.amountYen,
+      }));
+    return { deposits };
   });
 }

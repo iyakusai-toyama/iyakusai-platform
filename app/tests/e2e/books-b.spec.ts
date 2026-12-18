@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 現金出納帳・金庫 (担当 B) on the demo after the switch to the single-entry book (版 '2', the ledger demo (server: 'ledger')): the part's switch
 // turned on from 設定, shown in 口座 (its own tab until 2026-12-11), a movement out of the safe, one of 100,000 yen or more checked by the person who watched
@@ -29,7 +29,7 @@ async function setSwitch(ctx: APIRequestContext, enabled: boolean) {
 async function openCash(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-accounts').click();
+  await openBooksSection(page, 'cash');
   await expect(page.getByTestId('cash-view')).toBeVisible();
 }
 
@@ -39,8 +39,8 @@ async function noSideScroll(page: Page, where: string) {
 }
 
 /** The visible controls of the section lower than 44px (none expected). A check box or a kind is pressed by its label. */
-async function smallControls(page: Page): Promise<string[]> {
-  return page.getByTestId('cash-view').evaluate((root) =>
+async function smallControls(page: Page, rootId = 'cash-view'): Promise<string[]> {
+  return page.getByTestId(rootId).evaluate((root) =>
     [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), a, label.cash-kind, label.checkbox')]
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -60,28 +60,26 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   const editor = await as(playwright, baseURL!, 'u-editor-c');
   await setSwitch(editor, false);
 
-  // Off: 口座 without 現金 (no old tab of its own). 会計の確定 turns it on in 設定 › 機能の切り替え.
+  // Off: no 現金（金庫） section. 会計の確定 turns it on in 会計設定 › 高度な設定.
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
-  await page.getByTestId('books-section-accounts').click();
-  await expect(page.getByTestId('money-accounts-card').first()).toBeVisible();
-  await expect(page.getByTestId('cash-view')).toHaveCount(0);
   await expect(page.getByTestId('books-section-cash')).toHaveCount(0);
-  await page.getByTestId('books-section-settings').click();
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-advanced').click();
   page.once('dialog', (d) => void d.accept());
   await page.getByTestId('books-feature-cash').click();
   await expect(page.getByTestId('books-features').getByRole('status').filter({ hasText: '現金出納帳・金庫' })).toContainText('を有効にしました');
   // 会計 reads the switches once when it opens (BooksView's /api/books/me): the section shows from the next opening.
   await page.reload();
-  await page.getByTestId('books-section-accounts').click();
+  await openBooksSection(page, 'cash');
   await expect(page.getByTestId('cash-view')).toBeVisible();
 
   const before = await (await editor.get('/api/books/ledger/cash')).json();
   const cash = before.cashAccounts[0];
   expect(cash.title).toBe('現金');
-  // Its balance is on 口座's card of the cash account (現金's own line of balances until 2026-12-11).
-  const cashCard = page.getByTestId('money-accounts-card').filter({ hasText: cash.title });
-  await expect(cashCard).toContainText(money(cash.balanceYen));
+  // Its balance is on the status bar at the top of 現金（金庫）.
+  const cashStatus = page.getByTestId('cash-status-bar');
+  await expect(cashStatus).toContainText(money(cash.balanceYen));
 
   // A movement out of the safe, under the line: in the book at once.
   const form = page.getByTestId('cash-form');
@@ -96,7 +94,7 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   const out = page.getByTestId('cash-entry-row').filter({ hasText: `合成の出金 ${RUN}` });
   await expect(out).toContainText('記録済み');
   await expect(out).toContainText(`−${money(SMALL)}`);
-  await expect(cashCard).toContainText(money(cash.balanceYen - SMALL));
+  await expect(cashStatus).toContainText(money(cash.balanceYen - SMALL));
   await expect(page.getByTestId('cash-amount')).toHaveValue('');
 
   // 100,000 yen in: the person who watched must be named (not oneself), then it waits for that person's check.
@@ -121,7 +119,7 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   await page.getByTestId('cash-witness').selectOption({ label: '閲覧担当B' });
   await page.getByTestId('cash-submit').click();
   await expect(page.getByTestId('cash-pending-row').filter({ hasText: `合成の差し戻し ${RUN}` })).toBeVisible();
-  await expect(page.getByTestId('books-section-accounts')).toContainText(/確認待ち \d/);
+  await expect(page.getByTestId('books-section-cash')).toContainText(/\d/);
 
   // The person who watched: sees the section (会計を見る), checks one, sends the other back with a reason.
   await openCash(page, 'u-viewer-b');
@@ -174,15 +172,11 @@ test('現金: a count of the safe against the book, the reason of a difference, 
   await expect(row).toContainText('立ち会った人 閲覧担当B');
   await expect(page.getByTestId('cash-piece-10000')).toHaveValue('');
 
-  // The cash book (レポート › 出納帳 since 2026-12-11): 口座's card of the cash account opens it at that account, with the
-  // year's rows and, last, the balance the card shows.
-  const card = page.getByTestId('money-accounts-card').filter({ hasText: cash.title });
-  await expect(card).toContainText(money(cash.balanceYen));
-  await card.getByRole('link').click();
-  await expect(page).toHaveURL(/#\/books\/reports$/);
-  await expect(page.getByTestId('ledger-rep-cashbook-account')).toHaveValue(cash.accountId);
-  await expect(page.getByTestId('ledger-rep-cashbook-row').first()).toBeVisible();
-  await expect(page.getByTestId('ledger-rep-cashbook-closing')).toHaveText(money(cash.balanceYen));
+  // The cash book (帳簿 filtered to the cash account): status bar link opens it directly in cashbook mode.
+  await page.getByTestId('cash-open-cashbook').click();
+  await expect(page).toHaveURL(/#\/books\/ledger$/);
+  await expect(page.getByTestId('ledger-tx-cashbook-bar')).toBeVisible();
+  await expect(page.getByTestId('ledger-tx-account')).toHaveValue(cash.accountId);
   await editor.dispose();
 });
 
@@ -219,16 +213,12 @@ test.describe('on a phone (375px, touch)', () => {
     await noSideScroll(page, '実査');
     expect(await smallControls(page)).toEqual([]);
 
-    // 口座's cards: one line each, 44px high, above 現金.
-    const cards = await page.getByTestId('money-accounts-card').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
-    expect(cards.length).toBeGreaterThan(0);
-    for (const h of cards) expect(h).toBeGreaterThanOrEqual(44);
-    await noSideScroll(page, '口座のカード');
-
-    await page.getByTestId('cash-tab-settings').click();
+    // Cash settings moved to 会計設定 › 記帳・照合ルール.
+    await openBooksSection(page, 'settings');
+    await page.getByTestId('books-settings-cat-rules').click();
     await expect(page.getByTestId('cash-settings')).toBeVisible();
     await noSideScroll(page, '設定');
-    expect(await smallControls(page)).toEqual([]);
+    expect(await smallControls(page, 'cash-settings')).toEqual([]);
     await editor.dispose();
   });
 });

@@ -70,6 +70,7 @@ import { registerLedgerDepositRoutes } from './ledger-screens/deposit-routes.js'
 import { registerLedgerItemRoutes } from './ledger-screens/item-routes.js';
 import { registerDoubleEntryRoutes } from './ledger-screens/double-entry-routes.js';
 import { registerFinancialReportRoutes } from './ledger-screens/financial-report-routes.js';
+import { registerInvoiceCashRoutes } from './ledger-screens/invoice-cash-routes.js';
 import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
@@ -124,6 +125,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerMonthCloseRoutes, // 月の締め (month-close/, 第 3 弾 R8, 担当 D)
   registerDoubleEntryRoutes, // 版 '2' の仕訳帳・総勘定元帳 (ledger-screens/double-entry-routes.ts, 2026-12-12)
   registerFinancialReportRoutes, // 版 '2' の財務レポート (ledger-screens/financial-report-routes.ts, 2026-12-12)
+  registerInvoiceCashRoutes, // 版 '2' の請求からの現金直接受領 (ledger-screens/invoice-cash-routes.ts, 2026-12-18)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {

@@ -10,9 +10,10 @@ const KEY = 'books-ledger-tx-filter';
 export interface LedgerFilterHandoff {
   accountId?: string;
   categoryId?: string;
+  openNew?: boolean;
 }
 
-/** Open 帳簿 narrowed to an account or a 科目: read by 帳簿 the next time it is shown. */
+/** Open 帳簿 narrowed to an account or a 科目 (or with the entry form open): read by 帳簿 the next time it is shown. */
 export function openLedgerWith(filter: LedgerFilterHandoff): void {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(filter));
@@ -21,14 +22,14 @@ export function openLedgerWith(filter: LedgerFilterHandoff): void {
   }
 }
 
-/** The conditions レポート asked 帳簿 for, or none (left in place: clearLedgerFilter forgets them). */
+/** The conditions レポート or ホーム asked 帳簿 for, or none (left in place: clearLedgerFilter forgets them). */
 export function readLedgerFilter(): LedgerFilterHandoff {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return {};
     const v = JSON.parse(raw) as Record<string, unknown>;
     const id = (x: unknown) => (typeof x === 'string' && ACCOUNT_ID.test(x) ? x : undefined);
-    return { accountId: id(v.accountId), categoryId: id(v.categoryId) };
+    return { accountId: id(v.accountId), categoryId: id(v.categoryId), openNew: v.openNew === true };
   } catch {
     return {};
   }
