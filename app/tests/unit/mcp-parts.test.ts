@@ -225,7 +225,7 @@ describe('the connections of assistants', () => {
     // Another client's ID.
     expect(store.refresh(b.refreshToken, 'https://assistant.example.invalid/oauth/other.json')).toBe('invalid');
     // a's refresh token was replaced an hour ago: it ends the connection.
-    expect(store.refresh(a.refreshToken, ID)).toBe('reused');
+    expect(store.refresh(a.refreshToken, ID)).toMatchObject({ ended: { id: a.connection.id, discordUserId: '1000000000000001002' } });
     expect(store.list()).toEqual([]);
     expect(store.refresh(b.refreshToken, ID)).toBe('invalid');
     expect(store.byAccessToken(b.accessToken)).toBeNull();
@@ -238,8 +238,8 @@ describe('the connections of assistants', () => {
     const a1 = store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string };
     now += REFRESH_GRACE_MS - 1;
     const b1 = store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string };
-    expect(a1).not.toBe('reused');
-    expect(b1).not.toBe('reused');
+    expect(a1).toHaveProperty('accessToken');
+    expect(b1).toHaveProperty('accessToken');
     expect(store.byAccessToken(a1.accessToken)).not.toBeNull();
     expect(store.byAccessToken(b1.accessToken)).not.toBeNull();
     // Later each renews from its own token: neither ends the connection.
@@ -250,7 +250,7 @@ describe('the connections of assistants', () => {
     expect(typeof b2).toBe('object');
     expect(store.list()).toHaveLength(1);
     // The token both started from is long replaced: its return ends the connection for both.
-    expect(store.refresh(start.refreshToken, ID)).toBe('reused');
+    expect(store.refresh(start.refreshToken, ID)).toMatchObject({ ended: { id: start.connection.id } });
     expect(store.refresh(a2.refreshToken, ID)).toBe('invalid');
     expect(store.refresh(b2.refreshToken, ID)).toBe('invalid');
   });

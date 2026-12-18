@@ -46,6 +46,8 @@ export interface McpRouteDeps {
   /** The member behind a connection, checked now; null when the connection no longer stands. */
   standingMember: (discordUserId: string, accountVersion: number) => Promise<{ user: User; discordUserId: string } | null>;
   nameOf: (discordUserId: string) => string | null;
+  /** The iy- ID of an account, for the log (stored data, never for authorization); absent: the log names no account. */
+  accountOf?: (discordUserId: string) => string | null;
   clientKey: (request: FastifyRequest) => string | null;
   singleCookie: (request: FastifyRequest, name: string) => string | null;
   /** The mailbox and the task gateway, each null when the server has none. */
@@ -133,7 +135,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
   }
 
   const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active', request: FastifyRequest | null) =>
-    d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: null, client: request ? d.clientKey(request) : null, site: hostOf(c.clientId), reason });
+    d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: d.accountOf?.(c.discordUserId) ?? null, client: request ? d.clientKey(request) : null, site: hostOf(c.clientId), reason });
 
   app.post('/api/mcp/connections/:id/revoke', async (request, reply) => {
     const identity = d.identityOf(request);
@@ -191,7 +193,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       const body = form(request, reply);
       if (!body) return reply;
       const result = await authorization.token(body);
-      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: null, client: d.clientKey(request), site: hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
+      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
       return answer(reply, result);
     });
     scope.post(MCP_REVOKE_PATH, async (request, reply) => {
