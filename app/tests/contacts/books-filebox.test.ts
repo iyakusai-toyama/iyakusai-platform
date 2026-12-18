@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BOOKS_LIMITS } from '../../src/shared/books.js';
 import type { FileboxCandidates, FileboxItemView, FileboxList } from '../../src/shared/books-filebox.js';
 import { demoInvoicePdf, demoReceiptPng } from '../../src/server/books/filebox/demo.js';
 import { fileboxStore } from '../../src/server/books/filebox/store.js';
@@ -309,14 +310,14 @@ describe('証憑: attaching to the books (版 1: journals)', () => {
     expect(books.receipt(direct.id)!.removed_at).not.toBeNull();
   });
 
-  it('refuses a journal already holding five receipts', async () => {
+  it('refuses a journal already holding the most receipts', async () => {
     on();
     const tape = await byMemo('養生テープ');
     const j = journalOf('養生テープ');
-    for (let i = 0; i < 5; i += 1) books.addReceipt('journal', j.id, { name: `${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, 5, EDITOR_C, T0);
+    for (let i = 0; i < BOOKS_LIMITS.receipts; i += 1) books.addReceipt('journal', j.id, { name: `${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, BOOKS_LIMITS.receipts, EDITOR_C, T0);
     expect((await call(EDITOR_C, 'POST', `/api/books/filebox/${tape.id}/attach`, { expectedVersion: tape.version, target: { kind: 'journal', id: j.id } })).status).toBe(422);
     const c = (await call(EDITOR_C, 'GET', `/api/books/filebox/${tape.id}/candidates`)).json as FileboxCandidates;
-    expect(c.candidates[0]).toMatchObject({ receipts: 5, full: true });
+    expect(c.candidates[0]).toMatchObject({ receipts: BOOKS_LIMITS.receipts, full: true });
   });
 
   it('shows a receipt an earlier version marked removed on the books as 対象外, and puts it back', async () => {
@@ -355,6 +356,74 @@ describe('証憑: attaching to the single-entry book (版 2: transactions)', () 
     // Taken off on the transaction: back to the box.
     expect((await call(EDITOR_C, 'POST', `/api/books/receipts/${tape.file.id}/remove`)).json).toEqual({ removed: true, returnedToFilebox: true });
     expect(fileboxStore(books).item(tape.id)!.state).toBe('open');
+  });
+});
+
+describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', () => {
+  const txFor = (amountYen: number) => {
+    const id = (name: string) => books.accountNamed(name)!.id;
+    return createTx(
+      LedgerStore.of(books),
+      { kind: 'expense', date: '2026-08-03', accrualDate: '2026-08-03', amountYen, accountId: id('現金'), toAccountId: null, categoryId: id('消耗品費'), toCategoryId: null, counterparty: '', memo: '合成のまとめ', department: '', source: 'manual', sourceRef: null },
+      { by: 'manual', actor: EDITOR_C, now: T0 },
+    );
+  };
+  const refs = (items: FileboxItemView[]) => items.map((i) => ({ id: i.id, expectedVersion: i.version }));
+
+  it('attaches every chosen file to one transaction; the same request again changes nothing', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items;
+    expect(open).toHaveLength(3);
+    const tx = txFor(9_999);
+    const body = { items: refs(open), target: { kind: 'tx', id: tx.id } };
+    const done = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', body);
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect((done.json.items as FileboxItemView[]).map((i) => [i.id, i.state, i.attached?.number])).toEqual(open.map((i) => [i.id, 'attached', tx.number]));
+    expect(books.receipts('tx', tx.id).map((r) => r.id).sort()).toEqual(open.map((i) => i.file.id).sort());
+    const again = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', body);
+    expect(again.status).toBe(200);
+    expect(books.receipts('tx', tx.id)).toHaveLength(3);
+    expect((await list('open', EDITOR_C)).items).toHaveLength(0);
+  });
+
+  it('attaches none when one file cannot go on, and says which', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items;
+    const tx = txFor(8_888);
+    // One changed meanwhile.
+    const stale = refs(open);
+    stale[1] = { ...stale[1]!, expectedVersion: stale[1]!.expectedVersion + 1 };
+    const refused = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: stale, target: { kind: 'tx', id: tx.id } });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toContain(`証憑 No.${open[1]!.no}`);
+    expect(books.receipts('tx', tx.id)).toHaveLength(0);
+    expect((await list('open', EDITOR_C)).items).toHaveLength(3);
+    // The transaction would go over the most receipts: the first file is not left on it either.
+    for (let i = 0; i < BOOKS_LIMITS.receipts - 1; i += 1) books.addReceipt('tx', tx.id, { name: `${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, BOOKS_LIMITS.receipts, EDITOR_C, T0);
+    const full = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: refs(open.slice(0, 2)), target: { kind: 'tx', id: tx.id } });
+    expect(full.status).toBe(422);
+    expect(JSON.stringify(full.json)).toContain(`証憑 No.${open[1]!.no}`);
+    expect(books.receipts('tx', tx.id)).toHaveLength(BOOKS_LIMITS.receipts - 1);
+    expect(fileboxStore(books).item(open[0]!.id)!.state).toBe('open');
+  });
+
+  it('is for 会計の確定 only, and refuses the same file twice or too many', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items;
+    const tx = txFor(7_777);
+    const target = { kind: 'tx', id: tx.id };
+    expect((await call(VIEWER_B, 'POST', '/api/books/filebox/attach-many', { items: refs(open), target })).status).toBe(403);
+    const twice = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: [...refs(open), refs(open)[0]!], target });
+    expect(twice.status).toBeGreaterThanOrEqual(400);
+    expect(twice.status).toBeLessThan(500);
+    const many = Array.from({ length: BOOKS_LIMITS.receipts + 1 }, (_, i) => ({ id: `fb_${(0xabc0000000000000n + BigInt(i)).toString(16)}`, expectedVersion: 1 }));
+    expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: many, target })).status).toBe(400);
+expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: many.slice(0, BOOKS_LIMITS.receipts), target })).status).toBe(404);
+    expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: [], target })).status).toBeGreaterThanOrEqual(400);
+    expect(books.receipts('tx', tx.id)).toHaveLength(0);
   });
 });
 

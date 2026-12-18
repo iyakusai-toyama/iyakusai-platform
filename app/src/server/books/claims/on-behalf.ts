@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, CLAIM_ID, type ClaimInput, type ClaimView } from '../../../shared/books.js';
+import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, type ClaimInput, type ClaimView } from '../../../shared/books.js';
 import type { ClaimantChoice } from '../../../shared/books-claims.js';
 import { FILEBOX_FEATURE, FILEBOX_ID } from '../../../shared/books-filebox.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../../shared/mailbox.js';
@@ -49,6 +49,7 @@ export function claimantChoices(ctx: BooksRouteContext, asking: User): ClaimantC
 }
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
+const fileboxRef = z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) });
 const OWN = 'ご自身の立替は、代わりに登録できません。「立替精算を申請する」から申請してください（承認はほかの人がします）。';
 
 export function registerClaimsOnBehalfRoutes(
@@ -88,7 +89,14 @@ export function registerClaimsOnBehalfRoutes(
         clientToken: token,
         claimantId: z.string().min(1).max(128),
         claim: z.unknown(),
-        filebox: z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) }).optional(),
+        filebox: fileboxRef.optional(),
+        // まとめて (2026-12-19): several files of 証憑 on the claim, all or none.
+        fileboxItems: z
+          .array(fileboxRef)
+          .min(1)
+          .max(BOOKS_LIMITS.receipts)
+          .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。')
+          .optional(),
         paidOnTheSpot: z
           .strictObject({ paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), moneyAccountId: z.string().regex(ACCOUNT_ID), accountId: z.string().regex(ACCOUNT_ID) })
           .optional(),
@@ -99,7 +107,9 @@ export function registerClaimsOnBehalfRoutes(
     const claimant = claimantChoices(ctx, user).find((c) => c.id === body.claimantId);
     if (!claimant) throw new DomainError('validation', '立て替えた人を選び直してください（委員だけを選べます）。', { field: 'claimantId' });
     const input = h.claimInput(body.claim);
-    if (body.filebox) ctx.requireFeature(FILEBOX_FEATURE);
+    if (body.filebox && body.fileboxItems) throw new DomainError('validation', '証憑は filebox か fileboxItems のどちらかで送ってください。');
+    const fileItems = body.fileboxItems ?? (body.filebox ? [body.filebox] : []);
+    if (fileItems.length > 0) ctx.requireFeature(FILEBOX_FEATURE);
     const now = deps.clock();
     const spot = body.paidOnTheSpot ?? null;
     const row = h.checked(() => {
@@ -109,7 +119,7 @@ export function registerClaimsOnBehalfRoutes(
           const again = claims.claimByToken(body.clientToken);
           if (again) return again;
           const made = claims.createClaimIn(input, ctx.yearOf(input.spentOn), { id: claimant.id, name: claimant.name }, body.clientToken, now, user.id);
-          if (body.filebox && !files.attachIn(body.filebox.id, body.filebox.expectedVersion, { kind: 'claim', id: made.id }, user.id, now)) throw notFound();
+          if (fileItems.length > 0 && !files.attachManyIn(fileItems, { kind: 'claim', id: made.id }, user.id, now)) throw notFound();
           if (!spot) return made;
           const paid = h.settleOnSpot(made, spot.accountId, spot.paidOn, spot.moneyAccountId, user.id, now);
           claims.markPaidOnSpotIn(made.id);
@@ -117,7 +127,7 @@ export function registerClaimsOnBehalfRoutes(
           return paid;
         });
       } catch (err) {
-        if (err instanceof FileboxRefused) throw fileboxRefusal(err.reason);
+        if (err instanceof FileboxRefused) throw fileboxRefusal(err);
         throw err;
       }
     });

@@ -1,5 +1,5 @@
-import { yen } from '../../../../shared/books';
-import type { FileboxItemView } from '../../../../shared/books-filebox';
+import { BOOKS_LIMITS, yen } from '../../../../shared/books';
+import { FILEBOX_KIND_LABELS, type FileboxItemView } from '../../../../shared/books-filebox';
 
 // The pictures and the one line of a file of 証憑, shared by its screen (FileboxSection) and the entry forms that pick a
 // file from it (FileboxPick, 2026-12-05). Moved here from FileboxSection unchanged.
@@ -51,3 +51,26 @@ export function Thumb({ item, large = false, drawn }: { item: FileboxItemView; l
   }
   return <img src={large ? fileUrl(item) : (item.thumbUrl ?? fileUrl(item))} alt={large ? `${item.file.name}（証憑の写真）` : ''} loading="lazy" />;
 }
+
+/**
+ * What an entry made from several files starts with (まとめて記帳, 2026-12-19): the sum of their amounts, the latest
+ * day, the partner when they all share one, and their memos (or kinds) joined. Everything can be changed in the form.
+ * `missing` counts the files with no amount (not in the sum). One file gives its own fields.
+ */
+export function bundleFields(items: FileboxItemView[]): { date: string | null; amountYen: number | null; partner: string; memo: string; missing: number } {
+  const amounts = items.map((i) => i.amountYen);
+  const known = amounts.filter((a): a is number => a !== null);
+  const days = items.map((i) => i.docDate).filter((d): d is string => d !== null).sort();
+  const partners = [...new Set(items.map((i) => i.partner.trim()).filter(Boolean))];
+  const memos = [...new Set(items.map((i) => (i.memo || (i.kind ? FILEBOX_KIND_LABELS[i.kind] : '')).trim()).filter(Boolean))];
+  return {
+    date: days.at(-1) ?? null,
+    amountYen: known.length > 0 ? known.reduce((a, b) => a + b, 0) : null,
+    partner: partners.length === 1 ? partners[0]! : '',
+    memo: memos.join('・').slice(0, BOOKS_LIMITS.memo),
+    missing: amounts.length - known.length,
+  };
+}
+
+/** The files' numbers in a line: No.12・No.13・No.15. */
+export const numbersOf = (items: FileboxItemView[]) => items.map((i) => `No.${i.no}`).join('・');

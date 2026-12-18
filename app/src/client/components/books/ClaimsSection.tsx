@@ -171,7 +171,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         <>
           {back}
           <ClaimOnBehalfForm
-            file={null}
+            files={[]}
             withFilebox={me.features?.[FILEBOX_FEATURE] === true}
             onCancel={() => setPane({ kind: 'none' })}
             onSaved={(claim, problem) => {
