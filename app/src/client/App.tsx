@@ -46,6 +46,7 @@ import { lazyScreen, ScreenSlot } from './lazyScreen';
 
 // The tabs other than the home and the mail come as files of their own, when first opened (2026-12-18, #315; ScreenSlot).
 const tasksScreen = lazyScreen(() => import('./components/tasks/TasksView').then((m) => m.TasksView));
+const taskCandidatesScreen = lazyScreen(() => import('./components/tasks/CandidatesScreen').then((m) => m.CandidatesScreen));
 const calendarScreen = lazyScreen(() => import('./components/calendar/CalendarTab').then((m) => m.CalendarTab));
 const botScreen = lazyScreen(() => import('./components/bot/BotView').then((m) => m.BotView));
 const logsScreen = lazyScreen(() => import('./components/logtab/LogsView').then((m) => m.LogsView));
@@ -75,6 +76,8 @@ export interface Route {
   taskRemaining: boolean;
   /** Tasks view opened from a home count (`focus=`): that filter is set when the list opens. */
   taskFocus: TaskFocus | null;
+  /** Tasks view: the task candidates the Bot found (`#/tasks/candidates`, 2026-12-19; `#/bot/candidates` until then). */
+  taskCandidates: boolean;
   /**
    * カレンダー (its own tab since 2026-12-07): the day it opens on (`date=YYYY-MM-DD`, from home and the day-of screen)
    * and a task opened beside it (`task=`). The older `#/tasks?cal=` links open this tab on that day.
@@ -126,6 +129,7 @@ const EMPTY_ROUTE: Route = {
   taskNew: false,
   taskRemaining: false,
   taskFocus: null,
+  taskCandidates: false,
   calendarDate: null,
   calendarTaskId: null,
   inboxFilter: null,
@@ -182,6 +186,8 @@ export function parseHash(hash: string): Route {
     return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating };
   }
   if (parts[0] === 'books') return { ...EMPTY_ROUTE, view: 'books', booksSection: parseBooksSection(parts[1]) };
+  // タスク候補 was a screen of the Bot tab until 2026-12-19; its address opens the candidates in the tasks tab.
+  if ((parts[0] === 'tasks' || parts[0] === 'bot') && parts[1] === 'candidates') return { ...EMPTY_ROUTE, view: 'tasks', taskCandidates: true };
   if (parts[0] === 'bot') return { ...EMPTY_ROUTE, view: 'bot', botSection: parseBotSection(parts[1]), botJobId: params.get('job') };
   if (parts[0] === 'logs') return { ...EMPTY_ROUTE, view: 'logs', logs: parseLogsRoute(parts[1], params) };
   if (parts[0] === 'calendar') return { ...EMPTY_ROUTE, view: 'calendar', calendarDate: calendarDateParam(params.get('date')), calendarTaskId: params.get('task') };
@@ -242,6 +248,7 @@ export function toHash(route: Route): string {
     return q.size > 0 ? `#/calendar?${q.toString()}` : '#/calendar';
   }
   if (route.view === 'tasks') {
+    if (route.taskCandidates) return '#/tasks/candidates';
     const q = new URLSearchParams();
     if (route.taskWorkspaceId) q.set('ws', route.taskWorkspaceId);
     if (route.taskId) q.set('task', route.taskId);
@@ -764,6 +771,7 @@ function AppScreens() {
             onOpenThread={(threadId) => navigate({ ...EMPTY_ROUTE, threadId, inboxFilter: 'unhandled' })}
             onOpenLine={(lineAccountId, filter) => navigate({ ...EMPTY_ROUTE, view: 'line', lineAccountId: lineAccountId ?? null, inboxFilter: filter === undefined ? 'unhandled' : filter })}
             onOpenBot={(section) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section ?? 'ask' })}
+            onOpenCandidates={() => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskCandidates: true })}
             onOpenBoard={() => navigate({ ...EMPTY_ROUTE, view: 'board' })}
             onOpenContacts={
               contactsEnabled
@@ -775,6 +783,22 @@ function AppScreens() {
             }
           />
         </div>
+      </div>
+    );
+  }
+
+  if (route.view === 'tasks' && route.taskCandidates) {
+    return (
+      <div className="app">
+        {bar}
+        {topNav}
+        <ScreenSlot key="task-candidates" screen={taskCandidatesScreen}>
+          {(CandidatesScreen) => (
+            <div className="layout bot-layout">
+              <CandidatesScreen refresh={refresh} onSelect={(section) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskCandidates: section === 'candidates' })} />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -791,6 +815,7 @@ function AppScreens() {
                 route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
                 refresh={refresh}
                 onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
+                onOpenCandidates={() => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskCandidates: true })}
               />
             </div>
           )}

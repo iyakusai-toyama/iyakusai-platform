@@ -7,7 +7,16 @@ import { LoadStatus } from '../LoadStatus';
  * today (one request, made by the home screen). Hidden when the feature is off or the person has no Bot
  * identity. A failure shows its error with retry; it is never shown as a zero (../docs/ui-guidelines.md §3).
  */
-export function BotSummaryCard({ loader, onOpenBot }: { loader: ReturnType<typeof useLoader<BotLoaded>>; onOpenBot: (section?: 'candidates' | 'remind') => void }) {
+export function BotSummaryCard({
+  loader,
+  onOpenBot,
+  onOpenCandidates,
+}: {
+  loader: ReturnType<typeof useLoader<BotLoaded>>;
+  onOpenBot: (section?: 'remind') => void;
+  /** The candidates are a screen of the tasks tab (2026-12-19); the count stays on the Bot's card. */
+  onOpenCandidates: () => void;
+}) {
   if (loader.data?.hidden) return null;
   const summary = loader.data && !loader.data.hidden ? loader.data.summary : null;
   return (
@@ -22,7 +31,7 @@ export function BotSummaryCard({ loader, onOpenBot }: { loader: ReturnType<typeo
       {summary && (
         <ul className="rows bot-counts">
           <li className={summary.pendingCandidates > 0 ? 'tone-today' : ''}>
-            <button type="button" className="row-button" onClick={() => onOpenBot('candidates')}>
+            <button type="button" className="row-button" onClick={onOpenCandidates}>
               <span className="row-line">
                 <span className="row-main">承認待ちのタスク候補</span>
                 <strong data-testid="bot-pending">

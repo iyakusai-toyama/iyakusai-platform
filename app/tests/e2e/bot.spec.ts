@@ -54,7 +54,7 @@ test('mail: recipient and purpose make a draft sent as a /doc job; the subject a
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/#/bot/mail');
   await expect(page.getByTestId('bot-section-mail')).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.bot-sections a')).toHaveText(['質問', '文書', 'メール', '画像', 'リマインド', 'タスク候補']);
+  await expect(page.locator('.bot-sections a')).toHaveText(['質問', '文書', 'メール', '画像', 'リマインド']);
   // Nothing typed: the reason is said beside the field and the field gets the focus.
   await page.getByTestId('mail-submit').click();
   await expect(page.locator('#mail-to-error')).toHaveText('相手を入力してください。');
@@ -183,7 +183,10 @@ test('reminders: overdue and today are marked in text, add, done, and delete ask
 
 test('candidates: approve from the Bot buttons; returning needs a comment', async ({ page }) => {
   const fake = await start(page);
+  // The Bot tab's old address (until 2026-12-19) opens タスク › 候補.
   await page.goto('/#/bot/candidates');
+  await expect(page.getByTestId('task-section-candidates')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'タスク候補', level: 1 })).toBeVisible();
   await page.getByLabel('表示', { exact: true }).selectOption('open');
   const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
   await expect(posted).toContainText('承認待ち');
@@ -207,7 +210,7 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
 // task, and the list of every state says it was closed as finished, not as 不要.
 test('candidates: a waiting candidate can be closed as already finished', async ({ page }) => {
   const fake = await start(page);
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await page.getByLabel('表示', { exact: true }).selectOption('open');
   const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
   await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', '完了済みとして閉じる', 'コメントして差し戻す']);
@@ -229,7 +232,7 @@ test('candidates: a waiting candidate can be closed as already finished', async 
 test('candidates: only the actions this version knows get a button', async ({ page }) => {
   const fake = await start(page);
   fake.candidates = fake.candidates.map((c) => (c.id === 3 ? { ...c, actions: ['ok', 'ng', 'archive', 'return'] } : c));
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
   await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', 'コメントして差し戻す']);
 });
@@ -238,7 +241,7 @@ test('candidates: only the actions this version knows get a button', async ({ pa
 // The list opens with it (2026-12-19).
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {
   const fake = await start(page);
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await expect(page.getByLabel('表示', { exact: true })).toHaveValue('unfiled');
   await expect(page.getByTestId('candidate')).toHaveCount(1);
   await page.getByLabel('表示', { exact: true }).selectOption('open');
@@ -260,7 +263,7 @@ test('candidates: 未起票のもの shows only the waiting candidates, and says
 // fills in when the Bot host's run is done (looked at again every 10 seconds while it is asked for or running).
 test('candidates: 今すぐ抽出する starts a run, waits while it runs, and the new candidate appears', async ({ page }) => {
   const fake = await start(page);
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   const status = page.getByTestId('screening-status');
   await expect(status).toContainText('前回の抽出（12/7 18:00）：新着 12 件から候補 3 件（自動起票 1・承認待ち 1・見送り 1）');
   await expect(status).toContainText('まだ読んでいない新着が 4 件あります。もう一度押すと続きを読みます。');
@@ -283,13 +286,13 @@ test('candidates: 今すぐ抽出する starts a run, waits while it runs, and t
 test('candidates: a run already asked for holds the button; a stalled one can be asked again', async ({ page }) => {
   const asked = new Date(Date.now() - 60_000).toISOString();
   await start(page, { screening: { canRun: true, state: 'requested', requestedAt: asked, requestedBy: '編集担当C', lastRun: null, backlog: 0 } });
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await expect(page.getByTestId('screening-status')).toContainText('編集担当C さんが依頼しました。始まるまでお待ちください。');
   await expect(page.getByTestId('screening-run')).toBeDisabled();
 
   const late = new Date(Date.now() - 20 * 60_000).toISOString();
   await start(page, { screening: { canRun: true, state: 'stalled', requestedAt: late, requestedBy: '編集担当C', lastRun: null, backlog: 0 } });
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await expect(page.getByTestId('screening-status')).toContainText('15 分たっても抽出が始まっていません');
   await expect(page.getByTestId('screening-status')).toContainText('まだ抽出したことはありません。');
   await expect(page.getByTestId('screening-run')).toBeEnabled();
@@ -297,13 +300,13 @@ test('candidates: a run already asked for holds the button; a stalled one can be
 
 test('candidates: no run button from an older Bot; a Bot that cannot start a run says so', async ({ page }) => {
   await start(page, { screening: null });
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await expect(page.getByTestId('candidate').first()).toBeVisible();
   await expect(page.getByTestId('screening-run')).toHaveCount(0);
   await expect(page.getByTestId('screening-status')).toHaveCount(0);
 
   await start(page, { screening: { canRun: false, state: 'idle', requestedAt: null, requestedBy: null, lastRun: { startedAt: '2026-12-07T09:00:05+00:00', finishedAt: '2026-12-07T09:00:06+00:00', status: 'error', messages: 3, candidates: 0, auto: 0, review: 0 }, backlog: 0 } });
-  await page.goto('/#/bot/candidates');
+  await page.goto('/#/tasks/candidates');
   await expect(page.getByTestId('screening-run')).toHaveCount(0);
   await expect(page.getByTestId('screening-status')).toContainText('抽出を手で始める機能は、いまこの Bot では使えません。');
   await expect(page.getByTestId('screening-status')).toContainText('前回の抽出（12/7 18:00）は失敗しました。');
@@ -352,6 +355,25 @@ test('home: one request for the Bot card, its counts, and the link into the Bot 
   await expect(page).toHaveURL(/#\/bot\/ask$/);
 });
 
+// タスク候補 is a screen of the tasks tab (2026-12-19): the home's count opens it, the switch shows the same count and
+// goes back to the tasks, and the Bot tab no longer lists it.
+test('home: the waiting candidates open タスク › 候補, whose switch counts them and leads back to the tasks', async ({ page }) => {
+  await start(page);
+  await page.goto('/#/home');
+  await page.getByTestId('home-bot').getByRole('button', { name: /承認待ちのタスク候補/ }).click();
+  await expect(page).toHaveURL(/#\/tasks\/candidates$/);
+  await expect(page.getByTestId('task-section-candidates')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('task-section-candidates-count')).toHaveText('2');
+  await expect(page.getByTestId('candidate').first()).toBeVisible();
+  await page.getByTestId('task-section-tasks').click();
+  await expect(page).toHaveURL(/#\/tasks$/);
+  await expect(page.getByTestId('task-section-tasks')).toHaveAttribute('aria-current', 'page');
+  await page.getByTestId('task-section-candidates').click();
+  await expect(page).toHaveURL(/#\/tasks\/candidates$/);
+  await page.goto('/#/bot/ask');
+  await expect(page.getByTestId('bot-section-candidates')).toHaveCount(0);
+});
+
 test('home: the Bot card is hidden while the feature is off', async ({ page }) => {
   await start(page, { failAll: { status: 404, body: { error: 'ASSISTANT_DISABLED', message: 'Bot 機能はこのサーバーでは有効になっていません。' } } });
   await page.goto('/#/home');
@@ -372,13 +394,21 @@ test('phone widths: no horizontal scroll on the Bot screens and the module tabs,
   await start(page);
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 740 });
-    for (const section of ['ask', 'doc', 'mail', 'image', 'remind', 'candidates'] as const) {
+    for (const section of ['ask', 'doc', 'mail', 'image', 'remind'] as const) {
       await page.goto(`/#/bot/${section}`);
       await expect(page.getByTestId('bot')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${section} at ${width}px`).toBe(true);
       const sections = await page.locator('.bot-sections a').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
       for (const height of sections) expect(height).toBeGreaterThanOrEqual(44);
     }
+    // タスク › 候補 (in the tasks tab since 2026-12-19): the same checks, and the switch's links are 44px high.
+    await page.goto('/#/tasks/candidates');
+    await expect(page.getByTestId('task-candidates')).toBeVisible();
+    await expect(page.getByTestId('candidate').first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `candidates at ${width}px`).toBe(true);
+    const switches = await page.locator('.task-sections a').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(switches).toHaveLength(2);
+    for (const height of switches) expect(height).toBeGreaterThanOrEqual(44);
     await page.goto('/#/home');
     await expect(page.getByTestId('home-bot')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `home at ${width}px`).toBe(true);

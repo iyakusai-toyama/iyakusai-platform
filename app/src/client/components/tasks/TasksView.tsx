@@ -24,6 +24,7 @@ import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmen
 import { coveredKeys, coversTask, DepartmentFilter, parseSelection, selectionLabel, selectionParam, storedSelection, storeSelection, topLevelKeys } from './DepartmentFilter';
 import { TaskBowtie } from './TaskBowtie';
 import { PeopleView } from './PeopleView';
+import { TaskSections, usePendingCandidates } from './TaskSections';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { CreateModeSwitch, storeCreateMode, storedCreateMode, TaskDraftPanel, useDraftAvailability, type CreateMode } from './TaskDraftPanel';
 import { childrenByParent, groupRows, openCount, parentChoices, type RowGroup } from './nesting';
@@ -98,7 +99,19 @@ function byDeadline(a: TaskView, b: TaskView): number {
   return b.updatedAt.localeCompare(a.updatedAt);
 }
 
-export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; onNavigate: (r: TaskRoute) => void; refresh: number }) {
+export function TasksView({
+  route,
+  onNavigate,
+  onOpenCandidates,
+  refresh,
+}: {
+  route: TaskRoute;
+  onNavigate: (r: TaskRoute) => void;
+  /** タスク › 候補 (2026-12-19): the switch above the list opens it. */
+  onOpenCandidates: () => void;
+  refresh: number;
+}) {
+  const pendingCandidates = usePendingCandidates(refresh);
   const [localRefresh, setLocalRefresh] = useState(0);
   const loadContext = useCallback(
     (signal: AbortSignal) => {
@@ -307,9 +320,14 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
     }
   }
 
+  // タスク › 候補 (2026-12-19): the switch is drawn in every state of this screen, so the candidates (the Bot's) stay
+  // one press away while the tasks cannot be read (the feature off, no permission, loading).
+  const sections = <TaskSections current="tasks" onSelect={(section) => section === 'candidates' && onOpenCandidates()} pending={pendingCandidates} />;
+
   if (!context.data) {
     return (
       <main className="main tasks-main">
+        {sections}
         <LoadStatus loader={context} what="タスクの利用状況" />
       </main>
     );
@@ -317,6 +335,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
   if (!context.data.enabled) {
     return (
       <main className="main tasks-main">
+        {sections}
         <p className="status info" data-testid="tasks-disabled">
           タスク機能は有効になっていません。
         </p>
@@ -326,6 +345,7 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
   if (!context.data.bound) {
     return (
       <main className="main tasks-main">
+        {sections}
         <p className="status info" data-testid="tasks-unbound">
           タスク機能の権限がありません。
         </p>
@@ -602,7 +622,8 @@ export function TasksView({ route, onNavigate, refresh }: { route: TaskRoute; on
       <section className="list-pane task-list-pane" aria-label="タスク一覧">
         <header className="pane-head">
           <div className="pane-title">
-            <h1>タスク</h1>
+            <h1 className="sr-only">タスク</h1>
+            {sections}
             {multi ? (
               <DepartmentFilter departments={departments} value={selection} count={departmentCount} onChange={chooseDepartments} />
             ) : (
