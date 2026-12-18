@@ -1421,7 +1421,7 @@ export class DiscordAccountService {
       return a ? { initialLoginId: a.initialLoginId, studentId: this.studentIdOf(s, a), admin: this.isAdmin(s, a.discordUserId) } : null;
     });
     if (!found) reject();
-    this.recordAccess(discordUserId);
+    // The account's last access is not moved: it says when the member was here, not their assistant.
     return { initialLoginId: found!.initialLoginId, discordUserId, studentId: found!.studentId, departments: this.departments(roleIds), admin: found!.admin, degraded, mfaEnrolled: true };
   }
 

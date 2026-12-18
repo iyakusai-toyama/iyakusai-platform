@@ -16,9 +16,13 @@ import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
 import { McpCallLog, type McpRuntime } from '../../src/server/mcp/runtime.js';
 import type { TaskBackend } from '../../src/server/tasks/client.js';
+import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
 import type { TaskRuntime } from '../../src/server/tasks/routes.js';
 import type { TaskView } from '../../src/shared/tasks.js';
+import { TaskService } from '../../src/task-service/server/domain/taskService.js';
+import { FaultInjector } from '../../src/task-service/server/storage/faults.js';
+import { MemoryStore } from '../../src/task-service/server/storage/memoryStore.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, setup } from '../discord-auth/helpers.js';
 import { freshMember, pkce } from '../discord-auth/oidc-helpers.js';
@@ -112,7 +116,7 @@ function fakeTasks(): TaskRuntime {
   return { client, bridge: { taskUserFor: taskUser, taskUsers: () => [] }, links: new TaskLinkStore(emptyLinkState(), null) };
 }
 
-async function build(options: { mcp?: boolean | Record<string, unknown> } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime } = {}) {
   const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
@@ -141,7 +145,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown> } = {}) 
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: null, publicHost: null, trustedProxies: new Set() },
     mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording },
-    tasks: fakeTasks(),
+    tasks: options.tasks ?? fakeTasks(),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
 }
@@ -315,12 +319,16 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const client = await mcpClient(tokens.access_token);
     expect(jsonOf(await client.callTool({ name: 'whoami' }))).toMatchObject({ name: '合成 太郎', scopes: ['mail:read', 'tasks:read'], client: 'assistant.example.invalid' });
 
-    // A refresh replaces both tokens; the access token before it is over.
+    // A refresh gives new tokens; the access token before it stays good until its own end (another window of the same
+    // assistant may still hold it), and is over then.
     ctx.clock.now += 30 * 60_000;
     const renewed = await refreshAuthorization(info.authorizationServerUrl, { metadata: info.authorizationServerMetadata, clientInformation, refreshToken: tokens.refresh_token!, resource: new URL(ENDPOINT), fetchFn: injectFetch });
     expect(renewed.access_token).not.toBe(tokens.access_token);
     expect(renewed.refresh_token).not.toBe(tokens.refresh_token);
-    const old = await call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${tokens.access_token}`, accept: 'application/json, text/event-stream' } });
+    const withOld = () => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${tokens.access_token}`, accept: 'application/json, text/event-stream' } });
+    expect((await withOld()).status).toBe(200);
+    ctx.clock.now += 30 * 60_000;
+    const old = await withOld();
     expect(old.status).toBe(401);
     expect(String(old.headers['www-authenticate'])).toContain('error="invalid_token"');
     expect(jsonOf(await (await mcpClient(renewed.access_token)).callTool({ name: 'whoami' })).name).toBe('合成 太郎');
@@ -356,7 +364,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(['mail:read', 'mail:draft', 'tasks:read', 'tasks:write']);
   });
 
-  it('refuses a member without a second factor, temporary staff, and a session that is not fresh', async () => {
+  it('refuses a member without a second factor, and a session that is not fresh', async () => {
     await build();
     await register(ctx, CHAIR, '21110001');
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
@@ -440,15 +448,21 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const one = await connect(session);
     const two = await refresh(one.refresh_token);
     expect(two.status).toBe(200);
-    // Within the grace (an answer that never arrived): the replaced token is answered once more.
+    // Within the grace the replaced token is answered once more: an answer that never arrived, or another window of the
+    // same assistant renewing from the same stored token. Both go on from what they were given.
     const again = await refresh(one.refresh_token);
     expect(again.status).toBe(200);
-    // The token that lost answer carried is spent unseen: it ends the connection, like any replaced token after the grace.
     ctx.clock.now += REFRESH_GRACE_MS + 1;
-    expect((await refresh(two.json.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    const twoNext = await refresh(two.json.refresh_token);
+    expect(twoNext.status).toBe(200);
+    const againNext = await refresh(again.json.refresh_token);
+    expect(againNext.status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(1);
+    // After the grace, a replaced token coming back ends the connection, and everything it had given.
+    expect((await refresh(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
     expect(runtime.connections.list()).toHaveLength(0);
     expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'token_reused' });
-    expect((await refresh(again.json.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect((await refresh(twoNext.json.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
     // Another assistant's client ID cannot use a refresh token.
     const three = await connect(session);
     expect((await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: LOOPBACK_CLIENT_ID, refresh_token: three.refresh_token } })).json).toMatchObject({ error: 'invalid_grant' });
@@ -492,6 +506,76 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     ctx.clock.now += 91 * 86_400_000;
     expect((await tools(one.access_token)).status).toBe(401);
     expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('checks the member at every request: gone from the committee, the second factor removed, off the trial list', async () => {
+    await build();
+    const { session, memberId } = await people();
+    const chair = (await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken;
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const cacheMs = ctx.config.memberCacheMinutes * 60_000 + 1;
+
+    // The Bot host cannot be asked: within the grace the stored membership stands; beyond it the answer is 503 and the
+    // connection is kept (it works again when the host is back).
+    const one = await connect(session);
+    ctx.host.down = true;
+    ctx.clock.now += cacheMs;
+    expect((await tools(one.access_token)).status).toBe(200);
+    ctx.clock.now += ctx.config.memberGraceHours * 3_600_000;
+    const renewed = await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: one.refresh_token } });
+    expect((await tools(renewed.json.access_token)).status).toBe(503);
+    expect(runtime.connections.list()).toHaveLength(1);
+    ctx.host.down = false;
+    expect((await tools(renewed.json.access_token)).status).toBe(200);
+
+    // Left the committee (the Bot host says so at the next check): over, and the account with it.
+    ctx.host.members.get(MEMBER)!.active = false;
+    ctx.clock.now += cacheMs;
+    expect((await tools(renewed.json.access_token)).status).toBe(401);
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'not_active' });
+    void memberId;
+    void chair;
+  });
+
+  it('ends the connection when the second factor is removed, and when the member is taken off the trial list', async () => {
+    await build({ mcp: { members: [MEMBER] } });
+    const { session } = await people();
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const one = await connect(session);
+    expect((await tools(one.access_token)).status).toBe(200);
+    // Off the list (mcp.json read again at a restart; here the list in use is changed).
+    runtime.config.members.splice(0, 1, CHAIR);
+    expect((await tools(one.access_token)).status).toBe(401);
+    expect(runtime.connections.list()).toHaveLength(0);
+    runtime.config.members.splice(0, 1, MEMBER);
+    // An access administrator removes the member's second factor (a lost phone): the connection is over at once.
+    const two = await connect(session);
+    const chair = (await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken;
+    await ctx.service.adminRemoveMfa({ sessionToken: chair, password: PASSWORD, account: 'iy-00000002' });
+    expect((await tools(two.access_token)).status).toBe(401);
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('gives no standing grant to temporary staff or to another version of the account', async () => {
+    await build();
+    const { session } = await people();
+    const identity = await ctx.service.authenticate(session.split('=')[1]!);
+    const grant = ctx.service.standingGrantOf(identity)!;
+    expect(grant).toMatchObject({ discordUserId: MEMBER });
+    expect(ctx.service.standingGrantOf({ ...identity, temporaryStaff: true })).toBeNull();
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion)).resolves.toMatchObject({ initialLoginId: 'iy-00000002', mfaEnrolled: true });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion + 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion - 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    // The chair has no second factor; an unknown account.
+    const chair = await ctx.service.authenticate((await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken);
+    await expect(ctx.service.authenticateStanding(CHAIR, ctx.service.standingGrantOf(chair)!.accountVersion)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding('1000000000000009999', 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    // An assistant's use is not the member's own access.
+    const before = ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt;
+    ctx.clock.now += 3_600_000;
+    await ctx.service.authenticateStanding(MEMBER, grant.accountVersion);
+    expect(ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt).toBe(before);
   });
 
   it('ends the connection with a new password', async () => {
@@ -561,6 +645,13 @@ describe('MCP: the tools, as the member', () => {
       expect(stale.isError).toBe(true);
       expect(textOf(stale)).toContain('先に保存されました');
       expect(jsonOf(await client.callTool({ name: 'mail_list_drafts' })).drafts).toHaveLength(2);
+      // What the member wrote on the screen is not the assistant's to list, read or rewrite.
+      const own = await call('POST', '/api/mail/drafts', { cookie: session, body: { content: { mailboxId: 'contact', to: OUTSIDE, cc: '', bcc: '', replyTo: '', subject: '自分で書いた下書き', body: '本文', replyDue: '', dueSentence: false, note: '', clientToken: randomBytes(16).toString('hex'), attachments: [] } } });
+      expect(own.status).toBe(201);
+      expect(jsonOf(await client.callTool({ name: 'mail_list_drafts' })).drafts.map((x: { subject: string }) => x.subject)).not.toContain('自分で書いた下書き');
+      expect((await client.callTool({ name: 'mail_get_draft', arguments: { draftId: own.json.id } })).isError).toBe(true);
+      expect((await client.callTool({ name: 'mail_update_draft', arguments: { draftId: own.json.id, expectedVersion: 1, to: 'someone@elsewhere.example' } })).isError).toBe(true);
+      expect((await call('GET', `/api/mail/drafts/${own.json.id}`, { cookie: session })).json.content.to).toBe(OUTSIDE);
       // A From the member cannot write from.
       const wrongFrom = await client.callTool({ name: 'mail_create_draft', arguments: { body: 'x', mailboxId: 'adm' } });
       expect(wrongFrom.isError).toBe(true);
@@ -582,6 +673,44 @@ describe('MCP: the tools, as the member', () => {
       await client.close();
     });
   }
+
+  it('creates and updates tasks through the Task service itself, and a call sent again makes no second task', async () => {
+    const service = await TaskService.open({ store: new MemoryStore(), faults: new FaultInjector() });
+    await build({ tasks: { client: new InProcessTaskBackend(service), bridge: { taskUserFor: () => 'user-member-a1', taskUsers: () => ['user-member-a1'] }, links: new TaskLinkStore(emptyLinkState(), null) } });
+    const { session } = await people();
+    const client = await mcpClient((await connect(session, ['tasks:read', 'tasks:write'])).access_token);
+    const context = jsonOf(await client.callTool({ name: 'tasks_context' }));
+    expect(context.self.id).toBe('user-member-a1');
+    expect(context.workspaces.map((w: { workspaceId: string; role: string }) => [w.workspaceId, w.role])).toEqual(expect.arrayContaining([['ws-planning', 'editor'], ['ws-publicity', 'viewer']]));
+    // This Task service has no list of every department: each workspace in turn.
+    const before = jsonOf(await client.callTool({ name: 'tasks_list', arguments: { status: ['unconfirmed', 'todo', 'in_progress', 'blocked', 'done'], limit: 200 } }));
+    expect(before.total).toBeGreaterThan(0);
+    const members = jsonOf(await client.callTool({ name: 'tasks_list_members', arguments: { workspaceId: 'ws-planning' } }));
+    expect(members.map((m: { id: string }) => m.id)).toContain('user-member-a2');
+
+    const input = { workspaceId: 'ws-planning', title: '合成：会場の下見の日程を決める', description: '候補日を 3 つ出す', assigneeId: 'user-member-a2', deadline: '2027-01-15', requirements: { purpose: '下見の日を決める' } };
+    const made = jsonOf(await client.callTool({ name: 'tasks_create', arguments: input }));
+    expect(made.task).toMatchObject({ title: input.title, description: input.description, deadline: '2027-01-15', assignee: { id: 'user-member-a2' }, version: 1, createdBy: expect.any(String) });
+    // The same call again (an answer lost on the way): the task made before, not a second one.
+    const again = jsonOf(await client.callTool({ name: 'tasks_create', arguments: input }));
+    expect(again.task.id).toBe(made.task.id);
+    expect(jsonOf(await client.callTool({ name: 'tasks_list', arguments: { query: '会場の下見の日程' } })).total).toBe(1);
+    // Ten minutes later it is a new request.
+    ctx.clock.now += 10 * 60_000;
+    expect(jsonOf(await client.callTool({ name: 'tasks_create', arguments: input })).task.id).not.toBe(made.task.id);
+
+    const updated = jsonOf(await client.callTool({ name: 'tasks_update', arguments: { taskId: made.task.id, expectedVersion: 1, status: 'in_progress', deadline: null, requirements: { deliverable: '日程の案' } } }));
+    expect(updated.task).toMatchObject({ status: 'in_progress', deadline: null, version: 2, requirements: { purpose: '下見の日を決める', deliverable: '日程の案' } });
+    const read = jsonOf(await client.callTool({ name: 'tasks_get', arguments: { taskId: made.task.id } }));
+    expect(read.task.version).toBe(2);
+    expect(read.history.map((h: { action: string }) => h.action)).toEqual(['updated', 'created']);
+    // The Task service's own refusals reach the assistant as words: an old version, a workspace the member only reads,
+    // a person who is not a member.
+    const stale = await client.callTool({ name: 'tasks_update', arguments: { taskId: made.task.id, expectedVersion: 1, title: 'x' } });
+    expect(stale.isError).toBe(true);
+    expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-publicity', title: '閲覧だけの部署に作る' } })).isError).toBe(true);
+    expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-planning', title: '知らない人を担当に', assigneeId: 'user-nobody' } })).isError).toBe(true);
+  });
 
   it('gives only the tools of the parts the member allowed', async () => {
     const { session } = await withMail();

@@ -105,7 +105,7 @@ export function McpConnectionsPanel({ onAvailable }: { onAvailable?: (ok: boolea
                 <li>
                   Claude Code：<code>claude mcp add --transport http iyakusai {d.endpoint}</code> を実行し、Claude Code の中で <code>/mcp</code> から認証します。
                 </li>
-                <li>claude.ai（Web・デスクトップ・モバイル）：設定 › コネクタ ›「カスタムコネクタを追加」に、この URL を入力します。</li>
+                <li>そのほかの AI（claude.ai など）：MCP サーバー（カスタムコネクタ）を追加する画面に、この URL を入力します。接続できる AI は、委員会が認めたものだけです。</li>
               </ul>
               <p className="hint">接続するときに統合システムの同意の画面が開き、パスワードと 2段階認証を確認します。</p>
             </div>

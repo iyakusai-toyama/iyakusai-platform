@@ -68,6 +68,12 @@ const hostOf = (clientId: string) => {
   }
 };
 
+/** A host name fit for a log line: a URL's host when it looks like one, else nothing of what was sent. */
+const safeHost = (clientId: string): string => {
+  const host = clientId.length <= 512 ? hostOf(clientId) : '';
+  return /^[a-z0-9.-]{1,253}$/.test(host) ? host : '不明';
+};
+
 export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
   const rt = d.runtime;
   const now = d.now ?? Date.now;
@@ -155,7 +161,12 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (!authorizeLimiter.allow(d.clientKey(request))) return reply.redirect(`${MCP_CONSENT_PATH}#error=busy`, 302);
     const outcome = await authorization.authorize((request.query ?? {}) as Record<string, unknown>, d.clientKey(request));
-    if (outcome.kind === 'error_page') return reply.redirect(`${MCP_CONSENT_PATH}#error=${outcome.reason}`, 302);
+    if (outcome.kind === 'error_page') {
+      // One line to look at when "my assistant cannot connect": why, and the host that asked (never the whole URL or a name).
+      const asked = (request.query as { client_id?: unknown } | null)?.client_id;
+      console.warn(`AI の接続を受け付けませんでした（${outcome.reason}・接続元 ${typeof asked === 'string' ? safeHost(asked) : '不明'}）`);
+      return reply.redirect(`${MCP_CONSENT_PATH}#error=${outcome.reason}`, 302);
+    }
     if (outcome.kind === 'redirect') return reply.redirect(outcome.url, 302);
     reply.setCookie(MCP_REQUEST_COOKIE, outcome.binding, { ...COOKIE, maxAge: 600 });
     return reply.redirect(`${MCP_CONSENT_PATH}#${outcome.requestId}`, 302);

@@ -9,9 +9,11 @@ import { writeFileDurable } from '../durable-file.js';
 // digests of its access and refresh tokens. The tokens themselves are never kept: they are 32 random bytes, so a
 // SHA-256 digest is enough to find a record and nothing to guess from.
 //
-// - An access token lasts `accessTokenMinutes`; the refresh token is replaced at every use (rotation). The token it
-//   replaced still works for REFRESH_GRACE_MS (an answer that never arrived is asked again); after that, a replaced
-//   token coming back ends the whole connection (it was copied).
+// - An access token lasts `accessTokenMinutes`; a refresh token is replaced at every use (rotation), and the access
+//   tokens given before stay good until their own end. A replaced refresh token still works for REFRESH_GRACE_MS, and
+//   what it gives then stands beside what its first use gave: an answer that never arrived is asked again, and two
+//   programs of one assistant sharing the stored tokens (two windows of a command-line client) may both renew. After
+//   the grace, a replaced token coming back ends the whole connection (it was copied).
 // - A connection ends `connectionDays` after it was made, whatever its use: the member signs the assistant in again.
 // - Written at each change, and for the last use at most every USE_RECORD_MS.
 
@@ -37,14 +39,14 @@ export interface McpConnection {
   createdAt: number;
   expiresAt: number;
   lastUsedAt: number | null;
-  accessHash: string;
-  accessExpiresAt: number;
-  refreshHash: string;
-  /** The refresh token replaced last, still accepted until `previousRefreshUntil`. */
-  previousRefreshHash: string | null;
-  previousRefreshUntil: number | null;
+  /** Access tokens that have not ended (digests), oldest first. */
+  access: { hash: string; expiresAt: number }[];
+  /** Refresh tokens in use (digests), oldest first: more than one after a renewal within the grace. */
+  refresh: string[];
+  /** Refresh tokens replaced, still accepted until `until`. */
+  replaced: { hash: string; until: number }[];
   /** Refresh tokens replaced before that (digests, newest last): one of them coming back ends the connection. */
-  spentRefreshHashes: string[];
+  spent: string[];
 }
 
 interface ConnectionsState {
@@ -63,7 +65,10 @@ export interface IssuedTokens {
 const digest = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
 const newToken = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const SPENT_MAX = 8;
+const SPENT_MAX = 16;
+/** Tokens of one connection in use at a time: the oldest give way (they are then unknown, not a reason to end it). */
+const LIVE_ACCESS_MAX = 8;
+const LIVE_REFRESH_MAX = 4;
 
 function parseConnection(raw: unknown): McpConnection | null {
   if (!isObject(raw)) return null;
@@ -73,15 +78,15 @@ function parseConnection(raw: unknown): McpConnection | null {
   const discordUserId = text('discordUserId');
   const clientId = text('clientId');
   const clientName = text('clientName');
-  const accessHash = text('accessHash');
-  const refreshHash = text('refreshHash');
   const accountVersion = num('accountVersion');
   const createdAt = num('createdAt');
   const expiresAt = num('expiresAt');
-  const accessExpiresAt = num('accessExpiresAt');
   const scopes = Array.isArray(raw.scopes) ? raw.scopes.filter(isMcpScope) : null;
-  if (!id || !CONNECTION_ID.test(id) || !discordUserId || !clientId || clientName === null || !accessHash || !refreshHash) return null;
-  if (accountVersion === null || createdAt === null || expiresAt === null || accessExpiresAt === null || !scopes || scopes.length === 0) return null;
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((h): h is string => typeof h === 'string') : []);
+  const timed = <K extends string>(v: unknown, key: K): ({ hash: string } & Record<K, number>)[] =>
+    Array.isArray(v) ? v.filter((e): e is { hash: string } & Record<K, number> => isObject(e) && typeof e.hash === 'string' && typeof e[key] === 'number') : [];
+  if (!id || !CONNECTION_ID.test(id) || !discordUserId || !clientId || clientName === null) return null;
+  if (accountVersion === null || createdAt === null || expiresAt === null || !scopes || scopes.length === 0) return null;
   return {
     id,
     discordUserId,
@@ -92,12 +97,10 @@ function parseConnection(raw: unknown): McpConnection | null {
     createdAt,
     expiresAt,
     lastUsedAt: num('lastUsedAt'),
-    accessHash,
-    accessExpiresAt,
-    refreshHash,
-    previousRefreshHash: text('previousRefreshHash'),
-    previousRefreshUntil: num('previousRefreshUntil'),
-    spentRefreshHashes: Array.isArray(raw.spentRefreshHashes) ? raw.spentRefreshHashes.filter((h): h is string => typeof h === 'string').slice(-SPENT_MAX) : [],
+    access: timed(raw.access, 'expiresAt').map((a) => ({ hash: a.hash, expiresAt: a.expiresAt })),
+    refresh: strings(raw.refresh),
+    replaced: timed(raw.replaced, 'until').map((r) => ({ hash: r.hash, until: r.until })),
+    spent: strings(raw.spent).slice(-SPENT_MAX),
   };
 }
 
@@ -141,17 +144,21 @@ export class McpConnections {
     this.byAccess.clear();
     this.byRefresh.clear();
     for (const c of this.connections) {
-      this.byAccess.set(c.accessHash, c);
-      this.byRefresh.set(c.refreshHash, c);
-      if (c.previousRefreshHash) this.byRefresh.set(c.previousRefreshHash, c);
-      for (const h of c.spentRefreshHashes) this.byRefresh.set(h, c);
+      for (const a of c.access) this.byAccess.set(a.hash, c);
+      for (const h of [...c.refresh, ...c.replaced.map((r) => r.hash), ...c.spent]) this.byRefresh.set(h, c);
     }
   }
 
   /** Writes the state (after dropping what ended) and rebuilds the lookups. A failed write throws: nothing is issued. */
   private commit(next: McpConnection[]): void {
     const now = this.now();
-    const alive = next.filter((c) => c.expiresAt > now);
+    const alive = next
+      .filter((c) => c.expiresAt > now)
+      .map((c) => {
+        // What ended leaves; a replaced token past its grace is spent (its return ends the connection).
+        const over = c.replaced.filter((r) => r.until <= now).map((r) => r.hash);
+        return { ...c, access: c.access.filter((a) => a.expiresAt > now).slice(-LIVE_ACCESS_MAX), refresh: c.refresh.slice(-LIVE_REFRESH_MAX), replaced: c.replaced.filter((r) => r.until > now), spent: [...c.spent, ...over].slice(-SPENT_MAX) };
+      });
     if (this.file) {
       if (this.unreadable && existsSync(this.file)) {
         try {
@@ -167,15 +174,16 @@ export class McpConnections {
     this.index();
   }
 
+  /** New tokens of a connection, beside the ones it has. */
   private tokensFor(c: McpConnection): IssuedTokens {
     const now = this.now();
     const accessToken = newToken(ACCESS_PREFIX);
     const refreshToken = newToken(REFRESH_PREFIX);
-    c.accessHash = digest(accessToken);
     // Never past the connection's own end.
-    c.accessExpiresAt = Math.min(now + this.o.accessTokenMinutes * 60_000, c.expiresAt);
-    c.refreshHash = digest(refreshToken);
-    return { connection: c, accessToken, refreshToken, expiresIn: Math.max(1, Math.floor((c.accessExpiresAt - now) / 1000)) };
+    const expiresAt = Math.min(now + this.o.accessTokenMinutes * 60_000, c.expiresAt);
+    c.access = [...c.access, { hash: digest(accessToken), expiresAt }];
+    c.refresh = [...c.refresh, digest(refreshToken)];
+    return { connection: c, accessToken, refreshToken, expiresIn: Math.max(1, Math.floor((expiresAt - now) / 1000)) };
   }
 
   /** A new connection of a member with an assistant, and its first tokens. */
@@ -188,12 +196,10 @@ export class McpConnections {
       createdAt: now,
       expiresAt: now + this.o.connectionDays * 86_400_000,
       lastUsedAt: null,
-      accessHash: '',
-      accessExpiresAt: 0,
-      refreshHash: '',
-      previousRefreshHash: null,
-      previousRefreshUntil: null,
-      spentRefreshHashes: [],
+      access: [],
+      refresh: [],
+      replaced: [],
+      spent: [],
     };
     const issued = this.tokensFor(connection);
     // The member's oldest connections make room.
@@ -204,11 +210,13 @@ export class McpConnections {
   }
 
   /** The connection of an access token that still works, or null. Never throws for a token of another shape. */
-  byAccessToken(token: string): McpConnection | null {
+  byAccessToken(token: string): (McpConnection & { accessExpiresAt: number }) | null {
     if (!TOKEN.test(token) || !token.startsWith(ACCESS_PREFIX)) return null;
-    const c = this.byAccess.get(digest(token));
+    const hash = digest(token);
+    const c = this.byAccess.get(hash);
     const now = this.now();
-    return c && c.accessExpiresAt > now && c.expiresAt > now ? { ...c } : null;
+    const entry = c?.access.find((a) => a.hash === hash);
+    return c && entry && entry.expiresAt > now && c.expiresAt > now ? { ...c, accessExpiresAt: entry.expiresAt } : null;
   }
 
   /**
@@ -221,22 +229,15 @@ export class McpConnections {
     const found = this.byRefresh.get(hash);
     const now = this.now();
     if (!found || found.expiresAt <= now || found.clientId !== clientId) return 'invalid';
-    const current = found.refreshHash === hash;
-    const inGrace = found.previousRefreshHash === hash && (found.previousRefreshUntil ?? 0) > now;
+    const current = found.refresh.includes(hash);
+    const inGrace = found.replaced.some((r) => r.hash === hash && r.until > now);
     if (!current && !inGrace) {
       this.commit(this.connections.filter((c) => c.id !== found.id));
       return 'reused';
     }
-    const next: McpConnection = { ...found, spentRefreshHashes: [...found.spentRefreshHashes] };
-    if (current) {
-      if (found.previousRefreshHash) next.spentRefreshHashes = [...next.spentRefreshHashes, found.previousRefreshHash].slice(-SPENT_MAX);
-      next.previousRefreshHash = found.refreshHash;
-      next.previousRefreshUntil = now + REFRESH_GRACE_MS;
-    } else {
-      // The replaced token within its grace: the answer of its first use never arrived. The token that answer carried is
-      // spent unseen, and the grace is not started again.
-      next.spentRefreshHashes = [...next.spentRefreshHashes, found.refreshHash].slice(-SPENT_MAX);
-    }
+    const next: McpConnection = { ...found, access: [...found.access], refresh: found.refresh.filter((h) => h !== hash), replaced: [...found.replaced], spent: [...found.spent] };
+    // In use: replaced now, with a grace. Within its grace already: what its first use gave stays as it is.
+    if (current) next.replaced.push({ hash, until: now + REFRESH_GRACE_MS });
     const issued = this.tokensFor(next);
     this.commit(this.connections.map((c) => (c.id === next.id ? next : c)));
     return issued;

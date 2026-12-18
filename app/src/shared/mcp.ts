@@ -11,7 +11,7 @@ export const isMcpScope = (v: unknown): v is McpScope => (MCP_SCOPES as readonly
 /** What each scope lets the assistant do, as the consent page says it. */
 export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'mail:read': 'メールを読む（受信箱の一覧・スレッドの本文・検索）',
-  'mail:draft': 'メールの下書きを作る・書き直す（送信はできません）',
+  'mail:draft': 'メールの下書きを作る・AI が作った下書きを書き直す（送信はできません）',
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
 };

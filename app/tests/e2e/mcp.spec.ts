@@ -185,7 +185,7 @@ test.describe('the settings', () => {
     await expect(page.getByTestId('settings-section-mcp')).toBeVisible();
     await expect(panel.getByTestId('mcp-endpoint')).toHaveText('https://app.example.invalid/mcp');
     await expect(panel).toContainText('claude mcp add --transport http iyakusai https://app.example.invalid/mcp');
-    await expect(panel).toContainText('カスタムコネクタを追加');
+    await expect(panel).toContainText('MCP サーバー（カスタムコネクタ）を追加する画面');
     await expect(panel.getByTestId('mcp-connection-mc_2')).toContainText('まだ使っていません');
     await expect(panel.getByTestId('mcp-connection-mc_1')).not.toContainText('まだ使っていません');
     await expect(panel.getByText('全員の接続')).toHaveCount(0);

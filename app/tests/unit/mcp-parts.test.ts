@@ -212,20 +212,57 @@ describe('the connections of assistants', () => {
     expect(store.list()).toEqual([]);
   });
 
-  it('replaces the refresh token at every use and ends the connection when a replaced one comes back', () => {
+  it('replaces the refresh token at every use; the access token before it stays good until its own end', () => {
     const store = McpConnections.memory(options());
     const a = store.create(input());
+    now += 10 * 60_000;
     const b = store.refresh(a.refreshToken, ID) as { refreshToken: string; accessToken: string };
+    expect(store.byAccessToken(b.accessToken)).not.toBeNull();
+    expect(store.byAccessToken(a.accessToken)?.accessExpiresAt).toBe(now + 50 * 60_000);
+    now += 50 * 60_000;
     expect(store.byAccessToken(a.accessToken)).toBeNull();
     expect(store.byAccessToken(b.accessToken)).not.toBeNull();
     // Another client's ID.
     expect(store.refresh(b.refreshToken, 'https://assistant.example.invalid/oauth/other.json')).toBe('invalid');
-    const c = store.refresh(b.refreshToken, ID) as { refreshToken: string };
-    now += REFRESH_GRACE_MS + 1;
-    // b was replaced and its grace is over; a was replaced before that.
+    // a's refresh token was replaced an hour ago: it ends the connection.
     expect(store.refresh(a.refreshToken, ID)).toBe('reused');
     expect(store.list()).toEqual([]);
-    expect(store.refresh(c.refreshToken, ID)).toBe('invalid');
+    expect(store.refresh(b.refreshToken, ID)).toBe('invalid');
+    expect(store.byAccessToken(b.accessToken)).toBeNull();
+  });
+
+  it('lets two windows of one assistant renew from the same stored token within the grace, and both go on', () => {
+    const store = McpConnections.memory(options());
+    const start = store.create(input());
+    // Window A renews; window B, holding the same stored token, renews within the grace.
+    const a1 = store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string };
+    now += REFRESH_GRACE_MS - 1;
+    const b1 = store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string };
+    expect(a1).not.toBe('reused');
+    expect(b1).not.toBe('reused');
+    expect(store.byAccessToken(a1.accessToken)).not.toBeNull();
+    expect(store.byAccessToken(b1.accessToken)).not.toBeNull();
+    // Later each renews from its own token: neither ends the connection.
+    now += 30 * 60_000;
+    const a2 = store.refresh(a1.refreshToken, ID) as { refreshToken: string };
+    const b2 = store.refresh(b1.refreshToken, ID) as { refreshToken: string };
+    expect(typeof a2).toBe('object');
+    expect(typeof b2).toBe('object');
+    expect(store.list()).toHaveLength(1);
+    // The token both started from is long replaced: its return ends the connection for both.
+    expect(store.refresh(start.refreshToken, ID)).toBe('reused');
+    expect(store.refresh(a2.refreshToken, ID)).toBe('invalid');
+    expect(store.refresh(b2.refreshToken, ID)).toBe('invalid');
+  });
+
+  it('keeps few tokens of one connection in use: the oldest become unknown, not a reason to end it', () => {
+    const store = McpConnections.memory(options());
+    const start = store.create(input());
+    const siblings = Array.from({ length: 6 }, () => store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string });
+    expect(siblings.every((s) => typeof s === 'object')).toBe(true);
+    expect(store.refresh(siblings[0]!.refreshToken, ID)).toBe('invalid');
+    expect(store.list()).toHaveLength(1);
+    expect(typeof store.refresh(siblings[5]!.refreshToken, ID)).toBe('object');
   });
 
   it('keeps ten connections a member, lists the newest first, and ends them by ID, by token and by account', () => {

@@ -385,7 +385,7 @@ export class McpAuthorization {
   }
 
   /** The connection of a Bearer access token, or null. */
-  verify(accessToken: string): McpConnection | null {
+  verify(accessToken: string): (McpConnection & { accessExpiresAt: number }) | null {
     return this.o.connections.byAccessToken(accessToken);
   }
 }
