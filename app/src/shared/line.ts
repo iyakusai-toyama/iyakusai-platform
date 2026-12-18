@@ -64,6 +64,8 @@ export interface InboxResponse {
   counts: { email: number; line: number };
   /** LINE is configured for this server (not a statement about the viewer's access). */
   lineEnabled: boolean;
+  /** With hide=not_needed (2026-12-19): mail threads left out because all their messages are 対応不要 (LINE is never hidden). */
+  hiddenNotNeeded?: number;
 }
 
 export type LineMessageContent =

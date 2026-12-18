@@ -94,6 +94,8 @@ export interface ListFilter {
   mailboxIds: string[];
   terms: string[];
   status?: HandlingStatus;
+  /** Leaves out the messages marked 対応不要 (2026-12-19): a thread whose messages are all 対応不要 is not listed. */
+  hideNotNeeded?: boolean;
   label?: string;
   /** A user ID, or 'none' for no assignee. */
   assignee?: string;
@@ -424,6 +426,7 @@ export class MailboxStore {
         parts.push(`${alias}.status = ?`);
         params.push(f.status);
       }
+      if (f.hideNotNeeded) parts.push(`${alias}.status <> 'not_needed'`);
       if (f.label) {
         parts.push(`EXISTS (SELECT 1 FROM json_each(${alias}.labels_json) j WHERE j.value = ?)`);
         params.push(f.label);
@@ -449,11 +452,16 @@ export class MailboxStore {
   }
 
   /** Threads with a matching message, newest activity first (or the nearest deadline first, with sort 'due'). */
+  /** Threads with a message that matches the filter. */
+  threadCount(f: ListFilter): number {
+    const counted = this.scope('m', f, true);
+    return Number((this.db.prepare(`SELECT count(DISTINCT m.thread_id) AS n FROM messages m WHERE ${counted.sql}`).get(...counted.params) as { n: number }).n);
+  }
+
   threadPage(f: ListFilter, limit: number, offset: number): { total: number; threads: { thread_id: string; latest: string }[] } {
     const all = this.scope('m', f, false);
     const match = this.scope('m2', f, true);
-    const counted = this.scope('m', f, true);
-    const total = Number((this.db.prepare(`SELECT count(DISTINCT m.thread_id) AS n FROM messages m WHERE ${counted.sql}`).get(...counted.params) as { n: number }).n);
+    const total = this.threadCount(f);
     const byDue = f.sort === 'due';
     const threads = this.db
       .prepare(

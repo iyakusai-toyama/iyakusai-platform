@@ -250,6 +250,7 @@ const threadQuery = z.strictObject({
   mailboxId: shortId.optional(),
   q: z.string().max(LIMITS.queryMaxLength).optional(),
   status: z.enum(HANDLING_STATUSES).optional(),
+  hide: z.enum(['not_needed']).optional(),
   label: z.string().min(1).max(LIMITS.labelMaxLength).optional(),
   assignee: shortId.optional(),
   ...dueQuery,
@@ -273,6 +274,8 @@ const inboxQuery = z
     lineAccountId: shortId.optional(),
     q: z.string().max(LIMITS.queryMaxLength).optional(),
     status: z.enum(HANDLING_STATUSES).optional(),
+    // 対応不要 out of the mail list (2026-12-19), as in the committee mailbox (mailbox/routes.ts).
+    hide: z.enum(['not_needed']).optional(),
     label: z.string().min(1).max(LIMITS.labelMaxLength).optional(),
     assignee: shortId.optional(),
     ...dueQuery,

@@ -26,6 +26,11 @@ interface Filters {
 export type InboxFilter = 'unhandled' | 'mine';
 
 const EMPTY: Filters = { q: '', source: '', status: '', label: '', assignee: '', due: '', sort: '' };
+// 対応状況「対応不要以外」(2026-12-19): the mail list opens with it, so mail marked 対応不要 stays out of the way.
+// It is sent as hide=not_needed, not as a status. LINE keeps 「すべて」: a LINE conversation's status does not
+// go back to 未対応 when a new message comes, so hiding it could hide a message nobody has read.
+const EXCEPT_NOT_NEEDED = 'except_not_needed';
+const MAIL_DEFAULT: Filters = { ...EMPTY, status: EXCEPT_NOT_NEEDED };
 // The chosen page size is remembered on this device only; storage may be blocked (private windows).
 const PAGE_SIZE_KEY = 'iyakusai-mail-page-size';
 // Without a remembered choice the list shows 20 rows: with one-line rows that fills a PC screen.
@@ -41,10 +46,10 @@ function savedPageSize(): number {
   return DEFAULT_PAGE_SIZE;
 }
 
-function initialFilters(filter: InboxFilter | null | undefined): Filters {
-  if (filter === 'unhandled') return { ...EMPTY, status: 'unhandled' };
-  if (filter === 'mine') return { ...EMPTY, assignee: 'me' };
-  return EMPTY;
+function initialFilters(filter: InboxFilter | null | undefined, defaults: Filters): Filters {
+  if (filter === 'unhandled') return { ...defaults, status: 'unhandled' };
+  if (filter === 'mine') return { ...defaults, assignee: 'me' };
+  return defaults;
 }
 
 const TARGET_LABEL = { user: '1:1', group: 'グループ', room: 'トークルーム', legacy_chat: '旧履歴' } as const;
@@ -180,8 +185,9 @@ export function ThreadList(props: {
   onChanged?: () => void;
 }) {
   const { mailboxId, lineAccountId, source, refresh } = props;
-  const [draft, setDraft] = useState<Filters>(() => initialFilters(props.initialFilter));
-  const [applied, setApplied] = useState<Filters>(() => initialFilters(props.initialFilter));
+  const defaults = source === 'email' ? MAIL_DEFAULT : EMPTY;
+  const [draft, setDraft] = useState<Filters>(() => initialFilters(props.initialFilter, defaults));
+  const [applied, setApplied] = useState<Filters>(() => initialFilters(props.initialFilter, defaults));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(savedPageSize);
   const [formError, setFormError] = useState<string | null>(null);
@@ -202,7 +208,10 @@ export function ThreadList(props: {
       const params = scope();
       params.set('page', String(page));
       params.set('pageSize', String(pageSize));
-      for (const [key, value] of Object.entries(applied)) if (value) params.set(key, value);
+      for (const [key, value] of Object.entries(applied)) {
+        if (key === 'status' && value === EXCEPT_NOT_NEEDED) params.set('hide', 'not_needed');
+        else if (value) params.set(key, value);
+      }
       return api<InboxResponse>('GET', `/api/inbox?${params.toString()}`, undefined, signal);
     },
     [scope, applied, page, pageSize, refresh],
@@ -261,8 +270,8 @@ export function ThreadList(props: {
   }
 
   function clear() {
-    setDraft(EMPTY);
-    setApplied(EMPTY);
+    setDraft(defaults);
+    setApplied(defaults);
     setPage(1);
     setFormError(null);
     props.onFiltersChanged?.();
@@ -270,7 +279,9 @@ export function ThreadList(props: {
 
   const data = threads.data;
   // The sort is not a condition: a list sorted only by the nearest deadline with no match says nothing is found, not "clear the conditions".
-  const filtered = Object.entries(applied).some(([key, value]) => key !== 'sort' && Boolean(value));
+  // Measured from the tab's own default: the mail list's 「対応不要以外」 is where it starts, not a condition to clear.
+  const filtered = Object.entries(applied).some(([key, value]) => key !== 'sort' && value !== defaults[key as keyof Filters]);
+  const hiddenNotNeeded = applied.status === EXCEPT_NOT_NEEDED ? (data?.hiddenNotNeeded ?? 0) : 0;
   const title = mailboxId || lineAccountId ? (props.mailboxName ?? (lineAccountId ? 'LINE アカウント' : '受信箱')) : (props.allTitle ?? 'すべての許可された受信箱');
   const showSource = data?.lineEnabled === true && !mailboxId && !lineAccountId && !source;
   const lineOnly = source === 'line' || !!lineAccountId;
@@ -315,6 +326,7 @@ export function ThreadList(props: {
             対応状況
             <select aria-label="対応状況" value={draft.status} onChange={(e) => choose('status', e.target.value)}>
               <option value="">すべて</option>
+              {source === 'email' && <option value={EXCEPT_NOT_NEEDED}>対応不要以外</option>}
               {HANDLING_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {STATUS_LABELS[s]}
@@ -386,6 +398,14 @@ export function ThreadList(props: {
               </select>
             </label>
           </div>
+          {hiddenNotNeeded > 0 && (
+            <p className="hint" data-testid="hidden-not-needed">
+              対応不要のスレッド {hiddenNotNeeded} 件は表示していません。{' '}
+              <button type="button" className="link-button" onClick={() => choose('status', '')}>
+                表示する
+              </button>
+            </p>
+          )}
           {showSource && data.counts.line > 0 && (
             <p className="hint" data-testid="source-counts">
               内訳: メール {data.counts.email} 件 ／ LINE {data.counts.line} 件

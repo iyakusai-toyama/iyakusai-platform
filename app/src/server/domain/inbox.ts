@@ -16,6 +16,8 @@ export interface InboxQuery {
   lineAccountId?: string;
   q?: string;
   status?: HandlingStatus;
+  /** Mail only (2026-12-19): LINE conversations are never hidden. */
+  hide?: 'not_needed';
   label?: string;
   assignee?: string;
   due?: 'awaiting' | 'overdue';
@@ -30,10 +32,14 @@ const idOf = (item: InboxItem) => (item.source === 'email' ? item.threadId : ite
 export function listInbox(mail: AppState, line: LineState | null, user: User, query: InboxQuery, unread?: UnreadPlaces | null): InboxResponse {
   if (query.lineAccountId !== undefined && !line) throw notFound();
   const filters = { q: query.q, status: query.status, label: query.label, assignee: query.assignee };
-  const email: InboxItem[] =
-    query.source !== 'line' && query.lineAccountId === undefined
-      ? collectThreadItems(mail, user, { ...filters, mailboxId: query.mailboxId, due: query.due }).map((t) => ({ source: 'email' as const, ...t }))
-      : [];
+  const withMail = query.source !== 'line' && query.lineAccountId === undefined;
+  const email: InboxItem[] = withMail
+    ? collectThreadItems(mail, user, { ...filters, hide: query.hide, mailboxId: query.mailboxId, due: query.due }).map((t) => ({ source: 'email' as const, ...t }))
+    : [];
+  const hidden =
+    query.hide === 'not_needed'
+      ? { hiddenNotNeeded: withMail ? collectThreadItems(mail, user, { ...filters, mailboxId: query.mailboxId, due: query.due }).length - email.length : 0 }
+      : {};
   // Deadlines are mail only: a deadline filter or order leaves the LINE conversations out (as in the committee mailbox).
   const lineItems: InboxItem[] =
     line && query.source !== 'email' && query.mailboxId === undefined && query.due === undefined && query.sort !== 'due'
@@ -48,6 +54,7 @@ export function listInbox(mail: AppState, line: LineState | null, user: User, qu
     pageSize: query.pageSize,
     counts: { email: email.length, line: lineItems.length },
     lineEnabled: line !== null,
+    ...hidden,
   };
 }
 

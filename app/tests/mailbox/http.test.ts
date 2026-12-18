@@ -330,6 +330,34 @@ describe('reading and handling mail', () => {
     expect(mail.grants()).toEqual([]);
   });
 
+  it('hides threads that are all 対応不要 when asked, says how many, and shows a thread again when new mail comes (2026-12-19)', async () => {
+    const member = await signIn(MEMBER, '21000002');
+    await put(rawMail({ messageId: 'h1@partner.example', to: SPONSOR, subject: '営業のご案内' }));
+    await put(rawMail({ messageId: 'h2@partner.example', to: SPONSOR, subject: '見積の件' }));
+    const threadOf = async (subject: string) =>
+      (await call('GET', `/api/inbox?q=${encodeURIComponent(subject)}`, { cookie: member.cookie })).json.items[0].threadId as string;
+    const sales = await threadOf('営業のご案内');
+    expect((await call('PATCH', `/api/threads/${sales}/status`, { cookie: member.cookie, body: { status: 'not_needed' } })).status).toBe(200);
+
+    // Without hide nothing changes (MCP and the Bot call the list without it).
+    const plain = (await call('GET', '/api/inbox', { cookie: member.cookie })).json;
+    expect(plain.total).toBe(2);
+    expect(plain).not.toHaveProperty('hiddenNotNeeded');
+    const hidden = (await call('GET', '/api/inbox?hide=not_needed', { cookie: member.cookie })).json;
+    expect(hidden).toMatchObject({ total: 1, hiddenNotNeeded: 1 });
+    expect(hidden.items.map((t: { subject: string }) => t.subject)).toEqual(['見積の件']);
+    // The other conditions still apply, and the count is of the threads those conditions would have shown.
+    expect((await call('GET', `/api/inbox?hide=not_needed&q=${encodeURIComponent('見積')}`, { cookie: member.cookie })).json).toMatchObject({ total: 1, hiddenNotNeeded: 0 });
+    expect((await call('GET', '/api/threads?hide=not_needed', { cookie: member.cookie })).json).toMatchObject({ total: 1, hiddenNotNeeded: 1 });
+    expect((await call('GET', '/api/inbox?hide=done', { cookie: member.cookie })).status).toBe(400);
+
+    // A reply arrives as 未対応: the thread has a message that is not 対応不要, so it is listed again.
+    await put(rawMail({ messageId: 'h3@partner.example', to: SPONSOR, subject: 'Re: 営業のご案内', inReplyTo: 'h1@partner.example', references: ['h1@partner.example'] }));
+    const again = (await call('GET', '/api/inbox?hide=not_needed', { cookie: member.cookie })).json;
+    expect(again).toMatchObject({ total: 2, hiddenNotNeeded: 0 });
+    expect(again.items.find((t: { threadId: string }) => t.threadId === sales)).toMatchObject({ receiptCount: 2, statuses: ['not_needed', 'unhandled'] });
+  });
+
   it('rejects unknown accounts, invalid labels and notes without a grant, without partial changes', async () => {
     const member = await signIn(MEMBER, '21000002');
     await put(rawMail({ to: CONTACT }));
