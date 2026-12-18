@@ -45,7 +45,8 @@ export function clientIdUrl(clientId: string, allowed: readonly string[]): URL |
     return null;
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || url.search) return null;
-  if (url.pathname === '/' || url.pathname.split('/').some((s) => s === '.' || s === '..')) return null;
+  // No escapes at all: what a host makes of "%2e%2e" or "%2f" is its own business, and a listed path must stay a path.
+  if (url.pathname === '/' || clientId.includes('%') || url.pathname.slice(1).split('/').some((s) => s === '.' || s === '..' || s === '')) return null;
   // As written: a URL the parser had to change (case, escapes) is not the document's own name.
   if (url.href !== clientId) return null;
   return allowed.some((entry) => (entry.endsWith('/') ? clientId.startsWith(entry) && clientId.length > entry.length : clientId === entry)) ? url : null;

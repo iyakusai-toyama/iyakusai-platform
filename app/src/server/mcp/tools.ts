@@ -542,6 +542,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       const message = typeof said === 'string' ? said : '会計を読めませんでした。';
       throw new DomainError(res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : 'validation', res.status === 403 ? `${message}（会計の「見る」権限が要ります。自分の立替精算は books_list_claims で読めます。）` : message);
     };
+    // Every answer is written out field by field: what a screen's view gains later does not reach an assistant by itself.
+    const balanceRow = (b: { accountId: string; title: string; balanceYen: number }) => ({ accountId: b.accountId, title: b.title, balanceYen: b.balanceYen });
     const txRow = (t: TxView) => ({
       txId: t.id,
       number: t.number,
@@ -596,10 +598,10 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
             to: r.to,
             asOf: r.asOf,
             closedThrough: r.closedThrough,
-            balances: r.balances,
+            balances: r.balances.map(balanceRow),
             balancesTotalYen: r.balancesTotalYen,
-            yearMoney: r.yearMoney,
-            surplus: r.surplus,
+            yearMoney: r.yearMoney.map((m) => ({ accountId: m.accountId, title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, closingYen: m.closingYen })),
+            surplus: { incomeYen: r.surplus.incomeYen, expenseYen: r.surplus.expenseYen, surplusYen: r.surplus.surplusYen },
             categories: r.categories.filter((c) => c.actualYen !== 0).map((c) => ({ categoryId: c.categoryId, title: c.title, kind: c.kind === 'income' ? '収入' : '支出', group: c.group, actualYen: c.actualYen })),
             budget: r.budget.filter((b) => b.budgetYen !== null || b.actualYen !== 0).map((b) => ({ account: b.accountName, kind: b.kind === 'income' ? '収入' : '支出', budgetYen: b.budgetYen, actualYen: b.actualYen, committedYen: b.committedYen, remainingYen: b.remainingYen })),
           };
@@ -614,7 +616,29 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         inputSchema: z.object({ fiscalYear, date: dateOnly.optional().describe('見る日（YYYY-MM-DD。省くと今日）') }),
         annotations: READ_ONLY,
       },
-      async (args) => run('books_balance_sheet', undefined, () => read<LedgerBalanceSheet>('/api/books/ledger/balance-sheet', { fiscalYear: args.fiscalYear, date: args.date })),
+      async (args) =>
+        run('books_balance_sheet', undefined, async () => {
+          const s = await read<LedgerBalanceSheet>('/api/books/ledger/balance-sheet', { fiscalYear: args.fiscalYear, date: args.date });
+          const c = s.check;
+          return {
+            date: s.date,
+            fiscalYear: s.fiscalYear,
+            moneyYen: s.moneyYen,
+            receivableYen: s.receivableYen,
+            prepaidYen: s.prepaidYen,
+            advanceYen: s.advanceYen,
+            assetsYen: s.assetsYen,
+            payableYen: s.payableYen,
+            deferredYen: s.deferredYen,
+            heldYen: s.heldYen,
+            liabilitiesYen: s.liabilitiesYen,
+            netYen: s.netYen,
+            byAccount: s.byAccount.map(balanceRow),
+            byHeld: s.byHeld.map(balanceRow),
+            byAdvance: s.byAdvance.map(balanceRow),
+            check: { fiscalYear: c.fiscalYear, from: c.from, to: c.to, netStartYen: c.netStartYen, netEndYen: c.netEndYen, surplusYen: c.surplusYen, differenceYen: c.differenceYen, openingsAddedYen: c.openingsAddedYen, unexplainedYen: c.unexplainedYen },
+          };
+        }),
     );
 
     server.registerTool(
@@ -639,7 +663,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         run('books_list_transactions', undefined, async () => {
           const r = await read<TxListResponse>('/api/books/ledger/tx', { fiscalYear: args.fiscalYear, q: args.query, kind: args.kind, accountId: args.accountId, categoryId: args.categoryId, department: args.department, minYen: args.minYen, voided: args.includeVoided ? '1' : undefined });
           const limit = args.limit ?? 50;
-          return { fiscalYear: r.fiscalYear, total: r.total, returned: Math.min(limit, r.txs.length), totals: r.totals, closedThrough: r.closedThrough, departments: r.departments, transactions: r.txs.slice(0, limit).map(txRow) };
+          return { fiscalYear: r.fiscalYear, total: r.total, returned: Math.min(limit, r.txs.length), totals: { inYen: r.totals.inYen, outYen: r.totals.outYen, leftOut: r.totals.leftOut }, closedThrough: r.closedThrough, departments: [...r.departments], transactions: r.txs.slice(0, limit).map(txRow) };
         }),
     );
 

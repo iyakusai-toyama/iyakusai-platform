@@ -16,7 +16,9 @@ const ID = 'https://assistant.example.invalid/oauth/client.json';
 
 describe('mcp.json', () => {
   it('fills in the defaults and keeps the scopes in the screens\' order', () => {
-    expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/'] })).toEqual({ clients: ['https://claude.ai/oauth/'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'], connectionDays: 90, accessTokenMinutes: 60 });
+    expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/'] })).toEqual({ clients: ['https://claude.ai/oauth/'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'], connectionDays: 90, accessTokenMinutes: 60 });
+    // 会計 only where the file names it.
+    expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/'], scopes: ['books:read', 'tasks:read'] }).scopes).toEqual(['tasks:read', 'books:read']);
     expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/', 'https://claude.ai/oauth/'], members: ['1000000000000001001'], scopes: ['tasks:write', 'tasks:read'], connectionDays: 30, accessTokenMinutes: 15 })).toEqual({
       clients: ['https://claude.ai/oauth/'],
       members: ['1000000000000001001'],
@@ -95,6 +97,17 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
       'https://assistant.example.invalid/oauth/client.json?x=1',
       'https://assistant.example.invalid/oauth/client.json#f',
       'https://assistant.example.invalid/oauth/../client.json',
+      // Out of the listed path by another spelling: none is read.
+      'https://assistant.example.invalid/oauth/../pages/client.json',
+      'https://assistant.example.invalid/oauth/%2e%2e/pages/client.json',
+      'https://assistant.example.invalid/oauth/%2E%2E/pages/client.json',
+      'https://assistant.example.invalid/oauth/..%2fpages/client.json',
+      'https://assistant.example.invalid/oauth/..%2Fpages%2Fclient.json',
+      'https://assistant.example.invalid/oauth/.%2e/pages/client.json',
+      `https://assistant.example.invalid/oauth/..${String.fromCharCode(92)}pages/client.json`,
+      `https://assistant.example.invalid/oauth${String.fromCharCode(92)}client.json`,
+      'https://assistant.example.invalid/oauth//client.json',
+      'https://assistant.example.invalid/oauth/client%20.json',
       'https://ASSISTANT.example.invalid/oauth/client.json',
       'client',
       '',

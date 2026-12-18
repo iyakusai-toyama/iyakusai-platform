@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { MCP_SCOPES, isMcpScope, type McpScope } from '../../shared/mcp.js';
+import { DEFAULT_MCP_SCOPES, MCP_SCOPES, isMcpScope, type McpScope } from '../../shared/mcp.js';
 import { ConfigError } from '../auth.js';
 import { listedKeys } from '../config-names.js';
 
@@ -14,7 +14,7 @@ import { listedKeys } from '../config-names.js';
 //   the whole URL, or, ending in "/", every document under that path. Never a whole host: a page anyone could put on
 //   the host must not pass for an assistant. Nothing is fetched from any other address.
 // - members (optional): Discord user IDs; when not empty, only these members can connect (a trial before everyone).
-// - scopes (optional): the parts offered; all of them when left out.
+// - scopes (optional): the parts offered. Left out: mail and tasks. 会計 (books:read) is offered only when written here.
 // - connectionDays (optional, 1-365, default 90): how long a connection lasts before the member signs it in again.
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
 
@@ -63,7 +63,7 @@ export function validateMcpConfig(raw: unknown): McpConfig {
   }
   const members = o.members === undefined ? [] : strings('members', o.members, 500);
   if (members.some((m) => !DISCORD_ID.test(m))) throw new ConfigError(`${name} の members は Discord のユーザー ID（数字）の配列にしてください。`);
-  const scopes = o.scopes === undefined ? [...MCP_SCOPES] : strings('scopes', o.scopes, MCP_SCOPES.length);
+  const scopes = o.scopes === undefined ? [...DEFAULT_MCP_SCOPES] : strings('scopes', o.scopes, MCP_SCOPES.length);
   if (scopes.length === 0 || scopes.some((s) => !isMcpScope(s))) throw new ConfigError(`${name} の scopes は次から 1 つ以上にしてください: ${MCP_SCOPES.join('・')}`);
   const whole = (key: string, value: unknown, min: number, max: number, fallback: number): number => {
     if (value === undefined) return fallback;
