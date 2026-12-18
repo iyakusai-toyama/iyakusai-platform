@@ -2,7 +2,7 @@ import { dirname } from 'node:path';
 import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { HANDLING_STATUSES, LIMITS } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, type ThreadListResponse } from '../../shared/api.js';
 import type { InboxResponse } from '../../shared/line.js';
 import { MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED, type MailApprovalMarksResponse, type MailSendOptions, type MailSentResponse, type MailStatusResponse } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
@@ -153,6 +153,8 @@ const filters = {
   mailboxId: shortId.optional(),
   q: z.string().max(LIMITS.queryMaxLength).optional(),
   status: z.enum(HANDLING_STATUSES).optional(),
+  // 対応不要 out of the list (2026-12-19): the mail screen sends it by default; without it nothing is hidden. Mail only.
+  hide: z.enum(['not_needed']).optional(),
   label: z.string().min(1).max(LIMITS.labelMaxLength).optional(),
   assignee: z.string().min(1).max(40).regex(/^[a-z0-9-]+$/).optional(),
   // Deadlines (2026-11-03): threads awaiting a reply or past a deadline; the nearest deadline first.
@@ -161,6 +163,8 @@ const filters = {
 };
 const dueDay = z.string().regex(DUE_DATE_PATTERN);
 const threadQuery = z.strictObject({ ...filters, ...page });
+/** The count of threads hidden as 対応不要, where the mail list was asked to hide them. */
+const hidden = (list: { hiddenNotNeeded?: number }): { hiddenNotNeeded?: number } => (list.hiddenNotNeeded !== undefined ? { hiddenNotNeeded: list.hiddenNotNeeded } : {});
 // 送信箱 (2026-11-23): the From mailbox or members' own addresses, a search, the signed-in person's own, and the ones
 // that may not have gone out.
 const sentQuery = z
@@ -622,16 +626,16 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
         ? collectLineItems(line.store.current, lineNames(), user, { accountId: q.lineAccountId, q: q.q, status: q.status, label: q.label, assignee: q.assignee }, lineReads ? { places: lineReads.placesOf(user.id), since: lineReads.since } : null)
         : [];
     if (lineItems.length === 0) {
-      const list = withMail ? service.listThreads(user, q) : { items: [], total: 0 };
-      return { items: list.items.map((t) => ({ source: 'email' as const, ...t })), total: list.total, page: q.page, pageSize: q.pageSize, counts: { email: list.total, line: 0 }, lineEnabled: !!line };
+      const list: ThreadListResponse | { items: []; total: number; hiddenNotNeeded?: number } = withMail ? service.listThreads(user, q) : { items: [], total: 0 };
+      return { items: list.items.map((t) => ({ source: 'email' as const, ...t })), total: list.total, page: q.page, pageSize: q.pageSize, counts: { email: list.total, line: 0 }, lineEnabled: !!line, ...hidden(list) };
     }
     // Both, newest first: the page is cut from the mail that can reach it (the first page x size threads) and LINE.
     const start = (q.page - 1) * q.pageSize;
-    const mail = withMail ? service.listThreads(user, { ...q, page: 1, pageSize: start + q.pageSize }) : { items: [], total: 0 };
+    const mail: ThreadListResponse | { items: []; total: number; hiddenNotNeeded?: number } = withMail ? service.listThreads(user, { ...q, page: 1, pageSize: start + q.pageSize }) : { items: [], total: 0 };
     const merged: InboxResponse['items'] = [...mail.items.map((t) => ({ source: 'email' as const, ...t })), ...lineItems];
     const latest = (i: InboxResponse['items'][number]) => (i.source === 'email' ? i.latestReceivedAt : i.latestAt);
     merged.sort((a, b) => latest(b).localeCompare(latest(a)));
-    return { items: merged.slice(start, start + q.pageSize), total: mail.total + lineItems.length, page: q.page, pageSize: q.pageSize, counts: { email: mail.total, line: lineItems.length }, lineEnabled: true };
+    return { items: merged.slice(start, start + q.pageSize), total: mail.total + lineItems.length, page: q.page, pageSize: q.pageSize, counts: { email: mail.total, line: lineItems.length }, lineEnabled: true, ...hidden(mail) };
   });
 
   app.get('/api/inbox/labels', async (request) => {

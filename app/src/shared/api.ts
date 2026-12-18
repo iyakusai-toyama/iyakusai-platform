@@ -304,6 +304,8 @@ export interface ThreadListResponse {
   total: number;
   page: number;
   pageSize: number;
+  /** With hide=not_needed (2026-12-19): the threads left out because all their messages are 対応不要. */
+  hiddenNotNeeded?: number;
 }
 
 export interface AttachmentView {

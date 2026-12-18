@@ -140,6 +140,7 @@ test('my own tasks come from the Task service ID in the context; an older server
   await old.close();
 });
 
+// After clearing, the list is back at the mail tab's default 対応状況「対応不要以外」 (2026-12-19), not 「すべて」.
 test('a home link filters the mailbox once: after clearing, another mailbox opens unfiltered', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installWorld(page);
@@ -148,13 +149,13 @@ test('a home link filters the mailbox once: after clearing, another mailbox open
   const status = threadList(page).getByRole('combobox', { name: '対応状況', exact: true });
   await expect(status).toHaveValue('unhandled');
   await threadList(page).getByRole('button', { name: '条件をクリア' }).click();
-  await expect(status).toHaveValue('');
+  await expect(status).toHaveValue('except_not_needed');
   await expect(page).not.toHaveURL(/filter=/);
   await page.getByRole('navigation', { name: '受信箱' }).getByRole('button', { name: /^協賛/ }).click();
   await expect(threadList(page).getByRole('heading', { name: '協賛' })).toBeVisible();
-  await expect(status).toHaveValue('');
+  await expect(status).toHaveValue('except_not_needed');
   await page.reload();
-  await expect(threadList(page).getByRole('combobox', { name: '対応状況', exact: true })).toHaveValue('');
+  await expect(threadList(page).getByRole('combobox', { name: '対応状況', exact: true })).toHaveValue('except_not_needed');
 });
 
 test('tasks: the empty detail pane gives the department at a glance, and its counts filter the list', async ({ page }) => {

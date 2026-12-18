@@ -22,6 +22,8 @@ export interface ThreadQuery {
   mailboxId?: string;
   q?: string;
   status?: HandlingStatus;
+  /** 'not_needed' (2026-12-19): threads whose messages are all 対応不要 are left out, as in the committee mailbox. */
+  hide?: 'not_needed';
   label?: string;
   assignee?: string;
   /** Threads awaiting a reply or past a deadline. The demo state keeps no deadlines, so this matches no thread. */
@@ -79,6 +81,7 @@ function snippetOf(message: Message, terms: string[]): string {
 
 function matches(state: AppState, user: User, receipt: Receipt, query: Omit<ThreadQuery, 'page' | 'pageSize'>, terms: string[]): boolean {
   if (query.status && receipt.triage.status !== query.status) return false;
+  if (query.hide === 'not_needed' && receipt.triage.status === 'not_needed') return false;
   if (query.label && !receipt.triage.labels.includes(query.label)) return false;
   if (query.assignee) {
     const target = query.assignee === 'me' ? user.id : query.assignee;
@@ -99,7 +102,8 @@ export function listThreads(state: AppState, user: User, query: ThreadQuery): Th
   const items = collectThreadItems(state, user, query);
   const total = items.length;
   const start = (query.page - 1) * query.pageSize;
-  return { items: items.slice(start, start + query.pageSize), total, page: query.page, pageSize: query.pageSize };
+  const hidden = query.hide === 'not_needed' ? { hiddenNotNeeded: collectThreadItems(state, user, { ...query, hide: undefined }).length - total } : {};
+  return { items: items.slice(start, start + query.pageSize), total, page: query.page, pageSize: query.pageSize, ...hidden };
 }
 
 /** All matching, permitted thread items in list order (no paging). */

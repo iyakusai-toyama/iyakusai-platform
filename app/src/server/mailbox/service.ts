@@ -30,6 +30,8 @@ export interface ThreadQuery {
   mailboxId?: string;
   q?: string;
   status?: HandlingStatus;
+  /** 'not_needed': threads whose messages are all 対応不要 are left out (2026-12-19, the mail list's default). */
+  hide?: 'not_needed';
   label?: string;
   assignee?: string;
   /** Threads awaiting a reply, or with a deadline passed (2026-11-03). */
@@ -90,6 +92,7 @@ export class MailboxService {
       terms,
       termsSkipSignIn: !user.canManageAccess,
       ...(query.status ? { status: query.status } : {}),
+      ...(query.hide === 'not_needed' ? { hideNotNeeded: true } : {}),
       ...(query.label ? { label: query.label } : {}),
       ...(query.assignee ? { assignee: query.assignee === 'me' ? user.id : query.assignee } : {}),
       ...(query.due ? { due: { kind: query.due, today: this.today() } } : {}),
@@ -195,7 +198,9 @@ export class MailboxService {
         ),
       };
     });
-    return { items, total, page: query.page, pageSize: query.pageSize };
+    // How many threads the same conditions would add without hiding 対応不要, so the list can say they are there.
+    const hiddenNotNeeded = f.hideNotNeeded ? this.store.threadCount({ ...f, hideNotNeeded: false }) - total : undefined;
+    return { items, total, page: query.page, pageSize: query.pageSize, ...(hiddenNotNeeded !== undefined ? { hiddenNotNeeded } : {}) };
   }
 
   /** 送信箱 (2026-11-23): mail the committee sent (sent.ts); `ownerOf` names the member of an own address (設定 › 署名). */
