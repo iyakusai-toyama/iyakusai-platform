@@ -13,7 +13,7 @@ import type { TaskSummaryResponse } from '../../shared/task-summary';
 import { api, ApiFailure, fmtDate, fmtListDate } from '../api';
 import { useLoader } from '../useLoader';
 import { BotSummaryCard } from './bot/BotSummaryCard';
-import { isBotDisabled } from './bot/BotView';
+import { isBotDisabled } from './bot/botSections';
 import { LoadStatus } from './LoadStatus';
 import { MailDueCard } from './MailDueCard';
 import { TaskSummaryCard } from './tasks/TaskSummaryCard';
@@ -43,6 +43,8 @@ const UNHANDLED_ROWS = 5;
 export function HomeView({
   rental,
   tasks,
+  taskBound: taskBoundStart,
+  mailReadable,
   mailboxes,
   lineAccounts,
   inbox,
@@ -64,6 +66,13 @@ export function HomeView({
   userName?: string;
   rental: boolean;
   tasks: TaskContextResponse | null;
+  /**
+   * Whether the task counts may be read, from the session's startup until `tasks` answers (2026-12-18, #314).
+   * Absent: `tasks` decides.
+   */
+  taskBound?: boolean;
+  /** Whether the unhandled mail may be read, from the session's startup until the mail status answers (2026-12-18). Absent: `inbox` and `inboxLocked` decide. */
+  mailReadable?: boolean;
   mailboxes: MailboxSummary[];
   lineAccounts: LineAccountSummary[];
   inbox: boolean;
@@ -89,7 +98,7 @@ export function HomeView({
   /** Committee contacts (a search, or the whole list when empty); absent where there are none. */
   onOpenContacts?: (query: string) => void;
 }) {
-  const taskBound = !!tasks?.enabled && tasks.bound;
+  const taskBound = taskBoundStart ?? (!!tasks?.enabled && tasks.bound);
   const loadTasks = useCallback(
     (signal: AbortSignal) => {
       void refresh;
@@ -121,13 +130,14 @@ export function HomeView({
   );
   const rentalSummary = useLoader(loadRental);
   const mailOpen = inbox && !inboxLocked;
+  const unhandledWanted = mailReadable ?? mailOpen;
   const loadUnhandled = useCallback(
     (signal: AbortSignal) => {
       void refresh;
       // Mail only: the official LINE has its own tab and its own count above (2026-11-03).
-      return mailOpen ? api<InboxResponse>('GET', `/api/inbox?status=unhandled&source=email&page=1&pageSize=${UNHANDLED_ROWS}`, undefined, signal) : Promise.resolve(null);
+      return unhandledWanted ? api<InboxResponse>('GET', `/api/inbox?status=unhandled&source=email&page=1&pageSize=${UNHANDLED_ROWS}`, undefined, signal) : Promise.resolve(null);
     },
-    [mailOpen, refresh],
+    [unhandledWanted, refresh],
   );
   const unhandled = useLoader(loadUnhandled);
   // The mail deadlines and the near events come from their own cards (one request each), which hand their counts up

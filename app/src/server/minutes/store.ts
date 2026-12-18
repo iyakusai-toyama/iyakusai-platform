@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MinutesAudioExtension, MinutesDraft, MinutesStage, MinutesVisibility, Transcript, TranscriptSegment } from '../../shared/minutes.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Meeting minutes (α, 2026-11-02): one SQLite file (minutes.sqlite3) in the mail folder, so the app's backup
 // carries it; the recordings are separate files in minutes-audio/ and are not backed up (they are deleted a
@@ -400,7 +401,7 @@ export class MinutesStore {
     mkdirSync(this.audioDir, { recursive: true });
     this.db = new DatabaseSync(path.join(root, MINUTES_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);

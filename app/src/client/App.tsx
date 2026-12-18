@@ -26,28 +26,37 @@ import { MailReauth } from './components/MailReauth';
 import { Login } from './components/Login';
 import { ProxyBar } from './components/ProxyBar';
 import { SessionUnavailableBar } from './components/SessionUnavailableBar';
-import { parseSettingsSection, SettingsView, type SettingsSection } from './components/SettingsView';
-import { TasksView, type TaskFocus } from './components/tasks/TasksView';
-import { CalendarTab } from './components/calendar/CalendarTab';
-import { BotView, parseBotSection, type BotSection } from './components/bot/BotView';
-import { ContactsView, type ContactPrefill } from './components/contacts/ContactsView';
-import { BulletinView } from './components/bulletin/BulletinView';
+import { parseSettingsSection, type SettingsSection } from './components/settingsSections';
+import type { TaskFocus } from './components/tasks/TasksView';
+import { parseBotSection, type BotSection } from './components/bot/botSections';
+import type { ContactPrefill } from './components/contacts/ContactsView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
-import { VaultView } from './components/vault/VaultView';
-import { PrintView } from './components/print/PrintView';
 import { SITE_HREF } from '../shared/site-editor';
-import { SiteView } from './components/site-editor/SiteView';
-import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
 import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
 import { checkThisDevice } from './push';
-import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
-import { DEFAULT_LOGS_ROUTE, LogsView, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/LogsView';
+import { parseBooksSection, type BooksSection } from './components/books/booksSections';
+import { DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/logsRoute';
+import { lazyScreen, ScreenSlot } from './lazyScreen';
+
+// The tabs other than the home and the mail come as files of their own, when first opened (2026-12-18, #315; ScreenSlot).
+const tasksScreen = lazyScreen(() => import('./components/tasks/TasksView').then((m) => m.TasksView));
+const calendarScreen = lazyScreen(() => import('./components/calendar/CalendarTab').then((m) => m.CalendarTab));
+const botScreen = lazyScreen(() => import('./components/bot/BotView').then((m) => m.BotView));
+const logsScreen = lazyScreen(() => import('./components/logtab/LogsView').then((m) => m.LogsView));
+const boardScreen = lazyScreen(() => import('./components/bulletin/BulletinView').then((m) => m.BulletinView));
+const decisionsScreen = lazyScreen(() => import('./components/decisions/DecisionsView').then((m) => m.DecisionsView));
+const contactsScreen = lazyScreen(() => import('./components/contacts/ContactsView').then((m) => m.ContactsView));
+const booksScreen = lazyScreen(() => import('./components/books/BooksView').then((m) => m.BooksView));
+const vaultScreen = lazyScreen(() => import('./components/vault/VaultView').then((m) => m.VaultView));
+const siteScreen = lazyScreen(() => import('./components/site-editor/SiteView').then((m) => m.SiteView));
+const printScreen = lazyScreen(() => import('./components/print/PrintView').then((m) => m.PrintView));
+const settingsScreen = lazyScreen(() => import('./components/SettingsView').then((m) => m.SettingsView));
 
 const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_identity', 'unknown_identity']);
 
@@ -404,6 +413,12 @@ function AppScreens() {
   );
   const taskContext = useLoader(loadTaskContext);
   const caseTasks = !!taskContext.data?.enabled && !!taskContext.data.bound;
+  // The session's startup (2026-12-18, #314): what the home may start with before /api/tasks/context and /api/mail/status
+  // answer for this session. Read from the session each time (never kept), so another person never gets the one before's.
+  // Those answers decide once they are in; without a startup (an older server, another sign-in) all waits as before.
+  const startup = discordSession && user ? (discordSession.startup ?? null) : null;
+  const taskStartup = startup && taskContext.loading && !taskContext.dataIsCurrent ? startup.tasks : null;
+  const homeTaskBound = taskStartup ? taskStartup.enabled && taskStartup.bound : undefined;
 
   // Rental permissions of the signed-in account: the 物品 entry appears only when the account holds one.
   // Not configured (404), not signed in (401) and no permission all mean no entry.
@@ -494,17 +509,25 @@ function AppScreens() {
   const mailLocked = !!committeeMail && committeeMail.canOpen && committeeMail.reauthRequired;
   // Until the first answer, the kind of inbox is unknown: nothing about mail is loaded or decided yet.
   const mailStatusSettled = !discordSession || !mailStatus.loading || mailStatus.data !== null;
+  // Until the status answers for this session, the startup says whether the mail may be read (2026-12-18): the mailboxes,
+  // the official LINE and the home's unhandled mail start with it. undefined: no startup in use; null: no committee mailbox.
+  const mailStartup = startup && mailStatus.loading && !mailStatus.dataIsCurrent ? startup.mail : undefined;
+  const mailKnown = mailStartup !== undefined || mailStatusSettled;
+  const mailGate = mailStartup !== undefined ? mailStartup : committeeMail;
+  const committeeOpen = !!mailGate && mailGate.canOpen && !mailGate.reauthRequired;
+  // Read again for another person; the same person keeps the answer (the values below, not the objects, are the keys).
+  const readerId = user?.id ?? null;
+  const mailboxesWanted = !!user && mailKnown && (mailGate ? committeeOpen : !user.canManageAccess || !!user.sharedMailReader);
 
   const loadMailboxes = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      if (!user || !mailStatusSettled) return Promise.resolve([]);
+      void readerId;
       // Everyone in the committee reads the committee mailbox; the synthetic inbox keeps administrators out of mail,
       // except the demo's persona with every permission (sharedMailReader, 2026-12-16).
-      if (committeeMail) return committeeMail.canOpen && !committeeMail.reauthRequired ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
-      return !user.canManageAccess || user.sharedMailReader ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
+      return mailboxesWanted ? api<MailboxSummary[]>('GET', '/api/mailboxes', undefined, signal) : Promise.resolve([]);
     },
-    [refresh, user, committeeMail, mailStatusSettled],
+    [refresh, readerId, mailboxesWanted],
   );
   const mailboxes = useLoader(loadMailboxes);
 
@@ -599,26 +622,32 @@ function AppScreens() {
 
   // LINE accounts the user may read. 404 means LINE is not enabled on this server.
   // The committee's official LINE (2026-10-28) opens with its mailbox and, like it, to administrators too.
-  const lineOpen = committeeMail ? committeeMail.canOpen && !committeeMail.reauthRequired : !!user && (!user.canManageAccess || !!user.sharedMailReader);
+  const lineOpen = mailGate ? committeeOpen : !!user && (!user.canManageAccess || !!user.sharedMailReader);
+  const lineWanted = !!user && mailKnown && lineOpen;
   const loadLineAccounts = useCallback(
     (signal: AbortSignal) => {
       void refresh;
       void lineReadTick;
-      if (!user || !mailStatusSettled || !lineOpen) return Promise.resolve([] as LineAccountSummary[]);
+      void readerId;
+      if (!lineWanted) return Promise.resolve([] as LineAccountSummary[]);
       return api<LineAccountSummary[]>('GET', '/api/line/accounts', undefined, signal).catch((err: unknown) => {
         if (err instanceof ApiFailure && err.status === 404) return [] as LineAccountSummary[];
         throw err;
       });
     },
-    [refresh, lineReadTick, user, mailStatusSettled, lineOpen],
+    [refresh, lineReadTick, readerId, lineWanted],
   );
   const lineAccounts = useLoader(loadLineAccounts);
+  // Read with the startup, shown with the status (2026-12-18): until it answers the screens see none, as before.
+  const statusPending = !!discordSession && !mailStatusSettled;
+  const mailboxData = statusPending && mailboxes.data !== null ? [] : mailboxes.data;
+  const lineData = statusPending && lineAccounts.data !== null ? [] : lineAccounts.data;
 
   // The unified app hides the inbox until a mailbox or LINE account is connected, and opens on the home
   // screen (an empty address, or the inbox address while there is no inbox).
-  const inboxCount = (mailboxes.data?.length ?? 0) + (lineAccounts.data?.length ?? 0);
+  const inboxCount = (mailboxData?.length ?? 0) + (lineData?.length ?? 0);
   const inboxEntry = !discordSession || (committeeMail ? committeeMail.canOpen : inboxCount > 0);
-  const inboxKnown = mailStatusSettled && mailboxes.data !== null && lineAccounts.data !== null;
+  const inboxKnown = mailStatusSettled && mailboxData !== null && lineData !== null;
   const landing = /^#?\/?$/.test(window.location.hash);
   useEffect(() => {
     if (user && discordSession && route.view === 'mail' && landing) navigate({ ...EMPTY_ROUTE, view: 'home' });
@@ -718,8 +747,10 @@ function AppScreens() {
             userName={user.displayName}
             rental={rentalEntry}
             tasks={taskContext.data ?? null}
-            mailboxes={mailboxes.data ?? []}
-            lineAccounts={lineAccounts.data ?? []}
+            taskBound={homeTaskBound}
+            mailReadable={mailStartup ? mailStartup.canOpen && !mailStartup.reauthRequired : undefined}
+            mailboxes={mailboxData ?? []}
+            lineAccounts={lineData ?? []}
             inbox={committeeMail ? committeeMail.canOpen : inboxEntry && inboxCount > 0}
             inboxLocked={mailLocked}
             inboxUnhandledTotal={committeeMail?.unhandledTotal ?? null}
@@ -753,13 +784,17 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className={`layout tasks-layout ${route.taskId || route.taskNew ? 'has-detail' : ''}`}>
-          <TasksView
-            route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
-            refresh={refresh}
-            onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
-          />
-        </div>
+        <ScreenSlot key="tasks" screen={tasksScreen}>
+          {(TasksView) => (
+            <div className={`layout tasks-layout ${route.taskId || route.taskNew ? 'has-detail' : ''}`}>
+              <TasksView
+                route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
+                refresh={refresh}
+                onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -769,12 +804,16 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <CalendarTab
-          date={route.calendarDate}
-          taskId={route.calendarTaskId}
-          refresh={refresh}
-          onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'calendar', calendarDate: r.date, calendarTaskId: r.taskId })}
-        />
+        <ScreenSlot key="calendar" screen={calendarScreen}>
+          {(CalendarTab) => (
+            <CalendarTab
+              date={route.calendarDate}
+              taskId={route.calendarTaskId}
+              refresh={refresh}
+              onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'calendar', calendarDate: r.date, calendarTaskId: r.taskId })}
+            />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -784,19 +823,23 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout bot-layout">
-          <BotView
-            section={route.botSection ?? 'ask'}
-            jobId={route.botJobId}
-            refresh={refresh}
-            onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
-            mail={{
-              canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
-              onUseDraft: (draft) => openNewMail({ botDraft: draft }),
-              onCompose: () => openNewMail(),
-            }}
-          />
-        </div>
+        <ScreenSlot key="bot" screen={botScreen}>
+          {(BotView) => (
+            <div className="layout bot-layout">
+              <BotView
+                section={route.botSection ?? 'ask'}
+                jobId={route.botJobId}
+                refresh={refresh}
+                onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
+                mail={{
+                  canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
+                  onUseDraft: (draft) => openNewMail({ botDraft: draft }),
+                  onCompose: () => openNewMail(),
+                }}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -806,18 +849,22 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout logs-layout">
-          <LogsView
-            route={route.logs ?? DEFAULT_LOGS_ROUTE}
-            refresh={refresh}
-            onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
-            onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
-            elsewhere={{
-              sentHref: committeeMail?.canOpen ? '#/all?sent=1' : null,
-              loginHref: discordSession && user?.canManageAccess ? '#/settings/login' : null,
-            }}
-          />
-        </div>
+        <ScreenSlot key="logs" screen={logsScreen}>
+          {(LogsView) => (
+            <div className="layout logs-layout">
+              <LogsView
+                route={route.logs ?? DEFAULT_LOGS_ROUTE}
+                refresh={refresh}
+                onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
+                onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
+                elsewhere={{
+                  sentHref: committeeMail?.canOpen ? '#/all?sent=1' : null,
+                  loginHref: discordSession && user?.canManageAccess ? '#/settings/login' : null,
+                }}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -827,7 +874,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <BulletinView postId={route.boardPostId} creating={route.boardNew} />
+        <ScreenSlot key="board" screen={boardScreen}>
+          {(BulletinView) => (
+            <BulletinView postId={route.boardPostId} creating={route.boardNew} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -837,7 +888,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <DecisionsView decisionId={route.decisionId} creating={route.decisionNew} prefill={route.decisionPrefill} />
+        <ScreenSlot key="decisions" screen={decisionsScreen}>
+          {(DecisionsView) => (
+            <DecisionsView decisionId={route.decisionId} creating={route.decisionNew} prefill={route.decisionPrefill} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -848,18 +903,22 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
-          <ContactsView
-            route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
-            initialQuery={contactQuery}
-            prefill={route.contactNew ? contactPrefill : null}
-            onPrefillUsed={clearContactPrefill}
-            canWriteMail={canSendMail}
-            onWriteMail={(recipient) => openNewMail({ to: recipient })}
-            onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
-            refresh={refresh}
-          />
-        </div>
+        <ScreenSlot key="contacts" screen={contactsScreen}>
+          {(ContactsView) => (
+            <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
+              <ContactsView
+                route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
+                initialQuery={contactQuery}
+                prefill={route.contactNew ? contactPrefill : null}
+                onPrefillUsed={clearContactPrefill}
+                canWriteMail={canSendMail}
+                onWriteMail={(recipient) => openNewMail({ to: recipient })}
+                onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
+                refresh={refresh}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -870,22 +929,26 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout books-layout">
-          {contactsEnabled || demoMode ? (
-            <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
-          ) : (
-            <main className="main" aria-labelledby="books-unavailable-title">
-              <h2 id="books-unavailable-title">会計</h2>
-              {mailStatusSettled ? (
-                <p className="status error" role="alert">
-                  会計は使えません。
-                </p>
+        <ScreenSlot key="books" screen={booksScreen}>
+          {(BooksView) => (
+            <div className="layout books-layout">
+              {contactsEnabled || demoMode ? (
+                <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
               ) : (
-                <LoadStatus loader={mailStatus} what="会計" />
+                <main className="main" aria-labelledby="books-unavailable-title">
+                  <h2 id="books-unavailable-title">会計</h2>
+                  {mailStatusSettled ? (
+                    <p className="status error" role="alert">
+                      会計は使えません。
+                    </p>
+                  ) : (
+                    <LoadStatus loader={mailStatus} what="会計" />
+                  )}
+                </main>
               )}
-            </main>
+            </div>
           )}
-        </div>
+        </ScreenSlot>
       </div>
     );
   }
@@ -916,7 +979,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <VaultView />
+        <ScreenSlot key="vault" screen={vaultScreen}>
+          {(VaultView) => (
+            <VaultView />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -926,7 +993,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <SiteView access={siteAccess} />
+        <ScreenSlot key="site" screen={siteScreen}>
+          {(SiteView) => (
+            <SiteView access={siteAccess} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -936,35 +1007,44 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <PrintView />
+        <ScreenSlot key="print" screen={printScreen}>
+          {(PrintView) => (
+            <PrintView />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
 
   if (route.view === 'settings') {
+    const sessionData = session.data;
     return (
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout settings-layout">
-          <SettingsView
-            session={session.data}
-            user={user}
-            tasks={taskContext.data ?? null}
-            committeeMail={!!committeeMail}
-            demoMail={demoMail}
-            committeeLine={!!committeeMail && (lineAccounts.data?.length ?? 0) > 0}
-            section={route.settingsSection}
-            onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
-            onChanged={bump}
-          />
-        </div>
+        <ScreenSlot key="settings" screen={settingsScreen}>
+          {(SettingsView) => (
+            <div className="layout settings-layout">
+              <SettingsView
+                session={sessionData}
+                user={user}
+                tasks={taskContext.data ?? null}
+                committeeMail={!!committeeMail}
+                demoMail={demoMail}
+                committeeLine={!!committeeMail && (lineData?.length ?? 0) > 0}
+                section={route.settingsSection}
+                onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
+                onChanged={bump}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
 
-  const mailboxList = mailboxes.data ?? [];
-  const lineList = lineAccounts.data ?? [];
+  const mailboxList = mailboxData ?? [];
+  const lineList = lineData ?? [];
   // メール and 公式LINE are separate tabs (2026-11-03): each lists, opens and sends only its own kind.
   const lineTab = isLineRoute(route);
   const canSendFrom = (a: LineAccountSummary) => a.kind === 'official_account' && a.canReply && a.sending !== 'none';
@@ -1076,7 +1156,7 @@ function AppScreens() {
     );
   }
 
-  if (lineTab && !isAdminView && lineAccounts.data !== null && lineList.length === 0) {
+  if (lineTab && !isAdminView && lineData !== null && lineList.length === 0) {
     return (
       <div className="app">
         {bar}
@@ -1306,7 +1386,7 @@ function AppScreens() {
                 ) : (
                   <>
                     <LoadStatus loader={mailboxes} what="受信箱" compact />
-                    {mailboxes.data && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
+                    {mailboxData && mailboxList.length === 0 && <p className="empty">閲覧を許可された受信箱はありません。</p>}
                   </>
                 )}
                 <ul className="mailbox-list">

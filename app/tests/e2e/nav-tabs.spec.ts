@@ -75,6 +75,8 @@ test('the tabs stay at the top while the page scrolls, and what sticks under the
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/board');
   await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
+  // The board's screen comes as a file of its own (2026-12-18, #315): measured once it is in.
+  await expect(page.getByRole('heading', { name: '掲示板', exact: true })).toBeVisible();
   expect(await page.locator('.layout').evaluate((el) => parseFloat(getComputedStyle(el).minHeight))).toBe(800 - 60 - 53);
 });
 

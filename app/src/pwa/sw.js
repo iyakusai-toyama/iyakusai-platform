@@ -35,19 +35,47 @@ async function keepRentalShell() {
   await (await caches.open(CACHE)).addAll(ASSETS);
 }
 
-/** The built files a page names (/assets/index-<hash>.js and the like). */
+/**
+ * The built files a page names (/assets/index-<hash>.js and the like). Since 2026-12-18 (#315) the page also lists every
+ * file of its build (vite.config.ts): the tabs' screens, which load when first opened, are kept with it.
+ */
 function assetsOf(html) {
   return new Set(Array.from(html.matchAll(/["'](\/assets\/[^"'?#]+)["']/g), (m) => m[1]));
 }
 
-/** Keeps the page and lets go of the built files it no longer names. */
+// The files of the release before the kept page's (a list in this cache, not a page of the server): a tab left open
+// across a release still opens a screen from them, as long as it was kept. One release back at most, so the cache
+// never holds more than two releases.
+const PREVIOUS_FILES = '/sw-previous-release-files';
+
+async function previousFiles(cache) {
+  try {
+    const kept = await cache.match(PREVIOUS_FILES);
+    const list = kept ? await kept.json() : [];
+    return new Set(Array.isArray(list) ? list.filter((path) => typeof path === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const sameFiles = (a, b) => a.size === b.size && [...a].every((path) => b.has(path));
+
+/** Keeps the page and lets go of the built files neither it nor the release before it names. */
 async function keepPage(response) {
   const cache = await caches.open(APP_CACHE);
   const named = assetsOf(await response.clone().text());
+  const before = await cache.match('/');
+  const beforeNamed = before ? assetsOf(await before.text()) : new Set();
+  let previous = await previousFiles(cache);
+  if (before && !sameFiles(named, beforeNamed)) {
+    // A new release: the one kept until now becomes the release before.
+    previous = beforeNamed;
+    await cache.put(PREVIOUS_FILES, new Response(JSON.stringify([...previous]), { headers: { 'content-type': 'application/json' } }));
+  }
   await cache.put('/', response);
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname;
-    if (path.startsWith('/assets/') && !named.has(path)) await cache.delete(request);
+    if (path.startsWith('/assets/') && !named.has(path) && !previous.has(path)) await cache.delete(request);
   }
 }
 

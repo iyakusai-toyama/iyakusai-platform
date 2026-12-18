@@ -1,0 +1,39 @@
+// ログ's address (2026-12-18, #315): apart from its screens, so the app's routes read it without loading the tab's code.
+
+export type LogsSection = 'bot' | 'gchat' | 'updates';
+
+export interface LogsRoute {
+  section: LogsSection;
+  /** The chat logs: the space shown and the message to open it at, or a search. */
+  space: string | null;
+  at: number | null;
+  q: string | null;
+}
+
+export const DEFAULT_LOGS_ROUTE: LogsRoute = { section: 'bot', space: null, at: null, q: null };
+
+export function parseLogsRoute(part: string | undefined, params: URLSearchParams): LogsRoute {
+  if (part === 'updates') return { ...DEFAULT_LOGS_ROUTE, section: 'updates' };
+  if (part !== 'gchat') return DEFAULT_LOGS_ROUTE;
+  const space = params.get('space');
+  const at = Number(params.get('at'));
+  const q = params.get('q');
+  return {
+    section: 'gchat',
+    space: space && /^[A-Za-z0-9_-]{1,64}$/.test(space) ? space : null,
+    at: Number.isInteger(at) && at > 0 ? at : null,
+    q: q && q.trim() ? q.trim().slice(0, 100) : null,
+  };
+}
+
+export function logsHash(route: LogsRoute | null): string {
+  if (!route || route.section === 'bot') return '#/logs';
+  if (route.section === 'updates') return '#/logs/updates';
+  const p = new URLSearchParams();
+  if (route.q) p.set('q', route.q);
+  else {
+    if (route.space) p.set('space', route.space);
+    if (route.space && route.at) p.set('at', String(route.at));
+  }
+  return p.size > 0 ? `#/logs/gchat?${p.toString()}` : '#/logs/gchat';
+}

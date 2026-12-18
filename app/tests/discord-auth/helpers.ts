@@ -53,14 +53,30 @@ export class FakeBotHost {
     this.members.set(uid, { active: true, human: true, roleIds, joinEpochMs });
   }
 
+  /** The next member lookup waits for this before it answers (its answer is fixed when it is asked). */
+  private nextGate: Promise<void> | null = null;
+
+  /** Holds the next member lookup until the returned function is called. */
+  holdNext(): () => void {
+    let release!: () => void;
+    this.nextGate = new Promise((resolve) => (release = resolve));
+    return release;
+  }
+
   member = async (uid: string): Promise<MemberObservation> => {
     this.memberCalls += 1;
-    if (this.down) throw new Error('unreachable');
+    const gate = this.nextGate;
+    this.nextGate = null;
+    const down = this.down;
     const m = this.members.get(uid);
     const now = this.clock();
-    return m && m.active
-      ? { kind: 'discord_member/v1', guildId: GUILD, discordUserId: uid, linkId: `dcg:${GUILD}:${uid}`, joinEpochMs: m.joinEpochMs, current: true, bot: !m.human, roleIds: m.roleIds, observedAtMs: now, taskUserId: null }
-      : { kind: 'discord_member/v1', guildId: GUILD, discordUserId: uid, linkId: null, joinEpochMs: null, current: false, bot: false, roleIds: [], observedAtMs: now, taskUserId: null };
+    const answer: MemberObservation =
+      m && m.active
+        ? { kind: 'discord_member/v1', guildId: GUILD, discordUserId: uid, linkId: `dcg:${GUILD}:${uid}`, joinEpochMs: m.joinEpochMs, current: true, bot: !m.human, roleIds: [...m.roleIds], observedAtMs: now, taskUserId: null }
+        : { kind: 'discord_member/v1', guildId: GUILD, discordUserId: uid, linkId: null, joinEpochMs: null, current: false, bot: false, roleIds: [], observedAtMs: now, taskUserId: null };
+    if (gate) await gate;
+    if (down) throw new Error('unreachable');
+    return answer;
   };
 
   deliver = async (envelope: RegistrationEnvelope) => {

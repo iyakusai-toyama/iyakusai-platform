@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
-import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionUser } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, type ApiError, type FaultState, type SessionResponse, type SessionStartup, type SessionUser } from '../../shared/api.js';
 import { BANK_CALLBACK_PATH } from '../../shared/bank.js';
 import { departmentOrderFromAssignments } from '../../shared/departments.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
@@ -326,6 +327,19 @@ function isApiRequest(request: FastifyRequest): boolean {
   return path.startsWith('/api/') || (request.routeOptions.url ?? '').startsWith('/api/');
 }
 
+/**
+ * The built client's files named after their contents (2026-12-18, Issue #315): Vite writes the bundle as
+ * assets/<name>-<8 characters of hash>.<ext>, so a browser may keep one for a year without asking again. Only files
+ * directly in assets/ and of that shape; anything else there (and index.html, the service worker, the manifest, the
+ * icons, /pdfjs/) keeps @fastify/static's own header, so a release still reaches the next page load.
+ */
+const HASHED_ASSET_NAME = /^[^/\\]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+const HASHED_ASSET_CACHE = 'public, max-age=31536000, immutable';
+
+function isHashedAsset(staticDir: string, file: string): boolean {
+  return dirname(resolve(file)) === join(resolve(staticDir), 'assets') && HASHED_ASSET_NAME.test(basename(file));
+}
+
 type ProxyCheck = { ok: true; user: User | null } | { ok: false; status: number; body: ApiError };
 
 const reject = (status: number, error: string, message: string): ProxyCheck => ({ ok: false, status, body: { error, message } });
@@ -499,7 +513,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
+    // The session's startup (2026-12-18, #314): the task identity and the mailbox's lock, from this process alone. The
+    // committee mailbox is registered further down; it is looked up when a request comes.
+    const sessionStartup = (request: FastifyRequest, user: User): SessionStartup | null => {
+      const tasks = options.tasks ?? null;
+      const access = committeeMail ? committeeMail.access(request) : null;
+      if (committeeMail && !access) return null;
+      return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null };
+    };
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;
@@ -1266,7 +1288,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   registerEnvelopeRoutes(app, { dir: options.envelopeDir ?? null, access: memberToolAccess });
 
   if (options.staticDir && existsSync(options.staticDir)) {
-    await app.register(fastifyStatic, { root: options.staticDir, index: 'index.html' });
+    const staticDir = options.staticDir;
+    // setHeaders runs only for a file that is sent (200, 206, 304, and HEAD); a miss or an error keeps no-store (onSend).
+    await app.register(fastifyStatic, {
+      root: staticDir,
+      index: 'index.html',
+      setHeaders: (reply, file) => {
+        if (isHashedAsset(staticDir, file)) reply.header('Cache-Control', HASHED_ASSET_CACHE);
+      },
+    });
     // Sign-in and first registration (the link in the registration DM) open the same screen. The bank sends the browser
     // back to /bank/callback with the one-time code in the query: the same screen, never stored (bank/routes.ts).
     // The sign-in provider's consent page (2026-12-12) opens the same screen too.

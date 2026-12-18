@@ -7,6 +7,7 @@ import { APPROVAL_SCHEMA } from './approval-store.js';
 import { DUE_SCHEMA, dueFilterSql, nearestDueSql } from './due.js';
 import type { ParsedMail } from './parse.js';
 import { isSignInMail } from './restricted.js';
+import { openWal } from '../sqlite-wal.js';
 
 // The committee mailbox: one SQLite file (mail.sqlite3) and the attachment files, stored once per
 // content (attachments/<2 hex>/<sha256>). One message is stored once, keyed by its Message-ID, and
@@ -230,7 +231,7 @@ export class MailboxStore {
     this.attachmentDir = path.join(root, 'attachments');
     mkdirSync(this.attachmentDir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path.join(root, 'mail.sqlite3'));
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+    openWal(this.db, { busyTimeoutMs: 5000, foreignKeys: true });
     // Decided when read, not stored: a changed rule or sender list applies to the mail already kept. Not deterministic
     // since 2026-12-11: the sender list may change while the app runs (setSignInSenders); nothing indexes on it.
     this.db.function('sign_in_mail', (subject, from, text) => (isSignInMail(String(subject), String(from), String(text), this.signInSenders) ? 1 : 0));

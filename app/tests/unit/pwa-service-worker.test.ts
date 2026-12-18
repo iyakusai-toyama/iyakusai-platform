@@ -102,7 +102,7 @@ function worker(routes: Record<string, () => Response>) {
       openWindow: async (url: string) => void opened.push(url),
     },
   };
-  runInNewContext(WORKER, { self, caches, fetch: network, URL, Set, Array, Promise, TypeError });
+  runInNewContext(WORKER, { self, caches, fetch: network, URL, Set, Array, Promise, TypeError, Response });
 
   async function lifecycle(type: 'install' | 'activate') {
     const waits: Promise<unknown>[] = [];
@@ -146,6 +146,9 @@ function worker(routes: Record<string, () => Response>) {
 }
 
 const appPage = (...assets: string[]) => () => page(`<!doctype html><title>医薬祭</title>${assets.map((a) => `<script type="module" src="${a}"></script>`).join('')}`);
+/** A built page (2026-12-18, #315): its entry script and the list of every file of its build, as vite.config.ts writes it. */
+const builtPage = (entry: string, files: string[]) => () =>
+  page(`<!doctype html><title>医薬祭</title><script type="module" crossorigin src="${entry}"></script><div id="root"></div><script type="application/json" id="iyakusai-build-files">${JSON.stringify(files)}</script>`);
 const rentalFiles = Object.fromEntries(['/rental', '/rental/app.js', '/rental/nav.js', '/rental/styles.css', '/rental/manifest.webmanifest', '/rental/icon.svg', '/rental/vendor/jsQR.js'].map((p) => [p, () => page(`rental ${p}`)]));
 
 describe('the app service worker', () => {
@@ -173,7 +176,7 @@ describe('the app service worker', () => {
     expect([...sw.stores.keys()].sort()).toEqual([APP_CACHE, RENTAL_CACHE, 'someone-else'].sort());
   });
 
-  it('opens the page / from the network, keeps it, and lets go of the built files it no longer names', async () => {
+  it('opens the page / from the network, keeps it, and lets go of the built files no page of the last two releases names', async () => {
     const routes: Record<string, () => Response> = { '/': appPage('/assets/index-old.js'), '/assets/index-old.js': () => page('old'), '/assets/index-new.js': () => page('new') };
     const sw = worker(routes);
     expect(await (await sw.request('/'))!.text()).toContain('/assets/index-old.js');
@@ -182,9 +185,66 @@ describe('the app service worker', () => {
 
     routes['/'] = appPage('/assets/index-new.js');
     expect(await (await sw.request('/'))!.text()).toContain('/assets/index-new.js');
-    expect(sw.kept(APP_CACHE, '/assets/index-old.js')).toBe(false);
     const kept = await sw.stores.get(APP_CACHE)!.match('/');
     expect(await kept!.text()).toContain('/assets/index-new.js');
+    // The release before stays one more release, for a tab still open on it (2026-12-18).
+    expect(sw.kept(APP_CACHE, '/assets/index-old.js')).toBe(true);
+    routes['/'] = appPage('/assets/index-next.js');
+    await sw.request('/');
+    expect(sw.kept(APP_CACHE, '/assets/index-old.js')).toBe(false);
+  });
+
+  it("keeps the screens' files of the page's release, which the page names in its list of the build only", async () => {
+    const files = ['/assets/index-a.js', '/assets/TasksView-a.js', '/assets/style-a.css'];
+    const routes: Record<string, () => Response> = { '/': builtPage('/assets/index-a.js', files), '/assets/index-a.js': () => page('entry'), '/assets/TasksView-a.js': () => page('tasks') };
+    const sw = worker(routes);
+    await sw.request('/');
+    await sw.request('/assets/index-a.js', { mode: 'no-cors' });
+    await sw.request('/assets/TasksView-a.js', { mode: 'no-cors' });
+    // The page again (every visit keeps it): the screen's file stays, and the next opening needs no network.
+    await sw.request('/');
+    expect(sw.kept(APP_CACHE, '/assets/TasksView-a.js')).toBe(true);
+    sw.offline();
+    expect(await (await sw.request('/assets/TasksView-a.js', { mode: 'no-cors' }))!.text()).toBe('tasks');
+  });
+
+  it('keeps the release before for a tab still open on it, and lets go of it at the next release', async () => {
+    const v1 = ['/assets/index-1.js', '/assets/TasksView-1.js'];
+    const v2 = ['/assets/index-2.js', '/assets/TasksView-2.js'];
+    const v3 = ['/assets/index-3.js', '/assets/TasksView-3.js'];
+    const routes: Record<string, () => Response> = { '/': builtPage(v1[0]!, v1) };
+    for (const file of [...v1, ...v2, ...v3]) routes[file] = () => page(file);
+    const sw = worker(routes);
+    await sw.request('/');
+    await sw.request('/assets/TasksView-1.js', { mode: 'no-cors' });
+
+    // A release: the open tab of release 1 still opens its tasks screen from what was kept (the server has only release 2).
+    routes['/'] = builtPage(v2[0]!, v2);
+    delete routes['/assets/TasksView-1.js'];
+    await sw.request('/');
+    await sw.request('/assets/TasksView-2.js', { mode: 'no-cors' });
+    await sw.request('/');
+    expect(sw.kept(APP_CACHE, '/assets/TasksView-1.js')).toBe(true);
+    expect(await (await sw.request('/assets/TasksView-1.js', { mode: 'no-cors' }))!.text()).toBe('/assets/TasksView-1.js');
+
+    // The next release: release 1 goes, release 2 stays; never more than two releases are kept.
+    routes['/'] = builtPage(v3[0]!, v3);
+    await sw.request('/');
+    expect(sw.kept(APP_CACHE, '/assets/TasksView-1.js')).toBe(false);
+    expect(sw.kept(APP_CACHE, '/assets/TasksView-2.js')).toBe(true);
+  });
+
+  it('keeps the page as before when its record of the release before is unreadable, or a page has no list', async () => {
+    const routes: Record<string, () => Response> = { '/': builtPage('/assets/index-a.js', ['/assets/index-a.js', '/assets/TasksView-a.js']), '/assets/TasksView-a.js': () => page('tasks') };
+    const sw = worker(routes);
+    await sw.request('/');
+    await sw.request('/assets/TasksView-a.js', { mode: 'no-cors' });
+    await sw.stores.get(APP_CACHE)!.put('/sw-previous-release-files', page('{not json'));
+    routes['/'] = appPage('/assets/index-b.js');
+    expect(await (await sw.request('/'))!.text()).toContain('/assets/index-b.js');
+    const kept = await sw.stores.get(APP_CACHE)!.match('/');
+    expect(await kept!.text()).toContain('/assets/index-b.js');
+    expect(sw.kept(APP_CACHE, '/assets/TasksView-a.js')).toBe(true);
   });
 
   it('opens the kept page when the network fails or the proxy answers while the app restarts', async () => {

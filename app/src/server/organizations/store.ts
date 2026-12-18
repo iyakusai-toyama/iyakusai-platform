@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeContactSearch } from '../../shared/contacts.js';
 import { orgNameKey, type OrgHistoryAction, type OrgInput, type OrgKind, type OrgPaymentDetail } from '../../shared/organizations.js';
+import { openWal } from '../sqlite-wal.js';
 
 // Organizations (団体の台帳): one SQLite file (organizations.sqlite3) next to contacts.sqlite3 in the mail folder,
 // so the backups of the folder carry it. It has its own schema version, so it never touches contacts.sqlite3.
@@ -199,7 +200,7 @@ export class OrganizationsStore {
     mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, ORGANIZATIONS_FILE));
     try {
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+      openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
