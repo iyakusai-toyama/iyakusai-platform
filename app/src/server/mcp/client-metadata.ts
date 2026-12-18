@@ -1,6 +1,8 @@
 import https from 'node:https';
 import { isIP } from 'node:net';
 import { isPublicAddress, publicLookup } from '../mailbox/images.js';
+import { JwksCache, isJwsAlg, parseJwks, type JwsAlg, type PublicJwk } from './client-auth.js';
+import type { ClientRegistry } from './registrations.js';
 
 // Who an assistant is (2026-12-18): an MCP client names itself with the https URL of its Client ID Metadata Document
 // (draft-ietf-oauth-client-id-metadata-document, MCP authorization 2025-11-25 and later). The app reads that document
@@ -10,9 +12,14 @@ import { isPublicAddress, publicLookup } from '../mailbox/images.js';
 //   stranger names is ever fetched, and a document elsewhere on a listed host is no assistant.
 // - The fetch is plain: https, public addresses only (the same lookup as the mail's remote images), no redirects, a
 //   few seconds, 64 KB of JSON.
-// - Only public clients (no client secret): the sign-in is protected by PKCE and the redirect URI.
+// - Public clients (`none`: the sign-in is protected by PKCE and the redirect URI), and clients that sign an assertion
+//   with a key of their own (`private_key_jwt`, ChatGPT): their keys are in the document (`jwks`) or at a `jwks_uri` on
+//   the document's own host, and one algorithm (`token_endpoint_auth_signing_alg`, RS256 when left out). No client of a
+//   metadata document has a secret.
 // - A document is kept an hour; while its host cannot be reached, the one read before is used for a day. One that
 //   could not be read or accepted is not asked for again for a minute.
+// - Clients registered at the registration endpoint (Gemini, registrations.ts) are found here too, by their `mcpc_` ID,
+//   from the file of registrations: nothing is fetched for them.
 
 const FRESH_MS = 3_600_000;
 const STALE_MS = 86_400_000;
@@ -24,12 +31,43 @@ const FAILED_MS = 60_000;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export interface McpClient {
-  /** The URL of the metadata document. */
+  /** The URL of the metadata document (or, registered, the ID this server gave). */
   clientId: string;
-  /** The host that publishes it. */
+  /** The host that publishes it (registered: the host of its way back, the only thing of it this server can check). */
   host: string;
   name: string;
   redirectUris: string[];
+  /**
+   * How it proves itself at the token endpoint: `none` (PKCE alone), `private_key_jwt` (an assertion signed with one of
+   * `jwt`'s keys), `client_secret` (the secret the registration gave, in the Basic header or the form).
+   */
+  auth: 'none' | 'private_key_jwt' | 'client_secret';
+  /** private_key_jwt: the one algorithm, and the keys (in the document, or at an address on its host). */
+  jwt?: { alg: JwsAlg; jwksUri: string | null; jwks: PublicJwk[] | null };
+  /** client_secret: the digest of the secret (client-auth.ts secretDigest). */
+  secretHash?: string;
+  /** Registered at the registration endpoint (not a metadata document). */
+  registered?: boolean;
+}
+
+/** The name a client gives itself, fit to show: one line, without the characters that reorder or hide text, 80 at most. */
+export function cleanClientName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, 80);
+}
+
+/** A jwks_uri a client document may give: https on the document's own host, as written, with no port, query or fragment. */
+function jwksUriOf(value: unknown, documentUrl: URL): string | null {
+  if (typeof value !== 'string' || value.length > 512 || value.includes('%') || value.includes('?') || value.includes('#')) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href !== value || url.hostname !== documentUrl.hostname) return null;
+  return url.pathname.slice(1).split('/').some((s) => s === '' || s === '.' || s === '..') ? null : value;
 }
 
 /** Reads a client metadata document: the parsed JSON, or null when it cannot be read. */
@@ -97,16 +135,28 @@ export function parseClientDocument(url: URL, raw: unknown): McpClient | null {
   const doc = raw as Record<string, unknown>;
   if (doc.client_id !== url.href) return null;
   const method = doc.token_endpoint_auth_method;
-  if (method !== undefined && method !== 'none') return null;
+  if (method !== undefined && method !== 'none' && method !== 'private_key_jwt') return null;
+  let jwt: McpClient['jwt'];
+  if (method === 'private_key_jwt') {
+    const alg = doc.token_endpoint_auth_signing_alg ?? 'RS256';
+    if (!isJwsAlg(alg)) return null;
+    // Its keys: in the document, or at an address on the document's own host (never one a document points elsewhere).
+    const jwksUri = doc.jwks_uri === undefined ? null : jwksUriOf(doc.jwks_uri, url);
+    if (doc.jwks_uri !== undefined && !jwksUri) return null;
+    const jwks = doc.jwks === undefined ? null : parseJwks(doc.jwks);
+    if (doc.jwks !== undefined && (!jwks || jwks.length === 0)) return null;
+    // One or the other (RFC 7591 §2): never both.
+    if (!jwksUri === !jwks) return null;
+    jwt = { alg, jwksUri, jwks };
+  }
   if (Array.isArray(doc.grant_types) && !doc.grant_types.includes('authorization_code')) return null;
   if (Array.isArray(doc.response_types) && !doc.response_types.includes('code')) return null;
   const uris = doc.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || uris.some((u) => typeof u !== 'string' || u.length > 600 || !isUsableRedirect(u))) return null;
   // The name is the client's own claim: one line, shown beside the host that made it.
   // (and without the characters that reorder or hide text: a name must read as it is written)
-  // eslint-disable-next-line no-control-regex
-  const name = typeof doc.client_name === 'string' ? doc.client_name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, 80) : '';
-  return { clientId: url.href, host: url.hostname, name: name || url.hostname, redirectUris: uris as string[] };
+  const name = cleanClientName(doc.client_name);
+  return { clientId: url.href, host: url.hostname, name: name || url.hostname, redirectUris: uris as string[], auth: jwt ? 'private_key_jwt' : 'none', ...(jwt ? { jwt } : {}) };
 }
 
 /** GET a JSON document from a public https server: no cookies, no redirects, 5 seconds, 64 KB. */
@@ -154,14 +204,33 @@ export class ClientDirectory {
   private readonly failed = new Map<string, number>();
   private readonly fetch: ClientDocumentFetch;
   private readonly now: () => number;
+  private readonly jwks: JwksCache;
+  /** The clients registered at the registration endpoint; null while mcp.json has no `registration`. */
+  readonly registry: ClientRegistry | null;
 
-  constructor(private readonly o: { clients: readonly string[]; fetch?: ClientDocumentFetch; now?: () => number }) {
+  constructor(private readonly o: { clients: readonly string[]; fetch?: ClientDocumentFetch; now?: () => number; registry?: ClientRegistry | null }) {
     this.fetch = o.fetch ?? fetchClientDocument;
     this.now = o.now ?? Date.now;
+    this.jwks = new JwksCache({ fetch: this.fetch, now: this.now });
+    this.registry = o.registry ?? null;
+  }
+
+  /** The keys of a private_key_jwt client: those in its document, or those at its jwks_uri (read again for a kid not known). */
+  async keysOf(client: McpClient, kid: string | null): Promise<PublicJwk[]> {
+    if (!client.jwt) return [];
+    if (client.jwt.jwks) return client.jwt.jwks;
+    return client.jwt.jwksUri ? this.jwks.keys(client.jwt.jwksUri, kid) : [];
+  }
+
+  /** Notes a use of a registered client (the registrations long unused make room for new ones). */
+  used(client: McpClient): void {
+    if (client.registered) this.registry?.touch(client.clientId);
   }
 
   /** The client of this ID, or null: not a URL on a listed host, or its document cannot be read or accepted. */
   async resolve(clientId: string): Promise<McpClient | null> {
+    // A registered client: from the file of registrations, never fetched (and none while registration is off).
+    if (this.registry?.owns(clientId)) return this.registry.get(clientId);
     const url = clientIdUrl(clientId, this.o.clients);
     if (!url) return null;
     const cached = this.cache.get(clientId);

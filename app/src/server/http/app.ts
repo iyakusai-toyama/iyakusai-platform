@@ -554,9 +554,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       try {
         const account = options.discord!.store.read((s) => s.accounts[discordUserId]?.initialLoginId ?? null);
         for (const c of ended) {
-          let site = c.clientId;
+          // A registered client's host is kept with the connection; a metadata document's is the host of its ID.
+          let site = c.clientHost ?? c.clientId;
           try {
-            site = new URL(c.clientId).hostname;
+            if (!c.clientHost) site = new URL(c.clientId).hostname;
           } catch {
             // as it is
           }

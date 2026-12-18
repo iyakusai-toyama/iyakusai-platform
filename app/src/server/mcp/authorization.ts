@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { MCP_SCOPES, isMcpScope, type McpRefusal, type McpRequestView, type McpScope } from '../../shared/mcp.js';
 import type { SessionIdentity } from '../discord-auth/service.js';
+import { AssertionReplay, JWS_ALGS, JWT_BEARER, basicCredentials, claimedIssuer, secretMatches, verifyClientAssertion } from './client-auth.js';
 import { isLoopbackRedirect, redirectAllowed, type ClientDirectory, type McpClient } from './client-metadata.js';
 import type { McpConfig } from './config.js';
 import type { McpConnection, McpConnections } from './connections.js';
@@ -13,6 +14,11 @@ import type { McpConnection, McpConnections } from './connections.js';
 // OAuth 2.1 as MCP's authorization asks (2025-11-25 and 2026-07-28): the authorization code flow with PKCE (S256),
 // clients named by a Client ID Metadata Document (client-metadata.ts), the resource parameter (RFC 8707) bound to
 // /mcp, refresh tokens replaced at every use, and `iss` on what goes back (RFC 9207).
+// - Every client uses PKCE. A client whose document says private_key_jwt (ChatGPT) also signs an assertion at the
+//   token endpoint; a client registered with a secret (registrations.ts, Gemini) also sends that secret. Both are
+//   checked before anything of the grant is looked at (client-auth.ts).
+// - Registered clients (the registration endpoint, only with mcp.json's `registration`) go through the same flow:
+//   their ways back are those they registered, exactly. Their connections may keep the refresh token (keepRefresh).
 // - A request is checked against the client's document before anything goes back to its redirect URI; a client or a
 //   redirect URI this server does not accept is shown on this app's page and never redirected.
 // - The browser that started a request is tied to it (a cookie). The consent page runs on this app's origin; it always
@@ -25,6 +31,7 @@ import type { McpConnection, McpConnections } from './connections.js';
 
 export const MCP_ISSUER_PATH = '/mcp-auth';
 export const MCP_ENDPOINT_PATH = '/mcp';
+export const MCP_REGISTER_PATH = `${MCP_ISSUER_PATH}/register`;
 const REQUEST_MS = 10 * 60_000;
 const CODE_MS = 60_000;
 /** The password and the second factor must have been typed within this (AI の案; the provider for sites uses the session). */
@@ -60,6 +67,8 @@ interface PendingRequest {
 interface IssuedCode {
   clientId: string;
   clientName: string;
+  clientHost: string;
+  registered: boolean;
   redirectUri: string;
   codeChallenge: string;
   scopes: McpScope[];
@@ -71,7 +80,8 @@ interface IssuedCode {
 export class McpRequestError extends Error {
   constructor(
     readonly code: 'no_request' | 'refused' | 'stale' | 'no_scope',
-    readonly clientId: string | null = null,
+    /** The host of the assistant refused (its metadata document's, or a registered one's way back), for the log. */
+    readonly clientHost: string | null = null,
   ) {
     super(code);
   }
@@ -80,6 +90,8 @@ export class McpRequestError extends Error {
 export interface McpTokenAnswer {
   status: number;
   body: Record<string, unknown>;
+  /** Headers of the answer (WWW-Authenticate for credentials in the Basic header that did not hold). */
+  headers?: Record<string, string>;
   /** A connection made or renewed by this answer (for the log). */
   connection?: McpConnection;
   /** The member's oldest connections a new one pushed out (for the log). */
@@ -106,6 +118,8 @@ export class McpAuthorization {
   private readonly usedCodes = new Map<string, { connectionId: string | null; until: number }>();
   private readonly now: () => number;
   private readonly memoryKey = randomBytes(32);
+  /** The IDs of the client assertions seen (private_key_jwt): each works once. */
+  private readonly assertions = new AssertionReplay();
   readonly issuer: string;
   /** The MCP endpoint's URL: the resource the tokens are for (RFC 8707). */
   readonly resource: string;
@@ -166,16 +180,21 @@ export class McpAuthorization {
   /** RFC 8414, at /.well-known/oauth-authorization-server/mcp-auth. */
   metadata(): Record<string, unknown> {
     const i = this.issuer;
+    const registration = !!this.o.config.registration;
     return {
       issuer: i,
       authorization_endpoint: `${i}/authorize`,
       token_endpoint: `${i}/token`,
       revocation_endpoint: `${i}/revoke`,
+      // Only with mcp.json's `registration` (Gemini): ways back under its prefixes alone.
+      ...(registration ? { registration_endpoint: `${this.o.origin}${MCP_REGISTER_PATH}` } : {}),
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
-      // Public clients only (PKCE); no client secret is ever asked.
-      token_endpoint_auth_methods_supported: ['none'],
+      // PKCE always. Public clients, clients signing an assertion (ChatGPT), and with registration, registered secrets.
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt', ...(registration ? ['client_secret_basic', 'client_secret_post'] : [])],
+      token_endpoint_auth_signing_alg_values_supported: [...JWS_ALGS],
+      // Revoking needs the token only (it can end a connection, never give anything).
       revocation_endpoint_auth_methods_supported: ['none'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: this.scopes,
@@ -270,6 +289,14 @@ export class McpAuthorization {
     return request;
   }
 
+  /**
+   * The host shown and noted for a request's assistant: its metadata document's; for a registered one, the host of the
+   * way back this request uses (the only thing of it this server checked).
+   */
+  private hostOf(request: PendingRequest): string {
+    return request.client.registered ? new URL(request.redirectUri).hostname : request.client.host;
+  }
+
   /** Why this member cannot connect an assistant, or null. */
   refusalOf(identity: Pick<SessionIdentity, 'temporaryStaff' | 'discordUserId' | 'mfaEnrolled'>): McpRefusal | null {
     if (identity.temporaryStaff || identity.discordUserId.startsWith('staff:')) return 'temporary_staff';
@@ -293,7 +320,9 @@ export class McpAuthorization {
     const fresh = this.freshness(identity);
     return {
       clientName: request.client.name,
-      clientHost: request.client.host,
+      clientHost: this.hostOf(request),
+      // Registered: the name is what the registration said; only the way back is checked.
+      ...(request.client.registered ? { registered: true } : {}),
       returnHost: new URL(request.redirectUri).host,
       loopback: isLoopbackRedirect(request.redirectUri),
       scopes: request.scopes,
@@ -310,13 +339,13 @@ export class McpAuthorization {
    * The member lets the assistant in: checked again here (the page's view is advice only). `scopes` narrows what was
    * asked (the member may leave parts out); at least one must stay. Returns the redirect with the code.
    */
-  approve(requestId: string, binding: string | null, identity: SessionIdentity, scopes?: readonly string[]): { redirect: string; clientId: string; scopes: McpScope[] } {
+  approve(requestId: string, binding: string | null, identity: SessionIdentity, scopes?: readonly string[]): { redirect: string; clientId: string; clientHost: string; scopes: McpScope[] } {
     const request = this.requestOf(requestId, binding);
-    if (this.refusalOf(identity)) throw new McpRequestError('refused', request.client.clientId);
+    if (this.refusalOf(identity)) throw new McpRequestError('refused', this.hostOf(request));
     const fresh = this.freshness(identity);
     if (!fresh.password || !fresh.mfa) throw new McpRequestError('stale');
     const grant = this.o.standingGrantOf(identity);
-    if (!grant) throw new McpRequestError('refused', request.client.clientId);
+    if (!grant) throw new McpRequestError('refused', this.hostOf(request));
     const granted = scopes === undefined ? request.scopes : request.scopes.filter((s) => scopes.includes(s));
     if (granted.length === 0) throw new McpRequestError('no_scope');
     this.requests.delete(requestId);
@@ -329,6 +358,8 @@ export class McpAuthorization {
     this.codes.set(this.digest('code', code), {
       clientId: request.client.clientId,
       clientName: request.client.name,
+      clientHost: this.hostOf(request),
+      registered: request.client.registered === true,
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
       scopes: granted,
@@ -336,7 +367,7 @@ export class McpAuthorization {
       accountVersion: grant.accountVersion,
       expiresAt: this.now() + CODE_MS,
     });
-    return { redirect: this.withParams(request.redirectUri, { code, ...(request.state ? { state: request.state } : {}), iss: this.issuer }), clientId: request.client.clientId, scopes: granted };
+    return { redirect: this.withParams(request.redirectUri, { code, ...(request.state ? { state: request.state } : {}), iss: this.issuer }), clientId: request.client.clientId, clientHost: this.hostOf(request), scopes: granted };
   }
 
   /** The member goes back without connecting (or is refused): access_denied to the client. */
@@ -346,15 +377,71 @@ export class McpAuthorization {
     return { redirect: this.withParams(request.redirectUri, { error: 'access_denied', error_description: 'The member did not approve the connection.', ...(request.state ? { state: request.state } : {}), iss: this.issuer }) };
   }
 
-  /** The token endpoint: a code for a connection's first tokens, or a refresh token for the next ones. */
-  async token(form: URLSearchParams): Promise<McpTokenAnswer> {
-    const fail = (status: number, error: string, description: string): McpTokenAnswer => ({ status, body: { error, error_description: description } });
-    for (const [name] of form) if (form.getAll(name).length > 1) return fail(400, 'invalid_request', `${name} is given more than once.`);
-    if (form.has('client_secret')) return fail(400, 'invalid_request', 'This server has public clients only: send no client secret.');
-    const clientId = form.get('client_id') ?? '';
+  /**
+   * The client a token or revocation request names: the form's client_id, the Basic header's, or (neither given) the
+   * issuer an assertion claims (checked later). Null when they disagree or cannot be read.
+   */
+  private namedClient(form: URLSearchParams, authorization: string | undefined): { clientId: string | null; basic: { id: string; secret: string } | undefined } | null {
+    const basic = basicCredentials(authorization);
+    if (basic === null) return null;
+    const formId = form.get('client_id');
+    if (basic && formId !== null && formId !== basic.id) return null;
+    const assertion = form.get('client_assertion');
+    return { clientId: basic?.id ?? formId ?? (assertion ? claimedIssuer(assertion) : null), basic };
+  }
+
+  /**
+   * The client of a token request, proved as its kind asks: nothing more than PKCE for a public client, a signed
+   * assertion for private_key_jwt, its registered secret for a registered client of a secret method. Everything that
+   * waits (a document, a set of keys) is done here, before the grant is looked at.
+   */
+  private async authenticated(form: URLSearchParams, authorization: string | undefined): Promise<McpClient | McpTokenAnswer> {
+    const fail = (status: number, error: string, description: string, headers?: Record<string, string>): McpTokenAnswer => ({ status, body: { error, error_description: description }, ...(headers ? { headers } : {}) });
+    const named = this.namedClient(form, authorization);
+    if (!named) return fail(401, 'invalid_client', 'The client credentials cannot be read, or name two clients.');
+    const { clientId, basic } = named;
+    const postSecret = form.get('client_secret');
+    // RFC 6749 §2.3: one way of proving the client in a request.
+    if (basic && postSecret !== null) return fail(400, 'invalid_request', 'Send the client secret one way only.');
     // The client is looked up again: one whose host was taken off the list, or whose document is gone, gets nothing more.
     const client = clientId ? await this.o.clients.resolve(clientId) : null;
     if (!client) return fail(401, 'invalid_client', 'client_id is not a client this server accepts.');
+    if (client.auth === 'none') {
+      // A public client has no secret to send (an assertion it sends is not looked at).
+      if (postSecret !== null || (basic && basic.secret !== '')) return fail(400, 'invalid_request', 'This client is a public client: send no client secret.');
+      return client;
+    }
+    if (client.auth === 'client_secret') {
+      const secret = basic ? basic.secret : postSecret;
+      if (!secret || !client.secretHash || !secretMatches(secret, client.secretHash)) return fail(401, 'invalid_client', 'The client secret is missing or wrong.', basic ? { 'WWW-Authenticate': 'Basic realm="mcp-auth"' } : undefined);
+      return client;
+    }
+    // private_key_jwt: a signed assertion, and no secret beside it.
+    const assertion = form.get('client_assertion');
+    if (postSecret !== null || basic || !client.jwt || form.get('client_assertion_type') !== JWT_BEARER || !assertion) return fail(401, 'invalid_client', 'This client proves itself with a signed client assertion (private_key_jwt).');
+    const failure = await verifyClientAssertion({
+      assertion,
+      clientId: client.clientId,
+      alg: client.jwt.alg,
+      audiences: [this.issuer, `${this.issuer}/token`],
+      keys: (kid) => this.o.clients.keysOf(client, kid),
+      replay: this.assertions,
+      now: this.now(),
+    });
+    if (failure) {
+      console.warn(`AI の接続：署名つきの証明を受け付けませんでした（${failure}・${client.host}）`);
+      return fail(401, 'invalid_client', 'The client assertion is not valid.');
+    }
+    return client;
+  }
+
+  /** The token endpoint: a code for a connection's first tokens, or a refresh token for the next ones. */
+  async token(form: URLSearchParams, authorization?: string): Promise<McpTokenAnswer> {
+    const fail = (status: number, error: string, description: string): McpTokenAnswer => ({ status, body: { error, error_description: description } });
+    for (const [name] of form) if (form.getAll(name).length > 1) return fail(400, 'invalid_request', `${name} is given more than once.`);
+    const proved = await this.authenticated(form, authorization);
+    if ('status' in proved) return proved;
+    const client = proved;
     const resource = form.get('resource');
     if (resource !== null && !this.sameResource(resource)) return fail(400, 'invalid_target', 'The resource is not this MCP server.');
     const grantType = form.get('grant_type');
@@ -369,10 +456,12 @@ export class McpAuthorization {
     if (grantType === 'refresh_token') {
       // A connection none of whose parts is offered now gets no new tokens, and its refresh token is not replaced: it
       // works again when the part is put back. The assistant signs in again for the parts there are.
-      const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId, (c) => this.scopesInUse(c.scopes).length > 0);
+      const keep = this.o.config.registration?.keepRefreshToken === true;
+      const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId, (c) => this.scopesInUse(c.scopes).length > 0, keep);
       if (typeof outcome === 'object' && 'ended' in outcome) return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused', connection: outcome.ended };
       if (outcome === 'invalid') return fail(400, 'invalid_grant', 'The refresh token is unknown or expired.');
       if (outcome === 'unusable') return fail(400, 'invalid_grant', 'None of the parts this connection was given is offered now. Connect again.');
+      this.o.clients.used(client);
       return tokens(outcome);
     }
     if (grantType !== 'authorization_code') return fail(400, 'unsupported_grant_type', 'Only authorization_code and refresh_token are supported.');
@@ -403,14 +492,26 @@ export class McpAuthorization {
     if (!VERIFIER.test(verifier) || expected.length !== issued.codeChallenge.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(issued.codeChallenge))) {
       return fail(400, 'invalid_grant', 'The PKCE code_verifier does not match.');
     }
-    const made = this.o.connections.create({ discordUserId: issued.discordUserId, accountVersion: issued.accountVersion, clientId: issued.clientId, clientName: issued.clientName, scopes: issued.scopes });
+    const made = this.o.connections.create({
+      discordUserId: issued.discordUserId,
+      accountVersion: issued.accountVersion,
+      clientId: issued.clientId,
+      clientName: issued.clientName,
+      // A registered client: the host of its way back, and (as mcp.json says) a refresh token kept at renewals.
+      ...(issued.registered ? { clientHost: issued.clientHost, keepRefresh: this.o.config.registration?.keepRefreshToken === true } : {}),
+      scopes: issued.scopes,
+    });
     record.connectionId = made.connection.id;
+    this.o.clients.used(client);
     return { ...tokens(made, 'connected'), ...(made.dropped && made.dropped.length > 0 ? { dropped: made.dropped } : {}) };
   }
 
-  /** RFC 7009: ends the connection of a token. Always 200 for a client this server knows. */
-  async revoke(form: URLSearchParams): Promise<{ status: number; body: Record<string, unknown>; connection?: McpConnection }> {
-    const clientId = form.get('client_id') ?? '';
+  /**
+   * RFC 7009: ends the connection of a token. Always 200 for a client this server knows. The token is enough (it can only
+   * end its own connection); credentials sent with it name the client and are not checked.
+   */
+  async revoke(form: URLSearchParams, authorization?: string): Promise<{ status: number; body: Record<string, unknown>; connection?: McpConnection }> {
+    const clientId = this.namedClient(form, authorization)?.clientId ?? null;
     const client = clientId ? await this.o.clients.resolve(clientId) : null;
     if (!client) return { status: 401, body: { error: 'invalid_client', error_description: 'client_id is not a client this server accepts.' } };
     const ended = this.o.connections.revokeByToken(form.get('token') ?? '', client.clientId);

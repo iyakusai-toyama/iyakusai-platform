@@ -140,9 +140,15 @@ export function McpConsent() {
         )}
         {view && (
           <>
-            <p className="oidc-target">
-              <strong>{view.clientName}</strong>（<strong>{view.clientHost}</strong> が公開している名前）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。
-            </p>
+            {view.registered ? (
+              <p className="oidc-target" data-testid="mcp-registered">
+                <strong>{view.clientName}</strong>（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。
+              </p>
+            ) : (
+              <p className="oidc-target">
+                <strong>{view.clientName}</strong>（<strong>{view.clientHost}</strong> が公開している名前）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。
+              </p>
+            )}
             <p className="hint">
               許可したあと <strong>{view.returnHost}</strong> に戻ります。
             </p>

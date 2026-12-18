@@ -17,11 +17,25 @@ import { listedKeys } from '../config-names.js';
 // - scopes (optional): the parts offered. Left out: mail and tasks. 会計 (books:read) is offered only when written here.
 // - connectionDays (optional, 1-365, default 90): how long a connection lasts before the member signs it in again.
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
+// - registration (optional): the registration endpoint (RFC 7591) for assistants that do not name themselves with a
+//   metadata document (Gemini), narrowed to ways back under `redirectPrefixes` (https paths ending in "/", as strict as
+//   `clients`). `keepRefreshToken`: the connections of registered clients keep their refresh token at each renewal
+//   (Google asks for it). `maxClients` (1-500, default 50): registrations kept. Absent: no registration endpoint.
 
 export const MCP_CONFIG_FILE = 'mcp.json';
 
-const KNOWN = new Set(['version', 'clients', 'members', 'scopes', 'connectionDays', 'accessTokenMinutes']);
+const KNOWN = new Set(['version', 'clients', 'members', 'scopes', 'connectionDays', 'accessTokenMinutes', 'registration']);
+const REGISTRATION_KNOWN = new Set(['redirectPrefixes', 'keepRefreshToken', 'maxClients']);
 const DISCORD_ID = /^\d{5,25}$/;
+
+export interface McpRegistrationConfig {
+  /** Ways back a registration may name: each must start with one of these (https paths ending in "/"). */
+  redirectPrefixes: string[];
+  /** The connections of registered clients keep their refresh token at each renewal (not replaced). */
+  keepRefreshToken: boolean;
+  /** Registrations kept at most. */
+  maxClients: number;
+}
 
 export interface McpConfig {
   /** Client IDs accepted: whole URLs, and path prefixes (ending in "/"). */
@@ -31,6 +45,8 @@ export interface McpConfig {
   scopes: McpScope[];
   connectionDays: number;
   accessTokenMinutes: number;
+  /** The registration endpoint; absent: there is none. */
+  registration?: McpRegistrationConfig;
 }
 
 /** An entry of `clients`: an https URL as written (lower-case host, no port, query or fragment) with a path below the root. */
@@ -46,6 +62,16 @@ export function isClientEntry(entry: string): boolean {
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash || url.href !== entry || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(url.hostname)) return false;
   const segments = url.pathname.split('/').filter(Boolean);
   return segments.length > 0 && !segments.some((s) => s === '.' || s === '..') && entry.length <= 512;
+}
+
+/**
+ * An entry of `registration.redirectPrefixes`: an entry of `clients` that is a path (ends in "/"), with no escapes and
+ * no empty segment either (a way back is compared as a string: it must read as the path it is).
+ */
+export function isRedirectPrefix(entry: string): boolean {
+  if (!isClientEntry(entry) || !entry.endsWith('/') || entry.includes('%') || entry.includes('\\')) return false;
+  const path = new URL(entry).pathname;
+  return !path.slice(1, -1).split('/').some((s) => s === '');
 }
 
 export function validateMcpConfig(raw: unknown): McpConfig {
@@ -72,6 +98,20 @@ export function validateMcpConfig(raw: unknown): McpConfig {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new ConfigError(`${name} の ${key} は ${min}〜${max} の整数にしてください。`);
     return value;
   };
+  let registration: McpRegistrationConfig | undefined;
+  if (o.registration !== undefined) {
+    const r = o.registration;
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw new ConfigError(`${name} の registration はオブジェクトにしてください。`);
+    const rr = r as Record<string, unknown>;
+    const unknownKeys = Object.keys(rr).filter((k) => !REGISTRATION_KNOWN.has(k));
+    if (unknownKeys.length > 0) throw new ConfigError(`${name} の registration に知らない項目があります: ${listedKeys(unknownKeys)}`);
+    const prefixes = strings('registration.redirectPrefixes', rr.redirectPrefixes, 20);
+    if (prefixes.length === 0 || prefixes.some((p) => !isRedirectPrefix(p))) {
+      throw new ConfigError(`${name} の registration.redirectPrefixes には、登録で認める戻り先の置き場（https のパスで / で終わる。例 https://oauth-redirect.googleusercontent.com/r/）を 1 つ以上入れてください。ホスト全体や、ポート・%・?・#・空の区切りの付いたものは使えません。`);
+    }
+    if (rr.keepRefreshToken !== undefined && typeof rr.keepRefreshToken !== 'boolean') throw new ConfigError(`${name} の registration.keepRefreshToken は true か false にしてください。`);
+    registration = { redirectPrefixes: [...new Set(prefixes)], keepRefreshToken: rr.keepRefreshToken === true, maxClients: whole('registration.maxClients', rr.maxClients, 1, 500, 50) };
+  }
   return {
     clients: [...new Set(clients)],
     members: [...new Set(members)],
@@ -79,6 +119,7 @@ export function validateMcpConfig(raw: unknown): McpConfig {
     scopes: MCP_SCOPES.filter((s) => scopes.includes(s)),
     connectionDays: whole('connectionDays', o.connectionDays, 1, 365, 90),
     accessTokenMinutes: whole('accessTokenMinutes', o.accessTokenMinutes, 5, 1440, 60),
+    ...(registration ? { registration } : {}),
   };
 }
 
