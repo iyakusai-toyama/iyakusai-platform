@@ -129,6 +129,20 @@ test('says why a member cannot connect, and sends them back', async ({ page, bas
   expect(posts).toEqual(['/api/mcp/request/deny']);
 });
 
+test('says of a registered assistant that only its way back was checked, not its name', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await serve(page, {
+    view: () => ({ ...baseView, clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', registered: true }),
+    posts: (_p, _b, route) => route.fulfill({ status: 404, json: {} }),
+  });
+  await page.goto(`/mcp-auth/consent#${REQUEST}`);
+  const consent = page.getByTestId('mcp-consent');
+  await expect(consent.getByTestId('mcp-registered')).toContainText('合成 Gemini（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（合成 太郎）につなぎます。');
+  await expect(consent).not.toContainText('が公開している名前');
+  await expect(consent).toContainText('許可したあと oauth-redirect.googleusercontent.com に戻ります。');
+  for (const scope of ALL_SCOPES) await expect(consent.getByTestId(`mcp-scope-${scope}`)).toBeChecked();
+});
+
 test('shows a redirect URI the assistant did not publish on its own page', async ({ page }) => {
   await serve(page, { view: () => ({}), posts: (_p, _b, route) => route.fulfill({ status: 404, json: {} }) });
   await page.goto('/mcp-auth/consent#error=bad_redirect_uri');

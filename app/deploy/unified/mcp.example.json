@@ -1,10 +1,23 @@
 {
   "version": 1,
   "clients": [
-    "https://claude.ai/oauth/"
+    "https://claude.ai/oauth/",
+    "https://chatgpt.com/oauth/"
   ],
   "members": [],
   "scopes": ["mail:read", "mail:draft", "tasks:read", "tasks:write", "books:read"],
   "connectionDays": 90,
-  "accessTokenMinutes": 60
+  "accessTokenMinutes": 60,
+  "registration": {
+    "redirectPrefixes": [
+      "https://oauth-redirect.googleusercontent.com/r/",
+      "https://oauth-redirect.googleusercontent.com/a/",
+      "https://oauth-redirect-sandbox.googleusercontent.com/r/",
+      "https://oauth-redirect-sandbox.googleusercontent.com/a/",
+      "https://oauth-redirect-test.googleusercontent.com/r/",
+      "https://oauth-redirect-test.googleusercontent.com/a/"
+    ],
+    "keepRefreshToken": true,
+    "maxClients": 50
+  }
 }

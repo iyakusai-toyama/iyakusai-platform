@@ -30,8 +30,13 @@ export type McpRefusal = 'temporary_staff' | 'mfa_not_enrolled' | 'not_listed';
 export interface McpRequestView {
   /** The assistant's name, as its own metadata document says (shown as a claim, beside the host that says it). */
   clientName: string;
-  /** The host that publishes the assistant's metadata document (its identity). */
+  /** The host that publishes the assistant's metadata document (its identity); registered: the host of its way back. */
   clientHost: string;
+  /**
+   * Registered at the registration endpoint (Gemini): no metadata document; the name is what the registration said,
+   * and only the way back was checked. Absent for an assistant of a metadata document.
+   */
+  registered?: boolean;
   /** Where the browser goes back with the code. */
   returnHost: string;
   /** The way back is a program on this computer (a loopback address): any local program could be the one asking. */

@@ -3,9 +3,11 @@ import { dirname, join } from 'node:path';
 import { ClientDirectory, type ClientDocumentFetch } from './client-metadata.js';
 import type { McpConfig } from './config.js';
 import { McpConnections } from './connections.js';
+import { ClientRegistry } from './registrations.js';
 
 // Connections from AI assistants as the app runs them (2026-12-18): the configuration (mcp.json), the connections
-// beside the account file, the directory of assistants (their metadata documents) and the log of tool calls.
+// beside the account file, the directory of assistants (their metadata documents, and with mcp.json's `registration`
+// the registered ones of mcp-clients.json) and the log of tool calls.
 
 export const MCP_CALLS_FILE = 'mcp-calls.jsonl';
 /** When the log of calls is this large it becomes mcp-calls.jsonl.1 (the one before that is dropped). */
@@ -64,11 +66,13 @@ export interface McpRuntime {
 }
 
 export function createMcpRuntime(o: { accountsFile: string; origin: string; config: McpConfig; fetch?: ClientDocumentFetch; now?: () => number }): McpRuntime {
+  // The registered clients (Gemini), beside the connections: only with mcp.json's `registration`.
+  const registry = o.config.registration ? ClientRegistry.besideAccounts(o.accountsFile, { config: o.config.registration, ...(o.now ? { now: o.now } : {}) }) : null;
   return {
     origin: o.origin,
     config: o.config,
     connections: McpConnections.besideAccounts(o.accountsFile, { accessTokenMinutes: o.config.accessTokenMinutes, connectionDays: o.config.connectionDays, ...(o.now ? { now: o.now } : {}) }),
-    clients: new ClientDirectory({ clients: o.config.clients, ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.now ? { now: o.now } : {}) }),
+    clients: new ClientDirectory({ clients: o.config.clients, registry, ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.now ? { now: o.now } : {}) }),
     calls: new McpCallLog(join(dirname(o.accountsFile), MCP_CALLS_FILE)),
   };
 }

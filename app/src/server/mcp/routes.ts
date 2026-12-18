@@ -8,7 +8,7 @@ import { AttemptLimiter, FailureLimiter, type StandingMember } from '../discord-
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
 import type { TaskRuntime } from '../tasks/routes.js';
-import { MCP_ENDPOINT_PATH, MCP_ISSUER_PATH, McpAuthorization, McpRequestError } from './authorization.js';
+import { MCP_ENDPOINT_PATH, MCP_ISSUER_PATH, MCP_REGISTER_PATH, McpAuthorization, McpRequestError } from './authorization.js';
 import type { McpConnection } from './connections.js';
 import type { McpRuntime } from './runtime.js';
 import { buildMcpServer, type McpMember } from './tools.js';
@@ -20,14 +20,15 @@ import { buildMcpServer, type McpMember } from './tools.js';
 //   of server-to-server paths and checks for itself: an Origin that is not this app's is refused, and every request
 //   needs a Bearer access token of a connection whose member still stands (checked at each request, like a session).
 // - /mcp-auth/…: the authorization server for that endpoint (authorization.ts). The token and revocation POSTs come
-//   from the assistant without an Origin too.
+//   from the assistant without an Origin too, and so does the registration (only with mcp.json's `registration`;
+//   registrations.ts), which refuses a foreign Origin like /mcp.
 // - /api/mcp/…: the consent page's calls and the member's list of connections; ordinary /api/ routes (same origin,
 //   X-SMM-CSRF, signed in).
 
 export const MCP_TOKEN_PATH = `${MCP_ISSUER_PATH}/token`;
 export const MCP_REVOKE_PATH = `${MCP_ISSUER_PATH}/revoke`;
-/** The POSTs that come from a program (no browser Origin): each authenticates itself. */
-export const MCP_SERVER_PATHS = [MCP_ENDPOINT_PATH, MCP_TOKEN_PATH, MCP_REVOKE_PATH] as const;
+/** The POSTs that come from a program (no browser Origin): each authenticates itself (the registration limits itself). */
+export const MCP_SERVER_PATHS = [MCP_ENDPOINT_PATH, MCP_TOKEN_PATH, MCP_REVOKE_PATH, MCP_REGISTER_PATH] as const;
 /** The consent page (index.html). The request's ID goes in its fragment, never in a URL a server or proxy logs. */
 export const MCP_CONSENT_PATH = `${MCP_ISSUER_PATH}/consent`;
 /** Ties an authorization request to the browser that started it. */
@@ -35,6 +36,7 @@ export const MCP_REQUEST_COOKIE = '__Host-iy_mcp';
 
 /** A tool call's arguments and a draft's text fit; the app's default is 64 KB. */
 const ENDPOINT_BODY_LIMIT = 1024 * 1024;
+const REGISTER_BODY_LIMIT = 16 * 1024;
 
 export interface McpRouteDeps {
   runtime: McpRuntime | null;
@@ -72,12 +74,14 @@ const hostOf = (clientId: string) => {
     return clientId;
   }
 };
+/** The host shown for a connection: a registered client's way back, else the host of its metadata document. */
+const hostOfConnection = (c: Pick<McpConnection, 'clientId' | 'clientHost'>) => c.clientHost ?? hostOf(c.clientId);
 
 /**
  * The client ID fit for a log line: the address of its document when it is a plain https URL (what to add to mcp.json's
  * `clients` when the assistant should be let in), else nothing of what was sent.
  */
-const safeClientId = (clientId: string): string => (/^https:\/\/[a-z0-9.-]{1,253}\/[A-Za-z0-9._~/-]{1,200}$/.test(clientId) ? clientId : '不明');
+const safeClientId = (clientId: string): string => (/^https:\/\/[a-z0-9.-]{1,253}\/[A-Za-z0-9._~/-]{1,200}$/.test(clientId) || /^mcpc_[a-f0-9]{24}$/.test(clientId) ? clientId : '不明');
 
 /** What the rest of the app may ask of the routes: null while MCP is off. */
 export interface McpRoutesHandle {
@@ -96,6 +100,8 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   // service sends many people's requests from few addresses: they must not use up the members' share); requests of a
   // connection are counted by connection.
   const anonymousLimiter = new AttemptLimiter(120, 60_000);
+  // Registrations by address: an assistant's service registers once per member who adds it.
+  const registerLimiter = new AttemptLimiter(10, 10 * 60_000);
   const connectionLimiter = new AttemptLimiter(600, 60_000);
   // Unknown tokens per address. Generous: an assistant's service sends every member's requests from a few addresses, and
   // an access token that ended is "unknown" once more before its refresh. A token cannot be guessed either way.
@@ -104,7 +110,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   const view = (c: McpConnection, withMember: boolean): McpConnectionView => ({
     id: c.id,
     clientName: c.clientName,
-    clientHost: hostOf(c.clientId),
+    clientHost: hostOfConnection(c),
     scopes: c.scopes,
     createdAt: iso(c.createdAt),
     lastUsedAt: c.lastUsedAt === null ? null : iso(c.lastUsedAt),
@@ -136,7 +142,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
 
   if (!rt || !authorization) {
     // Nothing else exists: the same 404 as any unknown path, whatever the method.
-    for (const path of [MCP_ENDPOINT_PATH, `${MCP_ISSUER_PATH}/*`, '/.well-known/oauth-protected-resource', `/.well-known/oauth-protected-resource${MCP_ENDPOINT_PATH}`, `/.well-known/oauth-authorization-server${MCP_ISSUER_PATH}`, '/api/mcp/*']) {
+    for (const path of [MCP_ENDPOINT_PATH, `${MCP_ISSUER_PATH}/*`, '/.well-known/oauth-protected-resource', `/.well-known/oauth-protected-resource${MCP_ENDPOINT_PATH}`, `/.well-known/oauth-authorization-server${MCP_ISSUER_PATH}`, `/.well-known/openid-configuration${MCP_ISSUER_PATH}`, '/api/mcp/*']) {
       app.all(path, async (_request, reply) => off(reply));
     }
     // The token routes take forms: read here too, so they answer 404 and not "unsupported media type".
@@ -148,7 +154,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   }
 
   const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active' | 'connection_limit', request: FastifyRequest | null) =>
-    d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: d.accountOf?.(c.discordUserId) ?? null, client: request ? d.clientKey(request) : null, site: hostOf(c.clientId), reason });
+    d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: d.accountOf?.(c.discordUserId) ?? null, client: request ? d.clientKey(request) : null, site: hostOfConnection(c), reason });
 
   app.post('/api/mcp/connections/:id/revoke', async (request, reply) => {
     const identity = d.identityOf(request);
@@ -170,6 +176,11 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   // RFC 8414 puts the well-known part before the issuer's path; some clients append it instead.
   app.get(`/.well-known/oauth-authorization-server${MCP_ISSUER_PATH}`, serverMetadata);
   app.get(`${MCP_ISSUER_PATH}/.well-known/oauth-authorization-server`, serverMetadata);
+  // The two places MCP's discovery tries after it (OpenID Connect Discovery, with the issuer's path inserted or appended),
+  // for a client that looks there only. Never the origin's own /.well-known/openid-configuration: that one is the sign-in
+  // provider for other sites (../oidc/), another issuer.
+  app.get(`/.well-known/openid-configuration${MCP_ISSUER_PATH}`, serverMetadata);
+  app.get(`${MCP_ISSUER_PATH}/.well-known/openid-configuration`, serverMetadata);
 
   // ---- Authorization (the member's browser)
   app.get(`${MCP_ISSUER_PATH}/authorize`, async (request, reply) => {
@@ -190,7 +201,10 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   // The token and revocation endpoints read form bodies.
   void app.register(async (scope) => {
     scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 8192 }, (_request, body, done) => done(null, new URLSearchParams(String(body))));
-    const answer = (reply: FastifyReply, a: { status: number; body: Record<string, unknown> }) => reply.code(a.status).header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(a.body);
+    const answer = (reply: FastifyReply, a: { status: number; body: Record<string, unknown>; headers?: Record<string, string> }) => {
+      for (const [name, value] of Object.entries(a.headers ?? {})) reply.header(name, value);
+      return reply.code(a.status).header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(a.body);
+    };
     const form = (request: FastifyRequest, reply: FastifyReply): URLSearchParams | null => {
       if (!tokenLimiter.allow(d.clientKey(request))) {
         void answer(reply, { status: 429, body: { error: 'temporarily_unavailable', error_description: 'Too many requests.' } });
@@ -205,20 +219,40 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     scope.post(MCP_TOKEN_PATH, async (request, reply) => {
       const body = form(request, reply);
       if (!body) return reply;
-      const result = await authorization.token(body);
+      const result = await authorization.token(body, request.headers.authorization);
       // A new connection over the member's limit ended their oldest.
       for (const gone of result.dropped ?? []) revoked(gone, 'connection_limit', request);
-      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
+      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: result.connection ? hostOfConnection(result.connection) : hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
       return answer(reply, result);
     });
     scope.post(MCP_REVOKE_PATH, async (request, reply) => {
       const body = form(request, reply);
       if (!body) return reply;
-      const result = await authorization.revoke(body);
+      const result = await authorization.revoke(body, request.headers.authorization);
       if (result.connection) revoked(result.connection, 'by_client', request);
       return answer(reply, result);
     });
   });
+
+  // ---- The registration endpoint (RFC 7591; only with mcp.json's `registration`, else 404 like every unknown path)
+  const registry = rt.clients.registry;
+  if (!registry) {
+    app.post(MCP_REGISTER_PATH, { onRequest: async (_request, reply) => off(reply) }, async (_request, reply) => off(reply));
+  } else {
+    // Settled before the body is read: a page of another origin, or an address registering too often, costs no parsing.
+    const admitRegistration = async (request: FastifyRequest, reply: FastifyReply) => {
+      reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
+      const origin = request.headers.origin;
+      if (origin !== undefined && origin !== rt.origin) return reply.code(403).send({ error: 'access_denied', error_description: 'Requests from this origin are not accepted.' });
+      if (!registerLimiter.allow(d.clientKey(request))) return reply.code(429).send({ error: 'temporarily_unavailable', error_description: 'Too many registrations.' });
+    };
+    app.post(MCP_REGISTER_PATH, { bodyLimit: REGISTER_BODY_LIMIT, onRequest: admitRegistration }, async (request, reply) => {
+      const result = registry.register(request.body, (clientId) => rt.connections.hasClient(clientId));
+      if (result.client) console.info(`AI の登録を受け付けました（${result.client.clientId}・戻り先 ${new URL(result.client.redirectUris[0]!).host}）`);
+      else console.warn(`AI の登録を受け付けませんでした（${String(result.body.error)}）`);
+      return reply.code(result.status).send(result.body);
+    });
+  }
 
   // ---- The consent page's calls (same origin, signed in)
   const member = (request: FastifyRequest, reply: FastifyReply): SessionIdentity | null => {
@@ -260,13 +294,13 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     if (!identity) return reply;
     const { requestId, scopes } = bodyOf(request);
     try {
-      const { redirect, clientId } = authorization.approve(requestId, d.singleCookie(request, MCP_REQUEST_COOKIE), identity, scopes);
+      const { redirect, clientHost } = authorization.approve(requestId, d.singleCookie(request, MCP_REQUEST_COOKIE), identity, scopes);
       reply.clearCookie(MCP_REQUEST_COOKIE, COOKIE);
-      d.audit?.record({ at: now(), kind: 'mcp_connected', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), site: hostOf(clientId) });
+      d.audit?.record({ at: now(), kind: 'mcp_connected', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), site: clientHost });
       const response: McpRedirect = { redirect };
       return reply.header('Cache-Control', 'no-store').send(response);
     } catch (err) {
-      if (err instanceof McpRequestError && err.code === 'refused') d.audit?.record({ at: now(), kind: 'mcp_refused', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), ...(err.clientId ? { site: hostOf(err.clientId) } : {}) });
+      if (err instanceof McpRequestError && err.code === 'refused') d.audit?.record({ at: now(), kind: 'mcp_refused', loginId: null, account: identity.initialLoginId, client: d.clientKey(request), ...(err.clientHost ? { site: err.clientHost } : {}) });
       return requestError(reply, err);
     }
   });
@@ -351,7 +385,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     if (!caller) return challenge(reply, false);
     const { connection, who, scopes } = caller;
     rt.connections.touch(connection.id);
-    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes, connectionId: connection.id, clientName: hostOf(connection.clientId), read: (url) => d.readAs(who, url) };
+    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes, connectionId: connection.id, clientName: hostOfConnection(connection), read: (url) => d.readAs(who, url) };
     const authInfo: AuthInfo = { token: caller.token, clientId: connection.clientId, scopes: [...scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
     // The handler is web-standard: the headers MCP reads, and the body Fastify parsed already.
     const headers = new Headers();

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { constants, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
 import { McpCallLog, type McpRuntime } from '../../src/server/mcp/runtime.js';
+import { ClientRegistry } from '../../src/server/mcp/registrations.js';
 import type { TaskBackend } from '../../src/server/tasks/client.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
@@ -50,7 +51,24 @@ const recording: MailTransport = {
   },
 };
 
+// An assistant that proves itself with an assertion signed by its own key (ChatGPT's way): its document names a
+// jwks_uri on its own host, which the test serves too.
+const SIGNING_ID = 'https://assistant.example.invalid/oauth/signing/client.json';
+const SIGNING_REDIRECT = 'https://assistant.example.invalid/connector/oauth/s1';
+const SIGNING_JWKS = 'https://assistant.example.invalid/oauth/jwks.json';
+const SIGNING_KID = 'synthetic-2026-12';
+const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+const signingKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const strangerKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+// Google's ways back (Gemini's custom apps), as mcp.json's registration lists them.
+const GOOGLE_PREFIXES = ['https://oauth-redirect.googleusercontent.com/r/', 'https://oauth-redirect.googleusercontent.com/a/', 'https://oauth-redirect-sandbox.googleusercontent.com/r/', 'https://oauth-redirect-sandbox.googleusercontent.com/a/', 'https://oauth-redirect-test.googleusercontent.com/r/', 'https://oauth-redirect-test.googleusercontent.com/a/'];
+const GEMINI_BACK = 'https://oauth-redirect.googleusercontent.com/r/synthetic-project';
+/** Held while set: the read of the signing assistant's keys waits for it. */
+let jwksHold: Promise<void> | null = null;
+
 const documents: Record<string, unknown> = {
+  [SIGNING_ID]: { client_id: SIGNING_ID, client_uri: 'https://assistant.example.invalid/', client_name: '合成 GPT', redirect_uris: [SIGNING_REDIRECT], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], token_endpoint_auth_signing_alg: 'RS256', jwks_uri: SIGNING_JWKS, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
+  [SIGNING_JWKS]: { keys: [{ ...signingKey.publicKey.export({ format: 'jwk' }), kid: SIGNING_KID, use: 'sig', alg: 'RS256' }] },
   [CLIENT_ID]: { client_id: CLIENT_ID, client_name: '合成アシスタント', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' },
   [LOOPBACK_CLIENT_ID]: { client_id: LOOPBACK_CLIENT_ID, client_name: '合成 CLI', redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'], token_endpoint_auth_method: 'none' },
   'https://assistant.example.invalid/oauth/secret-client.json': { client_id: 'https://assistant.example.invalid/oauth/secret-client.json', client_name: '秘密つき', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' },
@@ -143,8 +161,10 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     clients: new ClientDirectory({
       clients: mcpConfig.clients,
       now,
+      registry: mcpConfig.registration ? ClientRegistry.memory({ config: mcpConfig.registration, now }) : null,
       fetch: async (url) => {
         fetched.push(url.href);
+        if (jwksHold && url.href === SIGNING_JWKS) await jwksHold;
         return documents[url.href] ?? null;
       },
     }),
@@ -171,6 +191,7 @@ beforeEach(() => {
   ctx = setup({ emailLogin: true });
   key = randomBytes(32);
   sent.length = 0;
+  jwksHold = null;
 });
 afterEach(async () => {
   await app?.close();
@@ -277,6 +298,8 @@ describe('MCP while mcp.json is not there', () => {
     expect((await call('GET', '/mcp-auth/authorize?client_id=x')).status).toBe(404);
     expect((await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token' } })).status).toBe(404);
     expect((await call('GET', '/mcp-auth/consent')).status).toBe(404);
+    expect((await call('POST', '/mcp-auth/register', { browser: false, body: { redirect_uris: [GEMINI_BACK] } })).status).toBe(404);
+    expect((await call('GET', '/.well-known/openid-configuration/mcp-auth')).status).toBe(404);
     expect((await call('GET', '/api/mcp/connections', { cookie: session })).json).toMatchObject({ enabled: false, endpoint: null, connections: [] });
   });
 });
@@ -295,11 +318,18 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
       authorization_endpoint: `${ORIGIN}/mcp-auth/authorize`,
       token_endpoint: `${ORIGIN}/mcp-auth/token`,
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none'],
+      // Public clients and clients signing an assertion (ChatGPT); the secrets of registration only with `registration`.
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+      token_endpoint_auth_signing_alg_values_supported: ['RS256', 'PS256', 'ES256'],
       client_id_metadata_document_supported: true,
     });
-    // The sign-in provider for other sites is another issuer and is not this one's discovery document.
+    expect(info.authorizationServerMetadata).not.toHaveProperty('registration_endpoint');
+    // Without mcp.json's registration there is no registration endpoint.
+    expect((await call('POST', '/mcp-auth/register', { browser: false, body: { redirect_uris: [GEMINI_BACK] } })).status).toBe(404);
+    // The sign-in provider for other sites is another issuer and is not this one's discovery document; MCP's other two
+    // places for this issuer are.
     expect((await call('GET', '/.well-known/openid-configuration')).status).toBe(404);
+    for (const place of ['/.well-known/openid-configuration/mcp-auth', '/mcp-auth/.well-known/openid-configuration']) expect((await call('GET', place)).json).toMatchObject({ issuer: `${ORIGIN}/mcp-auth`, token_endpoint: `${ORIGIN}/mcp-auth/token` });
   });
 
   it('runs a whole sign-in with the client library: authorize, the consent page, approve, the code, a refresh', async () => {
@@ -705,6 +735,201 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     expect(res.status).toBe(401);
     expect(runtime.connections.list()).toHaveLength(0);
     expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'not_active' });
+  });
+});
+
+/** A client assertion of the signing assistant, signed now (by its key, or another). */
+let assertionCount = 0;
+function assertion(o: { key?: typeof signingKey.privateKey; claims?: Record<string, unknown> } = {}): string {
+  const now = Math.floor(ctx.clock.now / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: SIGNING_KID })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ iss: SIGNING_ID, sub: SIGNING_ID, aud: `${world.origin}/mcp-auth/token`, iat: now, exp: now + 300, jti: `synthetic-${(assertionCount += 1)}`, ...o.claims })).toString('base64url');
+  const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: o.key ?? signingKey.privateKey, padding: constants.RSA_PKCS1_PADDING });
+  return `${header}.${payload}.${signature.toString('base64url')}`;
+}
+const basicOf = (id: string, secret: string) => `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString('base64')}`;
+const registerAssistant = (more: Record<string, unknown> = {}, headers?: Record<string, string>) =>
+  call('POST', '/mcp-auth/register', { browser: false, body: { client_name: '合成 Gemini', redirect_uris: [GEMINI_BACK], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], ...more }, ...(headers ? { headers } : {}) });
+
+describe('MCP: assistants that are not public clients of a metadata document', () => {
+  /** The consent of the member for a client and its way back: the code, and the PKCE verifier. */
+  async function codeFor(session: string, clientId: string, redirect: string) {
+    const { verifier, challenge } = pkce();
+    const { requestId, binding } = await openRequest({ challenge, clientId, redirect });
+    expect(requestId).toMatch(/^ma_/);
+    const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } });
+    expect(approved.status).toBe(200);
+    return { code: new URL(approved.json.redirect).searchParams.get('code')!, verifier, requestId, binding };
+  }
+  const token = (form: Record<string, string>, headers?: Record<string, string>) => call('POST', '/mcp-auth/token', { browser: false, form, ...(headers ? { headers } : {}) });
+  const tools = (accessToken: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json, text/event-stream' } });
+
+  it('signs in an assistant that signs an assertion with its own key (ChatGPT\'s way), at the code and at each renewal', async () => {
+    await build();
+    const { session } = await people();
+    const { verifier, challenge } = pkce();
+    const { requestId, binding } = await openRequest({ challenge, clientId: SIGNING_ID, redirect: SIGNING_REDIRECT });
+    const view = await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } });
+    expect(view.json).toMatchObject({ clientName: '合成 GPT', clientHost: 'assistant.example.invalid', returnHost: 'assistant.example.invalid', loopback: false });
+    expect(view.json).not.toHaveProperty('registered');
+    const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } });
+    const code = new URL(approved.json.redirect).searchParams.get('code')!;
+    const exchange = (more: Record<string, string>) => token({ grant_type: 'authorization_code', client_id: SIGNING_ID, code, redirect_uri: SIGNING_REDIRECT, code_verifier: verifier, ...more });
+    // No assertion, one signed by another key, one with a secret beside it, one for another audience, one that expired:
+    // refused as the client, before the code is looked at (it is not spent).
+    for (const more of [{}, { client_assertion_type: JWT_BEARER }, { client_assertion_type: 'urn:other', client_assertion: assertion() }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ key: strangerKey.privateKey }) }, { client_assertion_type: JWT_BEARER, client_assertion: assertion(), client_secret: 'x' }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { aud: 'https://other.example.invalid/mcp-auth/token' } }) }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { exp: Math.floor(ctx.clock.now / 1000) - 120 } }) }]) {
+      const refused = await exchange(more as Record<string, string>);
+      expect(refused.status, JSON.stringify(Object.keys(more))).toBe(401);
+      expect(refused.json.error).toBe('invalid_client');
+    }
+    const proof = assertion();
+    const first = await exchange({ client_assertion_type: JWT_BEARER, client_assertion: proof });
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+    // The document once, its keys once (kept an hour).
+    expect(fetched).toEqual([SIGNING_ID, SIGNING_JWKS]);
+    expect(jsonOf(await (await mcpClient(first.json.access_token)).callTool({ name: 'whoami' }))).toMatchObject({ name: '合成 太郎', client: 'assistant.example.invalid' });
+
+    // Each renewal needs an assertion of its own: the one used is refused again, none at all is refused.
+    const renew = (refreshToken: string, form: Record<string, string>) => token({ grant_type: 'refresh_token', client_id: SIGNING_ID, refresh_token: refreshToken, ...form });
+    expect((await renew(first.json.refresh_token, { client_assertion_type: JWT_BEARER, client_assertion: proof })).json).toMatchObject({ error: 'invalid_client' });
+    expect((await renew(first.json.refresh_token, {})).json).toMatchObject({ error: 'invalid_client' });
+    const second = await renew(first.json.refresh_token, { client_assertion_type: JWT_BEARER, client_assertion: assertion() });
+    expect(second.status).toBe(200);
+    // Replaced at each use, like a public client's.
+    expect(second.json.refresh_token).not.toBe(first.json.refresh_token);
+    // client_id left out of the form (RFC 7523): the assertion names the client, and is checked.
+    const third = await token({ grant_type: 'refresh_token', refresh_token: second.json.refresh_token, client_assertion_type: JWT_BEARER, client_assertion: assertion() });
+    expect(third.status).toBe(200);
+    expect((await tools(third.json.access_token)).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(1);
+    // The assistant signs out with the token (an assertion it sends is not needed).
+    expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { client_id: SIGNING_ID, token: third.json.refresh_token, client_assertion_type: JWT_BEARER, client_assertion: assertion() } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('lets no code make a connection when the member signs out of every device while the assistant\'s keys are read', async () => {
+    await build();
+    const { session } = await people();
+    const { code, verifier } = await codeFor(session, SIGNING_ID, SIGNING_REDIRECT);
+    let release!: () => void;
+    jwksHold = new Promise<void>((r) => {
+      release = r;
+    });
+    const pending = token({ grant_type: 'authorization_code', client_id: SIGNING_ID, code, redirect_uri: SIGNING_REDIRECT, code_verifier: verifier, client_assertion_type: JWT_BEARER, client_assertion: assertion() });
+    await vi.waitFor(() => expect(fetched).toContain(SIGNING_JWKS));
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    release();
+    expect((await pending).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('registers an assistant only for Google\'s ways back, signs it in with its secret, and keeps its refresh token (Gemini\'s way)', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    const info = await discoverOAuthServerInfo(ENDPOINT, { fetchFn: injectFetch });
+    expect(info.authorizationServerMetadata).toMatchObject({ registration_endpoint: `${ORIGIN}/mcp-auth/register`, token_endpoint_auth_methods_supported: ['none', 'private_key_jwt', 'client_secret_basic', 'client_secret_post'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'] });
+    expect((await call('GET', '/.well-known/openid-configuration/mcp-auth')).json).toMatchObject({ registration_endpoint: `${ORIGIN}/mcp-auth/register` });
+    // Another way back, a page of another origin: refused.
+    expect((await registerAssistant({ redirect_uris: ['https://oauth-redirect.googleusercontent.com.evil.example/r/x'] })).json).toMatchObject({ error: 'invalid_redirect_uri' });
+    expect((await registerAssistant({}, { origin: 'https://evil.example.invalid' })).status).toBe(403);
+    const registered = await registerAssistant();
+    expect(registered.status).toBe(201);
+    expect(registered.headers['cache-control']).toBe('no-store');
+    expect(registered.json).toMatchObject({ client_name: '合成 Gemini', redirect_uris: [GEMINI_BACK], token_endpoint_auth_method: 'client_secret_basic', client_secret_expires_at: 0 });
+    const clientId = registered.json.client_id as string;
+    const secret = registered.json.client_secret as string;
+    expect(clientId).toMatch(/^mcpc_[a-f0-9]{24}$/);
+    // Nothing is fetched for a registered client.
+    expect(fetched).toEqual([]);
+
+    // Another way back under the same prefix, not the one registered: shown here, never redirected to.
+    const { challenge } = pkce();
+    expect(String((await openRequest({ challenge, clientId, redirect: 'https://oauth-redirect.googleusercontent.com/r/other-project' })).res.headers.location)).toBe('/mcp-auth/consent#error=bad_redirect_uri');
+    const { verifier, challenge: c2 } = pkce();
+    const opened = await openRequest({ challenge: c2, clientId, redirect: GEMINI_BACK });
+    // An authorization request (anyone may send one, signed in or not) is no use of the registration: only tokens given are.
+    expect(runtime.clients.registry!.list()[0]!.lastUsedAt).toBeNull();
+    const view = await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${opened.binding}`, body: { requestId: opened.requestId } });
+    expect(view.json).toMatchObject({ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', registered: true, loopback: false, refused: null });
+    const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${opened.binding}`, body: { requestId: opened.requestId } });
+    const back = new URL(approved.json.redirect);
+    expect(`${back.origin}${back.pathname}`).toBe(GEMINI_BACK);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_connected')).toMatchObject({ site: 'oauth-redirect.googleusercontent.com' });
+    const code = back.searchParams.get('code')!;
+    const exchange = (form: Record<string, string>, headers?: Record<string, string>) => token({ grant_type: 'authorization_code', code, redirect_uri: GEMINI_BACK, code_verifier: verifier, ...form }, headers);
+    // A wrong secret (with the Basic challenge), none, the secret two ways at once, another client's name in the form.
+    const wrong = await exchange({}, { authorization: basicOf(clientId, 'not-the-secret') });
+    expect(wrong.status).toBe(401);
+    expect(wrong.json.error).toBe('invalid_client');
+    expect(wrong.headers['www-authenticate']).toBe('Basic realm="mcp-auth"');
+    expect((await exchange({ client_id: clientId })).status).toBe(401);
+    expect((await exchange({ client_secret: secret }, { authorization: basicOf(clientId, secret) })).status).toBe(400);
+    expect((await exchange({ client_id: CLIENT_ID }, { authorization: basicOf(clientId, secret) })).status).toBe(401);
+    const first = await exchange({}, { authorization: basicOf(clientId, secret) });
+    expect(first.status).toBe(200);
+    expect(runtime.clients.registry!.list()[0]!.lastUsedAt).toBe(ctx.clock.now);
+    expect(jsonOf(await (await mcpClient(first.json.access_token)).callTool({ name: 'whoami' }))).toMatchObject({ name: '合成 太郎', client: 'oauth-redirect.googleusercontent.com' });
+
+    // Renewals (the secret in the form this time): a new access token, the same refresh token, as often as asked.
+    const renew = () => token({ grant_type: 'refresh_token', client_id: clientId, client_secret: secret, refresh_token: first.json.refresh_token });
+    ctx.clock.now += 30 * 60_000;
+    const r1 = await renew();
+    const r2 = await renew();
+    ctx.clock.now += REFRESH_GRACE_MS + 1;
+    const r3 = await renew();
+    for (const r of [r1, r2, r3]) {
+      expect(r.status).toBe(200);
+      expect(r.json.refresh_token).toBe(first.json.refresh_token);
+    }
+    expect(new Set([first, r1, r2, r3].map((r) => r.json.access_token)).size).toBe(4);
+    expect((await tools(r3.json.access_token)).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(1);
+    // The wrong secret gets nothing at a renewal either.
+    expect((await token({ grant_type: 'refresh_token', client_id: clientId, client_secret: 'not-the-secret', refresh_token: first.json.refresh_token })).status).toBe(401);
+    const list = await call('GET', '/api/mcp/connections', { cookie: session });
+    expect(list.json.connections).toMatchObject([{ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com' }]);
+    expect(JSON.stringify(list.json)).not.toContain(secret);
+
+    // The assistant signs out: over, and the refresh token with it.
+    expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { token: first.json.refresh_token }, headers: { authorization: basicOf(clientId, secret) } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect((await renew()).json).toMatchObject({ error: 'invalid_grant' });
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'by_client', site: 'oauth-redirect.googleusercontent.com' });
+  });
+
+  it('ends a registered assistant\'s kept connection like any other: the parts offered, every device signed out (its days: the unit test)', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    // A public client registered (PKCE only).
+    const registered = await registerAssistant({ token_endpoint_auth_method: 'none' });
+    expect(registered.json).not.toHaveProperty('client_secret');
+    const clientId = registered.json.client_id as string;
+    const connectOnce = async () => {
+      const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+      const made = await token({ grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: GEMINI_BACK, code_verifier: verifier });
+      expect(made.status).toBe(200);
+      return made.json as { access_token: string; refresh_token: string };
+    };
+    const renew = (refreshToken: string) => token({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken });
+    // A public client sends no secret.
+    expect((await token({ grant_type: 'refresh_token', client_id: clientId, client_secret: 'x', refresh_token: 'x' })).json).toMatchObject({ error: 'invalid_request' });
+
+    // The parts mcp.json offers: none left, no tokens and nothing ended; back, the same refresh token works again.
+    const one = await connectOnce();
+    const offered = runtime.config.scopes.splice(0);
+    expect((await tools(one.access_token)).status).toBe(401);
+    expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    runtime.config.scopes.push(...offered);
+    const again = await renew(one.refresh_token);
+    expect(again.status).toBe(200);
+    expect(again.json.refresh_token).toBe(one.refresh_token);
+
+    // 「すべての端末からログアウト」: over, and the refresh token kept so far with it.
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect((await tools(again.json.access_token)).status).toBe(401);
   });
 });
 

@@ -72,7 +72,7 @@ describe('mcp.json', () => {
     // The watch screen names the same file.
     expect(FEATURE_CONFIG_INFO.mcp.file).toBe(MCP_CONFIG_FILE);
     // The example beside the other features' examples is one this server reads.
-    expect(validateMcpConfig(JSON.parse(readFileSync(path.resolve('deploy/unified/mcp.example.json'), 'utf8')))).toMatchObject({ clients: ['https://claude.ai/oauth/'], members: [], connectionDays: 90, accessTokenMinutes: 60 });
+    expect(validateMcpConfig(JSON.parse(readFileSync(path.resolve('deploy/unified/mcp.example.json'), 'utf8')))).toMatchObject({ clients: ['https://claude.ai/oauth/', 'https://chatgpt.com/oauth/'], members: [], connectionDays: 90, accessTokenMinutes: 60, registration: { keepRefreshToken: true, maxClients: 50 } });
   });
 });
 
@@ -124,7 +124,7 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
   it('accepts a public client\'s document that names itself, and nothing else', () => {
     const url = new URL(ID);
     const doc = { client_id: ID, client_name: '  合成\u0007アシ\u202eスタ\u200bント  ', redirect_uris: ['https://assistant.example.invalid/cb', 'http://localhost/callback'] };
-    expect(parseClientDocument(url, doc)).toEqual({ clientId: ID, host: 'assistant.example.invalid', name: '合成 アシスタント', redirectUris: doc.redirect_uris });
+    expect(parseClientDocument(url, doc)).toEqual({ clientId: ID, host: 'assistant.example.invalid', name: '合成 アシスタント', redirectUris: doc.redirect_uris, auth: 'none' });
     expect(parseClientDocument(url, { ...doc, client_name: undefined })?.name).toBe('assistant.example.invalid');
     expect(parseClientDocument(url, { ...doc, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })).not.toBeNull();
     expect(parseClientDocument(url, { ...doc, client_id: 'https://assistant.example.invalid/oauth/other.json' })).toBeNull();
