@@ -56,7 +56,8 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
  */
 /**
  * What the list shows. unfiled (2026-12-07): only the candidates not made into a task yet (承認待ち), read from the
- * same open list as `open` without the automatic tasks; the Bot host has no view of its own for it.
+ * same open list as `open` without the automatic tasks; the Bot host has no view of its own for it. The list opens
+ * with it (2026-12-19): what waits for a person comes first; the automatic tasks are one choice away.
  */
 type CandidateView = 'unfiled' | 'open' | 'recent';
 const VIEW_QUERY: Record<CandidateView, 'open' | 'recent'> = { unfiled: 'open', open: 'open', recent: 'recent' };
@@ -67,7 +68,7 @@ const VIEW_EMPTY: Record<CandidateView, string> = {
 };
 
 export function CandidatesView({ meta }: { meta: AssistantMeta }) {
-  const [view, setView] = useState<CandidateView>('open');
+  const [view, setView] = useState<CandidateView>('unfiled');
   const [version, setVersion] = useState(0);
   // A reload for the run's state (every few seconds while a run is asked for or running) does not show 読み込み中,
   // so the list does not jump; a reload the person asked for does.

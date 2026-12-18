@@ -184,6 +184,7 @@ test('reminders: overdue and today are marked in text, add, done, and delete ask
 test('candidates: approve from the Bot buttons; returning needs a comment', async ({ page }) => {
   const fake = await start(page);
   await page.goto('/#/bot/candidates');
+  await page.getByLabel('表示', { exact: true }).selectOption('open');
   const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
   await expect(posted).toContainText('承認待ち');
   await expect(posted.locator('.chip')).toHaveText(['kaijo']);
@@ -207,6 +208,7 @@ test('candidates: approve from the Bot buttons; returning needs a comment', asyn
 test('candidates: a waiting candidate can be closed as already finished', async ({ page }) => {
   const fake = await start(page);
   await page.goto('/#/bot/candidates');
+  await page.getByLabel('表示', { exact: true }).selectOption('open');
   const posted = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
   await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', '完了済みとして閉じる', 'コメントして差し戻す']);
   // The automatic task has no such button: it is closed as a mistake or returned.
@@ -233,9 +235,13 @@ test('candidates: only the actions this version knows get a button', async ({ pa
 });
 
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
+// The list opens with it (2026-12-19).
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {
   const fake = await start(page);
   await page.goto('/#/bot/candidates');
+  await expect(page.getByLabel('表示', { exact: true })).toHaveValue('unfiled');
+  await expect(page.getByTestId('candidate')).toHaveCount(1);
+  await page.getByLabel('表示', { exact: true }).selectOption('open');
   await expect(page.getByTestId('candidate')).toHaveCount(2);
   await page.getByLabel('表示', { exact: true }).selectOption('unfiled');
   await expect(page.getByTestId('candidate')).toHaveCount(1);
