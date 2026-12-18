@@ -664,6 +664,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       identityOf: (request) => api.currentSession(request),
       standingGrantOf: (identity) => options.discord!.service.standingGrantOf(identity),
       standingMember: (discordUserId, accountVersion) => api.standingMember(discordUserId, accountVersion),
+      readAs: (who, url) => api.readAs(who, url),
+      books: () => committeeMail !== null,
       nameOf: (uid) => options.discord!.names.nameOf(uid),
       accountOf: (uid) => options.discord!.store.read((s) => s.accounts[uid]?.initialLoginId ?? null),
       clientKey: (request) => api.clientKey(request),

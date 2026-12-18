@@ -4,9 +4,8 @@ import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { McpConnectionView, McpConnectionsResponse, McpRedirect } from '../../shared/mcp.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
-import { AttemptLimiter, FailureLimiter } from '../discord-auth/http.js';
+import { AttemptLimiter, FailureLimiter, type StandingMember } from '../discord-auth/http.js';
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
-import type { User } from '../domain/types.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { MCP_ENDPOINT_PATH, MCP_ISSUER_PATH, McpAuthorization, McpRequestError } from './authorization.js';
@@ -44,7 +43,9 @@ export interface McpRouteDeps {
   /** The account and version a new connection is tied to. */
   standingGrantOf: (identity: SessionIdentity) => { discordUserId: string; accountVersion: number } | null;
   /** The member behind a connection, checked now; null when the connection no longer stands. */
-  standingMember: (discordUserId: string, accountVersion: number) => Promise<{ user: User; discordUserId: string } | null>;
+  standingMember: (discordUserId: string, accountVersion: number) => Promise<StandingMember | null>;
+  /** One of this app's GET routes under /api/, read as that member (the read tools of the parts that have no service of their own to call). */
+  readAs: (who: StandingMember, url: string) => Promise<{ status: number; body: unknown }>;
   nameOf: (discordUserId: string) => string | null;
   /** The iy- ID of an account, for the log (stored data, never for authorization); absent: the log names no account. */
   accountOf?: (discordUserId: string) => string | null;
@@ -52,6 +53,8 @@ export interface McpRouteDeps {
   singleCookie: (request: FastifyRequest, name: string) => string | null;
   /** The mailbox and the task gateway, each null when the server has none. */
   mail: () => MailForAssistants | null;
+  /** 会計 is on this server (its routes come with the committee mailbox). */
+  books: () => boolean;
   tasks: TaskRuntime | null;
   clock: () => string;
   audit?: LoginAudit;
@@ -274,6 +277,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
     if (!m) throw new Error('mcp: no member');
     return buildMcpServer(m, {
       mail: d.mail(),
+      books: d.books(),
       tasks: d.tasks,
       clock: d.clock,
       serverVersion: d.serverVersion ?? '1',
@@ -306,7 +310,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
     }
     // The member, checked now like a session: retired, a new password, no second factor any more, or off the trial
     // list, and the connection is over.
-    let standing: { user: User; discordUserId: string } | null;
+    let standing: StandingMember | null;
     try {
       standing = await d.standingMember(connection.discordUserId, connection.accountVersion);
     } catch (err) {
@@ -319,7 +323,8 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       return challenge(reply, true);
     }
     rt.connections.touch(connection.id);
-    const mcpMember: McpMember = { user: standing.user, discordUserId: standing.discordUserId, scopes: connection.scopes, connectionId: connection.id, clientName: hostOf(connection.clientId) };
+    const who = standing;
+    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes: connection.scopes, connectionId: connection.id, clientName: hostOf(connection.clientId), read: (url) => d.readAs(who, url) };
     const authInfo: AuthInfo = { token: bearer[1]!, clientId: connection.clientId, scopes: [...connection.scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
     // The handler is web-standard: the headers MCP reads, and the body Fastify parsed already.
     const headers = new Headers();

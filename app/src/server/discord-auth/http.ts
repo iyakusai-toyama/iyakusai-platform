@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -36,6 +37,15 @@ export const EMAIL_LOGIN_COOKIE = '__Host-iy_email_login';
  */
 export const EMAIL_CODE_REQUESTS = 60;
 const CSRF_HEADER = 'x-smm-csrf';
+/** The header of an in-process read as a member (installDiscordAuth's readAs). */
+export const INTERNAL_TICKET_HEADER = 'x-smm-internal-ticket';
+
+/** The member behind a standing grant, checked now. */
+export interface StandingMember {
+  user: User;
+  discordUserId: string;
+  identity: Awaited<ReturnType<DiscordAccountService['authenticateStanding']>>;
+}
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'strict' } as const;
 /** Failed sign-ins, and failed registrations, per client address in a 15-minute window. */
 export const CLIENT_FAILURES = 10;
@@ -232,6 +242,18 @@ const summary = (r: SignInRecord): SignInSummary => ({ previousLoginAt: iso(r.pr
 
 export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime, deps: Deps) {
   const users = new WeakMap<FastifyRequest, { user: User; identity: SessionIdentity }>();
+  // In-process reads as a member (2026-12-18, the read tools of the AI connections, ../mcp/): a GET this process sends
+  // to itself (app.inject) with a ticket made for that one call. The ticket names the member a standing grant stands
+  // for, and the route answers exactly as it would to that member's browser (the same checks, the same refusals).
+  // Nothing from outside can make one: a ticket is 32 random bytes, kept in memory only while its call runs, and a
+  // request that carries the header without a ticket in use is refused. Only GET, only under /api/.
+  const tickets = new Map<string, { user: User; identity: SessionIdentity }>();
+  /** The ticket's member; null without the header; undefined for a header that is no ticket in use. */
+  const ticketOf = (request: FastifyRequest): { user: User; identity: SessionIdentity } | null | undefined => {
+    const sent = rawHeaderValues(request, INTERNAL_TICKET_HEADER);
+    if (sent.length === 0) return null;
+    return sent.length === 1 ? tickets.get(sent[0]!) : undefined;
+  };
   const limiter = new AttemptLimiter(20, 60_000);
   const loginFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
   const registerFailures = new FailureLimiter(CLIENT_FAILURES, CLIENT_WINDOW_MS);
@@ -278,6 +300,12 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
 
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
+    const ticket = ticketOf(request);
+    if (ticket === undefined || (ticket && (request.method !== 'GET' || !path.startsWith('/api/')))) {
+      return reply.code(403).header('Cache-Control', 'no-store').send(fail('forbidden', 'この要求は受け付けません。'));
+    }
+    // This process's own read: no proxy, Host or Origin to check.
+    if (ticket) return;
     // The matched route too (the router decodes percent-escapes), so an escaped path cannot slip past.
     if (deps.internalPaths?.some((p) => p === path || p === request.routeOptions.url)) {
       if (fromTrustedProxy(request)) return reply.code(404).header('Cache-Control', 'no-store').send(fail('not_found', 'API が見つかりません。'));
@@ -319,6 +347,12 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     const route = request.routeOptions.url ?? '';
     const tool = route.startsWith(`${GATCHAN_PREFIX}/`) || route.startsWith(`${ENVELOPE_PREFIX}/`);
     if (!route.startsWith('/api/') && !route.startsWith(`${SITE_EDITOR_PREFIX}/`) && !tool) return;
+    // An in-process read: the ticket's member, never a cookie.
+    const ticket = ticketOf(request);
+    if (ticket) {
+      if (route.startsWith('/api/')) users.set(request, ticket);
+      return;
+    }
     const token = singleCookie(request, SESSION_COOKIE);
     if (!token) return;
     try {
@@ -841,13 +875,37 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
      * checked now (service.authenticateStanding). Null when the grant no longer stands; throws AccountError
      * DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked.
      */
-    standingMember: async (discordUserId: string, accountVersion: number): Promise<{ user: User; discordUserId: string } | null> => {
+    standingMember: async (discordUserId: string, accountVersion: number): Promise<StandingMember | null> => {
       try {
         const identity = await rt.service.authenticateStanding(discordUserId, accountVersion);
-        return { user: toUser(identity), discordUserId: identity.discordUserId };
+        return { user: toUser(identity), discordUserId: identity.discordUserId, identity };
       } catch (err) {
         if (err instanceof AccountError && err.code === 'REJECTED') return null;
         throw err;
+      }
+    },
+    /**
+     * Reads one of this app's own GET routes under /api/ as the member of a standing grant (checked just before, by
+     * standingMember): the answer the member's browser would get. The sign-in it stands for has no password or second
+     * factor typed on it, so a route that wants either fresh refuses it. The caller chooses the address; it is never
+     * made from what an assistant sent.
+     */
+    readAs: async (who: StandingMember, url: string): Promise<{ status: number; body: unknown }> => {
+      if (!url.startsWith('/api/')) throw new Error('readAs: /api/ only');
+      const ticket = randomBytes(32).toString('base64url');
+      const identity: SessionIdentity = { ...who.identity, sessionKey: `standing:${ticket.slice(0, 16)}`, passwordAt: 0, signIn: { previousLoginAt: null, failedSince: 0 }, via: null, loginEmail: null, mfaAt: null, mfaMethod: null, mfaDeviceAt: null, mfaDeviceMethod: null };
+      tickets.set(ticket, { user: who.user, identity });
+      try {
+        const res = await app.inject({ method: 'GET', url, headers: { [INTERNAL_TICKET_HEADER]: ticket } });
+        let body: unknown = null;
+        try {
+          body = res.json();
+        } catch {
+          // not JSON: the status alone
+        }
+        return { status: res.statusCode, body };
+      } finally {
+        tickets.delete(ticket);
       }
     },
     /** Discord ID of an active account, from stored data (never for authorization by itself). */

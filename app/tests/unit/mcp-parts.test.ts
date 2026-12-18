@@ -15,7 +15,7 @@ const ID = 'https://assistant.example.invalid/oauth/client.json';
 
 describe('mcp.json', () => {
   it('fills in the defaults and keeps the scopes in the screens\' order', () => {
-    expect(validateMcpConfig({ version: 1, clientHosts: ['claude.ai'] })).toEqual({ clientHosts: ['claude.ai'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'], connectionDays: 90, accessTokenMinutes: 60 });
+    expect(validateMcpConfig({ version: 1, clientHosts: ['claude.ai'] })).toEqual({ clientHosts: ['claude.ai'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'], connectionDays: 90, accessTokenMinutes: 60 });
     expect(validateMcpConfig({ version: 1, clientHosts: ['claude.ai', 'claude.ai'], members: ['1000000000000001001'], scopes: ['tasks:write', 'tasks:read'], connectionDays: 30, accessTokenMinutes: 15 })).toEqual({
       clientHosts: ['claude.ai'],
       members: ['1000000000000001001'],

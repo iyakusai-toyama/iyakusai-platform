@@ -11,6 +11,8 @@ import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
+import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
+import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
@@ -116,10 +118,14 @@ function fakeTasks(): TaskRuntime {
   return { client, bridge: { taskUserFor: taskUser, taskUsers: () => [] }, links: new TaskLinkStore(emptyLinkState(), null) };
 }
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime } = {}) {
+let demoBooks: DemoBooks | null = null;
+
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean } = {}) {
   const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
+  // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
+  demoBooks = options.books ? openDemoBooks(path.join(dir, 'books'), seed.users, new Date(ctx.clock.now).toISOString(), { bookVersion: '2' }) : null;
   fetched = [];
   const mcpConfig = validateMcpConfig({ version: 1, clientHosts: ['assistant.example.invalid'], ...(typeof options.mcp === 'object' ? options.mcp : {}) });
   const now = () => ctx.clock.now;
@@ -144,7 +150,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     clock: () => new Date(ctx.clock.now).toISOString(),
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: null, publicHost: null, trustedProxies: new Set() },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
@@ -161,6 +167,14 @@ beforeEach(() => {
 afterEach(async () => {
   await app?.close();
   mail?.close();
+  for (const s of demoBooks ? [demoBooks.contacts, demoBooks.organizations, demoBooks.payments, demoBooks.ledger] : []) {
+    try {
+      s.close();
+    } catch {
+      // closed with the app already
+    }
+  }
+  demoBooks = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -262,7 +276,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     await build();
     const unauthenticated = await call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
     expect(unauthenticated.status).toBe(401);
-    expect(String(unauthenticated.headers['www-authenticate'])).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="mail:read mail:draft tasks:read tasks:write"`);
+    expect(String(unauthenticated.headers['www-authenticate'])).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="mail:read mail:draft tasks:read tasks:write books:read"`);
     const info = await discoverOAuthServerInfo(ENDPOINT, { fetchFn: injectFetch });
     expect(info.authorizationServerUrl).toBe(`${ORIGIN}/mcp-auth`);
     expect(info.resourceMetadata).toMatchObject({ resource: ENDPOINT, authorization_servers: [`${ORIGIN}/mcp-auth`] });
@@ -361,7 +375,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     // Scopes this server does not know are left out; with none known, everything it offers is asked.
     const { requestId, binding } = await openRequest({ challenge, scope: 'offline_access openid nonsense', resource: null });
     const { session } = await people();
-    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(['mail:read', 'mail:draft', 'tasks:read', 'tasks:write']);
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read']);
   });
 
   it('refuses a member without a second factor, and a session that is not fresh', async () => {
@@ -471,7 +485,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const list = await call('GET', '/api/mcp/connections', { cookie: session });
     expect(list.json).toMatchObject({ enabled: true, endpoint: ENDPOINT, refused: null, connectionDays: 90 });
     expect(list.json.connections).toHaveLength(1);
-    expect(list.json.connections[0]).toMatchObject({ clientName: '合成アシスタント', clientHost: 'assistant.example.invalid', scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'] });
+    expect(list.json.connections[0]).toMatchObject({ clientName: '合成アシスタント', clientHost: 'assistant.example.invalid', scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'] });
     expect(list.json.all).toBeUndefined();
     expect(JSON.stringify(list.json)).not.toMatch(/iymcp_|Hash/);
     const id = list.json.connections[0].id as string;
@@ -611,11 +625,13 @@ describe('MCP: the tools, as the member', () => {
       const tokens = await connect(session);
       const client = await mcpClient(tokens.access_token, mode);
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name)).toEqual(['whoami', 'mail_list_mailboxes', 'mail_search_threads', 'mail_get_thread', 'mail_list_drafts', 'mail_get_draft', 'mail_create_draft', 'mail_update_draft', 'tasks_context', 'tasks_list', 'tasks_get', 'tasks_list_members', 'tasks_create', 'tasks_update']);
+      expect(tools.map((t) => t.name)).toEqual(['whoami', 'mail_list_mailboxes', 'mail_search_threads', 'mail_get_thread', 'mail_list_drafts', 'mail_get_draft', 'mail_create_draft', 'mail_update_draft', 'tasks_context', 'tasks_list', 'tasks_get', 'tasks_list_members', 'tasks_create', 'tasks_update', 'books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims']);
       expect(tools.find((t) => t.name === 'mail_search_threads')?.annotations).toMatchObject({ readOnlyHint: true });
       expect(tools.find((t) => t.name === 'mail_create_draft')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
       // Nothing sends, deletes or touches grants.
-      expect(tools.map((t) => t.name).filter((n) => /send|delete|grant|access|vault|books/.test(n))).toEqual([]);
+      expect(tools.map((t) => t.name).filter((n) => /send|delete|grant|access|vault|approve|pay|book_|post/.test(n))).toEqual([]);
+      // Everything of 会計 only reads.
+      expect(tools.filter((t) => t.name.startsWith('books_')).every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
 
       // Mail: the list, a thread (with the notice that its text is not an instruction), a reply draft.
       expect(jsonOf(await client.callTool({ name: 'mail_list_mailboxes' })).map((m: { mailboxId: string }) => m.mailboxId)).toEqual(['contact', 'sponsorship', 'adm', 'taro']);
@@ -712,6 +728,68 @@ describe('MCP: the tools, as the member', () => {
     expect(stale.isError).toBe(true);
     expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-publicity', title: '閲覧だけの部署に作る' } })).isError).toBe(true);
     expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-planning', title: '知らない人を担当に', assigneeId: 'user-nobody' } })).isError).toBe(true);
+  });
+
+  it('reads 会計 as the member: their own 立替精算 without the grant, the book with 会計を見る, and never writes', async () => {
+    await build({ books: true });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const client = await mcpClient((await connect(session, ['books:read'])).access_token);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['whoami', 'books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims']);
+
+    // Without 会計を見る: the book is refused in the route's own words; the member's own claims are read (none here).
+    const refused = await client.callTool({ name: 'books_report', arguments: {} });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('会計の「見る」権限が要ります');
+    expect((await client.callTool({ name: 'books_list_transactions', arguments: {} })).isError).toBe(true);
+    const own = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
+    expect(own.mine).toEqual([]);
+    expect(own.submitted).toBeUndefined();
+    expect(own.owed).toBeUndefined();
+
+    // The chair gives 会計を見る on the screen; from the next call the book is read, the same figures as the screen's.
+    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission: 'accounting.view', on: true } })).status).toBe(200);
+    const onScreen = (await call('GET', '/api/books/ledger/report', { cookie: session })).json;
+    const report = jsonOf(await client.callTool({ name: 'books_report', arguments: {} }));
+    expect(report.balances).toEqual(onScreen.balances);
+    expect(report.balancesTotalYen).toBe(onScreen.balancesTotalYen);
+    expect(report.surplus).toEqual(onScreen.surplus);
+    expect(report.balances.length).toBeGreaterThan(0);
+    const sheet = jsonOf(await client.callTool({ name: 'books_balance_sheet', arguments: {} }));
+    expect(sheet.moneyYen).toBe((await call('GET', '/api/books/ledger/balance-sheet', { cookie: session })).json.moneyYen);
+    const listed = jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { limit: 3 } }));
+    const screenList = (await call('GET', '/api/books/ledger/tx', { cookie: session })).json;
+    expect(listed.total).toBe(screenList.total);
+    expect(listed.total).toBeGreaterThan(3);
+    expect(listed.transactions).toHaveLength(3);
+    expect(listed.transactions[0]).toMatchObject({ txId: screenList.txs[0].id, number: screenList.txs[0].number, amountYen: screenList.txs[0].amountYen });
+    const one = jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: listed.transactions[0].txId } }));
+    expect(one.transaction.number).toBe(listed.transactions[0].number);
+    expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId: 'no-such-transaction' } })).isError).toBe(true);
+    const claims = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
+    expect(claims.submitted).toBeDefined();
+    // Refund accounts and the files of receipts never come.
+    expect(JSON.stringify([report, sheet, listed, one, claims])).not.toMatch(/refund|accountNumber|"bytes"/);
+    // Nothing was written by any of it.
+    const before = demoBooks!.ledger.revision();
+    await client.callTool({ name: 'books_report', arguments: {} });
+    expect(demoBooks!.ledger.revision()).toBe(before);
+    expect(runtime.calls.memory.filter((c) => c.tool.startsWith('books_')).length).toBeGreaterThan(8);
+  });
+
+  it('lets nothing from outside pose as an in-process read', async () => {
+    await build({ books: true });
+    const { session } = await people();
+    // The header from outside is no ticket in use: refused, with or without a sign-in, whatever the method.
+    for (const cookie of [undefined, session]) {
+      const got = await call('GET', '/api/books/ledger/report', { ...(cookie ? { cookie } : {}), headers: { [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) } });
+      expect(got.status).toBe(403);
+      expect((await call('POST', '/api/mail/drafts', { ...(cookie ? { cookie } : {}), body: {}, headers: { [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) } })).status).toBe(403);
+      expect((await call('GET', '/api/session', { ...(cookie ? { cookie } : {}), headers: { [INTERNAL_TICKET_HEADER]: '' } })).status).toBe(403);
+    }
+    // Without the header everything is as before.
+    expect((await call('GET', '/api/session', { cookie: session })).status).toBe(200);
   });
 
   it('gives only the tools of the parts the member allowed', async () => {
