@@ -130,10 +130,18 @@ jobs:
         working-directory: bot/registration
         run: python -B -m unittest discover -s tests -p "test_*.py"
       - name: タスク API（作業用の写しで流す）
+        # 2 回流す。1 回目は Bot のフォルダなし(タスク API を単体で配るときの形)。
+        # 2 回目は Bot の保存のモジュールを読ませる。これが無いと、SQLite を使う試験
+        # (SqliteTests・TransportTests・ListPrefetchTests など)が毎回 skip になる。
         run: |
           cp -r bot/gateway "$RUNNER_TEMP/gateway"
           cd "$RUNNER_TEMP/gateway"
           python -B -m unittest discover -p "test_*.py"
+          log="$RUNNER_TEMP/gateway-with-bot.log"
+          BOT_MODULE_DIR="$GITHUB_WORKSPACE/bot/src/iyakusai_bot" python -B -m unittest discover -p "test_*.py" > "$log" 2>&1 || { cat "$log"; exit 1; }
+          cat "$log"
+          # 2 回目に skip が残っていたら落とす(Bot のフォルダを読めていない)
+          if tail -n 3 "$log" | grep -q "skipped"; then echo "Bot のフォルダつきの回に skip が残っています"; exit 1; fi
 
   collectors:
     name: 収集・議事録の処理役
