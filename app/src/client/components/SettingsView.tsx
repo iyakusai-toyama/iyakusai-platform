@@ -39,18 +39,9 @@ import { ThemeChoices } from './ThemeChoices';
 import './payments/payments.css';
 import { HelpText, useHelp } from './Help';
 import { partHelp } from './settingsHelp';
+import { parseSettingsSection, type SettingsSection } from './settingsSections';
 
-/**
- * The parts of the settings (2026-11-06), in the order of the list. One part is shown at a time, beside the list on a
- * PC and in place of it on a phone (../docs/ui-guidelines.md §6): before, every part was on one page, some 20,000px
- * long for an access administrator, with five lists of every member one after another.
- */
-export const SETTINGS_SECTIONS = ['account', 'mfa', 'card', 'theme', 'notifications', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'features', 'featureconfig', 'assignments', 'roles', 'names', 'registration', 'dayof', 'loginmail', 'mfaadmin', 'oidc', 'login', 'system', 'watch', 'update', 'claude', 'bank', 'rollover', 'directory'] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-
-export function parseSettingsSection(value: string | undefined): SettingsSection | null {
-  return SETTINGS_SECTIONS.find((section) => section === value) ?? null;
-}
+export { parseSettingsSection, SETTINGS_SECTIONS, type SettingsSection } from './settingsSections';
 
 type Group = 'self' | 'grants' | 'ops';
 const GROUPS: { key: Group; label: string }[] = [

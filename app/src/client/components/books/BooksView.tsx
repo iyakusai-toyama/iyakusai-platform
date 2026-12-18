@@ -22,6 +22,7 @@ import { TodoSection } from './TodoSection';
 import { BooksSettingsSection } from './SettingsSection';
 import { StatementRulesSection } from './statements/StatementRulesSection';
 import { YayoiSection } from './YayoiSection';
+import type { BooksSection, BooksSectionKey } from './booksSections';
 import '../payments/payments.css';
 import './books.css';
 
@@ -34,8 +35,7 @@ import './books.css';
 // around this fiscal year (CurrentYearContext), so a year looked at elsewhere is the year shown here.
 // The sections are one list (2026-12-03, P0a): each part of 会計 adds its own line to BOOKS_SECTIONS below.
 
-/** A section's key: the URL (#/books/<key>) and the switch's test id (books-section-<key>). */
-export type BooksSection = string;
+export { BOOKS_SECTION_KEYS, parseBooksSection, type BooksSection, type BooksSectionKey } from './booksSections';
 
 /** What a section's screen gets. */
 export interface BooksSectionProps {
@@ -58,7 +58,7 @@ export interface BooksSectionProps {
 export type BooksSummaryState = ReturnType<typeof useLoader<BooksSummary | null>>;
 
 export interface BooksSectionDef {
-  key: BooksSection;
+  key: BooksSectionKey;
   /** The name on the switch. */
   label: string;
   /** Who sees it (the server checks every request again). */
@@ -185,16 +185,6 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   { key: 'yayoi', label: '弥生会計連携', mode: 'ledger', group: 'admin', description: '弥生会計へ仕訳を書き出し、弥生会計で記帳した分を取り込みます。', visible: (me) => me.canEdit, count: (s) => s.sectionCounts.yayoi ?? 0, countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの', countLabel: '未反映', render: (p) => <YayoiLedgerSection year={p.year} onYear={p.onYear} onChanged={p.onChanged} /> },
   { key: 'conversion', label: '単式への切り替えのプレビュー', mode: 'journals', feature: 'ledger-switch', group: 'admin', description: '単式に切り替える前に、今の仕訳がどう移るかをプレビューし、合わない仕訳の扱いを決めます。', visible: (me) => me.canEdit, render: () => <ConversionSection /> },
 ];
-
-/** Keys of screens that moved into another tab (2026-12-11): the links to them (Discord, bookmarks) still open it. */
-const MOVED_SECTIONS: Readonly<Record<string, BooksSection>> = {
-  cash: 'accounts',
-};
-
-export function parseBooksSection(value: string | undefined): BooksSection | null {
-  const key = value !== undefined && Object.hasOwn(MOVED_SECTIONS, value) ? MOVED_SECTIONS[value] : value;
-  return BOOKS_SECTIONS.some((s) => s.key === key) ? (key as BooksSection) : null;
-}
 
 /** The tabs of a list of sections: every section but a step whose tab is in the list (a step without it stands alone). */
 function tabsOf(sections: readonly BooksSectionDef[]): BooksSectionDef[] {

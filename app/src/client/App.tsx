@@ -26,28 +26,37 @@ import { MailReauth } from './components/MailReauth';
 import { Login } from './components/Login';
 import { ProxyBar } from './components/ProxyBar';
 import { SessionUnavailableBar } from './components/SessionUnavailableBar';
-import { parseSettingsSection, SettingsView, type SettingsSection } from './components/SettingsView';
-import { TasksView, type TaskFocus } from './components/tasks/TasksView';
-import { CalendarTab } from './components/calendar/CalendarTab';
-import { BotView, parseBotSection, type BotSection } from './components/bot/BotView';
-import { ContactsView, type ContactPrefill } from './components/contacts/ContactsView';
-import { BulletinView } from './components/bulletin/BulletinView';
+import { parseSettingsSection, type SettingsSection } from './components/settingsSections';
+import type { TaskFocus } from './components/tasks/TasksView';
+import { parseBotSection, type BotSection } from './components/bot/botSections';
+import type { ContactPrefill } from './components/contacts/ContactsView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
-import { VaultView } from './components/vault/VaultView';
-import { PrintView } from './components/print/PrintView';
 import { SITE_HREF } from '../shared/site-editor';
-import { SiteView } from './components/site-editor/SiteView';
-import { DecisionsView } from './components/decisions/DecisionsView';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
 import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
 import { checkThisDevice } from './push';
-import { BooksView, parseBooksSection, type BooksSection } from './components/books/BooksView';
-import { DEFAULT_LOGS_ROUTE, LogsView, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/LogsView';
+import { parseBooksSection, type BooksSection } from './components/books/booksSections';
+import { DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/logsRoute';
+import { lazyScreen, ScreenSlot } from './lazyScreen';
+
+// The tabs other than the home and the mail come as files of their own, when first opened (2026-12-18, #315; ScreenSlot).
+const tasksScreen = lazyScreen(() => import('./components/tasks/TasksView').then((m) => m.TasksView));
+const calendarScreen = lazyScreen(() => import('./components/calendar/CalendarTab').then((m) => m.CalendarTab));
+const botScreen = lazyScreen(() => import('./components/bot/BotView').then((m) => m.BotView));
+const logsScreen = lazyScreen(() => import('./components/logtab/LogsView').then((m) => m.LogsView));
+const boardScreen = lazyScreen(() => import('./components/bulletin/BulletinView').then((m) => m.BulletinView));
+const decisionsScreen = lazyScreen(() => import('./components/decisions/DecisionsView').then((m) => m.DecisionsView));
+const contactsScreen = lazyScreen(() => import('./components/contacts/ContactsView').then((m) => m.ContactsView));
+const booksScreen = lazyScreen(() => import('./components/books/BooksView').then((m) => m.BooksView));
+const vaultScreen = lazyScreen(() => import('./components/vault/VaultView').then((m) => m.VaultView));
+const siteScreen = lazyScreen(() => import('./components/site-editor/SiteView').then((m) => m.SiteView));
+const printScreen = lazyScreen(() => import('./components/print/PrintView').then((m) => m.PrintView));
+const settingsScreen = lazyScreen(() => import('./components/SettingsView').then((m) => m.SettingsView));
 
 const PROXY_ERRORS = new Set(['untrusted_proxy', 'unauthenticated', 'invalid_identity', 'unknown_identity']);
 
@@ -775,13 +784,17 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className={`layout tasks-layout ${route.taskId || route.taskNew ? 'has-detail' : ''}`}>
-          <TasksView
-            route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
-            refresh={refresh}
-            onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
-          />
-        </div>
+        <ScreenSlot key="tasks" screen={tasksScreen}>
+          {(TasksView) => (
+            <div className={`layout tasks-layout ${route.taskId || route.taskNew ? 'has-detail' : ''}`}>
+              <TasksView
+                route={{ workspaceId: route.taskWorkspaceId, taskId: route.taskId, creating: route.taskNew, remaining: route.taskRemaining, focus: route.taskFocus }}
+                refresh={refresh}
+                onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskWorkspaceId: r.workspaceId, taskId: r.taskId, taskNew: r.creating, taskRemaining: route.taskRemaining, taskFocus: route.taskFocus })}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -791,12 +804,16 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <CalendarTab
-          date={route.calendarDate}
-          taskId={route.calendarTaskId}
-          refresh={refresh}
-          onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'calendar', calendarDate: r.date, calendarTaskId: r.taskId })}
-        />
+        <ScreenSlot key="calendar" screen={calendarScreen}>
+          {(CalendarTab) => (
+            <CalendarTab
+              date={route.calendarDate}
+              taskId={route.calendarTaskId}
+              refresh={refresh}
+              onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'calendar', calendarDate: r.date, calendarTaskId: r.taskId })}
+            />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -806,19 +823,23 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout bot-layout">
-          <BotView
-            section={route.botSection ?? 'ask'}
-            jobId={route.botJobId}
-            refresh={refresh}
-            onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
-            mail={{
-              canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
-              onUseDraft: (draft) => openNewMail({ botDraft: draft }),
-              onCompose: () => openNewMail(),
-            }}
-          />
-        </div>
+        <ScreenSlot key="bot" screen={botScreen}>
+          {(BotView) => (
+            <div className="layout bot-layout">
+              <BotView
+                section={route.botSection ?? 'ask'}
+                jobId={route.botJobId}
+                refresh={refresh}
+                onNavigate={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId ?? null })}
+                mail={{
+                  canSend: !mailStatusSettled || sendLoader.loading ? null : canSendMail,
+                  onUseDraft: (draft) => openNewMail({ botDraft: draft }),
+                  onCompose: () => openNewMail(),
+                }}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -828,18 +849,22 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout logs-layout">
-          <LogsView
-            route={route.logs ?? DEFAULT_LOGS_ROUTE}
-            refresh={refresh}
-            onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
-            onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
-            elsewhere={{
-              sentHref: committeeMail?.canOpen ? '#/all?sent=1' : null,
-              loginHref: discordSession && user?.canManageAccess ? '#/settings/login' : null,
-            }}
-          />
-        </div>
+        <ScreenSlot key="logs" screen={logsScreen}>
+          {(LogsView) => (
+            <div className="layout logs-layout">
+              <LogsView
+                route={route.logs ?? DEFAULT_LOGS_ROUTE}
+                refresh={refresh}
+                onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
+                onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
+                elsewhere={{
+                  sentHref: committeeMail?.canOpen ? '#/all?sent=1' : null,
+                  loginHref: discordSession && user?.canManageAccess ? '#/settings/login' : null,
+                }}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -849,7 +874,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <BulletinView postId={route.boardPostId} creating={route.boardNew} />
+        <ScreenSlot key="board" screen={boardScreen}>
+          {(BulletinView) => (
+            <BulletinView postId={route.boardPostId} creating={route.boardNew} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -859,7 +888,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <DecisionsView decisionId={route.decisionId} creating={route.decisionNew} prefill={route.decisionPrefill} />
+        <ScreenSlot key="decisions" screen={decisionsScreen}>
+          {(DecisionsView) => (
+            <DecisionsView decisionId={route.decisionId} creating={route.decisionNew} prefill={route.decisionPrefill} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -870,18 +903,22 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
-          <ContactsView
-            route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
-            initialQuery={contactQuery}
-            prefill={route.contactNew ? contactPrefill : null}
-            onPrefillUsed={clearContactPrefill}
-            canWriteMail={canSendMail}
-            onWriteMail={(recipient) => openNewMail({ to: recipient })}
-            onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
-            refresh={refresh}
-          />
-        </div>
+        <ScreenSlot key="contacts" screen={contactsScreen}>
+          {(ContactsView) => (
+            <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
+              <ContactsView
+                route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
+                initialQuery={contactQuery}
+                prefill={route.contactNew ? contactPrefill : null}
+                onPrefillUsed={clearContactPrefill}
+                canWriteMail={canSendMail}
+                onWriteMail={(recipient) => openNewMail({ to: recipient })}
+                onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
+                refresh={refresh}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -892,22 +929,26 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout books-layout">
-          {contactsEnabled || demoMode ? (
-            <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
-          ) : (
-            <main className="main" aria-labelledby="books-unavailable-title">
-              <h2 id="books-unavailable-title">会計</h2>
-              {mailStatusSettled ? (
-                <p className="status error" role="alert">
-                  会計は使えません。
-                </p>
+        <ScreenSlot key="books" screen={booksScreen}>
+          {(BooksView) => (
+            <div className="layout books-layout">
+              {contactsEnabled || demoMode ? (
+                <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
               ) : (
-                <LoadStatus loader={mailStatus} what="会計" />
+                <main className="main" aria-labelledby="books-unavailable-title">
+                  <h2 id="books-unavailable-title">会計</h2>
+                  {mailStatusSettled ? (
+                    <p className="status error" role="alert">
+                      会計は使えません。
+                    </p>
+                  ) : (
+                    <LoadStatus loader={mailStatus} what="会計" />
+                  )}
+                </main>
               )}
-            </main>
+            </div>
           )}
-        </div>
+        </ScreenSlot>
       </div>
     );
   }
@@ -938,7 +979,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <VaultView />
+        <ScreenSlot key="vault" screen={vaultScreen}>
+          {(VaultView) => (
+            <VaultView />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -948,7 +993,11 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <SiteView access={siteAccess} />
+        <ScreenSlot key="site" screen={siteScreen}>
+          {(SiteView) => (
+            <SiteView access={siteAccess} />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
@@ -958,29 +1007,38 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <PrintView />
+        <ScreenSlot key="print" screen={printScreen}>
+          {(PrintView) => (
+            <PrintView />
+          )}
+        </ScreenSlot>
       </div>
     );
   }
 
   if (route.view === 'settings') {
+    const sessionData = session.data;
     return (
       <div className="app">
         {bar}
         {topNav}
-        <div className="layout settings-layout">
-          <SettingsView
-            session={session.data}
-            user={user}
-            tasks={taskContext.data ?? null}
-            committeeMail={!!committeeMail}
-            demoMail={demoMail}
-            committeeLine={!!committeeMail && (lineData?.length ?? 0) > 0}
-            section={route.settingsSection}
-            onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
-            onChanged={bump}
-          />
-        </div>
+        <ScreenSlot key="settings" screen={settingsScreen}>
+          {(SettingsView) => (
+            <div className="layout settings-layout">
+              <SettingsView
+                session={sessionData}
+                user={user}
+                tasks={taskContext.data ?? null}
+                committeeMail={!!committeeMail}
+                demoMail={demoMail}
+                committeeLine={!!committeeMail && (lineData?.length ?? 0) > 0}
+                section={route.settingsSection}
+                onSection={(settingsSection) => navigate({ ...EMPTY_ROUTE, view: 'settings', settingsSection })}
+                onChanged={bump}
+              />
+            </div>
+          )}
+        </ScreenSlot>
       </div>
     );
   }

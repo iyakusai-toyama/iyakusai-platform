@@ -2,12 +2,13 @@ import { useCallback, useState, type MouseEvent } from 'react';
 import type { ArchivesMeta } from '../../../shared/archives';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
-import { isBotDisabled } from '../bot/BotView';
+import { isBotDisabled } from '../bot/botSections';
 import { RecentJobs } from '../bot/RecentJobs';
 import { LoadStatus } from '../LoadStatus';
 import { ArchiveAccessEditor } from './ArchiveAccessEditor';
 import { GchatView } from './GchatView';
 import { UpdatesView } from './UpdatesView';
+import { DEFAULT_LOGS_ROUTE, type LogsRoute, type LogsSection } from './logsRoute';
 import './logs.css';
 
 // ログ (2026-12-08; ../../../../docs/logs.md): the records to read back in one place — the Bot's requests (every
@@ -15,43 +16,7 @@ import './logs.css';
 // production (システムの更新, 2026-12-12) and the ways to the other records, which stay where they are
 // (決定の記録・送信箱・ログインの記録).
 
-export type LogsSection = 'bot' | 'gchat' | 'updates';
-
-export interface LogsRoute {
-  section: LogsSection;
-  /** The chat logs: the space shown and the message to open it at, or a search. */
-  space: string | null;
-  at: number | null;
-  q: string | null;
-}
-
-export const DEFAULT_LOGS_ROUTE: LogsRoute = { section: 'bot', space: null, at: null, q: null };
-
-export function parseLogsRoute(part: string | undefined, params: URLSearchParams): LogsRoute {
-  if (part === 'updates') return { ...DEFAULT_LOGS_ROUTE, section: 'updates' };
-  if (part !== 'gchat') return DEFAULT_LOGS_ROUTE;
-  const space = params.get('space');
-  const at = Number(params.get('at'));
-  const q = params.get('q');
-  return {
-    section: 'gchat',
-    space: space && /^[A-Za-z0-9_-]{1,64}$/.test(space) ? space : null,
-    at: Number.isInteger(at) && at > 0 ? at : null,
-    q: q && q.trim() ? q.trim().slice(0, 100) : null,
-  };
-}
-
-export function logsHash(route: LogsRoute | null): string {
-  if (!route || route.section === 'bot') return '#/logs';
-  if (route.section === 'updates') return '#/logs/updates';
-  const p = new URLSearchParams();
-  if (route.q) p.set('q', route.q);
-  else {
-    if (route.space) p.set('space', route.space);
-    if (route.space && route.at) p.set('at', String(route.at));
-  }
-  return p.size > 0 ? `#/logs/gchat?${p.toString()}` : '#/logs/gchat';
-}
+export { DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, type LogsRoute, type LogsSection } from './logsRoute';
 
 interface Props {
   route: LogsRoute;
