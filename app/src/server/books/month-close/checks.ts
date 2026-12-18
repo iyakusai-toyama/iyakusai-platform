@@ -123,7 +123,14 @@ function claimsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const due = waiting.filter((c) => c.spent_on <= m.to).length;
   const later = waiting.length - due;
   const rest = later > 0 ? `（それより後に払った分の ${later} 件は次の月で）` : '';
-  if (due > 0) return { state: 'open', text: `${md(m.to)} までに払った分の確認待ちが ${due} 件あります${rest}。承認するか差し戻してください。` };
+  // Paid back on the spot by the one who recorded them (2026-12-19): the month waits for another member's check of
+  // those paid back by its last day.
+  const spot = claimsStore(d.store)
+    .spotUnchecked()
+    .filter((c) => c.paid_on !== null && c.paid_on <= m.to).length;
+  const spotText = spot > 0 ? `その場で返金した立替のうち、ほかの人がまだ確認していないものが ${spot} 件あります（登録した人とは別の「会計の確定」の人が［確認しました］を押してください）。` : '';
+  if (due > 0) return { state: 'open', text: `${md(m.to)} までに払った分の確認待ちが ${due} 件あります${rest}。承認するか差し戻してください。${spotText}` };
+  if (spot > 0) return { state: 'open', text: spotText };
   return { state: 'ok', text: `${md(m.to)} までに払った分の確認待ちはありません${rest}。` };
 }
 

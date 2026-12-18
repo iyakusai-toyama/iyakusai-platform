@@ -44,7 +44,10 @@ CREATE INDEX IF NOT EXISTS claim_imports_payment ON claim_imports(payment_ref);
 CREATE TABLE IF NOT EXISTS claim_recorders(
   claim_id TEXT PRIMARY KEY,
   recorded_by TEXT NOT NULL,
-  recorded_at TEXT NOT NULL
+  recorded_at TEXT NOT NULL,
+  paid_on_spot INTEGER NOT NULL DEFAULT 0,
+  checked_by TEXT,
+  checked_at TEXT
 );
 `;
 
@@ -56,4 +59,6 @@ CREATE TABLE IF NOT EXISTS claim_recorders(
 // claim_recorders (2026-12-19): a claim recorded by 会計の確定 for the member who spent (代わりに登録: a receipt handed
 // over, no claim filed). Its row names who recorded it; that member may not approve it (the chair's decision (a),
 // 2026-12-19: someone else with 会計の確定 checks it). A table of its own, not a column, so an earlier image reads
-// such a claim as an ordinary one. See claims/on-behalf.ts.
+// such a claim as an ordinary one. paid_on_spot: recorded and paid back at once (cash handed over on the spot), the one
+// case one member does both; another member with 会計の確定 checks it afterwards (checked_by, checked_at), and 月の締め
+// waits for that check. See claims/on-behalf.ts.

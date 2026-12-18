@@ -29,3 +29,8 @@
 .pay-form .claim-refund > legend { font-size: 14px; font-weight: 700; padding: 0 4px; }
 .pay-form .claim-refund .hint, .pay-form .claim-refund .status { margin: 0; }
 .pay-form .claim-refund .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* 代わりに登録 (2026-12-19): 「その場で返金した」 in a box like 返金先; the check box keeps its own size. */
+.pay-form label.claim-spot-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; }
+.pay-form label.claim-spot-toggle input { width: 20px; height: 20px; flex: none; }
+.pay-form .claim-spot .status, .pay-form .claim-spot .hint { margin: 0; }

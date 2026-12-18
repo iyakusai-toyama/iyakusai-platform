@@ -71,3 +71,42 @@ test('立替として登録: a receipt handed over becomes the member’s claim,
   await expect(page.getByRole('button', { name: '編集' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '取り下げる…' })).toHaveCount(0);
 });
+
+test('その場で返金した: recorded and paid back at once, then checked by another accountant', async ({ page, playwright, baseURL }) => {
+  const admin = await as(playwright, baseURL!, 'u-admin');
+  const access = await (await admin.get('/api/payments/admin/access')).json();
+  expect((await admin.put('/api/payments/admin/access', { data: { expectedRevision: access.revision, userId: 'u-editor-a', permission: 'accounting.confirm', on: true } })).ok()).toBe(true);
+  const purpose = `e2e ${RUN} その場で返金`;
+
+  // 編集担当C records it from 立替精算 with a photo, paid back from 現金 on the spot.
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims');
+  await page.getByTestId('claim-onbehalf').click();
+  const form = page.getByTestId('claim-onbehalf-form');
+  await form.getByTestId('claim-onbehalf-claimant').selectOption('u-viewer-b');
+  await form.getByTestId('claim-files').setInputFiles({ name: `IMG_${RUN}_spot.png`, mimeType: 'image/png', buffer: PNG });
+  await form.getByTestId('claim-onbehalf-amount').fill('1200');
+  await form.getByTestId('claim-onbehalf-purpose').fill(purpose);
+  await form.getByTestId('claim-onbehalf-spot-check').check();
+  await expect(form.getByTestId('claim-onbehalf-spot-note')).toContainText('その月は締められません');
+  // The 科目 is required for it.
+  await form.getByTestId('claim-onbehalf-submit').click();
+  await expect(form.getByRole('alert')).toContainText('科目を選んでください');
+  await form.getByTestId('claim-onbehalf-account').selectOption({ label: (await form.getByTestId('claim-onbehalf-account').locator('option').nth(1).textContent())! });
+  await expect(form.getByTestId('claim-onbehalf-money')).toContainText('現金');
+  await form.getByTestId('claim-onbehalf-submit').click();
+  await expect(page.getByRole('status').filter({ hasText: '返金済みにしました' })).toBeVisible();
+  await expect(page.getByTestId('claim-spot-waiting')).toBeVisible();
+  await expect(page.getByTestId('claim-pane')).toContainText(`IMG_${RUN}_spot.png`);
+
+  // 編集担当A finds it under その場で返金・未確認 and checks it.
+  await loginAs(page, 'u-editor-a');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims');
+  await page.getByRole('button', { name: /その場で返金・未確認/ }).click();
+  await page.getByRole('button', { name: new RegExp(purpose) }).click();
+  await page.getByTestId('claim-spot-check').click();
+  await expect(page.getByRole('status').filter({ hasText: 'を確認しました' })).toBeVisible();
+  await expect(page.getByTestId('claim-spot')).toHaveCount(0);
+});

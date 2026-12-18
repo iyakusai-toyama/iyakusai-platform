@@ -62,6 +62,11 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
   const [department, setDepartment] = useState('');
   const [accountId, setAccountId] = useState('');
   const [preapproval, setPreapproval] = useState('');
+  // その場で返金した (2026-12-19): the cash went back with the receipt; recorded, approved and paid back at once.
+  const moneyChoices = useMemo(() => data.accounts.filter((a) => a.active && a.money), [data.accounts]);
+  const [spot, setSpot] = useState(false);
+  const [paidOn, setPaidOn] = useState(todayInJapan());
+  const [moneyId, setMoneyId] = useState(() => moneyChoices.find((a) => a.name === '現金')?.id ?? moneyChoices[0]?.id ?? '');
   const [picked, setPicked] = useState<FileboxItemView | null>(null);
   const [filled, setFilled] = useState<string[]>([]);
   const [photos, setPhotos] = useState<File[]>([]);
@@ -115,6 +120,10 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
       setError({ message: '金額を数字で入力してください（例: 1980）。', field: 'amountYen' });
       return;
     }
+    if (spot && !accountId) {
+      setError({ message: 'その場で返金した立替は、科目を選んでください（承認と返金を一度にするため）。', field: 'accountId' });
+      return;
+    }
     setBusy(true);
     setError(null);
     const claim = { spentOn, amountYen, payee, purpose, department, accountId: accountId || null, preapproval: needsPreapproval ? preapproval : '' };
@@ -126,6 +135,7 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
           claimantId: claimant.id,
           claim,
           ...(attached ? { filebox: { id: attached.id, expectedVersion: attached.version } } : {}),
+          ...(spot ? { paidOnTheSpot: { paidOn, moneyAccountId: moneyId, accountId } } : {}),
         })
       ).claim;
     } catch (err) {
@@ -228,9 +238,9 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
         </select>
       </label>
       <label>
-        科目（分かれば）
-        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-describedby={accountNote ? 'claim-onbehalf-account-note' : undefined}>
-          <option value="">決めない（承認する人が決めます）</option>
+        {spot ? '科目' : '科目（分かれば）'}
+        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-invalid={error?.field === 'accountId'} aria-describedby={accountNote ? 'claim-onbehalf-account-note' : undefined} data-testid="claim-onbehalf-account">
+          <option value="">{spot ? '選んでください' : '決めない（承認する人が決めます）'}</option>
           {choices.map((a) => (
             <option key={a.id} value={a.id}>
               {a.title}
@@ -243,6 +253,39 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
           {accountNote}
         </p>
       )}
+      {fieldError('accountId')}
+      <fieldset className="claim-refund claim-spot" data-testid="claim-onbehalf-spot">
+        <legend>返金</legend>
+        <label className="claim-spot-toggle">
+          <input type="checkbox" checked={spot} onChange={(e) => setSpot(e.target.checked)} data-testid="claim-onbehalf-spot-check" />
+          レシートを受け取ったその場で返金した
+        </label>
+        {spot ? (
+          <>
+            <label>
+              返した日
+              <input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} aria-invalid={error?.field === 'paidOn'} />
+            </label>
+            {fieldError('paidOn')}
+            <label>
+              返したお金の口座
+              <select value={moneyId} onChange={(e) => setMoneyId(e.target.value)} aria-invalid={error?.field === 'moneyAccountId'} data-testid="claim-onbehalf-money">
+                {moneyChoices.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {fieldError('moneyAccountId')}
+            <p className="status warning" data-testid="claim-onbehalf-spot-note">
+              承認と返金をあなたが一度にします。あとで、ほかの「会計の確定」の人が［確認しました］を押すまで、その月は締められません。
+            </p>
+          </>
+        ) : (
+          <p className="hint">返金がまだなら、このまま登録します（返金待ちを経て、ほかの申請とまとめて返金します）。</p>
+        )}
+      </fieldset>
       {needsPreapproval && (
         <label>
           事前の承認（{yen(PREAPPROVAL_ABOVE_YEN)}を超える買い物）
@@ -257,7 +300,7 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="claim-onbehalf-submit">
-          {busy ? '登録中…' : '立替として登録'}
+          {busy ? '登録中…' : spot ? '登録して返金済みにする' : '立替として登録'}
         </button>
         {onCancel && (
           <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

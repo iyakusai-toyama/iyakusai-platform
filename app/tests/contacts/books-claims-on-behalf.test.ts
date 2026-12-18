@@ -5,7 +5,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { yen } from '../../src/shared/books.js';
 import type { FileboxCandidates, FileboxItemView, FileboxList } from '../../src/shared/books-filebox.js';
+import { monthChecks } from '../../src/server/books/month-close/checks.js';
 import { setBookVersion } from '../../src/server/books/ledger/mode.js';
+import { monthRange } from '../../src/shared/books-month-close.js';
 import { LedgerStore } from '../../src/server/books/ledger/store.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
@@ -213,5 +215,66 @@ describe('証憑を申請に付ける (a receipt handed over on paper for a clai
     expect(c.candidates.map((x) => x.id)).not.toContain(filed.id);
     const att = await call(RECORDER, 'POST', `/api/books/filebox/${file.id}/attach`, { expectedVersion: file.version, target: { kind: 'claim', id: filed.id } });
     expect(att.status).toBe(422);
+  });
+});
+
+describe('その場で返金した立替 (cash handed back with the receipt, 2026-12-19)', () => {
+  const claimsCheck = () => monthChecks({ store: books, ledger: LedgerStore.of(books), today: '2026-07-01', featureOn: () => true, own: () => undefined }, monthRange('2026-06')).find((c) => c.key === 'claims')!;
+
+  it('records, approves and pays it back at once, then waits for another accountant’s check (and so does the month)', async () => {
+    const spending = await accountId('消耗品費');
+    const cash = await accountId('現金');
+    const body = { clientToken: token(), claimantId: SPENDER, claim: claimBody({ amountYen: 880 }), paidOnTheSpot: { paidOn: '2026-06-11', moneyAccountId: cash, accountId: spending } };
+    const made = await record(RECORDER, body);
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const claim = made.json.claim;
+    expect(claim).toMatchObject({ state: 'paid', paidOn: '2026-06-11', paidOnTheSpot: true, spotCheck: null, accountId: spending });
+    // The same click again: the same claim, paid once.
+    const again = await record(RECORDER, body);
+    expect(again.json.claim.id).toBe(claim.id);
+    expect(again.json.claim.version).toBe(claim.version);
+    const history = (await call(RECORDER, 'GET', `/api/books/claims/${claim.id}`)).json.history as { text: string }[];
+    expect(history.map((h) => h.text)).toContain('その場で返金した立替として登録しました（2026-06-11）');
+    // Waiting for someone else's look: on the list and in the month's check.
+    expect(((await call(OTHER, 'GET', '/api/books/claims')).json.spotUnchecked as { id: string }[]).map((c) => c.id)).toContain(claim.id);
+    expect(claimsCheck()).toMatchObject({ state: 'open' });
+    expect(claimsCheck().text).toContain('その場で返金した立替のうち');
+    // Not the recorder, not its member; another accountant, once (the same check again changes nothing).
+    expect((await call(RECORDER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {})).status).toBe(403);
+    expect((await call(SPENDER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {})).status).toBe(403);
+    const ok = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {});
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.claim.spotCheck.byName).toBeTruthy();
+    const twice = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {});
+    expect(twice.json.claim.version).toBe(ok.json.claim.version);
+    expect((await call(OTHER, 'GET', '/api/books/claims')).json.spotUnchecked).toEqual([]);
+    expect(claimsCheck().state).toBe('ok');
+  });
+
+  it('pays it from the money account in the single-entry book', async () => {
+    setBookVersion(books, '2', '試験', { actor: RECORDER, now: T0 });
+    const cash = await accountId('現金');
+    const made = await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody({ amountYen: 660 }), paidOnTheSpot: { paidOn: '2026-06-12', moneyAccountId: cash, accountId: await accountId('消耗品費') } });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    expect(made.json.claim.state).toBe('paid');
+    const ledger = LedgerStore.of(books);
+    const item = ledger.itemByOwner('claim', made.json.claim.id)!;
+    const paid = ledger.txsOfItem(item.id);
+    expect(paid).toHaveLength(1);
+    expect(paid[0]).toMatchObject({ accountId: cash, amountYen: 660, date: '2026-06-12' });
+  });
+
+  it('refuses a missing or wrong 科目 or account and records nothing; a claim not paid on the spot is not checked', async () => {
+    const before = Number((books.db.prepare('SELECT count(*) AS n FROM claims').get() as { n: number }).n);
+    const cash = await accountId('現金');
+    expect((await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody(), paidOnTheSpot: { paidOn: '2026-06-11', moneyAccountId: cash } })).status).toBe(400);
+    const income = await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody(), paidOnTheSpot: { paidOn: '2026-06-11', moneyAccountId: cash, accountId: await accountId('学内寄付金') } });
+    expect(income.status).toBe(422);
+    const notMoney = await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody(), paidOnTheSpot: { paidOn: '2026-06-11', moneyAccountId: await accountId('消耗品費'), accountId: await accountId('消耗品費') } });
+    expect(notMoney.status).toBe(422);
+    expect(Number((books.db.prepare('SELECT count(*) AS n FROM claims').get() as { n: number }).n)).toBe(before);
+    const plain = (await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody() })).json.claim;
+    expect(plain.paidOnTheSpot).toBe(false);
+    expect((await call(OTHER, 'POST', `/api/books/claims/${plain.id}/spot-check`, {})).status).toBe(409);
   });
 });

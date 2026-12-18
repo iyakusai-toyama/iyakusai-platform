@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { ClaimInput, ClaimView } from '../../../shared/books.js';
+import { ACCOUNT_ID, CLAIM_ID, type ClaimInput, type ClaimView } from '../../../shared/books.js';
 import type { ClaimantChoice } from '../../../shared/books-claims.js';
 import { FILEBOX_FEATURE, FILEBOX_ID } from '../../../shared/books-filebox.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../../shared/mailbox.js';
@@ -21,8 +21,9 @@ import { claimsStore, type ClaimRow } from './store.js';
 // - its member sees it among their own claims but does not change or withdraw it; 会計の確定 withdraws it, and the
 //   files of 証憑 on it go back to the box (as for any claim taken back: withdrawClaim).
 // - a claim is not edited after it was recorded: withdraw it and record it again (the form fills itself from the file).
-// What is not here (AI's choices, design v1 §6): a claim recorded and paid back at once (cash handed over on the spot),
-// someone who is not a committee member, a message to the member.
+// - paid back on the spot (2026-12-19): recorded, approved and paid back at once by the recorder, then checked by
+//   another member with 会計の確定 (spot-check); 月の締め waits for that check (month-close/checks.ts).
+// What is not here (AI's choices, design v1 §6): someone who is not a committee member, a message to the member.
 
 /** Takes a claim back (取り下げ); the files of 証憑 on it go back to the box (未処理) in the same transaction. */
 export function withdrawClaim(store: BooksStore, id: string, expectedVersion: number, actor: string, now: string): ClaimRow | null {
@@ -52,7 +53,14 @@ const OWN = 'ご自身の立替は、代わりに登録できません。「立�
 export function registerClaimsOnBehalfRoutes(
   app: FastifyInstance,
   ctx: BooksRouteContext,
-  h: { claimInput: (raw: unknown) => ClaimInput; claimOf: (row: ClaimRow, viewerId: string) => ClaimView },
+  h: {
+    claimInput: (raw: unknown) => ClaimInput;
+    claimOf: (row: ClaimRow, viewerId: string) => ClaimView;
+    /** Approves and pays back a claim inside the caller's transaction (claims/routes.ts, either book). */
+    settleOnSpot: (claim: ClaimRow, accountId: string, paidOn: string, moneyAccountId: string, actor: string, now: string) => ClaimRow;
+    /** ctx.checked, with the claims' own refusals. */
+    checked: <T>(fn: () => T) => T;
+  },
 ): void {
   const { store, deps } = ctx;
   const claims = claimsStore(store);
@@ -68,6 +76,9 @@ export function registerClaimsOnBehalfRoutes(
    * Records a claim for a member (会計の確定). With `filebox`, that file of 証憑 goes on it in the same transaction (the
    * file's version as the screen read it); without, the screen sends photos after it (the claim's receipts route).
    * The same clientToken sent again answers the same claim, its file attached once.
+   * With `paidOnTheSpot` (2026-12-19, the chair: "作る"): the cash was handed back when the receipt was handed over, so
+   * the claim is approved and paid back at once by the one recording it (the one case one member does both; the 科目 is
+   * required then). Another member with 会計の確定 checks it afterwards (POST …/spot-check), and 月の締め waits for that.
    */
   app.post('/api/books/claims/on-behalf', async (request, reply) => {
     const user = ctx.editor(request);
@@ -77,6 +88,9 @@ export function registerClaimsOnBehalfRoutes(
         claimantId: z.string().min(1).max(128),
         claim: z.unknown(),
         filebox: z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) }).optional(),
+        paidOnTheSpot: z
+          .strictObject({ paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), moneyAccountId: z.string().regex(ACCOUNT_ID), accountId: z.string().regex(ACCOUNT_ID) })
+          .optional(),
       }),
       request.body,
     );
@@ -86,12 +100,20 @@ export function registerClaimsOnBehalfRoutes(
     const input = h.claimInput(body.claim);
     if (body.filebox) ctx.requireFeature(FILEBOX_FEATURE);
     const now = deps.clock();
-    const row = ctx.checked(() => {
+    const spot = body.paidOnTheSpot ?? null;
+    const row = h.checked(() => {
       try {
         return store.tx(() => {
+          // The same click sent again: the claim it made, as it is now (paid back already, its file on it).
+          const again = claims.claimByToken(body.clientToken);
+          if (again) return again;
           const made = claims.createClaimIn(input, ctx.yearOf(input.spentOn), { id: claimant.id, name: claimant.name }, body.clientToken, now, user.id);
           if (body.filebox && !files.attachIn(body.filebox.id, body.filebox.expectedVersion, { kind: 'claim', id: made.id }, user.id, now)) throw notFound();
-          return made;
+          if (!spot) return made;
+          const paid = h.settleOnSpot(made, spot.accountId, spot.paidOn, spot.moneyAccountId, user.id, now);
+          claims.markPaidOnSpotIn(made.id);
+          store.addHistory('claim', made.id, user.id, now, 'claim_paid_on_spot', { paidOn: spot.paidOn });
+          return paid;
         });
       } catch (err) {
         if (err instanceof FileboxRefused) throw fileboxRefusal(err.reason);
@@ -100,5 +122,24 @@ export function registerClaimsOnBehalfRoutes(
     });
     ctx.changed();
     return reply.code(201).send({ claim: h.claimOf(row, user.id) });
+  });
+
+  /**
+   * 確認しました on a claim recorded and paid back on the spot (2026-12-19): another member with 会計の確定 — not the one
+   * who recorded it, not its member — has looked at it. 月の締め waits for it.
+   */
+  app.post('/api/books/claims/:claimId/spot-check', async (request) => {
+    const user = ctx.editor(request);
+    const { claimId } = deps.parse(z.strictObject({ claimId: z.string().regex(CLAIM_ID) }), request.params);
+    const rec = claims.recordOf(claimId);
+    const claim = claims.claim(claimId);
+    if (!claim) throw notFound();
+    if (!rec || !rec.paid_on_spot) throw new DomainError('conflict', 'この立替は、その場で返金した立替ではありません。');
+    if (rec.recorded_by === user.id) throw new DomainError('forbidden', 'ご自身が登録して返金した立替は確認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
+    if (claim.claimant_id === user.id) throw new DomainError('forbidden', 'ご自身の立替は確認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
+    const row = claims.checkSpot(claimId, user.id, deps.clock());
+    if (!row) throw notFound();
+    ctx.changed();
+    return { claim: h.claimOf(row, user.id) };
   });
 }

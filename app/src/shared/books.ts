@@ -598,6 +598,10 @@ export interface ClaimView {
   recordedByName?: string | null;
   /** Whether the person asking recorded it (their approval is refused). */
   recordedByMe?: boolean;
+  /** Recorded and paid back at once by its recorder (cash handed over on the spot, 2026-12-19). */
+  paidOnTheSpot?: boolean;
+  /** For one paid back on the spot: who checked it afterwards (another member with 会計の確定); null: not yet. */
+  spotCheck?: { byName: string; at: string } | null;
 }
 
 export interface ClaimsOverview {
@@ -608,6 +612,8 @@ export interface ClaimsOverview {
   submitted: ClaimView[] | null;
   approved: ClaimView[] | null;
   closed: ClaimView[] | null;
+  /** Only with the accounting permission: claims paid back on the spot not checked by another member yet (any year). */
+  spotUnchecked?: ClaimView[] | null;
   /** Owed to each member (approved, not paid), for paying back together (毎月の一括返金). */
   owed: { claimantId: string; claimantName: string; count: number; amountYen: number }[] | null;
 }

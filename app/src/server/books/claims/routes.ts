@@ -46,6 +46,10 @@ export function claimHistoryText(h: HistoryRow): string | null {
       return `申請しました（${yen(n('amountYen'))}）`;
     case 'claim_recorded':
       return `代わりに登録しました（${yen(n('amountYen'))}）`;
+    case 'claim_paid_on_spot':
+      return `その場で返金した立替として登録しました（${s('paidOn')}）`;
+    case 'claim_spot_checked':
+      return 'その場で返金した立替を確認しました';
     case 'claim_updated':
       return `申請を変更しました（${yen(n('amountYen'))}）`;
     case 'claim_resubmitted':
@@ -147,7 +151,10 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     let approved: ClaimView[] | null = null;
     let closed: ClaimView[] | null = null;
     let owed: ClaimsOverview['owed'] = null;
+    let spotUnchecked: ClaimView[] | null = null;
     if (sees) {
+      // Paid back on the spot by the one who recorded them, not yet checked by another (2026-12-19): any year.
+      spotUnchecked = claimViews(store, b, claims.spotUnchecked(), user.id);
       const all = claimViews(store, b, claims.claimsOfYear(fiscalYear), user.id);
       // Waiting for a check: of any year (a claim filed at the turn of the year is not lost in the other year).
       submitted = claimViews(store, b, claims.allClaims().filter((c) => c.state === 'submitted'), user.id);
@@ -170,6 +177,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
       approved,
       closed,
       owed,
+      spotUnchecked,
       accounts: spendingAccounts(),
       departments: ctx.departmentsOf(user),
       preapprovalAboveYen: PREAPPROVAL_ABOVE_YEN,
@@ -325,5 +333,24 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     return { claim: claimOf(row, user.id) };
   });
 
-  registerClaimsOnBehalfRoutes(app, ctx, { claimInput, claimOf });
+  /**
+   * Approves and pays back a claim just recorded, inside the caller's transaction (代わりに登録 paid back on the spot,
+   * claims/on-behalf.ts): the same writes as 承認 and 返金済みにする, in either book.
+   */
+  const settleOnSpot = (claim: ClaimRow, accountId: string, paidOn: string, moneyAccountId: string, actor: string, now: string): ClaimRow => {
+    const spending = store.account(accountId);
+    if (!spending || spending.active !== 1 || spending.money === 1 || spending.kind !== 'expense') throw new DomainError('validation', '科目を選び直してください（支出の科目）。', { field: 'accountId' });
+    const money = store.account(moneyAccountId);
+    if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返した口座を選び直してください。', { field: 'moneyAccountId' });
+    if (!fiscalRange(ctx.yearOf(paidOn), store.fiscalStartMonth()) || Number.isNaN(Date.parse(`${paidOn}T00:00:00Z`))) throw new DomainError('validation', '返した日を選び直してください。', { field: 'paidOn' });
+    if (inLedger()) {
+      const approved = claims.approveClaimInLedgerIn(claim.id, claim.version, accountId, actor, now)!;
+      return claims.payClaimsInLedgerIn([{ id: approved.id, expectedVersion: approved.version }], paidOn, money.id, actor, now).claims[0]!;
+    }
+    const owed = claimAccount();
+    const approved = claims.approveClaimIn(claim.id, claim.version, accountId, (c) => claimAccrualJournal(c, spending, owed, ctx.yearOf(c.spent_on)), actor, now)!;
+    return claims.payClaimsIn([{ id: approved.id, expectedVersion: approved.version }], paidOn, money.id, (c) => claimPaymentJournal(c, owed, money, paidOn, ctx.yearOf(paidOn)), actor, now)[0]!;
+  };
+
+  registerClaimsOnBehalfRoutes(app, ctx, { claimInput, claimOf, settleOnSpot, checked });
 }
