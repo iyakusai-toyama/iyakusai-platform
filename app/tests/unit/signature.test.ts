@@ -27,12 +27,10 @@ const FULL: SignatureParts = {
 };
 
 describe('the mail signature', () => {
-  it('is the committee\'s shape: rule, 送信者, the committee, title and name, the address lines, rule', () => {
+  it('is the committee\'s shape: rule, the committee, title and name, the address lines, rule (no "送信者" since 2026-12-18)', () => {
     expect(mailSignature(FULL)).toBe(
       [
         MAIL_SIGNATURE_RULE,
-        '送信者',
-        '',
         '合成 医学薬学祭実行委員会',
         '副委員長 合成 太郎',
         '',
@@ -46,8 +44,8 @@ describe('the mail signature', () => {
   });
 
   it('leaves out what is not set: no title, no address lines', () => {
-    expect(mailSignature({ ...FULL, title: '', address: '', contactEmail: '', personalEmail: '' })).toBe([MAIL_SIGNATURE_RULE, '送信者', '', '合成 医学薬学祭実行委員会', '合成 太郎', MAIL_SIGNATURE_RULE].join('\n'));
-    expect(mailSignature({ ...FULL, address: '', contactEmail: '' }).split('\n').slice(5)).toEqual(['', '委員個人email : taro@committee.example', MAIL_SIGNATURE_RULE]);
+    expect(mailSignature({ ...FULL, title: '', address: '', contactEmail: '', personalEmail: '' })).toBe([MAIL_SIGNATURE_RULE, '合成 医学薬学祭実行委員会', '合成 太郎', MAIL_SIGNATURE_RULE].join('\n'));
+    expect(mailSignature({ ...FULL, address: '', contactEmail: '' }).split('\n').slice(3)).toEqual(['', '委員個人email : taro@committee.example', MAIL_SIGNATURE_RULE]);
   });
 
   it('starts at a rule the mail checks see as a signature, and the checks find the committee name in it', () => {
@@ -129,6 +127,12 @@ describe('the title and the settings', () => {
 
 describe('the Bot draft in the committee shape (2026-11-10)', () => {
   it('is replaced as a whole by the person\'s signature', () => {
+    const sig = mailSignature(FULL);
+    const bot = ['本文です。', '', MAIL_SIGNATURE_RULE, '合成 医学薬学祭実行委員会', '【所属(部・課)】 【氏名】', '', '【住所】', '団体代表email : 【委員会の窓口のメールアドレス】', '委員個人email : 【自分のメールアドレス】', MAIL_SIGNATURE_RULE].join('\n');
+    expect(replaceDraftSignature(bot, sig, FULL.organization)).toBe(`本文です。\n\n${sig}`);
+  });
+
+  it('is replaced also in the shape the Bot wrote until 2026-12-18, with "送信者"', () => {
     const sig = mailSignature(FULL);
     const bot = ['本文です。', '', MAIL_SIGNATURE_RULE, '送信者', '', '合成 医学薬学祭実行委員会', '【所属(部・課)】 【氏名】', '', '【住所】', '団体代表email : 【委員会の窓口のメールアドレス】', '委員個人email : 【自分のメールアドレス】', MAIL_SIGNATURE_RULE].join('\n');
     expect(replaceDraftSignature(bot, sig, FULL.organization)).toBe(`本文です。\n\n${sig}`);

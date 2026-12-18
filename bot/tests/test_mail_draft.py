@@ -127,7 +127,9 @@ class PromptTests(unittest.TestCase):
         rule = "ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー"
         self.assertEqual(M.MAIL_INSTRUCTIONS.count(rule), 2)
         block = M.MAIL_INSTRUCTIONS.split(rule)[1]
-        self.assertTrue(block.startswith("\n送信者\n\n"))
+        # 2026-12-18 に「送信者」の行を外した。罫線のすぐ下が委員会名
+        self.assertTrue(block.startswith("\n{委員会名}\n"))
+        self.assertNotIn("送信者", block)
         self.assertNotRegex(M.MAIL_INSTRUCTIONS, r"\d{2,4}-\d{2,4}-\d{3,4}")
         self.assertNotIn("@", M.MAIL_INSTRUCTIONS)
 

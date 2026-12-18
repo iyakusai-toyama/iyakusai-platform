@@ -3,8 +3,8 @@ import type { ReceiptView } from '../../src/shared/api.js';
 import type { MailSendOptions } from '../../src/shared/mailbox.js';
 import { composeMailReviewRequest, splitForReview } from '../../src/shared/mailReview.js';
 import { screenMail } from '../../src/shared/mailScreen.js';
-import { cleanSignatureText, locateSignature, mailSignature, markSignature, signaturePresetsBody, STANDARD_SIGNATURE_ID, type SignatureParts } from '../../src/shared/signature.js';
-import { currentSignature, newDraft, replyDraft, signature, signatureChoices, switchSignature, withBotDraft, withDueSentence, withoutSignature } from '../../src/client/components/mailDrafts.js';
+import { cleanSignatureText, legacyMailSignature, locateSignature, mailSignature, markSignature, signaturePresetsBody, STANDARD_SIGNATURE_ID, type SignatureParts } from '../../src/shared/signature.js';
+import { currentSignature, newDraft, replyDraft, signature, signatureChoices, signatureTexts, switchSignature, withBotDraft, withDueSentence, withoutSignature } from '../../src/client/components/mailDrafts.js';
 
 // The person's own mail signatures (2026-12-07): written freely, several to choose from. Synthetic names only.
 
@@ -145,5 +145,28 @@ describe('the mail form with signatures of one\'s own', () => {
     const switched = switchSignature(start, currentSignature(options(), 'adm', start), LONG);
     const texts = signatureChoices(options(), 'adm').map((c) => c.text);
     expect(withoutSignature(switched, texts).trim()).toBe(withoutSignature(start, texts).trim());
+  });
+});
+
+describe('a draft saved before 2026-12-18, with the standard signature\'s earlier shape ("送信者")', () => {
+  const LEGACY = legacyMailSignature(PARTS);
+
+  it('is the earlier shape: "送信者" and an empty line under the first rule, the rest as now', () => {
+    expect(STANDARD).not.toContain('送信者');
+    expect(LEGACY).toBe(STANDARD.replace('\n', '\n送信者\n\n'));
+  });
+
+  it('is found as the standard one: switched whole, the deadline above it, and kept from the checks', () => {
+    const o = options();
+    const draft = replyDraft(o, receipt, 'reply');
+    const saved = `取引先 様\n\nありがとうございます。${draft.body.replace(STANDARD, LEGACY)}`;
+    expect(currentSignature(o, 'adm', saved)).toMatchObject({ id: STANDARD_SIGNATURE_ID, text: LEGACY });
+    // Switching to the standard one puts its current shape in place of the earlier one.
+    const switched = switchSignature(saved, currentSignature(o, 'adm', saved), STANDARD, draft.quote);
+    expect(switched).toBe(`取引先 様\n\nありがとうございます。\n\n${STANDARD}\n\n${draft.quote}`);
+    const due = withDueSentence(o, 'adm', saved, '12月10日（木）までにご返信ください。');
+    expect(due.indexOf('12月10日')).toBeLessThan(due.indexOf(LEGACY));
+    expect(signatureTexts(o, 'adm')).toContain(LEGACY);
+    expect(withoutSignature(saved, signatureTexts(o, 'adm'))).not.toContain('送信者');
   });
 });

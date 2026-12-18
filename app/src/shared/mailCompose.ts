@@ -1,7 +1,7 @@
 import type { Address, ReceiptView } from './api.js';
 import { withoutGroupFooter } from './groupFooter.js';
 import { MAIL_SUBJECT_MAX, type MailSendOptions } from './mailbox.js';
-import { locateSignature, mailSignature, replaceDraftSignature, STANDARD_SIGNATURE_ID, STANDARD_SIGNATURE_NAME } from './signature.js';
+import { legacyMailSignature, locateSignature, mailSignature, replaceDraftSignature, STANDARD_SIGNATURE_ID, STANDARD_SIGNATURE_NAME } from './signature.js';
 import { fmtDate } from './fmtDate.js';
 
 // The first text of the mail form (MailCompose): new mail, a reply or a reply to all, with the committee's signature.
@@ -58,9 +58,15 @@ export function signatureChoices(options: MailSendOptions, mailboxId: string): S
   return [{ id: STANDARD_SIGNATURE_ID, name: STANDARD_SIGNATURE_NAME, text: standardSignature(options, mailboxId) }, ...own.map((p) => ({ id: p.id, name: p.name, text: p.text }))];
 }
 
+/** The standard signature's earlier shape (with "送信者", until 2026-12-18), which drafts saved before then hold. */
+function legacyStandard(options: MailSendOptions): string | null {
+  return options.signature ? legacyMailSignature(options.signature) : null;
+}
+
 /** Every text that counts as the person's signature in a body (the checks before sending and the Bot's proofreading cut there). */
 export function signatureTexts(options: MailSendOptions, mailboxId: string): string[] {
-  return signatureChoices(options, mailboxId).map((c) => c.text);
+  const legacy = legacyStandard(options);
+  return [...signatureChoices(options, mailboxId).map((c) => c.text), ...(legacy ? [legacy] : [])];
 }
 
 /**
@@ -72,12 +78,18 @@ export function signature(options: MailSendOptions, mailboxId: string): string {
   return chosen ? chosen.text : standardSignature(options, mailboxId);
 }
 
-/** Which of the signatures offered is in the body now, as it was put in; null when none is (changed or removed). */
+/**
+ * Which of the signatures offered is in the body now, as it was put in; null when none is (changed or removed). The
+ * standard one's earlier shape (a draft saved before 2026-12-18) counts as the standard one; `text` is then that shape,
+ * so switching replaces it whole and the deadline sentence goes above it.
+ */
 export function currentSignature(options: MailSendOptions, mailboxId: string, body: string): (SignatureChoice & { at: number }) | null {
   const choices = signatureChoices(options, mailboxId);
-  const found = locateSignature(body, choices.map((c) => c.text));
-  const choice = found ? choices.find((c) => c.text === found.text) : undefined;
-  return found && choice ? { ...choice, at: found.at } : null;
+  const legacy = legacyStandard(options);
+  const found = locateSignature(body, [...choices.map((c) => c.text), ...(legacy ? [legacy] : [])]);
+  if (!found) return null;
+  const choice = choices.find((c) => c.text === found.text) ?? (found.text === legacy ? choices.find((c) => c.id === STANDARD_SIGNATURE_ID) : undefined);
+  return choice ? { ...choice, text: found.text, at: found.at } : null;
 }
 
 /** Where the quoted mail starts: the first "> " line, or the line above it when that is its heading ("… :"); -1 for none. */
