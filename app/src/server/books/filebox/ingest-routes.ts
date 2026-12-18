@@ -58,7 +58,7 @@ export interface FileboxIngestHelpers {
   itemFields: (row: FileboxRow) => Omit<FileboxItemView, 'canEdit' | 'canIgnore' | 'canAttach' | 'canOpenFile' | 'canFillThumb' | 'canSplit'>;
   view: (row: FileboxRow, user: User) => FileboxItemView;
   mayEdit: (user: User, row: FileboxRow) => boolean;
-  candidatesFor: (row: FileboxRow, query: string | undefined) => FileboxCandidates;
+  candidatesFor: (row: FileboxRow, query: string | undefined, withClaims?: boolean) => FileboxCandidates;
   refusing: <T>(fn: () => T) => T;
 }
 
@@ -202,7 +202,8 @@ export function registerFileboxIngestRoutes(app: FastifyInstance, ctx: BooksRout
     candidates: (key, member, body) => {
       if (!mayAttach(key, member)) throw new Refusal(403, 'forbidden', `鍵「${key.id}」には帳簿へ添付する許可がありません。`);
       const b = parse(candidatesBody, body);
-      return { ...h.candidatesFor(rowOf(member, b.id), b.q) };
+      // Journals and transactions only: this API does not attach to a claim (its target is journal or tx).
+      return { ...h.candidatesFor(rowOf(member, b.id), b.q, false) };
     },
     attach: (key, member, body) => {
       if (!mayAttach(key, member)) throw new Refusal(403, 'forbidden', `鍵「${key.id}」には帳簿へ添付する許可がありません。`);

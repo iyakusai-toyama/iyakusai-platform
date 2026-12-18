@@ -51,7 +51,7 @@ export function afterError(after: AfterSave | undefined, thing: '仕訳' | '取�
 
 /** The words of an attach that failed, with the way to do it on 証憑's screen. */
 export const attachFailed = (item: FileboxItemView, reason: string, thing: '仕訳' | '取引') =>
-  `証憑 No.${item.no} を付けられませんでした（${reason}）。「証憑」の画面で No.${item.no} を開き、「既存の${thing}に添付」から付けてください。`;
+  `証憑 No.${item.no} を付けられませんでした（${reason}）。「証憑」の画面で No.${item.no} を開き、「既存の${thing}・立替に添付」から付けてください。`;
 
 export function FileboxPick({ picked, onPick, filled }: { picked: FileboxItemView | null; onPick: (item: FileboxItemView | null) => void; filled: string[] }) {
   const [open, setOpen] = useState(false);

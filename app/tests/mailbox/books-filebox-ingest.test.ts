@@ -211,6 +211,9 @@ describe('証憑の取り込み: a key bound to a member', () => {
     expect(stored.uploadedByName).not.toMatch(/自動取り込み/);
     const c = (await intake(FILEBOX_INGEST_PATHS.candidates, { id: stored.id }, { key: 'chair' })).json;
     expect(c).toMatchObject({ basis: 'amount', candidates: [{ memo: '養生テープ' }] });
+    // The intake attaches to journals and transactions only: the demo's claim (受付用のペンとクリップ) is not offered.
+    const searched = (await intake(FILEBOX_INGEST_PATHS.candidates, { id: stored.id, q: '受付用' }, { key: 'chair' })).json;
+    expect(searched.candidates.filter((x: { kind: string }) => x.kind === 'claim')).toEqual([]);
     const done = await intake(FILEBOX_INGEST_PATHS.attach, { id: stored.id, expectedVersion: stored.version, target: { kind: 'journal', id: c.candidates[0].id } }, { key: 'chair' });
     expect(done.json.item).toMatchObject({ state: 'attached', attached: { id: c.candidates[0].id } });
     const journal = (await call('GET', `/api/books/journals/${c.candidates[0].id}`, cookie)).json;

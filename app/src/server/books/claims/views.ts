@@ -1,7 +1,7 @@
 import { accountTitle, CLAIM_STATE_LABELS, type ClaimView } from '../../../shared/books.js';
 import type { AccountRow, BooksStore, NewJournal, ReceiptRow } from '../store.js';
 import { line, receiptView, type Books } from '../views.js';
-import { claimNumber, claimsStore, type ClaimImportRow, type ClaimRow } from './store.js';
+import { claimNumber, claimsStore, type ClaimImportRow, type ClaimRecordRow, type ClaimRow } from './store.js';
 
 // The claims as the screens see them, and the two journals a claim makes in the books of version '1' (approval and
 // payment back). Moved here from views.ts unchanged (2026-12-03, P0a).
@@ -47,7 +47,8 @@ export function claimPaymentJournal(c: ClaimRow, owed: AccountRow, money: Accoun
   };
 }
 
-export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerId: string, imported: ClaimImportRow | null = null): ClaimView {
+export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerId: string, imported: ClaimImportRow | null = null, record: ClaimRecordRow | null = null): ClaimView {
+  const recorder = record?.recorded_by ?? null;
   const account = c.account_id ? b.accounts.get(c.account_id) : undefined;
   const from = c.paid_from ? b.accounts.get(c.paid_from) : undefined;
   return {
@@ -77,11 +78,16 @@ export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerI
     submittedAt: c.created_at,
     updatedAt: c.updated_at,
     imported: imported ? { accrualRef: imported.accrual_ref, paymentRef: imported.payment_ref, at: imported.imported_at } : null,
+    recordedByName: recorder ? b.nameOf(recorder) : null,
+    recordedByMe: recorder !== null && recorder === viewerId,
+    paidOnTheSpot: record?.paid_on_spot ?? false,
+    spotCheck: record?.paid_on_spot ? (record.checked_by ? { byName: b.nameOf(record.checked_by), at: record.checked_at! } : null) : null,
   };
 }
 
 export function claimViews(store: BooksStore, b: Books, rows: ClaimRow[], viewerId: string): ClaimView[] {
   const receipts = store.receiptsOf('claim', rows.map((r) => r.id));
   const imports = claimsStore(store).importsOf(rows.map((r) => r.id));
-  return rows.map((r) => claimView(b, r, receipts.get(r.id) ?? [], viewerId, imports.get(r.id) ?? null));
+  const records = claimsStore(store).recordsOf(rows.map((r) => r.id));
+  return rows.map((r) => claimView(b, r, receipts.get(r.id) ?? [], viewerId, imports.get(r.id) ?? null, records.get(r.id) ?? null));
 }

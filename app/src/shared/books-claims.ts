@@ -160,3 +160,13 @@ export function validateRefundAccount(input: unknown): RefundAccountInput {
 export function transferFileLine(a: RefundAccountFields, amountYen: number): string {
   return [a.bankCode, a.branchCode, String(a.accountType), a.accountNumber, a.holder, String(amountYen), '', ''].join(',');
 }
+
+/**
+ * A committee member a claim may be recorded for (代わりに登録, 2026-12-19): 会計の確定 records a claim from a receipt
+ * handed over by its member (GET /api/books/claims/claimants).
+ */
+export interface ClaimantChoice {
+  id: string;
+  name: string;
+  departments: string[];
+}

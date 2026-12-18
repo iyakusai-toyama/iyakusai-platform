@@ -103,7 +103,7 @@ test.describe('before the switch (版 1)', () => {
     await page.route('**/api/books/filebox/*/attach', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"synthetic"}' }));
     await page.getByTestId('entry-submit').click();
     await expect(page.getByTestId('ledger-receipt-error')).toContainText(`証憑 No.${file.no} を付けられませんでした`);
-    await expect(page.getByTestId('ledger-receipt-error')).toContainText('既存の仕訳に添付');
+    await expect(page.getByTestId('ledger-receipt-error')).toContainText('既存の仕訳・立替に添付');
     await expect(page.getByTestId('entry-form')).toHaveCount(0);
     await expect(page.locator('[data-testid="books-ledger"] li', { hasText: file.memo })).toHaveCount(1);
     expect((await stateOf(file)).state).toBe('open');

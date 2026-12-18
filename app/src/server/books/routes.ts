@@ -696,8 +696,9 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const row = store.receipt(receiptId);
     if (!row || row.removed_at !== null) throw notFound();
     receiptWriter(user, row.owner_kind, row.owner_id);
-    // One that came from the box of 証憑 goes back there (未処理) rather than being marked removed (2026-12-04).
-    const returned = (row.owner_kind === 'journal' || row.owner_kind === 'tx') && checked(() => returnToFilebox(ctx, receiptId, user.id));
+    // One that came from the box of 証憑 goes back there (未処理) rather than being marked removed (2026-12-04; a
+    // claim's too, 2026-12-19).
+    const returned = (row.owner_kind === 'journal' || row.owner_kind === 'tx' || row.owner_kind === 'claim') && checked(() => returnToFilebox(ctx, receiptId, user.id));
     if (!returned) store.removeReceipt(receiptId, user.id, deps.clock());
     changed();
     return returned ? { removed: true, returnedToFilebox: true } : { removed: true };

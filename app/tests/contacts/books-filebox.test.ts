@@ -253,8 +253,11 @@ describe('証憑: attaching to the books (版 1: journals)', () => {
     expect(c.candidates.map((x) => x.memo)).toEqual(['養生テープ']);
     const searched = (await call(EDITOR_C, 'GET', `/api/books/filebox/${tape.id}/candidates?q=${encodeURIComponent('ポスター')}`)).json as FileboxCandidates;
     expect(searched).toMatchObject({ basis: 'query', candidates: [{ memo: 'ポスター印刷' }] });
-    const none = await byMemo('マーカー 12 本'); // 1,980 円: no journal of that amount
-    expect(((await call(EDITOR_C, 'GET', `/api/books/filebox/${none.id}/candidates`)).json as FileboxCandidates).basis).toBe('recent');
+    // 1,980 円: no journal of that amount, but the demo's claim of the same amount (a claim takes a file since 2026-12-19).
+    const marker = await byMemo('マーカー 12 本');
+    const forMarker = (await call(EDITOR_C, 'GET', `/api/books/filebox/${marker.id}/candidates`)).json as FileboxCandidates;
+    expect(forMarker.basis).toBe('amount');
+    expect(forMarker.candidates.map((x) => x.kind)).toEqual(['claim']);
   });
 
   it('moves the file onto the journal; the same request again changes nothing; another target is refused', async () => {

@@ -5,15 +5,17 @@ import { BOOKS_LIMITS, type ReceiptType } from '../../../shared/books.js';
 import { pagesLabel, type FileboxFields, type FileboxFilter, type FileboxKind, type FileboxSplitLink, type FileboxSplitPart, type FileboxState, type FileboxTarget } from '../../../shared/books-filebox.js';
 import { bookMode } from '../ledger/mode.js';
 import { LedgerStore } from '../ledger/store.js';
+import { claimNumber } from '../claims/store.js';
 import { journalNumber, newId, type BooksStore, type ReceiptRow } from '../store.js';
 
 // The box of 証憑 (2026-12-04): its rows (filebox_items) beside the receipts. A file is put in as a receipt of owner
-// 'box'; attaching moves that receipt to a journal (版 '1') or a transaction (版 '2') and taking it off brings it back,
+// 'box'; attaching moves that receipt to a journal (版 '1'), a transaction (版 '2') or a claim (立替精算, either book,
+// 2026-12-19: a receipt handed over on paper for a claim, or one recorded for its member) and taking it off brings it back,
 // in one SQLite transaction with the history of both sides. The state is read from the receipt, not kept twice:
 // - 未処理 (open): the receipt is in the box;
 // - 対象外 (ignored): in the box and set aside, or taken off the books by an earlier version of the app (it marks the
 //   receipt removed instead of bringing it back);
-// - 添付済み (attached): the receipt belongs to a journal or a transaction.
+// - 添付済み (attached): the receipt belongs to a journal, a transaction or a claim.
 // A PDF cut into files of its own (ページで分ける, 2026-12-14) is set aside and kept as it was; each file made of it
 // names it and its pages (split_from, split_first, split_last).
 
@@ -325,6 +327,14 @@ export class FileboxStore {
 
   /** The number of a journal or a transaction, and whether it can take this receipt. */
   private checkTarget(target: FileboxTarget): string {
+    if (target.kind === 'claim') {
+      // A claim is in either book; one taken back (取り下げ) takes no receipt.
+      const c = this.db.prepare('SELECT fiscal_year, seq, state FROM claims WHERE id=?').get(target.id) as { fiscal_year: number; seq: number; state: string } | undefined;
+      if (!c) throw new FileboxRefused('target_missing');
+      if (c.state === 'withdrawn') throw new FileboxRefused('target_voided');
+      if (this.books.receipts('claim', target.id).length >= BOOKS_LIMITS.receipts) throw new FileboxRefused('target_full');
+      return claimNumber(Number(c.fiscal_year), Number(c.seq));
+    }
     const mode = bookMode(this.books);
     if ((target.kind === 'journal') !== (mode === 'journals')) throw new FileboxRefused('wrong_book');
     let number: string;
@@ -348,38 +358,59 @@ export class FileboxStore {
    * screen that did not hear the answer) changes nothing and answers the row; another one is refused.
    */
   attach(id: string, expectedVersion: number, target: FileboxTarget, actor: string, now: string): FileboxRow | null {
-    return this.books.tx(() => {
-      const row = this.item(id);
-      if (!row) return null;
-      if (row.state === 'attached' && row.owner_kind === target.kind && row.owner_id === target.id) return row;
-      if (row.version !== expectedVersion) throw new FileboxRefused('version');
-      if (row.state === 'attached') throw new FileboxRefused('attached_elsewhere');
-      if (row.state !== 'open') throw new FileboxRefused('not_open');
-      // A PDF cut into files (open again only after the app was taken back): its pages go on as those files.
-      if (this.splitInto(id).length > 0) throw new FileboxRefused('split_whole');
-      const number = this.checkTarget(target);
-      this.db.prepare('UPDATE receipts SET owner_kind=?, owner_id=? WHERE id=?').run(target.kind, target.id, row.receipt_id);
-      this.books.addHistory(target.kind, target.id, actor, now, 'receipt_added', { name: row.file_name, filebox: row.no });
-      this.touch(id, actor, now);
-      this.books.addHistory('box', id, actor, now, 'filebox_attached', { number });
-      return this.item(id);
-    });
+    return this.books.tx(() => this.attachIn(id, expectedVersion, target, actor, now));
+  }
+
+  /** attach inside a transaction the caller holds (claims/on-behalf.ts: a claim recorded with its file). */
+  attachIn(id: string, expectedVersion: number, target: FileboxTarget, actor: string, now: string): FileboxRow | null {
+    const row = this.item(id);
+    if (!row) return null;
+    if (row.state === 'attached' && row.owner_kind === target.kind && row.owner_id === target.id) return row;
+    if (row.version !== expectedVersion) throw new FileboxRefused('version');
+    if (row.state === 'attached') throw new FileboxRefused('attached_elsewhere');
+    if (row.state !== 'open') throw new FileboxRefused('not_open');
+    // A PDF cut into files (open again only after the app was taken back): its pages go on as those files.
+    if (this.splitInto(id).length > 0) throw new FileboxRefused('split_whole');
+    const number = this.checkTarget(target);
+    this.db.prepare('UPDATE receipts SET owner_kind=?, owner_id=? WHERE id=?').run(target.kind, target.id, row.receipt_id);
+    this.books.addHistory(target.kind, target.id, actor, now, 'receipt_added', { name: row.file_name, filebox: row.no });
+    this.touch(id, actor, now);
+    this.books.addHistory('box', id, actor, now, 'filebox_attached', { number });
+    return this.item(id);
+  }
+
+  /** The files of the box attached to a journal, a transaction or a claim (the receipts that came from the box). */
+  itemsOn(kind: FileboxTarget['kind'], ownerId: string): FileboxRow[] {
+    return this.db.prepare(`SELECT * FROM (${ROWS}) WHERE owner_kind=? AND owner_id=? AND file_removed_at IS NULL ORDER BY no`).all(kind, ownerId).map(rowOf);
   }
 
   /** Takes an attached file off its journal or transaction, back into the box (未処理). */
   detach(id: string, expectedVersion: number | null, actor: string, now: string): FileboxRow | null {
-    return this.books.tx(() => {
-      const row = this.item(id);
-      if (!row) return null;
-      if (expectedVersion !== null && row.version !== expectedVersion) throw new FileboxRefused('version');
-      if (row.state !== 'attached') throw new FileboxRefused('not_attached');
-      const number = row.owner_kind === 'journal' ? journalNumber(this.books.journal(row.owner_id)?.seq ?? 0) : (LedgerStore.of(this.books).tx(row.owner_id)?.number ?? '');
-      this.db.prepare("UPDATE receipts SET owner_kind='box', owner_id=? WHERE id=?").run(id, row.receipt_id);
-      this.books.addHistory(row.owner_kind, row.owner_id, actor, now, 'receipt_removed', { name: row.file_name, filebox: row.no });
-      this.touch(id, actor, now);
-      this.books.addHistory('box', id, actor, now, 'filebox_detached', { number });
-      return this.item(id);
-    });
+    return this.books.tx(() => this.detachIn(id, expectedVersion, actor, now));
+  }
+
+  /** detach inside a transaction the caller holds (a claim taken back returns its files to the box). */
+  detachIn(id: string, expectedVersion: number | null, actor: string, now: string): FileboxRow | null {
+    const row = this.item(id);
+    if (!row) return null;
+    if (expectedVersion !== null && row.version !== expectedVersion) throw new FileboxRefused('version');
+    if (row.state !== 'attached') throw new FileboxRefused('not_attached');
+    const number = this.ownerNumber(row.owner_kind, row.owner_id);
+    this.db.prepare("UPDATE receipts SET owner_kind='box', owner_id=? WHERE id=?").run(id, row.receipt_id);
+    this.books.addHistory(row.owner_kind, row.owner_id, actor, now, 'receipt_removed', { name: row.file_name, filebox: row.no });
+    this.touch(id, actor, now);
+    this.books.addHistory('box', id, actor, now, 'filebox_detached', { number });
+    return this.item(id);
+  }
+
+  /** The number of what a receipt is attached to (J-…, a transaction's, TK-…). */
+  private ownerNumber(kind: string, ownerId: string): string {
+    if (kind === 'journal') return journalNumber(this.books.journal(ownerId)?.seq ?? 0);
+    if (kind === 'claim') {
+      const c = this.db.prepare('SELECT fiscal_year, seq FROM claims WHERE id=?').get(ownerId) as { fiscal_year: number; seq: number } | undefined;
+      return c ? claimNumber(Number(c.fiscal_year), Number(c.seq)) : '';
+    }
+    return LedgerStore.of(this.books).tx(ownerId)?.number ?? '';
   }
 }
 

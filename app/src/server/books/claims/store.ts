@@ -47,6 +47,26 @@ const claimRow = (raw: unknown): ClaimRow => {
   return r as unknown as ClaimRow;
 };
 
+/** A claim recorded for its member (claim_recorders, 2026-12-19). */
+export interface ClaimRecordRow {
+  claim_id: string;
+  recorded_by: string;
+  recorded_at: string;
+  /** Recorded and paid back at once by the recorder (cash handed over on the spot): checked afterwards by another. */
+  paid_on_spot: boolean;
+  checked_by: string | null;
+  checked_at: string | null;
+}
+
+const recordRow = (r: Record<string, unknown>): ClaimRecordRow => ({
+  claim_id: String(r.claim_id),
+  recorded_by: String(r.recorded_by),
+  recorded_at: String(r.recorded_at),
+  paid_on_spot: Number(r.paid_on_spot ?? 0) === 1,
+  checked_by: r.checked_by === null || r.checked_by === undefined ? null : String(r.checked_by),
+  checked_at: r.checked_at === null || r.checked_at === undefined ? null : String(r.checked_at),
+});
+
 export const claimNumber = (year: number, seq: number) => `TK-${year}-${String(seq).padStart(3, '0')}`;
 
 /** A claim's 摘要 in the books: its number, use and payee, and the member (the same words as the journal of version '1'). */
@@ -162,21 +182,84 @@ export class ClaimsStore {
   }
 
   createClaim(input: ClaimInput, fiscalYear: number, claimant: { id: string; name: string }, clientToken: string, now: string): ClaimRow {
+    return this.books.tx(() => this.createClaimIn(input, fiscalYear, claimant, clientToken, now, null));
+  }
+
+  /**
+   * A new claim, inside a transaction the caller holds. `recorder`: the member of 会計の確定 who records it for the
+   * claimant (代わりに登録, claims/on-behalf.ts), kept in claim_recorders; null when the claimant files it. The same
+   * clientToken sent again answers the claim it made.
+   */
+  createClaimIn(input: ClaimInput, fiscalYear: number, claimant: { id: string; name: string }, clientToken: string, now: string, recorder: string | null): ClaimRow {
+    const again = this.claimByToken(clientToken);
+    if (again) return again;
+    const id = newId('cl');
+    const by = recorder ?? claimant.id;
+    const seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
+    this.db
+      .prepare(
+        `INSERT INTO claims(id,seq,client_token,fiscal_year,claimant_id,claimant_name,spent_on,amount_yen,payee,purpose,department,account_id,preapproval,state,version,created_at,updated_at,updated_by)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'submitted',1,?,?,?)`,
+      )
+      .run(id, seq, clientToken, fiscalYear, claimant.id, claimant.name, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, now, by);
+    if (recorder) this.db.prepare('INSERT INTO claim_recorders(claim_id,recorded_by,recorded_at) VALUES(?,?,?)').run(id, recorder, now);
+    this.books.addHistory('claim', id, by, now, recorder ? 'claim_recorded' : 'claim_submitted', { amountYen: input.amountYen });
+    this.books.bumpRevision();
+    return this.claim(id)!;
+  }
+
+  /** A claim recorded for its member: who, whether it was paid back on the spot, and who checked that afterwards. */
+  recordOf(id: string): ClaimRecordRow | null {
+    const raw = this.db.prepare('SELECT * FROM claim_recorders WHERE claim_id=?').get(id) as Record<string, unknown> | undefined;
+    return raw ? recordRow(raw) : null;
+  }
+
+  /** The records of claims recorded for their members, by claim id. */
+  recordsOf(ids: string[]): Map<string, ClaimRecordRow> {
+    const out = new Map<string, ClaimRecordRow>();
+    if (ids.length === 0) return out;
+    const wanted = new Set(ids);
+    for (const raw of this.db.prepare('SELECT * FROM claim_recorders').all()) {
+      const r = recordRow(raw as Record<string, unknown>);
+      if (wanted.has(r.claim_id)) out.set(r.claim_id, r);
+    }
+    return out;
+  }
+
+  /** Marks a claim just recorded as paid back on the spot (inside the caller's transaction). */
+  markPaidOnSpotIn(id: string): void {
+    this.db.prepare('UPDATE claim_recorders SET paid_on_spot=1 WHERE claim_id=?').run(id);
+  }
+
+  /** The claims paid back on the spot that nobody else has checked yet, any year. */
+  spotUnchecked(): ClaimRow[] {
+    return this.db
+      .prepare('SELECT c.* FROM claims c JOIN claim_recorders r ON r.claim_id=c.id WHERE r.paid_on_spot=1 AND r.checked_by IS NULL ORDER BY c.paid_on, c.seq')
+      .all()
+      .map(claimRow);
+  }
+
+  /**
+   * Another member with 会計の確定 checks a claim recorded and paid back on the spot by one member (2026-12-19). The
+   * same check sent again changes nothing. Returns null for a claim not paid back on the spot.
+   */
+  checkSpot(id: string, actor: string, now: string): ClaimRow | null {
     return this.books.tx(() => {
-      const again = this.claimByToken(clientToken);
-      if (again) return again;
-      const id = newId('cl');
-      const seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
-      this.db
-        .prepare(
-          `INSERT INTO claims(id,seq,client_token,fiscal_year,claimant_id,claimant_name,spent_on,amount_yen,payee,purpose,department,account_id,preapproval,state,version,created_at,updated_at,updated_by)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'submitted',1,?,?,?)`,
-        )
-        .run(id, seq, clientToken, fiscalYear, claimant.id, claimant.name, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, now, claimant.id);
-      this.books.addHistory('claim', id, claimant.id, now, 'claim_submitted', { amountYen: input.amountYen });
+      const rec = this.recordOf(id);
+      if (!rec || !rec.paid_on_spot) return null;
+      if (rec.checked_by) return this.claim(id);
+      this.db.prepare('UPDATE claim_recorders SET checked_by=?, checked_at=? WHERE claim_id=?').run(actor, now, id);
+      this.db.prepare('UPDATE claims SET version=version+1, updated_at=?, updated_by=? WHERE id=?').run(now, actor, id);
+      this.books.addHistory('claim', id, actor, now, 'claim_spot_approved', null);
       this.books.bumpRevision();
-      return this.claim(id)!;
+      return this.claim(id);
     });
+  }
+
+  /** Who recorded a claim for its claimant (代わりに登録), or null: the claimant filed it. */
+  recorderOf(id: string): string | null {
+    const raw = this.db.prepare('SELECT recorded_by FROM claim_recorders WHERE claim_id=?').get(id) as { recorded_by: string } | undefined;
+    return raw ? raw.recorded_by : null;
   }
 
   private checkedClaim(id: string, expectedVersion: number): ClaimRow {
@@ -205,30 +288,36 @@ export class ClaimsStore {
   }
 
   setClaimState(id: string, expectedVersion: number, from: ClaimState[], to: ClaimState, note: string, actor: string, now: string, action: string): ClaimRow | null {
-    return this.books.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (!from.includes(before.state)) throw new BooksRefused('claim_state');
-      this.db.prepare('UPDATE claims SET state=?, note=?, version=version+1, updated_at=?, updated_by=? WHERE id=?').run(to, note, now, actor, id);
-      this.books.addHistory('claim', id, actor, now, action, note ? { note } : null);
-      this.books.bumpRevision();
-      return this.claim(id);
-    });
+    return this.books.tx(() => this.setClaimStateIn(id, expectedVersion, from, to, note, actor, now, action));
+  }
+
+  /** setClaimState inside a transaction the caller holds. */
+  setClaimStateIn(id: string, expectedVersion: number, from: ClaimState[], to: ClaimState, note: string, actor: string, now: string, action: string): ClaimRow | null {
+    if (!this.claim(id)) return null;
+    const before = this.checkedClaim(id, expectedVersion);
+    if (!from.includes(before.state)) throw new BooksRefused('claim_state');
+    this.db.prepare('UPDATE claims SET state=?, note=?, version=version+1, updated_at=?, updated_by=? WHERE id=?').run(to, note, now, actor, id);
+    this.books.addHistory('claim', id, actor, now, action, note ? { note } : null);
+    this.books.bumpRevision();
+    return this.claim(id);
   }
 
   /** Approves a claim: its spending goes into the books (the account against the claim account) in one transaction. */
   approveClaim(id: string, expectedVersion: number, accountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow | null {
-    return this.books.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'submitted') throw new BooksRefused('claim_state');
-      const j = this.books.insertJournal(journal({ ...before, account_id: accountId }), null, actor, now);
-      this.db
-        .prepare("UPDATE claims SET state='approved', account_id=?, accrual_journal_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
-        .run(accountId, j.id, now, actor, now, actor, id);
-      this.books.addHistory('claim', id, actor, now, 'claim_approved', { journal: j.seq });
-      return this.claim(id);
-    });
+    return this.books.tx(() => this.approveClaimIn(id, expectedVersion, accountId, journal, actor, now));
+  }
+
+  /** approveClaim inside a transaction the caller holds (claims/on-behalf.ts: paid back on the spot). */
+  approveClaimIn(id: string, expectedVersion: number, accountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string, action = 'claim_approved'): ClaimRow | null {
+    if (!this.claim(id)) return null;
+    const before = this.checkedClaim(id, expectedVersion);
+    if (before.state !== 'submitted') throw new BooksRefused('claim_state');
+    const j = this.books.insertJournal(journal({ ...before, account_id: accountId }), null, actor, now);
+    this.db
+      .prepare("UPDATE claims SET state='approved', account_id=?, accrual_journal_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
+      .run(accountId, j.id, now, actor, now, actor, id);
+    this.books.addHistory('claim', id, actor, now, action, { journal: j.seq });
+    return this.claim(id);
   }
 
   /** Takes an approval back (承認を取り消す): its journal is withdrawn and the claim waits again. Not after it was paid. */
@@ -247,20 +336,23 @@ export class ClaimsStore {
 
   /** Pays approved claims back (返金): one journal each, the same day and account. All or nothing. */
   payClaims(items: { id: string; expectedVersion: number }[], paidOn: string, moneyAccountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow[] {
-    return this.books.tx(() => {
-      const out: ClaimRow[] = [];
-      for (const item of items) {
-        const before = this.checkedClaim(item.id, item.expectedVersion);
-        if (before.state !== 'approved') throw new BooksRefused('claim_state');
-        const j = this.books.insertJournal(journal(before), null, actor, now);
-        this.db
-          .prepare("UPDATE claims SET state='paid', payment_journal_id=?, paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
-          .run(j.id, paidOn, moneyAccountId, now, actor, item.id);
-        this.books.addHistory('claim', item.id, actor, now, 'claim_paid', { journal: j.seq, paidOn });
-        out.push(this.claim(item.id)!);
-      }
-      return out;
-    });
+    return this.books.tx(() => this.payClaimsIn(items, paidOn, moneyAccountId, journal, actor, now));
+  }
+
+  /** payClaims inside a transaction the caller holds. */
+  payClaimsIn(items: { id: string; expectedVersion: number }[], paidOn: string, moneyAccountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow[] {
+    const out: ClaimRow[] = [];
+    for (const item of items) {
+      const before = this.checkedClaim(item.id, item.expectedVersion);
+      if (before.state !== 'approved') throw new BooksRefused('claim_state');
+      const j = this.books.insertJournal(journal(before), null, actor, now);
+      this.db
+        .prepare("UPDATE claims SET state='paid', payment_journal_id=?, paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
+        .run(j.id, paidOn, moneyAccountId, now, actor, item.id);
+      this.books.addHistory('claim', item.id, actor, now, 'claim_paid', { journal: j.seq, paidOn });
+      out.push(this.claim(item.id)!);
+    }
+    return out;
   }
 
   /** Takes a payment back (返金を取り消す): its journal is withdrawn and the claim is owed again. */
@@ -296,17 +388,20 @@ export class ClaimsStore {
 
   /** Approves a claim in the single-entry book: it goes on the list of 未払 with the 科目 chosen. */
   approveClaimInLedger(id: string, expectedVersion: number, accountId: string, actor: string, now: string): ClaimRow | null {
-    return this.books.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (before.state !== 'submitted') throw new BooksRefused('claim_state');
-      openItem(this.ledger, claimItemInput(before, accountId), { actor, now });
-      this.db
-        .prepare("UPDATE claims SET state='approved', account_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
-        .run(accountId, now, actor, now, actor, id);
-      this.books.addHistory('claim', id, actor, now, 'claim_approved', { owed: true });
-      return this.claim(id);
-    });
+    return this.books.tx(() => this.approveClaimInLedgerIn(id, expectedVersion, accountId, actor, now));
+  }
+
+  /** approveClaimInLedger inside a transaction the caller holds. */
+  approveClaimInLedgerIn(id: string, expectedVersion: number, accountId: string, actor: string, now: string, action = 'claim_approved'): ClaimRow | null {
+    if (!this.claim(id)) return null;
+    const before = this.checkedClaim(id, expectedVersion);
+    if (before.state !== 'submitted') throw new BooksRefused('claim_state');
+    openItem(this.ledger, claimItemInput(before, accountId), { actor, now });
+    this.db
+      .prepare("UPDATE claims SET state='approved', account_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
+      .run(accountId, now, actor, now, actor, id);
+    this.books.addHistory('claim', id, actor, now, action, { owed: true });
+    return this.claim(id);
   }
 
   /** Takes an approval back in the single-entry book: its item leaves the list of 未払, with the reason. */
@@ -338,28 +433,38 @@ export class ClaimsStore {
     now: string,
     statement: { line: LineRef; within?: (txs: Tx[]) => void } | null = null,
   ): { claims: ClaimRow[]; txs: Tx[] } {
-    return this.books.tx(() => {
-      const rows = items.map((item) => {
-        const before = this.checkedClaim(item.id, item.expectedVersion);
-        if (before.state !== 'approved') throw new BooksRefused('claim_state');
-        return { before, owed: this.movedItem(item.id) };
-      });
-      const txs = settleItems(
-        this.ledger,
-        rows.map((r) => ({ itemId: r.owed.id, expectedVersion: r.owed.version, sourceRef: claimPaymentRef(r.before.id) })),
-        { date: paidOn, accountId: moneyAccountId, ...(statement ? { line: statement.line } : {}) },
-        { by: 'claim', actor, now },
-      );
-      const out = rows.map((r, i) => {
-        this.db
-          .prepare("UPDATE claims SET state='paid', paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
-          .run(paidOn, moneyAccountId, now, actor, r.before.id);
-        this.books.addHistory('claim', r.before.id, actor, now, 'claim_paid', { tx: txs[i]!.number, paidOn });
-        return this.claim(r.before.id)!;
-      });
-      statement?.within?.(txs);
-      return { claims: out, txs };
+    return this.books.tx(() => this.payClaimsInLedgerIn(items, paidOn, moneyAccountId, actor, now, statement));
+  }
+
+  /** payClaimsInLedger inside a transaction the caller holds. */
+  payClaimsInLedgerIn(
+    items: { id: string; expectedVersion: number }[],
+    paidOn: string,
+    moneyAccountId: string,
+    actor: string,
+    now: string,
+    statement: { line: LineRef; within?: (txs: Tx[]) => void } | null = null,
+  ): { claims: ClaimRow[]; txs: Tx[] } {
+    const rows = items.map((item) => {
+      const before = this.checkedClaim(item.id, item.expectedVersion);
+      if (before.state !== 'approved') throw new BooksRefused('claim_state');
+      return { before, owed: this.movedItem(item.id) };
     });
+    const txs = settleItems(
+      this.ledger,
+      rows.map((r) => ({ itemId: r.owed.id, expectedVersion: r.owed.version, sourceRef: claimPaymentRef(r.before.id) })),
+      { date: paidOn, accountId: moneyAccountId, ...(statement ? { line: statement.line } : {}) },
+      { by: 'claim', actor, now },
+    );
+    const out = rows.map((r, i) => {
+      this.db
+        .prepare("UPDATE claims SET state='paid', paid_on=?, paid_from=?, version=version+1, updated_at=?, updated_by=? WHERE id=?")
+        .run(paidOn, moneyAccountId, now, actor, r.before.id);
+      this.books.addHistory('claim', r.before.id, actor, now, 'claim_paid', { tx: txs[i]!.number, paidOn });
+      return this.claim(r.before.id)!;
+    });
+    statement?.within?.(txs);
+    return { claims: out, txs };
   }
 
   /** Takes a payment back in the single-entry book: its 支出 is withdrawn with the reason, and the claim is owed again. */
