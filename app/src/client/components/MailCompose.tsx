@@ -241,7 +241,9 @@ export function MailCompose({
   function putBotDraft(bot: { subject: string; body: string }) {
     setBeforeBot((b) => b ?? { subject: draft.subject, body: draft.body });
     setDraft((d) => {
-      const sig = currentSignature(options, d.mailboxId, d.body)?.text ?? signature(options, d.mailboxId);
+      // The one in the body now, in its current shape (a draft saved before 2026-12-18 holds the standard one's earlier shape).
+      const current = currentSignature(options, d.mailboxId, d.body);
+      const sig = (current && signatureChoices(options, d.mailboxId).find((c) => c.id === current.id)?.text) ?? signature(options, d.mailboxId);
       return { ...d, ...withBotDraft(options, { mailboxId: d.mailboxId, subject: d.replyToReceiptId ? d.subject : initial.subject, quote: d.quote, replyToReceiptId: d.replyToReceiptId }, bot, sig) };
     });
     setPreview(null);

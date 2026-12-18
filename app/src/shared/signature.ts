@@ -4,8 +4,6 @@ import { z } from 'zod';
 // shape, the commonest from April to November 2026:
 //
 //   ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー
-//   送信者
-//
 //   <委員会名>
 //   <肩書き> <氏名>
 //
@@ -21,6 +19,9 @@ import { z } from 'zod';
 //
 // 2026-12-07: each person may also write mail signatures of their own (up to SIGNATURE_PRESET_LIMITS.count), choose
 // the one new mail and replies start with, and switch between them in the form. The committee's standard one stays.
+//
+// 2026-12-18: the line "送信者" (and the empty line after it) under the first rule was dropped at the chair's request.
+// Drafts saved before then still hold the earlier shape: legacyMailSignature lets the form find it as the standard one.
 
 export const SIGNATURE_LIMITS = {
   title: 30,
@@ -193,7 +194,7 @@ export function defaultTitle(roleLabel: string): string {
 /** The mail signature. The same parts always give the same text (the form finds it again in the body). */
 export function mailSignature(p: SignatureParts): string {
   const who = [p.title, p.name].map((s) => s.trim()).filter(Boolean).join(' ');
-  const lines = [MAIL_SIGNATURE_RULE, '送信者', '', p.organization];
+  const lines = [MAIL_SIGNATURE_RULE, p.organization];
   if (who) lines.push(who);
   const contact = [
     p.address.trim(),
@@ -203,6 +204,12 @@ export function mailSignature(p: SignatureParts): string {
   if (contact.length > 0) lines.push('', ...contact);
   lines.push(MAIL_SIGNATURE_RULE);
   return lines.join('\n');
+}
+
+/** The mail signature as it was until 2026-12-18, with "送信者" and an empty line under the first rule (saved drafts hold it). */
+export function legacyMailSignature(p: SignatureParts): string {
+  const [rule, ...rest] = mailSignature(p).split('\n');
+  return [rule, '送信者', '', ...rest].join('\n');
 }
 
 /** The official LINE signature: a rule, the committee, the title and name. */

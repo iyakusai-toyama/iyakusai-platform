@@ -691,7 +691,7 @@ const SIGNED: SignatureView = {
   organization: '合成 医学薬学祭実行委員会', name: '合成 太郎', title: '副委員長', address: '〒000-0000 合成市 合成キャンパス', contactEmail: 'contact@committee.example', personalEmail: 'taro@committee.example',
   defaultTitle: '企画課', own: { title: '副委員長', personalEmail: 'taro@committee.example' }, canEditCommittee: false, updatedAt: '2026-11-09T00:00:00Z', committeeUpdatedAt: '2026-11-09T00:00:00Z',
 };
-const SIGNED_TEXT = [MAIL_SIGNATURE_RULE, '送信者', '', '合成 医学薬学祭実行委員会', '副委員長 合成 太郎', '', '〒000-0000 合成市 合成キャンパス', '団体代表email : contact@committee.example', '委員個人email : taro@committee.example', MAIL_SIGNATURE_RULE].join('\n');
+const SIGNED_TEXT = [MAIL_SIGNATURE_RULE, '合成 医学薬学祭実行委員会', '副委員長 合成 太郎', '', '〒000-0000 合成市 合成キャンパス', '団体代表email : contact@committee.example', '委員個人email : taro@committee.example', MAIL_SIGNATURE_RULE].join('\n');
 
 test('with the committee signature: a reply and new mail start with it, another From keeps it, and it is sent', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
