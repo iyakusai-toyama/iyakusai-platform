@@ -14,6 +14,9 @@ import {
   type AssistantReminder,
   type AssistantScreeningStatus,
   type CandidateAction,
+  type CandidateRaci,
+  type CandidateRaciBasis,
+  type CandidateRaciEntry,
   type ReminderRepeat,
   type TaskDraft,
   type TaskDraftItem,
@@ -179,6 +182,7 @@ export class DemoBotHost {
       requestedBy: null,
       lastRun: { startedAt: jstIso(start - 5 * HOUR), finishedAt: jstIso(start - 5 * HOUR + 70_000), status: 'ok', messages: 18, candidates: 3, auto: 1, review: 2 },
       backlog: 4,
+      acceptsRoster: true,
     };
     this.seed(Number.isNaN(start) ? this.clock() : start);
   }
@@ -577,8 +581,13 @@ export class DemoBotHost {
       return: { patch: { state: 'returned' }, message: '差し戻しました。' },
     };
     const change = changes[action];
-    stored.candidate = { ...c, ...change.patch, actions: [] };
-    return this.instantJob('screening', action, me.taskUser, body, now, { result: { text: '', files: [], message: change.message, taskNumber: null } });
+    // RACI の案（2026-12-19）：画面で外さなかったものを入れた、と答える（デモのため、タスクは作らない）
+    const kept = action === 'ok' && c.raci ? demoRaciKept(c.raci, body.raci) : [];
+    const message = kept.length > 0 ? `${change.message}RACI の案から入れたもの：${kept.join('／')}` : change.message;
+    const { raci: _raci, ...rest } = c;
+    void _raci;
+    stored.candidate = { ...rest, ...change.patch, actions: [] };
+    return this.instantJob('screening', action, me.taskUser, body, now, { result: { text: '', files: [], message, taskNumber: null } });
   }
 
   private startRun(me: Person, now: number): DemoJob {
@@ -614,6 +623,7 @@ export class DemoBotHost {
       requestedBy: null,
       lastRun: { startedAt: jstIso(run.startedMs ?? now), finishedAt: jstIso(now), status: 'ok', messages: 6, candidates: found ? 1 : 0, auto: 0, review: found ? 1 : 0 },
       backlog: 0,
+      acceptsRoster: true,
     };
     this.run = null;
   }
@@ -685,8 +695,11 @@ export class DemoBotHost {
     // タスク候補（7 件。承認待ち 3・自動起票 1・閉じたもの 3）
     const c = CANDIDATE_SEEDS;
     this.addCandidate(c[0]!, start - 26 * HOUR, {}, who(1).name);
-    this.addCandidate(c[1]!, start - 6 * HOUR, {}, who(2).name);
-    this.addCandidate(c[2]!, start - 2 * HOUR, {}, null);
+    // RACI の案（2026-12-19）：担当が原文にある候補は A・C・I だけ、無い候補は R も
+    const person = (i: number, role: string, basis: CandidateRaciBasis[], facts: string): CandidateRaciEntry => ({ key: `${role}:user:${who(i).taskUser}`, kind: 'user', id: who(i).taskUser, name: who(i).name, facts, basis });
+    const dept = (key: string, name: string, role: string): CandidateRaciEntry => ({ key: `${role}:dept:${key}`, kind: 'dept', id: key, name, facts: null, basis: ['scope'] });
+    this.addCandidate(c[1]!, start - 6 * HOUR, { raci: { responsible: null, accountable: [dept('naimu', '内務部', 'A')], consulted: [person(0, 'C', ['talk', 'raci'], '役員会｜主担当 3・副担当 1・期限超過 1')], informed: [person(3, 'I', ['dept'], '内務部｜主担当 1・副担当 0')] } }, who(2).name);
+    this.addCandidate(c[2]!, start - 2 * HOUR, { raci: { responsible: person(1, 'R', ['dept', 'history'], '会場課｜主担当 1・副担当 2'), accountable: [dept('kaijo', '会場課', 'A')], consulted: [], informed: [dept('yakuin', '役員会', 'I')] } }, null);
     this.addCandidate(c[3]!, start - 2 * DAY, { state: 'created', decision: 'auto', actions: ['undo', 'return'] }, who(3).name);
     this.addCandidate(c[4]!, start - 3 * DAY, { state: 'rejected', decision: 'ng', actions: [], closedAs: 'done' }, who(0).name);
     this.addCandidate(c[5]!, start - 4 * DAY, { state: 'rejected', decision: 'ng', actions: [] }, null);
@@ -947,6 +960,19 @@ const RUN_FINDS: readonly CandidateSeed[] = [
 ];
 
 // ---- 小さな道具
+
+/** 起票で入る RACI の案の項目（外した鍵を除く）。デモの答えの文に使う。 */
+function demoRaciKept(raci: CandidateRaci, choice: unknown): string[] {
+  const skip = new Set(choice && typeof choice === 'object' && Array.isArray((choice as { skip?: unknown }).skip) ? ((choice as { skip: unknown[] }).skip.filter((k) => typeof k === 'string') as string[]) : []);
+  if (!choice) return [];
+  const out: string[] = [];
+  if (raci.responsible && !skip.has(raci.responsible.key)) out.push(`主担当 ${raci.responsible.name}`);
+  for (const [role, word] of [['accountable', '承認'], ['consulted', '相談'], ['informed', '報告']] as const) {
+    const names = raci[role].filter((e) => !skip.has(e.key)).map((e) => e.name);
+    if (names.length > 0) out.push(`${word} ${names.join('・')}`);
+  }
+  return out;
+}
 
 function nextDue(ms: number, repeat: ReminderRepeat): number {
   if (repeat === 'daily') return ms + DAY;

@@ -38,6 +38,7 @@ from .screening_logic import (
     parse_revisions, parse_ts,
     read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
 )
+from .screening_raci import parse_raci, prompt_block, read_roster, recent_activity, roster_path, discord_id
 from .screening_store import BACKLOG_META, ScreeningStore, is_done, without_marks
 
 log = logging.getLogger("iyakusai.screening")
@@ -268,6 +269,17 @@ def followup(cfg: dict, store: ScreeningStore, routes: list[Route], book: NameBo
         log.warning("判定記録を書けませんでした: %s", type(e).__name__)
 
 
+def raci_line(raci: dict) -> str:
+    """日次レポートの 1 行(例「R 山田（dept・talk）／A 会計課／C なし／I 佐藤（history）」)。"""
+    def one(item) -> str:
+        return f"{item.get('name', '?')}（{'・'.join(item.get('basis') or [])}）" if item.get("kind") == "user" \
+            else str(item.get("name", "?"))
+    parts = [f"R {one(raci['R']) if raci.get('R') else 'なし'}"]
+    for role in ("A", "C", "I"):
+        parts.append(f"{role} {'・'.join(one(i) for i in raci.get(role) or []) or 'なし'}")
+    return "／".join(parts)
+
+
 def write_report(report_dir: Path | None, now: datetime, batch: list[Message], cands: list[Candidate],
                  notes: list[str], dry_run: bool, added: dict[str, int | None], title: str = "") -> Path | None:
     if report_dir is None:
@@ -303,6 +315,8 @@ def write_report(report_dir: Path | None, now: datetime, batch: list[Message], c
             lines.append(f"  - 出典: {refs}")
             if c.quote:
                 lines.append(f"  - 抜粋: 「{c.quote}」")
+            if c.raci:
+                lines.append(f"  - RACI の案: {raci_line(c.raci)}")
     if notes:
         lines.append("\n### AI 出力のうち検証で落としたもの\n")
         lines += [f"- {n}" for n in notes]
@@ -437,7 +451,12 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
 
     known = existing_tasks(Path(cfg["task_db"]), guild_id, routes)
     known += known_candidates(store, limits.recent_candidate_days)
-    prompt = build_prompt(batch, routes, known, now, limits, cfg.get("calendar_note", ""))
+    # RACI の案(2026-12-19): アプリが［今すぐ抽出する］で渡した名簿があるときだけ。名簿が無ければ今までどおり。
+    roster = read_roster(roster_path(Path(cfg["store_path"])), now)
+    activity = (recent_activity(Path(cfg["discord_raw_dir"]), now, {discord_id(p["id"]) for p in roster})
+                if roster else {})
+    prompt = build_prompt(batch, routes, known, now, limits, cfg.get("calendar_note", ""),
+                          raci_block=prompt_block(roster, activity, batch))
     if print_prompt:
         print(prompt)
         return 0
@@ -451,11 +470,21 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
         return 2
     cands, notes = validate(data, batch, routes, book, now)
     cands = decide(cands, known, limits, now, bool(cfg.get("auto_enabled", False)))
+    # 案は承認待ちの候補にだけ付ける(自動起票には入れない＝人が確かめないまま DM が出ないように)
+    for c in cands:
+        if c.decision == "review":
+            c.raci = parse_raci(c.raci_raw, roster, c.tags, c.refs, activity, c.assignee_id,
+                                explicit_named=bool(c.assignee_name))
     added: dict[str, int | None] = {}
     if not dry_run:
         for c in cands:
             if c.decision in ("auto", "review"):
                 added[c.fp] = store.add(run_id, store_row(c))
+                if c.raci and added[c.fp]:
+                    try:
+                        store.put_raci(added[c.fp], c.raci)
+                    except Exception as e:  # noqa: BLE001  案を残せなくても候補は出す
+                        log.warning("RACI の案を残せませんでした: %s", type(e).__name__)
         store.set_meta("cursor", advance_cursor(cursor, batch))
         store.set_meta(BACKLOG_META, {"messages": left, "at": now.isoformat(timespec="seconds")})
         if left:

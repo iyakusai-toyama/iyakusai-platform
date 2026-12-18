@@ -88,11 +88,15 @@ interface FakeCandidate {
   /** string: a newer Bot may offer an action this version does not know (it must get no button). */
   actions: ('ok' | 'ng' | 'done' | 'undo' | 'return' | (string & {}))[];
   closedAs?: 'done' | null;
+  /** The AI's RACI suggestion (2026-12-19). */
+  raci?: unknown;
 }
 
 export interface BotFake {
   /** Requests that reached the fake, as "METHOD path" (query included). */
   calls: string[];
+  /** The last body sent to each candidate action and to the run (`POST /candidates/3/ok`, `POST /screening/run`). */
+  bodies: Record<string, unknown>;
   jobs: Map<string, FakeJob>;
   reminders: FakeReminder[];
   candidates: FakeCandidate[];
@@ -122,6 +126,7 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
   const features = { ask: true, doc: true, image: true, remind: true, screening: true, ...options.features };
   const fake: BotFake = {
     calls: [],
+    bodies: {},
     jobs: new Map(),
     reminders: [
       { id: 11, text: '資料を印刷する', due: '2000-01-01T09:00:00+09:00', repeat: 'none', creator: { id: 'discord-1000000000000000001', name: '編集担当A' }, target: { id: 'discord-1000000000000000001', name: '編集担当A' }, channel: { id: '1000000000000000001', name: 'bot-reminders' }, canComplete: true, canDelete: true },
@@ -322,6 +327,7 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
       return json(route, { candidates: fake.candidates.filter((c) => state === 'recent' || c.actions.length > 0), screening: fake.screening });
     }
     if (method === 'POST' && path === '/screening/run') {
+      fake.bodies[`POST ${path}`] = request.postDataJSON();
       const base = jobView({ ...earlier, id: `j_${String(seq++).padStart(20, '0')}`, kind: 'ask', input: {}, result: null, state: 'done', polls: 0, progress: null, discordUrl: null, error: null, startedAt: null, finishedAt: null, op: null, actor: earlier.actor, createdAt: '2026-12-07T19:00:00+09:00' });
       const run = fake.screening;
       if (run && (run.state === 'requested' || run.state === 'running')) {
@@ -335,6 +341,7 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
       const id = Number(candidateAction[1]);
       const action = candidateAction[2]!;
       const body = request.postDataJSON() as { comment?: string };
+      fake.bodies[`POST ${path}`] = body;
       if (action === 'return' && !body.comment) return json(route, { error: { code: 'VALIDATION', message: '差し戻すときは理由を入力してください。' } }, 400);
       // 完了済みとして閉じる (2026-12-12) keeps the candidate as a closed one, so the list of every state can show how it was closed.
       fake.candidates = action === 'done'

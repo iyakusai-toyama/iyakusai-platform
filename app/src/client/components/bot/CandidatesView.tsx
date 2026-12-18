@@ -7,7 +7,11 @@ import {
   type AssistantJob,
   type AssistantMeta,
   type CandidateAction,
+  type CandidateRaci,
+  type CandidateRaciEntry,
+  CANDIDATE_RACI_BASIS_WORDS,
 } from '../../../shared/assistant';
+import { RACI_LABELS, RACI_LETTERS, RACI_ROLES } from '../../../shared/tasks';
 import { api, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { ErrorLine, FeatureOff, isActive, operationFor, type OperationSlots, type Outcome, OutcomeLine, settleOperation } from './common';
@@ -60,6 +64,22 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
  * with it (2026-12-19): what waits for a person comes first; the automatic tasks are one choice away.
  */
 type CandidateView = 'unfiled' | 'open' | 'recent';
+
+/** The RACI suggestion's rows in the order of the chart: R, then A, C, I (2026-12-19). */
+function raciRows(raci: CandidateRaci): { role: string; entry: CandidateRaciEntry }[] {
+  return [
+    ...(raci.responsible ? [{ role: '主担当（R）', entry: raci.responsible }] : []),
+    ...RACI_ROLES.flatMap((role) => raci[role].map((entry) => ({ role: `${RACI_LABELS[role]}（${RACI_LETTERS[role]}）`, entry }))),
+  ];
+}
+
+/** Why the AI chose them, in the screen's words (only the marks the Bot's code confirmed). */
+function basisText(entry: CandidateRaciEntry): string {
+  return entry.basis
+    .map((b) => (CANDIDATE_RACI_BASIS_WORDS as Record<string, string | undefined>)[b])
+    .filter((w): w is string => w !== undefined)
+    .join('・');
+}
 const VIEW_QUERY: Record<CandidateView, 'open' | 'recent'> = { unfiled: 'open', open: 'open', recent: 'recent' };
 const VIEW_EMPTY: Record<CandidateView, string> = {
   unfiled: '未起票の候補はありません。',
@@ -103,6 +123,15 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
     }, SCREENING_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [runWaiting, list.loading, list.data]);
+  // RACI suggestion entries taken off on the screen, by candidate (2026-12-19). Everything is kept until unticked.
+  const [raciSkip, setRaciSkip] = useState<Record<number, string[]>>({});
+  const toggleRaci = (id: number, key: string, keep: boolean) =>
+    setRaciSkip((all) => {
+      const now = new Set(all[id] ?? []);
+      if (keep) now.delete(key);
+      else now.add(key);
+      return { ...all, [id]: [...now] };
+    });
   const [returning, setReturning] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
@@ -133,7 +162,8 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
   }
 
   async function act(candidate: AssistantCandidate, action: CandidateAction, text?: string) {
-    const body = text !== undefined ? { comment: text } : {};
+    // 起票する with a RACI suggestion sends what was taken off; the Bot puts the rest into the task (2026-12-19).
+    const body = text !== undefined ? { comment: text } : action === 'ok' && candidate.raci ? { raci: { skip: raciSkip[candidate.id] ?? [] } } : {};
     const slot = `${candidate.id}:${action}`;
     const clientOperationId = operationFor(operations.current, slot, JSON.stringify({ slot, ...body }));
     setBusy((b) => ({ ...b, [candidate.id]: true }));
@@ -186,7 +216,7 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
       <section className="panel" aria-labelledby="candidates-title">
         <div className="panel-head">
           <h2 id="candidates-title">候補の一覧</h2>
-          {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run()} />}
+          {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run(screening.acceptsRoster === true)} />}
         </div>
         {screening && <ScreeningRunStatus status={screening} outcome={screeningRun.outcome} />}
         <div className="bot-filter">
@@ -235,6 +265,30 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                   </ul>
                 )}
                 {c.description && <p className="bot-description">{c.description}</p>}
+                {c.raci && c.actions.includes('ok') && (
+                  <fieldset className="bot-raci" data-testid="candidate-raci">
+                    <legend>RACI の案（AI の推測）</legend>
+                    <p className="hint">［起票する］で、チェックしたものがタスクに入ります。承認・相談・報告に入った人には Bot から Discord の DM が届きます。</p>
+                    <ul>
+                      {raciRows(c.raci).map(({ role, entry }) => {
+                        const kept = !(raciSkip[c.id] ?? []).includes(entry.key);
+                        return (
+                          <li key={entry.key}>
+                            <label className="checkbox">
+                              <input type="checkbox" checked={kept} disabled={!!busy[c.id]} onChange={(e) => toggleRaci(c.id, entry.key, e.target.checked)} data-raci-key={entry.key} />
+                              <span className="bot-raci-role">{role}</span>
+                              <strong>{entry.name}</strong>
+                              <span className="row-sub">
+                                {basisText(entry)}
+                                {entry.facts ? `｜${entry.facts}` : ''}
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </fieldset>
+                )}
                 {c.sources.length > 0 && (
                   <details className="bot-sources">
                     <summary>根拠の抜粋（{c.sources.length}件）</summary>

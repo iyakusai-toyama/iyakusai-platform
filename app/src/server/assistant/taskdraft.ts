@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { departmentsOfLabel } from '../../shared/mailbox.js';
 import { TASK_DRAFT_LIMITS, type TaskDraft } from '../../shared/assistant.js';
-import { departmentKey, isAssignedTo, TASK_LIMITS, type TaskContextResponse, type TaskMember, type TaskView } from '../../shared/tasks.js';
+import { departmentKey, hasRaciPerson, isAssignedTo, RACI_ROLES, TASK_LIMITS, type RaciRole, type TaskContextResponse, type TaskMember, type TaskView } from '../../shared/tasks.js';
 import type { User } from '../domain/types.js';
 
 // Task drafting (taskdraft, 2026-11-09, contract §9). The browser sends only the outline; this server adds who the
@@ -82,6 +82,19 @@ export function buildRoster(input: {
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
     .slice(0, TASK_DRAFT_LIMITS.rosterMax);
+}
+
+/** The roster for the task candidates' RACI suggestions (2026-12-19): also where each person was on A, C or I. */
+export type ScreeningRosterEntry = RosterEntry & { raciHistory: Record<RaciRole, string[]> };
+
+/** The drafting roster with the departments of the tasks each person approved, was consulted on or was told of. */
+export function withRaciHistory(roster: RosterEntry[], tasks: TaskView[]): ScreeningRosterEntry[] {
+  return roster.map((person) => ({
+    ...person,
+    raciHistory: Object.fromEntries(
+      RACI_ROLES.map((role) => [role, [...new Set(tasks.filter((t) => hasRaciPerson(t, role, person.id)).flatMap((t) => t.tags ?? []))].slice(0, 10)]),
+    ) as Record<RaciRole, string[]>,
+  }));
 }
 
 /** Open tasks for the Bot to avoid repeating: those of the hinted departments first, then the nearest deadline. */

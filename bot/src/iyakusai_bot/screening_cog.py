@@ -36,6 +36,7 @@ from discord.ext import commands, tasks
 
 from .notify import routed_channel_id
 from . import access_check
+from .screening_raci import chosen as raci_chosen, roster_path, write_roster
 from .screening_store import DONE_MARK, RUN_REQUEST_META, CandidateRow, ScreeningStore
 from .task_domain import JST, REQUIREMENT_LABELS, Actor, Scope, TaskError, format_date_only, format_tags
 from .task_store import Budget, TaskSettings, TaskStore
@@ -285,7 +286,7 @@ class TaskScreening(commands.Cog):
         except OSError as error:
             log.warning("後続処理の起動依頼を書けませんでした: %s", type(error).__name__)
 
-    def request_run(self, by_name: str, now: datetime | None = None) -> tuple[bool, str]:
+    def request_run(self, by_name: str, now: datetime | None = None, roster: list | None = None) -> tuple[bool, str]:
         """抽出を手で始める依頼(2026-12-07)。(受け付けたか, 一文) を返す。同期処理(スレッドで呼ぶ)。
 
         抽出中・依頼済みのあいだは受け付けない。run.request への追記がホストの path ユニットを動かす。
@@ -301,6 +302,16 @@ class TaskScreening(commands.Cog):
         if state == "requested":
             return False, "タスク候補の抽出はもう依頼されています。始まるまでお待ちください。"
         at = now.isoformat(timespec="seconds")
+        # RACI の案の名簿(2026-12-19)。アプリが渡したときは抽出の前に置き、渡さないときは前の名簿を消す
+        # (古い名簿で案を作らない)。置けなくても抽出は始める(案が無いだけ)。
+        roster_file = roster_path(self.store.path)
+        try:
+            if roster:
+                write_roster(roster_file, roster, now)
+            else:
+                roster_file.unlink(missing_ok=True)
+        except OSError as error:
+            log.warning("RACI の案の名簿を置けませんでした: %s", type(error).__name__)
         with self.run_trigger_path.open("a", encoding="utf-8") as fh:
             fh.write(f"{at}\tmanual\n")   # 名前は書かない(誰が押したかは台帳の meta に残す)
         self.store.set_meta(RUN_REQUEST_META, {"at": at, "byName": (by_name or "")[:40]})
@@ -565,16 +576,61 @@ class TaskScreening(commands.Cog):
         except discord.HTTPException:
             log.warning("候補の投稿を更新できませんでした")
 
+    async def _raci_for(self, channel, c: CandidateRow, choice) -> tuple[int | None, dict, list[str]]:
+        """アプリの［起票する］で選ばれた RACI の案(2026-12-19)。(主担当, {役: 組}, 入れた名前)。
+
+        入れるのは、画面で案を見た人が外さなかったものだけ。choice が無い(Discord のボタン・古いアプリ)ときは
+        何も入れない。サーバーにいない人は入れない(主担当と同じ規則)。
+        """
+        if not isinstance(choice, dict):
+            return None, {}, []
+        suggestion = await self._store(self.store.raci_of, c.id)
+        assignee, raci, _ = raci_chosen(suggestion, choice.get("skip"))
+        names: dict[str, str] = {}
+        for role in ("R", "A", "C", "I"):
+            items = suggestion.get(role) if isinstance(suggestion, dict) else None
+            for item in ([items] if isinstance(items, dict) else items or []):
+                if isinstance(item, dict):
+                    names[f"{item.get('kind')}:{item.get('ref')}"] = str(item.get("name") or "")
+        # 原文に担当の名前があれば(ID に引けなくても)推測の主担当は入れない(明示が先)
+        if assignee is not None and c.assignee_id is None and not c.assignee_name:
+            assignee = await self._assignee(channel, assignee)
+        else:
+            assignee = None
+        kept: dict[str, list] = {}
+        for field, entries in raci.items():
+            for kind, ref in entries:
+                if kind == "user" and await self._assignee(channel, ref) is None:
+                    continue
+                kept.setdefault(field, []).append((kind, ref))
+        shown = []
+        if assignee is not None:
+            shown.append(f"主担当 {names.get(f'user:discord-{assignee}', '')}")
+        for field, word in (("accountable", "承認"), ("consulted", "相談"), ("informed", "報告")):
+            if kept.get(field):
+                who = "・".join(names.get(f"{kind}:{'discord-' + str(ref) if kind == 'user' else ref}", "")
+                                for kind, ref in kept[field])
+                shown.append(f"{word} {who}")
+        return assignee, kept, shown
+
     async def _approve(self, itx, access, c: CandidateRow) -> str:
         user = access.actor.user_id
         if not await self._store(self.store.transition, c.id, "posted", "creating", decided_by=user):
             return self._already(await self._store(self.store.get, c.id))
         assignee = await self._assignee(access.channel, c.assignee_id)
         try:
+            guessed, raci, shown = await self._raci_for(access.channel, c, getattr(itx, "raci_choice", None))
+        except Exception as error:  # noqa: BLE001  案を読めなくても起票は今までどおり進める
+            log.warning("候補 %d の RACI の案を読めませんでした: %s", c.id, type(error).__name__)
+            guessed, raci, shown = None, {}, []
+        if assignee is None and guessed is not None:
+            assignee = guessed
+        try:
             result = await self._task(
                 self.tasks.create, Actor(user_id=user, operation_id=f"scr-ok-{c.id:08d}", source="discord"),
                 access.scope, title=c.title, description=c.description, assignee_id=assignee,
-                deadline=c.deadline, requirements=c.requirements, tags=c.tag_list)
+                deadline=c.deadline, requirements=c.requirements, tags=c.tag_list,
+                **({"raci": raci} if raci else {}))
         except BaseException:
             await self._store(self.store.transition, c.id, "creating", "posted", decided_by=None)
             raise
@@ -584,6 +640,8 @@ class TaskScreening(commands.Cog):
         await self._edit(itx.message, f"✅ <@{user}> が起票 → タスク #{number}（`/todo show id:{number}`）")
         await self._trigger(c.id, "ok")
         note = "" if assignee or not c.assignee_id else "（担当候補がサーバーにいないため未割当）"
+        if shown:
+            note += f"\nRACI の案から入れたもの: {_esc('／'.join(shown))}"
         return f"✅ 起票しました: #{number} {_esc(c.title)}{note}\n担当・期限の変更は `/todo assign` `/todo deadline` で。"
 
     async def _reject(self, itx, access, c: CandidateRow, *, done: bool = False) -> str:

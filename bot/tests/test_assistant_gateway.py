@@ -1204,6 +1204,98 @@ class CandidateTests(Harness):
         self.assertEqual(reply.status, 202)
 
 
+class CandidateRaciTests(Harness):
+    """タスク候補の RACI の案(2026-12-19)。Bot が入れられる(capabilities.screeningRaci)ときだけ出し、受ける。"""
+
+    SUGGESTION = {"v": 1, "R": {"kind": "user", "ref": "discord-1000000000000000001", "name": "合成 花子",
+                                "facts": "会計課｜主担当 2・副担当 0", "basis": ["dept", "history"]},
+                  "A": [{"kind": "dept", "ref": "kaikei", "name": "会計課", "basis": ["scope"]}],
+                  "C": [], "I": [{"kind": "user", "ref": "discord-1000000000000000002", "name": "合成 太郎",
+                                  "basis": ["talk"]}]}
+
+    def setUp(self):
+        super().setUp()
+        ledger = self.make_ledger()
+        run = ledger.start_run()
+        self.posted = ledger.add(run, candidate_row("fp-r1", "review", "領収書を集める"))
+        self.created = ledger.add(run, candidate_row("fp-r2", "review", "看板を頼む"))
+        self.bare = ledger.add(run, candidate_row("fp-r3", "review", "案の無い候補"))
+        ledger.claim_new(10)
+        ledger.transition(self.posted, "publishing", "posted")
+        ledger.transition(self.bare, "publishing", "posted")
+        ledger.transition(self.created, "publishing", "created")
+        ledger.put_raci(self.posted, self.SUGGESTION)
+        ledger.put_raci(self.created, self.SUGGESTION)
+
+    def open_gateway(self, **capabilities):
+        self.make_gateway(capabilities=caps(screeningRun=True, **capabilities))
+        self.start(self.gateway)
+
+    def listed(self):
+        reply = self.request("GET", self.jobs_path("candidates") + "?state=recent")
+        self.assertEqual(reply.status, 200)
+        return reply.json(), {c["id"]: c for c in reply.json()["candidates"]}
+
+    def test_suggestion_is_shown_on_waiting_candidates_only(self):
+        self.open_gateway(screeningRaci=True)
+        body, items = self.listed()
+        raci = items[self.posted]["raci"]
+        self.assertEqual(raci["responsible"], {"key": "R:user:discord-1000000000000000001", "kind": "user",
+                                               "id": "discord-1000000000000000001", "name": "合成 花子",
+                                               "facts": "会計課｜主担当 2・副担当 0", "basis": ["dept", "history"]})
+        self.assertEqual([e["key"] for e in raci["accountable"]], ["A:dept:kaikei"])
+        self.assertEqual(raci["consulted"], [])
+        self.assertEqual([e["key"] for e in raci["informed"]], ["I:user:discord-1000000000000000002"])
+        self.assertNotIn("raci", items[self.created])     # 起票済みには出さない
+        self.assertNotIn("raci", items[self.bare])        # 案の無い候補
+        self.assertIs(body["screening"]["acceptsRoster"], True)
+
+    def test_an_older_bot_gets_neither_the_suggestion_nor_the_roster(self):
+        self.open_gateway()
+        body, items = self.listed()
+        self.assertNotIn("raci", items[self.posted])
+        self.assertIs(body["screening"]["acceptsRoster"], False)
+        path = self.jobs_path("candidates", str(self.posted), "ok")
+        self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-1", "raci": {"skip": []}}).status, 400)
+        self.assertEqual(self.request("POST", self.jobs_path("screening", "run"),
+                                      body={"clientOperationId": "ui-r-2", "roster": []}).status, 400)
+
+    def test_a_ledger_without_the_table_still_lists(self):
+        self.open_gateway(screeningRaci=True)
+        with sqlite3.connect(self.ledger) as con:
+            con.execute("DROP TABLE candidate_raci")
+        _, items = self.listed()
+        self.assertNotIn("raci", items[self.posted])
+
+    def test_ok_carries_the_skipped_keys_only(self):
+        self.open_gateway(screeningRaci=True)
+        path = self.jobs_path("candidates", str(self.posted), "ok")
+        reply = self.request("POST", path, body={"clientOperationId": "ui-r-3", "raci": {
+            "skip": ["I:user:discord-1000000000000000002", "I:user:discord-1000000000000000002"]}})
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"], {"candidateId": self.posted, "comment": None,
+                                                        "raci": {"skip": ["I:user:discord-1000000000000000002"]}})
+        for bad in ({"skip": ["X:user:discord-1"]}, {"skip": "A:dept:kaikei"}, {"add": ["A:dept:kaikei"]},
+                    {"skip": [f"C:user:discord-{n}" for n in range(21)]}):
+            self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-4", "raci": bad}).status, 400)
+        ng = self.jobs_path("candidates", str(self.posted), "ng")
+        self.assertEqual(self.request("POST", ng, body={"clientOperationId": "ui-r-5", "raci": {"skip": []}}).status,
+                         400)
+
+    def test_run_takes_the_roster_with_the_raci_history(self):
+        self.open_gateway(screeningRaci=True)
+        roster = [{"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 2,
+                   "helper": 0, "overdue": 1, "history": ["kaikei"],
+                   "raciHistory": {"accountable": ["kaikei"], "consulted": [], "informed": []}}]
+        reply = self.request("POST", self.jobs_path("screening", "run"),
+                             body={"clientOperationId": "ui-r-6", "roster": roster})
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"], {"roster": roster})
+        bad = [dict(roster[0], note="人柄の評価")]
+        self.assertEqual(self.request("POST", self.jobs_path("screening", "run"),
+                                      body={"clientOperationId": "ui-r-7", "roster": bad}).status, 400)
+
+
 class FinishedAutoCandidateTests(Harness):
     """open の一覧(と件数)は、タスクがもう完了した自動起票の候補を出さない(2026-12-12)。"""
 

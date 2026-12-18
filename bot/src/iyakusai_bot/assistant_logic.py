@@ -227,6 +227,69 @@ def _count(value, *, field: str) -> int:
     return value
 
 
+def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
+    """担当の候補の名簿(起票支援・タスク候補の RACI の案で共通)。raci_history は承認・相談・報告に入った部局。"""
+    if not isinstance(roster_raw, list) or len(roster_raw) > TASKDRAFT_ROSTER_MAX:
+        raise InputError("担当の候補の指定が正しくありません")
+    roster: list[dict] = []
+    seen: set[str] = set()
+    keys = {"id", "name", "departments", "lead", "helper", "overdue", "history"}
+    for person in roster_raw:
+        if not isinstance(person, dict):
+            raise InputError("担当の候補の指定が正しくありません")
+        _only(person, keys | ({"raciHistory"} if raci_history else set()))
+        ident = _task_user(person.get("id"), field="担当の候補")
+        if ident in seen:
+            raise InputError("担当の候補が重複しています")
+        seen.add(ident)
+        entry = {
+            "id": ident,
+            "name": clean_text(person.get("name"), field="候補の名前", max_len=40, min_len=1),
+            "departments": _department_keys(person.get("departments"), field="候補の所属", max_len=10),
+            "lead": _count(person.get("lead", 0), field="主担当"),
+            "helper": _count(person.get("helper", 0), field="副担当"),
+            "overdue": _count(person.get("overdue", 0), field="期限超過"),
+            "history": _department_keys(person.get("history"), field="担当した部局", max_len=10),
+        }
+        if raci_history and person.get("raciHistory") is not None:
+            held = person["raciHistory"]
+            if not isinstance(held, dict):
+                raise InputError("承認・相談・報告の歴の指定が正しくありません")
+            _only(held, {"accountable", "consulted", "informed"})
+            entry["raciHistory"] = {f: _department_keys(held.get(f), field="承認・相談・報告の歴", max_len=10)
+                                    for f in ("accountable", "consulted", "informed")}
+        roster.append(entry)
+    return roster
+
+
+def screening_roster_input(value) -> list[dict]:
+    """［今すぐ抽出する］に添える、タスク候補の RACI の案の名簿(2026-12-19)。形は起票支援の名簿＋raciHistory。"""
+    return _roster(value, raci_history=True)
+
+
+_RACI_KEY_RE = re.compile(r"[RACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})\Z")
+SCREENING_RACI_SKIP_MAX = 20
+
+
+def screening_raci_choice(action: str, value) -> dict:
+    """［起票する］で選んだ RACI の案(2026-12-19)。外した項目の鍵だけ({"skip": [...]})。起票のときだけ。"""
+    if action != "ok":
+        raise InputError("RACI の案は起票のときだけ指定できます", code="VALIDATION")
+    if not isinstance(value, dict):
+        raise InputError("RACI の案の指定が正しくありません")
+    _only(value, {"skip"})
+    skip = value.get("skip", [])
+    if not isinstance(skip, list) or len(skip) > SCREENING_RACI_SKIP_MAX:
+        raise InputError("RACI の案の指定が正しくありません")
+    out = []
+    for key in skip:
+        if not isinstance(key, str) or not _RACI_KEY_RE.fullmatch(key):
+            raise InputError("RACI の案の指定が正しくありません")
+        if key not in out:
+            out.append(key)
+    return {"skip": out}
+
+
 def taskdraft_input(payload: dict) -> dict:
     """タスクの起票支援の入力(契約 §9-2)。概略は委員が書き、名簿と未完了のタスクはアプリのサーバーが足す。
 
@@ -243,28 +306,7 @@ def taskdraft_input(payload: dict) -> dict:
         _only(parent, {"id", "title"})
         parent = {"id": _task_user(parent.get("id"), field="親タスク"),
                   "title": clean_text(parent.get("title"), field="親タスクの題", max_len=120, min_len=1)}
-    roster_raw = payload.get("roster", [])
-    if not isinstance(roster_raw, list) or len(roster_raw) > TASKDRAFT_ROSTER_MAX:
-        raise InputError("担当の候補の指定が正しくありません")
-    roster: list[dict] = []
-    seen: set[str] = set()
-    for person in roster_raw:
-        if not isinstance(person, dict):
-            raise InputError("担当の候補の指定が正しくありません")
-        _only(person, {"id", "name", "departments", "lead", "helper", "overdue", "history"})
-        ident = _task_user(person.get("id"), field="担当の候補")
-        if ident in seen:
-            raise InputError("担当の候補が重複しています")
-        seen.add(ident)
-        roster.append({
-            "id": ident,
-            "name": clean_text(person.get("name"), field="候補の名前", max_len=40, min_len=1),
-            "departments": _department_keys(person.get("departments"), field="候補の所属", max_len=10),
-            "lead": _count(person.get("lead", 0), field="主担当"),
-            "helper": _count(person.get("helper", 0), field="副担当"),
-            "overdue": _count(person.get("overdue", 0), field="期限超過"),
-            "history": _department_keys(person.get("history"), field="担当した部局", max_len=10),
-        })
+    roster = _roster(payload.get("roster", []))
     tasks_raw = payload.get("openTasks", [])
     if not isinstance(tasks_raw, list) or len(tasks_raw) > TASKDRAFT_OPEN_TASKS_MAX:
         raise InputError("未完了のタスクの指定が正しくありません")
