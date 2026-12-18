@@ -79,7 +79,8 @@ export type LoginEventReason =
   | 'by_member'
   | 'by_admin'
   | 'by_client'
-  | 'token_reused';
+  | 'token_reused'
+  | 'connection_limit';
 
 export interface LoginEvent {
   at: number;

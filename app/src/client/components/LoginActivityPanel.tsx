@@ -66,6 +66,7 @@ const REASON: Record<string, string> = {
   by_admin: '権限設定者が取り消した',
   by_client: 'AI の側から切った',
   token_reused: '古い更新用トークンが使われたため',
+  connection_limit: '接続の数の上限で、いちばん古い接続を終えた',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };

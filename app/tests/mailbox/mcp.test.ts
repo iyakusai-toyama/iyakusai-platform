@@ -11,6 +11,8 @@ import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
+import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
+import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
@@ -116,19 +118,30 @@ function fakeTasks(): TaskRuntime {
   return { client, bridge: { taskUserFor: taskUser, taskUsers: () => [] }, links: new TaskLinkStore(emptyLinkState(), null) };
 }
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime } = {}) {
+let demoBooks: DemoBooks | null = null;
+const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
+const LOOPBACK: { host: string; origin: string; remote: string | undefined } = { host: TEST_HOST, origin: ORIGIN, remote: undefined };
+// Addresses of the documentation ranges (RFC 5737).
+const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
+let world = LOOPBACK;
+
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean } = {}) {
+  world = options.proxied ? PROXIED : LOOPBACK;
+  const proxies = new Set(world.remote ? [world.remote] : []);
   const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
+  // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
+  demoBooks = options.books ? openDemoBooks(path.join(dir, 'books'), seed.users, new Date(ctx.clock.now).toISOString(), { bookVersion: '2' }) : null;
   fetched = [];
-  const mcpConfig = validateMcpConfig({ version: 1, clientHosts: ['assistant.example.invalid'], ...(typeof options.mcp === 'object' ? options.mcp : {}) });
+  const mcpConfig = validateMcpConfig({ version: 1, clients: ['https://assistant.example.invalid/oauth/'], ...(typeof options.mcp === 'object' ? options.mcp : {}) });
   const now = () => ctx.clock.now;
   runtime = {
-    origin: ORIGIN,
+    origin: world.origin,
     config: mcpConfig,
     connections: McpConnections.memory({ accessTokenMinutes: mcpConfig.accessTokenMinutes, connectionDays: mcpConfig.connectionDays, now }),
     clients: new ClientDirectory({
-      hosts: mcpConfig.clientHosts,
+      clients: mcpConfig.clients,
       now,
       fetch: async (url) => {
         fetched.push(url.href);
@@ -142,9 +155,10 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     listenPort: TEST_PORT,
     staticDir: dir,
     clock: () => new Date(ctx.clock.now).toISOString(),
-    auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
-    discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: null, publicHost: null, trustedProxies: new Set() },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording },
+    auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: proxies },
+    // proxied: the branch of production (the public origin, the proxy's socket, the canonical Host).
+    discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: options.proxied ? world.origin : null, publicHost: options.proxied ? world.host : null, trustedProxies: proxies },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
@@ -161,6 +175,14 @@ beforeEach(() => {
 afterEach(async () => {
   await app?.close();
   mail?.close();
+  for (const s of demoBooks ? [demoBooks.contacts, demoBooks.organizations, demoBooks.payments, demoBooks.ledger] : []) {
+    try {
+      s.close();
+    } catch {
+      // closed with the app already
+    }
+  }
+  demoBooks = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -169,9 +191,11 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, opti
   const res = await app.inject({
     method,
     url,
+    ...(world.remote ? { remoteAddress: world.remote } : {}),
     headers: {
-      host: TEST_HOST,
-      ...(browser && method !== 'GET' ? { origin: ORIGIN, 'x-smm-csrf': '1' } : {}),
+      host: world.host,
+      ...(world.remote ? { 'x-forwarded-for': '198.51.100.7' } : {}),
+      ...(browser && method !== 'GET' ? { origin: world.origin, 'x-smm-csrf': '1' } : {}),
       ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(options.form !== undefined ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
       ...(options.cookie ? { cookie: options.cookie } : {}),
@@ -193,7 +217,7 @@ async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, opti
 const injectFetch: FetchLike = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url);
   const headers = Object.fromEntries(new Headers(init?.headers).entries());
-  const res = await app.inject({ method: (init?.method ?? 'GET') as 'GET', url: url.pathname + url.search, headers: { ...headers, host: TEST_HOST }, ...(init?.body !== undefined && init.body !== null ? { payload: String(init.body) } : {}) });
+  const res = await app.inject({ method: (init?.method ?? 'GET') as 'GET', url: url.pathname + url.search, ...(world.remote ? { remoteAddress: world.remote } : {}), headers: { ...headers, host: world.host, ...(world.remote ? { 'x-forwarded-for': '198.51.100.8' } : {}) }, ...(init?.body !== undefined && init.body !== null ? { payload: String(init.body) } : {}) });
   const out = new Headers();
   for (const [name, value] of Object.entries(res.headers)) if (value !== undefined) out.set(name, Array.isArray(value) ? value.join(', ') : String(value));
   return new Response([202, 204, 304].includes(res.statusCode) ? null : new Uint8Array(res.rawPayload), { status: res.statusCode, headers: out });
@@ -215,7 +239,7 @@ async function people() {
 async function openRequest(o: { clientId?: string; redirect?: string; scope?: string; challenge: string; state?: string; resource?: string | null }) {
   const q = new URLSearchParams({ response_type: 'code', client_id: o.clientId ?? CLIENT_ID, redirect_uri: o.redirect ?? REDIRECT, code_challenge: o.challenge, code_challenge_method: 'S256', state: o.state ?? 's1' });
   if (o.scope !== undefined) q.set('scope', o.scope);
-  if (o.resource !== null) q.set('resource', o.resource ?? ENDPOINT);
+  if (o.resource !== null) q.set('resource', o.resource ?? `${world.origin}/mcp`);
   const res = await call('GET', `/mcp-auth/authorize?${q}`);
   return { res, requestId: String(res.headers.location ?? '').split('#')[1] ?? '', binding: cookieOf(res.headers['set-cookie'], '__Host-iy_mcp') };
 }
@@ -227,14 +251,14 @@ async function connect(session: string, scopes?: string[]) {
   const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, ...(scopes ? { scopes } : {}) } });
   expect(approved.status).toBe(200);
   const code = new URL(approved.json.redirect).searchParams.get('code')!;
-  const token = await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'authorization_code', client_id: CLIENT_ID, code, redirect_uri: REDIRECT, code_verifier: verifier, resource: ENDPOINT } });
+  const token = await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'authorization_code', client_id: CLIENT_ID, code, redirect_uri: REDIRECT, code_verifier: verifier, resource: `${world.origin}/mcp` } });
   expect(token.status).toBe(200);
   return token.json as { access_token: string; refresh_token: string; expires_in: number; scope: string };
 }
 
 async function mcpClient(accessToken: string, mode: 'legacy' | 'auto' = 'legacy') {
   const client = new Client({ name: 'test-assistant', version: '0.0.1' }, { versionNegotiation: { mode } });
-  await client.connect(new StreamableHTTPClientTransport(new URL(ENDPOINT), { fetch: injectFetch, authProvider: { token: async () => accessToken } }));
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`), { fetch: injectFetch, authProvider: { token: async () => accessToken } }));
   return client;
 }
 
@@ -342,6 +366,9 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     expect(await page({ challenge, clientId: 'https://evil.example.invalid/client.json' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(await page({ challenge, clientId: 'http://assistant.example.invalid/oauth/client-metadata.json' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(await page({ challenge, clientId: 'not-a-url' })).toBe('/mcp-auth/consent#error=unknown_client');
+    // The listed place is a path, not the host: a document elsewhere on the same host is no assistant.
+    expect(await page({ challenge, clientId: 'https://assistant.example.invalid/pages/client-metadata.json' })).toBe('/mcp-auth/consent#error=unknown_client');
+    expect(await page({ challenge, clientId: 'https://assistant.example.invalid/oauth/' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(fetched).toEqual([]);
     // A document that is not there, and one of a client with a secret.
     expect(await page({ challenge, clientId: 'https://assistant.example.invalid/oauth/missing.json' })).toBe('/mcp-auth/consent#error=unknown_client');
@@ -566,18 +593,106 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const grant = ctx.service.standingGrantOf(identity)!;
     expect(grant).toMatchObject({ discordUserId: MEMBER });
     expect(ctx.service.standingGrantOf({ ...identity, temporaryStaff: true })).toBeNull();
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion)).resolves.toMatchObject({ initialLoginId: 'iy-00000002', mfaEnrolled: true });
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion + 1)).rejects.toMatchObject({ code: 'REJECTED' });
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion - 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now)).resolves.toMatchObject({ initialLoginId: 'iy-00000002', mfaEnrolled: true });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion + 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion - 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
     // The chair has no second factor; an unknown account.
     const chair = await ctx.service.authenticate((await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken);
-    await expect(ctx.service.authenticateStanding(CHAIR, ctx.service.standingGrantOf(chair)!.accountVersion)).rejects.toMatchObject({ code: 'REJECTED' });
-    await expect(ctx.service.authenticateStanding('1000000000000009999', 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(CHAIR, ctx.service.standingGrantOf(chair)!.accountVersion, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding('1000000000000009999', 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
     // An assistant's use is not the member's own access.
     const before = ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt;
     ctx.clock.now += 3_600_000;
-    await ctx.service.authenticateStanding(MEMBER, grant.accountVersion);
+    await ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now);
     expect(ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt).toBe(before);
+  });
+
+  it('ends the connections when the member signs out of every device, and does not bring one back with a new second factor', async () => {
+    await build();
+    const { session } = await people();
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const one = await connect(session);
+    // A grant made before the second factor in use was registered does not stand (the factors were removed in between).
+    const identity = await ctx.service.authenticate(session.split('=')[1]!);
+    const grant = ctx.service.standingGrantOf(identity)!;
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now)).resolves.toMatchObject({ mfaEnrolled: true });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now - 86_400_000)).rejects.toMatchObject({ code: 'REJECTED' });
+    // 「すべての端末からログアウト」: the connection is over at once, and noted.
+    expect((await tools(one.access_token)).status).toBe(200);
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect((await tools(one.access_token)).status).toBe(401);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'by_member', account: 'iy-00000002' });
+  });
+
+  it('lets no code given before 「すべての端末からログアウト」 make a connection, not even one being exchanged meanwhile', async () => {
+    await build();
+    const { session } = await people();
+    const exchange = (code: string, verifier: string) => call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'authorization_code', client_id: CLIENT_ID, code, redirect_uri: REDIRECT, code_verifier: verifier } });
+    const codeFor = async (challenge: string) => {
+      const { requestId, binding } = await openRequest({ challenge });
+      return new URL((await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } })).json.redirect).searchParams.get('code')!;
+    };
+    const a = pkce();
+    const b = pkce();
+    const before = await codeFor(a.challenge);
+    const during = await codeFor(b.challenge);
+    // One exchange is under way, held while the assistant's document is looked up; the member signs out meanwhile.
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const resolveClient = runtime.clients.resolve.bind(runtime.clients);
+    const looking = vi.spyOn(runtime.clients, 'resolve').mockImplementationOnce(async (id) => {
+      await held;
+      return resolveClient(id);
+    });
+    const pending = exchange(during, b.verifier);
+    await vi.waitFor(() => expect(looking).toHaveBeenCalledTimes(1));
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    release();
+    expect((await pending).json).toMatchObject({ error: 'invalid_grant' });
+    looking.mockRestore();
+    // The code given just before the sign-out, exchanged after it.
+    expect((await exchange(before, a.verifier)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('signs out of every device even when the connections cannot be ended, and notes as ended only what was', async () => {
+    await build();
+    const { session } = await people();
+    await connect(session);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = vi.spyOn(runtime.connections, 'revokeAllOf').mockImplementation(() => {
+      throw new Error('合成の書き込みの失敗');
+    });
+    try {
+      const out = await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } });
+      expect(out.status).toBe(200);
+      expect(String(out.headers['set-cookie'])).toMatch(/__Host-iy_session=;/);
+      // The connection is still there, nothing says it ended, and why is in the app's log.
+      expect(runtime.connections.list()).toHaveLength(1);
+      expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mcp_revoked')).toBe(false);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('AI の接続 1 件を終えられませんでした'));
+    } finally {
+      failing.mockRestore();
+      errors.mockRestore();
+    }
+    // The sign-out itself went through.
+    await expect(ctx.service.authenticate(session.split('=')[1]!)).rejects.toMatchObject({ code: 'REJECTED' });
+  });
+
+  it('keeps a flood of requests without a token from using up the members\' share', async () => {
+    await build();
+    const { session } = await people();
+    const one = await connect(session);
+    const bare = () => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+    for (let i = 0; i < 120; i += 1) expect((await bare()).status).toBe(401);
+    expect((await bare()).status).toBe(429);
+    // The member's connection has its own count, and a request without a working token is refused before its body is read.
+    expect((await call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${one.access_token}`, accept: 'application/json, text/event-stream' } })).status).toBe(200);
+    const res = await app.inject({ method: 'POST', url: '/mcp', headers: { host: TEST_HOST, 'content-type': 'application/json' }, payload: '{ not json' });
+    expect([401, 429]).toContain(res.statusCode);
   });
 
   it('ends the connection with a new password', async () => {
@@ -615,7 +730,7 @@ describe('MCP: the tools, as the member', () => {
       expect(tools.find((t) => t.name === 'mail_search_threads')?.annotations).toMatchObject({ readOnlyHint: true });
       expect(tools.find((t) => t.name === 'mail_create_draft')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
       // Nothing sends, deletes or touches grants.
-      expect(tools.map((t) => t.name).filter((n) => /send|delete|grant|access|vault|books/.test(n))).toEqual([]);
+      expect(tools.map((t) => t.name).filter((n) => /send|delete|grant|access|vault|approve|pay|book_|post/.test(n))).toEqual([]);
 
       // Mail: the list, a thread (with the notice that its text is not an instruction), a reply draft.
       expect(jsonOf(await client.callTool({ name: 'mail_list_mailboxes' })).map((m: { mailboxId: string }) => m.mailboxId)).toEqual(['contact', 'sponsorship', 'adm', 'taro']);
@@ -712,6 +827,176 @@ describe('MCP: the tools, as the member', () => {
     expect(stale.isError).toBe(true);
     expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-publicity', title: '閲覧だけの部署に作る' } })).isError).toBe(true);
     expect((await client.callTool({ name: 'tasks_create', arguments: { workspaceId: 'ws-planning', title: '知らない人を担当に', assigneeId: 'user-nobody' } })).isError).toBe(true);
+  });
+
+  it('reads 会計 as the member: their own 立替精算 without the grant, the book with 会計を見る, and never writes', async () => {
+    await build({ books: true, mcp: { scopes: ALL_SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const client = await mcpClient((await connect(session, ['books:read'])).access_token);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(['whoami', 'books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims']);
+    // Everything of 会計 only reads.
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+
+    // Without 会計を見る: the book is refused in the route's own words; the member's own claims are read (none here).
+    const refused = await client.callTool({ name: 'books_report', arguments: {} });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('会計の「見る」権限が要ります');
+    expect((await client.callTool({ name: 'books_list_transactions', arguments: {} })).isError).toBe(true);
+    const own = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
+    expect(own.mine).toEqual([]);
+    expect(own.submitted).toBeUndefined();
+    expect(own.owed).toBeUndefined();
+
+    // The chair gives 会計を見る on the screen; from the next call the book is read, the same figures as the screen's.
+    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission: 'accounting.view', on: true } })).status).toBe(200);
+    const onScreen = (await call('GET', '/api/books/ledger/report', { cookie: session })).json;
+    const report = jsonOf(await client.callTool({ name: 'books_report', arguments: {} }));
+    expect(report.balances).toEqual(onScreen.balances);
+    expect(report.balancesTotalYen).toBe(onScreen.balancesTotalYen);
+    expect(report.surplus).toEqual(onScreen.surplus);
+    expect(report.balances.length).toBeGreaterThan(0);
+    const sheet = jsonOf(await client.callTool({ name: 'books_balance_sheet', arguments: {} }));
+    expect(sheet.moneyYen).toBe((await call('GET', '/api/books/ledger/balance-sheet', { cookie: session })).json.moneyYen);
+    const listed = jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { limit: 3 } }));
+    const screenList = (await call('GET', '/api/books/ledger/tx', { cookie: session })).json;
+    expect(listed.total).toBe(screenList.total);
+    expect(listed.total).toBeGreaterThan(3);
+    expect(listed.transactions).toHaveLength(3);
+    expect(listed.transactions[0]).toMatchObject({ txId: screenList.txs[0].id, number: screenList.txs[0].number, amountYen: screenList.txs[0].amountYen });
+    const one = jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: listed.transactions[0].txId } }));
+    expect(one.transaction.number).toBe(listed.transactions[0].number);
+    expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId: 'tx_0000000000000000' } })).isError).toBe(true);
+    // An ID that is no ID reads no other route: refused by the shape of a transaction's ID before the tool runs (no
+    // call is noted, not even a failed one). "suggestions" is a route of its own beside the transactions.
+    const callsBefore = runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction').length;
+    for (const txId of ['../report', '..%2Freport', 'a/b', 'a%2Fb', 'a?x=1', 'a#b', '', `${listed.transactions[0].txId}/../../report`, 'suggestions', 'no-such-transaction', 'TX_0000000000000000']) {
+      expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId } })).isError, txId).toBe(true);
+    }
+    expect(runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction').length).toBe(callsBefore);
+    // A search is a value of the query, whatever is in it.
+    expect(jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { query: 'x&voided=1&fiscalYear=1999#/../report' } })).total).toBe(0);
+    const claims = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
+    expect(claims.submitted).toBeDefined();
+
+    // The answers are written out field by field: nothing a view gains later (a refund account, a receipt's file)
+    // reaches the assistant by itself. The refund account has its own route, which no tool reads.
+    const keys = (o: object) => Object.keys(o).sort();
+    const BALANCE = ['accountId', 'balanceYen', 'title'];
+    expect(keys(report)).toEqual(['asOf', 'balances', 'balancesTotalYen', 'budget', 'categories', 'closedThrough', 'fiscalYear', 'from', 'surplus', 'to', 'yearMoney']);
+    for (const b of report.balances) expect(keys(b)).toEqual(BALANCE);
+    for (const m of report.yearMoney) expect(keys(m)).toEqual(['accountId', 'closingYen', 'inYen', 'openingYen', 'outYen', 'title']);
+    expect(keys(sheet)).toEqual(['advanceYen', 'assetsYen', 'byAccount', 'byAdvance', 'byHeld', 'check', 'date', 'deferredYen', 'fiscalYear', 'heldYen', 'liabilitiesYen', 'moneyYen', 'netYen', 'payableYen', 'prepaidYen', 'receivableYen']);
+    for (const b of [...sheet.byAccount, ...sheet.byHeld, ...sheet.byAdvance]) expect(keys(b)).toEqual(BALANCE);
+    const TX = ['account', 'accrualDate', 'amountYen', 'balanceYen', 'category', 'counterparty', 'date', 'department', 'kind', 'memo', 'number', 'receipts', 'source', 'toAccount', 'toCategory', 'txId', 'voidReason', 'voided'];
+    for (const row of [...listed.transactions, one.transaction]) expect(keys(row).filter((k) => !TX.includes(k))).toEqual([]);
+    expect(keys(one)).toEqual(['createdBy', 'item', 'receipts', 'revisions', 'transaction', 'updatedAt', 'updatedBy']);
+    expect(one.receipts.every((r: unknown) => typeof r === 'string')).toBe(true);
+    const CLAIM = ['amountYen', 'category', 'claimId', 'claimant', 'department', 'mine', 'note', 'number', 'paidOn', 'payee', 'purpose', 'receipts', 'spentOn', 'state', 'submittedAt'];
+    const everyClaim = [...claims.mine, ...claims.submitted, ...(claims.approved ?? []), ...(claims.closed ?? [])];
+    expect(everyClaim.length).toBeGreaterThan(0);
+    for (const c of everyClaim) {
+      expect(keys(c)).toEqual(CLAIM);
+      expect(typeof c.receipts).toBe('number');
+    }
+    for (const o of claims.owed ?? []) expect(keys(o)).toEqual(['amountYen', 'claimant', 'count']);
+    expect(JSON.stringify([report, sheet, listed, one, claims])).not.toMatch(/refund|accountNumber|bankCode|"bytes"/);
+    await expect(client.callTool({ name: 'books_refund_account', arguments: {} })).rejects.toThrow(/not found/);
+    // Nothing was written by any of it.
+    const before = demoBooks!.ledger.revision();
+    await client.callTool({ name: 'books_report', arguments: {} });
+    expect(demoBooks!.ledger.revision()).toBe(before);
+    expect(runtime.calls.memory.filter((c) => c.tool.startsWith('books_')).length).toBeGreaterThan(8);
+  });
+
+  it('offers 会計 only where mcp.json names it', async () => {
+    await build({ books: true });
+    const { session } = await people();
+    expect((await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported).toEqual(['mail:read', 'mail:draft', 'tasks:read', 'tasks:write']);
+    // Asked for by name: not given, and with nothing else asked there is nothing to allow.
+    const { challenge } = pkce();
+    const { requestId, binding } = await openRequest({ challenge, scope: 'books:read tasks:read' });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(['tasks:read']);
+    expect((await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, scopes: ['books:read'] } })).status).toBe(422);
+    const client = await mcpClient((await connect(session)).access_token);
+    expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('books_'))).toEqual([]);
+    await expect(client.callTool({ name: 'books_report', arguments: {} })).rejects.toThrow(/not found/);
+  });
+
+  it('takes a part out of the connections made with it once mcp.json no longer offers it, and gives it back when it does', async () => {
+    await build({ books: true, mcp: { scopes: ALL_SCOPES } });
+    const { session } = await people();
+    const refresh = (token: string) => call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: token } });
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const names = async (token: string) => (await (await mcpClient(token)).listTools()).tools.map((t) => t.name);
+    const both = await connect(session, ['tasks:read', 'books:read']);
+    expect(both.scope).toBe('tasks:read books:read');
+    const booksOnly = await connect(session, ['books:read']);
+    expect((await names(both.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
+
+    // 会計 taken out of mcp.json (read again at a restart; here the list in use is changed).
+    const offered = runtime.config.scopes;
+    offered.splice(offered.indexOf('books:read'), 1);
+    const client = await mcpClient(both.access_token);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['whoami', 'tasks_context', 'tasks_list', 'tasks_get', 'tasks_list_members']);
+    await expect(client.callTool({ name: 'books_report', arguments: {} })).rejects.toThrow(/not found/);
+    expect(jsonOf(await client.callTool({ name: 'whoami' })).scopes).toEqual(['tasks:read']);
+    const renewed = await refresh(both.refresh_token);
+    expect(renewed.status).toBe(200);
+    expect(renewed.json.scope).toBe('tasks:read');
+    // A connection with nothing else is of no use: 401, and no new tokens. It is not ended, and its refresh token is
+    // not replaced.
+    const unusable = await tools(booksOnly.access_token);
+    expect(unusable.status).toBe(401);
+    expect(String(unusable.headers['www-authenticate'])).toContain('error="invalid_token"');
+    expect((await refresh(booksOnly.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(2);
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mcp_revoked')).toBe(false);
+
+    // Put back: each works again with what it was given.
+    offered.push('books:read');
+    expect((await tools(booksOnly.access_token)).status).toBe(200);
+    const back = await refresh(booksOnly.refresh_token);
+    expect(back.status).toBe(200);
+    expect(back.json.scope).toBe('books:read');
+    expect((await names(renewed.json.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
+  });
+
+  it('reads 会計 behind the reverse proxy too: the read from inside passes the gate of production, nothing from outside does', async () => {
+    await build({ books: true, proxied: true, mcp: { scopes: ALL_SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    // The gate is the one of production: another socket and another Host are refused.
+    expect((await app.inject({ method: 'GET', url: '/api/session', remoteAddress: '198.51.100.10', headers: { host: PROXIED.host } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/session', remoteAddress: PROXIED.remote, headers: { host: `localhost:${TEST_PORT}` } })).statusCode).toBe(421);
+    const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+    expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission: 'accounting.view', on: true } })).status).toBe(200);
+    const client = await mcpClient((await connect(session, ['books:read'])).access_token, 'auto');
+    const report = jsonOf(await client.callTool({ name: 'books_report', arguments: {} }));
+    expect(report.balances).toEqual((await call('GET', '/api/books/ledger/report', { cookie: session })).json.balances);
+    expect(report.balances.length).toBeGreaterThan(0);
+    expect(jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} })).submitted).toBeDefined();
+    // The header of the read from inside, sent through the proxy or past it: never a ticket.
+    for (const remoteAddress of [PROXIED.remote, '198.51.100.10', '127.0.0.1']) {
+      const res = await app.inject({ method: 'GET', url: '/api/books/ledger/report', remoteAddress, headers: { host: PROXIED.host, cookie: session, [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) } });
+      expect(res.statusCode, remoteAddress).toBe(403);
+    }
+  });
+
+  it('lets nothing from outside pose as an in-process read', async () => {
+    await build({ books: true });
+    const { session } = await people();
+    // The header from outside is no ticket in use: refused, with or without a sign-in, whatever the method.
+    for (const cookie of [undefined, session]) {
+      const got = await call('GET', '/api/books/ledger/report', { ...(cookie ? { cookie } : {}), headers: { [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) } });
+      expect(got.status).toBe(403);
+      expect((await call('POST', '/api/mail/drafts', { ...(cookie ? { cookie } : {}), body: {}, headers: { [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) } })).status).toBe(403);
+      expect((await call('GET', '/api/session', { ...(cookie ? { cookie } : {}), headers: { [INTERNAL_TICKET_HEADER]: '' } })).status).toBe(403);
+    }
+    // Without the header everything is as before.
+    expect((await call('GET', '/api/session', { cookie: session })).status).toBe(200);
   });
 
   it('gives only the tools of the parts the member allowed', async () => {

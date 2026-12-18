@@ -2,6 +2,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { HANDLING_STATUSES, STATUS_LABELS, type Address, type ReceiptView } from '../../shared/api.js';
+import type { ClaimsOverview, ClaimView } from '../../shared/books.js';
+import { TX_ID } from '../../shared/books-ledger.js';
+import type { LedgerBalanceSheet, LedgerReport } from '../../shared/books-ledger-reports.js';
+import type { TxDetailResponse, TxListResponse, TxView } from '../../shared/books-ledger-tx.js';
 import type { MailDraftContent, MailDraftView } from '../../shared/mailDrafts.js';
 import { newDraft, replyDraft, signature } from '../../shared/mailCompose.js';
 import type { McpScope } from '../../shared/mcp.js';
@@ -22,6 +26,9 @@ import type { TaskRuntime } from '../tasks/routes.js';
 // anything about grants or accounts, the password book, the accounts of money. A tool that reads mail returns text
 // written by people outside the committee: its result says so, and no tool acts on what that text asks by itself.
 //
+// 会計 is read only, and through the screens' own GET routes as the member (McpMember.read): what 会計を見る shows, or
+// for a member without it their own 立替精算 alone. Refund accounts, receipts' files and every write stay on the screen.
+//
 // Sign-in mail (the codes of the committee's shared accounts) is hidden from assistants even when the member is an
 // access administrator who would see it on the screen.
 //
@@ -36,6 +43,11 @@ export interface McpMember {
   scopes: readonly McpScope[];
   connectionId: string;
   clientName: string;
+  /**
+   * One of this app's GET routes under /api/, read as this member: the answer their browser would get, with the route's
+   * own checks. For the parts whose reading lives in their routes (会計). The address is always written here, in a tool.
+   */
+  read: (url: string) => Promise<{ status: number; body: unknown }>;
 }
 
 export interface McpToolDeps {
@@ -43,6 +55,8 @@ export interface McpToolDeps {
   mail: MailForAssistants | null;
   /** The task gateway; null without it. */
   tasks: TaskRuntime | null;
+  /** 会計 is on this server. */
+  books: boolean;
   clock: () => string;
   /** One line per tool call: which tool, on what (IDs only), and whether it worked. Never an argument's text. */
   record: (entry: { tool: string; ok: boolean; target?: string }) => void;
@@ -514,6 +528,189 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
           if (Object.values(changes).every((v) => v === undefined)) throw new DomainError('validation', '変える項目がありません。');
           const result = await tasks.client.updateTask(actor, taskId, { expectedVersion, operationId: operationId('update', args), changes });
           return { task: taskDetail(result.task) };
+        }),
+    );
+  }
+
+  // ---- 会計 (read only): the screens' GET routes as the member; each route decides what this member may see.
+  if (deps.books && has('books:read')) {
+    const fiscalYear = z.number().int().min(2000).max(2100).optional().describe('年度（省くと今年度）');
+    const read = async <T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> => {
+      const qs = new URLSearchParams(Object.entries(query).flatMap(([k, v]): [string, string][] => (v === undefined || v === '' ? [] : [[k, String(v)]]))).toString();
+      const res = await member.read(qs ? `${path}?${qs}` : path);
+      if (res.status === 200) return res.body as T;
+      const said = (res.body as { message?: unknown } | null)?.message;
+      const message = typeof said === 'string' ? said : '会計を読めませんでした。';
+      throw new DomainError(res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found' : 'validation', res.status === 403 ? `${message}（会計の「見る」権限が要ります。自分の立替精算は books_list_claims で読めます。）` : message);
+    };
+    // Every answer is written out field by field: what a screen's view gains later does not reach an assistant by itself.
+    const balanceRow = (b: { accountId: string; title: string; balanceYen: number }) => ({ accountId: b.accountId, title: b.title, balanceYen: b.balanceYen });
+    const txRow = (t: TxView) => ({
+      txId: t.id,
+      number: t.number,
+      date: t.date,
+      accrualDate: t.accrualDate,
+      kind: t.kindLabel,
+      amountYen: t.amountYen,
+      account: t.accountTitle,
+      toAccount: t.toAccountTitle,
+      category: t.categoryTitle,
+      toCategory: t.toCategoryTitle,
+      counterparty: t.counterparty,
+      memo: t.memo,
+      department: t.department,
+      source: t.sourceLabel,
+      ...(t.voided ? { voided: true, voidReason: t.voidReason } : {}),
+      ...(t.receiptCount !== undefined ? { receipts: t.receiptCount } : {}),
+      ...(t.balanceYen !== undefined ? { balanceYen: t.balanceYen } : {}),
+    });
+    const claimRow = (c: ClaimView) => ({
+      claimId: c.id,
+      number: c.number,
+      claimant: c.claimantName,
+      mine: c.mine,
+      spentOn: c.spentOn,
+      amountYen: c.amountYen,
+      payee: c.payee,
+      purpose: c.purpose,
+      department: c.department,
+      category: c.accountTitle,
+      state: c.stateLabel,
+      note: c.note,
+      receipts: c.receipts.length,
+      paidOn: c.paidOn,
+      submittedAt: c.submittedAt,
+    });
+
+    server.registerTool(
+      'books_report',
+      {
+        title: '会計：残高と予算',
+        description: '会計の今の様子を返します：口座ごとの残高、年度の収入・支出・収支差額、科目ごとの実績、予算と実績。金額は円です。会計の「見る」権限が要ります。',
+        inputSchema: z.object({ fiscalYear, asOf: dateOnly.optional().describe('残高を見る日（YYYY-MM-DD。省くと今日）') }),
+        annotations: READ_ONLY,
+      },
+      async (args) =>
+        run('books_report', undefined, async () => {
+          const r = await read<LedgerReport>('/api/books/ledger/report', { fiscalYear: args.fiscalYear, asOf: args.asOf });
+          return {
+            fiscalYear: r.fiscalYear,
+            from: r.from,
+            to: r.to,
+            asOf: r.asOf,
+            closedThrough: r.closedThrough,
+            balances: r.balances.map(balanceRow),
+            balancesTotalYen: r.balancesTotalYen,
+            yearMoney: r.yearMoney.map((m) => ({ accountId: m.accountId, title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, closingYen: m.closingYen })),
+            surplus: { incomeYen: r.surplus.incomeYen, expenseYen: r.surplus.expenseYen, surplusYen: r.surplus.surplusYen },
+            categories: r.categories.filter((c) => c.actualYen !== 0).map((c) => ({ categoryId: c.categoryId, title: c.title, kind: c.kind === 'income' ? '収入' : '支出', group: c.group, actualYen: c.actualYen })),
+            budget: r.budget.filter((b) => b.budgetYen !== null || b.actualYen !== 0).map((b) => ({ account: b.accountName, kind: b.kind === 'income' ? '収入' : '支出', budgetYen: b.budgetYen, actualYen: b.actualYen, committedYen: b.committedYen, remainingYen: b.remainingYen })),
+          };
+        }),
+    );
+
+    server.registerTool(
+      'books_balance_sheet',
+      {
+        title: '会計：貸借対照表',
+        description: 'ある日の資産（口座・未収・前払・仮払）と負債（未払・前受・預り）、正味財産、年度の検算を返します。会計の「見る」権限が要ります。',
+        inputSchema: z.object({ fiscalYear, date: dateOnly.optional().describe('見る日（YYYY-MM-DD。省くと今日）') }),
+        annotations: READ_ONLY,
+      },
+      async (args) =>
+        run('books_balance_sheet', undefined, async () => {
+          const s = await read<LedgerBalanceSheet>('/api/books/ledger/balance-sheet', { fiscalYear: args.fiscalYear, date: args.date });
+          const c = s.check;
+          return {
+            date: s.date,
+            fiscalYear: s.fiscalYear,
+            moneyYen: s.moneyYen,
+            receivableYen: s.receivableYen,
+            prepaidYen: s.prepaidYen,
+            advanceYen: s.advanceYen,
+            assetsYen: s.assetsYen,
+            payableYen: s.payableYen,
+            deferredYen: s.deferredYen,
+            heldYen: s.heldYen,
+            liabilitiesYen: s.liabilitiesYen,
+            netYen: s.netYen,
+            byAccount: s.byAccount.map(balanceRow),
+            byHeld: s.byHeld.map(balanceRow),
+            byAdvance: s.byAdvance.map(balanceRow),
+            check: { fiscalYear: c.fiscalYear, from: c.from, to: c.to, netStartYen: c.netStartYen, netEndYen: c.netEndYen, surplusYen: c.surplusYen, differenceYen: c.differenceYen, openingsAddedYen: c.openingsAddedYen, unexplainedYen: c.unexplainedYen },
+          };
+        }),
+    );
+
+    server.registerTool(
+      'books_list_transactions',
+      {
+        title: '会計：取引の一覧',
+        description: '帳簿の取引を新しい順に返します。語句（相手先・摘要・科目・金額・番号）、口座、科目、部局、金額で絞れます。口座や科目の ID は、この一覧や books_report の結果にあります。会計の「見る」権限が要ります。',
+        inputSchema: z.object({
+          fiscalYear,
+          query: z.string().max(100).optional().describe('探す語句'),
+          kind: z.enum(['income', 'expense', 'move', 'recategorize']).optional().describe('income=収入, expense=支出, move=口座の移動, recategorize=付け替え'),
+          accountId: z.string().max(64).optional().describe('口座の ID（1 つに絞ると、各行にその口座の残高が付きます）'),
+          categoryId: z.string().max(64).optional().describe('科目の ID'),
+          department: z.string().max(40).optional(),
+          minYen: z.number().int().min(0).optional().describe('この金額以上'),
+          includeVoided: z.boolean().optional().describe('取り消した取引も含める'),
+          limit: z.number().int().min(1).max(200).optional().describe('返す件数の上限（既定 50）'),
+        }),
+        annotations: READ_ONLY,
+      },
+      async (args) =>
+        run('books_list_transactions', undefined, async () => {
+          const r = await read<TxListResponse>('/api/books/ledger/tx', { fiscalYear: args.fiscalYear, q: args.query, kind: args.kind, accountId: args.accountId, categoryId: args.categoryId, department: args.department, minYen: args.minYen, voided: args.includeVoided ? '1' : undefined });
+          const limit = args.limit ?? 50;
+          return { fiscalYear: r.fiscalYear, total: r.total, returned: Math.min(limit, r.txs.length), totals: { inYen: r.totals.inYen, outYen: r.totals.outYen, leftOut: r.totals.leftOut }, closedThrough: r.closedThrough, departments: [...r.departments], transactions: r.txs.slice(0, limit).map(txRow) };
+        }),
+    );
+
+    server.registerTool(
+      'books_get_transaction',
+      {
+        title: '会計：取引を読む',
+        description: '取引 1 件の詳細と、直した記録を返します。領収書は件数と名前だけです。会計の「見る」権限が要ります。',
+        // The route's own shape of a transaction's ID: anything else ("suggestions" is a route of its own) reads nothing.
+        inputSchema: z.object({ txId: z.string().regex(TX_ID).describe('取引の ID（一覧の txId。tx_ で始まる）') }),
+        annotations: READ_ONLY,
+      },
+      async (args) =>
+        run('books_get_transaction', args.txId, async () => {
+          const r = await read<TxDetailResponse>(`/api/books/ledger/tx/${encodeURIComponent(args.txId)}`);
+          return {
+            transaction: txRow(r.tx),
+            createdBy: r.tx.createdByName,
+            updatedBy: r.tx.updatedByName,
+            updatedAt: r.tx.updatedAt,
+            item: r.item ? { kind: r.item.kindLabel, state: r.item.state, amountYen: r.item.amountYen, openYen: r.item.openYen, counterparty: r.item.counterparty } : null,
+            receipts: r.receipts.map((x) => x.name),
+            revisions: r.revisions.map((v) => ({ at: v.at, by: v.actorName, action: v.actionLabel, reason: v.reason, changes: v.changes.map((c) => ({ field: c.label, before: c.before, after: c.after })) })),
+          };
+        }),
+    );
+
+    server.registerTool(
+      'books_list_claims',
+      {
+        title: '会計：立替精算の状況',
+        description: '立替精算の申請を返します。だれでも自分の申請（mine）を読めます。会計の「見る」権限があれば、確認待ち（submitted）・返金待ち（approved）・済んだもの（closed）と、委員ごとの返金待ちの合計（owed）も返します。返金先の口座は返しません。',
+        inputSchema: z.object({ fiscalYear }),
+        annotations: READ_ONLY,
+      },
+      async (args) =>
+        run('books_list_claims', undefined, async () => {
+          const r = await read<ClaimsOverview>('/api/books/claims', { fiscalYear: args.fiscalYear });
+          return {
+            fiscalYear: r.fiscalYear,
+            mine: r.mine.map(claimRow),
+            ...(r.submitted ? { submitted: r.submitted.map(claimRow) } : {}),
+            ...(r.approved ? { approved: r.approved.map(claimRow) } : {}),
+            ...(r.closed ? { closed: r.closed.slice(0, 100).map(claimRow) } : {}),
+            ...(r.owed ? { owed: r.owed.map((o) => ({ claimant: o.claimantName, count: o.count, amountYen: o.amountYen })) } : {}),
+          };
         }),
     );
   }

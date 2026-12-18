@@ -6,11 +6,13 @@ import { isPublicAddress, publicLookup } from '../mailbox/images.js';
 // (draft-ietf-oauth-client-id-metadata-document, MCP authorization 2025-11-25 and later). The app reads that document
 // to learn the client's name and where its sign-ins may go back to.
 //
-// - Only URLs on the hosts mcp.json lists are read (`clientHosts`): nothing a stranger names is ever fetched.
+// - Only the client IDs mcp.json lists are read (`clients`: whole URLs, or every document under a path): nothing a
+//   stranger names is ever fetched, and a document elsewhere on a listed host is no assistant.
 // - The fetch is plain: https, public addresses only (the same lookup as the mail's remote images), no redirects, a
 //   few seconds, 64 KB of JSON.
 // - Only public clients (no client secret): the sign-in is protected by PKCE and the redirect URI.
-// - A document is kept an hour; while its host cannot be reached, the one read before is used for a day.
+// - A document is kept an hour; while its host cannot be reached, the one read before is used for a day. One that
+//   could not be read or accepted is not asked for again for a minute.
 
 const FRESH_MS = 3_600_000;
 const STALE_MS = 86_400_000;
@@ -18,6 +20,7 @@ const FETCH_TIMEOUT_MS = 5_000;
 const DOCUMENT_MAX_BYTES = 64 * 1024;
 const CLIENT_ID_MAX = 512;
 const MAX_CACHED = 50;
+const FAILED_MS = 60_000;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export interface McpClient {
@@ -32,9 +35,10 @@ export interface McpClient {
 /** Reads a client metadata document: the parsed JSON, or null when it cannot be read. */
 export type ClientDocumentFetch = (url: URL) => Promise<unknown>;
 
-/** The client ID as a URL this server may read, or null: https on a listed host, a path, nothing else. */
-export function clientIdUrl(clientId: string, hosts: readonly string[]): URL | null {
-  if (clientId.length > CLIENT_ID_MAX) return null;
+/** The client ID as a URL this server may read, or null: https, a path, nothing else, and one of the listed (a whole URL, or under a path ending in "/"). */
+export function clientIdUrl(clientId: string, allowed: readonly string[]): URL | null {
+  // No query or fragment, not even an empty one ("…/client.json?" parses with an empty search and the same href).
+  if (clientId.length > CLIENT_ID_MAX || clientId.includes('?') || clientId.includes('#')) return null;
   let url: URL;
   try {
     url = new URL(clientId);
@@ -42,10 +46,11 @@ export function clientIdUrl(clientId: string, hosts: readonly string[]): URL | n
     return null;
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || url.search) return null;
-  if (url.pathname === '/' || url.pathname.split('/').some((s) => s === '.' || s === '..')) return null;
+  // No escapes at all: what a host makes of "%2e%2e" or "%2f" is its own business, and a listed path must stay a path.
+  if (url.pathname === '/' || clientId.includes('%') || url.pathname.slice(1).split('/').some((s) => s === '.' || s === '..' || s === '')) return null;
   // As written: a URL the parser had to change (case, escapes) is not the document's own name.
   if (url.href !== clientId) return null;
-  return hosts.includes(url.hostname) ? url : null;
+  return allowed.some((entry) => (entry.endsWith('/') ? clientId.startsWith(entry) && clientId.length > entry.length : clientId === entry)) ? url : null;
 }
 
 /** A redirect URI a public client may use: https anywhere, or http on this computer (RFC 8252). */
@@ -98,8 +103,9 @@ export function parseClientDocument(url: URL, raw: unknown): McpClient | null {
   const uris = doc.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || uris.some((u) => typeof u !== 'string' || u.length > 600 || !isUsableRedirect(u))) return null;
   // The name is the client's own claim: one line, shown beside the host that made it.
+  // (and without the characters that reorder or hide text: a name must read as it is written)
   // eslint-disable-next-line no-control-regex
-  const name = typeof doc.client_name === 'string' ? doc.client_name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '';
+  const name = typeof doc.client_name === 'string' ? doc.client_name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, 80) : '';
   return { clientId: url.href, host: url.hostname, name: name || url.hostname, redirectUris: uris as string[] };
 }
 
@@ -144,21 +150,25 @@ export const fetchClientDocument: ClientDocumentFetch = (url) =>
 export class ClientDirectory {
   private readonly cache = new Map<string, { client: McpClient; at: number }>();
   private readonly running = new Map<string, Promise<McpClient | null>>();
+  /** Client IDs whose document could not be read or accepted, and when: not asked for again for FAILED_MS. */
+  private readonly failed = new Map<string, number>();
   private readonly fetch: ClientDocumentFetch;
   private readonly now: () => number;
 
-  constructor(private readonly o: { hosts: readonly string[]; fetch?: ClientDocumentFetch; now?: () => number }) {
+  constructor(private readonly o: { clients: readonly string[]; fetch?: ClientDocumentFetch; now?: () => number }) {
     this.fetch = o.fetch ?? fetchClientDocument;
     this.now = o.now ?? Date.now;
   }
 
   /** The client of this ID, or null: not a URL on a listed host, or its document cannot be read or accepted. */
   async resolve(clientId: string): Promise<McpClient | null> {
-    const url = clientIdUrl(clientId, this.o.hosts);
+    const url = clientIdUrl(clientId, this.o.clients);
     if (!url) return null;
     const cached = this.cache.get(clientId);
     const now = this.now();
     if (cached && now - cached.at < FRESH_MS) return cached.client;
+    const failedAt = this.failed.get(clientId);
+    if (failedAt !== undefined && now - failedAt < FAILED_MS) return cached && now - cached.at < STALE_MS ? cached.client : null;
     const running = this.running.get(clientId);
     if (running) return running;
     const lookup = this.read(url, cached ?? null).finally(() => this.running.delete(clientId));
@@ -169,14 +179,23 @@ export class ClientDirectory {
   private async read(url: URL, cached: { client: McpClient; at: number } | null): Promise<McpClient | null> {
     const raw: unknown = await this.fetch(url).catch(() => null);
     const now = this.now();
+    const fail = () => {
+      if (this.failed.size >= MAX_CACHED) this.failed.clear();
+      this.failed.set(url.href, now);
+    };
     if (raw === null || raw === undefined) {
       // Its host cannot be reached now: the document read before, for a day.
+      fail();
       return cached && now - cached.at < STALE_MS ? cached.client : null;
     }
     const client = parseClientDocument(url, raw);
     // A document read and not accepted is never covered by an older one.
     this.cache.delete(url.href);
-    if (!client) return null;
+    if (!client) {
+      fail();
+      return null;
+    }
+    this.failed.delete(url.href);
     if (this.cache.size >= MAX_CACHED) {
       const oldest = this.cache.keys().next().value;
       if (oldest !== undefined) this.cache.delete(oldest);

@@ -3,10 +3,16 @@
 // a scope the member sees on the consent page. Nothing here names a token.
 
 /** In the order of the screens. */
-export const MCP_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'] as const;
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
-export const isMcpScope = (v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
+/**
+ * What mcp.json offers when it names no `scopes`. 会計 is not among them: the committee's books go to an assistant's
+ * service only where the file says so ("books:read" written out in `scopes`).
+ */
+export const DEFAULT_MCP_SCOPES: readonly McpScope[] = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'];
+
+export const isMcpScope =(v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
 
 /** What each scope lets the assistant do, as the consent page says it. */
 export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
@@ -14,6 +20,7 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'mail:draft': 'メールの下書きを作る・AI が作った下書きを書き直す（送信はできません）',
   'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
   'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
+  'books:read': '会計を読む（残高・予算と実績・取引・立替精算の状況。記帳や承認はできません）',
 };
 
 /** Why this member cannot connect an assistant. */
