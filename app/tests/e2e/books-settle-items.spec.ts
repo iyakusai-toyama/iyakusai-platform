@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 未収・未払の項目を片付ける (版 '2', P1-9, 2026-12-07), on the demo of the ledger demo (server: 'ledger') (SMM_DEMO_BOOKS_VERSION=2): 会計の
 // 確定 marks an item of 移行 清算済 from its line (the form opens under it, Esc closes it and gives the focus back), the
@@ -41,7 +41,7 @@ async function settleable(api: APIRequestContext): Promise<{ line: Line; kind: '
 async function openList(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-reports').click();
+  await openBooksSection(page, 'reports');
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
   await page.getByTestId('ledger-rep-view-open').click();
   await expect(page.getByTestId('ledger-rep-open-date')).toBeVisible();

@@ -1,10 +1,16 @@
 import { Fragment, useCallback, useMemo, useState, type FormEvent } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, DEFAULT_TAX_CLASS, normalSide, yen, type AccountInput, type AccountKind, type AccountView, type BooksMe, type BooksSettings, type BooksSummary, type OpeningRow, type SheetsStatus } from '../../../shared/books';
+import type { CashScreen } from '../../../shared/books-cash';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import type { BooksSection } from './BooksView';
+import { CashSettings } from './cash/CashSettings';
 import { failureOf, YearSelect } from './common';
+import { FeatureSwitches } from './FeatureSwitches';
 import { ReportOpenings } from './ledger/ReportOpenings';
+import { StatementRulesSection } from './statements/StatementRulesSection';
+import { BooksPageHeader } from './ui/BooksPageHeader';
 
 // 設定 (2026-11-05, 科目と設定 until 2026-12-11): the spreadsheet the books are copied to (its state, and a write now),
 // the settings that decide how claims and deposits are booked, the accounts (弥生's 勘定科目 and 補助科目, by the same
@@ -21,8 +27,58 @@ interface SettingsData {
 }
 
 type Pane = 'none' | 'settings' | 'new-account' | { account: AccountView } | 'openings';
+type SettingsCat = 'accounts' | 'rules' | 'fiscal' | 'external' | 'advanced';
 
-export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; summary: BooksSummary | null; onChanged: () => void }) {
+const SETTINGS_CATS: readonly { key: SettingsCat; label: string }[] = [
+  { key: 'accounts', label: '科目と口座' },
+  { key: 'rules', label: '記帳・照合ルール' },
+  { key: 'fiscal', label: '年度・期首残高' },
+  { key: 'external', label: '外部連携' },
+  { key: 'advanced', label: '高度な設定' },
+];
+
+function CashSettingsBlock({ year, onSaved }: { year: number; onSaved: () => void }) {
+  const [refresh, setRefresh] = useState(0);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return api<CashScreen>('GET', `/api/books/ledger/cash?fiscalYear=${year}`, undefined, signal);
+    },
+    [year, refresh],
+  );
+  const loader = useLoader(load);
+  if (!loader.data || !loader.data.me.canEdit) return null;
+  return (
+    <section className="books-report" aria-labelledby="cash-settings-head">
+      <CashSettings
+        key={loader.data.settings.version}
+        screen={loader.data}
+        onSaved={() => {
+          setRefresh((n) => n + 1);
+          onSaved();
+        }}
+      />
+    </section>
+  );
+}
+
+export function BooksSettingsSection({
+  me,
+  year,
+  onYear,
+  summary,
+  onChanged,
+  onSection,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  summary: BooksSummary | null;
+  onChanged: () => void;
+  onSection?: (s: BooksSection) => void;
+}) {
+  const [cat, setCat] = useState<SettingsCat>('accounts');
+  const [accQuery, setAccQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -64,6 +120,226 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
   };
 
   const titleOf = (id: string | null) => (id ? (data?.accounts.find((a) => a.id === id)?.title ?? '（見つからない科目）') : '未設定');
+  const isLedger = me.bookMode === 'ledger';
+  const features = me.features as Record<string, boolean> | undefined;
+  const statementsOn = features?.statements === true;
+  const cashOn = features?.cash === true;
+  const filteredAccounts = useMemo(() => {
+    if (!data) return [];
+    const q = accQuery.trim().toLowerCase();
+    if (!q) return data.accounts;
+    return data.accounts.filter((a) => `${a.title} ${a.name} ${a.sub} ${a.note ?? ''} ${a.accountNumber ?? ''}`.toLowerCase().includes(q));
+  }, [data, accQuery]);
+
+  const rulesBlock = data && (
+    <section className="books-report" aria-labelledby="settings-head">
+      <div className="books-report-head">
+        <h3 id="settings-head">記帳の決まり</h3>
+        {me.canEdit && pane !== 'settings' && (
+          <button type="button" className="secondary" onClick={() => open('settings')} data-testid="settings-edit">
+            編集
+          </button>
+        )}
+      </div>
+      <p className="hint" data-testid="settings-what">
+        アプリが自分で帳簿に記帳するときに使う科目と口座です。「立替金の科目」は立替精算を承認したとき、「入金確認の入金先」と「◯◯からの入金」は請求の入金を帳簿に入れるときに使います。
+      </p>
+      {pane === 'settings' ? (
+        <SettingsForm data={data} onCancel={() => setPane('none')} onSaved={() => reload('設定を保存しました。')} />
+      ) : (
+        <dl className="pay-facts">
+          <dt>年度の始まり</dt>
+          <dd>{data.settings.fiscalStartMonth}月</dd>
+          <dt>立替金の科目</dt>
+          <dd>
+            {titleOf(data.settings.claimAccountId)}
+            {!data.settings.claimAccountId && <span className="books-over">（決めるまで立替精算を承認できません）</span>}
+          </dd>
+          <dt>入金確認の入金先</dt>
+          <dd>{titleOf(data.settings.depositMoneyAccountId)}</dd>
+          {data.orgKinds.map((k) => (
+            <div key={k.key} className="books-fact-pair">
+              <dt>{k.label}からの入金</dt>
+              <dd>{titleOf(data.settings.depositAccountByKind[k.key] ?? null)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+
+  const accountsBlock = data && (
+    <section className="books-report" aria-labelledby="accounts-head">
+      <div className="books-report-head">
+        <h3 id="accounts-head">科目（{filteredAccounts.length}）</h3>
+        {me.canEdit && (
+          <div className="actions">
+            <button type="button" onClick={() => open('new-account')} data-testid="account-new">
+              ＋ 科目を追加
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void addDefaults()}>
+              弥生の一般的な科目を追加
+            </button>
+          </div>
+        )}
+      </div>
+      {isLedger && (
+        <div style={{ marginBottom: 8 }}>
+          <label htmlFor="settings-acc-search" className="sr-only">
+            科目を検索
+          </label>
+          <input
+            id="settings-acc-search"
+            type="search"
+            className="list-search"
+            value={accQuery}
+            onChange={(e) => setAccQuery(e.target.value)}
+            placeholder="科目名・説明・口座番号で検索"
+            data-testid="settings-acc-search"
+          />
+        </div>
+      )}
+      <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください。説明（何に使う科目か・例）は、記帳と立替精算の申請で科目を選んだときに出ます。</p>
+      {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を追加しました。`)} />}
+      {filteredAccounts.length === 0 ? (
+        <div className="list-empty">
+          <p>{data.accounts.length === 0 ? '科目がまだありません。' : '条件に一致する科目はありません。'}</p>
+          {data.accounts.length === 0 && me.canEdit && <p className="hint">「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま登録されます。</p>}
+        </div>
+      ) : (
+        ACCOUNT_KINDS.map((kind) => {
+          const items = filteredAccounts.filter((a) => a.kind === kind);
+          if (items.length === 0) return null;
+          return (
+            <table key={kind} className="books-table books-accounts">
+              <caption>{ACCOUNT_KIND_LABELS[kind]}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">科目</th>
+                  <th scope="col">区分</th>
+                  <th scope="col">税区分</th>
+                  <th scope="col">
+                    <span className="sr-only">操作</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((a) => {
+                  const editing = typeof pane === 'object' && pane.account.id === a.id;
+                  return (
+                    <Fragment key={a.id}>
+                      <tr className={a.active ? '' : 'books-inactive'}>
+                        <th scope="row">
+                          {a.title}
+                          {a.label && (
+                            <span className="hint">
+                              （弥生: {a.name}
+                              {a.sub ? ` / ${a.sub}` : ''}）
+                            </span>
+                          )}
+                          {a.money && <span className="pay-badge">口座</span>}
+                          {!a.active && <span className="pay-badge">無効</span>}
+                          {a.note && (
+                            <span className="hint books-account-note" data-testid="account-note">
+                              {a.note}
+                            </span>
+                          )}
+                        </th>
+                        <td>{a.group}</td>
+                        <td>{a.taxClass}</td>
+                        <td>
+                          {me.canEdit && !editing && (
+                            <button type="button" className="link-button pay-link" onClick={() => open({ account: a })} aria-label={`${a.title}を編集`}>
+                              編集
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {editing && (
+                        <tr className="books-edit-row">
+                          <td colSpan={4}>
+                            <AccountForm key={a.id} editing={a} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を変更しました。`)} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          );
+        })
+      )}
+    </section>
+  );
+
+  if (isLedger) {
+    return (
+      <div className="pay-view" data-testid="books-settings">
+        <BooksPageHeader
+          title="会計設定"
+          purpose="科目・ルール・期首残高・外部連携をカテゴリ別に管理します"
+          help={[
+            'よく触る「科目と口座」「記帳・照合ルール」と、年初の「年度・期首残高」、普段触らない「高度な設定」を分けています。',
+            '毎月の締め作業は「月次締め」画面で行います。',
+          ]}
+        />
+        {notice && (
+          <p className="status ok" role="status">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="status error" role="alert">
+            {error}
+          </p>
+        )}
+        <LoadStatus loader={loader} what="設定" />
+        <div className="books-v2-settings-grid">
+          <nav className="books-v2-settings-menu" aria-label="会計設定のカテゴリ">
+            {SETTINGS_CATS.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                className="books-v2-settings-btn"
+                aria-current={cat === c.key ? 'true' : undefined}
+                onClick={() => setCat(c.key)}
+                data-testid={`books-settings-cat-${c.key}`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </nav>
+          <div className="books-v2-surface">
+            {cat === 'accounts' && accountsBlock}
+            {cat === 'rules' && (
+              <>
+                {rulesBlock}
+                {statementsOn && <StatementRulesSection me={me} />}
+                {cashOn && <CashSettingsBlock year={year} onSaved={onChanged} />}
+              </>
+            )}
+            {cat === 'fiscal' && (
+              <>
+                {onSection && (
+                  <p className="hint" style={{ marginTop: 0 }}>
+                    毎月の締め実行・役員会レポート出力は{' '}
+                    <button type="button" className="link-button pay-link" onClick={() => onSection('month-close')}>
+                      月次締め画面 ›
+                    </button>{' '}
+                    で行います。
+                  </p>
+                )}
+                <ReportOpenings me={me} year={year} onChanged={onChanged} />
+              </>
+            )}
+            {cat === 'external' && <SheetsPanel canEdit={me.canEdit} initial={summary?.sheets ?? null} />}
+            {cat === 'advanced' && <FeatureSwitches me={me} onChanged={onChanged} />}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="pay-view" data-testid="books-settings">
@@ -87,141 +363,22 @@ export function BooksSettingsSection({ me, year, onYear, summary, onChanged }: {
       <LoadStatus loader={loader} what="設定" />
       {data && (
         <>
-          <section className="books-report" aria-labelledby="settings-head">
+          {rulesBlock}
+          <section className="books-report" aria-labelledby="openings-head">
             <div className="books-report-head">
-              <h3 id="settings-head">記帳の決まり</h3>
-              {me.canEdit && pane !== 'settings' && (
-                <button type="button" className="secondary" onClick={() => open('settings')} data-testid="settings-edit">
-                  編集
-                </button>
-              )}
-            </div>
-            {/* What the rules are used for (2026-12-13, 委員長「ぱっと見でわかりづらい」): the app books with them by itself. */}
-            <p className="hint" data-testid="settings-what">
-              アプリが自分で帳簿に記帳するときに使う科目と口座です。「立替金の科目」は立替精算を承認したとき、「入金確認の入金先」と「◯◯からの入金」は請求の入金を帳簿に入れるとき（入金から記帳・口座の明細の照合）に使います。
-            </p>
-            {pane === 'settings' ? (
-              <SettingsForm data={data} onCancel={() => setPane('none')} onSaved={() => reload('設定を保存しました。')} />
-            ) : (
-              <dl className="pay-facts">
-                <dt>年度の始まり</dt>
-                <dd>{data.settings.fiscalStartMonth}月</dd>
-                <dt>立替金の科目</dt>
-                <dd>
-                  {titleOf(data.settings.claimAccountId)}
-                  {!data.settings.claimAccountId && <span className="books-over">（決めるまで立替精算を承認できません）</span>}
-                </dd>
-                <dt>入金確認の入金先</dt>
-                <dd>{titleOf(data.settings.depositMoneyAccountId)}</dd>
-                {data.orgKinds.map((k) => (
-                  <div key={k.key} className="books-fact-pair">
-                    <dt>{k.label}からの入金</dt>
-                    <dd>{titleOf(data.settings.depositAccountByKind[k.key] ?? null)}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </section>
-          {me.bookMode === 'ledger' ? (
-            <ReportOpenings me={me} year={year} onChanged={onChanged} />
-          ) : (
-            <section className="books-report" aria-labelledby="openings-head">
-              <div className="books-report-head">
-                <h3 id="openings-head">期首残高</h3>
-                <div className="actions">
-                  <YearSelect year={year} onChange={onYear} />
-                  {me.canEdit && pane !== 'openings' && (
-                    <button type="button" className="secondary" onClick={() => open('openings')} data-testid="openings-edit">
-                      編集
-                    </button>
-                  )}
-                </div>
-              </div>
-              <Openings key={`${year}:${refresh}`} year={year} accounts={data.accounts} editing={pane === 'openings'} onCancel={() => setPane('none')} onSaved={() => reload(`${year}年度の期首残高を保存しました。`)} />
-            </section>
-          )}
-          <section className="books-report" aria-labelledby="accounts-head">
-            <div className="books-report-head">
-              <h3 id="accounts-head">科目（{data.accounts.length}）</h3>
-              {me.canEdit && (
-                <div className="actions">
-                  <button type="button" className="secondary" onClick={() => open('new-account')} data-testid="account-new">
-                    科目を追加
+              <h3 id="openings-head">期首残高</h3>
+              <div className="actions">
+                <YearSelect year={year} onChange={onYear} />
+                {me.canEdit && pane !== 'openings' && (
+                  <button type="button" className="secondary" onClick={() => open('openings')} data-testid="openings-edit">
+                    編集
                   </button>
-                  <button type="button" className="secondary" disabled={busy} onClick={() => void addDefaults()}>
-                    弥生の一般的な科目をまとめて追加
-                  </button>
-                </div>
-              )}
-            </div>
-            <p className="hint">名前は弥生会計の勘定科目・補助科目と一字一句同じにしてください。説明（何に使う科目か・例）は、記帳と立替精算の申請で科目を選んだときに出ます。</p>
-            {pane === 'new-account' && <AccountForm editing={null} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を追加しました。`)} />}
-            {data.accounts.length === 0 ? (
-              <div className="list-empty">
-                <p>科目がまだありません。</p>
-                {me.canEdit && <p className="hint">「弥生会計連携」の画面で弥生の期首残高・仕訳を取り込むと、弥生の科目がそのまま登録されます。</p>}
+                )}
               </div>
-            ) : (
-              ACCOUNT_KINDS.map((kind) => {
-                const items = data.accounts.filter((a) => a.kind === kind);
-                if (items.length === 0) return null;
-                return (
-                  <table key={kind} className="books-table books-accounts">
-                    <caption>{ACCOUNT_KIND_LABELS[kind]}</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">科目</th>
-                        <th scope="col">区分</th>
-                        <th scope="col">税区分</th>
-                        <th scope="col">
-                          <span className="sr-only">操作</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((a) => {
-                        const editing = typeof pane === 'object' && pane.account.id === a.id;
-                        return (
-                          <Fragment key={a.id}>
-                            <tr className={a.active ? '' : 'books-inactive'}>
-                              <th scope="row">
-                                {a.title}
-                                {a.label && <span className="hint">（弥生: {a.name}{a.sub ? ` / ${a.sub}` : ''}）</span>}
-                                {a.money && <span className="pay-badge">口座</span>}
-                                {!a.active && <span className="pay-badge">無効</span>}
-                                {a.note && (
-                                  <span className="hint books-account-note" data-testid="account-note">
-                                    {a.note}
-                                  </span>
-                                )}
-                              </th>
-                              <td>{a.group}</td>
-                              <td>{a.taxClass}</td>
-                              <td>
-                                {me.canEdit && !editing && (
-                                  <button type="button" className="link-button pay-link" onClick={() => open({ account: a })} aria-label={`${a.title}を編集`}>
-                                    編集
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                            {/* The form opens under its own row: the list is long, a form at its top would be out of sight. */}
-                            {editing && (
-                              <tr className="books-edit-row">
-                                <td colSpan={4}>
-                                  <AccountForm key={a.id} editing={a} onCancel={() => setPane('none')} onSaved={(title) => reload(`科目「${title}」を変更しました。`)} />
-                                </td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                );
-              })
-            )}
+            </div>
+            <Openings key={`${year}:${refresh}`} year={year} accounts={data.accounts} editing={pane === 'openings'} onCancel={() => setPane('none')} onSaved={() => reload(`${year}年度の期首残高を保存しました。`)} />
           </section>
+          {accountsBlock}
         </>
       )}
     </div>

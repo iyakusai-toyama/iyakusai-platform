@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 残高と予算 after the switch to the single-entry book (版 '2', P1-5): the demo on the ledger demo (server: 'ledger') (SMM_DEMO_BOOKS_VERSION=2,
 // synthetic rows of ledger/demo.ts). The balances, the budget, the cash book (and its paper sheet), 未収・未払, the
@@ -13,15 +13,16 @@ test.use({ server: 'ledger' });
 async function openReports(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-reports').click();
+  await openBooksSection(page, 'reports');
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
 }
 
-/** 期首と締め: a part of 設定 since 2026-12-11 (a view of 残高と予算 before). */
+/** 期首と締め: a part of 会計設定 › 年度・期首残高. */
 async function openOpenings(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-settings').click();
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-fiscal').click();
   await expect(page.getByTestId('ledger-rep-openings')).toBeVisible();
 }
 
@@ -63,7 +64,8 @@ test('版 2 の残高と予算: balances, budget, the cash book with its paper s
   // No 借方・貸方 anywhere in the section.
   await expect(page.getByTestId('ledger-reports')).not.toContainText(/借方|貸方/);
 
-  // 出納帳: the bank account's book, its last balance the balance of the same day above.
+  // 出納帳: under 書類・帳票出力 hub, its last balance the balance of the same day above.
+  await page.getByTestId('ledger-rep-view-docs').click();
   await page.getByTestId('ledger-rep-view-cashbook').click();
   const bank = report.balances.find((b: { title: string }) => b.title === '普通預金');
   await page.getByTestId('ledger-rep-cashbook-account').selectOption(bank.accountId);
@@ -101,7 +103,8 @@ test('版 2 の残高と予算: balances, budget, the cash book with its paper s
   for (const r of open.payable as { counterparty: string }[]) await expect(page.getByTestId('ledger-rep-open-payable')).toContainText(r.counterparty);
   expect(open.receivable.length + open.payable.length).toBeGreaterThan(0);
 
-  // 貸借対照表 and the year's check.
+  // 貸借対照表 and the year's check (under 書類・帳票出力 hub).
+  await page.getByTestId('ledger-rep-view-docs').click();
   await page.getByTestId('ledger-rep-view-sheet').click();
   const bs = await (await page.request.get(`/api/books/ledger/balance-sheet?fiscalYear=${year}`)).json();
   await expect(page.getByTestId('ledger-rep-net')).toContainText(money(bs.netYen));
@@ -140,7 +143,8 @@ test('版 2 の残高と予算: 会計を見る reads without the buttons that c
   await expect(page.getByTestId('ledger-rep-balances')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-budget-edit')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-view-openings')).toHaveCount(0);
-  await page.getByTestId('books-section-settings').click();
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-fiscal').click();
   await expect(page.locator('[data-testid^="ledger-rep-opening-ac_"]').first()).toBeVisible();
   await expect(page.getByTestId('ledger-rep-opening-edit')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-closed-edit')).toHaveCount(0);
@@ -161,6 +165,7 @@ test.describe('on a phone (375px, touch)', () => {
     expect(await smallControls(page)).toEqual([]);
     await page.getByTestId('ledger-rep-budget-form').getByRole('button', { name: 'キャンセル' }).click();
 
+    await page.getByTestId('ledger-rep-view-docs').click();
     await page.getByTestId('ledger-rep-view-cashbook').click();
     await expect(page.getByTestId('ledger-rep-cashbook-row').first()).toBeVisible();
     await noSideScroll(page, '出納帳');
@@ -170,12 +175,14 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(page.getByTestId('ledger-rep-open-date')).toBeVisible();
     await noSideScroll(page, '未収・未払');
 
+    await page.getByTestId('ledger-rep-view-docs').click();
     await page.getByTestId('ledger-rep-view-sheet').click();
     await expect(page.getByTestId('ledger-rep-check-result')).toBeVisible();
     await noSideScroll(page, '貸借対照表');
 
-    // 期首と締め, in 設定.
-    await page.getByTestId('books-section-settings').click();
+    // 期首と締め, in 会計設定 › 年度・期首残高.
+    await openBooksSection(page, 'settings');
+    await page.getByTestId('books-settings-cat-fiscal').click();
     const first = page.locator('[data-testid^="ledger-rep-opening-ac_"]').first();
     await first.getByTestId('ledger-rep-opening-edit').click();
     await first.getByTestId('ledger-rep-opening-save').click(); // no reason: the error is shown under the field

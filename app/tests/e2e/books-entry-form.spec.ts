@@ -1,5 +1,5 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 記帳のフォームを短く (R5) と 科目の説明 (R12) of 会計の使いやすさ見直し (2026-12-11), on the ledger demo (server: 'ledger', 版 '2'):
 // the kind is one row of small choices chosen with the keyboard too; the day and the amount share a row on a PC; a
@@ -50,7 +50,7 @@ async function writeNote(editor: APIRequestContext, name: string, note: string) 
 async function openLedger(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-ledger').click();
+  await openBooksSection(page, 'ledger');
   await expect(page.getByTestId('ledger-tx')).toBeVisible();
 }
 

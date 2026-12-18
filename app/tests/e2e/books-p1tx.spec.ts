@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 帳簿・記帳 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04), on the demo of the ledger demo (server: 'ledger')
 // (SMM_DEMO_BOOKS_VERSION=2, playwright.config.ts): the year's transactions are listed, an entry made by hand appears in
@@ -22,7 +22,7 @@ async function as(playwright: { request: { newContext: (o: { baseURL: string }) 
 async function openLedger(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-ledger').click();
+  await openBooksSection(page, 'ledger');
   await expect(page.getByTestId('ledger-tx')).toBeVisible();
 }
 

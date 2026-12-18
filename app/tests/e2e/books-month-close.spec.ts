@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { monthLabel, monthOf, monthRange, nextMonth, type MonthCloseTarget, type MonthCloseView } from '../../src/shared/books-month-close.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 月の締め (第 3 弾 R8, 担当 D) on the demo after the switch to the single-entry book (版 '2', server: 'ledger'): 今月の
 // 締め on やること while the switch 'month-close' is on, the month closed with its button (会計の確定), the sheet for
@@ -118,10 +118,12 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close')).toHaveCount(0);
     expect(asked).toEqual([]);
 
-    // On (設定 › 機能の切り替え): the block after what waits, with the book's first month.
+    // On (設定 › 高度な設定): the 1-line bar appears on ホーム and leads to the standalone 月次締め screen.
     await setSwitch(editor, 'month-close', true);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.reload();
+    await expect(page.getByTestId('books-home-month-close')).toBeVisible();
+    await openBooksSection(page, 'month-close');
     const block = page.getByTestId('books-close');
     await expect(block).toBeVisible();
     await expect(page.getByTestId('books-close-month')).toHaveText(t.label);
@@ -177,6 +179,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
 
     // 会計を見る: the block and the sheet, not the buttons.
     await openTodo(page, 'u-viewer-b');
+    await openBooksSection(page, 'month-close');
     await expect(page.getByTestId('books-close')).toBeVisible();
     await expect(page.getByTestId('books-close-submit')).toHaveCount(0);
     await expect(page.getByTestId('books-close')).toContainText('締めるのは「会計の確定」の権限がある人です。');
@@ -186,6 +189,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
 
     // Taken back with a reason: the 締めの日 where the close found it (none).
     await openTodo(page, 'u-editor-c');
+    await openBooksSection(page, 'month-close');
     await page.getByTestId('books-close-reopen').click();
     await page.getByTestId('books-close-reopen-submit').click();
     await expect(page.getByTestId('books-close-error')).toContainText('解除する理由を書いてください');
@@ -226,6 +230,7 @@ test.describe('on a phone (375px, touch)', () => {
     const editor = await as(playwright, baseURL!, 'u-editor-c');
     await withBook(editor, { 'month-close': true, filebox: true }, async (t) => {
       await openTodo(page, 'u-editor-c');
+      await openBooksSection(page, 'month-close');
       const block = page.getByTestId('books-close');
       await expect(block).toBeVisible();
       await expect(page.getByTestId('books-close-filebox')).toHaveAttribute('data-state', 'ok');

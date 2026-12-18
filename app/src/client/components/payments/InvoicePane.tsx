@@ -3,6 +3,7 @@ import { CANDIDATE_MIN_SCORE, yen, type ConfirmResponse, type DepositCandidate, 
 import { api, fmtDate } from '../../api';
 import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf } from './common';
 import { InvoiceForm } from './InvoiceForm';
+import { InvoiceSettleIntegrated, type IntegratedBooksOptions } from './InvoiceSettleIntegrated';
 
 // One invoice: what was asked and what came in, the deposits that may be its payment (best first, chosen with a tap
 // on the whole row), and 確定 at the foot of the list (it stays in view while choosing). A shortfall is closed only
@@ -21,7 +22,19 @@ const ORG_RESULT: Record<ConfirmResponse['org'], string> = {
   failed: '団体の状態は変えられませんでした。団体の画面で状態を確認してください。',
 };
 
-export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: string; canConfirm: boolean; onChanged: () => void; onOpenDeposit: (id: string) => void }) {
+export function InvoicePane({
+  id,
+  canConfirm,
+  onChanged,
+  onOpenDeposit,
+  integratedBooks,
+}: {
+  id: string;
+  canConfirm: boolean;
+  onChanged: () => void;
+  onOpenDeposit: (id: string) => void;
+  integratedBooks?: IntegratedBooksOptions;
+}) {
   const [detail, setDetail] = useState<InvoiceDetailResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -304,7 +317,23 @@ export function InvoicePane({ id, canConfirm, onChanged, onOpenDeposit }: { id: 
         </section>
       )}
 
-      {open && canConfirm && (
+      {open && canConfirm && integratedBooks?.canConfirmBooks && (
+        <InvoiceSettleIntegrated
+          invoiceId={inv.id}
+          invoiceVersion={inv.version}
+          invoiceNumber={inv.number}
+          remainingYen={Math.max(0, inv.amountYen - inv.paidYen)}
+          orgName={inv.orgName}
+          statementsOn={integratedBooks.statementsOn}
+          onDone={(text) => {
+            setReloadKey((n) => n + 1);
+            onChanged();
+            setMessage({ text, tone: 'ok', near: 'top' });
+          }}
+        />
+      )}
+
+      {open && canConfirm && !integratedBooks?.statementsOn && (
         <section className="pay-section" aria-labelledby="pay-candidates-title">
           <h3 id="pay-candidates-title">この請求の入金を選ぶ</h3>
           {detail.candidates.length === 0 ? (

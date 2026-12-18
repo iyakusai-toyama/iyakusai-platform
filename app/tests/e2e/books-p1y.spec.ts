@@ -1,6 +1,6 @@
 import type { APIRequestContext, Download, Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 弥生 after the switch to the single-entry book (版 '2', 担当 P1y-4, 2026-12-04), on the demo of the ledger demo (server: 'ledger')
 // (SMM_DEMO_BOOKS_VERSION=2, playwright.config.ts). The preview says how many 弥生 journals, which transaction goes in
@@ -103,7 +103,7 @@ async function bookApi(api: APIRequestContext) {
 async function openYayoi(page: Page) {
   await loginAs(page, EDITOR);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-yayoi').click();
+  await openBooksSection(page, 'yayoi');
   await expect(page.getByTestId('yayoi-ledger')).toBeVisible();
   await expect(page.getByTestId('yayoi-ledger-summary')).toBeVisible();
 }
@@ -204,7 +204,7 @@ test('版 2 の弥生: preview, a bridge chosen, the export saved, and 弥生で
     await openYayoi(page);
     // The single-entry book's screen, not the journals' one.
     await expect(page.getByTestId('books-yayoi')).toHaveCount(0);
-    await expect(page.getByTestId('yayoi-import-file')).toBeVisible();
+    await expect(page.getByTestId('yayoi-tab-import')).toBeVisible();
     // The count on the switch is the server's (the journals to write and the list to fix).
     const before = await book.plan();
     const summary = (await (await api.get(`/api/books/summary?fiscalYear=${y}`)).json()).sectionCounts.yayoi as number;
@@ -324,6 +324,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
   let imported = false;
   try {
     await openYayoi(page);
+    await page.getByTestId('yayoi-tab-import').click();
     // The first preview fails (the server, made up here once): said, and read again from the same file.
     let failed = false;
     const failOnce = async (route: import('@playwright/test').Route) => {
@@ -506,6 +507,7 @@ test('a file written to 弥生, read back, imports nothing: only 弥生’s keys
     const NAME = `p1y-e2e-back-${RUN}.csv`;
 
     await openYayoi(page);
+    await page.getByTestId('yayoi-tab-import').click();
     await chooseFile(page, 'yayoi-import-file', NAME, bytes);
     await expect(page.getByTestId('yayoi-import-summary')).toContainText(`の仕訳 ${count} 件`);
     await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 0 件');
@@ -609,6 +611,7 @@ test.describe('on a phone (375px, touch)', () => {
     ]);
     try {
       await openYayoi(page);
+      await page.getByTestId('yayoi-tab-import').tap();
       await chooseFile(page, 'yayoi-import-file', NAME, file);
       await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 4 件');
       await expect(line(page, 2)).toHaveAttribute('data-action', 'mismatch');
@@ -645,6 +648,7 @@ test.describe('on a phone (375px, touch)', () => {
       await fits(page, 'the imports made');
 
       // 弥生's opening balances: compared with the demo's (普通預金 800,000円・現金 20,000円 at its start), not imported.
+      await page.getByTestId('yayoi-tab-openings').tap();
       await chooseFile(page, 'yayoi-openings-file', `p1y-e2e-openings-${RUN}.csv`, shiftJis(`${y}/01/01,普通預金,借方,,,800000\r\n${y}/01/01,現金,借方,,,21000\r\n${y}/01/01,立替金,貸方,,,1500\r\n`));
       await expect(page.getByTestId('yayoi-openings-summary')).toContainText('残高が違う口座が 1 件あります');
       await expect(page.locator('[data-testid="yayoi-openings-row"][data-account="現金"]')).toContainText('差 +1,000円（違います）');

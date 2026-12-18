@@ -58,6 +58,19 @@ export async function openTab(page: Page, key: string): Promise<void> {
   await page.getByTestId(`nav-${key}`).click();
 }
 
+/**
+ * Opens a section inside 会計. On narrow screens (or when the left sidenav is collapsed), opens the menu drawer first.
+ */
+export async function openBooksSection(page: Page, key: string): Promise<void> {
+  const link = page.getByTestId(`books-section-${key}`);
+  const opener = page.getByTestId('books-mobile-menu-open');
+  await expect(link.or(opener)).toBeVisible();
+  if (!(await link.isVisible())) {
+    await opener.click();
+  }
+  await link.click();
+}
+
 /** The row of tabs as shown: each tab's name. */
 export async function tabRow(page: Page): Promise<string[]> {
   return page.locator('.global-nav > ul > li').evaluateAll((items) =>

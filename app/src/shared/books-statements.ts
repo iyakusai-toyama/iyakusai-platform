@@ -519,3 +519,35 @@ export interface StatementRuleView extends StatementRuleInput {
 export interface StatementRulesResponse {
   rules: StatementRuleView[];
 }
+
+/** GET /api/books/ledger/statements/open-invoices: open/partial invoices selectable from a bank line drawer (v2). */
+export interface StatementOpenInvoice {
+  invoiceId: string;
+  invoiceVersion: number;
+  number: string;
+  orgName: string;
+  amountYen: number;
+  paidYen: number;
+  remainingYen: number;
+  dueOn: string | null;
+  categoryId: string | null;
+}
+
+export interface StatementOpenInvoicesResponse {
+  invoices: StatementOpenInvoice[];
+}
+
+/** GET /api/books/ledger/statements/open-deposits: open incoming bank statement lines selectable from an invoice drawer (v2). */
+export interface StatementOpenDeposit {
+  lineId: string;
+  version: number;
+  accountId: string;
+  accountName: string;
+  date: string;
+  description: string;
+  amountYen: number;
+}
+
+export interface StatementOpenDepositsResponse {
+  deposits: StatementOpenDeposit[];
+}

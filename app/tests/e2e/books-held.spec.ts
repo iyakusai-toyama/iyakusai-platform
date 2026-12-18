@@ -57,6 +57,7 @@ test('found money comes in as 預り金: no 発生日 asked, the 収支 does not
   expect((sheet.byHeld as { accountId: string; balanceYen: number }[]).find((r) => r.accountId === account.id)?.balanceYen).toBe(2_400);
 
   await page.getByTestId('books-section-reports').click();
+  await page.getByTestId('ledger-rep-view-docs').click();
   await page.getByTestId('ledger-rep-view-sheet').click();
   await expect(page.getByTestId('ledger-rep-held')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-sheet-table')).toContainText(account.title);

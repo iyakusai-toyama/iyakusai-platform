@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { bookYear, daysOf } from './books-year.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 口座 › 銀行の明細 A-2b (2026-12-12): how many presses a statement just imported over the past takes, most of its lines
 // being transactions the book already has (並走中): 100 lines of this run — 90 of a transaction of the same day and
@@ -180,7 +180,7 @@ test.describe('on a phone', () => {
   test('the statement with the new candidates stays read only and fits the width', async ({ page }) => {
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await page.getByTestId('books-section-accounts').click();
+    await openBooksSection(page, 'accounts');
     await expect(page.getByTestId('stmt-row').first()).toBeVisible();
     await expect(page.getByTestId('stmt-bulk-match')).toBeHidden();
     await expect(page.getByTestId('stmt-row-match').first()).toBeHidden();

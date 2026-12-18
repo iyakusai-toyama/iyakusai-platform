@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { bookYear, daysOf } from './books-year.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 設定 › 明細のルール (A-4b, 2026-12-12; 委員長の決定 Q4「候補に出すだけ」): a rule added in 設定 makes a line of its 摘要
 // show 「ルール」 and what 登録 would write on its row, and nothing is written until a person presses 登録; 「次から同じ
@@ -87,8 +87,9 @@ test('PC: a rule added in 設定 shows on its line, and writes nothing until 登
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
 
-  // 設定 › 明細のルール: added with its name, note, the words of the 摘要 and what it offers.
-  await page.getByTestId('books-section-settings').click();
+  // 会計設定 › 記帳・照合ルール: added with its name, note, the words of the 摘要 and what it offers.
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-rules').click();
   const rules = page.getByTestId('stmt-rules');
   await expect(rules).toBeVisible();
   await rules.getByTestId('stmt-rule-new').click();
@@ -127,7 +128,8 @@ test('PC: a rule added in 設定 shows on its line, and writes nothing until 登
   await shot(page, 'a4b-e2e-pc-3-make-rule');
   await pane.getByTestId('tx-submit').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('明細のルールに追加しました');
-  await page.getByTestId('books-section-settings').click();
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-rules').click();
   const fromLine = page.getByTestId('stmt-rule').filter({ hasText: `ゴウセイブング${RUN}` });
   await expect(fromLine).toContainText(`出金の行で、摘要が「ゴウセイブング${RUN}」と同じ（すべての口座）`);
   await expect(fromLine).toContainText('候補：消耗品費');
@@ -147,7 +149,8 @@ test.describe('on a phone', () => {
     await editor.dispose();
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await page.getByTestId('books-section-settings').click();
+    await openBooksSection(page, 'settings');
+    await page.getByTestId('books-settings-cat-rules').click();
     const rule = page.getByTestId('stmt-rule').filter({ hasText: `合成の家賃${RUN}` });
     await expect(rule).toBeVisible();
     expect((await page.getByTestId('stmt-rule-new').boundingBox())!.height).toBeGreaterThanOrEqual(44);

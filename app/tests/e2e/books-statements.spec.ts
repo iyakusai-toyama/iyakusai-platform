@@ -1,5 +1,5 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 import { bookYear, daysOf } from './books-year.js';
 
 // 口座 › 銀行の明細 (A-3, 2026-12-12, 見直し_v1 §5.3 (a)): on a PC, a statement imported from a CSV (the shape of GMO's
@@ -146,6 +146,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
   await pane.getByTestId('tx-counterparty').fill('');
   await pane.getByTestId('tx-category').selectOption({ label: '消耗品費' });
+  await pane.getByTestId('stmt-pane-tab-match').click();
   await pane.getByTestId('stmt-cands').getByTestId('stmt-cand').filter({ hasText: '前例' }).getByTestId('stmt-cand-fill').click();
   await expect(pane.getByTestId('tx-offered')).toHaveText('前例から相手先を入力しました。');
   await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
@@ -214,6 +215,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   const lines = await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=open`)).json();
   const fee = (lines.lines as { id: string; version: number; date: string; description: string }[]).find((l) => l.date === day('11-02') && l.description === `テスウリョウ${RUN}`)!;
   expect((await editor.post('/api/books/ledger/statements/exclude', { data: { lines: [{ id: fee.id, expectedVersion: fee.version }], note: 'ほかの人が先に' } })).ok()).toBe(true);
+  await page.getByTestId('stmt-pane-tab-other').click();
   await page.getByTestId('stmt-mark-yayoi').click();
   await expect(page.getByTestId('stmt-error')).toContainText('最新の内容を読み込みました');
   await expect(on(page, day('11-02'))).toHaveCount(0);
@@ -221,7 +223,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   // やること: 未処理の明細, and its link opens 口座 at the statement.
   await page.getByTestId('books-section-todo').click();
   const todo = page.getByTestId('books-todo-statements');
-  await expect(todo).toContainText('未処理の明細');
+  await expect(todo).toContainText('未処理の銀行明細');
   await todo.click();
   await expect(page.getByTestId('stmt')).toBeVisible();
   await noSidewaysScroll(page);
@@ -234,7 +236,7 @@ test.describe('on a phone', () => {
   test('the statement is read only, fits the width, and its tabs and rows are large enough to tap', async ({ page }) => {
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await page.getByTestId('books-section-accounts').click();
+    await openBooksSection(page, 'accounts');
     await expect(page.getByTestId('stmt')).toBeVisible();
     await expect(page.getByTestId('stmt-row').first()).toBeVisible();
     // Dealt with on a PC: no import, no checkboxes, no buttons on the rows.

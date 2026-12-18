@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { LedgerGeneral, LedgerJournal } from '../../src/shared/books-double-entry.js';
 import type { LedgerCashbook } from '../../src/shared/books-ledger-reports.js';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 仕訳帳・総勘定元帳 and the 出納帳's CSV file (2026-12-12) on the demo after the switch to the single-entry book
 // (版 '2', server: 'ledger'). The two views are in レポート only while the switch 'double-entry' is on; each shows what
@@ -49,8 +49,9 @@ async function withSwitch(editor: APIRequestContext, run: () => Promise<void>) {
 async function openReports(page: Page, persona = VIEWER) {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await page.getByTestId('books-section-reports').click();
+  await openBooksSection(page, 'reports');
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
+  await page.getByTestId('ledger-rep-view-docs').click();
 }
 
 async function noSideScroll(page: Page, where: string) {
@@ -168,6 +169,7 @@ test('仕訳帳・総勘定元帳: hidden while the switch is off; shown, printe
     await expect(page.getByTestId('ledger-rep-journal-total')).toHaveText(money(part.totalYen));
 
     // 総勘定元帳: the list of the accounts, the sums of both sides, the check against the book.
+    await page.getByTestId('ledger-rep-doc-back').click();
     await page.getByTestId('ledger-rep-view-general').click();
     await expect(page.getByTestId('ledger-rep-general-list-row')).toHaveCount(general.accounts.length);
     await expect(page.getByTestId('ledger-rep-general-debit')).toHaveText(money(general.debitYen));
@@ -218,6 +220,7 @@ test('仕訳帳・総勘定元帳: hidden while the switch is off; shown, printe
     await expect(page.getByTestId('ledger-rep-general-list')).toBeVisible();
 
     // 出納帳's CSV file: 前の残高, then every row.
+    await page.getByTestId('ledger-rep-doc-back').click();
     await page.getByTestId('ledger-rep-view-cashbook').click();
     await page.getByTestId('ledger-rep-cashbook-account').selectOption(bank.key);
     const shown = ((await (await page.request.get(`/api/books/ledger/cashbook?fiscalYear=${year}&accountId=${bank.key}`)).json()) as LedgerCashbook).rows.length;
@@ -248,6 +251,7 @@ test.describe('a phone (375px, touch)', () => {
       expect(await smallControls(page)).toEqual([]);
       await page.screenshot({ path: `${SHOTS}/journal-375.png`, fullPage: true });
 
+      await page.getByTestId('ledger-rep-doc-back').click();
       await page.getByTestId('ledger-rep-view-general').click();
       await expect(page.getByTestId('ledger-rep-general-list-row').first()).toBeVisible();
       await noSideScroll(page, '総勘定元帳（一覧）');

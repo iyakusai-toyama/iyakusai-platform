@@ -16,7 +16,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
-import { bulkMatchItems, bulkMatchOf, candidateText, excludeLines, matchBulk, register, registeredText, registerText, rowAction, runRowAction } from './statementActions';
+import { bulkMatchItems, bulkMatchOf, candidateText, excludeLines, matchBulk, register, registeredText, registerText, rowAction, rowNeedsConfirm, runRowAction } from './statementActions';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
 import { reconcileDayText, StatementsReconcile } from './StatementsReconcile';
@@ -35,56 +35,6 @@ import './statements.css';
 // 見直し_v1 §10); what they do is said beside them.
 
 type Tab = StatementLineState | 'all';
-
-/** What the row's buttons do, and the candidates' tags (folded), above the 未処理 lines. */
-const BUTTONS: readonly [name: string, what: string][] = [
-  ['照合', '帳簿にもうある取引・請求・立替と結び付けます（新しく記帳しません）'],
-  ['登録', 'この行から帳簿に新しく記帳します（科目は前例・ルールのとおり）'],
-  ['開く', '右に開いて、候補を選ぶか、フォームで記帳します'],
-  ['対象外', '帳簿に入れない行にします（「対象外」から未処理に戻せます）'],
-];
-const TAGS: readonly [source: keyof typeof STATEMENT_CANDIDATE_SOURCE_LABELS, what: string][] = [
-  ['match', '帳簿にある同じお金の取引、確定した請求の入金、立替の返金、口座の移動の相手側'],
-  ['filebox', '金額と日付の近い、未処理の証憑（領収書・請求書）'],
-  ['precedent', '前に同じ摘要の行を登録したときの科目・相手先・部局'],
-  ['rule', '設定の「明細のルール」で決めた科目'],
-  ['notice', '「入金から記帳」で記帳済みかもしれない行。行のボタンが「記帳済みにする」なら、新しく記帳せずに片付けます（二重に記帳しないため）'],
-];
-
-function StatementsLegend({ canEdit }: { canEdit: boolean }) {
-  if (!canEdit) return <p className="hint stmt-legend-view">未処理の行は、「会計の確定」の人がパソコンの画面で 1 行ずつ帳簿と結び付けます。</p>;
-  return (
-    <div className="stmt-legend" data-testid="stmt-legend">
-      <p className="hint stmt-phone-note">未処理の行は、パソコンの画面で 1 行ずつ帳簿と結び付けます。</p>
-      <div className="stmt-pc-only">
-        <p className="stmt-legend-lead">
-          <strong>未処理の行を 1 行ずつ片付けます。</strong>行のボタンは次のとおりです。
-        </p>
-        <dl className="stmt-legend-list">
-          {BUTTONS.map(([name, what]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{what}</dd>
-            </div>
-          ))}
-        </dl>
-        <details className="stmt-legend-tags">
-          <summary>「候補」の札の意味</summary>
-          <dl className="stmt-legend-list">
-            {TAGS.map(([source, what]) => (
-              <div key={source}>
-                <dt>
-                  <span className={`pay-badge stmt-tag stmt-tag-${source}`}>{STATEMENT_CANDIDATE_SOURCE_LABELS[source]}</span>
-                </dt>
-                <dd>{what}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      </div>
-    </div>
-  );
-}
 type Pane = { kind: 'none' } | { kind: 'line'; id: string } | { kind: 'import' };
 
 export function StatementsPanel({
@@ -260,8 +210,8 @@ export function StatementsPanel({
       <div className="stmt-head">
         <h3 id="stmt-head">{`${account.name}の明細`}</h3>
         {me.canEdit && (
-          <button type="button" className="secondary stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
-            明細を取り込む
+          <button type="button" className="stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
+            ＋ CSV を取り込む
           </button>
         )}
       </div>
@@ -289,12 +239,14 @@ export function StatementsPanel({
         />
       )}
 
-      <div className="pay-tabs filter-chips" role="group" aria-label="明細の状態">
+      <div className="books-v2-utabs" role="tablist" aria-label="明細の状態">
         {(['open', 'booked', 'excluded', 'all'] as const).map((t) => (
           <button
             key={t}
             type="button"
-            className="filter-chip"
+            role="tab"
+            className="books-v2-utab"
+            aria-selected={tab === t}
             aria-pressed={tab === t}
             onClick={() => {
               setTab(t);
@@ -303,12 +255,12 @@ export function StatementsPanel({
             }}
             data-testid={`stmt-tab-${t}`}
           >
-            {t === 'all' ? 'すべて' : STATEMENT_LINE_STATE_LABELS[t]} <span className="option-count">{data ? (t === 'all' ? counts.open + counts.booked + counts.excluded : counts[t]) : '…'}</span>
+            {t === 'all' ? 'すべて' : STATEMENT_LINE_STATE_LABELS[t]}{' '}
+            <span className="books-v2-utab-count">{data ? (t === 'all' ? counts.open + counts.booked + counts.excluded : counts[t]) : '…'}</span>
           </button>
         ))}
       </div>
       <LoadStatus loader={loader} what="明細" />
-      {data && tab === 'open' && counts.open > 0 && <StatementsLegend canEdit={me.canEdit} />}
 
       <div className={`pay-body ledger-tx-tabled ${pane.kind !== 'none' ? 'has-detail ledger-tx-forming' : ''}`}>
         <div className="pay-list">
@@ -451,7 +403,7 @@ export function StatementsPanel({
                             )}
                             {l.state === 'open' && !action && (
                               <button type="button" className="secondary" onClick={() => setPane({ kind: 'line', id: l.id })} data-testid="stmt-row-open">
-                                開く
+                                {rowNeedsConfirm(c) ? '消込を確認' : '処理する'}
                               </button>
                             )}
                             {l.state === 'open' && (
