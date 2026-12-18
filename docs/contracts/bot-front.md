@@ -126,7 +126,7 @@ interface JobResult {
 | POST `/assistant/notices` | 個人あての知らせ（2026-11-11）。`{clientOperationId, targetIds:["discord-<ID>", …], text}` → Bot が `text` を各対象に DM で送る。対象は 1〜30 人で、委員でない人は外して残りに送る（全員が委員でなければ 400）。`text` は 1〜500 字（改行可）。ジョブは `remind` の `op:"notice"`（リマインドは作らない）。最大 8 秒待つ（同上）。Bot が知らせを扱えない版なら 400 `FEATURE_UNAVAILABLE` |
 | GET `/assistant/candidates?state=open\|recent` | `{candidates:[Candidate], screening:ScreeningStatus\|null}`。open は承認待ち（posted）と、自動で起票したもの（created・auto）のうち差し戻せるもの。2026-12-12 から、自動で起票したもののうちタスクがもう完了しているものは open に出さない（差し戻す・誤起票として閉じるを押してもタスクは変わらず、候補の記録だけが事実と違ってしまうため。タスクの状態を読めない・タスクが見つからないときは出す）。`/assistant/summary` の `pendingCandidates` は、この open の件数。recent は直近 7 日のすべての状態。`screening` は抽出の今の状態と前回の結果（2026-12-07・§11）。古い Bot・台帳のその部分を読めないときは null |
 | POST `/assistant/candidates/<id>/<action>` | action は `ok`・`ng`・`done`・`undo`・`return`。`{clientOperationId, comment?}`（return は comment が必須・1000 字まで）。最大 8 秒待つ（同上）。`done`（2026-12-12）は承認待ちの候補を「完了済み」として閉じる。台帳では `ng` と同じ閉じ方（posted → rejected・判定 ng）で、判定の記録の related に目印 `done` を付けるだけ（状態と判定の種類は増やさない）。判定記録.tsv と抽出の AI に渡す一覧では「完了済み」と出る。権限は `ng` と同じ種類。Discord のボタンには無い |
-| POST `/assistant/screening/run` | タスク候補の抽出を手で始める（2026-12-07・§11）。`{clientOperationId, roster?}`（`roster` は RACI の案の名簿・2026-12-19・§12。`screeningRaci` の Bot だけ。ほかは 400）。ジョブは `screening` の `op:"run"`（input は `{}`）。最大 8 秒待つ（同上）。手で始められない Bot なら 400 `FEATURE_UNAVAILABLE` |
+| POST `/assistant/screening/run` | タスク候補の抽出を手で始める（2026-12-07・§11）。`{clientOperationId, roster?}`（`roster` は RACI の案の名簿・2026-12-19・§12。`screeningRaci` の Bot だけ。ほかは 400）。ジョブは `screening` の `op:"run"`（input は `{}`。名簿を添えたときは `{roster}`）。最大 8 秒待つ（同上）。手で始められない Bot なら 400 `FEATURE_UNAVAILABLE` |
 | POST `/assistant/ai-model` | AI のモデルの切り替え（2026-11-21・§10）。`{clientOperationId, model}` → 200 `{change:{id, state:'done', model, previous}}`、Bot がまだなら 202 `{change:{id, state:'pending', model}}`。役員だけ |
 
 ```ts
@@ -450,7 +450,7 @@ interface CandidateRaci {
 ### 12-3. 起票のとき
 
 - `raci` を送るのは案のある候補の［起票する］だけ（ほかの操作に付けると 400）。送るのは外した項目の鍵（20 まで）だけで、案に無い人を足す道は無い。
-- Bot は台帳の案から外したものを除き、サーバーにいない人を除いて、主担当（原文で明示された担当がいないときだけ）と承認・相談・報告をタスクの作成と一緒に入れる。答えの文に「RACI の案から入れたもの」を書く。
+- Bot は台帳の案から外したものを除き、サーバーにいない人を除いて、主担当（原文で明示された担当がいないときだけ）と承認・相談・報告をタスクの作成と一緒に入れる。答えの文に「RACI の案から入れたもの」と、チェックしたままサーバーにいないため入れなかった人を書く。人の確認（Discord への問い合わせ）は、候補を起票中に変える前に済ませる。
 - Discord のボタン・`raci` を送らない古いアプリの［起票する］では、今までどおり何も足さない（案を人が見ていないため）。
 
 ### 12-4. 保存と戻し方
@@ -465,6 +465,7 @@ interface CandidateRaci {
 - 部局を R に置かない（R はタスクの主担当で、人だけ）。
 - 名簿を取れなかったとき（タスク API が答えない等）は、案なしで抽出を始める（画面には出さない）。
 - 差し戻しの修正版・初回の全タスク棚卸しの候補には案を付けない（v1）。
+- 抽出の依頼の番号（clientOperationId）は今までどおり。通信の失敗のあと押し直したとき、その間に名簿（持ち件数など）が変わっていると「同じ依頼番号で別の内容」（409）になる。番号はそこで捨てるので、もう一度押せば通る。
 - 起票の操作 ID（`scr-ok-<候補>`）は今までどおり固定。起票は済んだのに候補の台帳だけ戻ったまれな場合に、別の選び方で押し直すと、タスクの重複を作らずに「操作 ID の内容が違う」で断る（同じ選び方なら前の結果を返す）。
 - 実際の AI（Sonnet）に合成データで 1 回通した（2026-12-19）：明示の担当がある候補は R を出さず、A に部局・I に根拠で発言した人を入れ、部局に付けた発言の印（talk）を落としていたので、部局の talk を足した。本番の資料での出方は未確認。
 

@@ -310,7 +310,7 @@ class TaskScreening(commands.Cog):
                 write_roster(roster_file, roster, now)
             else:
                 roster_file.unlink(missing_ok=True)
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001  置けなくても抽出は始める(案が無いだけ)
             log.warning("RACI の案の名簿を置けませんでした: %s", type(error).__name__)
         with self.run_trigger_path.open("a", encoding="utf-8") as fh:
             fh.write(f"{at}\tmanual\n")   # 名前は書かない(誰が押したかは台帳の meta に残す)
@@ -587,6 +587,7 @@ class TaskScreening(commands.Cog):
         suggestion = await self._store(self.store.raci_of, c.id)
         assignee, raci, _ = raci_chosen(suggestion, choice.get("skip"))
         names: dict[str, str] = {}
+        names_left = ""
         for role in ("R", "A", "C", "I"):
             items = suggestion.get(role) if isinstance(suggestion, dict) else None
             for item in ([items] if isinstance(items, dict) else items or []):
@@ -594,13 +595,18 @@ class TaskScreening(commands.Cog):
                     names[f"{item.get('kind')}:{item.get('ref')}"] = str(item.get("name") or "")
         # 原文に担当の名前があれば(ID に引けなくても)推測の主担当は入れない(明示が先)
         if assignee is not None and c.assignee_id is None and not c.assignee_name:
-            assignee = await self._assignee(channel, assignee)
+            guessed = assignee
+            assignee = await self._assignee(channel, guessed)
+            if assignee is None:
+                names_left = names.get(f"user:discord-{guessed}", "")
         else:
             assignee = None
         kept: dict[str, list] = {}
+        left_out: list[str] = []
         for field, entries in raci.items():
             for kind, ref in entries:
                 if kind == "user" and await self._assignee(channel, ref) is None:
+                    left_out.append(names.get(f"user:discord-{ref}", ""))
                     continue
                 kept.setdefault(field, []).append((kind, ref))
         shown = []
@@ -611,18 +617,24 @@ class TaskScreening(commands.Cog):
                 who = "・".join(names.get(f"{kind}:{'discord-' + str(ref) if kind == 'user' else ref}", "")
                                 for kind, ref in kept[field])
                 shown.append(f"{word} {who}")
+        # チェックしたまま入らなかった人(サーバーにいない)も書く(画面は「チェックしたものが入る」と言っている)
+        missing = [n for n in ([names_left] if names_left else []) + left_out if n]
+        if missing:
+            shown.append(f"サーバーにいないため入れなかった {'・'.join(missing)}")
         return assignee, kept, shown
 
     async def _approve(self, itx, access, c: CandidateRow) -> str:
         user = access.actor.user_id
-        if not await self._store(self.store.transition, c.id, "posted", "creating", decided_by=user):
-            return self._already(await self._store(self.store.get, c.id))
-        assignee = await self._assignee(access.channel, c.assignee_id)
+        # 案を読む・人を確かめる(Discord に問い合わせる)のは、起票中に変える前に済ませる(途中で止まっても
+        # 候補が「起票中」のまま残らないように)
         try:
             guessed, raci, shown = await self._raci_for(access.channel, c, getattr(itx, "raci_choice", None))
         except Exception as error:  # noqa: BLE001  案を読めなくても起票は今までどおり進める
             log.warning("候補 %d の RACI の案を読めませんでした: %s", c.id, type(error).__name__)
             guessed, raci, shown = None, {}, []
+        if not await self._store(self.store.transition, c.id, "posted", "creating", decided_by=user):
+            return self._already(await self._store(self.store.get, c.id))
+        assignee = await self._assignee(access.channel, c.assignee_id)
         if assignee is None and guessed is not None:
             assignee = guessed
         try:

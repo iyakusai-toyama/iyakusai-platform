@@ -1041,14 +1041,15 @@ class AssistantGateway:
         body = self._body(payload, {"clientOperationId", "comment", "raci"})
         client_op = self._client_op(body.get("clientOperationId"))
         candidate_id = self._positive_id(number_raw, "候補の番号が正しくありません")
+        caps = self._capabilities()
+        # RACI の案を入れられない Bot には、案の選択を受けない(入力の検査より先に断る・2026-12-19)
+        if "raci" in body and caps.get("screeningRaci") is not True:
+            raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
         with self._input_guard():
             fields = self.logic.screening_input(action, {"comment": body["comment"]} if "comment" in body else {})
             # ［起票する］で選んだ RACI の案(2026-12-19)。外した項目の鍵だけを受ける(案に無い人は足せない)
             choice = self.logic.screening_raci_choice(action, body["raci"]) if "raci" in body else None
-        caps = self._capabilities()
         self._require_feature(caps, "screening")
-        if choice is not None and caps.get("screeningRaci") is not True:
-            raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
         job = self._enqueue(context, client_op, "screening", action,
                             {"candidateId": candidate_id, "comment": fields["comment"],
                              **({"raci": choice} if choice is not None else {})})

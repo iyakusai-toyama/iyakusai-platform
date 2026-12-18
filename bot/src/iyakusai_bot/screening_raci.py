@@ -119,6 +119,8 @@ def recent_activity(raw_dir: Path, now: datetime, ids: set[str], days: int = ACT
                         rec = json.loads(line)
                     except ValueError:
                         continue
+                    if not isinstance(rec, dict):
+                        continue
                     author = str(rec.get("author_id") or "")
                     if author not in ids or rec.get("bot"):
                         continue
@@ -255,7 +257,8 @@ def parse_raci(raw, roster: list[dict], tags, refs: list[Message], activity: dic
         if not isinstance(item, dict) or not isinstance(item.get("who"), str):
             return None
         who = item["who"].strip()
-        asked = [b for b in (item.get("basis") or []) if isinstance(b, str)][:8]
+        basis = item.get("basis")
+        asked = [b for b in basis if isinstance(b, str)][:8] if isinstance(basis, list) else []
         if _REF.match(who) and who in people:
             person = people[who]
             if explicit_id and discord_id(person["id"]) == explicit_id:

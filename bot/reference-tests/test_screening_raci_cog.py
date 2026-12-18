@@ -96,6 +96,7 @@ class RaciApprove(unittest.TestCase):
         self.assertEqual(task.informed, ())                                       # サーバーにいない人は入れない
         self.assertIn("RACI の案から入れたもの", text)
         self.assertIn("主担当 合成 花子", text)
+        self.assertIn("サーバーにいないため入れなかった 合成 次郎", text)
         # DM は残した人だけ(部局には出さない・押した本人 OTHER には出さない＝今のタスクの決まり)
         self.assertEqual(self.notices(), [])
 

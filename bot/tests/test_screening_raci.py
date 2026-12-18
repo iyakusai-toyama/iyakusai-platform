@@ -72,6 +72,7 @@ class ParseRaciTests(unittest.TestCase):
         self.assertIsNone(self.parse({"R": {"who": "合成 花子", "basis": ["dept"]}}))
         self.assertIsNone(self.parse({"R": {"who": "P1", "basis": ["頼れる人"]}}))
         self.assertIsNone(self.parse("P1"))
+        self.assertIsNone(self.parse({"R": {"who": "P1", "basis": True}, "A": [{"who": "kaikei", "basis": "scope"}]}))
         self.assertIsNone(R.parse_raci({"R": {"who": "P1", "basis": ["dept"]}}, [], ("kaikei",), self.refs, {}, None))
 
     def test_explicit_assignee_wins_and_is_not_repeated_in_other_roles(self):

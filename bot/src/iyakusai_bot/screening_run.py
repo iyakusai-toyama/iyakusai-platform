@@ -453,8 +453,12 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
     known += known_candidates(store, limits.recent_candidate_days)
     # RACI の案(2026-12-19): アプリが［今すぐ抽出する］で渡した名簿があるときだけ。名簿が無ければ今までどおり。
     roster = read_roster(roster_path(Path(cfg["store_path"])), now)
-    activity = (recent_activity(Path(cfg["discord_raw_dir"]), now, {discord_id(p["id"]) for p in roster})
-                if roster else {})
+    try:
+        activity = (recent_activity(Path(cfg["discord_raw_dir"]), now, {discord_id(p["id"]) for p in roster})
+                    if roster else {})
+    except Exception as e:  # noqa: BLE001  発言の場所を数えられなくても抽出は続ける(案の手がかりが減るだけ)
+        log.warning("直近の発言を数えられませんでした: %s", type(e).__name__)
+        activity = {}
     prompt = build_prompt(batch, routes, known, now, limits, cfg.get("calendar_note", ""),
                           raci_block=prompt_block(roster, activity, batch))
     if print_prompt:
@@ -473,8 +477,12 @@ def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: b
     # 案は承認待ちの候補にだけ付ける(自動起票には入れない＝人が確かめないまま DM が出ないように)
     for c in cands:
         if c.decision == "review":
-            c.raci = parse_raci(c.raci_raw, roster, c.tags, c.refs, activity, c.assignee_id,
-                                explicit_named=bool(c.assignee_name))
+            try:
+                c.raci = parse_raci(c.raci_raw, roster, c.tags, c.refs, activity, c.assignee_id,
+                                    explicit_named=bool(c.assignee_name))
+            except Exception as e:  # noqa: BLE001  案の形が崩れていても候補は出す(案が無いだけ)
+                log.warning("RACI の案を読めませんでした: %s", type(e).__name__)
+                c.raci = None
     added: dict[str, int | None] = {}
     if not dry_run:
         for c in cands:
