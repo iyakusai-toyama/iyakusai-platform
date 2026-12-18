@@ -21,7 +21,7 @@ type Overview = ClaimsOverview & { accounts: AccountView[]; departments: string[
 type Tab = 'mine' | 'submitted' | 'approved' | 'closed' | 'spot';
 type Pane = { kind: 'none' } | { kind: 'claim'; id: string } | { kind: 'new' } | { kind: 'edit'; claim: ClaimView } | { kind: 'refund' } | { kind: 'onBehalf' };
 
-const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', spot: 'その場で返金・未確認', mine: '自分の申請' };
+const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', spot: 'その場で返金・未承認', mine: '自分の申請' };
 
 export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
   const [tab, setTab] = useState<Tab>(me.canView ? 'submitted' : 'mine');
@@ -63,7 +63,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
     if (top < 64 || top > window.innerHeight * 0.4) el.scrollIntoView?.({ block: 'start' });
   }, [pane]);
 
-  // その場で返金・未確認 (2026-12-19): shown while there is one (paid back on the spot, not checked by another yet).
+  // その場で返金・未承認 (2026-12-19): shown while there is one (paid back on the spot, not approved by another yet).
   const spotCount = data?.spotUnchecked?.length ?? 0;
   const tabs: Tab[] = me.canView ? ['submitted', 'approved', 'closed', ...(spotCount > 0 || tab === 'spot' ? (['spot'] as Tab[]) : []), 'mine'] : ['mine'];
   const listOf = (t: Tab): ClaimView[] => (!data ? [] : t === 'mine' ? data.mine : t === 'spot' ? (data.spotUnchecked ?? []) : (data[t] ?? []));
@@ -104,7 +104,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           <ClaimBadge claim={c} />
           {c.imported && <span data-testid="claim-row-imported">過去分</span>}
           {c.recordedByName && <span data-testid="claim-row-onbehalf">代わりに登録</span>}
-          {c.paidOnTheSpot && <span className={c.spotCheck ? undefined : 'pay-badge partial'}>{c.spotCheck ? 'その場で返金・確認済み' : 'その場で返金・未確認'}</span>}
+          {c.paidOnTheSpot && <span className={c.spotCheck ? undefined : 'pay-badge partial'}>{c.spotCheck ? 'その場で返金・承認済み' : 'その場で返金・未承認'}</span>}
           {tab !== 'mine' && <span>{c.claimantName}</span>}
           <span>{c.spentOn}</span>
           <span>{c.payee}</span>
@@ -130,7 +130,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
     }
     return (
       <div className="list-empty">
-        <p>{tab === 'submitted' ? '確認待ちの申請はありません。' : tab === 'spot' ? 'その場で返金した立替は、全部確認済みです。' : `${year}年度の返金済み・差し戻しの申請はありません。`}</p>
+        <p>{tab === 'submitted' ? '確認待ちの申請はありません。' : tab === 'spot' ? 'その場で返金した立替は、全部承認済みです。' : `${year}年度の返金済み・差し戻しの申請はありません。`}</p>
       </div>
     );
   };
@@ -182,7 +182,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
                 problem
                   ? `${claim.number}（${claim.claimantName}さん）を登録しましたが、領収書を添付できませんでした（${problem}）。下の「写真・PDF を添付」からもう一度添付してください。`
                   : claim.paidOnTheSpot
-                    ? `${claim.number}（${claim.claimantName}さん）を登録し、返金済みにしました。あとで、ほかの「会計の確定」の人が［確認しました］を押します。`
+                    ? `${claim.number}（${claim.claimantName}さん）を登録し、返金済みにしました。承認は、あとでほかの「会計の確定」の人がします。`
                     : `${claim.number}（${claim.claimantName}さん）を代わりに登録しました。承認はほかの「会計の確定」の人がします。`,
               );
             }}
@@ -616,9 +616,9 @@ function ClaimPane({
           ['返金先', data.refunds && (c.state === 'submitted' || c.state === 'approved') ? <span data-testid="claim-refund-line">{refundText(data.refunds[c.claimantId])}</span> : ''],
           ['申請した日', c.imported ? `過去分（${fmtDate(c.imported.at)} に帳簿から記録）` : fmtDate(c.submittedAt)],
           ['帳簿', c.imported ? <span data-testid="claim-imported-refs">{`立替 ${c.imported.accrualRef}・返金 ${c.imported.paymentRef}`}</span> : ''],
-          ['承認', c.approvedAt ? `${fmtDate(c.approvedAt)}・${c.approvedByName ?? ''}` : ''],
+          // Paid back on the spot: the 承認 is the other member's, afterwards (the recorder only booked it).
+          ['承認', c.paidOnTheSpot ? (c.spotCheck ? `${fmtDate(c.spotCheck.at)}・${c.spotCheck.byName}` : 'まだ（その場で返金したため、あとで承認）') : c.approvedAt ? `${fmtDate(c.approvedAt)}・${c.approvedByName ?? ''}` : ''],
           ['返金', c.paidOn ? `${c.paidOn}・${c.paidFromTitle ?? ''}${c.paidOnTheSpot ? '（その場で返金）' : ''}` : ''],
-          ['あとの確認', c.paidOnTheSpot ? (c.spotCheck ? `${fmtDate(c.spotCheck.at)}・${c.spotCheck.byName}` : 'まだ') : ''],
         ]}
       />
       <Receipts receipts={c.receipts} uploadUrl={`/api/books/claims/${encodeURIComponent(c.id)}/receipts`} canChange={ownOpen || (me.canEdit && !(c.mine && recorded))} onChanged={() => { loader.retry(); onChanged(null); }} />
@@ -682,19 +682,20 @@ function ClaimPane({
 
       {/* Paid back on the spot by the one who recorded it (2026-12-19): another member of 会計の確定 looks at it. */}
       {c.paidOnTheSpot && !c.spotCheck && (
-        <section className="pay-section" aria-label="あとの確認" data-testid="claim-spot">
+        <section className="pay-section" aria-label="承認" data-testid="claim-spot">
           {me.canEdit && !c.mine && !c.recordedByMe ? (
             <>
-              <p className="hint">{c.recordedByName}さんが登録して、その場で返金した立替です。領収書・金額・科目を確かめてください。違っていれば［返金を取り消す…］から直します。</p>
+              <h3>承認する</h3>
+              <p className="hint">{c.recordedByName}さんが登録して、その場で返金した立替です。領収書・金額・科目を確かめて、よければ承認してください。違っていれば［返金を取り消す…］から直します。</p>
               <div className="actions">
-                <button type="button" disabled={busy} onClick={() => void act('spot-check', {}, `${c.number} を確認しました。`)} data-testid="claim-spot-check">
-                  確認しました
+                <button type="button" disabled={busy} onClick={() => void act('spot-approve', {}, `${c.number} を承認しました。`)} data-testid="claim-spot-approve">
+                  承認する
                 </button>
               </div>
             </>
           ) : (
             <p className="hint" data-testid="claim-spot-waiting">
-              その場で返金した立替です。ほかの「会計の確定」の人が確認するまで、その月は締められません。
+              その場で返金した立替です。ほかの「会計の確定」の人が承認するまで、その月は締められません。
             </p>
           )}
         </section>

@@ -235,17 +235,21 @@ describe('その場で返金した立替 (cash handed back with the receipt, 202
     expect(again.json.claim.version).toBe(claim.version);
     const history = (await call(RECORDER, 'GET', `/api/books/claims/${claim.id}`)).json.history as { text: string }[];
     expect(history.map((h) => h.text)).toContain('その場で返金した立替として登録しました（2026-06-11）');
+    // The recorder only booked it: the history does not say they approved it.
+    expect(history.some((h) => h.text.startsWith('承認して'))).toBe(false);
     // Waiting for someone else's look: on the list and in the month's check.
     expect(((await call(OTHER, 'GET', '/api/books/claims')).json.spotUnchecked as { id: string }[]).map((c) => c.id)).toContain(claim.id);
     expect(claimsCheck()).toMatchObject({ state: 'open' });
     expect(claimsCheck().text).toContain('その場で返金した立替のうち');
     // Not the recorder, not its member; another accountant, once (the same check again changes nothing).
-    expect((await call(RECORDER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {})).status).toBe(403);
-    expect((await call(SPENDER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {})).status).toBe(403);
-    const ok = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {});
+    expect((await call(RECORDER, 'POST', `/api/books/claims/${claim.id}/spot-approve`, {})).status).toBe(403);
+    expect((await call(SPENDER, 'POST', `/api/books/claims/${claim.id}/spot-approve`, {})).status).toBe(403);
+    const ok = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-approve`, {});
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
     expect(ok.json.claim.spotCheck.byName).toBeTruthy();
-    const twice = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-check`, {});
+    const after = (await call(OTHER, 'GET', `/api/books/claims/${claim.id}`)).json.history as { text: string }[];
+    expect(after.map((h) => h.text)).toContain('その場で返金した立替を承認しました');
+    const twice = await call(OTHER, 'POST', `/api/books/claims/${claim.id}/spot-approve`, {});
     expect(twice.json.claim.version).toBe(ok.json.claim.version);
     expect((await call(OTHER, 'GET', '/api/books/claims')).json.spotUnchecked).toEqual([]);
     expect(claimsCheck().state).toBe('ok');
@@ -275,6 +279,6 @@ describe('その場で返金した立替 (cash handed back with the receipt, 202
     expect(Number((books.db.prepare('SELECT count(*) AS n FROM claims').get() as { n: number }).n)).toBe(before);
     const plain = (await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody() })).json.claim;
     expect(plain.paidOnTheSpot).toBe(false);
-    expect((await call(OTHER, 'POST', `/api/books/claims/${plain.id}/spot-check`, {})).status).toBe(409);
+    expect((await call(OTHER, 'POST', `/api/books/claims/${plain.id}/spot-approve`, {})).status).toBe(409);
   });
 });

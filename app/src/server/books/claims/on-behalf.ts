@@ -22,7 +22,8 @@ import { claimsStore, type ClaimRow } from './store.js';
 //   files of 証憑 on it go back to the box (as for any claim taken back: withdrawClaim).
 // - a claim is not edited after it was recorded: withdraw it and record it again (the form fills itself from the file).
 // - paid back on the spot (2026-12-19): recorded, approved and paid back at once by the recorder, then checked by
-//   another member with 会計の確定 (spot-check); 月の締め waits for that check (month-close/checks.ts).
+//   another member with 会計の確定 (承認する, spot-approve); 月の締め waits for that (month-close/checks.ts).
+//   The chair (2026-12-19): that later look is called 承認 on the screens, not 確認.
 // What is not here (AI's choices, design v1 §6): someone who is not a committee member, a message to the member.
 
 /** Takes a claim back (取り下げ); the files of 証憑 on it go back to the box (未処理) in the same transaction. */
@@ -78,7 +79,7 @@ export function registerClaimsOnBehalfRoutes(
    * The same clientToken sent again answers the same claim, its file attached once.
    * With `paidOnTheSpot` (2026-12-19, the chair: "作る"): the cash was handed back when the receipt was handed over, so
    * the claim is approved and paid back at once by the one recording it (the one case one member does both; the 科目 is
-   * required then). Another member with 会計の確定 checks it afterwards (POST …/spot-check), and 月の締め waits for that.
+   * required then). Another member with 会計の確定 approves it afterwards (POST …/spot-approve), and 月の締め waits for that.
    */
   app.post('/api/books/claims/on-behalf', async (request, reply) => {
     const user = ctx.editor(request);
@@ -125,18 +126,18 @@ export function registerClaimsOnBehalfRoutes(
   });
 
   /**
-   * 確認しました on a claim recorded and paid back on the spot (2026-12-19): another member with 会計の確定 — not the one
-   * who recorded it, not its member — has looked at it. 月の締め waits for it.
+   * 承認する on a claim recorded and paid back on the spot (2026-12-19): another member with 会計の確定 — not the one
+   * who recorded it, not its member — approves it afterwards. 月の締め waits for it.
    */
-  app.post('/api/books/claims/:claimId/spot-check', async (request) => {
+  app.post('/api/books/claims/:claimId/spot-approve', async (request) => {
     const user = ctx.editor(request);
     const { claimId } = deps.parse(z.strictObject({ claimId: z.string().regex(CLAIM_ID) }), request.params);
     const rec = claims.recordOf(claimId);
     const claim = claims.claim(claimId);
     if (!claim) throw notFound();
     if (!rec || !rec.paid_on_spot) throw new DomainError('conflict', 'この立替は、その場で返金した立替ではありません。');
-    if (rec.recorded_by === user.id) throw new DomainError('forbidden', 'ご自身が登録して返金した立替は確認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
-    if (claim.claimant_id === user.id) throw new DomainError('forbidden', 'ご自身の立替は確認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
+    if (rec.recorded_by === user.id) throw new DomainError('forbidden', 'ご自身が登録して返金した立替は承認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
+    if (claim.claimant_id === user.id) throw new DomainError('forbidden', 'ご自身の立替は承認できません。ほかの「会計の確定」の権限がある人に頼んでください。');
     const row = claims.checkSpot(claimId, user.id, deps.clock());
     if (!row) throw notFound();
     ctx.changed();

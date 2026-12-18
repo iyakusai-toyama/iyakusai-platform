@@ -128,7 +128,7 @@ function claimsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const spot = claimsStore(d.store)
     .spotUnchecked()
     .filter((c) => c.paid_on !== null && c.paid_on <= m.to).length;
-  const spotText = spot > 0 ? `その場で返金した立替のうち、ほかの人がまだ確認していないものが ${spot} 件あります（登録した人とは別の「会計の確定」の人が［確認しました］を押してください）。` : '';
+  const spotText = spot > 0 ? `その場で返金した立替のうち、まだ承認されていないものが ${spot} 件あります（登録した人とは別の「会計の確定」の人が［承認する］を押してください）。` : '';
   if (due > 0) return { state: 'open', text: `${md(m.to)} までに払った分の確認待ちが ${due} 件あります${rest}。承認するか差し戻してください。${spotText}` };
   if (spot > 0) return { state: 'open', text: spotText };
   return { state: 'ok', text: `${md(m.to)} までに払った分の確認待ちはありません${rest}。` };

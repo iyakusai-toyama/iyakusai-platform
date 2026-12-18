@@ -279,7 +279,7 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
             </label>
             {fieldError('moneyAccountId')}
             <p className="status warning" data-testid="claim-onbehalf-spot-note">
-              承認と返金をあなたが一度にします。あとで、ほかの「会計の確定」の人が［確認しました］を押すまで、その月は締められません。
+              返金済みとして登録します。承認は、あとでほかの「会計の確定」の人が［承認する］で行います。承認されるまで、その月は締められません。
             </p>
           </>
         ) : (

@@ -250,7 +250,7 @@ export class ClaimsStore {
       if (rec.checked_by) return this.claim(id);
       this.db.prepare('UPDATE claim_recorders SET checked_by=?, checked_at=? WHERE claim_id=?').run(actor, now, id);
       this.db.prepare('UPDATE claims SET version=version+1, updated_at=?, updated_by=? WHERE id=?').run(now, actor, id);
-      this.books.addHistory('claim', id, actor, now, 'claim_spot_checked', null);
+      this.books.addHistory('claim', id, actor, now, 'claim_spot_approved', null);
       this.books.bumpRevision();
       return this.claim(id);
     });
@@ -308,7 +308,7 @@ export class ClaimsStore {
   }
 
   /** approveClaim inside a transaction the caller holds (claims/on-behalf.ts: paid back on the spot). */
-  approveClaimIn(id: string, expectedVersion: number, accountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string): ClaimRow | null {
+  approveClaimIn(id: string, expectedVersion: number, accountId: string, journal: (claim: ClaimRow) => NewJournal, actor: string, now: string, action = 'claim_approved'): ClaimRow | null {
     if (!this.claim(id)) return null;
     const before = this.checkedClaim(id, expectedVersion);
     if (before.state !== 'submitted') throw new BooksRefused('claim_state');
@@ -316,7 +316,7 @@ export class ClaimsStore {
     this.db
       .prepare("UPDATE claims SET state='approved', account_id=?, accrual_journal_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
       .run(accountId, j.id, now, actor, now, actor, id);
-    this.books.addHistory('claim', id, actor, now, 'claim_approved', { journal: j.seq });
+    this.books.addHistory('claim', id, actor, now, action, { journal: j.seq });
     return this.claim(id);
   }
 
@@ -392,7 +392,7 @@ export class ClaimsStore {
   }
 
   /** approveClaimInLedger inside a transaction the caller holds. */
-  approveClaimInLedgerIn(id: string, expectedVersion: number, accountId: string, actor: string, now: string): ClaimRow | null {
+  approveClaimInLedgerIn(id: string, expectedVersion: number, accountId: string, actor: string, now: string, action = 'claim_approved'): ClaimRow | null {
     if (!this.claim(id)) return null;
     const before = this.checkedClaim(id, expectedVersion);
     if (before.state !== 'submitted') throw new BooksRefused('claim_state');
@@ -400,7 +400,7 @@ export class ClaimsStore {
     this.db
       .prepare("UPDATE claims SET state='approved', account_id=?, approved_at=?, approved_by=?, note='', version=version+1, updated_at=?, updated_by=? WHERE id=?")
       .run(accountId, now, actor, now, actor, id);
-    this.books.addHistory('claim', id, actor, now, 'claim_approved', { owed: true });
+    this.books.addHistory('claim', id, actor, now, action, { owed: true });
     return this.claim(id);
   }
 

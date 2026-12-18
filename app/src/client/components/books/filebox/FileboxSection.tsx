@@ -680,7 +680,7 @@ function FileboxDetail({
                     } else
                       moveOn(
                         claim.paidOnTheSpot
-                          ? `No.${item.no} を ${claim.claimantName}さんの立替 ${claim.number} として登録し、返金済みにしました。あとで、ほかの「会計の確定」の人が確認します。`
+                          ? `No.${item.no} を ${claim.claimantName}さんの立替 ${claim.number} として登録し、返金済みにしました。承認は、あとでほかの「会計の確定」の人がします。`
                           : `No.${item.no} を ${claim.claimantName}さんの立替 ${claim.number} として登録しました。承認はほかの「会計の確定」の人がします。`,
                       );
                   }}

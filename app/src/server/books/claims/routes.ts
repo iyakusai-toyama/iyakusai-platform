@@ -48,8 +48,10 @@ export function claimHistoryText(h: HistoryRow): string | null {
       return `代わりに登録しました（${yen(n('amountYen'))}）`;
     case 'claim_paid_on_spot':
       return `その場で返金した立替として登録しました（${s('paidOn')}）`;
-    case 'claim_spot_checked':
-      return 'その場で返金した立替を確認しました';
+    case 'claim_spot_booked':
+      return h.detail?.journal !== undefined ? `科目を決めて帳簿に登録しました（${journalNumber(n('journal'))}・その場で返金のため、承認はあとで）` : '科目を決めました（その場で返金のため、承認はあとで）';
+    case 'claim_spot_approved':
+      return 'その場で返金した立替を承認しました';
     case 'claim_updated':
       return `申請を変更しました（${yen(n('amountYen'))}）`;
     case 'claim_resubmitted':
@@ -344,11 +346,11 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返した口座を選び直してください。', { field: 'moneyAccountId' });
     if (!fiscalRange(ctx.yearOf(paidOn), store.fiscalStartMonth()) || Number.isNaN(Date.parse(`${paidOn}T00:00:00Z`))) throw new DomainError('validation', '返した日を選び直してください。', { field: 'paidOn' });
     if (inLedger()) {
-      const approved = claims.approveClaimInLedgerIn(claim.id, claim.version, accountId, actor, now)!;
+      const approved = claims.approveClaimInLedgerIn(claim.id, claim.version, accountId, actor, now, 'claim_spot_booked')!;
       return claims.payClaimsInLedgerIn([{ id: approved.id, expectedVersion: approved.version }], paidOn, money.id, actor, now).claims[0]!;
     }
     const owed = claimAccount();
-    const approved = claims.approveClaimIn(claim.id, claim.version, accountId, (c) => claimAccrualJournal(c, spending, owed, ctx.yearOf(c.spent_on)), actor, now)!;
+    const approved = claims.approveClaimIn(claim.id, claim.version, accountId, (c) => claimAccrualJournal(c, spending, owed, ctx.yearOf(c.spent_on)), actor, now, 'claim_spot_booked')!;
     return claims.payClaimsIn([{ id: approved.id, expectedVersion: approved.version }], paidOn, money.id, (c) => claimPaymentJournal(c, owed, money, paidOn, ctx.yearOf(paidOn)), actor, now)[0]!;
   };
 
