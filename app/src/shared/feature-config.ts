@@ -8,7 +8,7 @@ import type { FeatureSettingsStatus } from './feature-settings.js';
 import type { WatchLevel } from './watch.js';
 
 /** In the order of the screen. */
-export const FEATURE_CONFIG_KEYS = ['line', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager'] as const;
+export const FEATURE_CONFIG_KEYS = ['line', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager', 'mcp'] as const;
 export type FeatureConfigKey = (typeof FEATURE_CONFIG_KEYS)[number];
 
 /** The feature's name on the screen and its file (the same names as the server's *_CONFIG_FILE, checked by a test). */
@@ -24,6 +24,7 @@ export const FEATURE_CONFIG_INFO: Record<FeatureConfigKey, { label: string; file
   siteEditor: { label: 'Webサイトの編集', file: 'site-editor.json' },
   push: { label: '通知（プッシュ）', file: 'push.json' },
   tagManager: { label: 'アクセス解析（Google タグ マネージャー）', file: 'tag-manager.json' },
+  mcp: { label: 'AI の接続（MCP）', file: 'mcp.json' },
 };
 
 /**

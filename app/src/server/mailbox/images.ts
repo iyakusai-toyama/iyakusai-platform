@@ -90,7 +90,7 @@ export function isPublicAddress(address: string): boolean {
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
 /** DNS for the connection itself, so a name cannot point at a private address between a check and the connect. */
-function publicLookup(hostname: string, options: LookupOptions, callback: LookupCallback): void {
+export function publicLookup(hostname: string, options: LookupOptions, callback: LookupCallback): void {
   lookup(hostname, { family: options.family ?? 0, all: true }, (err, list) => {
     if (err) return callback(err, '');
     if (list.length === 0 || list.some((a) => !isPublicAddress(a.address))) {

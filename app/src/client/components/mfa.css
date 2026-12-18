@@ -21,3 +21,18 @@
 .site-roles-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .oidc-client-list li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .oidc-client-list li button { justify-self: start; }
+/* AI の接続 (MCP, 2026-12-18): the consent page's scopes and the settings' connections. */
+.mcp-scopes { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.mcp-scopes legend { padding: 0 4px; font-weight: 600; }
+.account-form .mcp-scopes label.checkbox { flex-direction: row; align-items: start; gap: 8px; font-size: 16px; }
+.mcp-scopes .checkbox input { margin-top: 2px; }
+.mcp-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.mcp-connections { display: grid; gap: 10px; max-width: 720px; }
+.mcp-connections h4 { margin: 8px 0 0; }
+.mcp-howto { display: grid; gap: 8px; }
+.mcp-endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mcp-endpoint code, .mcp-howto li code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.mcp-endpoint code { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 15px; }
+.mcp-connection-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.mcp-connection-list li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.mcp-connection-list li button { justify-self: start; }

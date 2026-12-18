@@ -95,8 +95,7 @@ export function takeDepartmentOrder(session: unknown): void {
   setDepartmentOrder((session as { user?: { departmentOrder?: unknown } | null } | null)?.user?.departmentOrder ?? null);
 }
 
-export const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+export { fmtDate } from '../shared/fmtDate.js';
 
 /** Short time for list rows: "14:05" today, "10/24 18:20" this year, else the full date. */
 export function fmtListDate(iso: string, now = new Date()): string {

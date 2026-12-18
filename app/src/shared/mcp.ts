@@ -1,0 +1,75 @@
+// Connections from AI assistants (MCP, 2026-12-18, ../../docs/mcp.md): what the consent page and the settings screen
+// are told. A member lets an assistant (an MCP client such as Claude) use parts of the app as themselves; each part is
+// a scope the member sees on the consent page. Nothing here names a token.
+
+/** In the order of the screens. */
+export const MCP_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write'] as const;
+export type McpScope = (typeof MCP_SCOPES)[number];
+
+export const isMcpScope = (v: unknown): v is McpScope => (MCP_SCOPES as readonly unknown[]).includes(v);
+
+/** What each scope lets the assistant do, as the consent page says it. */
+export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
+  'mail:read': 'メールを読む（受信箱の一覧・スレッドの本文・検索）',
+  'mail:draft': 'メールの下書きを作る・書き直す（送信はできません）',
+  'tasks:read': 'タスクを読む（一覧・詳細・履歴）',
+  'tasks:write': 'タスクを作る・更新する（担当・期限・状況など）',
+};
+
+/** Why this member cannot connect an assistant. */
+export type McpRefusal = 'temporary_staff' | 'mfa_not_enrolled' | 'not_listed';
+
+/** POST /api/mcp/request/view: the request as the signed-in member sees it on the consent page. */
+export interface McpRequestView {
+  /** The assistant's name, as its own metadata document says (shown as a claim, beside the host that says it). */
+  clientName: string;
+  /** The host that publishes the assistant's metadata document (its identity). */
+  clientHost: string;
+  /** Where the browser goes back with the code. */
+  returnHost: string;
+  /** The way back is a program on this computer (a loopback address): any local program could be the one asking. */
+  loopback: boolean;
+  scopes: McpScope[];
+  refused: McpRefusal | null;
+  needsPassword: boolean;
+  needsMfa: boolean;
+  /** The password and the second factor count when typed within this many minutes. */
+  windowMinutes: number;
+  /** How long the connection lasts once made. */
+  connectionDays: number;
+  expiresInSeconds: number;
+}
+
+export interface McpRedirect {
+  redirect: string;
+}
+
+/** One connection of a member, without its tokens. */
+export interface McpConnectionView {
+  id: string;
+  clientName: string;
+  clientHost: string;
+  scopes: McpScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+  /** Access administrators' list only: whose connection it is. */
+  memberName?: string;
+}
+
+/** GET /api/mcp/connections. */
+export interface McpConnectionsResponse {
+  /** mcp.json is in place: the endpoint exists. */
+  enabled: boolean;
+  /** The address to give the assistant (the MCP server's URL); null while off. */
+  endpoint: string | null;
+  /** Why this member cannot connect, or null. */
+  refused: McpRefusal | null;
+  /** The parts this server offers (mcp.json may leave some out). */
+  scopes: McpScope[];
+  connectionDays: number;
+  /** The member's own connections. */
+  connections: McpConnectionView[];
+  /** Access administrators: every member's connections (names only, no content). Absent for others. */
+  all?: McpConnectionView[];
+}

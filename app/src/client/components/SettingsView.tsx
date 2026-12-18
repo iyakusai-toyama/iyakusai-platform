@@ -14,6 +14,7 @@ import { LoadStatus } from './LoadStatus';
 import { LoginActivityPanel } from './LoginActivityPanel';
 import { LoginEmailPanel } from './LoginEmailPanel';
 import { MailAccessPanel } from './MailAccessPanel';
+import { McpConnectionsPanel } from './McpConnectionsPanel';
 import { MemberNamesPanel } from './MemberNamesPanel';
 import { MfaAdminPanel } from './MfaAdminPanel';
 import { MfaPanel } from './MfaPanel';
@@ -133,6 +134,8 @@ export function SettingsView({
     { key: 'account', group: 'self', label: 'アカウント', body: <AccountSection session={session} user={user} tasks={tasks} onChanged={onChanged} /> },
     // 2段階認証 (2026-12-12): committee members with the Discord login; temporary staff and a server from before are answered 403/404 and it leaves the list.
     ...(discord ? [{ key: 'mfa', group: 'self', label: '2段階認証', body: <MfaPanel onChanged={onChanged} onAvailable={report('mfa')} />, listedWhenKnown: true } as Part] : []),
+    // AI の接続 (MCP, 2026-12-18): listed once the server says it is on (mcp.json); the Discord login only.
+    ...(discord ? [{ key: 'mcp', group: 'self', label: 'AI の接続', body: <McpConnectionsPanel onAvailable={report('mcp')} />, listedWhenKnown: true } as Part] : []),
     // The card login messages and the card writer say 「設定 → 委員カード」: the same name here.
     ...(discord ? [{ key: 'card', group: 'self', label: '委員カード', body: <CardSettingsPanel admin={admin} onChanged={onChanged} /> } as Part] : []),
     { key: 'theme', group: 'self', label: '画面の色', body: <ThemeSection /> },

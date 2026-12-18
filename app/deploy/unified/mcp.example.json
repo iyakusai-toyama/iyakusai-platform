@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "clientHosts": [
+    "claude.ai"
+  ],
+  "members": [],
+  "connectionDays": 90,
+  "accessTokenMinutes": 60
+}

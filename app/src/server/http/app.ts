@@ -14,6 +14,8 @@ import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js
 import { registerAuthSettingsRoutes } from '../discord-auth/auth-settings-routes.js';
 import { installDiscordAuth, singleCookie, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { OIDC_CONSENT_PATH, OIDC_SERVER_PATHS, registerOidcRoutes } from '../oidc/routes.js';
+import { MCP_CONSENT_PATH, MCP_SERVER_PATHS, registerMcpRoutes } from '../mcp/routes.js';
+import type { McpRuntime } from '../mcp/runtime.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -200,6 +202,11 @@ export interface AppOptions {
    * policy is APP_CSP as it was; present: the pages load the container and the policy lets in Google Analytics 4.
    */
   tagManager?: TagManagerConfig | null;
+  /**
+   * Connections from AI assistants (MCP, 2026-12-18, mcp/): on with mcp.json next to the mail configuration, with the
+   * Discord login only. Absent: /mcp and its sign-in do not exist (404).
+   */
+  mcp?: McpRuntime | null;
 }
 
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -445,6 +452,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (mailbox && (auth.mode !== 'discord' || options.line)) throw new ConfigError('委員会の受信箱は discord モードでだけ使えます（LINE の模擬受信とは併用できません）。');
   const botDatasourceKey = options.botDatasourceKey ?? null;
   if (botDatasourceKey && auth.mode !== 'discord') throw new ConfigError('Bot のデータソースは discord モードでだけ使えます。');
+  if (options.mcp && auth.mode !== 'discord') throw new ConfigError('AI の接続（MCP）は discord モードでだけ使えます。');
   let accountApi: ReturnType<typeof installAccount> | null = null;
   let discordApi: ReturnType<typeof installDiscordAuth> | null = null;
   // Refuse to start with a map that names unknown or inactive users.
@@ -510,6 +518,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...Object.values(MINUTES_WORKER_PATHS),
       // The sign-in provider's token and userinfo (2026-12-12): from a client's server, authenticated there; 404 while off.
       ...OIDC_SERVER_PATHS,
+      // AI assistants (MCP, 2026-12-18): the endpoint and its token routes, from a program; each checks its own token
+      // (and refuses a foreign Origin itself); 404 while off.
+      ...MCP_SERVER_PATHS,
     ];
     // The Bot's internal LINE routes (2026-11-02) and the 証憑 intake (2026-12-04): reached over the internal network
     // only, refused through the proxy.
@@ -645,6 +656,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     : null;
 
   const taskRoutes = registerTaskRoutes(app, { tasks: options.tasks ?? null, mail: store, mailCases: committeeMail?.cases ?? null, line: options.line, clock, parse, requireUser });
+  // AI assistants (MCP, 2026-12-18): the member's own mail and tasks through the same services as the routes above.
+  if (discordApi) {
+    const api = discordApi;
+    registerMcpRoutes(app, {
+      runtime: options.mcp ?? null,
+      identityOf: (request) => api.currentSession(request),
+      standingGrantOf: (identity) => options.discord!.service.standingGrantOf(identity),
+      standingMember: (discordUserId, accountVersion) => api.standingMember(discordUserId, accountVersion),
+      nameOf: (uid) => options.discord!.names.nameOf(uid),
+      clientKey: (request) => api.clientKey(request),
+      singleCookie,
+      mail: () => committeeMail?.assistants ?? null,
+      tasks: options.tasks ?? null,
+      clock,
+      now: () => Date.parse(clock()),
+      audit: options.discord!.audit,
+    });
+  }
   registerAssistantRoutes(app, {
     assistant: options.assistant ?? null,
     mailDraftBcc: options.mailbox?.config.draftBccAddress ?? null,
@@ -1300,10 +1329,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     // Sign-in and first registration (the link in the registration DM) open the same screen. The bank sends the browser
     // back to /bank/callback with the one-time code in the query: the same screen, never stored (bank/routes.ts).
     // The sign-in provider's consent page (2026-12-12) opens the same screen too.
-    for (const path of ['/register', '/login', '/card', BANK_CALLBACK_PATH, OIDC_CONSENT_PATH]) app.get(path, async (_request, reply) => {
-      if (path === '/card' || path === BANK_CALLBACK_PATH || path === OIDC_CONSENT_PATH) reply.header('Cache-Control', 'no-store');
+    for (const path of ['/register', '/login', '/card', BANK_CALLBACK_PATH, OIDC_CONSENT_PATH, ...(options.mcp ? [MCP_CONSENT_PATH] : [])]) app.get(path, async (_request, reply) => {
+      if (path === '/card' || path === BANK_CALLBACK_PATH || path === OIDC_CONSENT_PATH || path === MCP_CONSENT_PATH) reply.header('Cache-Control', 'no-store');
       // The consent page keeps its no-store (the static files' own header would replace it).
-      return path === OIDC_CONSENT_PATH ? reply.sendFile('index.html', { cacheControl: false }) : reply.sendFile('index.html');
+      return path === OIDC_CONSENT_PATH || path === MCP_CONSENT_PATH ? reply.sendFile('index.html', { cacheControl: false }) : reply.sendFile('index.html');
     });
   }
 

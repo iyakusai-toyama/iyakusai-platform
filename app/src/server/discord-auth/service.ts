@@ -1389,6 +1389,42 @@ export class DiscordAccountService {
     };
   }
 
+  /**
+   * What a standing grant of this sign-in is tied to (an AI connection, 2026-12-18, ../mcp/): the account and its
+   * version now. Null for temporary staff. The version changes with the password, a reset and a retirement, so a grant
+   * ends with them like the account's sessions.
+   */
+  standingGrantOf(identity: SessionIdentity): { discordUserId: string; accountVersion: number } | null {
+    if (identity.temporaryStaff) return null;
+    return this.o.store.read((s) => {
+      const a = s.accounts[identity.discordUserId];
+      return a && a.status === 'active' && !isTemporaryStaffAccount(a) ? { discordUserId: a.discordUserId, accountVersion: a.version } : null;
+    });
+  }
+
+  /**
+   * The account behind a standing grant, checked like a session at every use: active, the version the grant was made
+   * at, a committee member still (the Bot host's answer, reused and with the same grace as sessions), never temporary
+   * staff, and a second factor still registered. Rejects (REJECTED) when the grant no longer stands; throws
+   * DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked beyond the grace period.
+   */
+  async authenticateStanding(discordUserId: string, accountVersion: number): Promise<Omit<AccountIdentity, 'temporaryStaff'> & { mfaEnrolled: true }> {
+    const standing = (s: Readonly<AccountState>): Account | null => {
+      const a = s.accounts[discordUserId];
+      return a && a.status === 'active' && a.version === accountVersion && !isTemporaryStaffAccount(a) && !!a.mfa ? a : null;
+    };
+    if (!this.o.store.read(standing)) reject();
+    const { roleIds, degraded } = await this.qualify(discordUserId, false, 'grace');
+    // Read again: the lookup above may have taken a while, and may itself have retired the account.
+    const found = this.o.store.read((s) => {
+      const a = standing(s);
+      return a ? { initialLoginId: a.initialLoginId, studentId: this.studentIdOf(s, a), admin: this.isAdmin(s, a.discordUserId) } : null;
+    });
+    if (!found) reject();
+    this.recordAccess(discordUserId);
+    return { initialLoginId: found!.initialLoginId, discordUserId, studentId: found!.studentId, departments: this.departments(roleIds), admin: found!.admin, degraded, mfaEnrolled: true };
+  }
+
   /** Notes a request with a valid session, writing only when the stored time is ACCESS_RECORD_MS old or more. */
   private recordAccess(uid: string): void {
     const now = this.now();
