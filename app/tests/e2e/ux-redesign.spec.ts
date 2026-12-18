@@ -373,7 +373,9 @@ test('tasks: several departments at once, chosen over the list, with no further 
   await expect(panel).toBeHidden();
   await expect(toggle).toBeFocused();
   await toggle.click();
-  await pane.getByRole('heading', { name: 'タスク', exact: true }).click();
+  // A press outside: the corner of the detail pane (the list's title is the タスク／候補 switch since 2026-12-19, links
+  // that would leave the screen; the choice lies over the list below it).
+  await page.locator('.task-detail-pane').click({ position: { x: 4, y: 4 } });
   await expect(panel).toBeHidden();
   // Nothing chosen: the list says so and offers every department.
   await toggle.click();

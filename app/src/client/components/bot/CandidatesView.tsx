@@ -67,7 +67,7 @@ const VIEW_EMPTY: Record<CandidateView, string> = {
   recent: '直近7日の候補はありません。',
 };
 
-export function CandidatesView({ meta }: { meta: AssistantMeta }) {
+export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A candidate was handled (the tasks tab counts them again). */ onChanged?: () => void }) {
   const [view, setView] = useState<CandidateView>('unfiled');
   const [version, setVersion] = useState(0);
   // A reload for the run's state (every few seconds while a run is asked for or running) does not show 読み込み中,
@@ -76,6 +76,10 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
   const [watchId, setWatchId] = useState<string | null>(null);
   const watch = useJobPoll(watchId);
   const watchDone = watch.job && !isActive(watch.job) ? watch.job.id : '';
+  // An action the Bot finished later (watched) changes the counts too.
+  useEffect(() => {
+    if (watchDone) onChanged?.();
+  }, [watchDone, onChanged]);
   const load = useCallback(
     (signal: AbortSignal) => {
       void version;
@@ -125,6 +129,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
     put(id, { text: job.result?.message ?? job.error?.message ?? '' });
     setQuiet(false);
     setVersion((n) => n + 1);
+    onChanged?.();
   }
 
   async function act(candidate: AssistantCandidate, action: CandidateAction, text?: string) {
@@ -180,7 +185,7 @@ export function CandidatesView({ meta }: { meta: AssistantMeta }) {
       {!enabled && <FeatureOff reason="タスク候補の操作は、いまこの Bot では使えません。" />}
       <section className="panel" aria-labelledby="candidates-title">
         <div className="panel-head">
-          <h2 id="candidates-title">タスク候補</h2>
+          <h2 id="candidates-title">候補の一覧</h2>
           {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run()} />}
         </div>
         {screening && <ScreeningRunStatus status={screening} outcome={screeningRun.outcome} />}

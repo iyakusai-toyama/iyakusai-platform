@@ -60,6 +60,7 @@ export function HomeView({
   onOpenThread,
   onOpenLine,
   onOpenBot,
+  onOpenCandidates,
   onOpenBoard,
   onOpenContacts,
 }: {
@@ -92,7 +93,9 @@ export function HomeView({
   /** The official LINE tab, on one account or on all of them. */
   /** Opens the 公式LINE tab: unhandled conversations unless `filter` says otherwise (null: all, for the unread ones). */
   onOpenLine?: (accountId?: string, filter?: InboxFilter | null) => void;
-  onOpenBot: (section?: 'candidates' | 'remind') => void;
+  onOpenBot: (section?: 'remind') => void;
+  /** タスク › 候補 (the Bot's task candidates; a screen of the tasks tab since 2026-12-19). */
+  onOpenCandidates: () => void;
   /** The notice board tab. */
   onOpenBoard: () => void;
   /** Committee contacts (a search, or the whole list when empty); absent where there are none. */
@@ -179,7 +182,7 @@ export function HomeView({
     items.push({ key: 'line-unread', label: '公式LINE の未読', n: lineUnreadTotal, tone: 'info', onOpen: () => onOpenLine(lineUnread.length === 1 ? lineUnread[0]!.id : undefined, null), testId: 'attention-line-unread' });
   }
   if (b) {
-    if (b.pendingCandidates > 0) items.push({ key: 'cand', label: '承認待ちのタスク候補', n: b.pendingCandidates, tone: 'warning', onOpen: () => onOpenBot('candidates'), testId: 'attention-candidates' });
+    if (b.pendingCandidates > 0) items.push({ key: 'cand', label: '承認待ちのタスク候補', n: b.pendingCandidates, tone: 'warning', onOpen: onOpenCandidates, testId: 'attention-candidates' });
     if (b.reminders.overdue > 0) items.push({ key: 'remind', label: '期限超過のリマインド', n: b.reminders.overdue, tone: 'error', onOpen: () => onOpenBot('remind'), testId: 'attention-reminders' });
   }
   if (r) {
@@ -244,7 +247,7 @@ export function HomeView({
         </div>
         <div className="home-side">
           {rental && <RentalCard loader={rentalSummary} />}
-          <BotSummaryCard loader={bot} onOpenBot={onOpenBot} />
+          <BotSummaryCard loader={bot} onOpenBot={onOpenBot} onOpenCandidates={onOpenCandidates} />
           {onOpenContacts && <ContactsCard onOpen={onOpenContacts} />}
           <DecisionsHomeCard />
         </div>

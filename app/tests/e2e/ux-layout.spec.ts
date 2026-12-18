@@ -131,6 +131,8 @@ async function syntheticWorkspace(page: Page, options: { role?: 'viewer' | 'edit
     if (path === `/api/tasks/${FIRST_TASK}`) return respond({ task: tasks[0], provenance: [{ kind: 'mail', label: receipt.subject, href: `#/all?thread=${FIRST_THREAD}` }] });
     // The password book's tab asks on every load (2026-11-23): a server without it.
     if (path === '/api/vault/meta') return respond({ enabled: false, canOpen: false, canAdminister: false, revealMinutes: 10, freshUntil: null });
+    // The tasks tab's switch counts the waiting candidates once (タスク › 候補, 2026-12-19): a server without the Bot.
+    if (path === '/api/assistant/summary') return respond({ error: 'ASSISTANT_DISABLED', message: 'Bot 機能はこのサーバーでは有効になっていません。' }, 404);
     unexpected.push(`${request.method()} ${path}`);
     return respond({ error: 'not_found' }, 404);
   });

@@ -6,8 +6,9 @@ import type { ApiFailure } from '../../api';
 /**
  * The Bot sub-views (../docs/contracts/bot-front.md §5), in this order. メール was added 2026-10-25, 議事録 (α,
  * 2026-11-02) is the app's own and works without the Bot host; it shows only where the server has the minutes on.
+ * タスク候補 moved to the tasks tab on 2026-12-19 (タスク › 候補); its address `#/bot/candidates` opens it there.
  */
-export const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'candidates', 'minutes'] as const;
+export const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'minutes'] as const;
 export type BotSection = (typeof BOT_SECTIONS)[number];
 
 export function parseBotSection(value: string | undefined): BotSection {

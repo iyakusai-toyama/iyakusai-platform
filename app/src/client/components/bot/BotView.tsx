@@ -5,7 +5,6 @@ import type { MailBotLink } from '../../../shared/mailHandoff';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AskView } from './AskView';
-import { CandidatesView } from './CandidatesView';
 import { DocView } from './DocView';
 import { ImageView } from './ImageView';
 import { MailView } from './MailView';
@@ -23,7 +22,6 @@ export const BOT_SECTION_LABELS: Record<BotSection, string> = {
   mail: 'メール',
   image: '画像',
   remind: 'リマインド',
-  candidates: 'タスク候補',
   minutes: '議事録',
 };
 
@@ -130,7 +128,6 @@ export function BotView({ section, jobId, refresh, onNavigate, mail }: BotViewPr
           {shown === 'mail' && <MailView meta={meta.data} jobId={jobId} onNavigate={onNavigate} mail={mail} />}
           {shown === 'image' && <ImageView meta={meta.data} jobId={jobId} onNavigate={onNavigate} />}
           {shown === 'remind' && <RemindView meta={meta.data} />}
-          {shown === 'candidates' && <CandidatesView meta={meta.data} />}
         </section>
       )}
     </main>

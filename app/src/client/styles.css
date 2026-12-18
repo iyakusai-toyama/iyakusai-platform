@@ -674,6 +674,16 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .bot-sections a[aria-current='page'] { background: var(--navy-fill); border-color: var(--navy-fill); color: #fff; }
 .bot-sections a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
 .bot-body { margin-top: 12px; display: grid; gap: 16px; }
+/* The tasks tab's two screens (2026-12-19): タスク and 候補, in the same place on both (the top left). */
+.task-sections ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
+.tasks-main > .task-sections { margin-bottom: 10px; }
+/* The candidates start where the tasks list does (the left edge), so the switch does not move between the two. */
+.bot-layout .main.task-candidates { margin: 0; }
+.task-candidates > .pane-head + .hint { margin-top: 0; }
+.task-sections a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 6px; background: var(--surface); color: var(--navy); font-weight: 700; text-decoration: none; }
+.task-sections a:hover { background: var(--hover-strong); }
+.task-sections a[aria-current='page'] { background: var(--navy-fill); border-color: var(--navy-fill); color: #fff; }
+.task-sections a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus); }
 .bot-ask, .bot-doc, .bot-mail, .bot-image-view, .bot-remind, .bot-candidates { display: grid; gap: 16px; }
 /* Meeting minutes (α 2026-11-02) */
 .bot-minutes { display: grid; gap: 12px; min-width: 0; }
