@@ -340,7 +340,7 @@ export class McpAuthorization {
 
     if (grantType === 'refresh_token') {
       const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId);
-      if (outcome === 'reused') return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused' };
+      if (typeof outcome === 'object' && 'ended' in outcome) return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused', connection: outcome.ended };
       if (outcome === 'invalid') return fail(400, 'invalid_grant', 'The refresh token is unknown or expired.');
       return tokens(outcome);
     }

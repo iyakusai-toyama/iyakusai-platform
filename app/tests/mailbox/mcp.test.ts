@@ -461,7 +461,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     // After the grace, a replaced token coming back ends the connection, and everything it had given.
     expect((await refresh(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
     expect(runtime.connections.list()).toHaveLength(0);
-    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'token_reused' });
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'token_reused', account: 'iy-00000002', site: 'assistant.example.invalid' });
     expect((await refresh(twoNext.json.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
     // Another assistant's client ID cannot use a refresh token.
     const three = await connect(session);
@@ -488,6 +488,8 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const fourId = runtime.connections.list()[0]!.id;
     expect((await call('POST', `/api/mcp/connections/${fourId}/revoke`, { cookie: chair, body: {} })).status).toBe(200);
     expect(ctx.audit.recent(0, 500).filter((e) => e.kind === 'mcp_revoked').map((e) => e.reason)).toEqual(expect.arrayContaining(['by_member', 'by_admin']));
+    // Whose connection it was is in the record, whoever ended it.
+    expect(ctx.audit.recent(0, 500).filter((e) => e.kind === 'mcp_revoked').every((e) => e.account === 'iy-00000002')).toBe(true);
     void four;
     // The assistant signs out (RFC 7009).
     const five = await connect(session);

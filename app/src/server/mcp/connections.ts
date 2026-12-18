@@ -220,10 +220,10 @@ export class McpConnections {
   }
 
   /**
-   * New tokens for a refresh token (rotation). `invalid`: unknown, ended, or of another assistant. `reused`: a token
-   * replaced earlier came back after its grace; the connection is ended.
+   * New tokens for a refresh token (rotation). `invalid`: unknown, ended, or of another assistant. `ended`: a token
+   * replaced earlier came back after its grace; the connection (given back for the log) is ended.
    */
-  refresh(refreshToken: string, clientId: string): IssuedTokens | 'invalid' | 'reused' {
+  refresh(refreshToken: string, clientId: string): IssuedTokens | 'invalid' | { ended: McpConnection } {
     if (!TOKEN.test(refreshToken) || !refreshToken.startsWith(REFRESH_PREFIX)) return 'invalid';
     const hash = digest(refreshToken);
     const found = this.byRefresh.get(hash);
@@ -233,7 +233,7 @@ export class McpConnections {
     const inGrace = found.replaced.some((r) => r.hash === hash && r.until > now);
     if (!current && !inGrace) {
       this.commit(this.connections.filter((c) => c.id !== found.id));
-      return 'reused';
+      return { ended: { ...found } };
     }
     const next: McpConnection = { ...found, access: [...found.access], refresh: found.refresh.filter((h) => h !== hash), replaced: [...found.replaced], spent: [...found.spent] };
     // In use: replaced now, with a grace. Within its grace already: what its first use gave stays as it is.
