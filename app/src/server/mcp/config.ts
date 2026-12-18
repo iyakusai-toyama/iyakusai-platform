@@ -35,6 +35,8 @@ export interface McpConfig {
 
 /** An entry of `clients`: an https URL as written (lower-case host, no port, query or fragment) with a path below the root. */
 export function isClientEntry(entry: string): boolean {
+  // No query or fragment, not even an empty one (the parser gives an empty search and keeps the "?" in href).
+  if (entry.includes('?') || entry.includes('#')) return false;
   let url: URL;
   try {
     url = new URL(entry);

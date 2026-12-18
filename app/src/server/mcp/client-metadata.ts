@@ -37,7 +37,8 @@ export type ClientDocumentFetch = (url: URL) => Promise<unknown>;
 
 /** The client ID as a URL this server may read, or null: https, a path, nothing else, and one of the listed (a whole URL, or under a path ending in "/"). */
 export function clientIdUrl(clientId: string, allowed: readonly string[]): URL | null {
-  if (clientId.length > CLIENT_ID_MAX) return null;
+  // No query or fragment, not even an empty one ("…/client.json?" parses with an empty search and the same href).
+  if (clientId.length > CLIENT_ID_MAX || clientId.includes('?') || clientId.includes('#')) return null;
   let url: URL;
   try {
     url = new URL(clientId);

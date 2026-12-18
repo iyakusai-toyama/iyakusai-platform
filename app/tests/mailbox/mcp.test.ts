@@ -625,6 +625,63 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'by_member', account: 'iy-00000002' });
   });
 
+  it('lets no code given before 「すべての端末からログアウト」 make a connection, not even one being exchanged meanwhile', async () => {
+    await build();
+    const { session } = await people();
+    const exchange = (code: string, verifier: string) => call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'authorization_code', client_id: CLIENT_ID, code, redirect_uri: REDIRECT, code_verifier: verifier } });
+    const codeFor = async (challenge: string) => {
+      const { requestId, binding } = await openRequest({ challenge });
+      return new URL((await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } })).json.redirect).searchParams.get('code')!;
+    };
+    const a = pkce();
+    const b = pkce();
+    const before = await codeFor(a.challenge);
+    const during = await codeFor(b.challenge);
+    // One exchange is under way, held while the assistant's document is looked up; the member signs out meanwhile.
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const resolveClient = runtime.clients.resolve.bind(runtime.clients);
+    const looking = vi.spyOn(runtime.clients, 'resolve').mockImplementationOnce(async (id) => {
+      await held;
+      return resolveClient(id);
+    });
+    const pending = exchange(during, b.verifier);
+    await vi.waitFor(() => expect(looking).toHaveBeenCalledTimes(1));
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    release();
+    expect((await pending).json).toMatchObject({ error: 'invalid_grant' });
+    looking.mockRestore();
+    // The code given just before the sign-out, exchanged after it.
+    expect((await exchange(before, a.verifier)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it('signs out of every device even when the connections cannot be ended, and notes as ended only what was', async () => {
+    await build();
+    const { session } = await people();
+    await connect(session);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = vi.spyOn(runtime.connections, 'revokeAllOf').mockImplementation(() => {
+      throw new Error('合成の書き込みの失敗');
+    });
+    try {
+      const out = await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } });
+      expect(out.status).toBe(200);
+      expect(String(out.headers['set-cookie'])).toMatch(/__Host-iy_session=;/);
+      // The connection is still there, nothing says it ended, and why is in the app's log.
+      expect(runtime.connections.list()).toHaveLength(1);
+      expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mcp_revoked')).toBe(false);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('AI の接続 1 件を終えられませんでした'));
+    } finally {
+      failing.mockRestore();
+      errors.mockRestore();
+    }
+    // The sign-out itself went through.
+    await expect(ctx.service.authenticate(session.split('=')[1]!)).rejects.toMatchObject({ code: 'REJECTED' });
+  });
+
   it('keeps a flood of requests without a token from using up the members\' share', async () => {
     await build();
     const { session } = await people();
@@ -811,13 +868,14 @@ describe('MCP: the tools, as the member', () => {
     expect(listed.transactions[0]).toMatchObject({ txId: screenList.txs[0].id, number: screenList.txs[0].number, amountYen: screenList.txs[0].amountYen });
     const one = jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: listed.transactions[0].txId } }));
     expect(one.transaction.number).toBe(listed.transactions[0].number);
-    expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId: 'no-such-transaction' } })).isError).toBe(true);
-    // An ID that is no ID reads no other route: refused before anything is read.
-    const readBefore = runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction' && c.ok).length;
-    for (const txId of ['../report', '..%2Freport', 'a/b', 'a%2Fb', 'a?x=1', 'a#b', '', `${listed.transactions[0].txId}/../../report`]) {
+    expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId: 'tx_0000000000000000' } })).isError).toBe(true);
+    // An ID that is no ID reads no other route: refused by the shape of a transaction's ID before the tool runs (no
+    // call is noted, not even a failed one). "suggestions" is a route of its own beside the transactions.
+    const callsBefore = runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction').length;
+    for (const txId of ['../report', '..%2Freport', 'a/b', 'a%2Fb', 'a?x=1', 'a#b', '', `${listed.transactions[0].txId}/../../report`, 'suggestions', 'no-such-transaction', 'TX_0000000000000000']) {
       expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId } })).isError, txId).toBe(true);
     }
-    expect(runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction' && c.ok).length).toBe(readBefore);
+    expect(runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction').length).toBe(callsBefore);
     // A search is a value of the query, whatever is in it.
     expect(jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { query: 'x&voided=1&fiscalYear=1999#/../report' } })).total).toBe(0);
     const claims = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
@@ -865,6 +923,45 @@ describe('MCP: the tools, as the member', () => {
     const client = await mcpClient((await connect(session)).access_token);
     expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('books_'))).toEqual([]);
     await expect(client.callTool({ name: 'books_report', arguments: {} })).rejects.toThrow(/not found/);
+  });
+
+  it('takes a part out of the connections made with it once mcp.json no longer offers it, and gives it back when it does', async () => {
+    await build({ books: true, mcp: { scopes: ALL_SCOPES } });
+    const { session } = await people();
+    const refresh = (token: string) => call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: token } });
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const names = async (token: string) => (await (await mcpClient(token)).listTools()).tools.map((t) => t.name);
+    const both = await connect(session, ['tasks:read', 'books:read']);
+    expect(both.scope).toBe('tasks:read books:read');
+    const booksOnly = await connect(session, ['books:read']);
+    expect((await names(both.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
+
+    // 会計 taken out of mcp.json (read again at a restart; here the list in use is changed).
+    const offered = runtime.config.scopes;
+    offered.splice(offered.indexOf('books:read'), 1);
+    const client = await mcpClient(both.access_token);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['whoami', 'tasks_context', 'tasks_list', 'tasks_get', 'tasks_list_members']);
+    await expect(client.callTool({ name: 'books_report', arguments: {} })).rejects.toThrow(/not found/);
+    expect(jsonOf(await client.callTool({ name: 'whoami' })).scopes).toEqual(['tasks:read']);
+    const renewed = await refresh(both.refresh_token);
+    expect(renewed.status).toBe(200);
+    expect(renewed.json.scope).toBe('tasks:read');
+    // A connection with nothing else is of no use: 401, and no new tokens. It is not ended, and its refresh token is
+    // not replaced.
+    const unusable = await tools(booksOnly.access_token);
+    expect(unusable.status).toBe(401);
+    expect(String(unusable.headers['www-authenticate'])).toContain('error="invalid_token"');
+    expect((await refresh(booksOnly.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(2);
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mcp_revoked')).toBe(false);
+
+    // Put back: each works again with what it was given.
+    offered.push('books:read');
+    expect((await tools(booksOnly.access_token)).status).toBe(200);
+    const back = await refresh(booksOnly.refresh_token);
+    expect(back.status).toBe(200);
+    expect(back.json.scope).toBe('books:read');
+    expect((await names(renewed.json.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
   });
 
   it('reads 会計 behind the reverse proxy too: the read from inside passes the gate of production, nothing from outside does', async () => {

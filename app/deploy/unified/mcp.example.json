@@ -4,6 +4,7 @@
     "https://claude.ai/oauth/"
   ],
   "members": [],
+  "scopes": ["mail:read", "mail:draft", "tasks:read", "tasks:write", "books:read"],
   "connectionDays": 90,
   "accessTokenMinutes": 60
 }

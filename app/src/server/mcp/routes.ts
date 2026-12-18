@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { McpConnectionView, McpConnectionsResponse, McpRedirect } from '../../shared/mcp.js';
+import type { McpConnectionView, McpConnectionsResponse, McpRedirect, McpScope } from '../../shared/mcp.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
 import { AttemptLimiter, FailureLimiter, type StandingMember } from '../discord-auth/http.js';
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
@@ -79,7 +79,13 @@ const hostOf = (clientId: string) => {
  */
 const safeClientId = (clientId: string): string => (/^https:\/\/[a-z0-9.-]{1,253}\/[A-Za-z0-9._~/-]{1,200}$/.test(clientId) ? clientId : '不明');
 
-export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
+/** What the rest of the app may ask of the routes: null while MCP is off. */
+export interface McpRoutesHandle {
+  /** 「すべての端末からログアウト」: the member's codes not exchanged yet are dropped (the connections end apart). */
+  dropCodesOf: (discordUserId: string) => number;
+}
+
+export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRoutesHandle | null {
   const rt = d.runtime;
   const now = d.now ?? Date.now;
   const off = (reply: FastifyReply) => reply.code(404).header('Cache-Control', 'no-store').send(fail('not_found', 'AI の接続（MCP）は使えません。'));
@@ -138,7 +144,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 8192 }, (_request, _body, done) => done(null, null));
       for (const path of [MCP_TOKEN_PATH, MCP_REVOKE_PATH]) scope.post(path, async (_request, reply) => off(reply));
     });
-    return;
+    return null;
   }
 
   const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active' | 'connection_limit', request: FastifyRequest | null) =>
@@ -301,7 +307,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
 
   // Who a request to /mcp is from, settled before its body is read (onRequest): a request without a token that works
   // costs no parsing.
-  const callers = new WeakMap<FastifyRequest, { token: string; connection: McpConnection & { accessExpiresAt: number }; who: StandingMember }>();
+  const callers = new WeakMap<FastifyRequest, { token: string; connection: McpConnection & { accessExpiresAt: number }; who: StandingMember; scopes: McpScope[] }>();
   const admit = async (request: FastifyRequest, reply: FastifyReply) => {
     reply.header('Cache-Control', 'no-store');
     // A browser page of another origin never reaches the endpoint (MCP's transport rule against DNS rebinding); a
@@ -332,17 +338,21 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       revoked(connection, 'not_active', request);
       return challenge(reply, true);
     }
-    callers.set(request, { token: bearer[1]!, connection, who: standing });
+    // The parts it was given that mcp.json offers now (looked at again at every request, like the trial list). With none
+    // left the connection is of no use (not ended: it works again if the part is put back).
+    const scopes = authorization.scopesInUse(connection.scopes);
+    if (scopes.length === 0) return challenge(reply, true);
+    callers.set(request, { token: bearer[1]!, connection, who: standing, scopes });
   };
 
   app.post(MCP_ENDPOINT_PATH, { bodyLimit: ENDPOINT_BODY_LIMIT, onRequest: admit }, async (request, reply) => {
     const caller = callers.get(request);
     // Never without the hook above having let it in.
     if (!caller) return challenge(reply, false);
-    const { connection, who } = caller;
+    const { connection, who, scopes } = caller;
     rt.connections.touch(connection.id);
-    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes: connection.scopes, connectionId: connection.id, clientName: hostOf(connection.clientId), read: (url) => d.readAs(who, url) };
-    const authInfo: AuthInfo = { token: caller.token, clientId: connection.clientId, scopes: [...connection.scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
+    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes, connectionId: connection.id, clientName: hostOf(connection.clientId), read: (url) => d.readAs(who, url) };
+    const authInfo: AuthInfo = { token: caller.token, clientId: connection.clientId, scopes: [...scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
     // The handler is web-standard: the headers MCP reads, and the body Fastify parsed already.
     const headers = new Headers();
     for (const [name, value] of Object.entries(request.headers)) {
@@ -360,4 +370,6 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
   });
   // The 2025 revisions' stream and session routes: this endpoint keeps no session (stateless), as 2026-07-28 has it.
   for (const method of ['GET', 'DELETE'] as const) app.route({ method, url: MCP_ENDPOINT_PATH, handler: async (_request, reply) => reply.code(405).header('Allow', 'POST').send({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }) });
+
+  return { dropCodesOf: (discordUserId) => authorization.dropCodesOf(discordUserId) };
 }

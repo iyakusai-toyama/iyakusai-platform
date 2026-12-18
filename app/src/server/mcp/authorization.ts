@@ -18,7 +18,9 @@ import type { McpConnection, McpConnections } from './connections.js';
 // - The browser that started a request is tied to it (a cookie). The consent page runs on this app's origin; it always
 //   shows, and goes on only for a committee member who typed the password and the second factor within WINDOW_MS.
 //   Temporary staff, members without a second factor and (with a trial list) members not on it are refused.
-// - A code works once, for 60 seconds, with the redirect URI and the PKCE verifier of its request.
+// - A code works once, for 60 seconds, with the redirect URI and the PKCE verifier of its request, and not after its
+//   member signed out of every device.
+// - What a connection may use is the parts it was given that mcp.json offers now (scopesInUse), at every request.
 // Requests and codes are kept in memory (a restart ends them); connections are kept in a file (connections.ts).
 
 export const MCP_ISSUER_PATH = '/mcp-auth';
@@ -116,6 +118,29 @@ export class McpAuthorization {
 
   get scopes(): McpScope[] {
     return [...this.o.config.scopes];
+  }
+
+  /**
+   * What a connection may use now: the parts it was given that mcp.json still offers, looked at again at every request
+   * like the trial list. A part taken out of the file (at a restart) is over for the connections made with it; put back,
+   * it works again. Empty: the connection is of no use now (kept, not ended).
+   */
+  scopesInUse(granted: readonly McpScope[]): McpScope[] {
+    return granted.filter((s) => this.o.config.scopes.includes(s));
+  }
+
+  /**
+   * Drops the codes of a member not exchanged yet (「すべての端末からログアウト」): a code given just before is no way
+   * back in. A token request already under way finds nothing either: it looks its code up only after its last await.
+   */
+  dropCodesOf(discordUserId: string): number {
+    let dropped = 0;
+    for (const [key, code] of this.codes) {
+      if (code.discordUserId !== discordUserId) continue;
+      this.codes.delete(key);
+      dropped += 1;
+    }
+    return dropped;
   }
 
   private digest(kind: string, value: string): string {
@@ -335,19 +360,25 @@ export class McpAuthorization {
     const grantType = form.get('grant_type');
     const tokens = (issued: { accessToken: string; refreshToken: string; expiresIn: number; connection: McpConnection }, event?: McpTokenAnswer['event']): McpTokenAnswer => ({
       status: 200,
-      body: { access_token: issued.accessToken, token_type: 'Bearer', expires_in: issued.expiresIn, refresh_token: issued.refreshToken, scope: issued.connection.scopes.join(' ') },
+      // What the connection may use now (scopesInUse), not every part it was once given.
+      body: { access_token: issued.accessToken, token_type: 'Bearer', expires_in: issued.expiresIn, refresh_token: issued.refreshToken, scope: this.scopesInUse(issued.connection.scopes).join(' ') },
       connection: issued.connection,
       ...(event ? { event } : {}),
     });
 
     if (grantType === 'refresh_token') {
-      const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId);
+      // A connection none of whose parts is offered now gets no new tokens, and its refresh token is not replaced: it
+      // works again when the part is put back. The assistant signs in again for the parts there are.
+      const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId, (c) => this.scopesInUse(c.scopes).length > 0);
       if (typeof outcome === 'object' && 'ended' in outcome) return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused', connection: outcome.ended };
       if (outcome === 'invalid') return fail(400, 'invalid_grant', 'The refresh token is unknown or expired.');
+      if (outcome === 'unusable') return fail(400, 'invalid_grant', 'None of the parts this connection was given is offered now. Connect again.');
       return tokens(outcome);
     }
     if (grantType !== 'authorization_code') return fail(400, 'unsupported_grant_type', 'Only authorization_code and refresh_token are supported.');
 
+    // From here to the connection nothing is awaited: a code dropped meanwhile (dropCodesOf, while the client was looked
+    // up above) is found by nobody. Keep it so.
     const code = form.get('code') ?? '';
     const key = this.digest('code', code);
     this.prune();

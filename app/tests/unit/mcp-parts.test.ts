@@ -43,7 +43,7 @@ describe('mcp.json', () => {
     // The setting of the first version (whole hosts) is not read as anything.
     expect(bad({ version: 1, clientHosts: ['claude.ai'] })).toMatch(/知らない項目/);
     // Never a whole host, and only an https URL as it is written.
-    for (const entry of ['https://claude.ai', 'https://claude.ai/', 'claude.ai', 'http://claude.ai/oauth/', 'https://Claude.ai/oauth/', 'https://claude.ai:8443/oauth/', 'https://claude.ai/oauth/?x=1', 'https://claude.ai/oauth/#f', 'https://claude.ai/oauth/../', 'https://*.claude.ai/oauth/']) {
+    for (const entry of ['https://claude.ai', 'https://claude.ai/', 'claude.ai', 'http://claude.ai/oauth/', 'https://Claude.ai/oauth/', 'https://claude.ai:8443/oauth/', 'https://claude.ai/oauth/?x=1', 'https://claude.ai/oauth/#f', 'https://claude.ai/oauth/../', 'https://*.claude.ai/oauth/', 'https://claude.ai/oauth/x?', 'https://claude.ai/oauth/x#', 'https://claude.ai/oauth/?', 'https://claude.ai/oauth/#']) {
       expect(isClientEntry(entry), entry).toBe(false);
       expect(bad({ version: 1, clients: [entry] }), entry).toMatch(/clients/);
     }
@@ -96,6 +96,10 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
       'https://user:pw@assistant.example.invalid/oauth/client.json',
       'https://assistant.example.invalid/oauth/client.json?x=1',
       'https://assistant.example.invalid/oauth/client.json#f',
+      // An empty query or fragment parses to the same href: still not the document's plain name.
+      'https://assistant.example.invalid/oauth/client.json?',
+      'https://assistant.example.invalid/oauth/client.json#',
+      'https://assistant.example.invalid/oauth/client.json?#',
       'https://assistant.example.invalid/oauth/../client.json',
       // Out of the listed path by another spelling: none is read.
       'https://assistant.example.invalid/oauth/../pages/client.json',
@@ -265,6 +269,22 @@ describe('the connections of assistants', () => {
     expect(store.list()).toEqual([]);
     expect(store.refresh(b.refreshToken, ID)).toBe('invalid');
     expect(store.byAccessToken(b.accessToken)).toBeNull();
+  });
+
+  it('replaces nothing for a connection of no use now, and still ends one whose replaced token comes back', () => {
+    const store = McpConnections.memory(options());
+    const a = store.create(input());
+    // Of no use (none of its parts offered): no new tokens, nothing replaced, nothing ended.
+    expect(store.refresh(a.refreshToken, ID, () => false)).toBe('unusable');
+    expect(store.refresh(a.refreshToken, ID, () => false)).toBe('unusable');
+    expect(store.list()).toHaveLength(1);
+    const b = store.refresh(a.refreshToken, ID) as { refreshToken: string };
+    expect(b.refreshToken).toMatch(/^iymcp_rt_/);
+    // A copied token still ends it, usable or not.
+    now += REFRESH_GRACE_MS + 1;
+    store.refresh(b.refreshToken, ID);
+    expect(store.refresh(a.refreshToken, ID, () => false)).toMatchObject({ ended: { id: a.connection.id } });
+    expect(store.list()).toEqual([]);
   });
 
   it('lets two windows of one assistant renew from the same stored token within the grace, and both go on', () => {

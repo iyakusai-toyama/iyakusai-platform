@@ -14,7 +14,7 @@ import { registerMemberNameRoutes } from '../discord-auth/member-names-routes.js
 import { registerAuthSettingsRoutes } from '../discord-auth/auth-settings-routes.js';
 import { installDiscordAuth, singleCookie, type DiscordAuthRuntime } from '../discord-auth/http.js';
 import { OIDC_CONSENT_PATH, OIDC_SERVER_PATHS, registerOidcRoutes } from '../oidc/routes.js';
-import { MCP_CONSENT_PATH, MCP_SERVER_PATHS, registerMcpRoutes } from '../mcp/routes.js';
+import { MCP_CONSENT_PATH, MCP_SERVER_PATHS, registerMcpRoutes, type McpRoutesHandle } from '../mcp/routes.js';
 import type { McpRuntime } from '../mcp/runtime.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
@@ -455,6 +455,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (options.mcp && auth.mode !== 'discord') throw new ConfigError('AI の接続（MCP）は discord モードでだけ使えます。');
   let accountApi: ReturnType<typeof installAccount> | null = null;
   let discordApi: ReturnType<typeof installDiscordAuth> | null = null;
+  // The MCP routes (registered further down, with the other routes); the sign-out below reaches them when it runs.
+  let mcpRoutes: McpRoutesHandle | null = null;
   // Refuse to start with a map that names unknown or inactive users.
   if (proxy) assertMappedUsers(proxy.identities, store.current.users);
   const proxyUsers = new WeakMap<FastifyRequest, User>();
@@ -532,21 +534,37 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (committeeMail && !access) return null;
       return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null };
     };
-    // 「すべての端末からログアウト」 ends the member's AI connections too (2026-12-18): each is noted in the sign-in log.
+    // 「すべての端末からログアウト」 ends the member's AI connections too (2026-12-18), and the codes given to an assistant
+    // and not exchanged yet. Each connection ended is noted in the sign-in log, only once it is ended. It never throws:
+    // the sign-out itself is done already and answers 200 (clearing the cookie) whatever happens here.
     const onSignOutEverywhere = (discordUserId: string, client: string | null) => {
       const mcp = options.mcp;
       if (!mcp) return;
-      const account = options.discord!.store.read((s) => s.accounts[discordUserId]?.initialLoginId ?? null);
-      for (const c of mcp.connections.list(discordUserId)) {
-        let site = c.clientId;
-        try {
-          site = new URL(c.clientId).hostname;
-        } catch {
-          // as it is
-        }
-        options.discord!.audit?.record({ at: Date.parse(clock()), kind: 'mcp_revoked', loginId: null, account, client, site, reason: 'by_member' });
+      const ending = mcp.connections.list(discordUserId);
+      try {
+        // The codes first (in memory): dropped even when the file of connections cannot be written.
+        mcpRoutes?.dropCodesOf(discordUserId);
+        mcp.connections.revokeAllOf(discordUserId);
+      } catch {
+        // The connections stay (nothing was written); the member or an access administrator ends them in 設定 › AI の接続.
+        console.error(`「すべての端末からログアウト」で、AI の接続 ${ending.length} 件を終えられませんでした（接続のファイルに書けません）。設定 › AI の接続 から取り消してください。`);
       }
-      mcp.connections.revokeAllOf(discordUserId);
+      const ended = ending.filter((c) => mcp.connections.get(c.id) === null);
+      if (ended.length === 0) return;
+      try {
+        const account = options.discord!.store.read((s) => s.accounts[discordUserId]?.initialLoginId ?? null);
+        for (const c of ended) {
+          let site = c.clientId;
+          try {
+            site = new URL(c.clientId).hostname;
+          } catch {
+            // as it is
+          }
+          options.discord!.audit?.record({ at: Date.parse(clock()), kind: 'mcp_revoked', loginId: null, account, client, site, reason: 'by_member' });
+        }
+      } catch {
+        console.error(`「すべての端末からログアウト」で終えた AI の接続 ${ended.length} 件を、ログインの記録に残せませんでした。`);
+      }
     };
     discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], onSignOutEverywhere });
     const oidc = options.discord!.oidc;
@@ -675,7 +693,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // AI assistants (MCP, 2026-12-18): the member's own mail and tasks through the same services as the routes above.
   if (discordApi) {
     const api = discordApi;
-    registerMcpRoutes(app, {
+    mcpRoutes = registerMcpRoutes(app, {
       runtime: options.mcp ?? null,
       identityOf: (request) => api.currentSession(request),
       standingGrantOf: (identity) => options.discord!.service.standingGrantOf(identity),

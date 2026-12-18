@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { HANDLING_STATUSES, STATUS_LABELS, type Address, type ReceiptView } from '../../shared/api.js';
 import type { ClaimsOverview, ClaimView } from '../../shared/books.js';
+import { TX_ID } from '../../shared/books-ledger.js';
 import type { LedgerBalanceSheet, LedgerReport } from '../../shared/books-ledger-reports.js';
 import type { TxDetailResponse, TxListResponse, TxView } from '../../shared/books-ledger-tx.js';
 import type { MailDraftContent, MailDraftView } from '../../shared/mailDrafts.js';
@@ -672,7 +673,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       {
         title: '会計：取引を読む',
         description: '取引 1 件の詳細と、直した記録を返します。領収書は件数と名前だけです。会計の「見る」権限が要ります。',
-        inputSchema: z.object({ txId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe('取引の ID（一覧の txId）') }),
+        // The route's own shape of a transaction's ID: anything else ("suggestions" is a route of its own) reads nothing.
+        inputSchema: z.object({ txId: z.string().regex(TX_ID).describe('取引の ID（一覧の txId。tx_ で始まる）') }),
         annotations: READ_ONLY,
       },
       async (args) =>
