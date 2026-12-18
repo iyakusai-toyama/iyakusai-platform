@@ -24,6 +24,9 @@ const KIND: Record<LoginEventKind, string> = {
   mfa_changed: '2 段目の変更',
   oidc_ok: 'ほかのサイトへのログイン',
   oidc_refused: 'ほかのサイトへのログインを断った',
+  mcp_connected: 'AI の接続を許可した',
+  mcp_refused: 'AI の接続を断った',
+  mcp_revoked: 'AI の接続を終えた',
 };
 
 const REASON: Record<string, string> = {
@@ -59,6 +62,10 @@ const REASON: Record<string, string> = {
   notice_off: '知らせのメールを送れない（メールの送信が無効）',
   notice_failed: '知らせのメールの送信に失敗',
   consent_skipped: '同意の画面を省いた（委員会のサイト）',
+  by_member: '本人が取り消した',
+  by_admin: '権限設定者が取り消した',
+  by_client: 'AI の側から切った',
+  token_reused: '古い更新用トークンが使われたため',
 };
 
 const STATUS: Record<LoginActivityResponse['accounts'][number]['status'], string> = { active: '登録済み', pending: '登録待ち', retired: '退会' };

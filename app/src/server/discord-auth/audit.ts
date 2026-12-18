@@ -27,7 +27,12 @@ export type LoginEventKind =
   | 'mfa_changed'
   // Sign-ins to another site through this app (2026-12-12): let through, or refused at the consent page.
   | 'oidc_ok'
-  | 'oidc_refused';
+  | 'oidc_refused'
+  // Connections of AI assistants (MCP, 2026-12-18): made on the consent page, refused there, or ended (by the member, an
+  // access administrator, the assistant, or a replaced refresh token coming back). `site` is the assistant's host.
+  | 'mcp_connected'
+  | 'mcp_refused'
+  | 'mcp_revoked';
 
 export type LoginEventReason =
   | 'unknown_id'
@@ -69,7 +74,12 @@ export type LoginEventReason =
   // 'email_code', which is a sign-in by e-mail code alone. 'backup_codes' (new backup codes) is no longer written.
   | 'mfa_email_code'
   // A sign-in to the committee's own site without the consent page (oidc_ok, 2026-12-13).
-  | 'consent_skipped';
+  | 'consent_skipped'
+  // Why an AI assistant's connection ended (mcp_revoked, 2026-12-18).
+  | 'by_member'
+  | 'by_admin'
+  | 'by_client'
+  | 'token_reused';
 
 export interface LoginEvent {
   at: number;
@@ -104,6 +114,9 @@ const KINDS = new Set<string>([
   'mfa_changed',
   'oidc_ok',
   'oidc_refused',
+  'mcp_connected',
+  'mcp_refused',
+  'mcp_revoked',
 ]);
 /** The newest part of the file that is read back (older lines stay in the file). */
 const READ_TAIL_BYTES = 4 * 1024 * 1024;

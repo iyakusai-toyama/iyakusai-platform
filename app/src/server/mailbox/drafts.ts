@@ -142,7 +142,8 @@ export function openMailDrafts(root: string): MailDraftStore | null {
 }
 
 const text = (max: number) => z.string().max(max);
-const contentSchema = z
+/** A draft's content as it is stored (the screen's saves and an AI assistant's drafts, server/mcp/). */
+export const mailDraftContentSchema = z
   .object({
     mailboxId: z.string().min(1).max(200),
     to: text(MAIL_DRAFT_RECIPIENTS_MAX),
@@ -160,8 +161,8 @@ const contentSchema = z
     reply: z.object({ receiptId: z.string().min(1).max(200), threadId: z.string().min(1).max(200), mode: z.enum(['reply', 'replyAll']), markDone: z.boolean().optional() }).strict().optional(),
   })
   .strict();
-const createSchema = z.object({ content: contentSchema }).strict();
-const updateSchema = z.object({ expectedVersion: z.number().int().min(1), content: contentSchema }).strict();
+const createSchema = z.object({ content: mailDraftContentSchema }).strict();
+const updateSchema = z.object({ expectedVersion: z.number().int().min(1), content: mailDraftContentSchema }).strict();
 /** A body of the longest mail (100,000 characters of Japanese is about 300 KB) and the other fields fit; the app's default is 64 KB. */
 const bodyLimit = 1024 * 1024;
 

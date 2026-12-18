@@ -62,6 +62,7 @@ import { applyRestoreMasterRequest } from './discord-auth/restore-master.js';
 import { NameRoster, StudentIdRoster } from './discord-auth/names.js';
 import { DiscordAccountService, normalizeStudentId } from './discord-auth/service.js';
 import { createOidcRuntime } from './oidc/runtime.js';
+import { createMcpRuntime, type McpRuntime } from './mcp/runtime.js';
 import { AccountStore } from './discord-auth/store.js';
 import { seedRentalDemo } from './rental/seed.js';
 import { CommitteeAddresses } from './mailbox/addresses.js';
@@ -703,6 +704,15 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   if (config.mailbox?.siteEditor) features?.started('siteEditor');
   // Google Tag Manager is the file /tag-manager.js and the policy, both made from tag-manager.json (nothing can fail to open).
   if (config.mailbox?.tagManager) features?.started('tagManager');
+  // AI assistants (MCP, 2026-12-18): on with mcp.json next to the mail configuration (mcp/config.ts). The issuer and the
+  // endpoint are made from the public origin; the connections are kept beside the account file.
+  let mcp: McpRuntime | null = null;
+  if (config.mailbox?.mcp && config.auth.mode === 'discord' && config.discord) {
+    mcp = createMcpRuntime({ accountsFile: config.discord.stateFile, origin: config.auth.publicOrigin, config: config.mailbox.mcp });
+    // A record of connections that cannot be read is said in the log and set aside at the first new connection; the
+    // feature itself runs (members connect their assistants again).
+    features?.started('mcp');
+  }
   const watch = new WatchService({
     dir: decisionsDir,
     features,
@@ -777,6 +787,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     rollover,
     // Google Tag Manager (2026-12-11): on with tag-manager.json next to the mail configuration (tag-manager/config.ts).
     tagManager: config.mailbox?.tagManager ?? null,
+    mcp,
     ...(discord ? { discord } : {}),
     ...(account ? { account } : {}),
     ...(line ? { line } : {}),

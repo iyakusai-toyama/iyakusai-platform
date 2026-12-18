@@ -15,6 +15,7 @@ import { MINUTES_CONFIG_FILE } from '../../src/server/minutes/config.js';
 import { FeatureStatusBoard, safeConfigReason, type FeatureConfigResult } from '../../src/server/ops/feature-status.js';
 import { PUSH_CONFIG_FILE } from '../../src/server/push/config.js';
 import { SITE_EDITOR_CONFIG_FILE } from '../../src/server/site-editor/config.js';
+import { MCP_CONFIG_FILE } from '../../src/server/mcp/config.js';
 import { TAG_MANAGER_CONFIG_FILE } from '../../src/server/tag-manager/config.js';
 import { VAULT_CONFIG_FILE } from '../../src/server/vault/config.js';
 import {
@@ -145,6 +146,7 @@ describe('the optional features’ files at the start', () => {
       availability: 'config_error',
       push: 'config_error',
       tagManager: 'read',
+      mcp: 'off',
     });
     const reason = (key: string) => features.find((f) => f.key === key)!.reason!;
     expect(reason('line')).toMatch(/^receiver\.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。$/);
@@ -217,6 +219,7 @@ describe('the screen’s words and the line at the top', () => {
       SITE_EDITOR_CONFIG_FILE,
       PUSH_CONFIG_FILE,
       TAG_MANAGER_CONFIG_FILE,
+      MCP_CONFIG_FILE,
     ]);
   });
 

@@ -198,7 +198,11 @@ export type LoginEventKind =
   | 'mfa_changed'
   // Sign-ins to another site through this app (2026-12-12).
   | 'oidc_ok'
-  | 'oidc_refused';
+  | 'oidc_refused'
+  // Connections of AI assistants (MCP, 2026-12-18).
+  | 'mcp_connected'
+  | 'mcp_refused'
+  | 'mcp_revoked';
 
 /** Sign-in records for access administrators (GET /api/auth/admin/activity). No secrets. */
 export interface LoginActivityResponse {

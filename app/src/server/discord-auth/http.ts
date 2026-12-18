@@ -836,6 +836,20 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
         return null;
       }
     },
+    /**
+     * The member behind a standing grant (an AI connection, 2026-12-18): the same person the session routes would see,
+     * checked now (service.authenticateStanding). Null when the grant no longer stands; throws AccountError
+     * DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked.
+     */
+    standingMember: async (discordUserId: string, accountVersion: number): Promise<{ user: User; discordUserId: string } | null> => {
+      try {
+        const identity = await rt.service.authenticateStanding(discordUserId, accountVersion);
+        return { user: toUser(identity), discordUserId: identity.discordUserId };
+      } catch (err) {
+        if (err instanceof AccountError && err.code === 'REJECTED') return null;
+        throw err;
+      }
+    },
     /** Discord ID of an active account, from stored data (never for authorization by itself). */
     discordUserIdOf: (initialLoginId: string): string | null => {
       const identity = rt.service.identityByLoginId(initialLoginId);

@@ -248,7 +248,7 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
 
-export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null } {
+export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
@@ -752,7 +752,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // without it the compose window keeps the text in memory.
   const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
   if (drafts) app.addHook('onClose', async () => drafts.close());
-  registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now });
+  const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now });
 
   // Task links show a message's subject; the trial list applies, the idle limit does not (no session here).
   const caseReader = (user: User) => {
@@ -779,7 +779,22 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const session = deps.session(request);
     return session ? accessOf(session) : null;
   };
-  return { service, cases, organizations, line: line?.store ?? null, lineReader, bank, lineFeed: line?.feed.status ?? null, access };
+  return { service, cases, organizations, line: line?.store ?? null, lineReader, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts } };
+}
+
+/**
+ * What a connection from an AI assistant (server/mcp/, 2026-12-18) is given of the mailbox: the same service, the same
+ * trial list and the same answers the screens get, so a tool can do nothing a route would refuse. The idle limit of
+ * the mail screens is a session's (a browser left open); a connection has none and ends by its own rules.
+ */
+export interface MailForAssistants {
+  /** The trial list (previewDiscordUserIds): whether this Discord account opens the mailbox at all. */
+  opens: (discordUserId: string) => boolean;
+  service: MailboxService;
+  /** What this person writes from and signs with (GET /api/mail/send/options); null without sending. */
+  sendOptions: ((user: User) => MailSendOptions) | null;
+  /** The drafts; null without sending. */
+  drafts: MailDraftStore | null;
 }
 
 /** /api/mail/status's canOpen and reauthRequired, without the counts. */
@@ -816,7 +831,7 @@ export interface MailSendRouteContext {
 }
 
 /** The routes of sending: the send options, 送信箱, the drafts, the approvals and the send. */
-export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteContext): void {
+export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteContext): { optionsFor: (user: User) => MailSendOptions } {
   const { service, sender, sendConfig, approvals, signatures, organization, drafts, reader, now } = ctx;
 
   // 送信箱 (2026-11-23): mail sent from the committee mailboxes, read like the thread list.
@@ -835,8 +850,7 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
   };
 
   // What this person can send: names and addresses only, so it is not mail use (like the mailbox list).
-  app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => {
-    const user = reader(request, false);
+  const optionsFor = (user: User): MailSendOptions => {
     if (!sender) return { enabled: false, from: [], fromName: '', bcc: null, maxAttachmentBytes: 0, maxRecipients: 0, senderName: user.displayName };
     // The committee's signature (2026-11-10); without its settings file, the name alone.
     const signature = signatures?.parts(user, organization) ?? { organization, name: user.displayName, title: '', address: '', contactEmail: '', personalEmail: '' };
@@ -855,10 +869,11 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
       ...(signaturePresets ? { signaturePresets } : {}),
       ...(ctx.mock ? { mock: true as const } : {}),
     };
-  });
+  };
+  app.get('/api/mail/send/options', async (request): Promise<MailSendOptions> => optionsFor(reader(request, false)));
 
   // One message: the "message" part (JSON, MailSendRequest) and up to ten "attachments" files.
-  if (!sender || !sendConfig) return;
+  if (!sender || !sendConfig) return { optionsFor };
   /** The "message" part (JSON) and the "attachments" files of a send form. */
   const readForm = async (request: FastifyRequest): Promise<{ message: unknown; files: OutgoingAttachment[] }> => {
     if (!request.isMultipart()) throw new DomainError('validation', 'multipart/form-data 形式で送信してください。');
@@ -909,4 +924,5 @@ export function registerMailSendRoutes(app: FastifyInstance, ctx: MailSendRouteC
     });
     if (approvalDeps) registerApprovalFormRoutes(scope, approvalDeps, bodyLimit);
   });
+  return { optionsFor };
 }
