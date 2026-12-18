@@ -27,6 +27,10 @@
 .account-form .mcp-scopes label.checkbox { flex-direction: row; align-items: start; gap: 8px; font-size: 16px; }
 .mcp-scopes .checkbox input { margin-top: 2px; }
 .mcp-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+/* A registered assistant's whole way back (the only thing of it checked): read in full, never cut. */
+.status.mcp-return { display: grid; gap: 4px; justify-items: start; font-size: 15px; }
+.mcp-return code, code.mcp-return-uri { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.mcp-return code { font-size: 16px; color: var(--ink); }
 .mcp-connections { display: grid; gap: 10px; max-width: 720px; }
 .mcp-connections h4 { margin: 8px 0 0; }
 .mcp-howto { display: grid; gap: 8px; }

@@ -19,8 +19,10 @@ import { listedKeys } from '../config-names.js';
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
 // - registration (optional): the registration endpoint (RFC 7591) for assistants that do not name themselves with a
 //   metadata document (Gemini), narrowed to ways back under `redirectPrefixes` (https paths ending in "/", as strict as
-//   `clients`). `keepRefreshToken`: the connections of registered clients keep their refresh token at each renewal
-//   (Google asks for it). `maxClients` (1-500, default 50): registrations kept. Absent: no registration endpoint.
+//   `clients`). `keepRefreshToken`: the connections of clients registered with a secret keep their refresh token at
+//   each renewal (Google asks for it; a client registered without one has its token replaced like any other).
+//   `maxClients` (1-500, default 50): registrations kept (when full, the oldest never used make room). Absent: no
+//   registration endpoint, and the connections of clients registered before are of no use.
 
 export const MCP_CONFIG_FILE = 'mcp.json';
 
@@ -31,7 +33,7 @@ const DISCORD_ID = /^\d{5,25}$/;
 export interface McpRegistrationConfig {
   /** Ways back a registration may name: each must start with one of these (https paths ending in "/"). */
   redirectPrefixes: string[];
-  /** The connections of registered clients keep their refresh token at each renewal (not replaced). */
+  /** The connections of clients registered with a secret keep their refresh token at each renewal (not replaced). */
   keepRefreshToken: boolean;
   /** Registrations kept at most. */
   maxClients: number;

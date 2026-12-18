@@ -141,9 +141,18 @@ export function McpConsent() {
         {view && (
           <>
             {view.registered ? (
-              <p className="oidc-target" data-testid="mcp-registered">
-                <strong>{view.clientName}</strong>（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。
-              </p>
+              <>
+                <p className="oidc-target" data-testid="mcp-registered">
+                  <strong>{view.clientName}</strong>（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。
+                </p>
+                {view.returnUri && (
+                  <div className="status warning mcp-return" role="note" data-testid="mcp-return-uri">
+                    <strong>戻り先（全体）</strong>
+                    <code>{view.returnUri}</code>
+                    <span>この AI について確かめられたのは、この戻り先だけです。自分で AI のアプリ（Gemini など）に統合システムを追加し、いま接続を始めたときだけ許可してください。心当たりがなければ［許可しないで戻る］を押してください。</span>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="oidc-target">
                 <strong>{view.clientName}</strong>（<strong>{view.clientHost}</strong> が公開している名前）を、統合システムのアカウント（{session?.user?.displayName}）につなぎます。

@@ -37,6 +37,8 @@ export interface McpRequestView {
    * and only the way back was checked. Absent for an assistant of a metadata document.
    */
   registered?: boolean;
+  /** Registered: the whole way back (the only thing of the assistant checked), shown in full. Absent otherwise. */
+  returnUri?: string;
   /** Where the browser goes back with the code. */
   returnHost: string;
   /** The way back is a program on this computer (a loopback address): any local program could be the one asking. */
@@ -61,6 +63,8 @@ export interface McpConnectionView {
   id: string;
   clientName: string;
   clientHost: string;
+  /** A registered assistant's whole way back (absent for an assistant of a metadata document). */
+  returnUri?: string;
   scopes: McpScope[];
   createdAt: string;
   lastUsedAt: string | null;

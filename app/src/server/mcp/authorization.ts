@@ -18,7 +18,8 @@ import type { McpConnection, McpConnections } from './connections.js';
 //   token endpoint; a client registered with a secret (registrations.ts, Gemini) also sends that secret. Both are
 //   checked before anything of the grant is looked at (client-auth.ts).
 // - Registered clients (the registration endpoint, only with mcp.json's `registration`) go through the same flow:
-//   their ways back are those they registered, exactly. Their connections may keep the refresh token (keepRefresh).
+//   their ways back are those they registered, exactly. The connections of those registered with a secret may keep the
+//   refresh token (keepRefresh); those registered without the refresh_token grant get no refresh token.
 // - A request is checked against the client's document before anything goes back to its redirect URI; a client or a
 //   redirect URI this server does not accept is shown on this app's page and never redirected.
 // - The browser that started a request is tied to it (a cookie). The consent page runs on this app's origin; it always
@@ -98,6 +99,8 @@ export interface McpTokenAnswer {
   dropped?: McpConnection[];
   /** What happened, for the log. */
   event?: 'connected' | 'refresh_reused';
+  /** refresh_reused: why the connection ended (a copy, or an assistant that does not follow the replacement). */
+  endedWhy?: 'token_reused' | 'rotation_not_followed';
 }
 
 export interface McpAuthorizationOptions {
@@ -155,6 +158,16 @@ export class McpAuthorization {
       dropped += 1;
     }
     return dropped;
+  }
+
+  /**
+   * Whether a client has a code approved by a member and not exchanged yet (its registration then never makes room for
+   * another: the member's sign-in is under way). A request still on the consent page does not count: anyone can open one.
+   */
+  hasCodeOf(clientId: string): boolean {
+    const now = this.now();
+    for (const code of this.codes.values()) if (code.clientId === clientId && code.expiresAt > now) return true;
+    return false;
   }
 
   private digest(kind: string, value: string): string {
@@ -321,8 +334,8 @@ export class McpAuthorization {
     return {
       clientName: request.client.name,
       clientHost: this.hostOf(request),
-      // Registered: the name is what the registration said; only the way back is checked.
-      ...(request.client.registered ? { registered: true } : {}),
+      // Registered: the name is what the registration said; only the way back is checked, so it is shown whole.
+      ...(request.client.registered ? { registered: true, returnUri: request.redirectUri } : {}),
       returnHost: new URL(request.redirectUri).host,
       loopback: isLoopbackRedirect(request.redirectUri),
       scopes: request.scopes,
@@ -447,18 +460,24 @@ export class McpAuthorization {
     const grantType = form.get('grant_type');
     const tokens = (issued: { accessToken: string; refreshToken: string; expiresIn: number; connection: McpConnection }, event?: McpTokenAnswer['event']): McpTokenAnswer => ({
       status: 200,
-      // What the connection may use now (scopesInUse), not every part it was once given.
-      body: { access_token: issued.accessToken, token_type: 'Bearer', expires_in: issued.expiresIn, refresh_token: issued.refreshToken, scope: this.scopesInUse(issued.connection.scopes).join(' ') },
+      // What the connection may use now (scopesInUse), not every part it was once given. No refresh token for a client
+      // registered without that grant (the one the connection holds is never given out).
+      body: { access_token: issued.accessToken, token_type: 'Bearer', expires_in: issued.expiresIn, ...(client.noRefreshToken ? {} : { refresh_token: issued.refreshToken }), scope: this.scopesInUse(issued.connection.scopes).join(' ') },
       connection: issued.connection,
       ...(event ? { event } : {}),
     });
+    // The refresh token is kept at renewals only for a registered client that proves itself with its secret, and only
+    // while mcp.json says so (Google's ask). A public client's (none) is replaced like any other: it has nothing but the
+    // refresh token itself to show at a renewal.
+    const keep = client.registered === true && client.auth === 'client_secret' && this.o.config.registration?.keepRefreshToken === true;
 
     if (grantType === 'refresh_token') {
+      // Registered without the refresh_token grant (RFC 7591 §2): no renewal. Refused before the token is looked at.
+      if (client.noRefreshToken) return fail(400, 'unauthorized_client', 'This client did not register the refresh_token grant.');
       // A connection none of whose parts is offered now gets no new tokens, and its refresh token is not replaced: it
       // works again when the part is put back. The assistant signs in again for the parts there are.
-      const keep = this.o.config.registration?.keepRefreshToken === true;
       const outcome = this.o.connections.refresh(form.get('refresh_token') ?? '', client.clientId, (c) => this.scopesInUse(c.scopes).length > 0, keep);
-      if (typeof outcome === 'object' && 'ended' in outcome) return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused', connection: outcome.ended };
+      if (typeof outcome === 'object' && 'ended' in outcome) return { ...fail(400, 'invalid_grant', 'The refresh token was replaced already; the connection is ended.'), event: 'refresh_reused', endedWhy: outcome.why, connection: outcome.ended };
       if (outcome === 'invalid') return fail(400, 'invalid_grant', 'The refresh token is unknown or expired.');
       if (outcome === 'unusable') return fail(400, 'invalid_grant', 'None of the parts this connection was given is offered now. Connect again.');
       this.o.clients.used(client);
@@ -497,8 +516,9 @@ export class McpAuthorization {
       accountVersion: issued.accountVersion,
       clientId: issued.clientId,
       clientName: issued.clientName,
-      // A registered client: the host of its way back, and (as mcp.json says) a refresh token kept at renewals.
-      ...(issued.registered ? { clientHost: issued.clientHost, keepRefresh: this.o.config.registration?.keepRefreshToken === true } : {}),
+      // A registered client: the host of its way back and the way back itself, and (a client of a secret, as mcp.json
+      // says) a refresh token kept at renewals.
+      ...(issued.registered ? { clientHost: issued.clientHost, redirectUri: issued.redirectUri, ...(keep ? { keepRefresh: true } : {}) } : {}),
       scopes: issued.scopes,
     });
     record.connectionId = made.connection.id;

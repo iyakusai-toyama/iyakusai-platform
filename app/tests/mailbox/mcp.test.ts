@@ -18,6 +18,7 @@ import { validateMcpConfig } from '../../src/server/mcp/config.js';
 import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
 import { McpCallLog, type McpRuntime } from '../../src/server/mcp/runtime.js';
 import { ClientRegistry } from '../../src/server/mcp/registrations.js';
+import { REGISTER_ALL_LIMIT } from '../../src/server/mcp/routes.js';
 import type { TaskBackend } from '../../src/server/tasks/client.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
@@ -740,9 +741,9 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
 
 /** A client assertion of the signing assistant, signed now (by its key, or another). */
 let assertionCount = 0;
-function assertion(o: { key?: typeof signingKey.privateKey; claims?: Record<string, unknown> } = {}): string {
+function assertion(o: { key?: typeof signingKey.privateKey; claims?: Record<string, unknown>; header?: Record<string, unknown> } = {}): string {
   const now = Math.floor(ctx.clock.now / 1000);
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: SIGNING_KID })).toString('base64url');
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: SIGNING_KID, ...o.header })).toString('base64url');
   const payload = Buffer.from(JSON.stringify({ iss: SIGNING_ID, sub: SIGNING_ID, aud: `${world.origin}/mcp-auth/token`, iat: now, exp: now + 300, jti: `synthetic-${(assertionCount += 1)}`, ...o.claims })).toString('base64url');
   const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: o.key ?? signingKey.privateKey, padding: constants.RSA_PKCS1_PADDING });
   return `${header}.${payload}.${signature.toString('base64url')}`;
@@ -772,16 +773,35 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     const view = await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } });
     expect(view.json).toMatchObject({ clientName: '合成 GPT', clientHost: 'assistant.example.invalid', returnHost: 'assistant.example.invalid', loopback: false });
     expect(view.json).not.toHaveProperty('registered');
+    expect(view.json).not.toHaveProperty('returnUri');
     const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId } });
     const code = new URL(approved.json.redirect).searchParams.get('code')!;
     const exchange = (more: Record<string, string>) => token({ grant_type: 'authorization_code', client_id: SIGNING_ID, code, redirect_uri: SIGNING_REDIRECT, code_verifier: verifier, ...more });
     // No assertion, one signed by another key, one with a secret beside it, one for another audience, one that expired:
     // refused as the client, before the code is looked at (it is not spent).
-    for (const more of [{}, { client_assertion_type: JWT_BEARER }, { client_assertion_type: 'urn:other', client_assertion: assertion() }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ key: strangerKey.privateKey }) }, { client_assertion_type: JWT_BEARER, client_assertion: assertion(), client_secret: 'x' }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { aud: 'https://other.example.invalid/mcp-auth/token' } }) }, { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { exp: Math.floor(ctx.clock.now / 1000) - 120 } }) }]) {
+    // Signed by a stranger who puts its own key in the header (jwk) or points at its own keys (jku): only the keys of
+    // the client's document count, and nothing the header names is fetched.
+    const strangerJwk = { ...strangerKey.publicKey.export({ format: 'jwk' }), kid: 'stranger' };
+    const evilKeys = 'https://evil.example.invalid/jwks.json';
+    const strangerHeaders = [{ jwk: strangerJwk, jku: evilKeys }, { kid: 'stranger', jwk: strangerJwk, jku: evilKeys }];
+    const now = Math.floor(ctx.clock.now / 1000);
+    for (const more of [
+      {},
+      { client_assertion_type: JWT_BEARER },
+      { client_assertion_type: 'urn:other', client_assertion: assertion() },
+      { client_assertion_type: JWT_BEARER, client_assertion: assertion({ key: strangerKey.privateKey }) },
+      ...strangerHeaders.map((header) => ({ client_assertion_type: JWT_BEARER, client_assertion: assertion({ key: strangerKey.privateKey, header }) })),
+      { client_assertion_type: JWT_BEARER, client_assertion: assertion(), client_secret: 'x' },
+      { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { aud: 'https://other.example.invalid/mcp-auth/token' } }) },
+      { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { exp: now - 120 } }) },
+      // Issued in the future.
+      { client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { iat: now + 120 } }) },
+    ]) {
       const refused = await exchange(more as Record<string, string>);
       expect(refused.status, JSON.stringify(Object.keys(more))).toBe(401);
       expect(refused.json.error).toBe('invalid_client');
     }
+    expect(fetched).not.toContain(evilKeys);
     const proof = assertion();
     const first = await exchange({ client_assertion_type: JWT_BEARER, client_assertion: proof });
     expect(first.status).toBe(200);
@@ -851,7 +871,8 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     // An authorization request (anyone may send one, signed in or not) is no use of the registration: only tokens given are.
     expect(runtime.clients.registry!.list()[0]!.lastUsedAt).toBeNull();
     const view = await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${opened.binding}`, body: { requestId: opened.requestId } });
-    expect(view.json).toMatchObject({ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', registered: true, loopback: false, refused: null });
+    // The way back whole, beside its host: the only thing of a registered assistant this server checked.
+    expect(view.json).toMatchObject({ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', returnUri: GEMINI_BACK, registered: true, loopback: false, refused: null });
     const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${opened.binding}`, body: { requestId: opened.requestId } });
     const back = new URL(approved.json.redirect);
     expect(`${back.origin}${back.pathname}`).toBe(GEMINI_BACK);
@@ -888,7 +909,7 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     // The wrong secret gets nothing at a renewal either.
     expect((await token({ grant_type: 'refresh_token', client_id: clientId, client_secret: 'not-the-secret', refresh_token: first.json.refresh_token })).status).toBe(401);
     const list = await call('GET', '/api/mcp/connections', { cookie: session });
-    expect(list.json.connections).toMatchObject([{ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com' }]);
+    expect(list.json.connections).toMatchObject([{ clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnUri: GEMINI_BACK }]);
     expect(JSON.stringify(list.json)).not.toContain(secret);
 
     // The assistant signs out: over, and the refresh token with it.
@@ -896,27 +917,27 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     expect(runtime.connections.list()).toHaveLength(0);
     expect((await renew()).json).toMatchObject({ error: 'invalid_grant' });
     expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'by_client', site: 'oauth-redirect.googleusercontent.com' });
+    // A connection made before its way back was kept with it (the version in production until 2026-12-18): the
+    // registration's own, when it has one.
+    const older = runtime.connections.create({ discordUserId: MEMBER, accountVersion: 1, clientId, clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', scopes: ['mail:read'] });
+    expect(older.connection).not.toHaveProperty('redirectUri');
+    expect((await call('GET', '/api/mcp/connections', { cookie: session })).json.connections).toMatchObject([{ id: older.connection.id, returnUri: GEMINI_BACK }]);
   });
 
   it('ends a registered assistant\'s kept connection like any other: the parts offered, every device signed out (its days: the unit test)', async () => {
     await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
     const { session } = await people();
-    // A public client registered (PKCE only).
-    const registered = await registerAssistant({ token_endpoint_auth_method: 'none' });
-    expect(registered.json).not.toHaveProperty('client_secret');
+    // Registered with a secret: its connection keeps the refresh token.
+    const registered = await registerAssistant();
     const clientId = registered.json.client_id as string;
-    const connectOnce = async () => {
-      const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
-      const made = await token({ grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: GEMINI_BACK, code_verifier: verifier });
-      expect(made.status).toBe(200);
-      return made.json as { access_token: string; refresh_token: string };
-    };
-    const renew = (refreshToken: string) => token({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken });
-    // A public client sends no secret.
-    expect((await token({ grant_type: 'refresh_token', client_id: clientId, client_secret: 'x', refresh_token: 'x' })).json).toMatchObject({ error: 'invalid_request' });
+    const secret = registered.json.client_secret as string;
+    const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+    const made = await token({ grant_type: 'authorization_code', client_id: clientId, client_secret: secret, code, redirect_uri: GEMINI_BACK, code_verifier: verifier });
+    expect(made.status).toBe(200);
+    const one = made.json as { access_token: string; refresh_token: string };
+    const renew = (refreshToken: string) => token({ grant_type: 'refresh_token', client_id: clientId, client_secret: secret, refresh_token: refreshToken });
 
     // The parts mcp.json offers: none left, no tokens and nothing ended; back, the same refresh token works again.
-    const one = await connectOnce();
     const offered = runtime.config.scopes.splice(0);
     expect((await tools(one.access_token)).status).toBe(401);
     expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
@@ -930,6 +951,181 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     expect(runtime.connections.list()).toHaveLength(0);
     expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
     expect((await tools(again.json.access_token)).status).toBe(401);
+  });
+
+  it('keeps the refresh token only for an assistant registered with a secret: a public one\'s is replaced, as a metadata document\'s', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    // A public client registered (PKCE only).
+    const registered = await registerAssistant({ token_endpoint_auth_method: 'none' });
+    expect(registered.json).not.toHaveProperty('client_secret');
+    const clientId = registered.json.client_id as string;
+    const renew = (refreshToken: string) => token({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken });
+    // A public client sends no secret.
+    expect((await token({ grant_type: 'refresh_token', client_id: clientId, client_secret: 'x', refresh_token: 'x' })).json).toMatchObject({ error: 'invalid_request' });
+    const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+    const one = (await token({ grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: GEMINI_BACK, code_verifier: verifier })).json as { refresh_token: string };
+    expect(runtime.connections.list()[0]).not.toHaveProperty('keepRefresh');
+    // Replaced at each renewal, with the grace of any other; after it, the old one coming back ends the connection.
+    const two = await renew(one.refresh_token);
+    expect(two.status).toBe(200);
+    expect(two.json.refresh_token).not.toBe(one.refresh_token);
+    ctx.clock.now += REFRESH_GRACE_MS + 1;
+    expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'token_reused', site: 'oauth-redirect.googleusercontent.com' });
+
+    // The public client of a metadata document (Claude's way) is replaced as before, whatever keepRefreshToken says.
+    const claude = await connect(session);
+    const renewed = await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: claude.refresh_token } });
+    expect(renewed.status).toBe(200);
+    expect(renewed.json.refresh_token).not.toBe(claude.refresh_token);
+    expect(runtime.connections.list()[0]).not.toHaveProperty('keepRefresh');
+  });
+
+  it('says so when a kept refresh token is replaced and the assistant comes back with the old one', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    const registered = await registerAssistant();
+    const clientId = registered.json.client_id as string;
+    const secret = registered.json.client_secret as string;
+    const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+    const one = (await token({ grant_type: 'authorization_code', code, redirect_uri: GEMINI_BACK, code_verifier: verifier }, { authorization: basicOf(clientId, secret) })).json as { refresh_token: string };
+    expect(runtime.connections.list()[0]).toMatchObject({ keepRefresh: true, redirectUri: GEMINI_BACK });
+    // mcp.json no longer keeps it (read at a restart; here the setting in use is changed): replaced at the next renewal.
+    runtime.config.registration!.keepRefreshToken = false;
+    const renew = (refreshToken: string) => token({ grant_type: 'refresh_token', refresh_token: refreshToken }, { authorization: basicOf(clientId, secret) });
+    const two = await renew(one.refresh_token);
+    expect(two.json.refresh_token).not.toBe(one.refresh_token);
+    // The assistant keeps the old one (it does not follow the replacement): past the grace, the connection ends, and why.
+    ctx.clock.now += REFRESH_GRACE_MS + 1;
+    expect((await renew(one.refresh_token)).json).toMatchObject({ error: 'invalid_grant' });
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'rotation_not_followed', account: 'iy-00000002', site: 'oauth-redirect.googleusercontent.com' });
+  });
+
+  it('gives no refresh token to an assistant registered without that grant, and refuses its renewals', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    // grant_types left out: both (Google asks for refresh tokens and may not name them; RFC 7591 would read authorization_code alone).
+    const omitted = await registerAssistant({ grant_types: undefined, token_endpoint_auth_method: 'none' });
+    expect(omitted.json.grant_types).toEqual(['authorization_code', 'refresh_token']);
+    // Named without refresh_token: none is given.
+    const registered = await registerAssistant({ grant_types: ['authorization_code'], token_endpoint_auth_method: 'none' });
+    expect(registered.json.grant_types).toEqual(['authorization_code']);
+    const clientId = registered.json.client_id as string;
+    const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+    const made = await token({ grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: GEMINI_BACK, code_verifier: verifier });
+    expect(made.status).toBe(200);
+    expect(made.json).not.toHaveProperty('refresh_token');
+    expect(made.json).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+    expect((await tools(made.json.access_token)).status).toBe(200);
+    // A renewal is refused before any token is looked at; the connection stays.
+    expect((await token({ grant_type: 'refresh_token', client_id: clientId, refresh_token: 'iymcp_rt_' + 'A'.repeat(43) })).json).toMatchObject({ error: 'unauthorized_client' });
+    expect(runtime.connections.list()).toHaveLength(1);
+  });
+
+  it('refuses an assertion that names no listed client, without fetching anything', async () => {
+    await build();
+    await people();
+    const before = fetched.length;
+    // No client_id in the form: the assertion's iss names the client, and one not in mcp.json's clients is not read.
+    for (const iss of ['https://evil.example.invalid/oauth/client.json', 'https://assistant.example.invalid.evil.example/oauth/x.json', 'mcpc_000000000000000000000000']) {
+      const refused = await token({ grant_type: 'refresh_token', refresh_token: 'iymcp_rt_' + 'A'.repeat(43), client_assertion_type: JWT_BEARER, client_assertion: assertion({ claims: { iss, sub: iss } }) });
+      expect(refused.status, iss).toBe(401);
+      expect(refused.json.error).toBe('invalid_client');
+    }
+    expect(fetched.slice(before)).toEqual([]);
+  });
+
+  it('answers 401 at /mcp, without ending the connection, while mcp.json no longer lets its assistant in', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const { session } = await people();
+    // An assistant of a metadata document, taken off `clients` (read at a restart; here the list in use is changed).
+    const claude = await connect(session);
+    expect((await tools(claude.access_token)).status).toBe(200);
+    const listed = runtime.config.clients.splice(0, runtime.config.clients.length, 'https://other.example.invalid/oauth/');
+    const before = fetched.length;
+    const refused = await tools(claude.access_token);
+    expect(refused.status).toBe(401);
+    expect(refused.headers['www-authenticate']).toContain('error="invalid_token"');
+    expect((await call('POST', '/mcp-auth/token', { browser: false, form: { grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: claude.refresh_token } })).status).toBe(401);
+    expect(fetched.slice(before)).toEqual([]);
+    expect(runtime.connections.list()).toHaveLength(1);
+    runtime.config.clients.splice(0, runtime.config.clients.length, ...listed);
+    expect((await tools(claude.access_token)).status).toBe(200);
+
+    // A registered assistant whose way back is no longer under the prefixes.
+    const registered = await registerAssistant();
+    const clientId = registered.json.client_id as string;
+    const { code, verifier } = await codeFor(session, clientId, GEMINI_BACK);
+    const gemini = (await token({ grant_type: 'authorization_code', code, redirect_uri: GEMINI_BACK, code_verifier: verifier }, { authorization: basicOf(clientId, registered.json.client_secret) })).json as { access_token: string };
+    expect((await tools(gemini.access_token)).status).toBe(200);
+    const prefixes = runtime.config.registration!.redirectPrefixes;
+    const kept = prefixes.splice(0, prefixes.length, 'https://oauth-redirect.googleusercontent.com/a/');
+    expect((await tools(gemini.access_token)).status).toBe(401);
+    expect(runtime.connections.list()).toHaveLength(2);
+    prefixes.splice(0, prefixes.length, ...kept);
+    expect((await tools(gemini.access_token)).status).toBe(200);
+    expect(ctx.audit.recent(0, 500).some((e) => e.kind === 'mcp_revoked')).toBe(false);
+  });
+
+  it('makes room in a full registry by pushing out the oldest never used, never one whose code waits, and limits registrations', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true, maxClients: 2 } } });
+    const { session } = await people();
+    const logged: string[] = [];
+    const info = vi.spyOn(console, 'info').mockImplementation((m: string) => void logged.push(m));
+    try {
+      const first = await registerAssistant();
+      const second = await registerAssistant();
+      const firstId = first.json.client_id as string;
+      const secondId = second.json.client_id as string;
+      // The way back whole in the log.
+      expect(logged).toContain(`AI の登録を受け付けました（${firstId}・戻り先 ${GEMINI_BACK}）`);
+      // The member approves the first: its code waits for the assistant.
+      const { code, verifier } = await codeFor(session, firstId, GEMINI_BACK);
+      // Full: the second (never used, no code) gives way, the first (its code waiting) stays.
+      const third = await registerAssistant();
+      expect(third.status).toBe(201);
+      const ids = () => runtime.clients.registry!.list().map((r) => r.clientId);
+      expect(ids()).toEqual([firstId, third.json.client_id]);
+      expect(logged.some((m) => m.startsWith(`AI の登録を消しました（${secondId}・満杯のため`))).toBe(true);
+      // The code is exchanged: the first is used now, and stays for good; the third gives way to the next.
+      expect((await token({ grant_type: 'authorization_code', code, redirect_uri: GEMINI_BACK, code_verifier: verifier }, { authorization: basicOf(firstId, first.json.client_secret) })).status).toBe(200);
+      const fourth = await registerAssistant();
+      expect(fourth.status).toBe(201);
+      expect(ids()).toEqual([firstId, fourth.json.client_id]);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('limits registrations by address, and all of them together', async () => {
+    await build({ mcp: { registration: { redirectPrefixes: GOOGLE_PREFIXES, keepRefreshToken: true } } });
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    // Addresses of the documentation range (RFC 5737).
+    const from = async (address: string) =>
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/mcp-auth/register',
+          remoteAddress: address,
+          headers: { host: world.host, 'content-type': 'application/json' },
+          payload: JSON.stringify({ client_name: '合成 Gemini', redirect_uris: [GEMINI_BACK], grant_types: ['authorization_code', 'refresh_token'] }),
+        })
+      ).statusCode;
+    try {
+      for (let i = 0; i < 10; i += 1) expect(await from('192.0.2.1')).toBe(201);
+      // One address: 10 in 10 minutes. Its 11th is refused and counts for nobody else.
+      expect(await from('192.0.2.1')).toBe(429);
+      for (const address of ['192.0.2.2', '192.0.2.3']) for (let i = 0; i < 10; i += 1) expect(await from(address)).toBe(201);
+      // All of them: 30 an hour, whatever the address.
+      expect(REGISTER_ALL_LIMIT).toBe(30);
+      expect(await from('192.0.2.4')).toBe(429);
+      expect(runtime.clients.registry!.list()).toHaveLength(30);
+    } finally {
+      info.mockRestore();
+    }
   });
 });
 

@@ -8,7 +8,8 @@ import type { ClientDocumentFetch } from './client-metadata.js';
 // - a client secret given once by the registration endpoint (registrations.ts), sent in the Basic header or the form.
 //
 // The JWS is checked by hand with node:crypto (no library): one algorithm, the one the client's document names (RS256,
-// PS256 or ES256); the key chosen by `kid` among the client's keys of that kind; iss = sub = client_id; aud this
+// PS256 or ES256); the key chosen by `kid` among the client's keys of that kind (all of them when none of them has a
+// kid); iss = sub = client_id; aud this
 // issuer or its token endpoint; a short life (exp within ASSERTION_MAX_MS, a minute of clock skew either way); a jti
 // never seen before for that client while the assertion lives. Its ID is noted only once the signature holds.
 //
@@ -156,7 +157,9 @@ export class JwksCache {
   async keys(uri: string, kid: string | null): Promise<PublicJwk[]> {
     const now = this.o.now();
     const cached = this.cache.get(uri);
-    const known = !!cached && (kid === null || cached.keys.some((k) => k.kid === kid));
+    // A set whose keys have no kid at all names none: a kid asked for is no reason to read it again (verifyClientAssertion
+    // tries all of them then). An empty set is no such set: it is read again (once a minute at most).
+    const known = !!cached && (kid === null || (cached.keys.length > 0 && cached.keys.every((k) => k.kid === undefined)) || cached.keys.some((k) => k.kid === kid));
     if (cached && known && now - cached.at < JWKS_FRESH_MS) return cached.keys;
     const last = this.attempted.get(uri);
     if (last !== undefined && now - last < JWKS_REFETCH_MS) return cached && now - cached.at < JWKS_STALE_MS ? cached.keys : [];
@@ -217,7 +220,11 @@ export async function verifyClientAssertion(o: {
   if (header.crit !== undefined) return 'malformed';
   if (header.kid !== undefined && (typeof header.kid !== 'string' || header.kid.length === 0 || header.kid.length > KID_MAX)) return 'malformed';
   const kid = typeof header.kid === 'string' ? header.kid : null;
-  const candidates = (await o.keys(kid)).filter((k) => suits(k, o.alg) && (kid === null || k.kid === kid)).slice(0, KEYS_MAX);
+  // The key named by kid. When no key of this kind has a kid (a JWKS may leave it out), the kid names none of them: all
+  // of that kind are tried. A key given in the header itself (jwk, jku, x5c, x5u) is never looked at.
+  const suitable = (await o.keys(kid)).filter((k) => suits(k, o.alg));
+  const named = kid !== null && suitable.some((k) => k.kid !== undefined);
+  const candidates = (named ? suitable.filter((k) => k.kid === kid) : suitable).slice(0, KEYS_MAX);
   if (candidates.length === 0) return 'key';
   const data = Buffer.from(`${parts[0]}.${parts[1]}`, 'ascii');
   const signature = Buffer.from(parts[2]!, 'base64url');
