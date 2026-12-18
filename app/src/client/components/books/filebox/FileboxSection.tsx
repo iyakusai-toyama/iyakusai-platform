@@ -23,7 +23,7 @@ import { failureOf, History, parseYen } from '../common';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
 import { bundleFields, fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
-import { FileboxBundle, type BundleHow } from './FileboxBundle';
+import { FileboxBundle, type BundleHow, type Unfinished } from './FileboxBundle';
 import { NewEntryFromFiles } from './NewEntryFromFiles';
 import { SplitPane } from './SplitPane';
 
@@ -191,6 +191,8 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<FileboxItemView[]>([]);
   const [bundle, setBundle] = useState<BundleHow | null>(null);
+  // An entry made from the chosen files whose attach was refused: offered again instead of a second entry.
+  const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reload = useCallback(() => {
     setRefresh((n) => n + 1);
@@ -216,6 +218,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const stopPicking = () => {
     setPicking(false);
     setChosen([]);
+    setUnfinished(null);
   };
   const choose = (f: FileboxFilter) => {
     setFilter(f);
@@ -238,6 +241,8 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
         items={chosen}
         start={bundle}
         me={me}
+        unfinished={unfinished}
+        onUnfinished={setUnfinished}
         onBack={() => {
           setBundle(null);
           reload();

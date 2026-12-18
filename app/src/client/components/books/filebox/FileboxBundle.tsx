@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FileboxItemView as Item } from '../../../../shared/books-filebox';
 import { yen, type BooksMe, type ClaimView } from '../../../../shared/books';
 import type { FileboxItemView, FileboxTarget } from '../../../../shared/books-filebox';
 import { api } from '../../../api';
@@ -11,24 +12,39 @@ import { bundleFields, fileUrl, numbersOf, shownOf, Thumb } from './parts';
 // claim, as 弥生 had them (新歓費用 15,740円 = 5 receipts). The files on the left, the form on the right, filled with
 // their sum and the latest day; saved, every file goes on it at once (POST /api/books/filebox/attach-many, all or
 // none). A claim takes its files in the same request (claims/on-behalf.ts fileboxItems).
+// An entry is made and then the files attached (two requests): when the attach is refused, the entry stays, and is
+// kept by the list (unfinished) so that coming back offers to attach to it rather than a second entry; the files are
+// read again first, so a file changed meanwhile goes with its new version.
 
 export type BundleHow = 'new' | 'claim';
+
+/** An entry made from the chosen files whose attach was refused. */
+export interface Unfinished {
+  target: FileboxTarget;
+  number: string;
+}
 
 export function FileboxBundle({
   items,
   start,
   me,
+  unfinished,
+  onUnfinished,
   onBack,
   onDone,
 }: {
   items: FileboxItemView[];
   start: BundleHow;
   me: BooksMe;
+  unfinished: Unfinished | null;
+  onUnfinished: (u: Unfinished | null) => void;
   onBack: () => void;
   /** Done: back to the list with what was done. */
   onDone: (message: string) => void;
 }) {
-  const [how, setHow] = useState<BundleHow>(start);
+  const [how, setHow] = useState<BundleHow>(unfinished ? 'new' : start);
+  // The files as last read (a refused attach reads them again).
+  const [current, setCurrent] = useState<Item[]>(items);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ledger = me.bookMode === 'ledger';
@@ -38,15 +54,21 @@ export function FileboxBundle({
   const attachAll = async (target: FileboxTarget, number: string) => {
     setBusy(true);
     setError(null);
+    onUnfinished({ target, number });
     try {
-      await api('POST', '/api/books/filebox/attach-many', { items: items.map((i) => ({ id: i.id, expectedVersion: i.version })), target });
-      onDone(`${numbersOf(items)}（${items.length} 件）を ${number} に添付しました。`);
+      await api('POST', '/api/books/filebox/attach-many', { items: current.map((i) => ({ id: i.id, expectedVersion: i.version })), target });
+      onUnfinished(null);
+      onDone(`${numbersOf(current)}（${current.length} 件）を ${number} に添付しました。`);
     } catch (err) {
       setError(failureOf(err).message);
+      // Read the files again: one changed meanwhile goes with its new version next time; one attached elsewhere is named.
+      const again = await Promise.all(current.map((i) => api<{ item: Item }>('GET', `/api/books/filebox/${encodeURIComponent(i.id)}?state=all`).then((r) => r.item, () => i)));
+      setCurrent(again);
     } finally {
       setBusy(false);
     }
   };
+  const taken = current.filter((i) => i.state !== 'open');
 
   const recorded = (claim: ClaimView, problem: string | null) => {
     const what = `${numbersOf(items)}（${items.length} 件）を ${claim.claimantName}さんの立替 ${claim.number} として登録しました。`;
@@ -112,10 +134,26 @@ export function FileboxBundle({
               </button>
             </div>
             <p className="hint">{how === 'new' ? `1 件の${thing}として記帳し、選んだ証憑を全部その${thing}に添付します。` : '1 件の立替として登録し、選んだ証憑を全部その立替に付けます。'}</p>
-            {how === 'new' ? (
-              <NewEntryFromFiles items={items} ledger={ledger} busy={busy} onAttach={(target, number) => void attachAll(target, number)} />
+            {how === 'new' && unfinished ? (
+              <div className="filebox-attached" data-testid="filebox-bundle-unfinished">
+                <p>
+                  <strong>{unfinished.number}</strong> は記帳してあります。証憑はまだ付いていません。
+                </p>
+                {taken.length > 0 ? (
+                  <p className="hint">
+                    {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、対象外になった）。一覧に戻って選択から外してから、ここに戻ってください。
+                  </p>
+                ) : (
+                  <p className="hint">選んだ証憑を {unfinished.number} に付けます（もう一度記帳はしません）。</p>
+                )}
+                <button type="button" disabled={busy || taken.length > 0} onClick={() => void attachAll(unfinished.target, unfinished.number)} data-testid="filebox-bundle-retry">
+                  {unfinished.number} に添付する
+                </button>
+              </div>
+            ) : how === 'new' ? (
+              <NewEntryFromFiles items={current} ledger={ledger} busy={busy} onAttach={(target, number) => void attachAll(target, number)} />
             ) : (
-              <ClaimOnBehalfForm files={items} withFilebox={false} onSaved={recorded} />
+              <ClaimOnBehalfForm files={current} withFilebox={false} onSaved={recorded} />
             )}
           </div>
         </div>

@@ -79,6 +79,35 @@ test('まとめて記帳: several receipts become one journal with every file on
   expect(on.every((a) => a?.kind === 'journal' && a.id === on[0]!.id)).toBe(true);
 });
 
+test('an attach refused after the journal is made: the journal is kept and the files go on it, not on a second one', async ({ page, playwright, baseURL }) => {
+  const { api, files } = await putFiles(playwright, baseURL!, [310, 320]);
+  await choose(page, files);
+  // The first attach is refused (as when someone changed a file meanwhile); the next one goes through.
+  let refused = false;
+  await page.route('**/api/books/filebox/attach-many', async (route) => {
+    if (refused) return route.continue();
+    refused = true;
+    await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: '合成の拒否' } }) });
+  });
+  await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-new').click();
+  const bundle = page.getByTestId('filebox-bundle');
+  await bundle.getByTestId('entry-money').selectOption({ label: '普通預金' });
+  await bundle.getByTestId('entry-account').selectOption({ label: '消耗品費' });
+  await bundle.getByTestId('entry-submit').click();
+  const unfinished = bundle.getByTestId('filebox-bundle-unfinished');
+  await expect(unfinished).toContainText('は記帳してあります');
+  const number = (await unfinished.locator('strong').textContent())!;
+  // Back to the list and in again: still offered to attach to that journal, no form for a second one.
+  await page.getByTestId('filebox-bundle-back').click();
+  await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-new').click();
+  await expect(page.getByTestId('filebox-bundle-unfinished')).toContainText(number);
+  await expect(page.getByTestId('entry-submit')).toHaveCount(0);
+  await page.getByTestId('filebox-bundle-retry').click();
+  await expect(page.getByRole('status').filter({ hasText: `（2 件）を ${number} に添付しました` })).toBeVisible();
+  const on = await Promise.all(files.map((f) => attachedTo(api, f)));
+  expect(on.every((a) => a?.number === number)).toBe(true);
+});
+
 test('まとめて立替として登録: several receipts become one claim of the member who spent', async ({ page, playwright, baseURL }) => {
   const { api, files } = await putFiles(playwright, baseURL!, [1_234, 4_321]);
   await choose(page, files);
