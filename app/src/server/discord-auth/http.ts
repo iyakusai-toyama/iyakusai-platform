@@ -85,6 +85,8 @@ interface Deps {
    * key. They skip the proxy, Host and Origin checks, and a request through the trusted proxy (the internet) gets 404.
    */
   internalPaths?: readonly string[];
+  /** A member signed out of every device: what stands for them without a session ends too (the AI connections). */
+  onSignOutEverywhere?: (discordUserId: string, client: string | null) => void;
 }
 
 const fail = (error: string, message: string) => ({ error, message });
@@ -669,7 +671,11 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
   app.post('/api/auth/logout', async (request, reply) => {
     const body = logoutBody.safeParse(request.body ?? {});
     const token = singleCookie(request, SESSION_COOKIE);
-    if (token) await rt.service.logout(token, body.success && body.data.everywhere === true);
+    const everywhere = body.success && body.data.everywhere === true;
+    const leaving = users.get(request)?.identity ?? null;
+    if (token) await rt.service.logout(token, everywhere);
+    // 「すべての端末からログアウト」 ends what stands for the member elsewhere too (the AI connections, 2026-12-18).
+    if (token && everywhere && leaving && !leaving.temporaryStaff) deps.onSignOutEverywhere?.(leaving.discordUserId, clientKey(request));
     reply.clearCookie(SESSION_COOKIE, COOKIE);
     return { ok: true };
   });
@@ -875,9 +881,9 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
      * checked now (service.authenticateStanding). Null when the grant no longer stands; throws AccountError
      * DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked.
      */
-    standingMember: async (discordUserId: string, accountVersion: number): Promise<StandingMember | null> => {
+    standingMember: async (discordUserId: string, accountVersion: number, grantedAt: number): Promise<StandingMember | null> => {
       try {
-        const identity = await rt.service.authenticateStanding(discordUserId, accountVersion);
+        const identity = await rt.service.authenticateStanding(discordUserId, accountVersion, grantedAt);
         return { user: toUser(identity), discordUserId: identity.discordUserId, identity };
       } catch (err) {
         if (err instanceof AccountError && err.code === 'REJECTED') return null;

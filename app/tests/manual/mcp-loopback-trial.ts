@@ -59,14 +59,14 @@ const key = randomBytes(32);
 const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: { smtpHost: 'smtp.example.invalid', smtpPort: 465, smtpUser: COLLECTOR, smtpPasswordFile: '/not/read', fromName: '合成 医学薬学祭実行委員会', mailboxes: ['contact', 'sponsorship'] } }, key, 'abcdabcdabcdabcd');
 const mail = new MailboxStore(config.dataDir);
 const sent: Buffer[] = [];
-const mcpConfig = validateMcpConfig({ version: 1, clientHosts: ['claude.ai'] });
+const mcpConfig = validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/'] });
 const connectionsFile = path.join(dir, MCP_CONNECTIONS_FILE);
 const runtime = {
   origin: ORIGIN,
   config: mcpConfig,
   connections: new McpConnections(connectionsFile, { accessTokenMinutes: mcpConfig.accessTokenMinutes, connectionDays: mcpConfig.connectionDays, now: () => ctx.clock.now }),
   // The real fetch of the client's metadata document, from claude.ai.
-  clients: new ClientDirectory({ hosts: mcpConfig.clientHosts, now: () => ctx.clock.now }),
+  clients: new ClientDirectory({ clients: mcpConfig.clients, now: () => ctx.clock.now }),
   calls: new McpCallLog(path.join(dir, 'mcp-calls.jsonl')),
 };
 const taskService = await TaskService.open({ store: new MemoryStore(), faults: new FaultInjector() });

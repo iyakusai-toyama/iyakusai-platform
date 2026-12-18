@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "clientHosts": [
-    "claude.ai"
+  "clients": [
+    "https://claude.ai/oauth/"
   ],
   "members": [],
   "connectionDays": 90,

@@ -80,6 +80,8 @@ export interface McpTokenAnswer {
   body: Record<string, unknown>;
   /** A connection made or renewed by this answer (for the log). */
   connection?: McpConnection;
+  /** The member's oldest connections a new one pushed out (for the log). */
+  dropped?: McpConnection[];
   /** What happened, for the log. */
   event?: 'connected' | 'refresh_reused';
 }
@@ -372,7 +374,7 @@ export class McpAuthorization {
     }
     const made = this.o.connections.create({ discordUserId: issued.discordUserId, accountVersion: issued.accountVersion, clientId: issued.clientId, clientName: issued.clientName, scopes: issued.scopes });
     record.connectionId = made.connection.id;
-    return tokens(made, 'connected');
+    return { ...tokens(made, 'connected'), ...(made.dropped && made.dropped.length > 0 ? { dropped: made.dropped } : {}) };
   }
 
   /** RFC 7009: ends the connection of a token. Always 200 for a client this server knows. */

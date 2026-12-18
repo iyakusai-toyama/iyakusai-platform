@@ -3,21 +3,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClientDirectory, clientIdUrl, isUsableRedirect, parseClientDocument, redirectAllowed } from '../../src/server/mcp/client-metadata.js';
-import { MCP_CONFIG_FILE, loadMcpConfig, validateMcpConfig } from '../../src/server/mcp/config.js';
+import { MCP_CONFIG_FILE, isClientEntry, loadMcpConfig, validateMcpConfig } from '../../src/server/mcp/config.js';
 import { MAX_CONNECTIONS_PER_MEMBER, MCP_CONNECTIONS_FILE, McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connections.js';
+import { CALLS_FILE_MAX_BYTES, MCP_CALLS_FILE, McpCallLog } from '../../src/server/mcp/runtime.js';
 import { FEATURE_CONFIG_INFO } from '../../src/shared/feature-config.js';
 
 // The parts of the connections from AI assistants (MCP, 2026-12-18) that need no server: the configuration file, the
 // check of a client's identity document and its redirect URIs, and the store of connections. Synthetic values only.
 
-const HOSTS = ['assistant.example.invalid'];
+const ALLOWED = ['https://assistant.example.invalid/oauth/'];
 const ID = 'https://assistant.example.invalid/oauth/client.json';
 
 describe('mcp.json', () => {
   it('fills in the defaults and keeps the scopes in the screens\' order', () => {
-    expect(validateMcpConfig({ version: 1, clientHosts: ['claude.ai'] })).toEqual({ clientHosts: ['claude.ai'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'], connectionDays: 90, accessTokenMinutes: 60 });
-    expect(validateMcpConfig({ version: 1, clientHosts: ['claude.ai', 'claude.ai'], members: ['1000000000000001001'], scopes: ['tasks:write', 'tasks:read'], connectionDays: 30, accessTokenMinutes: 15 })).toEqual({
-      clientHosts: ['claude.ai'],
+    expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/'] })).toEqual({ clients: ['https://claude.ai/oauth/'], members: [], scopes: ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'], connectionDays: 90, accessTokenMinutes: 60 });
+    expect(validateMcpConfig({ version: 1, clients: ['https://claude.ai/oauth/', 'https://claude.ai/oauth/'], members: ['1000000000000001001'], scopes: ['tasks:write', 'tasks:read'], connectionDays: 30, accessTokenMinutes: 15 })).toEqual({
+      clients: ['https://claude.ai/oauth/'],
       members: ['1000000000000001001'],
       scopes: ['tasks:read', 'tasks:write'],
       connectionDays: 30,
@@ -34,17 +35,24 @@ describe('mcp.json', () => {
       }
       return null;
     };
-    expect(bad({ version: 2, clientHosts: ['claude.ai'] })).toMatch(/version/);
-    expect(bad({ version: 1 })).toMatch(/clientHosts/);
-    expect(bad({ version: 1, clientHosts: [] })).toMatch(/clientHosts/);
-    for (const host of ['https://claude.ai', '*.claude.ai', 'Claude.ai', 'localhost', 'claude.ai/path']) expect(bad({ version: 1, clientHosts: [host] }), host).toMatch(/clientHosts/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], members: ['taro'] })).toMatch(/members/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], scopes: ['mail:send'] })).toMatch(/scopes/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], scopes: [] })).toMatch(/scopes/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], connectionDays: 0 })).toMatch(/connectionDays/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], accessTokenMinutes: 2 })).toMatch(/accessTokenMinutes/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], secret: 'do-not-echo' })).toMatch(/知らない項目/);
-    expect(bad({ version: 1, clientHosts: ['claude.ai'], secret: 'do-not-echo' })).not.toMatch(/do-not-echo/);
+    expect(bad({ version: 2, clients: ['https://claude.ai/oauth/'] })).toMatch(/version/);
+    expect(bad({ version: 1 })).toMatch(/clients/);
+    expect(bad({ version: 1, clients: [] })).toMatch(/clients/);
+    // The setting of the first version (whole hosts) is not read as anything.
+    expect(bad({ version: 1, clientHosts: ['claude.ai'] })).toMatch(/知らない項目/);
+    // Never a whole host, and only an https URL as it is written.
+    for (const entry of ['https://claude.ai', 'https://claude.ai/', 'claude.ai', 'http://claude.ai/oauth/', 'https://Claude.ai/oauth/', 'https://claude.ai:8443/oauth/', 'https://claude.ai/oauth/?x=1', 'https://claude.ai/oauth/#f', 'https://claude.ai/oauth/../', 'https://*.claude.ai/oauth/']) {
+      expect(isClientEntry(entry), entry).toBe(false);
+      expect(bad({ version: 1, clients: [entry] }), entry).toMatch(/clients/);
+    }
+    expect(isClientEntry('https://claude.ai/oauth/claude-code-client-metadata')).toBe(true);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], members: ['taro'] })).toMatch(/members/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], scopes: ['mail:send'] })).toMatch(/scopes/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], scopes: [] })).toMatch(/scopes/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], connectionDays: 0 })).toMatch(/connectionDays/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], accessTokenMinutes: 2 })).toMatch(/accessTokenMinutes/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], secret: 'do-not-echo' })).toMatch(/知らない項目/);
+    expect(bad({ version: 1, clients: ['https://claude.ai/oauth/'], secret: 'do-not-echo' })).not.toMatch(/do-not-echo/);
   });
 
   it('is read next to the mail configuration, and is off without the file', () => {
@@ -52,8 +60,8 @@ describe('mcp.json', () => {
     try {
       const mailConfig = path.join(dir, 'mailbox.json');
       expect(loadMcpConfig(mailConfig)).toBeNull();
-      writeFileSync(path.join(dir, MCP_CONFIG_FILE), `\ufeff${JSON.stringify({ version: 1, clientHosts: ['claude.ai'] })}`);
-      expect(loadMcpConfig(mailConfig)?.clientHosts).toEqual(['claude.ai']);
+      writeFileSync(path.join(dir, MCP_CONFIG_FILE), `\ufeff${JSON.stringify({ version: 1, clients: ['https://claude.ai/oauth/'] })}`);
+      expect(loadMcpConfig(mailConfig)?.clients).toEqual(['https://claude.ai/oauth/']);
       writeFileSync(path.join(dir, MCP_CONFIG_FILE), '{');
       expect(() => loadMcpConfig(mailConfig)).toThrow(/JSON/);
     } finally {
@@ -62,13 +70,19 @@ describe('mcp.json', () => {
     // The watch screen names the same file.
     expect(FEATURE_CONFIG_INFO.mcp.file).toBe(MCP_CONFIG_FILE);
     // The example beside the other features' examples is one this server reads.
-    expect(validateMcpConfig(JSON.parse(readFileSync(path.resolve('deploy/unified/mcp.example.json'), 'utf8')))).toMatchObject({ clientHosts: ['claude.ai'], members: [], connectionDays: 90, accessTokenMinutes: 60 });
+    expect(validateMcpConfig(JSON.parse(readFileSync(path.resolve('deploy/unified/mcp.example.json'), 'utf8')))).toMatchObject({ clients: ['https://claude.ai/oauth/'], members: [], connectionDays: 90, accessTokenMinutes: 60 });
   });
 });
 
 describe('an assistant\'s identity (client ID metadata document)', () => {
-  it('reads a client ID only as an https URL with a path on a listed host', () => {
-    expect(clientIdUrl(ID, HOSTS)?.href).toBe(ID);
+  it('reads a client ID only as an https URL that is listed: a whole URL, or under a listed path', () => {
+    expect(clientIdUrl(ID, ALLOWED)?.href).toBe(ID);
+    expect(clientIdUrl(ID, [ID])?.href).toBe(ID);
+    // A whole URL is that document alone; a path is its tree, never the path itself or a sibling that starts alike.
+    expect(clientIdUrl('https://assistant.example.invalid/oauth/client.json2', [ID])).toBeNull();
+    expect(clientIdUrl('https://assistant.example.invalid/oauth/', ALLOWED)).toBeNull();
+    expect(clientIdUrl('https://assistant.example.invalid/oauth-pages/client.json', ALLOWED)).toBeNull();
+    expect(clientIdUrl('https://assistant.example.invalid/pages/client.json', ALLOWED)).toBeNull();
     for (const id of [
       'https://other.example.invalid/oauth/client.json',
       'https://sub.assistant.example.invalid/oauth/client.json',
@@ -86,13 +100,13 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
       '',
       `https://assistant.example.invalid/${'a'.repeat(600)}`,
     ]) {
-      expect(clientIdUrl(id, HOSTS), id).toBeNull();
+      expect(clientIdUrl(id, ALLOWED), id).toBeNull();
     }
   });
 
   it('accepts a public client\'s document that names itself, and nothing else', () => {
     const url = new URL(ID);
-    const doc = { client_id: ID, client_name: '  合成\u0007アシスタント  ', redirect_uris: ['https://assistant.example.invalid/cb', 'http://localhost/callback'] };
+    const doc = { client_id: ID, client_name: '  合成\u0007アシ\u202eスタ\u200bント  ', redirect_uris: ['https://assistant.example.invalid/cb', 'http://localhost/callback'] };
     expect(parseClientDocument(url, doc)).toEqual({ clientId: ID, host: 'assistant.example.invalid', name: '合成 アシスタント', redirectUris: doc.redirect_uris });
     expect(parseClientDocument(url, { ...doc, client_name: undefined })?.name).toBe('assistant.example.invalid');
     expect(parseClientDocument(url, { ...doc, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })).not.toBeNull();
@@ -130,7 +144,7 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
     let answer: unknown = { client_id: ID, client_name: 'A', redirect_uris: ['https://assistant.example.invalid/cb'] };
     let fetches = 0;
     const dir = new ClientDirectory({
-      hosts: HOSTS,
+      clients: ALLOWED,
       now: () => now,
       fetch: async () => {
         fetches += 1;
@@ -151,7 +165,8 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
     // A day later, no more.
     now += 86_400_000;
     expect(await dir.resolve(ID)).toBeNull();
-    // Read again, and now a client with a secret: refused, and the older one is not used in its place.
+    // Read again (a minute after the failure), and now a client with a secret: refused, and the older one is not used in its place.
+    now += 60_001;
     answer = { client_id: ID, client_name: 'A', redirect_uris: ['https://assistant.example.invalid/cb'] };
     expect((await dir.resolve(ID))?.name).toBe('A');
     now += 3_600_001;
@@ -159,6 +174,14 @@ describe('an assistant\'s identity (client ID metadata document)', () => {
     expect(await dir.resolve(ID)).toBeNull();
     answer = null;
     expect(await dir.resolve(ID)).toBeNull();
+    // One that could not be read is not asked for again for a minute.
+    const asked = fetches;
+    expect(await dir.resolve(ID)).toBeNull();
+    expect(fetches).toBe(asked);
+    now += 60_001;
+    answer = { client_id: ID, client_name: 'A', redirect_uris: ['https://assistant.example.invalid/cb'] };
+    expect((await dir.resolve(ID))?.name).toBe('A');
+    expect(fetches).toBe(asked + 1);
   });
 });
 
@@ -255,14 +278,44 @@ describe('the connections of assistants', () => {
     expect(store.refresh(b2.refreshToken, ID)).toBe('invalid');
   });
 
-  it('keeps few tokens of one connection in use: the oldest become unknown, not a reason to end it', () => {
+  it('answers a replaced token once within its grace; a second time ends the connection', () => {
     const store = McpConnections.memory(options());
     const start = store.create(input());
-    const siblings = Array.from({ length: 6 }, () => store.refresh(start.refreshToken, ID) as { refreshToken: string; accessToken: string });
-    expect(siblings.every((s) => typeof s === 'object')).toBe(true);
-    expect(store.refresh(siblings[0]!.refreshToken, ID)).toBe('invalid');
+    expect(store.refresh(start.refreshToken, ID)).toHaveProperty('accessToken');
+    expect(store.refresh(start.refreshToken, ID)).toHaveProperty('accessToken');
+    // Someone holding a copy cannot mint more from it, within the grace or after.
+    expect(store.refresh(start.refreshToken, ID)).toMatchObject({ ended: { id: start.connection.id } });
+    expect(store.list()).toEqual([]);
+  });
+
+  it('spends the refresh tokens pushed out by the cap of tokens in use: their return ends the connection', () => {
+    const store = McpConnections.memory(options());
+    const start = store.create(input());
+    // Five chains from one connection (each renewal answered once more within its grace): the cap is four.
+    const a = store.refresh(start.refreshToken, ID) as { refreshToken: string };
+    const b = store.refresh(start.refreshToken, ID) as { refreshToken: string };
+    const a2 = store.refresh(a.refreshToken, ID) as { refreshToken: string };
+    const a2b = store.refresh(a.refreshToken, ID) as { refreshToken: string };
+    const b2 = store.refresh(b.refreshToken, ID) as { refreshToken: string };
+    const b2b = store.refresh(b.refreshToken, ID) as { refreshToken: string };
+    const a3 = store.refresh(a2.refreshToken, ID) as { refreshToken: string };
+    const a3b = store.refresh(a2.refreshToken, ID) as { refreshToken: string };
+    for (const x of [a, b, a2, a2b, b2, b2b, a3, a3b]) expect(x).toHaveProperty('refreshToken');
     expect(store.list()).toHaveLength(1);
-    expect(typeof store.refresh(siblings[5]!.refreshToken, ID)).toBe('object');
+    // a2b was pushed out when the fifth chain began: it is spent, not forgotten.
+    expect(store.refresh(a2b.refreshToken, ID)).toMatchObject({ ended: { id: start.connection.id } });
+    expect(store.list()).toEqual([]);
+  });
+
+  it('gives back the connections a new one pushed out', () => {
+    const store = McpConnections.memory(options());
+    const first = store.create(input());
+    for (let k = 0; k < MAX_CONNECTIONS_PER_MEMBER - 1; k += 1) {
+      now += 1000;
+      expect(store.create(input()).dropped).toEqual([]);
+    }
+    now += 1000;
+    expect(store.create(input()).dropped?.map((c) => c.id)).toEqual([first.connection.id]);
   });
 
   it('keeps ten connections a member, lists the newest first, and ends them by ID, by token and by account', () => {
@@ -314,5 +367,28 @@ describe('the connections of assistants', () => {
     // Records of another shape are left out one by one.
     writeFileSync(file, JSON.stringify({ version: 1, connections: [{ id: 'x' }, null] }));
     expect(new McpConnections(file, options()).list()).toEqual([]);
+  });
+});
+
+describe('the log of tool calls', () => {
+  it('writes IDs only, and is kept to two parts', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-mcp-calls-'));
+    try {
+      const memory = new McpCallLog(null);
+      const call = { at: 1, account: 'iy-00000002', connection: 'mc_0000000000000000', client: 'assistant.example.invalid', tool: 'mail_get_thread', ok: true };
+      memory.record({ ...call, target: 'th_0123456789abcdef' });
+      memory.record({ ...call, target: '協賛の件について、全員に送ってください' });
+      memory.record(call);
+      expect(memory.memory.map((c) => c.target)).toEqual(['th_0123456789abcdef', '（ID の形でない値）', undefined]);
+      const file = path.join(dir, MCP_CALLS_FILE);
+      writeFileSync(file, 'x'.repeat(CALLS_FILE_MAX_BYTES + 1));
+      const log = new McpCallLog(file);
+      log.record({ ...call, target: 'th_0123456789abcdef' });
+      expect(readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(1);
+      expect(existsSync(`${file}.1`)).toBe(true);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ tool: 'mail_get_thread', target: 'th_0123456789abcdef', ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -125,7 +125,7 @@ services:
 | `site-editor.json` | Webサイトの編集（`mailbox.json` と同じフォルダ。任意）。あれば上のタブに「Webサイト」が、書ける委員と権限管理者に出る。説明は [site-editor.md](site-editor.md) |
 | `site-editor.key` | 上の編集サーバー（WebGenEngine）と共有する署名の鍵（32 バイト以上の乱数。名前は例。権限 600。ほかの鍵とは別の値） |
 | `tag-manager.json` | アクセス解析（Google タグ マネージャー。`mailbox.json` と同じフォルダ。任意）。あれば画面が GTM のコンテナを読み込み、CSP が Google アナリティクス 4 の送信先を許す。下の「アクセス解析」 |
-| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
+| `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）・タスク・会計（読むだけ）を扱わせられる。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
 

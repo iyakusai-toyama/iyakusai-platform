@@ -1405,13 +1405,14 @@ export class DiscordAccountService {
   /**
    * The account behind a standing grant, checked like a session at every use: active, the version the grant was made
    * at, a committee member still (the Bot host's answer, reused and with the same grace as sessions), never temporary
-   * staff, and a second factor still registered. Rejects (REJECTED) when the grant no longer stands; throws
-   * DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked beyond the grace period.
+   * staff, and the second factor the grant was made with still registered (`grantedAt`: one registered after the grant
+   * means the factors were all removed in between, and the grant ended then). Rejects (REJECTED) when the grant no
+   * longer stands; throws DEPENDENCY_UNAVAILABLE while the Bot host cannot be asked beyond the grace period.
    */
-  async authenticateStanding(discordUserId: string, accountVersion: number): Promise<Omit<AccountIdentity, 'temporaryStaff'> & { mfaEnrolled: true }> {
+  async authenticateStanding(discordUserId: string, accountVersion: number, grantedAt: number): Promise<Omit<AccountIdentity, 'temporaryStaff'> & { mfaEnrolled: true }> {
     const standing = (s: Readonly<AccountState>): Account | null => {
       const a = s.accounts[discordUserId];
-      return a && a.status === 'active' && a.version === accountVersion && !isTemporaryStaffAccount(a) && !!a.mfa ? a : null;
+      return a && a.status === 'active' && a.version === accountVersion && !isTemporaryStaffAccount(a) && !!a.mfa && a.mfa.enrolledAt <= grantedAt ? a : null;
     };
     if (!this.o.store.read(standing)) reject();
     const { roleIds, degraded } = await this.qualify(discordUserId, false, 'grace');

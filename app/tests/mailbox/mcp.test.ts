@@ -127,14 +127,14 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
   demoBooks = options.books ? openDemoBooks(path.join(dir, 'books'), seed.users, new Date(ctx.clock.now).toISOString(), { bookVersion: '2' }) : null;
   fetched = [];
-  const mcpConfig = validateMcpConfig({ version: 1, clientHosts: ['assistant.example.invalid'], ...(typeof options.mcp === 'object' ? options.mcp : {}) });
+  const mcpConfig = validateMcpConfig({ version: 1, clients: ['https://assistant.example.invalid/oauth/'], ...(typeof options.mcp === 'object' ? options.mcp : {}) });
   const now = () => ctx.clock.now;
   runtime = {
     origin: ORIGIN,
     config: mcpConfig,
     connections: McpConnections.memory({ accessTokenMinutes: mcpConfig.accessTokenMinutes, connectionDays: mcpConfig.connectionDays, now }),
     clients: new ClientDirectory({
-      hosts: mcpConfig.clientHosts,
+      clients: mcpConfig.clients,
       now,
       fetch: async (url) => {
         fetched.push(url.href);
@@ -356,6 +356,9 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     expect(await page({ challenge, clientId: 'https://evil.example.invalid/client.json' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(await page({ challenge, clientId: 'http://assistant.example.invalid/oauth/client-metadata.json' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(await page({ challenge, clientId: 'not-a-url' })).toBe('/mcp-auth/consent#error=unknown_client');
+    // The listed place is a path, not the host: a document elsewhere on the same host is no assistant.
+    expect(await page({ challenge, clientId: 'https://assistant.example.invalid/pages/client-metadata.json' })).toBe('/mcp-auth/consent#error=unknown_client');
+    expect(await page({ challenge, clientId: 'https://assistant.example.invalid/oauth/' })).toBe('/mcp-auth/consent#error=unknown_client');
     expect(fetched).toEqual([]);
     // A document that is not there, and one of a client with a secret.
     expect(await page({ challenge, clientId: 'https://assistant.example.invalid/oauth/missing.json' })).toBe('/mcp-auth/consent#error=unknown_client');
@@ -580,18 +583,49 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
     const grant = ctx.service.standingGrantOf(identity)!;
     expect(grant).toMatchObject({ discordUserId: MEMBER });
     expect(ctx.service.standingGrantOf({ ...identity, temporaryStaff: true })).toBeNull();
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion)).resolves.toMatchObject({ initialLoginId: 'iy-00000002', mfaEnrolled: true });
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion + 1)).rejects.toMatchObject({ code: 'REJECTED' });
-    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion - 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now)).resolves.toMatchObject({ initialLoginId: 'iy-00000002', mfaEnrolled: true });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion + 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion - 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
     // The chair has no second factor; an unknown account.
     const chair = await ctx.service.authenticate((await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken);
-    await expect(ctx.service.authenticateStanding(CHAIR, ctx.service.standingGrantOf(chair)!.accountVersion)).rejects.toMatchObject({ code: 'REJECTED' });
-    await expect(ctx.service.authenticateStanding('1000000000000009999', 1)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding(CHAIR, ctx.service.standingGrantOf(chair)!.accountVersion, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
+    await expect(ctx.service.authenticateStanding('1000000000000009999', 1, ctx.clock.now)).rejects.toMatchObject({ code: 'REJECTED' });
     // An assistant's use is not the member's own access.
     const before = ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt;
     ctx.clock.now += 3_600_000;
-    await ctx.service.authenticateStanding(MEMBER, grant.accountVersion);
+    await ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now);
     expect(ctx.service.accountActivity().find((a) => a.initialLoginId === 'iy-00000002')!.lastAccessAt).toBe(before);
+  });
+
+  it('ends the connections when the member signs out of every device, and does not bring one back with a new second factor', async () => {
+    await build();
+    const { session } = await people();
+    const tools = (token: string) => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' } });
+    const one = await connect(session);
+    // A grant made before the second factor in use was registered does not stand (the factors were removed in between).
+    const identity = await ctx.service.authenticate(session.split('=')[1]!);
+    const grant = ctx.service.standingGrantOf(identity)!;
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now)).resolves.toMatchObject({ mfaEnrolled: true });
+    await expect(ctx.service.authenticateStanding(MEMBER, grant.accountVersion, ctx.clock.now - 86_400_000)).rejects.toMatchObject({ code: 'REJECTED' });
+    // 「すべての端末からログアウト」: the connection is over at once, and noted.
+    expect((await tools(one.access_token)).status).toBe(200);
+    expect((await call('POST', '/api/auth/logout', { cookie: session, body: { everywhere: true } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+    expect((await tools(one.access_token)).status).toBe(401);
+    expect(ctx.audit.recent(0, 500).find((e) => e.kind === 'mcp_revoked')).toMatchObject({ reason: 'by_member', account: 'iy-00000002' });
+  });
+
+  it('keeps a flood of requests without a token from using up the members\' share', async () => {
+    await build();
+    const { session } = await people();
+    const one = await connect(session);
+    const bare = () => call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+    for (let i = 0; i < 120; i += 1) expect((await bare()).status).toBe(401);
+    expect((await bare()).status).toBe(429);
+    // The member's connection has its own count, and a request without a working token is refused before its body is read.
+    expect((await call('POST', '/mcp', { browser: false, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: { authorization: `Bearer ${one.access_token}`, accept: 'application/json, text/event-stream' } })).status).toBe(200);
+    const res = await app.inject({ method: 'POST', url: '/mcp', headers: { host: TEST_HOST, 'content-type': 'application/json' }, payload: '{ not json' });
+    expect([401, 429]).toContain(res.statusCode);
   });
 
   it('ends the connection with a new password', async () => {

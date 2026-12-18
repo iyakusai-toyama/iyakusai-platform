@@ -532,7 +532,23 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (committeeMail && !access) return null;
       return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null };
     };
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST] });
+    // 「すべての端末からログアウト」 ends the member's AI connections too (2026-12-18): each is noted in the sign-in log.
+    const onSignOutEverywhere = (discordUserId: string, client: string | null) => {
+      const mcp = options.mcp;
+      if (!mcp) return;
+      const account = options.discord!.store.read((s) => s.accounts[discordUserId]?.initialLoginId ?? null);
+      for (const c of mcp.connections.list(discordUserId)) {
+        let site = c.clientId;
+        try {
+          site = new URL(c.clientId).hostname;
+        } catch {
+          // as it is
+        }
+        options.discord!.audit?.record({ at: Date.parse(clock()), kind: 'mcp_revoked', loginId: null, account, client, site, reason: 'by_member' });
+      }
+      mcp.connections.revokeAllOf(discordUserId);
+    };
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], onSignOutEverywhere });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;
@@ -663,7 +679,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       runtime: options.mcp ?? null,
       identityOf: (request) => api.currentSession(request),
       standingGrantOf: (identity) => options.discord!.service.standingGrantOf(identity),
-      standingMember: (discordUserId, accountVersion) => api.standingMember(discordUserId, accountVersion),
+      standingMember: (discordUserId, accountVersion, grantedAt) => api.standingMember(discordUserId, accountVersion, grantedAt),
       readAs: (who, url) => api.readAs(who, url),
       books: () => committeeMail !== null,
       nameOf: (uid) => options.discord!.names.nameOf(uid),

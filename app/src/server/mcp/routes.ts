@@ -43,7 +43,7 @@ export interface McpRouteDeps {
   /** The account and version a new connection is tied to. */
   standingGrantOf: (identity: SessionIdentity) => { discordUserId: string; accountVersion: number } | null;
   /** The member behind a connection, checked now; null when the connection no longer stands. */
-  standingMember: (discordUserId: string, accountVersion: number) => Promise<StandingMember | null>;
+  standingMember: (discordUserId: string, accountVersion: number, grantedAt: number) => Promise<StandingMember | null>;
   /** One of this app's GET routes under /api/, read as that member (the read tools of the parts that have no service of their own to call). */
   readAs: (who: StandingMember, url: string) => Promise<{ status: number; body: unknown }>;
   nameOf: (discordUserId: string) => string | null;
@@ -73,11 +73,11 @@ const hostOf = (clientId: string) => {
   }
 };
 
-/** A host name fit for a log line: a URL's host when it looks like one, else nothing of what was sent. */
-const safeHost = (clientId: string): string => {
-  const host = clientId.length <= 512 ? hostOf(clientId) : '';
-  return /^[a-z0-9.-]{1,253}$/.test(host) ? host : '不明';
-};
+/**
+ * The client ID fit for a log line: the address of its document when it is a plain https URL (what to add to mcp.json's
+ * `clients` when the assistant should be let in), else nothing of what was sent.
+ */
+const safeClientId = (clientId: string): string => (/^https:\/\/[a-z0-9.-]{1,253}\/[A-Za-z0-9._~/-]{1,200}$/.test(clientId) ? clientId : '不明');
 
 export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
   const rt = d.runtime;
@@ -86,7 +86,11 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
   const authorization = rt ? new McpAuthorization({ origin: rt.origin, config: rt.config, clients: rt.clients, connections: rt.connections, standingGrantOf: d.standingGrantOf, now }) : null;
   const authorizeLimiter = new AttemptLimiter(30, 60_000);
   const tokenLimiter = new AttemptLimiter(60, 60_000);
-  const endpointLimiter = new AttemptLimiter(600, 60_000);
+  // /mcp: requests without a token that works are counted by address, in a small bucket of their own (an assistant's
+  // service sends many people's requests from few addresses: they must not use up the members' share); requests of a
+  // connection are counted by connection.
+  const anonymousLimiter = new AttemptLimiter(120, 60_000);
+  const connectionLimiter = new AttemptLimiter(600, 60_000);
   // Unknown tokens per address. Generous: an assistant's service sends every member's requests from a few addresses, and
   // an access token that ended is "unknown" once more before its refresh. A token cannot be guessed either way.
   const bearerFailures = new FailureLimiter(300, 15 * 60_000);
@@ -137,7 +141,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
     return;
   }
 
-  const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active', request: FastifyRequest | null) =>
+  const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active' | 'connection_limit', request: FastifyRequest | null) =>
     d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: d.accountOf?.(c.discordUserId) ?? null, client: request ? d.clientKey(request) : null, site: hostOf(c.clientId), reason });
 
   app.post('/api/mcp/connections/:id/revoke', async (request, reply) => {
@@ -169,7 +173,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
     if (outcome.kind === 'error_page') {
       // One line to look at when "my assistant cannot connect": why, and the host that asked (never the whole URL or a name).
       const asked = (request.query as { client_id?: unknown } | null)?.client_id;
-      console.warn(`AI の接続を受け付けませんでした（${outcome.reason}・接続元 ${typeof asked === 'string' ? safeHost(asked) : '不明'}）`);
+      console.warn(`AI の接続を受け付けませんでした（${outcome.reason}・名乗った client_id ${typeof asked === 'string' ? safeClientId(asked) : '不明'}）`);
       return reply.redirect(`${MCP_CONSENT_PATH}#error=${outcome.reason}`, 302);
     }
     if (outcome.kind === 'redirect') return reply.redirect(outcome.url, 302);
@@ -196,6 +200,8 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       const body = form(request, reply);
       if (!body) return reply;
       const result = await authorization.token(body);
+      // A new connection over the member's limit ended their oldest.
+      for (const gone of result.dropped ?? []) revoked(gone, 'connection_limit', request);
       if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
       return answer(reply, result);
     });
@@ -293,26 +299,30 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       .header('WWW-Authenticate', `Bearer resource_metadata="${authorization.resourceMetadataUrl}", scope="${authorization.scopes.join(' ')}"${invalid ? ', error="invalid_token", error_description="The access token is unknown, expired or revoked."' : ''}`)
       .send({ error: invalid ? 'invalid_token' : 'unauthorized', error_description: invalid ? 'The access token is unknown, expired or revoked.' : 'Sign in to connect.' });
 
-  app.post(MCP_ENDPOINT_PATH, { bodyLimit: ENDPOINT_BODY_LIMIT }, async (request, reply) => {
+  // Who a request to /mcp is from, settled before its body is read (onRequest): a request without a token that works
+  // costs no parsing.
+  const callers = new WeakMap<FastifyRequest, { token: string; connection: McpConnection & { accessExpiresAt: number }; who: StandingMember }>();
+  const admit = async (request: FastifyRequest, reply: FastifyReply) => {
     reply.header('Cache-Control', 'no-store');
     // A browser page of another origin never reaches the endpoint (MCP's transport rule against DNS rebinding); a
     // program sends no Origin at all.
     const origin = request.headers.origin;
     if (origin !== undefined && origin !== rt.origin) return rpcError(reply, 403, 'Requests from this origin are not accepted.');
     const client = d.clientKey(request);
-    if (!endpointLimiter.allow(client) || bearerFailures.blocked(client)) return rpcError(reply, 429, 'Too many requests.');
+    if (bearerFailures.blocked(client)) return rpcError(reply, 429, 'Too many requests.');
     const bearer = /^Bearer ([A-Za-z0-9_-]{1,200})$/.exec(request.headers.authorization ?? '');
-    if (!bearer) return challenge(reply, request.headers.authorization !== undefined);
-    const connection = authorization.verify(bearer[1]!);
-    if (!connection) {
-      bearerFailures.fail(client);
-      return challenge(reply, true);
+    const connection = bearer ? authorization.verify(bearer[1]!) : null;
+    if (!bearer || !connection) {
+      if (!anonymousLimiter.allow(client)) return rpcError(reply, 429, 'Too many requests.');
+      if (bearer) bearerFailures.fail(client);
+      return challenge(reply, request.headers.authorization !== undefined);
     }
-    // The member, checked now like a session: retired, a new password, no second factor any more, or off the trial
+    if (!connectionLimiter.allow(connection.id)) return rpcError(reply, 429, 'Too many requests.');
+    // The member, checked now like a session: retired, a new password, the second factor removed, or off the trial
     // list, and the connection is over.
     let standing: StandingMember | null;
     try {
-      standing = await d.standingMember(connection.discordUserId, connection.accountVersion);
+      standing = await d.standingMember(connection.discordUserId, connection.accountVersion, connection.createdAt);
     } catch (err) {
       if (err instanceof AccountError && err.code === 'DEPENDENCY_UNAVAILABLE') return rpcError(reply, 503, 'The membership check is unavailable for now. Try again later.');
       throw err;
@@ -322,10 +332,17 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): void {
       revoked(connection, 'not_active', request);
       return challenge(reply, true);
     }
+    callers.set(request, { token: bearer[1]!, connection, who: standing });
+  };
+
+  app.post(MCP_ENDPOINT_PATH, { bodyLimit: ENDPOINT_BODY_LIMIT, onRequest: admit }, async (request, reply) => {
+    const caller = callers.get(request);
+    // Never without the hook above having let it in.
+    if (!caller) return challenge(reply, false);
+    const { connection, who } = caller;
     rt.connections.touch(connection.id);
-    const who = standing;
     const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes: connection.scopes, connectionId: connection.id, clientName: hostOf(connection.clientId), read: (url) => d.readAs(who, url) };
-    const authInfo: AuthInfo = { token: bearer[1]!, clientId: connection.clientId, scopes: [...connection.scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
+    const authInfo: AuthInfo = { token: caller.token, clientId: connection.clientId, scopes: [...connection.scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
     // The handler is web-standard: the headers MCP reads, and the body Fastify parsed already.
     const headers = new Headers();
     for (const [name, value] of Object.entries(request.headers)) {
