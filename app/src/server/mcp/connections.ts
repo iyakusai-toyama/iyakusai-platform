@@ -16,10 +16,12 @@ import { writeFileDurable } from '../durable-file.js';
 //   answered so once: a second time within the grace, or any time after it, a replaced token coming back ends the
 //   whole connection (it was copied). A token pushed out by the cap of tokens in use counts as replaced too.
 // - A connection ends `connectionDays` after it was made, whatever its use: the member signs the assistant in again.
-// - A connection of a registered client (Gemini) may keep its refresh token (`keepRefresh`, mcp.json's
+// - A connection of a client registered with a secret (Gemini) may keep its refresh token (`keepRefresh`, mcp.json's
 //   registration.keepRefreshToken, as Google asks): a renewal gives a new access token and the same refresh token.
-//   Then a copied refresh token is not found out by its return; the end after `connectionDays`, the revocations, the
-//   check of the member at every request and the parts offered still hold. Off in mcp.json, it is replaced again.
+//   Then a copied refresh token is not found out by its return (the secret is still asked at each renewal); the end
+//   after `connectionDays`, the revocations, the check of the member at every request and the parts offered still hold.
+//   Off in mcp.json, it is replaced again (and a replaced token coming back is noted as `rotation_not_followed`). A
+//   client registered without a secret (`none`) has its refresh token replaced like any other (2026-12-18).
 // - Written at each change, and for the last use at most every USE_RECORD_MS.
 
 export const MCP_CONNECTIONS_FILE = 'mcp-connections.json';
@@ -42,6 +44,12 @@ export interface McpConnection {
   clientName: string;
   /** A registered client's host (of its way back); absent for a client of a metadata document (the host of its ID). */
   clientHost?: string;
+  /**
+   * A registered client's way back this connection was made with, whole (shown in the settings: the only thing of a
+   * registered client this server checked). Absent for a client of a metadata document, and for connections made
+   * before 2026-12-18's review.
+   */
+  redirectUri?: string;
   /** Registered and given so: the refresh token is not replaced at a renewal (while mcp.json still says so). */
   keepRefresh?: boolean;
   scopes: McpScope[];
@@ -99,6 +107,7 @@ function parseConnection(raw: unknown): McpConnection | null {
   if (!id || !CONNECTION_ID.test(id) || !discordUserId || !clientId || clientName === null) return null;
   if (accountVersion === null || createdAt === null || expiresAt === null || !scopes || scopes.length === 0) return null;
   const clientHost = text('clientHost');
+  const redirectUri = text('redirectUri');
   return {
     id,
     discordUserId,
@@ -106,6 +115,7 @@ function parseConnection(raw: unknown): McpConnection | null {
     clientId,
     clientName,
     ...(clientHost ? { clientHost } : {}),
+    ...(redirectUri ? { redirectUri } : {}),
     ...(raw.keepRefresh === true ? { keepRefresh: true } : {}),
     scopes,
     createdAt,
@@ -209,13 +219,14 @@ export class McpConnections {
   }
 
   /** A new connection of a member with an assistant, and its first tokens. */
-  create(input: { discordUserId: string; accountVersion: number; clientId: string; clientName: string; clientHost?: string; keepRefresh?: boolean; scopes: McpScope[] }): IssuedTokens {
+  create(input: { discordUserId: string; accountVersion: number; clientId: string; clientName: string; clientHost?: string; redirectUri?: string; keepRefresh?: boolean; scopes: McpScope[] }): IssuedTokens {
     const now = this.now();
-    const { clientHost, keepRefresh, ...rest } = input;
+    const { clientHost, redirectUri, keepRefresh, ...rest } = input;
     const connection: McpConnection = {
       id: `mc_${randomBytes(8).toString('hex')}`,
       ...rest,
       ...(clientHost ? { clientHost } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
       ...(keepRefresh ? { keepRefresh: true } : {}),
       scopes: [...input.scopes],
       createdAt: now,
@@ -247,12 +258,15 @@ export class McpConnections {
 
   /**
    * New tokens for a refresh token (rotation). `invalid`: unknown, ended, or of another assistant. `ended`: a token
-   * replaced earlier came back after its grace; the connection (given back for the log) is ended. `unusable`: the
-   * connection is of no use now (`usable` says no: none of its parts is offered); nothing is replaced or ended.
-   * `keep` (mcp.json's registration.keepRefreshToken): a connection made with `keepRefresh` gets a new access token and
-   * keeps its refresh token (given back as it came); any other is replaced as above.
+   * replaced earlier came back after its grace; the connection (given back for the log) is ended. `why` is
+   * `rotation_not_followed` for a connection made to keep its refresh token (`keepRefresh`) whose token was replaced
+   * all the same (mcp.json no longer keeps it, or its client has no secret): most likely an assistant that never takes the new token, more than a
+   * copy; else `token_reused`. `unusable`: the connection is of no use now (`usable` says no: none of its parts is
+   * offered); nothing is replaced or ended.
+   * `keep` (mcp.json's registration.keepRefreshToken, for a client of a secret): a connection made with `keepRefresh`
+   * gets a new access token and keeps its refresh token (given back as it came); any other is replaced as above.
    */
-  refresh(refreshToken: string, clientId: string, usable: (c: McpConnection) => boolean = () => true, keep = false): IssuedTokens | 'invalid' | 'unusable' | { ended: McpConnection } {
+  refresh(refreshToken: string, clientId: string, usable: (c: McpConnection) => boolean = () => true, keep = false): IssuedTokens | 'invalid' | 'unusable' | { ended: McpConnection; why: 'token_reused' | 'rotation_not_followed' } {
     if (!TOKEN.test(refreshToken) || !refreshToken.startsWith(REFRESH_PREFIX)) return 'invalid';
     const hash = digest(refreshToken);
     const found = this.byRefresh.get(hash);
@@ -263,7 +277,7 @@ export class McpConnections {
     const inGrace = found.replaced.some((r) => r.hash === hash && r.until > now && r.again !== true);
     if (!current && !inGrace) {
       this.commit(this.connections.filter((c) => c.id !== found.id));
-      return { ended: { ...found } };
+      return { ended: { ...found }, why: found.keepRefresh === true ? 'rotation_not_followed' : 'token_reused' };
     }
     // After the check of a copied token (that one still ends the connection), before anything is replaced.
     if (!usable({ ...found })) return 'unusable';

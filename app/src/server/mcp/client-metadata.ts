@@ -48,6 +48,8 @@ export interface McpClient {
   secretHash?: string;
   /** Registered at the registration endpoint (not a metadata document). */
   registered?: boolean;
+  /** Registered without the refresh_token grant: no refresh token is given, and a renewal is refused. */
+  noRefreshToken?: true;
 }
 
 /** The name a client gives itself, fit to show: one line, without the characters that reorder or hide text, 80 at most. */
@@ -220,6 +222,16 @@ export class ClientDirectory {
     if (!client.jwt) return [];
     if (client.jwt.jwks) return client.jwt.jwks;
     return client.jwt.jwksUri ? this.jwks.keys(client.jwt.jwksUri, kid) : [];
+  }
+
+  /**
+   * Whether the configuration in use still lets this client in, looked at without fetching anything (each request to
+   * the MCP endpoint): a client of a metadata document must be one of mcp.json's `clients`; a registered client must be
+   * in the file of registrations, with a way back under `registration.redirectPrefixes` (and `registration` there).
+   */
+  listed(clientId: string): boolean {
+    if (this.registry?.owns(clientId)) return this.registry.get(clientId) !== null;
+    return clientIdUrl(clientId, this.o.clients) !== null;
   }
 
   /** Notes a use of a registered client (the registrations long unused make room for new ones). */

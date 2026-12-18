@@ -129,18 +129,40 @@ test('says why a member cannot connect, and sends them back', async ({ page, bas
   expect(posts).toEqual(['/api/mcp/request/deny']);
 });
 
-test('says of a registered assistant that only its way back was checked, not its name', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+test('says of a registered assistant that only its way back was checked, not its name, and shows that way back whole', async ({ page }) => {
+  const back = 'https://oauth-redirect.googleusercontent.com/r/synthetic-project-with-a-rather-long-name-0123456789';
   await serve(page, {
-    view: () => ({ ...baseView, clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', registered: true }),
+    view: () => ({ ...baseView, clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnHost: 'oauth-redirect.googleusercontent.com', returnUri: back, registered: true }),
     posts: (_p, _b, route) => route.fulfill({ status: 404, json: {} }),
   });
+  // A desktop, and a phone's width: the long address wraps.
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/mcp-auth/consent#${REQUEST}`);
+    await page.reload();
+    const consent = page.getByTestId('mcp-consent');
+    await expect(consent.getByTestId('mcp-registered')).toContainText('合成 Gemini（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（合成 太郎）につなぎます。');
+    await expect(consent).not.toContainText('が公開している名前');
+    // The way back whole, above the scopes, and never wider than the page.
+    const returnUri = consent.getByTestId('mcp-return-uri');
+    await expect(returnUri).toContainText('戻り先（全体）');
+    await expect(returnUri.locator('code')).toHaveText(back);
+    await expect(returnUri).toContainText('自分で AI のアプリ（Gemini など）に統合システムを追加し、いま接続を始めたときだけ許可してください。');
+    const [uriBox, scopesBox] = [await returnUri.boundingBox(), await consent.locator('.mcp-scopes').boundingBox()];
+    expect(uriBox!.y).toBeLessThan(scopesBox!.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect(consent).toContainText('許可したあと oauth-redirect.googleusercontent.com に戻ります。');
+    for (const scope of ALL_SCOPES) await expect(consent.getByTestId(`mcp-scope-${scope}`)).toBeChecked();
+  }
+});
+
+test('shows no whole way back for an assistant of a metadata document', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await serve(page, { view: () => baseView, posts: (_p, _b, route) => route.fulfill({ status: 404, json: {} }) });
   await page.goto(`/mcp-auth/consent#${REQUEST}`);
   const consent = page.getByTestId('mcp-consent');
-  await expect(consent.getByTestId('mcp-registered')).toContainText('合成 Gemini（登録の窓口から登録した AI が名乗った名前。確かめられるのは戻り先だけです）を、統合システムのアカウント（合成 太郎）につなぎます。');
-  await expect(consent).not.toContainText('が公開している名前');
-  await expect(consent).toContainText('許可したあと oauth-redirect.googleusercontent.com に戻ります。');
-  for (const scope of ALL_SCOPES) await expect(consent.getByTestId(`mcp-scope-${scope}`)).toBeChecked();
+  await expect(consent.locator('.oidc-target')).toContainText('assistant.example.invalid が公開している名前');
+  await expect(consent.getByTestId('mcp-return-uri')).toHaveCount(0);
 });
 
 test('shows a redirect URI the assistant did not publish on its own page', async ({ page }) => {
@@ -191,12 +213,19 @@ test.describe('the settings', () => {
         refused: null,
         scopes: ALL_SCOPES,
         connectionDays: 30,
-        connections: [connection('mc_1', { lastUsedAt: '2026-12-18T02:00:00.000Z' }), connection('mc_2')].filter((c) => !revoked.includes(c.id)),
+        connections: [
+          connection('mc_1', { lastUsedAt: '2026-12-18T02:00:00.000Z' }),
+          connection('mc_2'),
+          connection('mc_4', { clientName: '合成 Gemini', clientHost: 'oauth-redirect.googleusercontent.com', returnUri: 'https://oauth-redirect.googleusercontent.com/r/synthetic-project' }),
+        ].filter((c) => !revoked.includes(c.id)),
       }),
     });
     await page.goto('/#/settings/mcp');
     const panel = page.getByTestId('mcp-connections');
     await expect(page.getByTestId('settings-section-mcp')).toBeVisible();
+    // A registered assistant's way back, whole; none for an assistant of a metadata document.
+    await expect(panel.getByTestId('mcp-return-uri-mc_4')).toHaveText('戻り先（登録した AI）：https://oauth-redirect.googleusercontent.com/r/synthetic-project');
+    await expect(panel.getByTestId('mcp-return-uri-mc_1')).toHaveCount(0);
     await expect(panel.getByTestId('mcp-endpoint')).toHaveText('https://app.example.invalid/mcp');
     await expect(panel).toContainText('claude mcp add --transport http iyakusai https://app.example.invalid/mcp');
     await expect(panel).toContainText('MCP サーバー（カスタムコネクタ）を追加する画面');

@@ -108,7 +108,64 @@ describe('a client assertion (private_key_jwt)', () => {
     expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { exp: undefined })))).toBe('expired');
     expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { exp: Math.floor(now / 1000) + 20 * 60 })))).toBe('too_long');
     expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { nbf: Math.floor(now / 1000) + 120 })))).toBe('not_yet');
+    // Issued in the future (beyond the minute of skew).
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { iat: Math.floor(now / 1000) + 120 })))).toBe('not_yet');
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { iat: 'yesterday' })))).toBe('not_yet');
     expect(await check(jws('RS256', RSA.privateKey, claimsAt(now, { jti: undefined })))).toBe('jti');
+  });
+
+  it('never takes a key from the assertion itself (jwk, jku, x5c, x5u in its header)', async () => {
+    const stranger = pair('rsa', RSA.jwk.kid!);
+    const asked: (string | null)[] = [];
+    const keys = async (kid: string | null) => {
+      asked.push(kid);
+      return [RSA.jwk];
+    };
+    const verifyWith = (assertion: string) => verifyClientAssertion({ assertion, clientId: ID, alg: 'RS256', audiences: [TOKEN_ENDPOINT], keys, replay: new AssertionReplay(), now });
+    // Signed by the stranger, carrying the stranger's public key (and an address of keys): only the client's keys are tried.
+    const header = { jwk: stranger.jwk, jku: 'https://evil.example.invalid/jwks.json', x5u: 'https://evil.example.invalid/cert.pem', x5c: ['AAAA'] };
+    expect(await verifyWith(jws('RS256', stranger.privateKey, claimsAt(now), { kid: RSA.jwk.kid, ...header }))).toBe('signature');
+    expect(await verifyWith(jws('RS256', stranger.privateKey, claimsAt(now), header))).toBe('signature');
+    expect(await verifyWith(jws('RS256', stranger.privateKey, claimsAt(now), { ...header, kid: 'stranger' }))).toBe('key');
+    // The client's own keys were asked for by kid, nothing else.
+    expect(asked).toEqual([RSA.jwk.kid, null, 'stranger']);
+  });
+
+  it('tries every key of the kind when none of them has a kid, and only the one named when some have', async () => {
+    const withoutKid = (j: PublicJwk) => Object.fromEntries(Object.entries(j).filter(([name]) => name !== 'kid')) as unknown as PublicJwk;
+    const plain = withoutKid(RSA.jwk);
+    const plainOther = withoutKid(RSA_OTHER.jwk);
+    // The header names a kid the set does not use: every RSA key of the set is tried.
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now), { kid: 'any-kid' }), { keys: [plainOther, plain] })).toBeNull();
+    expect(await check(jws('RS256', RSA_NEXT.privateKey, claimsAt(now), { kid: 'any-kid' }), { keys: [plainOther, plain] })).toBe('signature');
+    // An EC key with a kid does not make the RSA keys "named": they have none.
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now), { kid: 'any-kid' }), { keys: [EC.jwk, plain] })).toBeNull();
+    // Some RSA keys have a kid: only the one named is tried, a key without one is not.
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now), { kid: 'any-kid' }), { keys: [RSA_NEXT.jwk, plain] })).toBe('key');
+    expect(await check(jws('RS256', RSA.privateKey, claimsAt(now), { kid: RSA.jwk.kid }), { keys: [RSA.jwk, plainOther] })).toBeNull();
+    // The keys at a jwks_uri without kids are not read again for each kid asked (an hour, as any set).
+    let at = now;
+    const fetched: string[] = [];
+    const cache = new JwksCache({
+      now: () => at,
+      fetch: async (url) => {
+        fetched.push(url.href);
+        return { keys: [plain] };
+      },
+    });
+    for (let i = 0; i < 3; i += 1) {
+      at += JWKS_REFETCH_MS;
+      expect(await verifyClientAssertion({ assertion: jws('RS256', RSA.privateKey, claimsAt(at), { kid: `kid-${i}` }), clientId: ID, alg: 'RS256', audiences: [TOKEN_ENDPOINT], keys: (kid) => cache.keys(JWKS_URI, kid), replay: new AssertionReplay(), now: at })).toBeNull();
+    }
+    expect(fetched).toHaveLength(1);
+    // An empty set (or one whose keys were all left out) is no set "without kids": read again a minute later.
+    let published: unknown = { keys: [] };
+    const emptyFirst = new JwksCache({ now: () => at, fetch: async () => published });
+    const viaEmpty = (assertion: string) => verifyClientAssertion({ assertion, clientId: ID, alg: 'RS256', audiences: [TOKEN_ENDPOINT], keys: (kid) => emptyFirst.keys(JWKS_URI, kid), replay: new AssertionReplay(), now: at });
+    expect(await viaEmpty(jws('RS256', RSA.privateKey, claimsAt(at), { kid: RSA.jwk.kid }))).toBe('key');
+    published = { keys: [RSA.jwk] };
+    at += JWKS_REFETCH_MS;
+    expect(await viaEmpty(jws('RS256', RSA.privateKey, claimsAt(at), { kid: RSA.jwk.kid }))).toBeNull();
   });
 
   it('takes an assertion once, notes it only once its signature holds, and makes no room by forgetting', async () => {
@@ -347,25 +404,74 @@ describe('the registration endpoint\'s registrations', () => {
     expect(wide.get(testOnly)).not.toBeNull();
   });
 
-  it('keeps at most maxClients: those never used make room after a day, those unused after 30 days, never one with a connection', () => {
+  it('keeps at most maxClients: when full, the oldest never used and not held give way; one used or held never does', () => {
     const registry = ClientRegistry.memory({ config: config({ maxClients: 2 }), now: () => now });
-    const a = String(registry.register({ redirect_uris: [BACK] }, nobody).body.client_id);
-    const b = String(registry.register({ redirect_uris: [BACK] }, nobody).body.client_id);
-    expect(registry.register({ redirect_uris: [BACK] }, nobody)).toMatchObject({ status: 400, body: { error: 'invalid_client_metadata' } });
-    // a is used (a sign-in went through); b never was.
+    const idOf = (a: { body: Record<string, unknown> }) => String(a.body.client_id);
+    const a = idOf(registry.register({ redirect_uris: [BACK] }, nobody));
+    now += 1;
+    const b = idOf(registry.register({ redirect_uris: [BACK] }, nobody));
+    // a is used (tokens were given to it); b never was. Full: b, never used, gives way at once (not a day later).
     registry.touch(a);
-    now += NEVER_USED_MS;
+    now += 1;
     const c = registry.register({ redirect_uris: [BACK] }, nobody);
-    expect(c.status).toBe(201);
-    expect(registry.list().map((r) => r.clientId)).toEqual([a, String(c.body.client_id)]);
+    expect(c).toMatchObject({ status: 201, dropped: [{ clientId: b, why: 'pushed_out' }] });
+    expect(registry.list().map((r) => r.clientId)).toEqual([a, idOf(c)]);
     expect(registry.get(b)).toBeNull();
-    // Full again; a was used under 30 days ago, c under a day ago: no room.
-    expect(registry.register({ redirect_uris: [BACK] }, nobody).status).toBe(400);
+    // c holds a code its member approved (or has a connection): it stays, and with a used: no room.
+    expect(registry.register({ redirect_uris: [BACK] }, (id) => id === idOf(c))).toMatchObject({ status: 400, body: { error: 'invalid_client_metadata' } });
+    expect(registry.list().map((r) => r.clientId)).toEqual([a, idOf(c)]);
+    // Not held any more: the newest registration pushes it out, and so on (each one lives through maxClients others).
+    now += 1;
+    const d = registry.register({ redirect_uris: [BACK] }, nobody);
+    expect(d).toMatchObject({ status: 201, dropped: [{ clientId: idOf(c), why: 'pushed_out' }] });
+    expect(registry.list().map((r) => r.clientId)).toEqual([a, idOf(d)]);
+    // A registration never used is left after a day and one unused after 30 days, before anything is pushed out.
+    now += NEVER_USED_MS;
+    const e = registry.register({ redirect_uris: [BACK] }, nobody);
+    expect(e).toMatchObject({ status: 201, dropped: [{ clientId: idOf(d), why: 'left' }] });
     now += UNUSED_MS;
-    // A connection keeps its registration however long it was not used.
-    const d = registry.register({ redirect_uris: [BACK] }, (id) => id === a);
-    expect(d.status).toBe(201);
-    expect(registry.list().map((r) => r.clientId)).toEqual([a, String(d.body.client_id)]);
+    const f = registry.register({ redirect_uris: [BACK] }, (id) => id === a);
+    // a has a connection: kept however long it was not used; e, left for 30 days, goes.
+    expect(f).toMatchObject({ status: 201, dropped: [{ clientId: idOf(e), why: 'left' }] });
+    expect(registry.list().map((r) => r.clientId)).toEqual([a, idOf(f)]);
+    now += UNUSED_MS;
+    const g = registry.register({ redirect_uris: [BACK] }, nobody);
+    expect(g.dropped?.map((x) => [x.clientId, x.why])).toEqual([
+      [a, 'unused'],
+      [idOf(f), 'left'],
+    ]);
+    // Not full: nothing is dropped.
+    expect(ClientRegistry.memory({ config: config(), now: () => now }).register({ redirect_uris: [BACK] }, nobody)).not.toHaveProperty('dropped');
+  });
+
+  it('makes room for maxClients lowered after a restart by pushing out as many as it takes, or none', () => {
+    const file = path.join(dir, MCP_CLIENTS_FILE);
+    const wide = new ClientRegistry(file, { config: config(), now: () => now });
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      now += 1;
+      ids.push(String(wide.register({ redirect_uris: [BACK] }, nobody).body.client_id));
+    }
+    wide.touch(ids[1]!);
+    // maxClients 2 with 4 kept (one used): 3 must go to take one more; only 3 are never used and not held.
+    const narrow = new ClientRegistry(file, { config: config({ maxClients: 2 }), now: () => now });
+    expect(narrow.register({ redirect_uris: [BACK] }, (id) => id === ids[3]).status).toBe(400);
+    expect(narrow.list()).toHaveLength(4);
+    const made = narrow.register({ redirect_uris: [BACK] }, nobody);
+    expect(made.status).toBe(201);
+    expect(made.dropped?.map((x) => x.clientId)).toEqual([ids[0], ids[2], ids[3]]);
+    expect(narrow.list().map((r) => r.clientId)).toEqual([ids[1], String(made.body.client_id)]);
+  });
+
+  it('honours the grants registered: without refresh_token, the client is marked so', () => {
+    const registry = ClientRegistry.memory({ config: config(), now: () => now });
+    const without = String(registry.register({ redirect_uris: [BACK], grant_types: ['authorization_code'] }, nobody).body.client_id);
+    const with_ = String(registry.register({ redirect_uris: [BACK], grant_types: ['authorization_code', 'refresh_token'] }, nobody).body.client_id);
+    // Left out: both (2026-12-18. RFC 7591 would read authorization_code alone; Google asks for refresh tokens).
+    const omitted = String(registry.register({ redirect_uris: [BACK] }, nobody).body.client_id);
+    expect(registry.get(without)).toMatchObject({ noRefreshToken: true });
+    expect(registry.get(with_)).not.toHaveProperty('noRefreshToken');
+    expect(registry.get(omitted)).not.toHaveProperty('noRefreshToken');
   });
 
   it('writes a use at most every hour, and uses nothing of a file it cannot read', () => {
@@ -409,6 +515,31 @@ describe('the registration endpoint\'s registrations', () => {
     };
     expect(await new ClientDirectory({ clients: ['https://assistant.example.invalid/oauth/'], fetch, registry }).resolve(id)).toMatchObject({ name: '合成 Gemini', registered: true });
     expect(await new ClientDirectory({ clients: ['https://assistant.example.invalid/oauth/'], fetch }).resolve(id)).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+
+  it('says without fetching whether the configuration in use still lets a client in', () => {
+    const fetched: string[] = [];
+    const fetch = async (u: URL) => {
+      fetched.push(u.href);
+      return null;
+    };
+    const prefixes = [...GOOGLE];
+    const registry = ClientRegistry.memory({ config: { ...config(), redirectPrefixes: prefixes }, now: () => now });
+    const id = String(registry.register({ redirect_uris: [BACK] }, nobody).body.client_id);
+    const clients = ['https://assistant.example.invalid/oauth/'];
+    const directory = new ClientDirectory({ clients, fetch, registry });
+    expect(directory.listed(ID)).toBe(true);
+    expect(directory.listed(id)).toBe(true);
+    // Taken off `clients`; a registration unknown, or no longer under the prefixes; registration gone from mcp.json.
+    clients.splice(0, 1, 'https://other.example.invalid/oauth/');
+    expect(directory.listed(ID)).toBe(false);
+    expect(directory.listed('mcpc_000000000000000000000000')).toBe(false);
+    prefixes.splice(0, prefixes.length, 'https://oauth-redirect.googleusercontent.com/a/');
+    expect(directory.listed(id)).toBe(false);
+    prefixes.push('https://oauth-redirect.googleusercontent.com/r/');
+    expect(directory.listed(id)).toBe(true);
+    expect(new ClientDirectory({ clients, fetch }).listed(id)).toBe(false);
     expect(fetched).toEqual([]);
   });
 });
@@ -456,15 +587,30 @@ describe('a connection that keeps its refresh token', () => {
     expect(store.hasClient(input.clientId)).toBe(false);
   });
 
+  it('says, when it ends for a replaced token coming back, that the assistant did not follow the replacement', () => {
+    const store = McpConnections.memory(options());
+    const kept = store.create({ ...input, keepRefresh: true });
+    // mcp.json no longer keeps it (or its client has no secret): replaced at the next renewal.
+    const rotated = store.refresh(kept.refreshToken, input.clientId, () => true, false) as { refreshToken: string };
+    expect(rotated.refreshToken).not.toBe(kept.refreshToken);
+    now += REFRESH_GRACE_AND_MORE;
+    expect(store.refresh(kept.refreshToken, input.clientId, () => true, false)).toMatchObject({ ended: { id: kept.connection.id }, why: 'rotation_not_followed' });
+    // A connection that never kept its token: a copy, as before.
+    const plain = store.create({ ...input });
+    store.refresh(plain.refreshToken, input.clientId, () => true, true);
+    now += REFRESH_GRACE_AND_MORE;
+    expect(store.refresh(plain.refreshToken, input.clientId, () => true, true)).toMatchObject({ ended: { id: plain.connection.id }, why: 'token_reused' });
+  });
+
   it('is kept so in the file, and read back after a restart', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-mcp-keep-'));
     try {
       const file = path.join(dir, 'mcp-connections.json');
-      const made = new McpConnections(file, options()).create({ ...input, keepRefresh: true });
+      const made = new McpConnections(file, options()).create({ ...input, redirectUri: BACK, keepRefresh: true });
       const again = new McpConnections(file, options());
       const renewed = again.refresh(made.refreshToken, input.clientId, () => true, true) as { refreshToken: string };
       expect(renewed.refreshToken).toBe(made.refreshToken);
-      expect(again.list()[0]).toMatchObject({ keepRefresh: true, clientHost: 'oauth-redirect.googleusercontent.com' });
+      expect(again.list()[0]).toMatchObject({ keepRefresh: true, clientHost: 'oauth-redirect.googleusercontent.com', redirectUri: BACK });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

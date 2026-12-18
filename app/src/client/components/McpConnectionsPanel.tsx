@@ -64,6 +64,11 @@ export function McpConnectionsPanel({ onAvailable }: { onAvailable?: (ok: boolea
         {c.memberName && <span className="mcp-member">{c.memberName}：</span>}
         <strong>{c.clientName}</strong>（{c.clientHost}）
       </div>
+      {c.returnUri && (
+        <div className="hint" data-testid={`mcp-return-uri-${c.id}`}>
+          戻り先（登録した AI）：<code className="mcp-return-uri">{c.returnUri}</code>
+        </div>
+      )}
       <div className="hint">範囲：{c.scopes.map((s) => MCP_SCOPE_LABELS[s]).join('、')}</div>
       <div className="hint">
         接続：{fmtDate(c.createdAt)}・最後に使った日時：{c.lastUsedAt ? fmtDate(c.lastUsedAt) : 'まだ使っていません'}・期限：{fmtDate(c.expiresAt)}

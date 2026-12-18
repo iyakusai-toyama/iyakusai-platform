@@ -80,7 +80,11 @@ export type LoginEventReason =
   | 'by_admin'
   | 'by_client'
   | 'token_reused'
-  | 'connection_limit';
+  | 'connection_limit'
+  // A connection made to keep its refresh token whose token was replaced all the same (mcp.json no longer keeps it, or
+  // its client has no secret), and the old one came back: most likely the assistant does not follow the replacement
+  // (2026-12-18).
+  | 'rotation_not_followed';
 
 export interface LoginEvent {
   at: number;

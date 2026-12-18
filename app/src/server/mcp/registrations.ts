@@ -15,9 +15,17 @@ import type { McpRegistrationConfig } from './config.js';
 //   answer; only its SHA-256 digest is kept (32 random bytes: nothing to guess from).
 // - Kept in mcp-clients.json beside the connections (written whole and atomically, read back at a start). A file that
 //   cannot be read is not used (the assistants register again) and is kept beside at the first write.
-// - At most `maxClients`. When full, registrations with no connection that were not used for UNUSED_MS (or, never used,
-//   for NEVER_USED_MS: registered and left) make room; if none can, the registration is refused.
+// - At most `maxClients`. When full, registrations not held (no connection, no code approved and not exchanged yet)
+//   that were not used for UNUSED_MS (or, never used, for NEVER_USED_MS: registered and left) make room; when that
+//   is not enough, the oldest registrations never used (no token was ever given to them) and not held are pushed out
+//   (2026-12-18: one address registering once a minute filled the registry for good). A registration only on its way
+//   to the consent page is not held: anyone can open such a request. Only when every registration is held or used
+//   is a registration refused. The endpoint's limits (routes.ts) bound how fast registrations can push others out.
 // - A registration whose ways back are no longer under the prefixes of mcp.json (narrowed later) is no client.
+// - Its `grant_types` hold: without refresh_token, the token endpoint gives no refresh token and refuses a renewal.
+//   Left out, they are authorization_code and refresh_token (2026-12-18). RFC 7591 reads an omission as
+//   authorization_code alone, but Google asks servers to give refresh tokens to the assistants it registers and does not
+//   say it names the grant types: an assistant that omits them would otherwise sign in again every hour.
 
 export const MCP_CLIENTS_FILE = 'mcp-clients.json';
 export const REGISTERED_ID = /^mcpc_[a-f0-9]{24}$/;
@@ -44,7 +52,14 @@ export interface RegisteredClient {
   lastUsedAt: number | null;
 }
 
-export type RegistrationAnswer = { status: 201 | 400 | 500; body: Record<string, unknown>; client?: RegisteredClient };
+/** A registration that made room for a new one: `unused` (30 days), `left` (never used, a day), `pushed_out` (never used, the oldest). */
+export interface DroppedRegistration {
+  clientId: string;
+  why: 'unused' | 'left' | 'pushed_out';
+  createdAt: number;
+}
+
+export type RegistrationAnswer = { status: 201 | 400 | 500; body: Record<string, unknown>; client?: RegisteredClient; dropped?: DroppedRegistration[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -150,6 +165,8 @@ export class ClientRegistry {
       auth: r.method === 'none' ? 'none' : 'client_secret',
       ...(r.secretHash ? { secretHash: r.secretHash } : {}),
       registered: true,
+      // RFC 7591 §2: the grants it registered are the ones it may use.
+      ...(r.grantTypes.includes('refresh_token') ? {} : { noRefreshToken: true }),
     };
   }
 
@@ -172,16 +189,17 @@ export class ClientRegistry {
 
   /**
    * A registration (RFC 7591 §3.1): 201 with the client's information (and its secret, this once), or 400 with why.
-   * `inUse` says whether a client has a connection (such a registration never makes room).
+   * `held` says whether a client has a connection or a code approved and not exchanged yet (such a registration never
+   * makes room). `dropped`: the registrations that made room (for the log).
    */
-  register(raw: unknown, inUse: (clientId: string) => boolean): RegistrationAnswer {
+  register(raw: unknown, held: (clientId: string) => boolean): RegistrationAnswer {
     const refuse = (error: 'invalid_redirect_uri' | 'invalid_client_metadata', description: string): RegistrationAnswer => ({ status: 400, body: { error, error_description: description } });
     if (!isObject(raw)) return refuse('invalid_client_metadata', 'Send the client metadata as a JSON object.');
     const uris = raw.redirect_uris;
     if (!Array.isArray(uris) || uris.length === 0 || uris.length > REDIRECTS_MAX) return refuse('invalid_redirect_uri', `redirect_uris must list 1 to ${REDIRECTS_MAX} addresses.`);
     if (!uris.every((u) => registrableRedirect(u, this.o.config.redirectPrefixes))) return refuse('invalid_redirect_uri', 'A redirect URI is not one this server accepts.');
     const listOf = (value: unknown, fallback: string[]): string[] | null => (value === undefined ? fallback : Array.isArray(value) && value.length > 0 && value.length <= 5 && value.every((v) => typeof v === 'string') ? [...new Set(value as string[])] : null);
-    const grantTypes = listOf(raw.grant_types, ['authorization_code']);
+    const grantTypes = listOf(raw.grant_types, ['authorization_code', 'refresh_token']);
     if (!grantTypes || !grantTypes.includes('authorization_code') || grantTypes.some((g) => !(GRANT_TYPES as readonly string[]).includes(g))) return refuse('invalid_client_metadata', 'grant_types may be authorization_code and refresh_token only.');
     const responseTypes = listOf(raw.response_types, ['code']);
     if (!responseTypes || responseTypes.some((r) => r !== 'code')) return refuse('invalid_client_metadata', 'response_types may be code only.');
@@ -191,10 +209,25 @@ export class ClientRegistry {
     if (raw.client_name !== undefined && typeof raw.client_name !== 'string') return refuse('invalid_client_metadata', 'client_name must be a string.');
     const now = this.now();
     let kept = this.clients;
-    if (kept.length >= this.o.config.maxClients) {
-      // Room from the registrations with no connection, left unused long enough.
-      kept = kept.filter((c) => inUse(c.clientId) || (c.lastUsedAt === null ? now - c.createdAt < NEVER_USED_MS : now - c.lastUsedAt < UNUSED_MS));
-      if (kept.length >= this.o.config.maxClients) return refuse('invalid_client_metadata', 'This server holds no more registrations now. Ask the committee.');
+    const dropped: DroppedRegistration[] = [];
+    const max = this.o.config.maxClients;
+    if (kept.length >= max) {
+      // Room from the registrations not held, left unused long enough.
+      const stays = (c: RegisteredClient) => held(c.clientId) || (c.lastUsedAt === null ? now - c.createdAt < NEVER_USED_MS : now - c.lastUsedAt < UNUSED_MS);
+      for (const c of kept) if (!stays(c)) dropped.push({ clientId: c.clientId, why: c.lastUsedAt === null ? 'left' : 'unused', createdAt: c.createdAt });
+      kept = kept.filter(stays);
+    }
+    if (kept.length >= max) {
+      // Still full: the oldest never used and not held give way, as many as it takes (one, unless maxClients was lowered).
+      const need = kept.length - max + 1;
+      const out = kept
+        .filter((c) => c.lastUsedAt === null && !held(c.clientId))
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .slice(0, need);
+      if (out.length < need) return refuse('invalid_client_metadata', 'This server holds no more registrations now. Ask the committee.');
+      const gone = new Set(out.map((c) => c.clientId));
+      for (const c of out) dropped.push({ clientId: c.clientId, why: 'pushed_out', createdAt: c.createdAt });
+      kept = kept.filter((c) => !gone.has(c.clientId));
     }
     const secret = method === 'none' ? null : randomBytes(32).toString('base64url');
     const client: RegisteredClient = {
@@ -215,6 +248,7 @@ export class ClientRegistry {
     return {
       status: 201,
       client: { ...client },
+      ...(dropped.length > 0 ? { dropped } : {}),
       body: {
         client_id: client.clientId,
         client_id_issued_at: Math.floor(now / 1000),

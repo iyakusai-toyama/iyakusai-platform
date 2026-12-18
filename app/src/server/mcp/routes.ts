@@ -37,6 +37,9 @@ export const MCP_REQUEST_COOKIE = '__Host-iy_mcp';
 /** A tool call's arguments and a draft's text fit; the app's default is 64 KB. */
 const ENDPOINT_BODY_LIMIT = 1024 * 1024;
 const REGISTER_BODY_LIMIT = 16 * 1024;
+/** Registrations of every address together: at most this many per REGISTER_ALL_WINDOW_MS. */
+export const REGISTER_ALL_LIMIT = 30;
+export const REGISTER_ALL_WINDOW_MS = 60 * 60_000;
 
 export interface McpRouteDeps {
   runtime: McpRuntime | null;
@@ -100,23 +103,40 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
   // service sends many people's requests from few addresses: they must not use up the members' share); requests of a
   // connection are counted by connection.
   const anonymousLimiter = new AttemptLimiter(120, 60_000);
-  // Registrations by address: an assistant's service registers once per member who adds it.
+  // Registrations by address: an assistant's service registers once per member who adds it. And all of them together,
+  // whatever the address: a full registry makes room by pushing out the oldest never used, and this bounds how fast
+  // that can be made to happen (a registration is pushed out only after `maxClients` newer ones: with the defaults, 50
+  // at 30 an hour, more than an hour and a half; once its member approves, its code holds it, and its first tokens make
+  // it used).
   const registerLimiter = new AttemptLimiter(10, 10 * 60_000);
+  const registerAllLimiter = new AttemptLimiter(REGISTER_ALL_LIMIT, REGISTER_ALL_WINDOW_MS);
   const connectionLimiter = new AttemptLimiter(600, 60_000);
   // Unknown tokens per address. Generous: an assistant's service sends every member's requests from a few addresses, and
   // an access token that ended is "unknown" once more before its refresh. A token cannot be guessed either way.
   const bearerFailures = new FailureLimiter(300, 15 * 60_000);
 
-  const view = (c: McpConnection, withMember: boolean): McpConnectionView => ({
-    id: c.id,
-    clientName: c.clientName,
-    clientHost: hostOfConnection(c),
-    scopes: c.scopes,
-    createdAt: iso(c.createdAt),
-    lastUsedAt: c.lastUsedAt === null ? null : iso(c.lastUsedAt),
-    expiresAt: iso(c.expiresAt),
-    ...(withMember ? { memberName: d.nameOf(c.discordUserId) ?? '（名簿にない委員）' } : {}),
-  });
+  // A registered assistant's whole way back: the one its connection was made with, or (a connection made before it was
+  // kept) the registration's own when it has just one.
+  const returnUriOf = (c: McpConnection): string | null => {
+    if (c.redirectUri) return c.redirectUri;
+    if (!c.clientHost) return null;
+    const uris = rt?.clients.registry?.get(c.clientId)?.redirectUris ?? [];
+    return uris.length === 1 ? uris[0]! : null;
+  };
+  const view = (c: McpConnection, withMember: boolean): McpConnectionView => {
+    const returnUri = returnUriOf(c);
+    return {
+      id: c.id,
+      clientName: c.clientName,
+      clientHost: hostOfConnection(c),
+      ...(returnUri ? { returnUri } : {}),
+      scopes: c.scopes,
+      createdAt: iso(c.createdAt),
+      lastUsedAt: c.lastUsedAt === null ? null : iso(c.lastUsedAt),
+      expiresAt: iso(c.expiresAt),
+      ...(withMember ? { memberName: d.nameOf(c.discordUserId) ?? '（名簿にない委員）' } : {}),
+    };
+  };
 
   // ---- The member's connections (the settings screen). Answers while MCP is off too.
   app.get('/api/mcp/connections', async (request, reply) => {
@@ -153,7 +173,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     return null;
   }
 
-  const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'not_active' | 'connection_limit', request: FastifyRequest | null) =>
+  const revoked = (c: McpConnection, reason: 'by_member' | 'by_admin' | 'by_client' | 'token_reused' | 'rotation_not_followed' | 'not_active' | 'connection_limit', request: FastifyRequest | null) =>
     d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: d.accountOf?.(c.discordUserId) ?? null, client: request ? d.clientKey(request) : null, site: hostOfConnection(c), reason });
 
   app.post('/api/mcp/connections/:id/revoke', async (request, reply) => {
@@ -222,7 +242,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       const result = await authorization.token(body, request.headers.authorization);
       // A new connection over the member's limit ended their oldest.
       for (const gone of result.dropped ?? []) revoked(gone, 'connection_limit', request);
-      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: result.connection ? hostOfConnection(result.connection) : hostOf(body.get('client_id') ?? ''), reason: 'token_reused' });
+      if (result.event === 'refresh_reused') d.audit?.record({ at: now(), kind: 'mcp_revoked', loginId: null, account: result.connection ? (d.accountOf?.(result.connection.discordUserId) ?? null) : null, client: d.clientKey(request), site: result.connection ? hostOfConnection(result.connection) : hostOf(body.get('client_id') ?? ''), reason: result.endedWhy ?? 'token_reused' });
       return answer(reply, result);
     });
     scope.post(MCP_REVOKE_PATH, async (request, reply) => {
@@ -245,10 +265,18 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       const origin = request.headers.origin;
       if (origin !== undefined && origin !== rt.origin) return reply.code(403).send({ error: 'access_denied', error_description: 'Requests from this origin are not accepted.' });
       if (!registerLimiter.allow(d.clientKey(request))) return reply.code(429).send({ error: 'temporarily_unavailable', error_description: 'Too many registrations.' });
+      // Counted only for what passed the address's own limit: one address over its share uses none of everyone's.
+      if (!registerAllLimiter.allow('all')) return reply.code(429).send({ error: 'temporarily_unavailable', error_description: 'Too many registrations.' });
     };
+    // A registration is held (never makes room) while it has a connection, or a code its member approved and the
+    // assistant has not exchanged yet.
+    const held = (clientId: string) => rt.connections.hasClient(clientId) || authorization.hasCodeOf(clientId);
+    const dropWhy = { unused: '30 日使われていない', left: '一度も使われないまま 1 日たった', pushed_out: '満杯のため、一度も使われていない登録のうち最も古いもの' } as const;
     app.post(MCP_REGISTER_PATH, { bodyLimit: REGISTER_BODY_LIMIT, onRequest: admitRegistration }, async (request, reply) => {
-      const result = registry.register(request.body, (clientId) => rt.connections.hasClient(clientId));
-      if (result.client) console.info(`AI の登録を受け付けました（${result.client.clientId}・戻り先 ${new URL(result.client.redirectUris[0]!).host}）`);
+      const result = registry.register(request.body, held);
+      for (const gone of result.dropped ?? []) console.info(`AI の登録を消しました（${gone.clientId}・${dropWhy[gone.why]}・登録 ${iso(gone.createdAt)}）`);
+      // The ways back whole: what this server checked of a registered assistant (checked plain URLs: no secret in them).
+      if (result.client) console.info(`AI の登録を受け付けました（${result.client.clientId}・戻り先 ${result.client.redirectUris.join(' ')}）`);
       else console.warn(`AI の登録を受け付けませんでした（${String(result.body.error)}）`);
       return reply.code(result.status).send(result.body);
     });
@@ -358,6 +386,10 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       return challenge(reply, request.headers.authorization !== undefined);
     }
     if (!connectionLimiter.allow(connection.id)) return rpcError(reply, 429, 'Too many requests.');
+    // The assistant, as mcp.json lets it in now (nothing fetched): taken off `clients`, or a registration gone or no
+    // longer under `registration.redirectPrefixes` (or `registration` gone), and its connection is of no use. Not ended:
+    // it works again when the assistant is put back, like a part of mcp.json's `scopes`.
+    if (!rt.clients.listed(connection.clientId)) return challenge(reply, true);
     // The member, checked now like a session: retired, a new password, the second factor removed, or off the trial
     // list, and the connection is over.
     let standing: StandingMember | null;
