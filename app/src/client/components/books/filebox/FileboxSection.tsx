@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksMe, type BooksSettings, type BooksHistoryView, type JournalView } from '../../../../shared/books';
+import { BOOKS_LIMITS, yen, type AccountView, type BooksMe, type BooksSettings, type BooksHistoryView, type ClaimView, type JournalView } from '../../../../shared/books';
 import {
   FILEBOX_KIND_LABELS,
   FILEBOX_LIMITS,
@@ -18,6 +18,7 @@ import {
 import { api, apiForm } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { ClaimOnBehalfForm } from '../claims/ClaimOnBehalfForm';
 import { failureOf, History, parseYen } from '../common';
 import { EntryForm } from '../EntryForm';
 import { TxForm } from '../ledger/TxForm';
@@ -666,7 +667,19 @@ function FileboxDetail({
                 </div>
               )}
               {shown === 'attach' ? (
-                <AttachPane item={item} busy={busy} onAttach={attach} ledger={me.bookMode === 'ledger'} />
+                <AttachPane
+                  item={item}
+                  busy={busy}
+                  onAttach={attach}
+                  ledger={me.bookMode === 'ledger'}
+                  onRecorded={(claim, problem) => {
+                    onChanged();
+                    if (problem) {
+                      setError(problem);
+                      setRefresh((n) => n + 1);
+                    } else moveOn(`No.${item.no} を ${claim.claimantName}さんの立替 ${claim.number} として登録しました。承認はほかの「会計の確定」の人がします。`);
+                  }}
+                />
               ) : (
                 <FieldsForm
                   key={item.version}
@@ -700,9 +713,25 @@ function FileboxDetail({
   );
 }
 
-/** 記帳して添付 or 既存の仕訳（取引）に添付. The single-entry book (版 '2') has no entry form here yet: attach only. */
-function AttachPane({ item, busy, onAttach, ledger }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void; ledger: boolean }) {
-  const [how, setHow] = useState<'new' | 'existing'>('new');
+/**
+ * 記帳して添付, 立替として登録 or 既存の仕訳（取引）・立替に添付. 立替として登録 (2026-12-19): a receipt handed over by a member
+ * who spent for the committee, recorded as their claim (claims/ClaimOnBehalfForm.tsx); a claim filed without its
+ * receipt is among the candidates of 既存に添付.
+ */
+function AttachPane({
+  item,
+  busy,
+  onAttach,
+  ledger,
+  onRecorded,
+}: {
+  item: FileboxItemView;
+  busy: boolean;
+  onAttach: (target: FileboxTarget, number: string) => void;
+  ledger: boolean;
+  onRecorded: (claim: ClaimView, problem: string | null) => void;
+}) {
+  const [how, setHow] = useState<'new' | 'claim' | 'existing'>('new');
   const thing = ledger ? '取引' : '仕訳';
   return (
     <div className="filebox-attach" data-testid="filebox-attach">
@@ -710,11 +739,24 @@ function AttachPane({ item, busy, onAttach, ledger }: { item: FileboxItemView; b
         <button type="button" aria-pressed={how === 'new'} onClick={() => setHow('new')} data-testid="filebox-how-new">
           記帳して添付
         </button>
+        <button type="button" aria-pressed={how === 'claim'} onClick={() => setHow('claim')} data-testid="filebox-how-claim">
+          立替として登録
+        </button>
         <button type="button" aria-pressed={how === 'existing'} onClick={() => setHow('existing')} data-testid="filebox-how-existing">
-          既存の{thing}に添付
+          既存の{thing}・立替に添付
         </button>
       </div>
-      {how === 'new' ? ledger ? <NewTxEntry item={item} busy={busy} onAttach={onAttach} /> : <NewEntry item={item} busy={busy} onAttach={onAttach} /> : <Candidates item={item} busy={busy} onAttach={onAttach} thing={thing} />}
+      {how === 'new' ? (
+        ledger ? (
+          <NewTxEntry item={item} busy={busy} onAttach={onAttach} />
+        ) : (
+          <NewEntry item={item} busy={busy} onAttach={onAttach} />
+        )
+      ) : how === 'claim' ? (
+        <ClaimOnBehalfForm file={item} withFilebox={false} onSaved={onRecorded} />
+      ) : (
+        <Candidates item={item} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
+      )}
     </div>
   );
 }

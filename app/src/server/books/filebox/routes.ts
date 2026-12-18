@@ -1,7 +1,7 @@
 import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { BOOKS_LIMITS, JOURNAL_ID, receiptName, sniffReceiptType } from '../../../shared/books.js';
+import { BOOKS_LIMITS, CLAIM_ID, CLAIM_STATE_LABELS, JOURNAL_ID, receiptName, sniffReceiptType } from '../../../shared/books.js';
 import {
   checkSplitParts,
   FILEBOX_FEATURE,
@@ -24,6 +24,7 @@ import { DomainError, notFound, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import { LedgerStore } from '../ledger/store.js';
+import { claimNumber, claimsStore } from '../claims/store.js';
 import { journalViews } from '../views.js';
 import { registerFileboxIngestRoutes } from './ingest-routes.js';
 import { fileboxPdfPages, FileboxPdfError, openFileboxPdf } from './pdf.js';
@@ -37,6 +38,8 @@ import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } fr
 //   attached) or by 会計の確定.
 // - 会計の確定 attaches a file to a journal (版 '1') or a transaction (版 '2'), takes it off again, and sets files
 //   aside (対象外); whoever put a file in may set their own aside too. Nothing is deleted.
+// - 立替精算 (2026-12-19): a file may also go on a claim (a receipt handed over on paper for a claim filed without it),
+//   and 会計の確定 may record a claim from a file for the member who spent (claims/on-behalf.ts).
 // - A receipt taken off a journal or a transaction on the books' screens goes back to the box (routes.ts).
 // - ページで分ける (2026-12-14): an open PDF of several papers (a scan of a stack of receipts) is cut into files of
 //   its own by whoever may change it, the PDF itself set aside and kept (store.ts split, pdf.ts).
@@ -46,21 +49,28 @@ const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; messag
   not_open: { code: 'conflict', message: 'この証憑は未処理ではありません（添付済みか対象外です）。画面を再読み込みしてください。' },
   not_attached: { code: 'conflict', message: 'この証憑は添付されていません。画面を再読み込みしてください。' },
   not_ignored: { code: 'conflict', message: 'この証憑は対象外ではありません。画面を再読み込みしてください。' },
-  attached_elsewhere: { code: 'conflict', message: 'この証憑はもうほかの仕訳・取引に添付されています。画面を再読み込みしてください。' },
-  target_missing: { code: 'validation', message: '添付する先の仕訳・取引が見つかりません。選び直してください。' },
-  target_voided: { code: 'validation', message: '取り消された仕訳・取引には添付できません。選び直してください。' },
+  attached_elsewhere: { code: 'conflict', message: 'この証憑はもうほかの仕訳・取引・立替精算に添付されています。画面を再読み込みしてください。' },
+  target_missing: { code: 'validation', message: '添付する先の仕訳・取引・立替精算が見つかりません。選び直してください。' },
+  target_voided: { code: 'validation', message: '取り消された仕訳・取引と、取り下げた立替精算には添付できません。選び直してください。' },
   wrong_book: { code: 'conflict', message: '帳簿が切り替わりました（仕訳と取引）。画面を再読み込みしてから選び直してください。' },
-  target_full: { code: 'validation', message: `この仕訳・取引には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を削除するか、別の先を選んでください。` },
+  target_full: { code: 'validation', message: `添付する先には領収書がもう ${BOOKS_LIMITS.receipts} 枚付いています。ほかの領収書を削除するか、別の先を選んでください。` },
   split: { code: 'conflict', message: 'ページで分けた元の PDF は未処理に戻せません（戻すと同じページが 2 回出ます）。分けてできた証憑を使ってください。' },
   split_other: { code: 'conflict', message: 'この PDF はほかの人が先にページで分けました。画面を再読み込みしてください。' },
   split_whole: { code: 'conflict', message: 'ページで分けた元の PDF は帳簿に付けられません。分けてできた証憑を付けてください。' },
 };
 
+/** A refusal of the box's store as the API answers it (claims/on-behalf.ts records a claim with its file). */
+export const fileboxRefusal = (reason: FileboxRefusal): DomainError => new DomainError(REFUSALS[reason].code, REFUSALS[reason].message);
+
 const TX_ID = /^tx_[0-9a-f]{16}$/;
 const fileboxParams = z.strictObject({ fileboxId: z.string().regex(FILEBOX_ID) });
 const version = z.number().int().min(1);
 const filterQuery = z.enum(['all', ...FILEBOX_STATES]).default('open');
-const target = z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('journal'), id: z.string().regex(JOURNAL_ID) }), z.strictObject({ kind: z.literal('tx'), id: z.string().regex(TX_ID) })]);
+const target = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('journal'), id: z.string().regex(JOURNAL_ID) }),
+  z.strictObject({ kind: z.literal('tx'), id: z.string().regex(TX_ID) }),
+  z.strictObject({ kind: z.literal('claim'), id: z.string().regex(CLAIM_ID) }),
+]);
 
 const fold = (text: string) => text.normalize('NFKC').toLowerCase();
 
@@ -139,6 +149,11 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       const t = LedgerStore.of(store).tx(row.owner_id);
       if (!t) return null;
       return { kind: 'tx', id: t.id, number: t.number, date: t.date, amountYen: t.amountYen, counterparty: t.counterparty, memo: t.memo };
+    }
+    if (row.owner_kind === 'claim') {
+      const c = claimsStore(store).claim(row.owner_id);
+      if (!c) return null;
+      return { kind: 'claim', id: c.id, number: claimNumber(c.fiscal_year, c.seq), date: c.spent_on, amountYen: c.amount_yen, counterparty: c.claimant_name, memo: c.purpose };
     }
     return null;
   };
@@ -434,9 +449,9 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
 
   /**
    * What a file may be attached to, in the book in use: the same amount first (or what the search names), the days
-   * nearest the file's day first. Journals and transactions taken back are left out.
+   * nearest the file's day first. Journals and transactions taken back are left out, and so are claims taken back.
    */
-  function candidatesFor(row: FileboxRow, query: string | undefined): FileboxCandidates {
+  function candidatesFor(row: FileboxRow, query: string | undefined, withClaims = true): FileboxCandidates {
     const day = row.doc_date ?? ctx.today();
     const year = ctx.yearOf(day);
     const titles = new Map(ctx.accountViews().map((a) => [a.id, a.title]));
@@ -460,6 +475,16 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
         const n = store.receipts('tx', t.id).length;
         return { kind: 'tx', id: t.id, number: t.number, date: t.date, amountYen: t.amountYen, counterparty: t.counterparty, memo: t.memo, accountTitle: t.categoryId ? (titles.get(t.categoryId) ?? null) : null, receipts: n, full: n >= BOOKS_LIMITS.receipts };
       });
+    }
+    // The year's claims still open (2026-12-19, design v1 §3-1): a receipt handed over on paper for a claim filed
+    // without it, while it waits (確認待ち・差し戻し) or is owed (返金待ち). Claims paid back are left out: the past ones
+    // (過去分) would stand beside the very spending they were booked from. The member's name is the 取引先. The intake
+    // API (ingest-routes.ts) attaches to journals and transactions only, so it asks without them.
+    const claimRows = withClaims ? claimsStore(store).claimsOfYear(year).filter((c) => c.state === 'submitted' || c.state === 'rejected' || c.state === 'approved') : [];
+    const claimReceipts = store.receiptsOf('claim', claimRows.map((c) => c.id));
+    for (const c of claimRows) {
+      const n = claimReceipts.get(c.id)?.length ?? 0;
+      all.push({ kind: 'claim', id: c.id, number: claimNumber(c.fiscal_year, c.seq), date: c.spent_on, amountYen: c.amount_yen, counterparty: c.claimant_name, memo: `立替精算（${CLAIM_STATE_LABELS[c.state]}）${c.purpose}`, accountTitle: c.account_id ? (titles.get(c.account_id) ?? null) : null, receipts: n, full: n >= BOOKS_LIMITS.receipts });
     }
     const words = fold(query?.trim() ?? '');
     let basis: FileboxCandidates['basis'] = 'recent';

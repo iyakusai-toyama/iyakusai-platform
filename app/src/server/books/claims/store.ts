@@ -162,21 +162,48 @@ export class ClaimsStore {
   }
 
   createClaim(input: ClaimInput, fiscalYear: number, claimant: { id: string; name: string }, clientToken: string, now: string): ClaimRow {
-    return this.books.tx(() => {
-      const again = this.claimByToken(clientToken);
-      if (again) return again;
-      const id = newId('cl');
-      const seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
-      this.db
-        .prepare(
-          `INSERT INTO claims(id,seq,client_token,fiscal_year,claimant_id,claimant_name,spent_on,amount_yen,payee,purpose,department,account_id,preapproval,state,version,created_at,updated_at,updated_by)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'submitted',1,?,?,?)`,
-        )
-        .run(id, seq, clientToken, fiscalYear, claimant.id, claimant.name, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, now, claimant.id);
-      this.books.addHistory('claim', id, claimant.id, now, 'claim_submitted', { amountYen: input.amountYen });
-      this.books.bumpRevision();
-      return this.claim(id)!;
-    });
+    return this.books.tx(() => this.createClaimIn(input, fiscalYear, claimant, clientToken, now, null));
+  }
+
+  /**
+   * A new claim, inside a transaction the caller holds. `recorder`: the member of 会計の確定 who records it for the
+   * claimant (代わりに登録, claims/on-behalf.ts), kept in claim_recorders; null when the claimant files it. The same
+   * clientToken sent again answers the claim it made.
+   */
+  createClaimIn(input: ClaimInput, fiscalYear: number, claimant: { id: string; name: string }, clientToken: string, now: string, recorder: string | null): ClaimRow {
+    const again = this.claimByToken(clientToken);
+    if (again) return again;
+    const id = newId('cl');
+    const by = recorder ?? claimant.id;
+    const seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM claims WHERE fiscal_year=?').get(fiscalYear) as { n: number }).n);
+    this.db
+      .prepare(
+        `INSERT INTO claims(id,seq,client_token,fiscal_year,claimant_id,claimant_name,spent_on,amount_yen,payee,purpose,department,account_id,preapproval,state,version,created_at,updated_at,updated_by)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'submitted',1,?,?,?)`,
+      )
+      .run(id, seq, clientToken, fiscalYear, claimant.id, claimant.name, input.spentOn, input.amountYen, input.payee, input.purpose, input.department, input.accountId, input.preapproval, now, now, by);
+    if (recorder) this.db.prepare('INSERT INTO claim_recorders(claim_id,recorded_by,recorded_at) VALUES(?,?,?)').run(id, recorder, now);
+    this.books.addHistory('claim', id, by, now, recorder ? 'claim_recorded' : 'claim_submitted', { amountYen: input.amountYen });
+    this.books.bumpRevision();
+    return this.claim(id)!;
+  }
+
+  /** Who recorded a claim for its claimant (代わりに登録), or null: the claimant filed it. */
+  recorderOf(id: string): string | null {
+    const raw = this.db.prepare('SELECT recorded_by FROM claim_recorders WHERE claim_id=?').get(id) as { recorded_by: string } | undefined;
+    return raw ? raw.recorded_by : null;
+  }
+
+  /** The recorders of claims recorded for their claimants, by claim id. */
+  recordersOf(ids: string[]): Map<string, string> {
+    const out = new Map<string, string>();
+    if (ids.length === 0) return out;
+    const wanted = new Set(ids);
+    for (const raw of this.db.prepare('SELECT claim_id, recorded_by FROM claim_recorders').all()) {
+      const r = raw as { claim_id: string; recorded_by: string };
+      if (wanted.has(r.claim_id)) out.set(r.claim_id, r.recorded_by);
+    }
+    return out;
   }
 
   private checkedClaim(id: string, expectedVersion: number): ClaimRow {
@@ -205,15 +232,18 @@ export class ClaimsStore {
   }
 
   setClaimState(id: string, expectedVersion: number, from: ClaimState[], to: ClaimState, note: string, actor: string, now: string, action: string): ClaimRow | null {
-    return this.books.tx(() => {
-      if (!this.claim(id)) return null;
-      const before = this.checkedClaim(id, expectedVersion);
-      if (!from.includes(before.state)) throw new BooksRefused('claim_state');
-      this.db.prepare('UPDATE claims SET state=?, note=?, version=version+1, updated_at=?, updated_by=? WHERE id=?').run(to, note, now, actor, id);
-      this.books.addHistory('claim', id, actor, now, action, note ? { note } : null);
-      this.books.bumpRevision();
-      return this.claim(id);
-    });
+    return this.books.tx(() => this.setClaimStateIn(id, expectedVersion, from, to, note, actor, now, action));
+  }
+
+  /** setClaimState inside a transaction the caller holds. */
+  setClaimStateIn(id: string, expectedVersion: number, from: ClaimState[], to: ClaimState, note: string, actor: string, now: string, action: string): ClaimRow | null {
+    if (!this.claim(id)) return null;
+    const before = this.checkedClaim(id, expectedVersion);
+    if (!from.includes(before.state)) throw new BooksRefused('claim_state');
+    this.db.prepare('UPDATE claims SET state=?, note=?, version=version+1, updated_at=?, updated_by=? WHERE id=?').run(to, note, now, actor, id);
+    this.books.addHistory('claim', id, actor, now, action, note ? { note } : null);
+    this.books.bumpRevision();
+    return this.claim(id);
   }
 
   /** Approves a claim: its spending goes into the books (the account against the claim account) in one transaction. */

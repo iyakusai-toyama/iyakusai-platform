@@ -4,6 +4,8 @@ import { api, apiForm, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims';
+import { FILEBOX_FEATURE } from '../../../shared/books-filebox';
+import { ClaimOnBehalfForm } from './claims/ClaimOnBehalfForm';
 import { ClaimReceiptPicker } from './claims/ClaimReceiptPicker';
 import { ClaimRefund } from './claims/ClaimRefund';
 import { claimRuleText } from './claims/claimRule';
@@ -17,7 +19,7 @@ import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receip
 // While the refund part is on (担当 A, 2026-12-03), the answers carry the claimants' refund accounts (refunds).
 type Overview = ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & Partial<ClaimsRefundExtra>;
 type Tab = 'mine' | 'submitted' | 'approved' | 'closed';
-type Pane = { kind: 'none' } | { kind: 'claim'; id: string } | { kind: 'new' } | { kind: 'edit'; claim: ClaimView } | { kind: 'refund' };
+type Pane = { kind: 'none' } | { kind: 'claim'; id: string } | { kind: 'new' } | { kind: 'edit'; claim: ClaimView } | { kind: 'refund' } | { kind: 'onBehalf' };
 
 const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', mine: '自分の申請' };
 
@@ -65,12 +67,13 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   const listOf = (t: Tab): ClaimView[] => (!data ? [] : t === 'mine' ? data.mine : (data[t] ?? []));
 
   /**
-   * A claim of 確認待ち approved or sent back: the next one of the list opens (from 確認待ち only). One's own claims are
-   * skipped: another member checks them (the server refuses), so opening one would leave nothing to do.
+   * A claim of 確認待ち approved or sent back: the next one of the list opens (from 確認待ち only). One's own claims, and
+   * those one recorded for their member (代わりに登録), are skipped: another member checks them (the server refuses), so
+   * opening one would leave nothing to do.
    */
   const decided = (doneId: string, text: string, short: string) => {
     reload();
-    const waiting = listOf('submitted').filter((c) => c.id === doneId || !c.mine);
+    const waiting = listOf('submitted').filter((c) => c.id === doneId || (!c.mine && !c.recordedByMe));
     const rest = waiting.filter((c) => c.id !== doneId);
     if (tab !== 'submitted' || rest.length === 0) {
       setAdvanced(null);
@@ -98,6 +101,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         <span className="row-meta">
           <ClaimBadge claim={c} />
           {c.imported && <span data-testid="claim-row-imported">過去分</span>}
+          {c.recordedByName && <span data-testid="claim-row-onbehalf">代わりに登録</span>}
           {tab !== 'mine' && <span>{c.claimantName}</span>}
           <span>{c.spentOn}</span>
           <span>{c.payee}</span>
@@ -154,6 +158,29 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
               setNotice(`返金先を保存しました（${account.method === 'cash' ? '現金で受け取る' : '振込'}）。`);
             }}
             onCancel={() => setPane({ kind: 'none' })}
+          />
+        </>
+      );
+    }
+    if (pane.kind === 'onBehalf') {
+      // 代わりに登録 (2026-12-19): a receipt handed over without a claim, recorded for the member who spent.
+      return (
+        <>
+          {back}
+          <ClaimOnBehalfForm
+            file={null}
+            withFilebox={me.features?.[FILEBOX_FEATURE] === true}
+            onCancel={() => setPane({ kind: 'none' })}
+            onSaved={(claim, problem) => {
+              reload();
+              setTab('submitted');
+              setPane({ kind: 'claim', id: claim.id });
+              setNotice(
+                problem
+                  ? `${claim.number}（${claim.claimantName}さん）を登録しましたが、領収書を添付できませんでした（${problem}）。下の「写真・PDF を添付」からもう一度添付してください。`
+                  : `${claim.number}（${claim.claimantName}さん）を代わりに登録しました。承認はほかの「会計の確定」の人がします。`,
+              );
+            }}
           />
         </>
       );
@@ -235,6 +262,11 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
           <button type="button" onClick={() => open({ kind: 'new' })} data-testid="claim-new">
             立替精算を申請する
           </button>
+          {me.canEdit && (
+            <button type="button" className="secondary" onClick={() => open({ kind: 'onBehalf' })} data-testid="claim-onbehalf">
+              代わりに登録
+            </button>
+          )}
           {refundOn && (
             <button type="button" className="secondary" onClick={() => (pane.kind === 'new' || pane.kind === 'edit' ? setRefundAsk((n) => n + 1) : open({ kind: 'refund' }))} data-testid="claim-refund">
               返金先
@@ -502,7 +534,10 @@ function ClaimPane({
   const c = data.claim;
   const chosenAccount = accountId ?? c.accountId ?? '';
   const chosenNote = chosenAccount ? (accounts.find((a) => a.id === chosenAccount)?.note ?? '') : '';
-  const ownOpen = c.mine && (c.state === 'submitted' || c.state === 'rejected');
+  // A claim recorded for its member (代わりに登録): 会計課 changes and withdraws it, its member follows it.
+  const recorded = Boolean(c.recordedByName);
+  const ownOpen = c.mine && !recorded && (c.state === 'submitted' || c.state === 'rejected');
+  const recordedOpen = recorded && me.canEdit && !c.mine && (c.state === 'submitted' || c.state === 'rejected');
   // The single-entry book (版 '2') keeps why an approval or a payment was taken back: the reason is required there.
   const ledger = me.bookMode === 'ledger';
 
@@ -553,7 +588,13 @@ function ClaimPane({
       {c.state === 'rejected' && c.note && (
         <p className="status warning" role="note">
           差し戻しの理由: {c.note}
-          {c.mine && '（修正して再提出してください）'}
+          {c.mine && !recorded && '（修正して再提出してください）'}
+          {recorded && '（代わりに登録した立替です。直すときは取り下げて、もう一度登録してください）'}
+        </p>
+      )}
+      {c.mine && recorded && (
+        <p className="hint" data-testid="claim-recorded-note">
+          会計課が受け取ったレシートから、あなたの立替として登録しました。内容が違うときは会計課に連絡してください。
         </p>
       )}
       <Facts
@@ -562,7 +603,8 @@ function ClaimPane({
           ['金額', <span className="pay-amount">{yen(c.amountYen)}</span>],
           ['払った日', c.spentOn],
           ['払った先', c.payee],
-          ['申請した人', c.claimantName],
+          [recorded ? '立て替えた人' : '申請した人', c.claimantName],
+          ['登録', c.recordedByName ? <span data-testid="claim-recorded-by">{`${c.recordedByName}さんが代わりに登録`}</span> : ''],
           ['部局', c.department],
           ['科目', c.accountTitle ?? '（会計課が決めます）'],
           ['事前の承認', c.preapproval],
@@ -573,7 +615,7 @@ function ClaimPane({
           ['返金', c.paidOn ? `${c.paidOn}・${c.paidFromTitle ?? ''}` : ''],
         ]}
       />
-      <Receipts receipts={c.receipts} uploadUrl={`/api/books/claims/${encodeURIComponent(c.id)}/receipts`} canChange={ownOpen || me.canEdit} onChanged={() => { loader.retry(); onChanged(null); }} />
+      <Receipts receipts={c.receipts} uploadUrl={`/api/books/claims/${encodeURIComponent(c.id)}/receipts`} canChange={ownOpen || (me.canEdit && !(c.mine && recorded))} onChanged={() => { loader.retry(); onChanged(null); }} />
 
       {error && (
         <p className="status error" role="alert">
@@ -588,7 +630,14 @@ function ClaimPane({
         </p>
       )}
 
-      {me.canEdit && !c.mine && c.state === 'submitted' && (
+      {/* The chair's decision (a), 2026-12-19: whoever recorded a claim for its member leaves its approval to another. */}
+      {me.canEdit && !c.mine && c.recordedByMe && c.state === 'submitted' && (
+        <p className="hint" data-testid="claim-recorder-note">
+          あなたが代わりに登録した立替なので、承認はほかの「会計の確定」の権限がある人が行います。
+        </p>
+      )}
+
+      {me.canEdit && !c.mine && !c.recordedByMe && c.state === 'submitted' && (
         <section className="pay-section" aria-label="確認">
           <h3>確認する</h3>
           {c.receipts.length === 0 && <p className="status warning">領収書が付いていません。付けてもらうなら差し戻してください。</p>}
@@ -654,6 +703,31 @@ function ClaimPane({
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setAsking('unpay')}>
                 返金を取り消す…
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {recordedOpen && (
+        <section className="pay-section" aria-label="代わりに登録した立替">
+          {asking === 'withdraw' ? (
+            <div className="pay-row-extra">
+              <p>この立替を取り下げます。取り下げた立替は元に戻せません。証憑から付けた領収書は証憑の「未処理」に戻ります。</p>
+              <div className="actions">
+                <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', { expectedVersion: c.version }, `${c.number} を取り下げました。`)}>
+                  取り下げる
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
+                  戻る
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="actions">
+              <span className="hint">代わりに登録した立替は編集できません。直すときは取り下げて、もう一度登録してください。</span>
+              <button type="button" className="secondary" onClick={() => setAsking('withdraw')} data-testid="claim-onbehalf-withdraw">
+                取り下げる…
               </button>
             </div>
           )}

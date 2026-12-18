@@ -79,7 +79,8 @@ export interface FileboxFields {
 }
 
 export interface FileboxTarget {
-  kind: 'journal' | 'tx';
+  /** A journal (版 '1'), a transaction (版 '2') or a claim (立替精算, either book, 2026-12-19). */
+  kind: 'journal' | 'tx' | 'claim';
   id: string;
 }
 

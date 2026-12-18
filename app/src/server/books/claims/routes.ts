@@ -9,6 +9,7 @@ import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/b
 import { refundCipherOf, refundSummaries } from './refund-routes.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
 import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
+import { registerClaimsOnBehalfRoutes, withdrawClaim } from './on-behalf.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
 
 // Reimbursement claims (立替精算) at /api/books/claims, moved here from routes.ts unchanged (2026-12-03, P0a): the same
@@ -23,6 +24,10 @@ import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js
 // another member with 会計の確定, and its payment is not undone by its claimant either. Taking it back (取り下げ) stays.
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
 export const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
+// A claim recorded for its member (代わりに登録, 2026-12-19, the chair's decision (a)): whoever recorded it does not
+// approve it; another member with 会計の確定 checks it. Its member follows it but does not change it (会計課 does).
+const NOT_RECORDER_APPROVAL = 'この立替はあなたが代わりに登録したため、承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
+const RECORDED_NOT_YOURS = 'この立替は会計課が代わりに登録しました。内容を直すときや取り下げるときは、会計課に連絡してください。';
 const NOT_MOVED = 'この申請はまだ単式の帳簿に移していないため、返金と取り消しはできません。会計課に連絡してください。';
 const IMPORTED = 'この申請は帳簿の仕訳から記録した過去分のため、ここでは取り消せません。帳簿の仕訳を修正し、会計課に連絡してください。';
 const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';
@@ -39,6 +44,8 @@ export function claimHistoryText(h: HistoryRow): string | null {
   switch (h.action) {
     case 'claim_submitted':
       return `申請しました（${yen(n('amountYen'))}）`;
+    case 'claim_recorded':
+      return `代わりに登録しました（${yen(n('amountYen'))}）`;
     case 'claim_updated':
       return `申請を変更しました（${yen(n('amountYen'))}）`;
     case 'claim_resubmitted':
@@ -67,9 +74,13 @@ export function claimHistoryText(h: HistoryRow): string | null {
  * cannot see the claim gets 404; a member who sees it but may not change it, 403.
  */
 export function checkClaimReceiptWrite(ctx: BooksRouteContext, user: User, claimId: string): void {
-  const row = claimsStore(ctx.store).claim(claimId);
+  const claims = claimsStore(ctx.store);
+  const row = claims.claim(claimId);
   if (!row) throw notFound();
-  const own = row.claimant_id === user.id && (row.state === 'submitted' || row.state === 'rejected');
+  // A claim recorded for its member: its receipts are 会計課's to add and take off, not its member's (even one of 会計課).
+  const recorded = claims.recorderOf(claimId) !== null;
+  if (recorded && row.claimant_id === user.id) throw new DomainError('forbidden', '会計課が代わりに登録した立替の領収書は、会計課のほかの人が付け外しします。');
+  const own = row.claimant_id === user.id && (row.state === 'submitted' || row.state === 'rejected') && !recorded;
   if (!own && !ctx.can(user, 'accounting.confirm')) {
     if (row.claimant_id !== user.id && !ctx.can(user, 'accounting.view')) throw notFound();
     throw new DomainError('forbidden', '確認が済んだ申請の領収書は、会計課だけが付け外しできます。');
@@ -197,6 +208,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const body = deps.parse(z.strictObject({ expectedVersion: version, claim: z.unknown() }), request.body);
     const before = claimRow(claimId);
     if (before.claimant_id !== user.id) throw notFound();
+    if (claims.recorderOf(claimId)) throw new DomainError('forbidden', RECORDED_NOT_YOURS);
     const input = claimInput(body.claim);
     const row = ctx.checked(() => claims.updateClaim(claimId, body.expectedVersion, input, ctx.yearOf(input.spentOn), user.id, deps.clock()));
     if (!row) throw notFound();
@@ -208,8 +220,17 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const user = ctx.member(request);
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
-    if (claimRow(claimId).claimant_id !== user.id) throw notFound();
-    const row = ctx.checked(() => claims.setClaimState(claimId, body.expectedVersion, ['submitted', 'rejected'], 'withdrawn', '', user.id, deps.clock(), 'claim_withdrawn'));
+    const before = claimRow(claimId);
+    if (claims.recorderOf(claimId)) {
+      // Recorded for its member: 会計の確定 takes it back (not its member, who did not file it).
+      if (before.claimant_id === user.id) throw new DomainError('forbidden', RECORDED_NOT_YOURS);
+      if (!ctx.can(user, 'accounting.confirm')) {
+        if (!ctx.can(user, 'accounting.view')) throw notFound();
+        throw new DomainError('forbidden', '代わりに登録した立替を取り下げられるのは「会計の確定」の権限がある人です。');
+      }
+    } else if (before.claimant_id !== user.id) throw notFound();
+    // The files of 証憑 on it go back to the box (未処理), to be attached again or recorded again.
+    const row = ctx.checked(() => withdrawClaim(store, claimId, body.expectedVersion, user.id, deps.clock()));
     if (!row) throw notFound();
     ctx.changed();
     return { claim: claimOf(row, user.id) };
@@ -243,6 +264,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     // In the single-entry book the payment back is a 支出 of this 科目: a 科目 of spending only.
     if (inLedger() && spending.kind !== 'expense') throw new DomainError('validation', '科目を選び直してください（支出の科目）。', { field: 'accountId' });
     requireNotSelf(user.id, claims.claim(claimId)?.claimant_id, NOT_OWN_APPROVAL);
+    requireNotSelf(user.id, claims.recorderOf(claimId), NOT_RECORDER_APPROVAL);
     const row = checked(() => {
       // The single-entry book needs no 立替金 account: the claim is owed on the list of 未払.
       if (inLedger()) return claims.approveClaimInLedger(claimId, body.expectedVersion, body.accountId, user.id, deps.clock());
@@ -302,4 +324,6 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     ctx.changed();
     return { claim: claimOf(row, user.id) };
   });
+
+  registerClaimsOnBehalfRoutes(app, ctx, { claimInput, claimOf });
 }
