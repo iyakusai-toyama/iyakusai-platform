@@ -33,6 +33,9 @@ const ELSEWHERE: Record<ItemOwner, { settle: string; void: string } | null> = {
 /** 清算済にする・取り消す here: the items of 移行 and 弥生. */
 export const settledHere = (owner: ItemOwner) => ELSEWHERE[owner] === null;
 
+/** Where an item of another feature is settled, in words (null: here, or on a statement line: 移行・弥生). */
+export const settledElsewhere = (owner: ItemOwner): string | null => ELSEWHERE[owner]?.settle ?? null;
+
 /** An item as it is now, for its line on the list of a day (which may be before it was settled). */
 export function itemNow(ledger: LedgerStore, item: Item): OpenItemNow {
   const txs = ledger.txsOfItem(item.id);

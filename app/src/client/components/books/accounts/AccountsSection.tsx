@@ -23,7 +23,7 @@ import './accounts.css';
 const BANK_HELP = [
   '銀行の明細を取り込んで 1 行ずつ帳簿と結び付け、残高が合うことを確認します。',
   '銀行 CSV の取り込み口はここ 1 か所に統一されています。',
-  'ルール・前例一致の通常記帳は 1 クリック、請求消込と立替返金消込は誤操作防止のため右の詳細で確認してから確定します。',
+  '前例・ルールどおりの登録と、同じ日・同じ金額の取引との照合は、行のボタン 1 つ。請求・立替・未払・支払予定と結ぶ照合は、行を開いて中身を確かめてから押します。',
   '差額があるときは残高照合から日別の内訳や出納帳を見比べられます。',
 ];
 
@@ -147,14 +147,11 @@ export function AccountsSection({
         )}
 
         {selected && selectedBalance && (
-          <div className={`books-v2-status-bar ${diffZero ? 'is-ok' : unexplained ? 'is-warn' : ''}`} data-testid="money-accounts-card">
+          // One row (H1 of 記帳テストの指摘_v1, 2026-12-19): the account by its name, each figure with its name beside it,
+          // so the lines to deal with start on the first screen of a laptop.
+          <div className={`books-v2-status-bar stmt-status-compact ${diffZero ? 'is-ok' : unexplained ? 'is-warn' : ''}`} data-testid="money-accounts-card">
             <div className="books-v2-metrics">
-              <div className="books-v2-metric">
-                <span className="books-v2-metric-label">選択中の口座</span>
-                <span className="books-v2-metric-value" style={{ fontSize: 16 }}>
-                  {titleOf(selectedBalance).title}
-                </span>
-              </div>
+              <strong className="stmt-status-name">{titleOf(selectedBalance).title}</strong>
               <div className="books-v2-metric">
                 <span className="books-v2-metric-label">銀行明細の残高{sb ? `（${sb.date}）` : ''}</span>
                 <span className="books-v2-metric-value">{sb ? yen(sb.statementYen) : '—'}</span>
@@ -165,14 +162,12 @@ export function AccountsSection({
               </div>
               <div className="books-v2-metric" data-testid="money-accounts-diff">
                 <span className="books-v2-metric-label">{sb ? `${sb.date} の帳簿との差` : '差額'}</span>
-                <span className="books-v2-metric-value">
-                  {!sb ? '—' : diffZero ? '0円（一致）' : diffWords(sb.diffYen)}
-                </span>
+                <span className="books-v2-metric-value">{!sb ? '—' : diffZero ? '0円（一致）' : diffWords(sb.diffYen)}</span>
               </div>
               {selected.lastImportAt && (
                 <div className="books-v2-metric">
                   <span className="books-v2-metric-label">最後の取り込み</span>
-                  <span style={{ fontSize: 14, fontWeight: 600 }}>{dayInJapan(selected.lastImportAt)}</span>
+                  <span className="books-v2-metric-value is-small">{dayInJapan(selected.lastImportAt)}</span>
                 </div>
               )}
             </div>

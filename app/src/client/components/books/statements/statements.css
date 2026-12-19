@@ -135,3 +135,14 @@
 .stmt-legend-tags .stmt-legend-list { margin-top: 4px; }
 .stmt-legend-view { margin: 0 0 10px; }
 .stmt-cands-what { margin: 0 0 6px; }
+
+/* 一覧を最初の画面へ（2026-12-19・記帳テストの指摘 H1）：取り込みのボタンを状態のタブの行に、残高照合の名前と説明を 1 行に、
+   余白を詰める。残高照合の文（何と何を比べるか・次に）はそのまま（2026-12-13 の決まり）。 */
+.stmt { margin-top: 8px; padding-top: 8px; }
+.stmt-tabs-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; }
+.stmt-tabs-row > button { margin-bottom: 4px; }
+.stmt-rec { margin: 6px 0 8px; gap: 4px; }
+.stmt-rec-head > div { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.stmt-rec-what { margin: 0; font-size: 13px; }
+.stmt-rec .status { padding-top: 6px; padding-bottom: 6px; font-size: 14px; }
+.stmt-pane-tabhint { margin: 6px 0 0; }

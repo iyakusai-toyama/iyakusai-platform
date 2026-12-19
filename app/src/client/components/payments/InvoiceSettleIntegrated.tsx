@@ -18,7 +18,7 @@ function todayJst(): string {
 
 /**
  * 請求詳細ドロワー内のフロー統合ブロック（v2, 2026-12-18）:
- * ① 取り込み済みの銀行入金から選んで消込（確定と同時に単式帳簿へ自動記帳）
+ * ① 取り込み済みの銀行入金から選んで照合（確定と同時に単式帳簿へ自動記帳）
  * ② 現金で直接受領（金庫現金へ記帳＋請求を入金済みに）
  */
 export function InvoiceSettleIntegrated({
@@ -97,7 +97,7 @@ export function InvoiceSettleIntegrated({
         ...(isShort && bankMode === 'partial' ? { allowPartial: true } : {}),
       });
       const orgMsg = r.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : '';
-      onDone(`銀行入金と消込し、帳簿に ${r.number} を自動記帳しました。${orgMsg}`);
+      onDone(`銀行入金と照合し、帳簿に ${r.number} を自動記帳しました。${orgMsg}`);
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -135,7 +135,7 @@ export function InvoiceSettleIntegrated({
 
   return (
     <section className="pay-section" aria-labelledby="inv-integrated-head" data-testid="invoice-integrated-settle">
-      <h3 id="inv-integrated-head">入金の消込・現金受領（確定と同時に帳簿へ記帳）</h3>
+      <h3 id="inv-integrated-head">入金の照合・現金受領（確定と同時に帳簿へ記帳）</h3>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -144,7 +144,7 @@ export function InvoiceSettleIntegrated({
 
       {statementsOn && (
         <form className="pay-form books-v2-surface" onSubmit={(e) => void submitBank(e)} data-testid="invoice-bank-match-form">
-          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金から消込</h4>
+          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と照合</h4>
           {deposits.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
               未処理の銀行入金はありません。「銀行明細」で CSV を取り込むとここに表示されます。
