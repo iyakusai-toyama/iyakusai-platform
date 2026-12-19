@@ -258,7 +258,52 @@ export interface AssistantCandidate {
   actions: CandidateAction[];
   /** How a closed (rejected) candidate was closed: 'done' for 完了済みとして閉じる, otherwise null (or absent from an older Bot). */
   closedAs?: 'done' | null;
+  /**
+   * The AI's RACI suggestion (2026-12-19), on a waiting candidate only and only from a Bot that puts it into the task
+   * with 起票する (absent otherwise). What is kept on the screen goes in; nothing is added that is not here.
+   */
+  raci?: CandidateRaci;
 }
+
+/**
+ * Why the AI put someone or a department on a candidate's RACI (2026-12-19). The Bot keeps only the marks its code
+ * could confirm (the person's departments, the tasks they held, the RACI they were on, who spoke in the sources, a name
+ * in the sources, where they spoke in the last 30 days); the AI writes no sentence about a person.
+ */
+export const CANDIDATE_RACI_BASES = ['dept', 'history', 'raci', 'talk', 'named', 'active', 'scope'] as const;
+export type CandidateRaciBasis = (typeof CANDIDATE_RACI_BASES)[number];
+export const CANDIDATE_RACI_BASIS_WORDS: Record<CandidateRaciBasis, string> = {
+  dept: '所属',
+  history: 'この部局の担当歴',
+  raci: 'この部局の承認・相談・報告の歴',
+  talk: '根拠で発言',
+  named: '根拠に名前',
+  active: '最近この部局の部屋でよく発言',
+  scope: '担当範囲',
+};
+export interface CandidateRaciEntry {
+  /** The same entry for the screen and the Bot (`A:user:discord-…`, `C:dept:kaikei`). */
+  key: string;
+  kind: 'user' | 'dept';
+  /** A Task user (discord-…) or a department key. */
+  id: string;
+  name: string;
+  /** For a person: the counted facts when the suggestion was made (所属・主担当・副担当・期限超過). */
+  facts: string | null;
+  basis: CandidateRaciBasis[];
+}
+export interface CandidateRaci {
+  /** R: who does it (becomes the assignee), only when the sources name nobody. */
+  responsible: CandidateRaciEntry | null;
+  accountable: CandidateRaciEntry[];
+  consulted: CandidateRaciEntry[];
+  informed: CandidateRaciEntry[];
+}
+/** What 起票する sends with a suggestion: the entries taken off on the screen. */
+export interface CandidateRaciChoice {
+  skip: string[];
+}
+export const CANDIDATE_RACI_SKIP_MAX = 20;
 
 export const SCREENING_RUN_STATES = ['idle', 'requested', 'running', 'stalled'] as const;
 export const SCREENING_RUN_RESULTS = ['ok', 'error', 'skipped', 'running', 'abandoned'] as const;
@@ -285,6 +330,8 @@ export interface AssistantScreeningStatus {
     review: number;
   } | null;
   backlog: number;
+  /** The Bot takes the roster for the RACI suggestions with 今すぐ抽出する (2026-12-19); absent from an older one. */
+  acceptsRoster?: boolean;
 }
 
 /** Answer of GET /api/assistant/candidates. `screening` is null when the Bot host does not tell it (an older Bot). */

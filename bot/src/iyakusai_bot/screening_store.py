@@ -441,6 +441,55 @@ class ScreeningStore:
         finally:
             con.close()
 
+    # RACI の案(2026-12-19)。候補の表と CHECK・形式の版は変えず、別の表に置く(古い Bot・受け口はこの表を知らなくても
+    # 動く。戻すときも表が残るだけ)。書くのは抽出だけで、表は最初に書くときに作る。
+    RACI_TABLE = ("CREATE TABLE IF NOT EXISTS candidate_raci(candidate_id INTEGER PRIMARY KEY, raci TEXT NOT NULL, "
+                  "created_at TEXT NOT NULL)")
+
+    def put_raci(self, cid: int, raci: dict) -> None:
+        con = self._connect()
+        try:
+            con.execute(self.RACI_TABLE)
+            con.execute("INSERT OR REPLACE INTO candidate_raci(candidate_id, raci, created_at) VALUES (?,?,?)",
+                        (cid, json.dumps(raci, ensure_ascii=False), _now()))
+        finally:
+            con.close()
+
+    def raci_of(self, cid: int) -> dict | None:
+        """候補の RACI の案。表が無い・案が無い・読めないときは None。"""
+        con = self._connect()
+        try:
+            row = con.execute("SELECT raci FROM candidate_raci WHERE candidate_id=?", (cid,)).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            con.close()
+        try:
+            return json.loads(row[0]) if row else None
+        except ValueError:
+            return None
+
+    @staticmethod
+    def raci_rows(con, ids) -> dict[int, dict]:
+        """受け口が一覧を読むときの RACI の案({候補の番号: 案})。表が無い(古い台帳)・読めないときは空。"""
+        ids = [int(i) for i in ids]
+        if not ids:
+            return {}
+        try:
+            rows = con.execute(f"SELECT candidate_id, raci FROM candidate_raci WHERE candidate_id IN "
+                               f"({','.join('?' * len(ids))})", ids).fetchall()
+        except sqlite3.Error:
+            return {}
+        out = {}
+        for cid, raw in rows:
+            try:
+                value = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                out[int(cid)] = value
+        return out
+
     def returned(self) -> list[CandidateRow]:
         con = self._connect()
         try:

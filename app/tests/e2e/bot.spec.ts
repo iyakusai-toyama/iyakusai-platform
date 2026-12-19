@@ -237,6 +237,35 @@ test('candidates: only the actions this version knows get a button', async ({ pa
   await expect(posted.locator('.bot-actions button')).toHaveText(['起票する', '不要', 'コメントして差し戻す']);
 });
 
+// The AI's RACI suggestion (2026-12-19): shown on a waiting candidate with what it is based on, every entry ticked;
+// 起票する sends the entries taken off, and 今すぐ抽出する asks the app's server to add the roster when the Bot takes it.
+test('candidates: the RACI suggestion goes in with 起票する except what was unticked', async ({ page }) => {
+  const fake = await start(page);
+  const person = (role: string, n: number, name: string, basis: string[]) => ({ key: `${role}:user:discord-100000000000000000${n}`, kind: 'user', id: `discord-100000000000000000${n}`, name, facts: '会場課｜主担当 1・副担当 0', basis });
+  fake.candidates = fake.candidates.map((c) =>
+    c.id === 3
+      ? { ...c, raci: { responsible: null, accountable: [{ key: 'A:dept:kaijo', kind: 'dept', id: 'kaijo', name: '会場課', facts: null, basis: ['scope'] }], consulted: [person('C', 2, '委員D', ['talk', 'dept'])], informed: [person('I', 3, '編集担当C', ['history', 'unknown-mark'])] } }
+      : c,
+  );
+  fake.screening = { ...fake.screening, acceptsRoster: true };
+  await page.goto('/#/tasks/candidates');
+  const row = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  const raci = row.getByTestId('candidate-raci');
+  await expect(raci.getByRole('checkbox')).toHaveCount(3);
+  await expect(raci.getByRole('checkbox', { name: /承認（A） 会場課/ })).toBeChecked();
+  await expect(raci).toContainText('根拠で発言・所属');
+  await expect(raci).toContainText('会場課｜主担当 1・副担当 0');
+  // A mark this version has no words for is left out, never shown as code.
+  await expect(raci.getByRole('checkbox', { name: /報告（I） 編集担当C/ })).toBeChecked();
+  await expect(page.getByText('unknown-mark')).toHaveCount(0);
+  await raci.getByRole('checkbox', { name: /相談（C） 委員D/ }).uncheck();
+  await row.getByRole('button', { name: '起票する' }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('起票しました。');
+  expect(fake.bodies['POST /candidates/3/ok']).toEqual({ clientOperationId: expect.any(String), raci: { skip: ['C:user:discord-1000000000000000002'] } });
+  await page.getByRole('button', { name: '今すぐ抽出する' }).click();
+  await expect.poll(() => fake.bodies['POST /screening/run']).toEqual({ clientOperationId: expect.any(String), withRoster: true });
+});
+
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
 // The list opens with it (2026-12-19).
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {

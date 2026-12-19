@@ -406,10 +406,12 @@ class AssistantGateway:
         uri = self.ledger_path.resolve().as_uri() + "?mode=ro"
         return sqlite3.connect(uri, uri=True, timeout=LEDGER_TIMEOUT_SEC, isolation_level=None)
 
-    def _ledger_rows(self, state: str, *, run_parts: list | None = None, done_parts: list | None = None) -> list:
+    def _ledger_rows(self, state: str, *, run_parts: list | None = None, done_parts: list | None = None,
+                     raci_parts: list | None = None) -> list:
         """候補の行。run_parts を渡すと、抽出の前回の記録と依頼(2026-12-07)も同じ接続で読んで足す。
 
         done_parts を渡すと、「完了済みとして閉じる」(2026-12-12)で閉じた候補の番号の集合も足す。
+        raci_parts を渡すと、承認待ちの候補の RACI の案(2026-12-19・{番号: 案})も足す。古い台帳では空。
         """
         columns = self.screening.COLUMNS
         try:
@@ -432,6 +434,10 @@ class AssistantGateway:
                     found = con.execute(
                         f"SELECT {columns} FROM candidates WHERE created_at >= ? ORDER BY id", (since,)
                     ).fetchall()
+                if raci_parts is not None:
+                    read = getattr(getattr(self.screening, "ScreeningStore", None), "raci_rows", None)
+                    # 案を出すのは承認待ちだけ(_candidate_out が絞る)。番号は行の先頭の id
+                    raci_parts.append(read(con, [row[0] for row in found]) if read is not None else {})
             finally:
                 con.close()
         except sqlite3.Error:
@@ -471,7 +477,7 @@ class AssistantGateway:
         except sqlite3.Error:
             return set()
 
-    def _candidate_out(self, row, done_ids=frozenset()) -> dict:
+    def _candidate_out(self, row, done_ids=frozenset(), raci=None) -> dict:
         # 押せるボタンは状態だけで決める。Discord の投稿が無くても Bot は処理できる
         # (投稿があれば書き換え、無ければ台帳とタスクだけを変える。assistant_cog._do_screening)。
         posted = row.state == "posted"
@@ -498,7 +504,33 @@ class AssistantGateway:
             "createdAt": row.created_at, "actions": actions,
             # 閉じ方。rejected のうち「完了済みとして閉じる」で閉じたものだけ "done"(ほかは null)
             "closedAs": "done" if row.state == "rejected" and row.id in done_ids else None,
+            # RACI の案(2026-12-19)。承認待ちで、Bot が［起票する］で入れられるときだけ(無ければ項目ごと出さない)
+            **({"raci": raci} if raci is not None and posted else {}),
         }
+
+    @staticmethod
+    def _raci_out(stored) -> dict | None:
+        """台帳の RACI の案 → アプリに渡す形(役ごと・各項目に画面と Bot が同じものを指す鍵)。"""
+        if not isinstance(stored, dict):
+            return None
+
+        def one(role: str, item) -> dict | None:
+            if not isinstance(item, dict) or item.get("kind") not in ("user", "dept"):
+                return None
+            ref = _text(item.get("ref"))
+            if not ref:
+                return None
+            return {"key": f"{role}:{item['kind']}:{ref}", "kind": item["kind"], "id": ref,
+                    "name": _text(item.get("name")), "facts": _text(item.get("facts")) or None,
+                    "basis": [b for b in item.get("basis") or [] if isinstance(b, str)][:8]}
+
+        out = {"responsible": one("R", stored.get("R")) if stored.get("R") else None}
+        for role, field in (("A", "accountable"), ("C", "consulted"), ("I", "informed")):
+            items = stored.get(role) if isinstance(stored.get(role), list) else []
+            out[field] = [x for x in (one(role, item) for item in items[:10]) if x is not None]
+        if out["responsible"] is None and not any(out[f] for f in ("accountable", "consulted", "informed")):
+            return None
+        return out
 
     # ---- ジョブ ----
 
@@ -936,10 +968,16 @@ class AssistantGateway:
             _invalid("状態の指定が正しくありません。")
         parts: list = []
         done: list = []
-        rows = self._ledger_rows(state, run_parts=parts, done_parts=done)
+        caps = self._capabilities()
+        # RACI の案は、Bot が［起票する］で入れられるときだけ出す(出したのに入らない、を作らない)
+        raci_on = caps.get("screeningRaci") is True
+        racis: list | None = [] if raci_on else None
+        rows = self._ledger_rows(state, run_parts=parts, done_parts=done, raci_parts=racis)
         done_ids = done[0] if done else frozenset()
-        return 200, {"candidates": [self._candidate_out(row, done_ids) for row in rows],
-                     "screening": self._screening_status(self._capabilities(), parts[0] if parts else None)}
+        found = racis[0] if racis else {}
+        return 200, {"candidates": [self._candidate_out(row, done_ids, self._raci_out(found.get(row.id)))
+                                    for row in rows],
+                     "screening": self._screening_status(caps, parts[0] if parts else None)}
 
     def _run_parts(self, con):
         """抽出の前回の記録(runs の最新の行)と、依頼・続きの meta。古い screening_store・読めないときは None。"""
@@ -971,6 +1009,8 @@ class AssistantGateway:
         status = self.screening.run_status(self.screening.run_dict(latest), loaded(self.screening.RUN_REQUEST_META),
                                            loaded(self.screening.BACKLOG_META), self._now().astimezone(timezone.utc))
         status["canRun"] = self._features(caps)["screening"] and caps.get("screeningRun") is True
+        # ［今すぐ抽出する］に RACI の案の名簿を添えてよいか(2026-12-19)
+        status["acceptsRoster"] = status["canRun"] and caps.get("screeningRaci") is True
         return status
 
     def _route_screening_run(self, context, raw, payload):
@@ -980,23 +1020,37 @@ class AssistantGateway:
         で失敗するだけ)。抽出中・依頼済みの判定は Bot が行う(書くのは Bot だけ)。
         """
         self._params(raw, set())
-        body = self._body(payload, {"clientOperationId"})
+        body = self._body(payload, {"clientOperationId", "roster"})
         client_op = self._client_op(body.get("clientOperationId"))
         caps = self._capabilities()
         self._require_feature(caps, "screening")
         if caps.get("screeningRun") is not True:
             raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
-        job = self._enqueue(context, client_op, "screening", "run", {})
+        # RACI の案の名簿(2026-12-19)。起票支援と同じ形に、承認・相談・報告に入った部局を足したもの
+        fields: dict = {}
+        if "roster" in body:
+            if caps.get("screeningRaci") is not True:
+                raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
+            with self._input_guard():
+                fields = {"roster": self.logic.screening_roster_input(body["roster"])}
+        job = self._enqueue(context, client_op, "screening", "run", fields)
         return self._settle(job)
 
     def _route_candidate_action(self, context, raw, payload, number_raw: str, action: str):
         self._params(raw, set())
-        body = self._body(payload, {"clientOperationId", "comment"})
+        body = self._body(payload, {"clientOperationId", "comment", "raci"})
         client_op = self._client_op(body.get("clientOperationId"))
         candidate_id = self._positive_id(number_raw, "候補の番号が正しくありません")
+        caps = self._capabilities()
+        # RACI の案を入れられない Bot には、案の選択を受けない(入力の検査より先に断る・2026-12-19)
+        if "raci" in body and caps.get("screeningRaci") is not True:
+            raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
         with self._input_guard():
             fields = self.logic.screening_input(action, {"comment": body["comment"]} if "comment" in body else {})
-        self._require_feature(self._capabilities(), "screening")
+            # ［起票する］で選んだ RACI の案(2026-12-19)。外した項目の鍵だけを受ける(案に無い人は足せない)
+            choice = self.logic.screening_raci_choice(action, body["raci"]) if "raci" in body else None
+        self._require_feature(caps, "screening")
         job = self._enqueue(context, client_op, "screening", action,
-                            {"candidateId": candidate_id, "comment": fields["comment"]})
+                            {"candidateId": candidate_id, "comment": fields["comment"],
+                             **({"raci": choice} if choice is not None else {})})
         return self._settle(job)

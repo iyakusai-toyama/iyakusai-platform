@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AssistantServiceClient } from '../../src/server/assistant/client.js';
-import { browserDraft, buildRoster, openTasksFor } from '../../src/server/assistant/taskdraft.js';
+import { browserDraft, buildRoster, openTasksFor, withRaciHistory } from '../../src/server/assistant/taskdraft.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { parseTaskBridge } from '../../src/server/tasks/bridge.js';
@@ -112,6 +112,18 @@ describe('POST /api/assistant/taskdraft', () => {
     expect(input.roster.find((p) => p.id === 'user-member-a1')!.lead).toBe(2);
     expect(input.openTasks.length).toBeGreaterThan(0);
     expect(input.openTasks.some((t) => t.title === '秋の定例会の議題案をまとめる')).toBe(true);
+  });
+
+  // The task candidates' RACI suggestions (2026-12-19): 今すぐ抽出する asks the server for the same roster, with where
+  // each person was on A, C or I, read as the person who pressed it.
+  it('adds the roster with the RACI history to 今すぐ抽出する when asked, and nothing otherwise', async () => {
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID(), withRoster: true })).status).toBe(200);
+    const runs = () => fake.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/screening/run'));
+    const roster = runs().at(-1)?.body?.roster as Record<string, unknown>[];
+    expect(roster.length).toBeGreaterThan(0);
+    expect(roster[0]).toMatchObject({ id: expect.any(String), name: expect.any(String), departments: expect.any(Array), raciHistory: { accountable: [], consulted: [], informed: [] } });
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID() })).status).toBe(200);
+    expect(runs().at(-1)?.body).not.toHaveProperty('roster');
   });
 
   it('checks the outline and the parent before anything is sent', async () => {
@@ -227,6 +239,19 @@ describe('the roster and the open tasks', () => {
     expect(roster.map((r) => r.id)).toEqual(['discord-1', 'discord-2']);
     expect(roster[0]).toEqual({ id: 'discord-1', name: 'discord-1', departments: ['naimu', 'kikaku'], lead: 1, helper: 1, overdue: 1, history: ['kikaku', 'kaijo', 'koho'] });
     expect(roster[1]).toMatchObject({ departments: [], lead: 1, helper: 0, overdue: 0 });
+  });
+
+  it('adds where each person was on A, C or I, by the departments of those tasks', () => {
+    const person = (id: string) => ({ kind: 'person' as const, id, displayName: id, active: true });
+    const tasks = [
+      task({ id: 'task-1', tags: ['kaikei'], raci: { accountable: [person('discord-1')], consulted: [person('discord-2')], informed: [] } }),
+      task({ id: 'task-2', tags: ['kikaku', 'kaikei'], raci: { accountable: [{ kind: 'department', key: 'kaikei', label: '会計課' }], consulted: [person('discord-1')], informed: [person('discord-1')] } }),
+    ];
+    const base = { name: 'x', departments: [], lead: 0, helper: 0, overdue: 0, history: [] };
+    const [one, two, three] = withRaciHistory([{ id: 'discord-1', ...base }, { id: 'discord-2', ...base }, { id: 'discord-3', ...base }], tasks);
+    expect(one!.raciHistory).toEqual({ accountable: ['kaikei'], consulted: ['kikaku', 'kaikei'], informed: ['kikaku', 'kaikei'] });
+    expect(two!.raciHistory).toEqual({ accountable: [], consulted: ['kaikei'], informed: [] });
+    expect(three!.raciHistory).toEqual({ accountable: [], consulted: [], informed: [] });
   });
 
   it('puts the hinted departments first and hides assignees outside the roster', () => {

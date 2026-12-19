@@ -177,7 +177,7 @@ export class AssistantServiceClient {
   }
 
   /** Starts finding task candidates now (2026-12-07). The answer is the job, as for a candidate action. */
-  screeningRun(actor: string, body: { clientOperationId: string }): Promise<AssistantAnswer<{ job: AssistantJob }>> {
+  screeningRun(actor: string, body: { clientOperationId: string; roster?: unknown[] }): Promise<AssistantAnswer<{ job: AssistantJob }>> {
     return this.call(actor, 'POST', '/screening/run', body, undefined, this.longTimeoutMs);
   }
 

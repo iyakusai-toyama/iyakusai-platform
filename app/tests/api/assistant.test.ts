@@ -407,6 +407,30 @@ describe('reminders and candidates', () => {
     expect(again.json.error).toBe('CONFLICT');
   });
 
+  // The AI's RACI suggestion (2026-12-19): passed on in the known shape only; 起票する carries what was taken off.
+  it('passes the RACI suggestion in the known shape and sends the unticked entries with ok only', async () => {
+    const entry = (key: string, basis: unknown[]) => ({ key, kind: 'user', id: 'discord-1000000000000000001', name: '編集担当A', facts: '企画課｜主担当 1・副担当 0', basis });
+    try {
+      fake.candidatePatch = { raci: { responsible: entry('R:user:discord-1000000000000000001', ['dept', 'newer-mark']), accountable: [], consulted: [], informed: [] } };
+      const shown = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0];
+      expect(shown.raci.responsible.basis).toEqual(['dept']);
+      // A shape this version does not know is left out whole, never half shown.
+      fake.candidatePatch = { raci: { responsible: entry('R:user:<b>', ['dept']), accountable: [], consulted: [], informed: [] } };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0]).not.toHaveProperty('raci');
+      fake.candidatePatch = { raci: 'R: 編集担当A' };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0]).not.toHaveProperty('raci');
+    } finally {
+      fake.candidatePatch = {};
+    }
+    const act = (action: string, body: Record<string, unknown>) => call(EDITOR_A, 'POST', `/api/assistant/candidates/3/${action}`, { clientOperationId: randomUUID(), ...body });
+    expect((await act('ok', { raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } })).status).toBe(200);
+    expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } });
+    expect((await act('ng', { raci: { skip: [] } })).status).toBe(400);
+    expect((await act('ok', { raci: { skip: ['X:dept:kaikei'] } })).status).toBe(400);
+    expect((await act('ok', { raci: { add: ['A:dept:kaikei'] } })).status).toBe(400);
+    expect((await act('ok', { raci: { skip: Array.from({ length: 21 }, (_, n) => `C:user:discord-${n}`) } })).status).toBe(400);
+  });
+
   it('approves a candidate and shows the task message from the Bot host', async () => {
     const res = await call(EDITOR_A, 'POST', '/api/assistant/candidates/3/ok', { clientOperationId: randomUUID() });
     expect(res.status).toBe(200);
@@ -463,6 +487,11 @@ describe('finding task candidates by hand', () => {
     const sent = fake.calls.find((c) => c.method === 'POST' && c.path.endsWith('/screening/run'));
     expect(sent?.body).toEqual({ clientOperationId: `ui-${operation}` });
     expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID(), lookbackHours: 72 })).status).toBe(400);
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: randomUUID(), withRoster: 'yes' })).status).toBe(400);
+    // Asked for the RACI roster (2026-12-19) on a server without the Task service: the run starts without it.
+    const bare = randomUUID();
+    expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', { clientOperationId: bare, withRoster: true })).status).toBe(200);
+    expect(fake.calls.filter((c) => c.path.endsWith('/screening/run')).at(-1)?.body).toEqual({ clientOperationId: `ui-${bare}` });
     expect((await call(EDITOR_A, 'POST', '/api/assistant/screening/run', {})).status).toBe(400);
   });
 

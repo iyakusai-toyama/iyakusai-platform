@@ -668,6 +668,36 @@ class ScreeningTests(AssistantCase):
         asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
         self.assertEqual(self.store.get(job.id).error_code, "NOT_FOUND")
 
+    # ---- RACI の案(2026-12-19): ジョブの input から Cog まで
+
+    def test_approve_puts_the_kept_raci_suggestion_into_the_task(self):
+        cid = self.publish("review", "領収書を集める")
+        self.ledger.put_raci(cid, {
+            "v": 1, "R": {"kind": "user", "ref": f"discord-{TARGET}", "name": "鈴蘭", "basis": ["dept"]},
+            "A": [{"kind": "dept", "ref": "kaikei", "name": "会計課", "basis": ["scope"]}],
+            "C": [{"kind": "user", "ref": f"discord-{ADMIN}", "name": "役員", "basis": ["talk"]}], "I": []})
+        self.bot.cogs["TaskCog"] = FakeTaskCog(self.candidate)
+        job = self.job("screening", {"candidateId": cid, "comment": None,
+                                     "raci": {"skip": [f"C:user:discord-{ADMIN}"]}}, op="ok")
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        done = self.store.get(job.id)
+        self.assertEqual(done.state, "done", done.error_message)
+        task = self.tasks.get_task(Scope(GUILD, CANDIDATE_CH), done.result["taskNumber"]).task
+        self.assertEqual((task.assignee_id, task.accountable, task.consulted), (TARGET, (("dept", "kaikei"),), ()))
+        self.assertIn("RACI の案から入れたもの", done.result["message"])
+
+    def test_run_places_the_roster_of_the_job_and_the_capability_says_so(self):
+        self.screening.run_trigger_path = self.dir / "run.request"
+        roster = [{"id": f"discord-{TARGET}", "name": "鈴蘭", "departments": ["kaikei"], "lead": 0, "helper": 0,
+                   "overdue": 0, "history": []}]
+        job = self.job("screening", {"roster": roster}, op="run")
+        asyncio.run(self.cog()._run(self.store.claim_next(("screening",)), None))
+        self.assertEqual(self.store.get(job.id).state, "done")
+        placed = json.loads((self.ledger.path.parent / "run.roster.json").read_text(encoding="utf-8"))
+        self.assertEqual(placed["roster"], roster)
+        asyncio.run(self.cog().publish_state())
+        self.assertIs(json.loads(self.store.get_meta("capabilities"))["screeningRaci"], True)
+
     # ---- 抽出を手で始める(op=run・2026-12-07)
 
     def run_job(self, actor=ACTOR):

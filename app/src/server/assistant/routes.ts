@@ -6,6 +6,8 @@ import {
   ASK_FORMATS,
   ASSISTANT_LIMITS,
   CANDIDATE_ACTIONS,
+  CANDIDATE_RACI_BASES,
+  CANDIDATE_RACI_SKIP_MAX,
   cleanText,
   DOC_FORMATS,
   DOC_TYPES,
@@ -15,6 +17,7 @@ import {
   SCREENING_RUN_STATES,
   TASK_DRAFT_LIMITS,
   type AssistantCandidate,
+  type CandidateRaci,
   type AssistantScreeningStatus,
   type AssistantJob,
   type AssistantJobResult,
@@ -28,7 +31,7 @@ import type { TaskIdentityBridge } from '../tasks/bridge.js';
 import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { ALLOWED_FILE_TYPES, AssistantServiceError, type AssistantAnswer, type AssistantServiceClient } from './client.js';
-import { browserDraft, buildRoster, departmentKeysByLabel, openTasksFor } from './taskdraft.js';
+import { browserDraft, buildRoster, departmentKeysByLabel, openTasksFor, withRaciHistory, type ScreeningRosterEntry } from './taskdraft.js';
 
 // Browser API of the Bot tab (contract §4). Identity comes only from the server-verified session; the
 // task bridge maps it to the Discord actor (discord-<ID>); the Bot host decides committee membership
@@ -104,7 +107,12 @@ const reminderBody = z.strictObject({
   channelId: discordId.optional(),
 });
 const operationOnly = z.strictObject({ clientOperationId: operationId });
-const candidatePlainBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax, 0).optional() });
+/** 今すぐ抽出する: withRoster (2026-12-19) adds the roster for the RACI suggestions, when the Bot takes it. */
+const screeningRunBody = z.strictObject({ clientOperationId: operationId, withRoster: z.boolean().optional() });
+/** The RACI suggestion's entries taken off before 起票する (2026-12-19); the Bot adds only the rest of its own suggestion. */
+const raciKey = z.string().regex(/^[RACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})$/);
+const raciChoice = z.strictObject({ skip: z.array(raciKey).max(CANDIDATE_RACI_SKIP_MAX) });
+const candidatePlainBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax, 0).optional(), raci: raciChoice.optional() });
 const candidateReturnBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax) });
 const taskDraftBody = z.strictObject({
   clientOperationId: operationId,
@@ -166,11 +174,37 @@ export function browserJob(job: AssistantJob): AssistantJob {
   return { ...job, result: browserResult(job), discordUrl: safeDiscordUrl(job.discordUrl) };
 }
 
+const raciEntry = z.object({
+  key: raciKey,
+  kind: z.enum(['user', 'dept']),
+  id: z.string().max(64),
+  name: z.string().max(80),
+  facts: z.string().max(200).nullable().catch(null),
+  // A mark this version does not know is left out (its words would be missing), the entry stays.
+  basis: z.array(z.string()).max(8).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
+});
+const candidateRaci = z.object({
+  responsible: raciEntry.nullable(),
+  accountable: z.array(raciEntry).max(10),
+  consulted: z.array(raciEntry).max(10),
+  informed: z.array(raciEntry).max(10),
+});
+
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
   // The Bot host's list of actions is passed on only in the words this app knows, so a newer Bot cannot put a
   // button here that this version would label and send wrongly. closedAs likewise: only the known value.
   const actions = Array.isArray(candidate.actions) ? candidate.actions.filter((a) => (CANDIDATE_ACTIONS as readonly string[]).includes(a)) : [];
-  return { ...candidate, actions, closedAs: candidate.closedAs === 'done' ? 'done' : null, discordUrl: safeDiscordUrl(candidate.discordUrl) };
+  // The RACI suggestion (2026-12-19) only in the known shape; anything else is left out, never half shown.
+  const raci = candidate.raci === undefined ? null : candidateRaci.safeParse(candidate.raci);
+  const { raci: _raw, ...rest } = candidate;
+  void _raw;
+  return {
+    ...rest,
+    actions,
+    closedAs: candidate.closedAs === 'done' ? 'done' : null,
+    discordUrl: safeDiscordUrl(candidate.discordUrl),
+    ...(raci?.success ? { raci: raci.data as CandidateRaci } : {}),
+  };
 }
 
 const screeningCount = z.number().int().min(0).max(1_000_000);
@@ -199,6 +233,8 @@ const screeningStatus = z.object({
     })
     .nullable(),
   backlog: screeningCount,
+  // Absent or odd from an older Bot: the roster is not offered (2026-12-19).
+  acceptsRoster: z.boolean().optional().catch(undefined),
 });
 
 /** The Bot's word on finding candidates (2026-12-07), passed only in the known shape; anything else hides the section. */
@@ -392,10 +428,39 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
 
   // Finding task candidates now (2026-12-07: started by hand instead of at 0, 9 and 18 o'clock). Any committee member
   // who may use the Bot tab may start it; the Bot refuses while a run is asked for or running.
+  /**
+   * The roster for the task candidates' RACI suggestions (2026-12-19): the drafting roster (read as this person from
+   * the Task service) with where each person was on A, C or I. Null when it cannot be read: the run starts anyway and
+   * the candidates come without a suggestion.
+   */
+  async function screeningRoster(request: FastifyRequest): Promise<ScreeningRosterEntry[] | null> {
+    const tasks = ctx.taskDraft?.tasks;
+    if (!ctx.taskDraft || !tasks) return null;
+    const taskActor = tasks.bridge.taskUserFor(requireUser(request).id);
+    if (!taskActor) return null;
+    try {
+      const me = await tasks.client.me(taskActor);
+      const first = me.memberships[0];
+      if (!first) return null;
+      const [all, members] = await Promise.all([
+        tasks.client.listAllTasks(taskActor).catch(() => tasks.client.listTasks(taskActor, first.workspace.id, {})),
+        tasks.client.members(taskActor, first.workspace.id),
+      ]);
+      const now = ctx.taskDraft.now?.() ?? new Date();
+      const roster = buildRoster({ members, tasks: all, people: ctx.taskDraft.listUsers(), taskUserFor: (p) => tasks.bridge.taskUserFor(p), labels: departmentKeysByLabel(me.memberships), today: todayInTimeZone(now) });
+      return withRaciHistory(roster, all);
+    } catch {
+      return null;
+    }
+  }
+
   app.post('/api/assistant/screening/run', async (request, reply) => {
     const { actor, rt } = actorOf(request);
-    const body = parse(operationOnly, request.body);
-    const answer = await rt.client.screeningRun(actor, { clientOperationId: `ui-${body.clientOperationId}` }).catch(toHttp);
+    const body = parse(screeningRunBody, request.body);
+    const roster = body.withRoster ? await screeningRoster(request) : null;
+    const answer = await rt.client
+      .screeningRun(actor, { clientOperationId: `ui-${body.clientOperationId}`, ...(roster && roster.length > 0 ? { roster } : {}) })
+      .catch(toHttp);
     return sendJob(reply, answer);
   });
 
@@ -403,14 +468,17 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const { actor, rt } = actorOf(request);
     const params = parse(z.strictObject({ candidateId: numericId, action: z.enum(CANDIDATE_ACTIONS) }), request.params);
     // Returning a candidate needs the comment that the task owner reads; the other actions take none.
-    const body =
+    const body: { clientOperationId: string; comment?: string; raci?: { skip: string[] } } =
       params.action === 'return'
         ? parse(candidateReturnBody, request.body)
         : parse(candidatePlainBody, request.body);
+    // The RACI suggestion goes in only with 起票する (2026-12-19).
+    if (body.raci !== undefined && params.action !== 'ok') throw new HttpError(400, { error: 'VALIDATION', message: 'RACI の案は起票のときだけ指定できます。' });
     const answer = await rt.client
       .candidateAction(actor, params.candidateId, params.action, {
         clientOperationId: `ui-${body.clientOperationId}`,
         ...(body.comment !== undefined ? { comment: body.comment } : {}),
+        ...(body.raci !== undefined ? { raci: body.raci } : {}),
       })
       .catch(toHttp);
     return sendJob(reply, answer);

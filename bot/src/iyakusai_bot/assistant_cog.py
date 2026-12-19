@@ -682,6 +682,9 @@ class Assistant(commands.Cog):
                 message = None
         adapter = WebInteraction(interaction_id=job.id, user=member, channel=channel,
                                  guild=channel.guild, message=message)
+        # ［起票する］で画面が選んだ RACI の案(2026-12-19)。TaskScreening._approve が読む
+        if job.op == "ok" and isinstance(job.input.get("raci"), dict):
+            adapter.raci_choice = job.input["raci"]
         if job.op == "return":
             await screening.submit_return(adapter, cid, job.input.get("comment") or "", message)
         else:
@@ -708,7 +711,9 @@ class Assistant(commands.Cog):
         if member is None:
             raise JobError("FORBIDDEN", "このサーバーの委員として確認できません。")
         try:
-            accepted, message = await asyncio.to_thread(screening.request_run, member.display_name)
+            roster = job.input.get("roster") if isinstance(job.input, dict) else None
+            accepted, message = await asyncio.to_thread(screening.request_run, member.display_name, None,
+                                                        roster if isinstance(roster, list) else None)
         except Exception as error:  # noqa: BLE001  依頼のファイル・台帳に書けない
             log.warning("抽出の依頼を書けませんでした: %s", type(error).__name__)
             raise JobError("UNAVAILABLE", "抽出の依頼を書けませんでした。時間をおいてもう一度押してください。") from None
@@ -878,6 +883,8 @@ class Assistant(commands.Cog):
             "notice": True,
             # タスク候補の抽出を手で始められる(screening の op=run・2026-12-07)。古い Bot には無い = 積まない
             "screeningRun": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
+            # タスク候補の RACI の案(2026-12-19): 抽出に名簿を渡せて、［起票する］で選んだ案を入れられる
+            "screeningRaci": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             "maxActivePerUser": self.settings.max_active_per_user,
             "reminderChannels": [{"id": str(cid), "name": getattr(self._channel(cid), "name", "不明")}
                                  for cid in self.settings.reminder_channel_ids],
