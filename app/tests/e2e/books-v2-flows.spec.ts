@@ -124,7 +124,7 @@ test('v2: sidenav collapse, home primary CTA, statement confirmation & shortfall
   await expect(pane.getByTestId('stmt-flex-invoice-mode')).toHaveValue('short');
   await pane.getByTestId('stmt-flex-short-note').fill(`振込手数料440円差引 ${RUN}`);
   await pane.getByTestId('stmt-flex-invoice-submit').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText(`請求 ${invBank.number} に消込し、`);
+  await expect(page.getByTestId('stmt-notice')).toContainText(`請求 ${invBank.number} の入金として照合し、`);
   expect(((await (await editor.get(`/api/payments/invoices/${invBank.id}`)).json()) as { invoice: { state: string } }).invoice.state).toBe('paid');
 
   // 5. Integrated 請求管理: duplicate CSV import & unmatched tab hidden; direct cash receipt works end-to-end.

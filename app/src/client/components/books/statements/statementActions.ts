@@ -1,6 +1,6 @@
 import { yen } from '../../../../shared/books';
 import type { TxDraft } from '../../../../shared/books-ledger-tx';
-import { STATEMENT_YAYOI_NOTE, type StatementCandidate, type StatementLineCandidates, type StatementLineView, type StatementRegisterResponse } from '../../../../shared/books-statements';
+import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_YAYOI_NOTE, type StatementCandidate, type StatementLineCandidates, type StatementLineView, type StatementRegisterResponse } from '../../../../shared/books-statements';
 import { api, ApiFailure } from '../../../api';
 
 // The writes of 口座's statement lines (A-3) and what a row's own button does: the strongest candidate when it ties the
@@ -16,6 +16,7 @@ export type RowAction =
   | { kind: 'invoice'; label: string; invoiceId: string; invoiceVersion: number; categoryId: string; number: string }
   | { kind: 'claims'; label: string; claims: { id: string; expectedVersion: number }[]; numbers: string }
   | { kind: 'item'; label: string; itemId: string; itemVersion: number }
+  | { kind: 'planned'; label: string; txId: string; txVersion: number }
   | { kind: 'register'; label: string; c: StatementLineCandidates; filebox: { id: string; version: number } | null };
 
 /**
@@ -30,8 +31,8 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   if (top?.kind === 'notice') return top.exact ? { kind: 'mark', label: '記帳済みにする', note: top.note } : null;
   if (top?.kind === 'tx') return { kind: 'match', label: '照合', txIds: top.txs.map((t) => t.id) };
   // v2 委員長合意 (2026-12-18): 請求消込と立替返金消込は誤操作防止のため一覧から 1 クリック即確定せず、
-  // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未払・未収（K1）も金額だけの一致なので同じ。
-  if (top?.kind === 'invoice' || top?.kind === 'claims' || top?.kind === 'item') return null;
+  // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未払・未収と支払予定（K1）も金額だけの一致なので同じ。
+  if (rowNeedsConfirm(c)) return null;
   if (top?.kind === 'deposit' && top.categoryId) return { kind: 'deposit', label: '照合', depositId: top.depositId, categoryId: top.categoryId };
   if (top?.kind === 'transfer') return { kind: 'mark', label: '照合', note: top.note };
   if (top?.source === 'match') return null;
@@ -42,10 +43,10 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   return null;
 }
 
-/** Whether a statement line's top candidate is an invoice/claim/未払・未収 settlement that requires drawer confirmation (v2). */
+/** Whether a statement line's top candidate is a settlement that requires drawer confirmation (v2; 未払・未収・支払予定 K1). */
 export function rowNeedsConfirm(c: StatementLineCandidates | undefined): boolean {
   const top = c?.candidates[0];
-  return top?.kind === 'invoice' || top?.kind === 'claims' || top?.kind === 'item';
+  return top?.kind === 'invoice' || top?.kind === 'claims' || top?.kind === 'item' || top?.kind === 'planned';
 }
 
 const ITEM_WORDS = { payable: '未払', receivable: '未収' } as const;
@@ -71,6 +72,8 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
       return `入金確認の入金：${c.orgName}（請求 ${c.invoiceNumber}）${c.categoryId ? `・${titleOf(c.categoryId)}` : ''}`;
     case 'item':
       return `${ITEM_WORDS[c.itemKind]}：${c.counterparty || c.memo || '（相手先なし）'}・${c.categoryTitle}（${c.accrualDate} に立った・残り ${yen(c.openYen)}）`;
+    case 'planned':
+      return `${c.tx.kind === 'expense' ? '支払予定' : '入金予定'}：${c.tx.number} ${c.tx.title}・${c.tx.counterparty || c.tx.memo}（帳簿では ${c.tx.date}）`;
     case 'filebox':
       return `証憑 No.${c.no}${c.partner ? `・${c.partner}` : ''}${c.date ? `（${c.date}）` : ''}`;
     case 'precedent':
@@ -87,9 +90,9 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
  */
 export function noMatchText(direction: 'in' | 'out', invoiceForm: boolean): string {
   if (direction === 'out') {
-    return '帳簿の取引（前後 1 日・同じ金額）・承認済みの立替・同じ金額の未払の中に、この出金と結べるものはありませんでした。新しい支出なら「② 新しく記帳」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合します。';
+    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結べるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合します。`;
   }
-  return `帳簿の取引（前後 1 日・同じ金額）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結べるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで消込」から確定します。' : ''}新しい収入なら「② 新しく記帳」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
+  return `帳簿の取引（同じ金額で前後 1 日。入る予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結べるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで照合」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
 }
 
 const one = (line: StatementLineView) => ({ lineId: line.id, expectedVersion: line.version });
@@ -121,6 +124,10 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
     case 'item': {
       const r = await api<{ number: string; kindLabel: string; name: string }>('POST', `${BASE}/match-item`, { ...one(line), itemId: action.itemId, itemVersion: action.itemVersion });
       return `${line.date} ${yen(line.amountYen)} の行で、${r.kindLabel}「${r.name}」を清算済にして照合し、${r.number} を登録しました。`;
+    }
+    case 'planned': {
+      const r = await api<{ number: string; from: string; to: string }>('POST', `${BASE}/match-planned`, { ...one(line), txId: action.txId, txVersion: action.txVersion });
+      return `${line.date} ${yen(line.amountYen)} の行を ${r.number} と照合し、お金が動いた日を ${r.from} から ${r.to} に直しました。`;
     }
     case 'register': {
       const r = await register([{ line, draft: action.c.draft, filebox: action.filebox }]);

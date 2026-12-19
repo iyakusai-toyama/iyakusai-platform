@@ -215,6 +215,44 @@ describe('明細の行から未払・未収を清算して照合する (K1)', ()
     expect((await d.candidatesOf(d.lineOf(lines, 22_222, 'out'))).some((c) => c.kind === 'item' && c.itemId === later.id)).toBe(false);
   });
 
+  it('offers a payment planned on another day (まだ払っていない), moves its day to the line’s and ties it', async () => {
+    const d = await demoApp();
+    const tx = (date: string, accrualDate: string, amountYen: number, memo: string) =>
+      createTx(
+        d.ledger,
+        { kind: 'expense', date, accrualDate, amountYen, accountId: d.bank, toAccountId: null, categoryId: idOf(d.books, '広告宣伝費'), toCategoryId: null, counterparty: '合成看板工房（例）', memo, department: '広報課', source: 'manual', sourceRef: null },
+        { actor: 'test', now: T0, by: 'manual' },
+      );
+    // 請求書が 9/05 に届き、9/20 に払う予定 → 実際は 9/12 に払った。同じ金額でも発生日が日付と同じものは出さない。
+    const planned = tx('2026-09-20', '2026-09-05', 33_000, '案内看板 制作費');
+    const ordinary = tx('2026-09-22', '2026-09-22', 27_000, 'ふつうの支出');
+    const lines = await d.importLines([
+      ['2026/09/12', 'ｺﾞｳｾｲｶﾝﾊﾞﾝｺｳﾎﾞｳ', -33_000],
+      ['2026/09/13', 'ｺﾞｳｾｲｼｮｳﾃﾝ', -27_000],
+    ]);
+    const line = d.lineOf(lines, 33_000, 'out');
+    const cands = await d.candidatesOf(line);
+    expect(cands[0]).toMatchObject({ kind: 'planned', source: 'match' });
+    expect((cands[0] as unknown as { tx: { id: string } }).tx.id).toBe(planned.id);
+    expect((await d.candidatesOf(d.lineOf(lines, 27_000, 'out'))).some((c) => c.kind === 'planned' || (c.kind === 'tx' && (c as unknown as { txs: { id: string }[] }).txs[0]?.id === ordinary.id))).toBe(false);
+
+    const send = (txVersion: number, txId = planned.id, l = line) => d.call(EDITOR, 'POST', `${BASE}/match-planned`, { lineId: l.id, expectedVersion: d.fresh(l).version, txId, txVersion });
+    expect((await send(planned.version + 1)).status).toBe(409);
+    const wrong = await send(ordinary.version, ordinary.id);
+    expect(wrong.status).toBe(422);
+    const res = await send(planned.version);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toMatchObject({ from: '2026-09-20', to: '2026-09-12' });
+    // Its day is the bank's; its 発生日, amount and 科目 stay; the change is in its record with the reason.
+    expect(d.ledger.tx(planned.id)).toMatchObject({ date: '2026-09-12', accrualDate: '2026-09-05', amountYen: 33_000, categoryId: idOf(d.books, '広告宣伝費') });
+    expect(d.ledger.revisions('tx', planned.id).some((r) => r.action === 'updated' && r.reason.includes('2026-09-20'))).toBe(true);
+    expect(await d.stateOfLine(line)).toBe('booked');
+    // 結び付けを解除 leaves it (a transaction the line did not make), on the bank's day.
+    const back = await d.call(EDITOR, 'POST', `${BASE}/unlink`, { lineId: line.id, expectedVersion: d.fresh(line).version, reason: '合成の取り消し' });
+    expect(back.json).toMatchObject({ voided: 0 });
+    expect(d.ledger.tx(planned.id)).toMatchObject({ voided: false, date: '2026-09-12' });
+  });
+
   it('refuses a line of a closed period', async () => {
     const d = await demoApp();
     const payable = d.item('payable', 44_444, '2026-09-01');

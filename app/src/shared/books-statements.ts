@@ -308,6 +308,12 @@ export const STATEMENT_CANDIDATE_LIMITS = {
   claims: 3,
   /** 未払・未収 of 移行・弥生 offered a line (K1). */
   items: 3,
+  /**
+   * A payment or a receipt the books planned on another day (発生日 apart from the day, not tied to a line: 「まだ払って
+   * いない」 of 記帳, or one entered on the wrong day): how far from the line's day it is looked for, and how many.
+   */
+  plannedDays: 45,
+  planned: 3,
   /** Approved claims looked at for a 総合振込 line adding up to it (the oldest first). */
   claimsForSum: 50,
 } as const;
@@ -382,6 +388,13 @@ export type StatementCandidate =
    * it is this one (the bank's 摘要 is in kana, the 相手先 is not), so the line is opened and checked.
    */
   | { kind: 'item'; source: 'match'; itemId: string; itemVersion: number; itemKind: 'payable' | 'receivable'; counterparty: string; memo: string; categoryTitle: string; accrualDate: string; openYen: number; ownerLabel: string; reasons: string[] }
+  /**
+   * A 支出・収入 of the books of the line's amount and account whose 発生日 is apart from its day and whose day is not
+   * the line's (more than a day away, within STATEMENT_CANDIDATE_LIMITS.plannedDays): a payment planned for a day
+   * (「まだ払っていない」 of 記帳: the day is the planned one) that was paid on the bank's day instead (K1, 2026-12-19).
+   * 照合 moves its day to the line's (a change with its record) and ties it. Opened and checked, never one press.
+   */
+  | { kind: 'planned'; source: 'match'; tx: StatementCandidateTx; txVersion: number; accrualDate: string; reasons: string[] }
   /** 入金確認's deposit of the same bank line, confirmed against an invoice and not in the books yet: book it from here. */
   | { kind: 'deposit'; source: 'match'; depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null; reasons: string[] }
   /** An open 証憑 of the same amount near the day: register the line and attach it. */

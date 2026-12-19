@@ -12,7 +12,8 @@ import { NOT_OWN_PAYMENT } from '../claims/routes.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { settledElsewhere, settledHere } from '../ledger-screens/item-routes.js';
-import { lineKey, linkLine, settleItems } from '../ledger/index.js';
+import { lineKey, linkLine, settleItems, updateTx } from '../ledger/index.js';
+import { PLANNED_SOURCES } from './candidates.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ownedBySelf } from '../not-self.js';
 import { openStatements } from './access.js';
@@ -41,6 +42,10 @@ import { StatementsStore } from './store.js';
 //   same write. The transaction is the line's ('statement', the line as its record), as a registration is: 結び付けを解除
 //   withdraws it and the item is owed again (the way back). A part payment, or an item of another feature, is settled
 //   where it is kept (レポート › 未収・未払, 立替精算, 入金確認).
+// - 支払予定への照合 (match-planned, K1): a line becomes a 支出・収入 the books planned on another day (発生日 apart: 記帳's
+//   「まだ払っていない」, its day the planned one). Its day is moved to the line's (updateTx, with the reason in its
+//   record: what the bank says is the day the money moved), then it is tied, in one write. Its 発生日, amount, 科目 stay.
+//   結び付けを解除 leaves it on the line's day (only a transaction the line made is withdrawn); 帳簿 changes it back.
 // 入金確認's screens and 入金から記帳 are not changed: these are ways from 口座 to the same writes.
 
 const version = z.number().int().min(1);
@@ -61,6 +66,7 @@ const claimsBody = z.strictObject({
     .max(BOOKS_LIMITS.settleMax),
 });
 const itemBody = z.strictObject({ ...lineRef, itemId: z.string().regex(ITEM_ID), itemVersion: version });
+const plannedBody = z.strictObject({ ...lineRef, txId: z.string().regex(TX_ID), txVersion: version });
 const bulkBody = z.strictObject({
   items: z
     .array(z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }))
@@ -86,6 +92,8 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         return `明細の行を立替 ${s('claims')} の返金として照合しました（${s('numbers')}）`;
       case 'statement_item_settled':
         return `明細の行で${s('kind')}「${s('name')}」を清算済にして照合し、${s('number')} を登録しました`;
+      case 'statement_planned_matched':
+        return `明細の行を ${s('number')} と照合し、お金が動いた日を ${s('from')} から ${s('to')} に直しました`;
       default:
         return null;
     }
@@ -232,6 +240,39 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     );
     ctx.changed();
     return { txId: made.tx.id, number: made.tx.number, kindLabel: made.label, name: made.name };
+  });
+
+  // ---- 支払予定・入金予定への照合 (K1)
+
+  app.post('/api/books/ledger/statements/match-planned', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(plannedBody, request.body);
+    const now = deps.clock();
+    const made = ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = openLine(ledger, body.lineId, body.expectedVersion);
+        const t = ledger.tx(body.txId);
+        if (!t) throw notFound();
+        // What the candidate stood on, read again inside the write.
+        if (t.voided) conflict('この取引は取り消されています。再読み込みしてください。');
+        if (t.version !== body.txVersion) conflict('ほかの人が先にこの取引を変更しました。再読み込みしてから、もう一度操作してください。');
+        if (ledger.liveLinkOfTx(t.id)) conflict('この取引は、もうほかの明細の行と結び付いています。再読み込みしてください。');
+        const way = t.kind === 'expense' ? 'out' : t.kind === 'income' ? 'in' : null;
+        if (way === null || t.accountId !== row.accountId || way !== row.direction || t.amountYen !== row.amountYen) {
+          throw new DomainError('validation', 'この取引は、この行と口座・入出金の向き・金額が違います。', { field: 'txId' });
+        }
+        if (!PLANNED_SOURCES.includes(t.source)) conflict('この取引の日付は、明細の画面からは直せません（ほかの画面で作った取引です）。');
+        const from = t.date;
+        const reason = `銀行の明細の行（${row.date}）に合わせて、お金が動いた日を ${from} から直しました`;
+        const moved = from === row.date ? t : updateTx(ledger, t.id, body.txVersion, { ...t, date: row.date }, reason, { actor: user.id, now, by: 'manual' });
+        linkLine(ledger, statementLineRef(row), [moved.id], '', { actor: user.id, now });
+        statements.touch(row.id);
+        ctx.store.addHistory('stmt_line', row.id, user.id, now, 'statement_planned_matched', { number: moved.number, from, to: row.date });
+        return { tx: moved, from };
+      }),
+    );
+    ctx.changed();
+    return { txId: made.tx.id, number: made.tx.number, from: made.from, to: made.tx.date };
   });
 
   // ---- まとめて照合 (all or nothing)

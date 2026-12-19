@@ -330,10 +330,10 @@ export function AccountingView({
       {integratedBooks?.statementsOn && integratedBooks.openBankCount > 0 && (
         <div className="books-v2-status-bar is-info" data-testid="accounting-bank-link-bar">
           <span>
-            取り込み済みで未処理の銀行明細が <strong>{integratedBooks.openBankCount} 件</strong>あります（請求詳細からも銀行明細からも消込できます）。
+            取り込み済みで未処理の銀行明細が <strong>{integratedBooks.openBankCount} 件</strong>あります（請求の詳細からも銀行明細からも照合できます）。
           </span>
           <button type="button" className="secondary" onClick={integratedBooks.onGoBank}>
-            銀行明細で消込する ›
+            銀行明細で照合する ›
           </button>
         </div>
       )}

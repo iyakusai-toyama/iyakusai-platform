@@ -220,19 +220,26 @@ export function StatementLinePane({
 
           <div className="books-v2-utabs" role="tablist" aria-label="明細行の処理方法" data-testid="stmt-pane-tabs">
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'match'} onClick={() => setPaneTab('match')} data-testid="stmt-pane-tab-match">
-              ① 照合・消込
+              ① 照合
             </button>
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'new'} onClick={() => setPaneTab('new')} data-testid="stmt-pane-tab-new">
-              ② 新しく記帳
+              ② 新しく登録
             </button>
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'other'} onClick={() => setPaneTab('other')} data-testid="stmt-pane-tab-other">
               ③ 対象外・その他
             </button>
           </div>
+          <p className="hint stmt-pane-tabhint" data-testid="stmt-pane-tabhint">
+            {paneTab === 'match'
+              ? '帳簿にもうある取引・請求・立替・未払と、この行を結びます。新しく記帳はしません（二重になるため）。'
+              : paneTab === 'new'
+                ? 'この行を、新しい取引として帳簿に登録します。日付・金額・口座は明細のとおりです。'
+                : '帳簿に入れない行にする（対象外。あとで未処理に戻せます）か、弥生で記帳済みの印を付けます。'}
+          </p>
 
           {paneTab === 'match' && !line.conflict && (
             <section className="stmt-cands" aria-labelledby="stmt-cands-head">
-              <h4 id="stmt-cands-head">照合・消込の候補</h4>
+              <h4 id="stmt-cands-head">照合の候補</h4>
               {!hasMatchCand && (
                 <p className="hint" data-testid="stmt-cands-none">
                   {noMatchText(line.direction, canEdit && !closed && openInvoices.length > 0)}
@@ -246,7 +253,7 @@ export function StatementLinePane({
                       <span className="stmt-cand-text">
                         {candidateText(c, titleOf)}
                         {c.kind === 'rule' && c.note && <span className="hint stmt-cand-note">{c.note}</span>}
-                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims' || c.kind === 'item') && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
+                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims' || c.kind === 'item' || c.kind === 'planned') && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
                         {c.kind === 'item' && <span className="hint stmt-cand-note">{`${c.ownerLabel}。押すと、この行の日付・口座で${c.itemKind === 'payable' ? '払った' : '受け取った'}ことにして（清算済）、取引をこの行と結びます。`}</span>}
                         {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、返金はほかの「会計の確定」の人が照合します。</span>}
                       </span>
@@ -309,7 +316,7 @@ export function StatementLinePane({
                                 onClick={() => void run({ kind: 'invoice', label: '照合', invoiceId: c.invoiceId, invoiceVersion: c.invoiceVersion, categoryId: (c.categoryId ?? depositCategory)!, number: c.number })}
                                 data-testid="stmt-cand-invoice"
                               >
-                                請求の入金として確定して登録
+                                請求の入金として照合
                               </button>
                             </>
                           )}
@@ -337,6 +344,11 @@ export function StatementLinePane({
                           {c.kind === 'item' && (
                             <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'item', label: '照合', itemId: c.itemId, itemVersion: c.itemVersion })} data-testid="stmt-cand-item">
                               清算済にして照合
+                            </button>
+                          )}
+                          {c.kind === 'planned' && (
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'planned', label: '照合', txId: c.tx.id, txVersion: c.txVersion })} data-testid="stmt-cand-planned">
+                              {`日付を ${line.date.slice(5).replace('-', '/')} に直して照合`}
                             </button>
                           )}
                         </span>
@@ -369,11 +381,11 @@ export function StatementLinePane({
                           ...(isShort && invMode === 'partial' ? { allowPartial: true } : {}),
                         });
                         const orgMsg = r.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : '';
-                        return { text: `請求 ${r.invoiceNumber} に消込し、${r.number} を記帳しました。${orgMsg}`, next: true };
+                        return { text: `請求 ${r.invoiceNumber} の入金として照合し、${r.number} を登録しました。${orgMsg}`, next: true };
                       });
                     }}
                   >
-                    <h4 style={{ margin: '0 0 8px' }}>請求を選んで消込（手数料差引・一部入金にも対応）</h4>
+                    <h4 style={{ margin: '0 0 8px' }}>請求を選んで照合（手数料が引かれた入金・一部だけの入金も）</h4>
                     <label>
                       未入金・一部入金の請求
                       <select value={pickedInvId} onChange={(e) => setPickedInvId(e.target.value)} data-testid="stmt-flex-invoice-select">
@@ -418,7 +430,7 @@ export function StatementLinePane({
                     {isOver && <p className="status error">この行の金額が請求の残額を超えています。</p>}
                     <div className="actions">
                       <button type="submit" disabled={busy || !picked || !catId || isOver} data-testid="stmt-flex-invoice-submit">
-                        確認して請求に消込・記帳する
+                        請求の入金として照合する
                       </button>
                     </div>
                   </form>
@@ -430,7 +442,7 @@ export function StatementLinePane({
             <div className="stmt-form stmt-pc-only" hidden={paneTab !== 'new'}>
               {!hasMatchCand && (
                 <p className="hint" data-testid="stmt-new-nomatch">
-                  {line.direction === 'out' ? '「① 照合・消込」に結べる候補はありませんでした（帳簿の取引・承認済みの立替・未払を探しました）。' : '「① 照合・消込」に結べる候補はありませんでした（帳簿の取引・請求・未収を探しました）。'}
+                  {line.direction === 'out' ? '「① 照合」に結べる候補はありませんでした（帳簿の取引・承認済みの立替・未払を探しました）。' : '「① 照合」に結べる候補はありませんでした（帳簿の取引・請求・未収を探しました）。'}
                 </p>
               )}
               <label className="checkbox stmt-make-rule">
