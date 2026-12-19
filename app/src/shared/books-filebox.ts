@@ -162,7 +162,7 @@ export interface FileboxItemResponse {
 export interface FileboxCandidate extends FileboxAttachedView {
   accountTitle: string | null;
   receipts: number;
-  /** Already at the limit of receipts (BOOKS_LIMITS.receipts). */
+  /** No room for the file (or the chosen files, bundle-candidates) under the limit of receipts (BOOKS_LIMITS.receipts). */
   full: boolean;
 }
 
