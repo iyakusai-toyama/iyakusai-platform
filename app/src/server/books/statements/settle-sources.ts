@@ -1,5 +1,7 @@
+import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
+import { ITEM_KIND_LABELS, type Item } from '../../../shared/books-ledger.js';
 import { STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateClaim } from '../../../shared/books-statements.js';
-import { tokyoDate } from '../../../shared/books.js';
+import { accountTitle, tokyoDate } from '../../../shared/books.js';
 import { normalizePayerName, rankInvoicesFor, yen, type RankInvoice } from '../../../shared/payments.js';
 import { invoiceRanker } from '../../payments/confirm.js';
 import type { DepositRow, InvoiceRow } from '../../payments/store.js';
@@ -7,6 +9,8 @@ import { stateOf } from '../../payments/store.js';
 import { refundAccountsStore } from '../claims/refund-store.js';
 import { claimNumber, claimsStore, type ClaimRow } from '../claims/store.js';
 import type { BooksRouteContext } from '../context.js';
+import { settledHere } from '../ledger-screens/item-routes.js';
+import { bookMode, LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { isSelf } from '../not-self.js';
 import type { StatementLineRow } from './store.js';
@@ -22,6 +26,11 @@ import type { StatementLineRow } from './store.js';
 //   every claim waiting, those approved on one day, or one claimant's — leaving out the members paid back in cash
 //   (返金先: 現金). Not any set adding up to it: with 15 claims waiting, a free search (subsetSum) found a set for 34 of
 //   100 lines of other money out (books-c6), which only misleads.
+// K1 (2026-12-19, 記帳テストの指摘_v1 §3 K1: a 55,000 line paying a 未払 of 移行 was registered as a new 支出, the
+// 未払 left open and the spending counted twice — the 未払 was nowhere on the line): an item of 未払・未収 that only
+// レポート › 未収・未払 settles (移行・弥生, item-routes.ts settledHere) whose remaining amount is the line's, money out
+// for 未払 and in for 未収, arisen by the line's day. The items of 立替精算・入金確認 are not offered: their own
+// candidates (the claims, the invoices) settle them on their screens' terms.
 
 export interface InvoiceChoice {
   row: InvoiceRow;
@@ -45,6 +54,10 @@ export interface SettleSources {
   claims: ClaimRow[];
   /** The claimants paid back in cash (their claims are not in a bank's 総合振込). */
   cashClaimants: Set<string>;
+  /** 未払・未収 of 移行・弥生 still open (K1), the oldest first; none before the switch. */
+  items: Item[];
+  /** The name of an account of income or spending (an item's 科目). */
+  titleOf: (accountId: string) => string;
 }
 
 /** A bank line by its day, 摘要 and amount, whatever its balance (入金確認 may have read it without the column). */
@@ -91,7 +104,53 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
     .sort((a, b) => (a.approved_at ?? '').localeCompare(b.approved_at ?? '') || a.id.localeCompare(b.id));
   const refunds = refundAccountsStore(ctx.store);
   const cashClaimants = new Set(claims.map((c) => c.claimant_id).filter((id) => refunds.row(id)?.method === 'cash'));
-  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants };
+  const items =
+    bookMode(ctx.store) === 'ledger'
+      ? LedgerStore.of(ctx.store)
+          .items()
+          .filter((i) => i.state === 'open' && !i.voided && i.openYen > 0 && (i.kind === 'payable' || i.kind === 'receivable') && settledHere(i.owner))
+      : [];
+  const titleOf = (id: string) => {
+    const a = ctx.store.account(id);
+    return a ? accountTitle(a) : '';
+  };
+  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants, items, titleOf };
+}
+
+/** The way an item's money goes: 未払 is paid out, 未収 comes in. */
+export const itemDirection = (kind: Item['kind']): 'in' | 'out' | null => (kind === 'payable' ? 'out' : kind === 'receivable' ? 'in' : null);
+
+/**
+ * The 未払・未収 a line can settle (K1): money out for 未払 and in for 未収, the remaining amount the line's, arisen by the
+ * line's day; the nearest 発生日 first. Never one press (the amount alone says it is this one).
+ */
+export function itemCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
+  const fit = s.items.filter((i) => itemDirection(i.kind) === line.direction && i.openYen === line.amountYen && i.accrualDate <= line.date);
+  const days = (d: string) => Math.abs(Date.parse(`${line.date}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`));
+  return fit
+    .sort((a, b) => days(a.accrualDate) - days(b.accrualDate) || a.id.localeCompare(b.id))
+    .slice(0, LIMITS.items)
+    .map((i) => {
+      const label = ITEM_KIND_LABELS[i.kind];
+      return {
+        kind: 'item' as const,
+        source: 'match' as const,
+        itemId: i.id,
+        itemVersion: i.version,
+        itemKind: i.kind as 'payable' | 'receivable',
+        counterparty: i.counterparty,
+        memo: i.memo,
+        categoryTitle: s.titleOf(i.categoryId),
+        accrualDate: i.accrualDate,
+        openYen: i.openYen,
+        ownerLabel: REPORT_OWNER_LABELS[i.owner] ?? i.owner,
+        reasons: [
+          `${label}の残り ${yen(i.openYen)} と同じ金額（${i.accrualDate} に立った${label}）`,
+          ...(fit.length > 1 ? [`同じ金額の${label}がほかにもあります`] : []),
+          i.kind === 'payable' ? 'この出金がその支払いか、相手先と中身を確かめてください' : 'この入金がその受け取りか、相手先と中身を確かめてください',
+        ],
+      };
+    });
 }
 
 /**

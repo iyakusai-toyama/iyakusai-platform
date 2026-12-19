@@ -7,7 +7,7 @@ import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
 import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
-import { claimCandidates, invoiceCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
+import { claimCandidates, invoiceCandidates, itemCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
 import { lineStatuses } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
@@ -20,6 +20,7 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    A-2b: an invoice of 入金確認 whose remaining amount is the line's, and approved claims adding up to it (their
 //    refund), offered only when the account has no transaction of that money (並走中, a transaction from 弥生 or by hand
 //    is matched instead: a second one would count the money twice) (settle-sources.ts).
+//    K1 (2026-12-19): on the same terms, a 未払 (money out) or 未収 (money in) of 移行・弥生 of the line's amount.
 // 0. 注意 (notice, A-2b): a 収入 of 入金から記帳 of the same amount within a day whose bank line this account's statement
 //    does not have under that key — very likely this very line read by 入金確認 without the balance column: it is
 //    marked as in the books rather than registered again (the hole A-2a left, docs/books-statements.md §9).
@@ -174,9 +175,10 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   }
   out.unshift(...notices.slice(0, LIMITS.txs));
   out.push(...[...single, ...groups].slice(0, LIMITS.txs));
-  // 請求の入金・立替の返金 (A-2b): only when no transaction of the books already moves this money, no move between
-  // accounts is its other side, and no confirmed deposit of the same bank line waits to be booked (it is the payment).
-  if (single.length + groups.length + transfers.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line));
+  // 請求の入金・立替の返金 (A-2b) and 未払・未収 of 移行・弥生 (K1): only when no transaction of the books already moves
+  // this money, no move between accounts is its other side, and no confirmed deposit of the same bank line waits to be
+  // booked (it is the payment).
+  if (single.length + groups.length + transfers.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line), ...itemCandidates(sources.settle, line));
   out.push(...transfers.slice(0, LIMITS.txs));
 
   // 証憑: the same amount within the days

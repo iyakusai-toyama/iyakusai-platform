@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID } from '../../../shared/books.js';
-import { LEDGER_LIMITS, TX_ID } from '../../../shared/books-ledger.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID, yen } from '../../../shared/books.js';
+import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
+import { ITEM_ID, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID } from '../../../shared/books-ledger.js';
 import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_LINE_ID, type StatementOpenDepositsResponse, type StatementOpenInvoicesResponse } from '../../../shared/books-statements.js';
 import { depositKey, normalizePayerName } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
@@ -10,12 +11,13 @@ import { stateOf } from '../../payments/store.js';
 import { NOT_OWN_PAYMENT } from '../claims/routes.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
-import { lineKey, linkLine } from '../ledger/index.js';
+import { settledElsewhere, settledHere } from '../ledger-screens/item-routes.js';
+import { lineKey, linkLine, settleItems } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ownedBySelf } from '../not-self.js';
 import { openStatements } from './access.js';
 import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
-import { invoiceBlock, settleSources } from './settle-sources.js';
+import { invoiceBlock, itemDirection, settleSources } from './settle-sources.js';
 import { lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore } from './store.js';
 
@@ -33,6 +35,12 @@ import { StatementsStore } from './store.js';
 //   立替精算's own payment (ClaimsStore.payClaimsInLedger) on the line's day and account, its 支出 tied to the line in
 //   the same write. One's own claim is refused (not-self.ts), as on 立替精算's screen.
 // - まとめて照合 (match-bulk): lines each tied to the transactions their candidate names, all or nothing.
+// - 未払・未収への照合 (match-item, K1 2026-12-19): a line becomes the payment of a 未払 (money out) or the receipt of a
+//   未収 (money in) of 移行・弥生 whose remaining amount is the line's — 清算済 on the line's day and account by the
+//   book's own settlement (settleItems: the item's 科目・発生日・相手先・部局), its transaction tied to the line in the
+//   same write. The transaction is the line's ('statement', the line as its record), as a registration is: 結び付けを解除
+//   withdraws it and the item is owed again (the way back). A part payment, or an item of another feature, is settled
+//   where it is kept (レポート › 未収・未払, 立替精算, 入金確認).
 // 入金確認's screens and 入金から記帳 are not changed: these are ways from 口座 to the same writes.
 
 const version = z.number().int().min(1);
@@ -52,6 +60,7 @@ const claimsBody = z.strictObject({
     .min(1)
     .max(BOOKS_LIMITS.settleMax),
 });
+const itemBody = z.strictObject({ ...lineRef, itemId: z.string().regex(ITEM_ID), itemVersion: version });
 const bulkBody = z.strictObject({
   items: z
     .array(z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) }))
@@ -75,6 +84,8 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         return `明細の行を請求 ${s('invoiceNumber')} の入金として照合し、${s('number')} を登録しました`;
       case 'statement_claims_matched':
         return `明細の行を立替 ${s('claims')} の返金として照合しました（${s('numbers')}）`;
+      case 'statement_item_settled':
+        return `明細の行で${s('kind')}「${s('name')}」を清算済にして照合し、${s('number')} を登録しました`;
       default:
         return null;
     }
@@ -188,6 +199,39 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     );
     ctx.changed();
     return { paid: paid.claims.map((c) => claimNumber(c.fiscal_year, c.seq)), txs: paid.txs.map((t) => ({ id: t.id, number: t.number })) };
+  });
+
+  // ---- 未払・未収への照合 (K1)
+
+  app.post('/api/books/ledger/statements/match-item', async (request) => {
+    const { user, ledger } = openStatements(ctx, request, 'editor');
+    const body = deps.parse(itemBody, request.body);
+    const now = deps.clock();
+    const made = ctx.checked(() =>
+      ctx.store.tx(() => {
+        const row = openLine(ledger, body.lineId, body.expectedVersion);
+        const item = ledger.item(body.itemId);
+        if (!item) throw notFound();
+        const label = ITEM_KIND_LABELS[item.kind];
+        // What the candidate stood on, read again inside the write: the owner, the state, the version, the way, the amount.
+        if (!settledHere(item.owner)) conflict(`${REPORT_OWNER_LABELS[item.owner] ?? item.owner}の${label}は、ここでは清算済にできません。${settledElsewhere(item.owner) ?? ''}`);
+        if (item.voided || item.state !== 'open') conflict(`この${label}は、もう清算済か取り消されています。再読み込みしてください。`);
+        if (item.version !== body.itemVersion) conflict(`ほかの人が先にこの${label}を変更しました。再読み込みしてから、もう一度操作してください。`);
+        const way = itemDirection(item.kind);
+        if (way === null) throw new DomainError('validation', `${label}は、明細の行から清算済にできません。`, { field: 'itemId' });
+        if (way !== row.direction) throw new DomainError('validation', way === 'out' ? '未払に照合できるのは、出金の行だけです。' : '未収に照合できるのは、入金の行だけです。', { field: 'itemId' });
+        if (item.openYen !== row.amountYen) {
+          throw new DomainError('validation', `この行の金額（${yen(row.amountYen)}）が、${label}の残り（${yen(item.openYen)}）と違います。一部だけの支払い・受け取りは「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合してください。`, { field: 'itemId' });
+        }
+        const [tx] = settleItems(ledger, [{ itemId: item.id, expectedVersion: body.itemVersion, sourceRef: row.id }], { date: row.date, accountId: row.accountId, line: statementLineRef(row) }, { actor: user.id, now, by: 'statement' });
+        statements.touch(row.id);
+        const name = item.counterparty || item.memo || `（相手先なし）の${label}`;
+        ctx.store.addHistory('stmt_line', row.id, user.id, now, 'statement_item_settled', { kind: label, name, number: tx!.number });
+        return { tx: tx!, label, name };
+      }),
+    );
+    ctx.changed();
+    return { txId: made.tx.id, number: made.tx.number, kindLabel: made.label, name: made.name };
   });
 
   // ---- まとめて照合 (all or nothing)

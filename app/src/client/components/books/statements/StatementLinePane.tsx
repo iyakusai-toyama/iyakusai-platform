@@ -17,7 +17,7 @@ import { api } from '../../../api';
 import { Facts, failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxForm, type TxOffer } from '../ledger/TxForm';
-import { candidateText, dayInJapan, excludeLines, markYayoi, registerDraft, restoreLines, runRowAction, unlinkLine, type RowAction } from './statementActions';
+import { candidateText, dayInJapan, excludeLines, markYayoi, noMatchText, registerDraft, restoreLines, runRowAction, unlinkLine, type RowAction } from './statementActions';
 
 // A statement line opened at the right of 口座's list (A-3, 見直し_v1 §5.3 (a)): the line, then what can be done with
 // it. 未処理: its candidates (each with its tag and its own button: 照合 ties it at once; 証憑・前例・ルール put their
@@ -233,11 +233,12 @@ export function StatementLinePane({
           {paneTab === 'match' && !line.conflict && (
             <section className="stmt-cands" aria-labelledby="stmt-cands-head">
               <h4 id="stmt-cands-head">照合・消込の候補</h4>
-              {!cands || cands.candidates.length === 0 ? (
+              {!hasMatchCand && (
                 <p className="hint" data-testid="stmt-cands-none">
-                  自動一致する候補はありません。下の請求指定、または「② 新しく記帳」から処理してください。
+                  {noMatchText(line.direction, canEdit && !closed && openInvoices.length > 0)}
                 </p>
-              ) : (
+              )}
+              {cands && cands.candidates.length > 0 && (
                 <ul className="stmt-cand-list" data-testid="stmt-cands">
                   {cands.candidates.map((c, i) => (
                     <li key={i} data-testid="stmt-cand">
@@ -245,7 +246,8 @@ export function StatementLinePane({
                       <span className="stmt-cand-text">
                         {candidateText(c, titleOf)}
                         {c.kind === 'rule' && c.note && <span className="hint stmt-cand-note">{c.note}</span>}
-                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims') && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
+                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims' || c.kind === 'item') && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
+                        {c.kind === 'item' && <span className="hint stmt-cand-note">{`${c.ownerLabel}。押すと、この行の日付・口座で${c.itemKind === 'payable' ? '払った' : '受け取った'}ことにして（清算済）、取引をこの行と結びます。`}</span>}
                         {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、返金はほかの「会計の確定」の人が照合します。</span>}
                       </span>
                       {canEdit && !closed && (
@@ -330,6 +332,11 @@ export function StatementLinePane({
                           {(c.kind === 'precedent' || c.kind === 'rule') && (
                             <button type="button" className="secondary" disabled={busy} onClick={() => offerOf(c)} data-testid="stmt-cand-fill">
                               フォームに入力
+                            </button>
+                          )}
+                          {c.kind === 'item' && (
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'item', label: '照合', itemId: c.itemId, itemVersion: c.itemVersion })} data-testid="stmt-cand-item">
+                              清算済にして照合
                             </button>
                           )}
                         </span>
@@ -421,6 +428,11 @@ export function StatementLinePane({
           )}
           {canEdit && !line.conflict && !closed && (
             <div className="stmt-form stmt-pc-only" hidden={paneTab !== 'new'}>
+              {!hasMatchCand && (
+                <p className="hint" data-testid="stmt-new-nomatch">
+                  {line.direction === 'out' ? '「① 照合・消込」に結べる候補はありませんでした（帳簿の取引・承認済みの立替・未払を探しました）。' : '「① 照合・消込」に結べる候補はありませんでした（帳簿の取引・請求・未収を探しました）。'}
+                </p>
+              )}
               <label className="checkbox stmt-make-rule">
                 <input type="checkbox" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} data-testid="stmt-make-rule" />
                 次から同じ摘要は、この科目を候補にする

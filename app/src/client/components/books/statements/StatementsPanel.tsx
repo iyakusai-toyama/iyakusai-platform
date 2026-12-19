@@ -389,7 +389,7 @@ export function StatementsPanel({
                               <span className="stmt-cand-text" data-testid="stmt-row-register-what">{`登録：${registerText(action.c, titleOf, action.filebox)}`}</span>
                             </>
                           )}
-                          {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">候補なし</span>}
+                          {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">照合の候補なし（開いて登録）</span>}
                           {l.state !== 'open' && <span className={`pay-badge ${l.state === 'booked' ? 'paid' : ''}`}>{STATEMENT_LINE_STATE_LABELS[l.state]}</span>}
                           {l.state === 'booked' && l.booked && <span className="stmt-cand-text">{l.booked.txs.length > 0 ? l.booked.txs.map((t) => t.number).join('・') : l.booked.note}</span>}
                           {l.state === 'excluded' && l.excluded?.note && <span className="stmt-cand-text">{l.excluded.note}</span>}
