@@ -231,7 +231,7 @@ export function StatementLinePane({
           </div>
           <p className="hint stmt-pane-tabhint" data-testid="stmt-pane-tabhint">
             {paneTab === 'match'
-              ? '帳簿にもうある取引・請求・立替・未払と、この行を結びます。新しく記帳はしません（二重になるため）。'
+              ? '帳簿にもうある取引・請求・立替・未払と、この行を結びます。新しく登録はしません（二重になるため）。'
               : paneTab === 'new'
                 ? 'この行を、新しい取引として帳簿に登録します。日付・金額・口座は明細のとおりです。'
                 : '帳簿に入れない行にする（対象外。あとで未処理に戻せます）か、弥生で記帳済みの印を付けます。'}

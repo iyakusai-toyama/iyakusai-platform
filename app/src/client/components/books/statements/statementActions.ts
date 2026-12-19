@@ -73,7 +73,7 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
     case 'item':
       return `${ITEM_WORDS[c.itemKind]}：${c.counterparty || c.memo || '（相手先なし）'}・${c.categoryTitle}（${c.accrualDate} に立った・残り ${yen(c.openYen)}）`;
     case 'planned':
-      return `${c.tx.kind === 'expense' ? '支払予定' : '入金予定'}：${c.tx.number} ${c.tx.title}・${c.tx.counterparty || c.tx.memo}（帳簿では ${c.tx.date}）`;
+      return `支払予定：${c.tx.number} ${c.tx.title}・${c.tx.counterparty || c.tx.memo}（帳簿では ${c.tx.date}）`;
     case 'filebox':
       return `証憑 No.${c.no}${c.partner ? `・${c.partner}` : ''}${c.date ? `（${c.date}）` : ''}`;
     case 'precedent':
@@ -92,7 +92,7 @@ export function noMatchText(direction: 'in' | 'out', invoiceForm: boolean): stri
   if (direction === 'out') {
     return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結べるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合します。`;
   }
-  return `帳簿の取引（同じ金額で前後 1 日。入る予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結べるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで照合」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
+  return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結べるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで照合」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
 }
 
 const one = (line: StatementLineView) => ({ lineId: line.id, expectedVersion: line.version });

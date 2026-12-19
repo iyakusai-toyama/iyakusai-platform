@@ -13,7 +13,7 @@ import { claimNumber, claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { settledElsewhere, settledHere } from '../ledger-screens/item-routes.js';
 import { lineKey, linkLine, settleItems, updateTx } from '../ledger/index.js';
-import { PLANNED_SOURCES } from './candidates.js';
+import { PLANNED_SOURCES, plannedFits } from './candidates.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ownedBySelf } from '../not-self.js';
 import { openStatements } from './access.js';
@@ -257,11 +257,11 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         if (t.voided) conflict('この取引は取り消されています。再読み込みしてください。');
         if (t.version !== body.txVersion) conflict('ほかの人が先にこの取引を変更しました。再読み込みしてから、もう一度操作してください。');
         if (ledger.liveLinkOfTx(t.id)) conflict('この取引は、もうほかの明細の行と結び付いています。再読み込みしてください。');
-        const way = t.kind === 'expense' ? 'out' : t.kind === 'income' ? 'in' : null;
-        if (way === null || t.accountId !== row.accountId || way !== row.direction || t.amountYen !== row.amountYen) {
-          throw new DomainError('validation', 'この取引は、この行と口座・入出金の向き・金額が違います。', { field: 'txId' });
-        }
         if (!PLANNED_SOURCES.includes(t.source)) conflict('この取引の日付は、明細の画面からは直せません（ほかの画面で作った取引です）。');
+        // The candidate's own terms (candidates.ts plannedFits): a 支出 of the line's account and amount, 発生日 apart.
+        if (!plannedFits(ledger, t, row)) {
+          throw new DomainError('validation', 'この取引は、この行の支払予定として照合できません（出金の行で、口座・金額が同じ、発生日が日付と違う、日付が 2〜45 日離れた支出だけ）。', { field: 'txId' });
+        }
         const from = t.date;
         const reason = `銀行の明細の行（${row.date}）に合わせて、お金が動いた日を ${from} から直しました`;
         const moved = from === row.date ? t : updateTx(ledger, t.id, body.txVersion, { ...t, date: row.date }, reason, { actor: user.id, now, by: 'manual' });

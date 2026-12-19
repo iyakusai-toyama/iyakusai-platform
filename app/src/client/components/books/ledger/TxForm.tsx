@@ -281,7 +281,11 @@ export function TxForm({
     }
     const f = fieldsOf(item);
     const done: string[] = [];
-    if (f.date && !dateTouched && !line) {
+    if (f.date && isLater && !accrualDate) {
+      // まだ払っていない: the document's day is the day the cost arose (請求日), not the planned one.
+      setAccrualDate(f.date);
+      done.push('費用が立った日');
+    } else if (f.date && !isLater && !dateTouched && !line) {
       setDate(f.date);
       done.push('日付');
     }
@@ -316,8 +320,8 @@ export function TxForm({
   const advanceChosen = flows && isAdvanceAccount(chosenCategory);
   const itemLocked = locks?.item === true;
   const moneyLocked = locks?.linked === true;
-  /** Whether 払った／まだ払っていない is asked: 収入・支出 of an account (not 預り金…), not from a line, not locked. */
-  const laterAsked = flows && !heldChosen && !line && !itemLocked && !moneyLocked;
+  /** Whether 払った／まだ払っていない is asked: a 支出 (not 預り金…), not from a line, not locked. Money to come in is 請求管理's invoices. */
+  const laterAsked = kind === 'expense' && !heldChosen && !line && !itemLocked && !moneyLocked;
   const isLater = laterAsked && later;
   const today = todayInJapan();
   const chooseLater = (on: boolean) => {
@@ -326,6 +330,8 @@ export function TxForm({
       if (!accrualDate) setAccrualDate(date && date <= today ? date : today);
       // A day already gone is no planned day: it is chosen again.
       if (date <= today) setDate('');
+    } else if (!date) {
+      setDate(today);
     }
   };
   const noteOf = (id: string) => (id ? (accounts.find((a) => a.id === id)?.note ?? '') : '');
@@ -359,13 +365,12 @@ export function TxForm({
       return;
     }
     if (isLater) {
-      const paidWord = kind === 'expense' ? '払う' : '入る';
       if (!date || date <= today) {
-        setError({ message: `${paidWord}予定の日は、明日以降の日付にしてください（今日までに${kind === 'expense' ? '払った' : '受け取った'}なら「${kind === 'expense' ? '払った' : '受け取った'}」を選びます）。`, field: 'date' });
+        setError({ message: '払う予定の日は、明日以降の日付にしてください（今日までに払ったなら「払った」を選びます）。', field: 'date' });
         return;
       }
       if (!accrualDate || accrualDate >= date) {
-        setError({ message: `${kind === 'expense' ? '費用' : '収入'}が立った日（請求日・納品日など）を、${paidWord}予定の日より前の日付で入力してください。`, field: 'accrualDate' });
+        setError({ message: '費用が立った日（請求日・納品日など）を、払う予定の日より前の日付で入力してください。', field: 'accrualDate' });
         return;
       }
     } else if (flows && ownAccrual && !heldChosen && !accrualDate) {
@@ -542,32 +547,28 @@ export function TxForm({
       {fieldError('kind')}
       {laterAsked && (
         <fieldset className="ledger-tx-kinds ledger-tx-paid" aria-describedby={`${ids}-later-hint`} data-testid="tx-paid">
-          <legend>{kind === 'expense' ? 'お金を払ったか' : 'お金を受け取ったか'}</legend>
+          <legend>お金を払ったか</legend>
           <div className="ledger-tx-paid-row">
             <label className="ledger-tx-paid-opt">
               <input type="radio" name="tx-paid" checked={!later} onChange={() => chooseLater(false)} data-testid="tx-paid-done" />
-              <span>{kind === 'expense' ? '払った' : '受け取った'}</span>
+              <span>払った</span>
             </label>
             <label className="ledger-tx-paid-opt">
               <input type="radio" name="tx-paid" checked={later} onChange={() => chooseLater(true)} data-testid="tx-paid-later" />
-              <span>{kind === 'expense' ? 'まだ払っていない（後で払う）' : 'まだ受け取っていない（後で入る）'}</span>
+              <span>まだ払っていない（後で払う）</span>
             </label>
           </div>
           <p className="hint" id={`${ids}-later-hint`} data-testid="tx-later-hint">
             {later
-              ? kind === 'expense'
-                ? '届いた請求書など、費用は立ったがまだ払っていないもの。払う予定の日までは「未払」として数え、その日が来ると口座から払ったものとして数えます。払ったら、銀行明細でその行と照合すると、払った日に直ります。'
-                : 'まだ入っていない収入。入る予定の日までは「未収」として数え、その日が来ると口座に入ったものとして数えます。入ったら、銀行明細でその行と照合すると、入った日に直ります。'
-              : kind === 'expense'
-                ? 'もう口座や現金から払ったもの。届いた請求書をまだ払っていないなら「まだ払っていない」を選びます。'
-                : 'もう口座や現金に入ったもの。'}
+              ? '届いた請求書など、費用は立ったがまだ払っていないもの。払う予定の日までは「未払」として数え、その日が来ると口座から払ったものとして数えます。払ったら、銀行明細を使っているなら明細の行と照合すると払った日に直ります（使っていなければ、この取引の日付を払った日に直します）。'
+              : 'もう口座や現金から払ったもの。届いた請求書をまだ払っていないなら「まだ払っていない」を選びます。'}
           </p>
         </fieldset>
       )}
       <div className="ledger-tx-pair">
         <div className="ledger-tx-cell">
           <label>
-            {isLater ? (kind === 'expense' ? '払う予定の日（支払期限など）' : '入る予定の日') : `${DATE_LABELS[kind]}（日付）`}
+            {isLater ? '払う予定の日（支払期限など）' : `${DATE_LABELS[kind]}（日付）`}
             <input
               type="date"
               value={date}
@@ -579,11 +580,11 @@ export function TxForm({
               disabled={moneyLocked || line !== undefined}
               data-testid="tx-date"
             />
-            <span className="hint">{isLater ? `この日まで${kind === 'expense' ? '未払' : '未収'}として数えます。` : 'お金が動いた日。出納帳と口座の残高はこの日で数えます。'}</span>
+            <span className="hint">{isLater ? 'この日まで未払として数えます。' : 'お金が動いた日。出納帳と口座の残高はこの日で数えます。'}</span>
           </label>
           {laterAsked && !later && date > today && (
             <p className="hint" data-testid="tx-future-note">
-              {`未来の日付です。まだ${kind === 'expense' ? '払っていない' : '受け取っていない'}なら、上で「まだ${kind === 'expense' ? '払っていない' : '受け取っていない'}」を選びます。`}
+              未来の日付です。まだ払っていないなら、上で「まだ払っていない」を選びます。
             </p>
           )}
           {fieldError('date')}
@@ -606,7 +607,7 @@ export function TxForm({
       {isLater && (
         <>
           <label>
-            {kind === 'expense' ? '費用が立った日（請求日・納品日など）' : '収入が立った日（請求日など）'}
+            費用が立った日（請求日・納品日など）
             <input type="date" value={accrualDate} onChange={(e) => setAccrualDate(e.target.value)} aria-invalid={error?.field === 'accrualDate'} data-testid="tx-accrual" />
             <span className="hint">年度と番号はこの日で決まります。</span>
           </label>
@@ -677,7 +678,7 @@ export function TxForm({
       )}
       {kind === 'income' && (
         <>
-          {select(isLater ? '入る口座' : '入った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
+          {select('入った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
           {select('科目', shownCategoryId, chooseCategory, 'categoryId', <CategoryOptions categories={categories} first="income" />, 'tx-category', false, noteOf(shownCategoryId))}
         </>
       )}

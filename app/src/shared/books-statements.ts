@@ -309,8 +309,8 @@ export const STATEMENT_CANDIDATE_LIMITS = {
   /** 未払・未収 of 移行・弥生 offered a line (K1). */
   items: 3,
   /**
-   * A payment or a receipt the books planned on another day (発生日 apart from the day, not tied to a line: 「まだ払って
-   * いない」 of 記帳, or one entered on the wrong day): how far from the line's day it is looked for, and how many.
+   * A payment the books planned on another day (発生日 apart from the day, not tied to a line: 「まだ払っていない」 of
+   * 記帳, or one entered on the wrong day): how far from the line's day it is looked for, and how many.
    */
   plannedDays: 45,
   planned: 3,
@@ -389,9 +389,10 @@ export type StatementCandidate =
    */
   | { kind: 'item'; source: 'match'; itemId: string; itemVersion: number; itemKind: 'payable' | 'receivable'; counterparty: string; memo: string; categoryTitle: string; accrualDate: string; openYen: number; ownerLabel: string; reasons: string[] }
   /**
-   * A 支出・収入 of the books of the line's amount and account whose 発生日 is apart from its day and whose day is not
-   * the line's (more than a day away, within STATEMENT_CANDIDATE_LIMITS.plannedDays): a payment planned for a day
-   * (「まだ払っていない」 of 記帳: the day is the planned one) that was paid on the bank's day instead (K1, 2026-12-19).
+   * A 支出 of the books of the line's amount and account (a line of money out) whose 発生日 is apart from its day and
+   * whose day is not the line's (more than a day away, within STATEMENT_CANDIDATE_LIMITS.plannedDays): a payment planned
+   * for a day (「まだ払っていない」 of 記帳: the day is the planned one) paid on the bank's day instead (K1, 2026-12-19;
+   * server candidates.ts plannedFits).
    * 照合 moves its day to the line's (a change with its record) and ties it. Opened and checked, never one press.
    */
   | { kind: 'planned'; source: 'match'; tx: StatementCandidateTx; txVersion: number; accrualDate: string; reasons: string[] }

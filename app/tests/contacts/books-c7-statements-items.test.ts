@@ -253,6 +253,29 @@ describe('明細の行から未払・未収を清算して照合する (K1)', ()
     expect(d.ledger.tx(planned.id)).toMatchObject({ voided: false, date: '2026-09-12' });
   });
 
+  it('a bill of December planned for January and paid on 1/10 (across the year, not closed): offered and matched', async () => {
+    const d = await demoApp();
+    const planned = createTx(
+      d.ledger,
+      { kind: 'expense', date: '2027-01-15', accrualDate: '2026-12-12', amountYen: 33_000, accountId: d.bank, toAccountId: null, categoryId: idOf(d.books, '広告宣伝費'), toCategoryId: null, counterparty: '合成看板工房（例）', memo: '案内看板 制作費', department: '広報課', source: 'manual', sourceRef: null },
+      { actor: 'test', now: T0, by: 'manual' },
+    );
+    const line = d.lineOf(await d.importLines([['2027/01/10', 'ｺﾞｳｾｲｶﾝﾊﾞﾝｺｳﾎﾞｳ', -33_000]]), 33_000, 'out');
+    expect((await d.candidatesOf(line))[0]).toMatchObject({ kind: 'planned' });
+    // The route checks the candidate's own terms: an ordinary transaction of the amount (発生日 = 日付) is refused.
+    const ordinary = createTx(
+      d.ledger,
+      { kind: 'expense', date: '2027-01-20', accrualDate: '2027-01-20', amountYen: 33_000, accountId: d.bank, toAccountId: null, categoryId: idOf(d.books, '広告宣伝費'), toCategoryId: null, counterparty: '合成商店', memo: 'ふつうの支出', department: '', source: 'manual', sourceRef: null },
+      { actor: 'test', now: T0, by: 'manual' },
+    );
+    const refused = await d.call(EDITOR, 'POST', `${BASE}/match-planned`, { lineId: line.id, expectedVersion: line.version, txId: ordinary.id, txVersion: ordinary.version });
+    expect(refused.status).toBe(422);
+    expect(d.ledger.tx(ordinary.id)).toMatchObject({ date: '2027-01-20' });
+    const res = await d.call(EDITOR, 'POST', `${BASE}/match-planned`, { lineId: line.id, expectedVersion: line.version, txId: planned.id, txVersion: planned.version });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(d.ledger.tx(planned.id)).toMatchObject({ date: '2027-01-10', accrualDate: '2026-12-12' });
+  });
+
   it('refuses a line of a closed period', async () => {
     const d = await demoApp();
     const payable = d.item('payable', 44_444, '2026-09-01');

@@ -93,7 +93,7 @@ test('PC: a bill entered as まだ払っていない is offered on the bank line
   await expect(row.getByTestId('stmt-row-open')).toHaveText('開いて照合');
   await row.getByTestId('stmt-row-open').click();
   const pane = page.getByTestId('stmt-pane');
-  await expect(pane.getByTestId('stmt-pane-tabhint')).toContainText('新しく記帳はしません');
+  await expect(pane.getByTestId('stmt-pane-tabhint')).toContainText('新しく登録はしません');
   await pane.getByTestId('stmt-cand-planned').click();
   await expect(page.getByTestId('stmt-notice')).toContainText(`お金が動いた日を ${PLANNED} から ${TODAY} に直しました`);
   const after = await (await editor.get(`/api/books/ledger/tx/${tx.id}`)).json();
