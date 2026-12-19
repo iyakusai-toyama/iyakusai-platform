@@ -139,6 +139,30 @@ describe('代わりに登録: with a file of 証憑', () => {
   });
 });
 
+describe('代わりに登録: several files on one claim (まとめて, 2026-12-19)', () => {
+  it('records one claim with every chosen file, or nothing when one cannot go on', async () => {
+    const open = ((await call(RECORDER, 'GET', '/api/books/filebox?state=open')).json as FileboxList).items;
+    expect(open.length).toBeGreaterThanOrEqual(3);
+    const refs = open.map((f) => ({ id: f.id, expectedVersion: f.version }));
+    const count = () => Number((books.db.prepare('SELECT count(*) AS n FROM claims').get() as { n: number }).n);
+    const before = count();
+    const stale = await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody(), fileboxItems: [refs[0]!, { ...refs[1]!, expectedVersion: refs[1]!.expectedVersion + 1 }] });
+    expect(stale.status).toBe(409);
+    expect(JSON.stringify(stale.json)).toContain(`証憑 No.${open[1]!.no}`);
+    expect(count()).toBe(before);
+    // Not both ways of sending files.
+    expect((await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody(), filebox: refs[0], fileboxItems: refs })).status).toBeGreaterThanOrEqual(400);
+    expect(count()).toBe(before);
+    const made = await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody({ amountYen: 4_321 }), fileboxItems: refs });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    expect(made.json.claim.receipts).toHaveLength(open.length);
+    for (const f of open) {
+      const now = (await call(RECORDER, 'GET', `/api/books/filebox/${f.id}`)).json.item as FileboxItemView;
+      expect(now.attached).toMatchObject({ kind: 'claim', id: made.json.claim.id });
+    }
+  });
+});
+
 describe('代わりに登録: approval by someone else (the chair’s decision (a))', () => {
   it('refuses the recorder’s approval and takes another accountant’s', async () => {
     const made = (await record(RECORDER, { clientToken: token(), claimantId: SPENDER, claim: claimBody() })).json.claim;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksMe, type BooksSettings, type BooksHistoryView, type ClaimView, type JournalView } from '../../../../shared/books';
+import { BOOKS_LIMITS, yen, type BooksMe, type BooksHistoryView, type ClaimView } from '../../../../shared/books';
 import {
   FILEBOX_KIND_LABELS,
   FILEBOX_LIMITS,
@@ -20,11 +20,11 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { ClaimOnBehalfForm } from '../claims/ClaimOnBehalfForm';
 import { failureOf, History, parseYen } from '../common';
-import { EntryForm } from '../EntryForm';
-import { TxForm } from '../ledger/TxForm';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
-import { fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
+import { bundleFields, fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
+import { FileboxBundle, type BundleHow, type Unfinished } from './FileboxBundle';
+import { NewEntryFromFiles } from './NewEntryFromFiles';
 import { SplitPane } from './SplitPane';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
@@ -187,6 +187,12 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // まとめて記帳 (2026-12-19): files of 未処理 chosen in the list, kept across its pages, then one entry or claim.
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState<FileboxItemView[]>([]);
+  const [bundle, setBundle] = useState<BundleHow | null>(null);
+  // An entry made from the chosen files whose attach was refused: offered again instead of a second entry.
+  const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reload = useCallback(() => {
     setRefresh((n) => n + 1);
@@ -209,17 +215,47 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
     reload();
   });
 
+  const stopPicking = () => {
+    setPicking(false);
+    setChosen([]);
+    setUnfinished(null);
+  };
   const choose = (f: FileboxFilter) => {
     setFilter(f);
     setPage(1);
     setNotice(null);
+    if (f !== 'open') stopPicking();
   };
+  const toggle = (item: FileboxItemView) =>
+    setChosen((now) => (now.some((c) => c.id === item.id) ? now.filter((c) => c.id !== item.id) : now.length >= BOOKS_LIMITS.receipts ? now : [...now, item]));
   const canUpload = me.canFilebox === true;
   const drop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
     if (canUpload) void upload.send([...e.dataTransfer.files]);
   };
+
+  if (bundle && chosen.length > 0) {
+    return (
+      <FileboxBundle
+        items={chosen}
+        start={bundle}
+        me={me}
+        unfinished={unfinished}
+        onUnfinished={setUnfinished}
+        onBack={() => {
+          setBundle(null);
+          reload();
+        }}
+        onDone={(message) => {
+          setBundle(null);
+          stopPicking();
+          setNotice(message);
+          reload();
+        }}
+      />
+    );
+  }
 
   if (openId) {
     return (
@@ -342,6 +378,25 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           </button>
         ))}
       </nav>
+      {filter === 'open' && me.canEdit && data && data.items.some((i) => i.canAttach) && (
+        <div className="filebox-pick-head" data-testid="filebox-pick-head">
+          {picking ? (
+            <>
+              <span className="hint">まとめて 1 件にする証憑を選んでください（{BOOKS_LIMITS.receipts} 件まで。ページをまたいで選べます）。</span>
+              <button type="button" className="secondary" onClick={stopPicking} data-testid="filebox-pick-stop">
+                選ぶのをやめる
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="secondary" onClick={() => setPicking(true)} data-testid="filebox-pick-start">
+                複数選んでまとめる
+              </button>
+              <span className="hint">何枚かのレシートを 1 件の取引・立替にまとめるとき</span>
+            </>
+          )}
+        </div>
+      )}
       {!data ? (
         <LoadStatus loader={list} what="証憑" />
       ) : data.items.length === 0 ? (
@@ -366,6 +421,45 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           <ul className="filebox-grid" data-testid="filebox-grid">
             {data.items.map((item) => {
               const shown = shownOf(item);
+              if (picking) {
+                const on = chosen.some((c) => c.id === item.id);
+                const full = !on && chosen.length >= BOOKS_LIMITS.receipts;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`filebox-card picking ${on ? 'chosen' : ''}`}
+                      aria-pressed={on}
+                      disabled={!item.canAttach || full}
+                      onClick={() => toggle(item)}
+                      data-testid="filebox-card"
+                      aria-label={`No.${item.no} ${summaryOf(item)}${shown.memo ? ` ${shown.memo}` : ''}を${on ? '選択から外す' : '選ぶ'}`}
+                    >
+                      <span className="filebox-card-top">
+                        <span className="filebox-no">
+                          <span className="filebox-check" aria-hidden="true">
+                            {on ? '✓' : ''}
+                          </span>
+                          No.{item.no}
+                        </span>
+                        <StateBadge item={item} />
+                      </span>
+                      <span className="filebox-thumb">
+                        <Thumb item={item} drawn={drawn[item.id]} />
+                      </span>
+                      <span className="filebox-card-meta">
+                        <span className="filebox-card-figure">
+                          {shown.amountYen !== null ? <span className="filebox-card-amount">{yen(shown.amountYen)}</span> : <span className="hint">{shown.date ? '金額は未入力' : '日付・金額は未入力'}</span>}
+                          {shown.date && <span className="filebox-card-date">{shown.date}</span>}
+                        </span>
+                        {shown.partner && <span className="filebox-card-partner">{shown.partner}</span>}
+                        {shown.memo && <span className="filebox-card-memo">{shown.memo}</span>}
+                        {!item.canAttach && <span className="hint">ページで分けた元の PDF は選べません</span>}
+                      </span>
+                    </button>
+                  </li>
+                );
+              }
               return (
                 <li key={item.id}>
                   <button type="button" className="filebox-card" onClick={() => setOpenId(item.id)} data-testid="filebox-card" aria-label={`No.${item.no} ${FILEBOX_STATE_LABELS[item.state]} ${summaryOf(item)}${shown.memo ? ` ${shown.memo}` : ''}${item.pages !== null && item.pages >= 2 ? ` ${item.pages} ページの PDF` : ''}を開く`}>
@@ -425,7 +519,53 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
           )}
         </>
       )}
+      {picking && (
+        <PickBar
+          chosen={chosen}
+          ledger={me.bookMode === 'ledger'}
+          onBundle={(how) => {
+            // The chosen files as this page was last read (a file changed since it was chosen goes with its new version).
+            const fresh = new Map((data?.items ?? []).map((i) => [i.id, i]));
+            setChosen((now) => now.map((c) => fresh.get(c.id) ?? c));
+            setBundle(how);
+          }}
+          onClear={() => setChosen([])}
+        />
+      )}
     </section>
+  );
+}
+
+/** The bar under the list while choosing: how many, their sum, and what to make of them. */
+function PickBar({ chosen, ledger, onBundle, onClear }: { chosen: FileboxItemView[]; ledger: boolean; onBundle: (how: BundleHow) => void; onClear: () => void }) {
+  const b = bundleFields(chosen);
+  const few = chosen.length < 2;
+  return (
+    <div className="filebox-pick-bar" role="region" aria-label="選んだ証憑" data-testid="filebox-pick-bar">
+      <p className="filebox-pick-count" aria-live="polite">
+        <strong>{chosen.length} 件</strong>を選んでいます
+        {chosen.length > 0 && (
+          <>
+            ・合計 <strong className="num">{b.amountYen !== null ? yen(b.amountYen) : '—'}</strong>
+            {b.missing > 0 && <span className="hint">（金額が未入力の {b.missing} 件を除く）</span>}
+          </>
+        )}
+      </p>
+      <div className="filebox-pick-actions">
+        {few && <span className="hint">2 件以上選んでください</span>}
+        <button type="button" disabled={few} onClick={() => onBundle('new')} data-testid="filebox-bundle-new">
+          まとめて記帳（{ledger ? '取引' : '仕訳'} 1 件）
+        </button>
+        <button type="button" className="secondary" disabled={few} onClick={() => onBundle('claim')} data-testid="filebox-bundle-claim">
+          まとめて立替として登録
+        </button>
+        {chosen.length > 0 && (
+          <button type="button" className="link-button" onClick={onClear}>
+            選択をすべて外す
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -752,86 +892,13 @@ function AttachPane({
         </button>
       </div>
       {how === 'new' ? (
-        ledger ? (
-          <NewTxEntry item={item} busy={busy} onAttach={onAttach} />
-        ) : (
-          <NewEntry item={item} busy={busy} onAttach={onAttach} />
-        )
+        <NewEntryFromFiles items={[item]} ledger={ledger} busy={busy} onAttach={onAttach} />
       ) : how === 'claim' ? (
-        <ClaimOnBehalfForm file={item} withFilebox={false} onSaved={onRecorded} />
+        <ClaimOnBehalfForm files={[item]} withFilebox={false} onSaved={onRecorded} />
       ) : (
         <Candidates item={item} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
       )}
     </div>
-  );
-}
-
-function NewEntry({ item, busy, onAttach }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void }) {
-  const loadSettings = useCallback((signal: AbortSignal) => api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal), []);
-  const settings = useLoader(loadSettings);
-  // A journal saved but not attached (the attach failed): attaching again is offered instead of a second entry.
-  const [saved, setSaved] = useState<JournalView | null>(null);
-  if (!settings.data) return <LoadStatus loader={settings} what="科目" />;
-  if (saved) {
-    return (
-      <div className="filebox-attached">
-        <p>{saved.number} を記帳しました。添付がまだです。</p>
-        <button type="button" disabled={busy} onClick={() => onAttach({ kind: 'journal', id: saved.id }, saved.number)}>
-          {saved.number} に添付する
-        </button>
-      </div>
-    );
-  }
-  const memo = item.memo || (item.kind ? FILEBOX_KIND_LABELS[item.kind] : '');
-  return (
-    <EntryForm
-      accounts={settings.data.accounts}
-      editing={null}
-      initial={{ form: 'expense', ...(item.docDate ? { date: item.docDate } : {}), ...(item.amountYen !== null ? { amountYen: item.amountYen } : {}), counterparty: item.partner, memo }}
-      heading="記帳して、この証憑を添付する"
-      submitLabel="記帳して添付"
-      onSaved={(journal) => {
-        setSaved(journal);
-        onAttach({ kind: 'journal', id: journal.id }, journal.number);
-      }}
-    />
-  );
-}
-
-/**
- * 記帳して添付 after the switch (版 '2', 2026-12-05): the same entry form as 帳簿's (TxForm), with the file's day, amount,
- * partner and memo. It said "the screen is being prepared" until then; the form had been there since #131.
- */
-function NewTxEntry({ item, busy, onAttach }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void }) {
-  const loadSettings = useCallback((signal: AbortSignal) => api<{ settings: BooksSettings; accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal), []);
-  const settings = useLoader(loadSettings);
-  // A transaction saved but not attached (the attach failed): attaching again is offered instead of a second entry.
-  const [saved, setSaved] = useState<{ id: string; number: string } | null>(null);
-  if (!settings.data) return <LoadStatus loader={settings} what="科目" />;
-  if (saved) {
-    return (
-      <div className="filebox-attached">
-        <p>{saved.number} を記帳しました。添付がまだです。</p>
-        <button type="button" disabled={busy} onClick={() => onAttach({ kind: 'tx', id: saved.id }, saved.number)}>
-          {saved.number} に添付する
-        </button>
-      </div>
-    );
-  }
-  const memo = item.memo || (item.kind ? FILEBOX_KIND_LABELS[item.kind] : '');
-  return (
-    <TxForm
-      accounts={settings.data.accounts}
-      editing={null}
-      initial={{ ...(item.docDate ? { date: item.docDate } : {}), ...(item.amountYen !== null ? { amountYen: item.amountYen } : {}), counterparty: item.partner, memo }}
-      heading="記帳して、この証憑を添付する"
-      submitLabel="記帳して添付"
-      withReceipts={false}
-      onSaved={(done) => {
-        setSaved({ id: done.tx.id, number: done.tx.number });
-        onAttach({ kind: 'tx', id: done.tx.id }, done.tx.number);
-      }}
-    />
   );
 }
 

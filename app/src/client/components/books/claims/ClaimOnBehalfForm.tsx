@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, PREAPPROVAL_ABOVE_YEN, yen, type AccountView, type ClaimView } from '../../../../shared/books';
 import type { ClaimantChoice } from '../../../../shared/books-claims';
-import { FILEBOX_KIND_LABELS, type FileboxItemView } from '../../../../shared/books-filebox';
+import type { FileboxItemView } from '../../../../shared/books-filebox';
 import { api, apiForm } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf, newClientToken, parseYen, todayInJapan } from '../common';
 import { FileboxPick } from '../filebox/FileboxPick';
+import { bundleFields, numbersOf } from '../filebox/parts';
 import { ClaimReceiptPicker } from './ClaimReceiptPicker';
 import './claim-form.css';
 
@@ -14,17 +15,18 @@ import './claim-form.css';
 // claim. Opened from 証憑 (the file shown on the left goes on the claim) or from 立替精算 (a file of 証憑 chosen, or
 // photos taken there). The member is chosen first; the fields are read off the receipt; approval is left to another
 // member with 会計の確定 (the chair's decision (a)), and the form says so before it is sent.
+// まとめて (2026-12-19): several files chosen in 証憑 go on one claim (a shopping run's receipts), the fields their sum.
 
 type Load = { claimants: ClaimantChoice[]; accounts: AccountView[] };
 
 export function ClaimOnBehalfForm({
-  file,
+  files,
   withFilebox,
   onSaved,
   onCancel,
 }: {
-  /** The file of 証憑 this claim is recorded from (opened from 証憑): it goes on the claim, and fills the fields. */
-  file: FileboxItemView | null;
+  /** The files of 証憑 this claim is recorded from (opened from 証憑, one or several): they go on the claim, and fill the fields. */
+  files: FileboxItemView[];
   /** 証憑 is switched on: a file not dealt with may be chosen here (opened from 立替精算). */
   withFilebox: boolean;
   onSaved: (claim: ClaimView, problem: string | null) => void;
@@ -42,18 +44,18 @@ export function ClaimOnBehalfForm({
   );
   const loaded = useLoader(load);
   if (!loaded.data) return <LoadStatus loader={loaded} what="委員と科目" />;
-  return <Form data={loaded.data} file={file} withFilebox={withFilebox} onSaved={onSaved} onCancel={onCancel} />;
+  return <Form data={loaded.data} files={files} withFilebox={withFilebox} onSaved={onSaved} onCancel={onCancel} />;
 }
 
-const fromFile = (f: FileboxItemView | null) => ({
-  spentOn: f?.docDate ?? null,
-  amount: f?.amountYen !== null && f?.amountYen !== undefined ? String(f.amountYen) : null,
-  payee: f?.partner || null,
-  purpose: f ? f.memo || (f.kind ? FILEBOX_KIND_LABELS[f.kind] : '') : null,
-});
+const fromFiles = (files: FileboxItemView[]) => {
+  if (files.length === 0) return { spentOn: null, amount: null, payee: null, purpose: null };
+  const b = bundleFields(files);
+  return { spentOn: b.date, amount: b.amountYen !== null ? String(b.amountYen) : null, payee: b.partner || null, purpose: b.memo };
+};
 
-function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file: FileboxItemView | null; withFilebox: boolean; onSaved: (claim: ClaimView, problem: string | null) => void; onCancel?: () => void }) {
-  const first = fromFile(file);
+function Form({ data, files, withFilebox, onSaved, onCancel }: { data: Load; files: FileboxItemView[]; withFilebox: boolean; onSaved: (claim: ClaimView, problem: string | null) => void; onCancel?: () => void }) {
+  const first = fromFiles(files);
+  const missing = files.length > 1 ? bundleFields(files).missing : 0;
   const [claimantId, setClaimantId] = useState('');
   const [spentOn, setSpentOn] = useState(first.spentOn ?? todayInJapan());
   const [amount, setAmount] = useState(first.amount ?? '');
@@ -78,8 +80,8 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
   const needsPreapproval = amountYen !== null && amountYen > PREAPPROVAL_ABOVE_YEN;
   const choices = useMemo(() => data.accounts.filter((a) => a.active && a.kind === 'expense').sort((a, b) => a.title.localeCompare(b.title, 'ja')), [data.accounts]);
   const accountNote = accountId ? (data.accounts.find((a) => a.id === accountId)?.note ?? '') : '';
-  // The file that goes on the claim: the one opened in 証憑, or the one chosen here.
-  const attached = file ?? picked;
+  // The files that go on the claim: those opened in 証憑, or the one chosen here.
+  const attached = files.length > 0 ? files : picked ? [picked] : [];
 
   const pick = (item: FileboxItemView | null) => {
     setPicked(item);
@@ -88,7 +90,7 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
       return;
     }
     // Only the fields not typed yet are filled from the file.
-    const f = fromFile(item);
+    const f = fromFiles([item]);
     const done: string[] = [];
     if (f.amount && !amount) {
       setAmount(f.amount);
@@ -134,7 +136,7 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
           clientToken: token,
           claimantId: claimant.id,
           claim,
-          ...(attached ? { filebox: { id: attached.id, expectedVersion: attached.version } } : {}),
+          ...(attached.length > 0 ? { fileboxItems: attached.map((f) => ({ id: f.id, expectedVersion: f.version })) } : {}),
           ...(spot ? { paidOnTheSpot: { paidOn, moneyAccountId: moneyId, accountId } } : {}),
         })
       ).claim;
@@ -196,10 +198,17 @@ function Form({ data, file, withFilebox, onSaved, onCancel }: { data: Load; file
         <span className="hint">ご自身の立替は、ここではなく「立替精算を申請する」から申請してください。</span>
       </label>
       {fieldError('claimantId')}
-      {file ? (
-        <p className="hint" data-testid="claim-onbehalf-file">
-          証憑 No.{file.no} をこの立替の領収書として付けます。
-        </p>
+      {files.length > 0 ? (
+        <>
+          <p className="hint" data-testid="claim-onbehalf-file">
+            {files.length === 1 ? `証憑 No.${files[0]!.no} をこの立替の領収書として付けます。` : `証憑 ${numbersOf(files)}（${files.length} 件）を、まとめてこの立替の領収書として付けます。金額は合計です。`}
+          </p>
+          {missing > 0 && (
+            <p className="status warning" data-testid="claim-onbehalf-missing">
+              金額が入っていない証憑が {missing} 件あります（合計に入っていません）。金額を確かめて直してください。
+            </p>
+          )}
+        </>
       ) : (
         <>
           {withFilebox && <FileboxPick picked={picked} onPick={pick} filled={filled} />}

@@ -20,8 +20,11 @@ export const BOOKS_LIMITS = {
   amountMax: 999_999_999,
   /** Lines of one journal (弥生 takes at most 100 lines a journal). */
   journalLines: 100,
-  /** Receipts on one claim or one journal. */
-  receipts: 5,
+  /**
+   * Receipts on one claim, journal or transaction. 20 since 2026-12-19 (5 before): a shopping run's receipts go on one
+   * entry, as they did in 弥生 (新歓費用 15,740円 = 5 receipts), and a run for food may bring more (the chair: "その案で作る").
+   */
+  receipts: 20,
   receiptBytes: 10 * 1024 * 1024,
   receiptName: 120,
   /** Rows of one 弥生 file (弥生会計 Next takes at most 5,000 lines a file). */

@@ -28,7 +28,7 @@ import { claimNumber, claimsStore } from '../claims/store.js';
 import { journalViews } from '../views.js';
 import { registerFileboxIngestRoutes } from './ingest-routes.js';
 import { fileboxPdfPages, FileboxPdfError, openFileboxPdf } from './pdf.js';
-import { fileboxStore, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
+import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
 // (FILEBOX_FEATURE, off by default: 404).
@@ -59,8 +59,14 @@ const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; messag
   split_whole: { code: 'conflict', message: 'ページで分けた元の PDF は帳簿に付けられません。分けてできた証憑を付けてください。' },
 };
 
-/** A refusal of the box's store as the API answers it (claims/on-behalf.ts records a claim with its file). */
-export const fileboxRefusal = (reason: FileboxRefusal): DomainError => new DomainError(REFUSALS[reason].code, REFUSALS[reason].message);
+/**
+ * A refusal of the box's store as the API answers it (claims/on-behalf.ts records a claim with its files). One of several
+ * files attached at once says which file it is about.
+ */
+export const fileboxRefusal = (err: FileboxRefused): DomainError => {
+  const r = REFUSALS[err.reason];
+  return new DomainError(r.code, err instanceof FileboxManyRefused && err.no !== null ? `証憑 No.${err.no}：${r.message}` : r.message);
+};
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
 const fileboxParams = z.strictObject({ fileboxId: z.string().regex(FILEBOX_ID) });
@@ -128,7 +134,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     try {
       return ctx.checked(fn);
     } catch (err) {
-      if (err instanceof FileboxRefused) throw new DomainError(REFUSALS[err.reason].code, REFUSALS[err.reason].message);
+      if (err instanceof FileboxRefused) throw fileboxRefusal(err);
       throw err;
     }
   };
@@ -512,6 +518,30 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     if (!saved) throw notFound();
     ctx.changed();
     return { item: view(saved, user) };
+  });
+
+  /**
+   * まとめて記帳 (2026-12-19): several files of 証憑 on one journal, transaction or claim, all or none (a shopping run's
+   * receipts as one entry, as in 弥生). Each file with the version the screen read; the same request sent again changes
+   * nothing. Refused as a whole, naming the file, when one cannot go on.
+   */
+  app.post('/api/books/filebox/attach-many', async (request) => {
+    const user = editor(request);
+    const body = deps.parse(
+      z.strictObject({
+        items: z
+          .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: version }))
+          .min(1)
+          .max(BOOKS_LIMITS.receipts)
+          .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。'),
+        target,
+      }),
+      request.body,
+    );
+    const saved = refusing(() => files.attachMany(body.items, body.target as FileboxTarget, user.id, deps.clock()));
+    if (!saved) throw notFound();
+    ctx.changed();
+    return { items: saved.map((row) => view(row, user)) };
   });
 
   app.post('/api/books/filebox/:fileboxId/detach', async (request) => {

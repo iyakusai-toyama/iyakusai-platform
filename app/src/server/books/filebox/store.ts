@@ -27,6 +27,16 @@ export class FileboxRefused extends Error {
   }
 }
 
+/** A refusal while attaching several files at once, with the No. of the file it is about. */
+export class FileboxManyRefused extends FileboxRefused {
+  constructor(
+    reason: FileboxRefusal,
+    readonly no: number | null,
+  ) {
+    super(reason);
+  }
+}
+
 export interface FileboxRow {
   id: string;
   no: number;
@@ -377,6 +387,31 @@ export class FileboxStore {
     this.touch(id, actor, now);
     this.books.addHistory('box', id, actor, now, 'filebox_attached', { number });
     return this.item(id);
+  }
+
+  /**
+   * まとめて記帳 (2026-12-19): several files on one journal, transaction or claim, all or none, in a transaction the
+   * caller holds. A refusal names the file it is about (FileboxManyRefused); a file not there answers null.
+   */
+  attachManyIn(items: { id: string; expectedVersion: number }[], target: FileboxTarget, actor: string, now: string): FileboxRow[] | null {
+    const out: FileboxRow[] = [];
+    for (const it of items) {
+      let row: FileboxRow | null;
+      try {
+        row = this.attachIn(it.id, it.expectedVersion, target, actor, now);
+      } catch (err) {
+        if (err instanceof FileboxRefused) throw new FileboxManyRefused(err.reason, this.item(it.id)?.no ?? null);
+        throw err;
+      }
+      if (!row) return null;
+      out.push(row);
+    }
+    return out;
+  }
+
+  /** attachManyIn in a transaction of its own. */
+  attachMany(items: { id: string; expectedVersion: number }[], target: FileboxTarget, actor: string, now: string): FileboxRow[] | null {
+    return this.books.tx(() => this.attachManyIn(items, target, actor, now));
   }
 
   /** The files of the box attached to a journal, a transaction or a claim (the receipts that came from the box). */
