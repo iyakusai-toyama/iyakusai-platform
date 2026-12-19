@@ -409,6 +409,30 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
     expect(fileboxStore(books).item(open[0]!.id)!.state).toBe('open');
   });
 
+  it('offers the entries of the chosen files’ sum for 既存にまとめて添付, full when there is no room for all of them', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items.filter((i) => i.amountYen !== null);
+    expect(open.length).toBeGreaterThanOrEqual(2);
+    const two = open.slice(0, 2);
+    const sum = two[0]!.amountYen! + two[1]!.amountYen!;
+    const tx = txFor(sum);
+    const ids = two.map((i) => i.id).join(',');
+    const c = (await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).json as FileboxCandidates;
+    expect(c.basis).toBe('amount');
+    expect(c.candidates[0]).toMatchObject({ kind: 'tx', id: tx.id, amountYen: sum, receipts: 0, full: false });
+    // Room for one more only: full for two.
+    for (let i = 0; i < BOOKS_LIMITS.receipts - 1; i += 1) books.addReceipt('tx', tx.id, { name: `${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, BOOKS_LIMITS.receipts, EDITOR_C, T0);
+    const after = (await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).json as FileboxCandidates;
+    expect(after.candidates[0]).toMatchObject({ id: tx.id, full: true });
+    expect(((await call(EDITOR_C, 'GET', `/api/books/filebox/${two[0]!.id}/candidates`)).json as FileboxCandidates).candidates.find((x) => x.id === tx.id)?.full ?? false).toBe(false);
+    // A search, a file not there, and who may ask.
+    expect(((await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}&q=${encodeURIComponent(tx.number)}`)).json as FileboxCandidates).basis).toBe('query');
+    expect((await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=fb_0000000000000000`)).status).toBe(404);
+    expect((await call(EDITOR_C, 'GET', '/api/books/filebox/bundle-candidates?ids=')).status).toBe(400);
+    expect((await call(VIEWER_B, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).status).toBe(403);
+  });
+
   it('is for 会計の確定 only, and refuses the same file twice or too many', async () => {
     on();
     setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });

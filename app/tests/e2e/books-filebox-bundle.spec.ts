@@ -124,6 +124,27 @@ test('まとめて立替として登録: several receipts become one claim of th
   expect(on.every((a) => a?.kind === 'claim' && a.id === on[0]!.id)).toBe(true);
 });
 
+test('既存にまとめて添付: the chosen receipts go on a claim already filed without them', async ({ page, playwright, baseURL }) => {
+  const amounts = [2_000 + (Date.now() % 500), 3_000 + (Date.now() % 700)];
+  const { api, files } = await putFiles(playwright, baseURL!, amounts);
+  // 閲覧担当B's claim of the sum, filed without its receipts.
+  const purpose = `e2e ${RUN} レシートの無い申請`;
+  const member = await as(playwright, baseURL!, 'u-viewer-b');
+  const filed = await member.post('/api/books/claims', { data: { clientToken: `e2e-bundle-${RUN}`, claim: { spentOn: '2026-07-20', amountYen: amounts[0]! + amounts[1]!, payee: '合成スーパー', purpose, department: '', accountId: null, preapproval: '' } } });
+  expect(filed.ok(), await filed.text()).toBe(true);
+  const claim = (await filed.json()).claim as { id: string; number: string };
+  await member.dispose();
+
+  await choose(page, files);
+  await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-existing').click();
+  const bundle = page.getByTestId('filebox-bundle');
+  await expect(bundle.getByText('合計と同じ金額')).toBeVisible();
+  await bundle.getByRole('button', { name: `${claim.number} にまとめて 2 件を添付` }).click();
+  await expect(page.getByRole('status').filter({ hasText: `（2 件）を ${claim.number} に添付しました` })).toBeVisible();
+  const on = await Promise.all(files.map((f) => attachedTo(api, f)));
+  expect(on.every((a) => a?.kind === 'claim' && a.id === claim.id)).toBe(true);
+});
+
 test.describe('after the switch (版 2, the ledger demo)', () => {
   test.use({ server: 'ledger' });
 
