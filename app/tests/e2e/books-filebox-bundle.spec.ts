@@ -79,33 +79,29 @@ test('まとめて記帳: several receipts become one journal with every file on
   expect(on.every((a) => a?.kind === 'journal' && a.id === on[0]!.id)).toBe(true);
 });
 
-test('an attach refused after the journal is made: the journal is kept and the files go on it, not on a second one', async ({ page, playwright, baseURL }) => {
+test('a file changed meanwhile: nothing is made, and once read again the journal is made with every file', async ({ page, playwright, baseURL }) => {
   const { api, files } = await putFiles(playwright, baseURL!, [310, 320]);
   await choose(page, files);
-  // The first attach is refused (as when someone changed a file meanwhile); the next one goes through.
-  let refused = false;
-  await page.route('**/api/books/filebox/attach-many', async (route) => {
-    if (refused) return route.continue();
-    refused = true;
-    await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: '合成の拒否' } }) });
-  });
   await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-new').click();
   const bundle = page.getByTestId('filebox-bundle');
   await bundle.getByTestId('entry-money').selectOption({ label: '普通預金' });
   await bundle.getByTestId('entry-account').selectOption({ label: '消耗品費' });
+  // Someone writes in the second file meanwhile.
+  const now = (await (await api.get(`/api/books/filebox/${files[1]!.id}?state=all`)).json()).item as { version: number };
+  expect((await api.put(`/api/books/filebox/${files[1]!.id}`, { data: { expectedVersion: now.version, fields: { kind: 'receipt', docDate: '2026-07-20', amountYen: 320, partner: '合成スーパー', memo: `書き換えた ${RUN}` } } })).ok()).toBe(true);
+  const madeOf = async () => ((await (await api.get(`/api/books/journals?fiscalYear=2026&q=${encodeURIComponent(`まとめの証憑 ${RUN}`)}`)).json()) as { total: number }).total;
+  const journalsBefore = await madeOf();
   await bundle.getByTestId('entry-submit').click();
-  const unfinished = bundle.getByTestId('filebox-bundle-unfinished');
-  await expect(unfinished).toContainText('は記帳してあります');
-  const number = (await unfinished.locator('strong').textContent())!;
-  // Back to the list and in again: still offered to attach to that journal, no form for a second one.
-  await page.getByTestId('filebox-bundle-back').click();
-  await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-new').click();
-  await expect(page.getByTestId('filebox-bundle-unfinished')).toContainText(number);
-  await expect(page.getByTestId('entry-submit')).toHaveCount(0);
-  await page.getByTestId('filebox-bundle-retry').click();
-  await expect(page.getByRole('status').filter({ hasText: `（2 件）を ${number} に添付しました` })).toBeVisible();
+  await expect(bundle.getByRole('alert')).toContainText('ほかの人がこの証憑を先に変えました');
+  expect(await madeOf()).toBe(journalsBefore);
+  expect((await attachedTo(api, files[0]!)) ?? null).toBeNull();
+  // Read again: what was typed stays, and the journal is made with both files.
+  await bundle.getByTestId('filebox-bundle-reread').click();
+  await expect(bundle.getByText(`書き換えた ${RUN}`)).toBeVisible();
+  await bundle.getByTestId('entry-submit').click();
+  await expect(page.getByRole('status').filter({ hasText: '（2 件）を J-' })).toBeVisible();
   const on = await Promise.all(files.map((f) => attachedTo(api, f)));
-  expect(on.every((a) => a?.number === number)).toBe(true);
+  expect(on.every((x) => x?.kind === 'journal' && x.id === on[0]!.id)).toBe(true);
 });
 
 test('まとめて立替として登録: several receipts become one claim of the member who spent', async ({ page, playwright, baseURL }) => {

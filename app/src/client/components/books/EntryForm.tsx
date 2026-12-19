@@ -55,6 +55,7 @@ export function EntryForm({
   submitLabel,
   withReceipts = false,
   filebox = false,
+  attachFiles,
 }: {
   accounts: AccountView[];
   editing: JournalView | null;
@@ -68,6 +69,8 @@ export function EntryForm({
   withReceipts?: boolean;
   /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). With withReceipts only. */
   filebox?: boolean;
+  /** Files of 証憑 that go on the new journal in the same request (証憑's 記帳して添付, 2026-12-19): all or nothing. */
+  attachFiles?: { id: string; expectedVersion: number }[];
 }) {
   const start: Partial<EntryInput> | null = editing?.entry ?? initial ?? null;
   const [form, setForm] = useState<Form>(start?.form ?? 'expense');
@@ -147,7 +150,7 @@ export function EntryForm({
     try {
       const res = editing
         ? await api<{ journal: JournalView }>('PUT', `/api/books/journals/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, entry })
-        : await api<{ journal: JournalView }>('POST', '/api/books/journals', { clientToken: token, entry });
+        : await api<{ journal: JournalView }>('POST', '/api/books/journals', { clientToken: token, entry, ...(attachFiles && attachFiles.length > 0 ? { filebox: attachFiles } : {}) });
       setToken(newClientToken());
       if (!takesFiles || (files.length === 0 && !picked)) {
         onSaved(res.journal);

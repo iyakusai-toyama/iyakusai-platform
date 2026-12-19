@@ -23,7 +23,7 @@ import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
 import { bundleFields, fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
 import { Candidates } from './Candidates';
-import { FileboxBundle, type BundleHow, type Unfinished } from './FileboxBundle';
+import { FileboxBundle, type BundleHow } from './FileboxBundle';
 import { NewEntryFromFiles } from './NewEntryFromFiles';
 import { SplitPane } from './SplitPane';
 
@@ -191,8 +191,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<FileboxItemView[]>([]);
   const [bundle, setBundle] = useState<BundleHow | null>(null);
-  // An entry made from the chosen files whose attach was refused: offered again instead of a second entry.
-  const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reload = useCallback(() => {
     setRefresh((n) => n + 1);
@@ -218,7 +216,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const stopPicking = () => {
     setPicking(false);
     setChosen([]);
-    setUnfinished(null);
   };
   const choose = (f: FileboxFilter) => {
     setFilter(f);
@@ -241,8 +238,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
         items={chosen}
         start={bundle}
         me={me}
-        unfinished={unfinished}
-        onUnfinished={setUnfinished}
         onBack={() => {
           setBundle(null);
           reload();
@@ -550,6 +545,11 @@ function PickBar({ chosen, ledger, onBundle, onClear }: { chosen: FileboxItemVie
             {b.missing > 0 && <span className="hint">（金額が未入力の {b.missing} 件を除く）</span>}
           </>
         )}
+        {chosen.length > 0 && (
+          <button type="button" className="link-button filebox-pick-clear" onClick={onClear}>
+            選択をすべて外す
+          </button>
+        )}
       </p>
       <div className="filebox-pick-actions">
         {few && <span className="hint">2 件以上選んでください</span>}
@@ -562,11 +562,6 @@ function PickBar({ chosen, ledger, onBundle, onClear }: { chosen: FileboxItemVie
         <button type="button" className="secondary" disabled={few} onClick={() => onBundle('existing')} data-testid="filebox-bundle-existing">
           既存にまとめて添付
         </button>
-        {chosen.length > 0 && (
-          <button type="button" className="link-button" onClick={onClear}>
-            選択をすべて外す
-          </button>
-        )}
       </div>
     </div>
   );
@@ -814,6 +809,11 @@ function FileboxDetail({
                   item={item}
                   busy={busy}
                   onAttach={attach}
+                  onMade={(number) => {
+                    // Made with the file on it (one request, 2026-12-19).
+                    onChanged();
+                    moveOn(`No.${item.no} を ${number} として記帳し、添付しました。`);
+                  }}
                   ledger={me.bookMode === 'ledger'}
                   onRecorded={(claim, problem) => {
                     onChanged();
@@ -870,12 +870,15 @@ function AttachPane({
   item,
   busy,
   onAttach,
+  onMade,
   ledger,
   onRecorded,
 }: {
   item: FileboxItemView;
   busy: boolean;
   onAttach: (target: FileboxTarget, number: string) => void;
+  /** 記帳して添付: the journal or transaction made with the file on it. */
+  onMade: (number: string) => void;
   ledger: boolean;
   onRecorded: (claim: ClaimView, problem: string | null) => void;
 }) {
@@ -895,7 +898,7 @@ function AttachPane({
         </button>
       </div>
       {how === 'new' ? (
-        <NewEntryFromFiles items={[item]} ledger={ledger} busy={busy} onAttach={onAttach} />
+        <NewEntryFromFiles items={[item]} ledger={ledger} onSaved={onMade} />
       ) : how === 'claim' ? (
         <ClaimOnBehalfForm files={[item]} withFilebox={false} onSaved={onRecorded} />
       ) : (

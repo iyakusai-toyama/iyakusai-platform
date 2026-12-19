@@ -69,6 +69,27 @@ export const fileboxRefusal = (err: FileboxRefused): DomainError => {
 };
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
+
+/** Files of 証憑 sent with what they go on (each with the version the screen read): 1 to the most receipts, each once. */
+export const fileboxRefs = z
+  .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) }))
+  .min(1)
+  .max(BOOKS_LIMITS.receipts)
+  .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。');
+
+/**
+ * 記帳して添付 in one request (2026-12-19): files of 証憑 onto the journal or transaction just made, inside the
+ * caller's transaction, so that a refusal (answered as the API answers it) leaves nothing made.
+ */
+export function attachMadeIn(ctx: BooksRouteContext, items: { id: string; expectedVersion: number }[], target: FileboxTarget, actor: string, now: string): void {
+  ctx.requireFeature(FILEBOX_FEATURE);
+  try {
+    if (!fileboxStore(ctx.store).attachManyIn(items, target, actor, now)) throw notFound();
+  } catch (err) {
+    if (err instanceof FileboxRefused) throw fileboxRefusal(err);
+    throw err;
+  }
+}
 const fileboxParams = z.strictObject({ fileboxId: z.string().regex(FILEBOX_ID) });
 const version = z.number().int().min(1);
 const filterQuery = z.enum(['all', ...FILEBOX_STATES]).default('open');
@@ -559,11 +580,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = editor(request);
     const body = deps.parse(
       z.strictObject({
-        items: z
-          .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: version }))
-          .min(1)
-          .max(BOOKS_LIMITS.receipts)
-          .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。'),
+        items: fileboxRefs,
         target,
       }),
       request.body,
