@@ -174,5 +174,10 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(page.getByTestId('filebox-bundle')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/bundle-screen-375.png`, fullPage: true });
+    // 既存にまとめて添付: the candidates fit too.
+    await page.getByTestId('filebox-bundle-how-existing').click();
+    await expect(page.getByTestId('filebox-candidate-query')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.E2E_SHOTS) await page.getByTestId('filebox-bundle').screenshot({ path: `${process.env.E2E_SHOTS}/bundle-existing-375.png` });
   });
 });

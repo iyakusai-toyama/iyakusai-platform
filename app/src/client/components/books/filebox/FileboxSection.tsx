@@ -238,7 +238,9 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
         items={chosen}
         start={bundle}
         me={me}
-        onBack={() => {
+        onBack={(files) => {
+          // A file attached elsewhere or set aside meanwhile is no longer listed here: it leaves the choice.
+          setChosen(files.filter((f) => f.state === 'open'));
           setBundle(null);
           reload();
         }}

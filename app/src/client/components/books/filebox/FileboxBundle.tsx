@@ -29,7 +29,8 @@ export function FileboxBundle({
   items: FileboxItemView[];
   start: BundleHow;
   me: BooksMe;
-  onBack: () => void;
+  /** Back to the list, with the files as last read (those no longer 未処理 leave the choice there). */
+  onBack: (files: FileboxItemView[]) => void;
   /** Done: back to the list with what was done. */
   onDone: (message: string) => void;
 }) {
@@ -72,7 +73,7 @@ export function FileboxBundle({
   return (
     <section className="filebox-detail filebox-bundle" aria-labelledby="filebox-bundle-title" data-testid="filebox-bundle">
       <div className="filebox-detail-bar">
-        <button type="button" className="secondary" disabled={busy} onClick={onBack} data-testid="filebox-bundle-back">
+        <button type="button" className="secondary" disabled={busy} onClick={() => onBack(current)} data-testid="filebox-bundle-back">
           ← 一覧（選び直す）
         </button>
         <h2 id="filebox-bundle-title">選んだ証憑 {items.length} 件をまとめる</h2>
@@ -90,7 +91,7 @@ export function FileboxBundle({
           )}
           {taken.length > 0 && (
             <p className="status warning" data-testid="filebox-bundle-taken">
-              {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、対象外になった）。一覧に戻って選択から外してください。
+              {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、対象外になった）。［← 一覧］に戻ると選択から外れます。
             </p>
           )}
           <ul className="filebox-bundle-list">
