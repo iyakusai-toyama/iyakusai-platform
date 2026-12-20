@@ -16,8 +16,10 @@ import {
   type OpenItemLine,
   type OpeningView,
   type PrepaidLine,
+  type ReportDepartmentRow,
   type ReportMonthRow,
 } from '../../../shared/books-ledger-reports.js';
+import { compareDepartments } from '../../../shared/departments.js';
 import { stateOf } from '../../payments/store.js';
 import type { BooksRouteContext } from '../context.js';
 import { reportMonths } from '../ledger/financial.js';
@@ -28,6 +30,7 @@ import {
   bookMode,
   cashbook,
   categoryTotals,
+  departmentTotals,
   LedgerRefused,
   LedgerStore,
   moneyBalances,
@@ -52,6 +55,8 @@ import { closedItems, itemNow } from './item-routes.js';
 // 2026-12-20 (記帳テスト K7・N9): 未収・未払 also lists 請求管理's invoices not paid yet (the single-entry book takes an
 // invoice in when it is paid: not counted in 未収 nor in 貸借対照表), and 残高と予算 the year's 収入・支出 of each month
 // (surplus of the month, as 財務レポート counts its months).
+// 2026-12-20 (記帳テスト C-5): 残高と予算 also gives the year's 収入・支出 of each 部局 (departmentTotals, as 財務レポート's
+// 部局ごとの収支 counts them): 「今年度の広報課の支出は」 was read off 帳簿 narrowed by 部局 (transactions only, by 日付).
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const fiscalYear = z.coerce.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax);
@@ -130,6 +135,16 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     return { fiscalYear: year, today, rows, totalYen: rows.reduce((s, i) => s + i.openYen, 0), otherYears };
   };
 
+  /**
+   * The year's 収入・支出 of each 部局 (by 発生日, with what is still owed: surplus's figures split by the 部局 of each
+   * transaction and item), in the committee's order, those without one last; a 部局 whose figures are all 0 is left out.
+   */
+  const departmentsOf = (ledger: LedgerStore, year: number): ReportDepartmentRow[] =>
+    departmentTotals(ledger, year)
+      .filter((d) => d.incomeYen !== 0 || d.expenseYen !== 0)
+      .map((d) => ({ department: d.department, incomeYen: d.incomeYen + 0, expenseYen: d.expenseYen + 0, surplusYen: d.incomeYen - d.expenseYen + 0 }))
+      .sort((x, y) => Number(x.department === '') - Number(y.department === '') || compareDepartments(x.department, y.department));
+
   const changeView = (r: RevisionRow, text: string): LedgerChangeView => ({ at: r.at, actorName: ctx.nameOf(r.actorId), text, reason: r.reason });
 
   const openingText = (r: RevisionRow): string => {
@@ -196,6 +211,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         budgetLines: ctx.store.budget(year).map((l) => ({ accountName: l.account_name, amountYen: l.amount_yen })),
         budgetNames: names,
         months: monthsOf(ledger, year, from, to),
+        departments: departmentsOf(ledger, year),
       };
     });
   });

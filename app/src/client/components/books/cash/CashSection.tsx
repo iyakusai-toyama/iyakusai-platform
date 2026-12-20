@@ -5,6 +5,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import type { BooksSection } from '../BooksView';
+import { openClaimsWith } from '../claims/claimsHandoff';
 import { openLedgerWith } from '../ledger/ledgerHandoff';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashCount } from './CashCount';
@@ -14,6 +15,8 @@ import './cash.css';
 // 現金（金庫）(v2 独立画面, 2026-12-18):
 // - 口座タブから独立し、金庫の出し入れ・2人目確認・金種実査に純化。
 // - 「現金の設定」は「会計設定 › 記帳・照合ルール」へ移管したため、画面内は 2 タブ（出し入れ / 金種実査）。
+// - 2026-12-20（記帳テスト B-4）：出し入れのフォームに、手渡しのレシートをその場で現金で返したときは立替精算の［代わりに登録］
+//   から記録する案内（押すと、その場で返金した を選んだ形で開く）。
 
 const VIEWS = [
   { key: 'entries', label: '出し入れ' },
@@ -115,7 +118,21 @@ export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year:
         ))}
       </nav>
       <LoadStatus loader={loader} what="現金" />
-      {screen && current === 'entries' && <CashEntries key={`${year}-${screen.settings.version}`} screen={screen} onChanged={changed} />}
+      {screen && current === 'entries' && (
+        <CashEntries
+          key={`${year}-${screen.settings.version}`}
+          screen={screen}
+          onChanged={changed}
+          onClaimOnTheSpot={
+            onSection
+              ? () => {
+                  openClaimsWith({ onBehalf: true, spot: true });
+                  onSection('claims');
+                }
+              : undefined
+          }
+        />
+      )}
       {screen && current === 'count' && <CashCount key={year} screen={screen} onChanged={changed} />}
     </section>
   );

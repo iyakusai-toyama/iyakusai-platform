@@ -15,6 +15,8 @@ import type { BooksSection } from '../BooksView';
 // (数え方の定義). The accounting section's editor sets the budget here (the same budget as before the switch).
 // Under the year's 収支, its months (2026-12-20, 記帳テスト N9: a table of the months rather than a month to pick, so the
 // question of one month and the run of the year are both read at once).
+// Then the year's 収支 of each 部局 (2026-12-20, 記帳テスト C-5: 「今年度の広報課の支出は」 was read off 帳簿 narrowed by
+// 部局): counted as the year's 収支, a 部局's name opening 帳簿 narrowed to it (部局なし: to those without one).
 
 export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection: (section: BooksSection) => void }) {
   const [asOf, setAsOf] = useState<string | null>(null);
@@ -103,6 +105,8 @@ export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe
             <p className="ledger-rep-note">発生日がこの年度の取引と、発生日がこの年度でまだ入金・返金されていない未収・未払を足しています（取り消した取引は数えません）。</p>
             <MonthTable report={r} />
           </section>
+
+          <DepartmentTable report={r} onSection={onSection} />
 
           <section className="books-report" aria-labelledby="rep-budget-head">
             <div className="books-report-head">
@@ -280,6 +284,64 @@ function MonthTable({ report: r }: { report: LedgerReport }) {
       </table>
       <p className="ledger-rep-note">月は発生日で分けています（財務レポートの月別と同じ数え方）。帳簿の「ほかの条件」の期間は日付（お金が動いた日）で絞るため、合計が違うことがあります。</p>
     </>
+  );
+}
+
+/**
+ * The year's 収入・支出 of each 部局 (2026-12-20, C-5), in the committee's order, 部局なし last (shown with 0 too, so that
+ * "every transaction has its 部局" is read as well), the year's 収支 in the foot (the rows add up to it).
+ */
+function DepartmentTable({ report: r, onSection }: { report: LedgerReport; onSection: (section: BooksSection) => void }) {
+  const none = r.departments.find((d) => d.department === '') ?? { department: '', incomeYen: 0, expenseYen: 0, surplusYen: 0 };
+  const named = r.departments.filter((d) => d.department !== '');
+  return (
+    <section className="books-report" aria-labelledby="rep-departments-head">
+      <h3 id="rep-departments-head">{`${r.fiscalYear}年度の部局ごとの収支`}</h3>
+      {named.length === 0 && none.incomeYen === 0 && none.expenseYen === 0 ? (
+        <p className="hint">{`${r.fiscalYear}年度の収入・支出はまだありません。`}</p>
+      ) : (
+        <table className="books-table ledger-rep-stack ledger-rep-cols" data-testid="ledger-rep-departments">
+          <caption className="sr-only">{`${r.fiscalYear}年度の部局ごとの収入・支出`}</caption>
+          <thead>
+            <tr>
+              <th scope="col">部局</th>
+              <th scope="col" className="num">
+                収入
+              </th>
+              <th scope="col" className="num">
+                支出
+              </th>
+              <th scope="col" className="num">
+                収支差
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...named, none].map((d) => (
+              <tr key={d.department === '' ? ' none' : d.department} data-testid="ledger-rep-department" data-department={d.department}>
+                <th scope="row">
+                  <ToLedger onSection={onSection} filter={d.department === '' ? { noDepartment: true } : { department: d.department }} what={d.department === '' ? '部局なし' : d.department} />
+                </th>
+                <Num label="収入">{money(d.incomeYen)}</Num>
+                <Num label="支出">{money(d.expenseYen)}</Num>
+                <Num label="収支差">{money(d.surplusYen)}</Num>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">合計</th>
+              <Num label="収入">{money(r.surplus.incomeYen)}</Num>
+              <Num label="支出">{money(r.surplus.expenseYen)}</Num>
+              <Num label="収支差">{money(r.surplus.surplusYen)}</Num>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+      <p className="ledger-rep-note" data-testid="ledger-rep-departments-note">
+        発生日で数えています（まだ入金・返金されていない未収・未払も入れた、予算と実績・月ごとの収支と同じ数え方）。部局の名前を押すと、その部局の取引を帳簿で開きます（帳簿には未収・未払の項目が出ず、付け替えも合計に入らないので、合計が違うことがあります）。
+      </p>
+    </section>
   );
 }
 

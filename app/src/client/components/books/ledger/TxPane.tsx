@@ -7,6 +7,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import type { BooksSection } from '../booksSections';
 import { Facts, failureOf, Receipts } from '../common';
+import { UpcomingBadge } from './TxTable';
 import { accountsLine, categoriesLine, txAmount } from './txText';
 
 // One transaction of the single-entry book (版 '2', 担当 P1-4): what it is, the item it paid (未収・未払) and its
@@ -337,7 +338,8 @@ export function TxPane({
         items={[
           ['番号', t.number],
           ['区分', t.kindLabel],
-          ['日付', t.date],
+          // 未払・未収 (2026-12-20, B-6): the server says whether its money moves after today.
+          ['日付', t.upcoming ? <span>{t.date} <UpcomingBadge t={t} /></span> : t.date],
           ['発生日', t.accrualDate !== t.date ? `${t.accrualDate}（${t.fiscalYear}年度）` : null],
           ['金額', <span className="pay-amount">{txAmount(t)}</span>],
           [t.kind === 'move' ? '口座（元 → 先）' : '口座', accountsLine(t)],

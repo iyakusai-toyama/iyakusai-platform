@@ -11,6 +11,8 @@ import { CashStateBadge, FieldName, ReasonAction, signedCash, WitnessSelect } fr
 // N8 (2026-12-20): with 預り金・仮受金 chosen as the 科目, the kinds read 預かる（入金）・返す（出金）, with 仮払金
 // 渡す（出金）・戻る（入金） (no 収入・支出: the money is not the committee's). 預かっているお金 lists what is held by
 // 相手先, with 返す filling the form in. N4 (2026-12-20): after a movement is put in, only the day and the kind stay.
+// B-4 (2026-12-20): a receipt handed over and paid back in cash on the spot was put in here first, where neither the
+// receipt nor the member is kept: the form says it is 立替精算's 代わりに登録 (the line opens it).
 
 const KINDS: CashEntryKind[] = ['expense', 'income', 'move'];
 /** The kind's word on the safe's side, and the book's word under it (two lines on purpose: a phone's third of the width). */
@@ -42,7 +44,16 @@ export function cashDirection(e: Pick<CashEntryView, 'kind' | 'accountId' | 'toA
   return from && to ? 0 : to ? 1 : -1;
 }
 
-export function CashEntries({ screen, onChanged }: { screen: CashScreen; onChanged: () => void }) {
+export function CashEntries({
+  screen,
+  onChanged,
+  onClaimOnTheSpot,
+}: {
+  screen: CashScreen;
+  onChanged: () => void;
+  /** Opens 立替精算's 代わりに登録 with その場で返金した chosen (B-4). */
+  onClaimOnTheSpot?: () => void;
+}) {
   const [shown, setShown] = useState(50);
   // 返す from 預かっているお金: the form starts again with these (a new key).
   const [prefill, setPrefill] = useState<{ n: number; values: EntryPrefill } | null>(null);
@@ -64,7 +75,7 @@ export function CashEntries({ screen, onChanged }: { screen: CashScreen; onChang
         </section>
       )}
       {screen.me.canEdit ? (
-        <EntryForm key={prefill?.n ?? 0} screen={screen} initial={prefill?.values ?? null} onSaved={onChanged} />
+        <EntryForm key={prefill?.n ?? 0} screen={screen} initial={prefill?.values ?? null} onSaved={onChanged} onClaimOnTheSpot={onClaimOnTheSpot} />
       ) : (
         <p className="hint">現金の出し入れを登録するには「会計の確定」の権限が要ります。立ち会った人として選ばれたら、上の「確認待ち」で確認できます。</p>
       )}
@@ -202,7 +213,7 @@ function HeldList({ screen, onReturn }: { screen: CashScreen; onReturn: (values:
   );
 }
 
-function EntryForm({ screen, initial, onSaved }: { screen: CashScreen; initial: EntryPrefill | null; onSaved: () => void }) {
+function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: CashScreen; initial: EntryPrefill | null; onSaved: () => void; onClaimOnTheSpot?: () => void }) {
   const usable = screen.cashAccounts.filter((a) => a.active);
   const firstCash = usable[0]?.accountId ?? '';
   const otherMoney = screen.moneyAccounts.find((a) => a.accountId !== firstCash)?.accountId ?? '';
@@ -289,6 +300,13 @@ function EntryForm({ screen, initial, onSaved }: { screen: CashScreen; initial: 
   return (
     <form className="pay-form cash-form" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="cash-form-head" data-testid="cash-form">
       <h3 id="cash-form-head">出し入れを登録する</h3>
+      {onClaimOnTheSpot && (
+        <p className="cash-claim-hint">
+          <button type="button" className="link-button pay-link" onClick={onClaimOnTheSpot} data-testid="cash-claim-hint">
+            立替のレシートを受け取ってその場で現金で返したときは、立替精算の［代わりに登録］から記録します（領収書と返した記録が残ります）›
+          </button>
+        </p>
+      )}
       <fieldset className="cash-kinds">
         <legend>区分</legend>
         {KINDS.map((k) => (

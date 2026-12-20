@@ -101,3 +101,7 @@
   /* The check is the one action of a waiting row: the whole width. 差し戻す・取り消す keep their own width. */
   .cash-row-actions > .cash-confirm-button { flex: 1 1 100%; }
 }
+
+/* 立替精算の［代わりに登録］への案内 (2026-12-20, 記帳テスト B-4): one line under the form's title, wrapping on a phone. */
+.cash-claim-hint { margin: -4px 0 0; }
+.cash-claim-hint .link-button.pay-link { text-align: left; overflow-wrap: anywhere; font-size: 14px; }

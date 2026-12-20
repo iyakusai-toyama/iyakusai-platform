@@ -35,8 +35,8 @@ const DOC_CARDS: readonly { key: DocKey; group: 'exec' | 'audit'; label: string;
 ];
 
 const REPORT_HELP = [
-  '日常の残高・予算チェックは「予算と実績」、未回収・未払の確認は「未収・未払」で行います。',
-  '科目名や口座名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
+  '日常の残高・予算チェックは「予算と実績」（月ごと・部局ごとの収支もここ）、未回収・未払の確認は「未収・未払」で行います。',
+  '科目名・口座名・部局名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
   '役員会や監査に出す印刷物・CSV は「書類・帳票出力」から用途別に選んで開きます。',
 ];
 
@@ -84,7 +84,7 @@ export function LedgerReportSection({
 
   return (
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
-      <BooksPageHeader title="分析・レポート" purpose="予算の進み具合の確認と、役員会・監査向け書類の出力を行います" help={REPORT_HELP} />
+      <BooksPageHeader title="分析・レポート" purpose="予算の進み具合・部局ごとの収支の確認と、役員会・監査向け書類の出力を行います" help={REPORT_HELP} />
 
       <nav className="books-v2-utabs" aria-label="レポートの画面" role="tablist">
         {TOP_TABS.map((t) => (

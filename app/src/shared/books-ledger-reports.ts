@@ -82,6 +82,20 @@ export interface LedgerReport {
    * as 財務レポート's monthly figures are counted; every month of the year, so they add up to `surplus`.
    */
   months: ReportMonthRow[];
+  /**
+   * The year's 収入・支出 of each 部局 (2026-12-20, 記帳テスト C-5): counted as `surplus` (by 発生日, with what is still
+   * owed), in the committee's order of departments, those without one last; the rows add up to `surplus`.
+   */
+  departments: ReportDepartmentRow[];
+}
+
+/** A 部局's income and spending of the year (those of the transactions and items with that 部局). */
+export interface ReportDepartmentRow {
+  /** Empty: no 部局 was given (部局なし). */
+  department: string;
+  incomeYen: number;
+  expenseYen: number;
+  surplusYen: number;
 }
 
 export interface ReportMonthRow {
