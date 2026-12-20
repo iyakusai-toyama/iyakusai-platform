@@ -244,7 +244,7 @@ describe('返金先を代わりに登録 (K2)', () => {
 describe('立替の確認の決まり (N7)・返金した口座 (N6)・件数 (U2)', () => {
   it('reads the defaults, lets 会計の確定 change them with a version, and carries them in the claims’ overview', async () => {
     const d = await demoApp([]);
-    expect((await d.call(VIEWER, 'GET', '/api/books/claims/rules')).json.rules).toEqual({ deadlineDays: 30, noReceipt: 'unset', version: 1 });
+    expect((await d.call(VIEWER, 'GET', '/api/books/claims/rules')).json.rules).toEqual({ deadlineDays: 0, noReceipt: 'unset', version: 1 });
     expect((await d.call(MEMBER, 'GET', '/api/books/claims/rules')).status).toBe(403);
     expect((await d.call(VIEWER, 'PUT', '/api/books/claims/rules', { expectedVersion: 1, rules: { deadlineDays: 45, noReceipt: 'reject' } })).status).toBe(403);
     const days = await d.call(EDITOR, 'PUT', '/api/books/claims/rules', { expectedVersion: 1, rules: { deadlineDays: 400, noReceipt: 'reject' } });

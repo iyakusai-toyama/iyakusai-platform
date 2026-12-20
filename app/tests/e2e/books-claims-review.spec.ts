@@ -33,8 +33,9 @@ async function fileClaim(ctx: APIRequestContext, purpose: string, spentOn: strin
 }
 
 test.afterAll(async ({ playwright, servers }) => {
+  // Back to the defaults (no rule): the other specs of the worker see what a new committee sees.
   const ctx = await as(playwright, await servers.url('ledger'), 'u-editor-c');
-  await putRules(ctx, { deadlineDays: 30, noReceipt: 'unset' });
+  await putRules(ctx, { deadlineDays: 0, noReceipt: 'unset' });
   await ctx.dispose();
 });
 

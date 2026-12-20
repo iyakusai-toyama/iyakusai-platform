@@ -230,7 +230,12 @@ export const CLAIM_NO_RECEIPT_RULES = ['unset', 'reject', 'allow'] as const;
 export type ClaimNoReceiptRule = (typeof CLAIM_NO_RECEIPT_RULES)[number];
 
 export const CLAIM_RULE_LIMITS = { deadlineDaysMax: 365 } as const;
-export const CLAIM_DEADLINE_DAYS_DEFAULT = 30;
+/**
+ * 0: no rule until 会計課 sets one (2026-12-20). The committee has no rule of so many days after the day paid (this
+ * year's claims were asked for by 12/14, 会計課 2026-11-18, and how that works is still being settled), so the screens
+ * do not show one on their own.
+ */
+export const CLAIM_DEADLINE_DAYS_DEFAULT = 0;
 
 /** GET /api/books/claims/rules (and the claims' overview). */
 export interface ClaimRules {

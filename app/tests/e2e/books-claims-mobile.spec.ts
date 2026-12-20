@@ -16,7 +16,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const RUN = Date.now().toString(36);
 // The fiscal year starts in January in the demo, and the committee's days are the default 30 (立替の確認の決まり).
 const YEAR = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 4);
-const RULE = `払った日から 30 日以内に申請してください。${YEAR}年度に払った分は、12/31 までに申請してください（年度末に帳簿を締めるため）。`;
+// No rule of days by default (CLAIM_DEADLINE_DAYS_DEFAULT): the line says the year’s end only.
+const RULE = `${YEAR}年度に払った分は、12/31 までに申請してください（年度末に帳簿を締めるため）。`;
 
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
