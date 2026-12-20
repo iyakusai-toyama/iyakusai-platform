@@ -96,6 +96,10 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   await expect(out).toContainText(`−${money(SMALL)}`);
   await expect(cashStatus).toContainText(money(cash.balanceYen - SMALL));
   await expect(page.getByTestId('cash-amount')).toHaveValue('');
+  // N4: for the next one only the kind and the day stay; the 科目 and the 相手先 are chosen again.
+  await expect(page.getByTestId('cash-kind-expense')).toBeChecked();
+  await expect(page.getByTestId('cash-category')).toHaveValue('');
+  await expect(page.getByTestId('cash-counterparty')).toHaveValue('');
 
   // 100,000 yen in: the person who watched must be named (not oneself), then it waits for that person's check.
   await page.getByTestId('cash-kind-income').check();
@@ -113,8 +117,9 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   const waiting = page.getByTestId('cash-pending-row').filter({ hasText: `合成の協賛金 ${RUN}` });
   await expect(waiting).toContainText('確認待ち');
   await expect(waiting.getByTestId('cash-confirm')).toHaveCount(0);
-  // A second one, to be sent back.
+  // A second one, to be sent back (its 科目 chosen again: N4).
   await page.getByTestId('cash-amount').fill('100000');
+  await page.getByTestId('cash-category').selectOption({ label: '協賛金' });
   await page.getByTestId('cash-memo').fill(`合成の差し戻し ${RUN}`);
   await page.getByTestId('cash-witness').selectOption({ label: '閲覧担当B' });
   await page.getByTestId('cash-submit').click();
@@ -155,6 +160,11 @@ test('現金: a count of the safe against the book, the reason of a difference, 
 
   await page.getByTestId('cash-tab-count').click();
   await expect(page.getByTestId('cash-count-book')).toHaveText(money(book));
+  await expect(page.getByTestId('cash-count-form')).toContainText('実査は、金庫の現金を数えて、帳簿の残高と比べることです。');
+  // Nothing entered: no difference yet, and nothing is kept.
+  await expect(page.getByTestId('cash-count-diff')).toHaveText('枚数を入れると出ます');
+  await page.getByTestId('cash-count-submit').click();
+  await expect(page.getByTestId('cash-count-form').getByRole('alert')).toContainText('金種ごとの枚数を入力してください');
   // One yen short: the pieces add up, the difference shows, a reason is needed.
   const counted = book - 1;
   await page.getByTestId('cash-piece-10000').fill(String(Math.floor(counted / 10_000)));
@@ -166,10 +176,26 @@ test('現金: a count of the safe against the book, the reason of a difference, 
   await page.getByTestId('cash-count-reason').fill(`原因を調べる ${RUN}`);
   await page.getByTestId('cash-count-witness').selectOption({ label: '閲覧担当B' });
   await page.getByTestId('cash-count-submit').click();
-  await expect(page.getByTestId('cash-count-result')).toContainText(`帳簿 ${money(book)}`);
+  // N5: kept, the form closes and the result stays alone (no difference left under an empty form).
+  const result = page.getByTestId('cash-count-result');
+  await expect(result).toContainText(`帳簿 ${money(book)}`);
+  await expect(page.getByTestId('cash-count-form')).toHaveCount(0);
   const row = page.getByTestId('cash-count-row').filter({ hasText: `原因を調べる ${RUN}` });
   await expect(row).toContainText('差あり');
   await expect(row).toContainText('立ち会った人 閲覧担当B');
+  // 差を記帳する: the 科目 is chosen (none first), a 出金 of 1 yen on the day counted, its number shown.
+  await expect(page.getByTestId('cash-count-settle-category')).toHaveValue('');
+  await page.getByTestId('cash-count-settle').click();
+  await expect(result.getByRole('alert')).toContainText('科目を選んでください');
+  await page.getByTestId('cash-count-settle-category').selectOption({ label: '雑費' });
+  await expect(page.getByTestId('cash-count-settle')).toHaveText('差 1円 を記帳する');
+  await page.getByTestId('cash-count-settle').click();
+  await expect(page.getByTestId('cash-count-settled')).toContainText(/差 1円 を T-\d{4}-\d{6}（雑費・出金）として記帳しました。/);
+  expect((await (await editor.get(`/api/books/ledger/cash/balance?accountId=${cash.accountId}&date=${screen.today}`)).json()).bookYen).toBe(counted);
+  await expect(row).toContainText(/差は T-\d{4}-\d{6}（雑費） で帳簿に記帳済みです。/);
+  await page.screenshot({ path: '.tmp/books-cash/pc-count-settled.png', fullPage: true });
+  // Counted again: the form opens empty.
+  await page.getByTestId('cash-count-again').click();
   await expect(page.getByTestId('cash-piece-10000')).toHaveValue('');
 
   // The cash book (帳簿 filtered to the cash account): status bar link opens it directly in cashbook mode.
@@ -177,6 +203,53 @@ test('現金: a count of the safe against the book, the reason of a difference, 
   await expect(page).toHaveURL(/#\/books\/ledger$/);
   await expect(page.getByTestId('ledger-tx-cashbook-bar')).toBeVisible();
   await expect(page.getByTestId('ledger-tx-account')).toHaveValue(cash.accountId);
+  await editor.dispose();
+});
+
+test('現金: 預り金 is taken in as 預かる and given back from 預かっているお金 (N8)', async ({ page, playwright, baseURL }) => {
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  await setSwitch(editor, true);
+  // A 預り金 of this run's own (a 補助科目), so the list holds only what this run puts in it.
+  const made = await editor.post('/api/books/accounts', { data: { account: { name: '預り金', sub: `合成${RUN}`, kind: 'liability', group: '負債', money: false, label: '', taxClass: '対象外', active: true } } });
+  expect(made.status()).toBe(201);
+  const held = (await made.json()).account as { id: string; title: string };
+  const who = `合成の出展者 ${RUN}`;
+  const amount = 3_000 + (Date.now() % 700);
+  await openCash(page);
+
+  // 入金 with 預り金: the kinds read 預かる・返す, and one line says it is not the committee's income.
+  await page.getByTestId('cash-kind-income').check();
+  await expect(page.getByTestId('cash-kind-words-income')).toHaveText('入金収入');
+  await page.getByTestId('cash-category').selectOption(held.id);
+  await expect(page.getByTestId('cash-kind-words-income')).toHaveText('預かる（入金）');
+  await expect(page.getByTestId('cash-kind-words-expense')).toHaveText('返す（出金）');
+  await expect(page.getByTestId('cash-suspense-note')).toContainText('預り金・仮受金は、委員会の収入・支出に入りません');
+  await page.getByTestId('cash-form').screenshot({ path: '.tmp/books-cash/pc-held-form.png' });
+  await page.getByTestId('cash-amount').fill(String(amount));
+  await page.getByTestId('cash-counterparty').fill(who);
+  await page.getByTestId('cash-memo').fill(`合成の保証金 ${RUN}`);
+  await page.getByTestId('cash-submit').click();
+  await expect(page.getByTestId('cash-saved')).toContainText(`${money(amount)}を登録しました`);
+  // The 科目 is cleared for the next one (N4): the kinds read 入金・出金 again.
+  await expect(page.getByTestId('cash-kind-words-income')).toHaveText('入金収入');
+
+  // 預かっているお金: the 相手先 with what is held; 返す fills the form in as a 出金 of the same 科目 and 相手先.
+  const row = page.getByTestId('cash-held-row').filter({ hasText: who });
+  await expect(row).toContainText(money(amount));
+  await expect(row).toContainText(held.title);
+  await page.screenshot({ path: '.tmp/books-cash/pc-held.png', fullPage: true });
+  await row.getByTestId('cash-held-return').click();
+  await expect(page.getByTestId('cash-kind-expense')).toBeChecked();
+  await expect(page.getByTestId('cash-kind-words-expense')).toHaveText('返す（出金）');
+  await expect(page.getByTestId('cash-category')).toHaveValue(held.id);
+  await expect(page.getByTestId('cash-amount')).toHaveValue(String(amount));
+  await expect(page.getByTestId('cash-counterparty')).toHaveValue(who);
+  await page.getByTestId('cash-submit').click();
+  await expect(page.getByTestId('cash-saved')).toContainText(`${money(amount)}を登録しました`);
+  // Given back: nothing is held for that 相手先 any more.
+  await expect(page.getByTestId('cash-held-row').filter({ hasText: who })).toHaveCount(0);
+  const after = await (await editor.get('/api/books/ledger/cash')).json();
+  expect(after.held.filter((r: { accountId: string }) => r.accountId === held.id)).toEqual([]);
   await editor.dispose();
 });
 
