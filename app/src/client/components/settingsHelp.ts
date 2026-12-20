@@ -74,8 +74,8 @@ export const VIA_DEPARTMENT_NOTE = '「部局」の印は部局に付与した�
  */
 export const ACCOUNTING_TERM_TEXT: Partial<Record<AccountingPermission, string>> = {
   'accounting.view': '請求・入金の一覧を見て、CSV で書き出せます。',
-  'accounting.confirm': '請求を作成する・明細を取り込む・入金を確定することができます。確定できる人は、見ることもできます。',
-  'accounting.filebox': '会計の「証憑」に、領収書・請求書の写真や PDF をアップロードできます。「会計を見る」が無い人は、自分がアップロードした証憑だけを閲覧できます。',
+  'accounting.confirm': '請求を作成する・明細を取り込む・入金を確定することができます。確定できる人は、見ることと証憑を入れることもできます。',
+  'accounting.filebox': '会計の「証憑」に、領収書・請求書の写真や PDF をアップロードできます。「会計を見る」が無い人は、自分がアップロードした証憑だけを閲覧できます。「請求と入金の確定」がある人は、これが無くても入れられます。',
 };
 
 /**
