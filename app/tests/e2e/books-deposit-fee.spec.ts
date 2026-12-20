@@ -91,6 +91,9 @@ test('未記帳の入金: a deposit with the bank’s fee taken off is booked as
   await expect(facts).toContainText('入金額 4,770円');
   await expect(facts).toContainText('差額 440円');
   await expect(row.getByTestId('deposits-fee')).toBeChecked();
+  // Two choices, not a box to tick (再試験 2026-12-20): the other one says what it books instead.
+  await expect(row.getByTestId('deposits-fee-no')).not.toBeChecked();
+  await expect(row).toContainText('分けない：入金の額 4,770円 の収入 1 件');
   await expect(row).toContainText('収入 5,210円（請求の額）と支払手数料 440円');
   await row.locator('input[type="checkbox"]').first().check();
   await row.locator('select').nth(0).selectOption(idOf('普通預金'));
