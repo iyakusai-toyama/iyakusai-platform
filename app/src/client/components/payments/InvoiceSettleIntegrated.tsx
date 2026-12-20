@@ -241,7 +241,7 @@ export function InvoiceSettleIntegrated({
               {isShort && (
                 <>
                   <label>
-                    差額（{yen(shortYen)}）の扱い
+                    請求の扱い（差額 {yen(shortYen)}）
                     <select value={bankMode} onChange={(e) => setBankMode(e.target.value as 'short' | 'partial')} data-testid="invoice-bank-mode">
                       <option value="short">振込手数料差引などで完済として確定</option>
                       <option value="partial">一部入金として記録</option>

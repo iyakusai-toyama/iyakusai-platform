@@ -456,6 +456,14 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const current = invoiceOr404(invoiceId);
     const input = checked(() => validateInvoice(body.invoice));
     if (input.orgId !== current.org_id) throw new DomainError('validation', '請求先の団体は変えられません。別の団体への請求は、この請求を取り消してから作成してください。', { field: 'orgId' });
+    // A new amount takes the accepted shortfall off (store.updateInvoice): refused while the books keep that difference as
+    // 支払手数料 (N11), as 「不足の承認を取り消す」 is — the invoice and the books would say different things.
+    if (input.amountYen !== current.amount_yen && current.short_accepted === 1) {
+      const held = feeHeldOf(deps, invoiceId);
+      if (held.length > 0) {
+        throw new DomainError('conflict', `この請求の差額は、帳簿に支払手数料（${held.join('・')}）として記帳しています。請求の額を変えると不足の承認が外れ、請求と帳簿が食い違います。先に［確定を解除…］で入金の確定と取引を取り消してください。`);
+      }
+    }
     const now = deps.clock();
     const row = checked(() => store.updateInvoice(invoiceId, body.expectedVersion, input, user.id, now));
     if (!row) throw notFound();

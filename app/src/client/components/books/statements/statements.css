@@ -176,6 +176,9 @@
 .stmt-check-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; font-weight: 700; }
 .stmt-check-line input { width: 20px; height: 20px; margin: 2px 0 0; }
 .stmt-check-line .hint { grid-column: 2; font-weight: 400; overflow-wrap: anywhere; }
+/* 差額の記帳のしかた (FeeChoice, 2026-12-20): two choices under one question, no frame of its own. */
+.stmt-fee-choice { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.stmt-fee-choice legend { padding: 0; margin: 0 0 2px; font-weight: 700; }
 /* H2: 帳簿's entry form inside an open line, tighter (the form itself, TxForm, is not changed; elsewhere it is as it was). */
 .stmt-form .ledger-tx-form { gap: 8px; }
 .stmt-form .ledger-tx-form > h2 { margin: 8px 0 0; font-size: 15px; }

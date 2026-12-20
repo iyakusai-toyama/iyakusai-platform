@@ -132,7 +132,7 @@ export const orgWords = (org: StatementMatchInvoiceResponse['org']) => (org === 
 
 /** What match-invoice (or match-deposit) booked, in words: the 収入, and the 支払手数料 when the difference went to it (N11). */
 export const invoiceBookedWords = (r: Pick<StatementMatchInvoiceResponse, 'number' | 'incomeYen' | 'fee' | 'feeNote'>) =>
-  r.fee ? `収入 ${r.number}（${yen(r.incomeYen)}）と支払手数料 ${r.fee.number}（${yen(r.fee.amountYen)}）を登録しました。` : `${r.number} を登録しました。${r.feeNote ?? ''}`;
+  r.fee ? `収入 ${r.number}（${yen(r.incomeYen)}）と支払手数料 ${r.fee.number}（${yen(r.fee.amountYen)}）を登録しました。` : `収入 ${r.number}（${yen(r.incomeYen)}）を登録しました。${r.feeNote ?? ''}`;
 
 /** Runs a row's action; answers what was done, in words (what the line was tied to, N3). */
 export async function runRowAction(line: StatementLineView, action: RowAction): Promise<string> {

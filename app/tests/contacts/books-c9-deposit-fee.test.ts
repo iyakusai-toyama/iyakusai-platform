@@ -222,6 +222,16 @@ describe('N11 (A): 入金から記帳 books a deposit with its fee taken off as 
     expect(shortBack.json.message).toContain(`支払手数料（${fee!.number}）`);
     expect(shortBack.json.message).toContain('［確定を解除…］');
     expect(d.payments.invoice(invoice.id)).toMatchObject({ version, short_accepted: 1 });
+    // A new amount would take the accepted shortfall off too (store.updateInvoice): refused the same way; other edits pass.
+    const row = d.payments.invoice(invoice.id)!;
+    const edit = (amountYen: number, memo: string) => ({ expectedVersion: d.payments.invoice(invoice.id)!.version, invoice: { orgId: row.org_id, number: row.number, amountYen, issuedOn: row.issued_on, dueOn: row.due_on, payerKana: row.payer_kana, memo } });
+    const amountChanged = await d.call(EDITOR, 'PUT', `/api/payments/invoices/${invoice.id}`, edit(4_560, row.memo));
+    expect(amountChanged.status).toBe(409);
+    expect(amountChanged.json.message).toContain('請求の額を変えると不足の承認が外れ');
+    expect(d.payments.invoice(invoice.id)).toMatchObject({ amount_yen: 5_000, short_accepted: 1 });
+    const memoOnly = await d.call(EDITOR, 'PUT', `/api/payments/invoices/${invoice.id}`, edit(5_000, '合成のメモ'));
+    expect(memoOnly.status, JSON.stringify(memoOnly.json)).toBe(200);
+    expect(d.payments.invoice(invoice.id)).toMatchObject({ memo: '合成のメモ', short_accepted: 1 });
 
     // 取り消す: both withdrawn; the deposit waits again (still split-able) and is booked again without splitting.
     const undone = await d.call(EDITOR, 'POST', `${DEPOSITS}/unbook`, { depositId: deposit.id, reason: '合成の取り消し' });
