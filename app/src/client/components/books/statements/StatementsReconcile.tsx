@@ -23,12 +23,53 @@ export const diffWords = (diffYen: number) => (diffYen === 0 ? '差なし' : `�
 /** The rows of 残高照合's list: the days that differ or cannot be compared, newest first. */
 export const reconcileRows = (data: StatementReconcileResponse) => data.runs.filter((r) => r.state !== 'ok').reverse();
 
-export function StatementsReconcile({ data, day, onDay }: { data: StatementReconcileResponse; day: string | null; onDay: (day: string) => void }) {
+/** The 未処理 lines up to the last day compared whose money the books lack (statementActions.ts linesNotInBooks). */
+export interface NotInBooks {
+  count: number;
+  inCount: number;
+  inYen: number;
+  outCount: number;
+  outYen: number;
+  unsure: number;
+}
+
+/** 入金 2 行 12,000円・出金 1 行 440円: the way of the money said in words (not by a sign). */
+export const notInBooksWords = (m: NotInBooks) =>
+  [m.inCount > 0 ? `入金 ${m.inCount} 行 ${yen(m.inYen)}` : '', m.outCount > 0 ? `出金 ${m.outCount} 行 ${yen(m.outYen)}` : ''].filter(Boolean).join('・');
+
+/**
+ * The difference said by its cause (N2): the lines the books lack, and what the difference becomes once they are in
+ * the books (the statement − the book, less their money in − out). Only when that leaves nothing are they called the
+ * cause; else the rest is said to be elsewhere (明細と結び付いていない帳簿の取引, 説明のつかない差).
+ */
+export function missingWords(day: string, diffYen: number, m: NotInBooks): string {
+  const after = diffYen - (m.inYen - m.outYen);
+  if (after === 0) return `${day} の差（${diffWords(diffYen)}）は、帳簿に入っていない明細の行 ${m.count} 行（${notInBooksWords(m)}）のぶんです。この行を照合・登録すると、差はなくなります。`;
+  return `帳簿に入っていない明細の行が、${day} までにあと ${m.count} 行あります（${notInBooksWords(m)}）。この行を照合・登録すると、${day} の差は「${diffWords(after)}」になります（残りは、対象外の明細・明細と結び付いていない帳簿の取引・説明のつかない差のどれかです）。`;
+}
+
+export function StatementsReconcile({
+  data,
+  day,
+  onDay,
+  notInBooks,
+  showingNotInBooks = false,
+  onShowNotInBooks,
+}: {
+  data: StatementReconcileResponse;
+  day: string | null;
+  onDay: (day: string) => void;
+  /** N2 (2026-12-20): the difference said by its cause — the lines the books lack — and a press that shows only them. */
+  notInBooks?: NotInBooks | null;
+  showingNotInBooks?: boolean;
+  onShowNotInBooks?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const rows = reconcileRows(data);
   const c = data.counts;
   const compared = c.ok + c.explained + c.unexplained;
   const last = data.last;
+  const missing = last && last.diffYen !== 0 && notInBooks && notInBooks.count > 0 ? notInBooks : null;
 
   // The summary, and what to do next (none when every day agrees).
   let summary: { cls: string; text: string; next?: string } | null = null;
@@ -45,7 +86,11 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
     summary = {
       cls: 'info',
       text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。どれも、未処理・対象外の明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
-      next: last && last.open > 0 ? '下の「未処理」の行を片付けると（照合・登録）、この差は小さくなります。' : undefined,
+      next: missing
+        ? '「その行だけを表示」で行を出し、照合・登録してください。帳簿に入れないお金（利息の端数など）なら対象外にします。'
+        : last && last.open > 0
+          ? '下の「未処理」の行を片付けると（照合・登録）、この差は小さくなります。'
+          : undefined,
     };
   else summary = { cls: 'ok', text: `照らした ${compared} 日（${data.from}〜${data.to}）は、毎日、明細の残高と帳簿の残高が一致しています。` };
   if (!summary) return null;
@@ -68,6 +113,19 @@ export function StatementsReconcile({ data, day, onDay }: { data: StatementRecon
       </div>
       <p className={`status ${summary.cls}`} data-testid="stmt-rec-summary">
         {summary.text}
+        {missing && last && (
+          <span className="stmt-rec-cause" data-testid="stmt-rec-missing">
+            <span>
+              {missingWords(md(last.date), last.diffYen, missing)}
+              {missing.unsure > 0 ? `うち ${missing.unsure} 行は、候補をまだ調べていない行です。` : ''}
+            </span>
+            {onShowNotInBooks && (
+              <button type="button" className="secondary" aria-pressed={showingNotInBooks} onClick={onShowNotInBooks} data-testid="stmt-rec-show-missing">
+                {showingNotInBooks ? 'すべての行を表示' : `その ${missing.count} 行だけを表示`}
+              </button>
+            )}
+          </span>
+        )}
         {summary.next && (
           <span className="stmt-rec-next" data-testid="stmt-rec-next">
             <strong>次に：</strong>

@@ -1,4 +1,5 @@
 import { accountTitle } from '../../../shared/books.js';
+import { nameSimilarity, normalizePayerName } from '../../../shared/payments.js';
 import { TX_SOURCE_LABELS, type Tx } from '../../../shared/books-ledger.js';
 import { ruleCategoryFits, STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateTx, type StatementDraft } from '../../../shared/books-statements.js';
 import type { BooksRouteContext } from '../context.js';
@@ -31,10 +32,29 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    the row's 登録 (the order of strength, 見直し_v1 §5.3 (a)); the rule is still offered as a candidate.
 // Read only: nothing here is written, and the screen sends the values the person chose (Q4: no registration by itself).
 
+/** 入金確認's confirmed deposit not in the books (入金から記帳's 記帳待ち), as a line's candidate reads it. */
+export interface DepositToBookSource {
+  depositId: string;
+  orgName: string;
+  invoiceNumber: string;
+  categoryId: string | null;
+  bookedOn: string;
+  description: string;
+  amountYen: number;
+  /** The payer's names it may come under, normalized: its own 摘要, the organization, the invoice's 振込名義. */
+  names: string[];
+}
+
 /** What every line's candidates read once per request. */
 export interface CandidateSources {
   /** 入金確認's confirmed deposits not in the books, by the key of their bank line. */
-  deposits: Map<string, { depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null }>;
+  deposits: Map<string, DepositToBookSource>;
+  /**
+   * The same deposits whose bank line no statement has (K4): offered to a line of another day (apartFits). Their money
+   * goes into the account 入金から記帳 starts with (設定 depositMoneyAccountId) when one is set, else any.
+   */
+  apart: DepositToBookSource[];
+  depositMoneyAccountId: string | null;
   /** The open 証憑 with an amount (none while 証憑 is off). */
   fileboxes: FileboxRow[];
   /** 明細のルール (not removed). */
@@ -48,6 +68,8 @@ export interface CandidateSources {
 
 export function candidateSources(ctx: BooksRouteContext, statements: StatementsStore, userId: string): CandidateSources {
   const deposits: CandidateSources['deposits'] = new Map();
+  const apart: DepositToBookSource[] = [];
+  const depositMoneyAccountId = ctx.store.setting<string | null>('depositMoneyAccountId', null);
   const payments = ctx.deps.payments;
   if (payments) {
     const byKind = ctx.store.setting<Record<string, string | null>>('depositAccountByKind', {});
@@ -61,11 +83,17 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
       },
       (kind) => byKind[kind] ?? null,
     );
+    const lineKeys = state.toBook.length > 0 ? new Set(statements.liveLines().map((l) => l.lineKey)) : new Set<string>();
     for (const d of state.toBook) {
       const row = payments.deposit(d.depositId);
       if (!row) continue;
       const categoryId = d.suggestedAccountId && income.has(d.suggestedAccountId) ? d.suggestedAccountId : null;
-      deposits.set(depositLineRef(payments, row).key, { depositId: d.depositId, orgName: d.orgName, invoiceNumber: d.invoiceNumber, categoryId });
+      const invoice = row.invoice_id ? payments.invoice(row.invoice_id) : null;
+      const names = [...new Set([row.payer_key, normalizePayerName(d.orgName), normalizePayerName(invoice?.payer_kana ?? '')].filter(Boolean))];
+      const source: DepositToBookSource = { depositId: d.depositId, orgName: d.orgName, invoiceNumber: d.invoiceNumber, categoryId, bookedOn: d.bookedOn, description: d.description, amountYen: d.amountYen, names };
+      const key = depositLineRef(payments, row).key;
+      deposits.set(key, source);
+      if (!lineKeys.has(key)) apart.push(source);
     }
   }
   const fileboxes = ctx.featureOn('filebox')
@@ -95,10 +123,56 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
     }
     return m;
   };
-  return { deposits, fileboxes, rules: new StatementRulesStore(ctx.store).list(), settle: settleSources(ctx, userId), keysOf, looseOf };
+  return { deposits, apart, depositMoneyAccountId, fileboxes, rules: new StatementRulesStore(ctx.store).list(), settle: settleSources(ctx, userId), keysOf, looseOf };
 }
 
 const dayDiff = (a: string, b: string) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
+
+/** How close a line's payer is to a deposit's names (0–1). */
+const apartName = (d: DepositToBookSource, line: Pick<StatementLineRow, 'description'>) => {
+  const key = normalizePayerName(line.description);
+  return Math.max(0, ...d.names.map((n) => nameSimilarity(n, key)));
+};
+
+/**
+ * Whether a confirmed deposit not in the books, of another day, can be this line's money (K4, 2026-12-20: 入金確認 had
+ * the 4,560 of an invoice on 11/23, the bank's statement on 12/13; neither the line nor 入金から記帳 said they were one,
+ * and it was booked twice): a line of money in of its amount, within depositApartDays of it, the payer's name close
+ * (depositApartName), on the account 入金から記帳 starts with when one is set. A deposit whose own bank line is in a
+ * statement is that line's (the same key), never another's. The candidates and the write (match-deposit) ask the same.
+ */
+export function apartFits(sources: Pick<CandidateSources, 'depositMoneyAccountId'>, d: DepositToBookSource, line: Pick<StatementLineRow, 'accountId' | 'direction' | 'amountYen' | 'date' | 'description'>): boolean {
+  if (line.direction !== 'in' || d.amountYen !== line.amountYen) return false;
+  if (sources.depositMoneyAccountId !== null && sources.depositMoneyAccountId !== line.accountId) return false;
+  if (dayDiff(d.bookedOn, line.date) > LIMITS.depositApartDays) return false;
+  return apartName(d, line) >= LIMITS.depositApartName;
+}
+
+/** K4: the deposits apartFits takes, the nearest day first; never one press. */
+function apartCandidates(sources: CandidateSources, line: StatementLineRow): StatementCandidate[] {
+  return sources.apart
+    .filter((d) => apartFits(sources, d, line))
+    .sort((a, b) => dayDiff(a.bookedOn, line.date) - dayDiff(b.bookedOn, line.date) || a.depositId.localeCompare(b.depositId))
+    .slice(0, LIMITS.depositsApart)
+    .map((d) => {
+      const days = dayDiff(d.bookedOn, line.date);
+      const name = apartName(d, line);
+      return {
+        kind: 'deposit' as const,
+        source: 'match' as const,
+        depositId: d.depositId,
+        orgName: d.orgName,
+        invoiceNumber: d.invoiceNumber,
+        categoryId: d.categoryId,
+        apart: { bookedOn: d.bookedOn, description: d.description, dayDiff: days },
+        reasons: [
+          `入金確認で請求 ${d.invoiceNumber} に確定した入金で、まだ帳簿にありません（入金確認の日付 ${d.bookedOn}・この行と ${days} 日違い・同じ金額）`,
+          name >= 0.9 ? '振込人の名前が一致' : '振込人の名前が近い',
+          `照合すると、この行の日付（${line.date}）・この口座で収入を記帳し、この行と結びます。「未記帳の入金（移行回収）」からは消えます`,
+        ],
+      };
+    });
+}
 
 /** The sources a 照合 may move the day of (the entry form's, and what 手入力 may change: 移行・弥生). */
 export const PLANNED_SOURCES: readonly Tx['source'][] = ['manual', 'migration', 'yayoi'];
@@ -153,7 +227,9 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
 
   // 照合: 入金確認's deposit of the same bank line
   const deposit = line.direction === 'in' ? sources.deposits.get(line.lineKey) : undefined;
-  if (deposit) out.push({ kind: 'deposit', source: 'match', ...deposit, reasons: ['入金確認で請求に確定した、同じ銀行の行の入金'] });
+  if (deposit) {
+    out.push({ kind: 'deposit', source: 'match', depositId: deposit.depositId, orgName: deposit.orgName, invoiceNumber: deposit.invoiceNumber, categoryId: deposit.categoryId, apart: null, reasons: ['入金確認で請求に確定した、同じ銀行の行の入金'] });
+  }
 
   // 照合: existing transactions moving the same money on this account within the days
   const signed = line.direction === 'in' ? line.amountYen : -line.amountYen;
@@ -212,8 +288,16 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   // 請求の入金・立替の返金 (A-2b) and 未払・未収 of 移行・弥生 (K1): only when no transaction of the books already moves
   // this money, no move between accounts is its other side, and no confirmed deposit of the same bank line waits to be
   // booked (it is the payment).
+  // A deposit 入金確認 confirmed on another day (K4) comes first: it is confirmed already, and its payer's name is close.
   if (single.length + groups.length + transfers.length === 0 && !deposit) {
-    out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line), ...itemCandidates(sources.settle, line));
+    const apartOnes = apartCandidates(sources, line);
+    out.push(...apartOnes);
+    // Beside such a deposit an invoice of the same amount (出展料) is opened, and says so: the line is very likely that
+    // deposit's money, and confirming another invoice with it would count the money twice once the deposit is booked.
+    const invoices = invoiceCandidates(sources.settle, line).map((c) =>
+      apartOnes.length > 0 && c.kind === 'invoice' ? { ...c, onePress: false, reasons: [...c.reasons, '入金確認に、同じ金額で名前の近い確定済みの入金があります（上の候補）。別の請求の入金か確かめてください'] } : c,
+    );
+    out.push(...invoices, ...claimCandidates(sources.settle, line), ...itemCandidates(sources.settle, line));
     out.push(...plannedCandidates(ledger, line, txView));
   }
   out.push(...transfers.slice(0, LIMITS.txs));
@@ -254,17 +338,21 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   }
 
   // The form's start: the 前例, else a rule, else the 証憑's partner. Only a suggestion: the screen sends what is chosen.
+  // A 前例 gives its 科目 only (N4, 2026-12-20: the 手数料 of another payee came with the last payee and 部局, and was
+  // nearly registered so): its 相手先・部局 are shown on the candidate and put in by its［フォームに入力］. A rule's
+  // 相手先・部局 were written into the rule by a person, so they start the form (AI の判断).
   const precedent = out.find((c) => c.kind === 'precedent');
   const rule = out.find((c) => c.kind === 'rule');
   const box = out.find((c) => c.kind === 'filebox');
   const category = precedent?.kind === 'precedent' ? precedent.categoryId : rule?.kind === 'rule' ? rule.categoryId : null;
+  const ruled = precedent === undefined && rule?.kind === 'rule' ? rule : null;
   const draft: StatementDraft = {
     kind,
     // 収入・支出 of the line's way, or 預り金・仮受金 (#276), as the form takes them.
     categoryId: category && ruleCategoryFits(ctx.store.account(category), line.direction) ? category : null,
-    counterparty: precedent?.kind === 'precedent' ? precedent.counterparty : rule?.kind === 'rule' ? rule.counterparty : box?.kind === 'filebox' ? box.partner : '',
+    counterparty: ruled ? ruled.counterparty : box?.kind === 'filebox' ? box.partner : '',
     memo: line.description,
-    department: precedent?.kind === 'precedent' ? precedent.department : rule?.kind === 'rule' ? rule.department : '',
+    department: ruled ? ruled.department : '',
     fileboxId: box?.kind === 'filebox' ? box.fileboxId : null,
   };
   return { candidates: out, draft };

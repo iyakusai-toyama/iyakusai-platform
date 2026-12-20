@@ -588,20 +588,34 @@ function directionOn(t: Tx, accountId: string | null): 'in' | 'out' | null {
   return null;
 }
 
-function linkIn(ledger: LedgerStore, line: LineRef, txIds: string[], note: string, opts: WriteOptions): void {
+/**
+ * How the transactions of a tie must move the line's money. Every one of them in the line's way, adding up to it (the
+ * default); or `net` (記帳テストの指摘 N11, 2026-12-20: a payment with the bank's fee taken off, booked as its 収入 and
+ * its 支払手数料): each on the line's account, at least one in the line's way, the money in less the money out equal
+ * to the line. Only the writes that make such a pair ask for `net`; 照合 of existing transactions keeps the default.
+ */
+export interface LinkHow {
+  net?: boolean;
+}
+
+function linkIn(ledger: LedgerStore, line: LineRef, txIds: string[], note: string, opts: WriteOptions, how: LinkHow = {}): void {
   const sameKey = ledger.liveLinksOfKey(line.key);
   if (sameKey.length > 0) refuse(sameKey.some((r) => r.lineKind === line.kind && r.lineId === line.id) ? 'line_linked' : 'line_duplicate');
   if (ledger.liveLinksOfLine(line.kind, line.id).length > 0) refuse('line_linked');
   if (txIds.length > LEDGER_LIMITS.settleMax) refuse('too_many');
   let total = 0;
+  let toward = 0;
   for (const id of txIds) {
     const t = ledger.tx(id);
     if (!t) return refuse('conflict');
     if (t.voided) refuse('voided');
     if (ledger.liveLinkOfTx(id)) refuse('tx_linked');
-    if (directionOn(t, line.accountId) !== line.direction) refuse('line_direction');
-    total += t.amountYen;
+    const way = directionOn(t, line.accountId);
+    if (way === null || (way !== line.direction && how.net !== true)) refuse('line_direction');
+    if (way === line.direction) toward += 1;
+    total += way === line.direction ? t.amountYen : -t.amountYen;
   }
+  if (txIds.length > 0 && toward === 0) refuse('line_direction');
   if (txIds.length > 0 && total !== line.amountYen) refuse('line_amount');
   const insert = ledger.db.prepare(
     'INSERT INTO ledger_line_links(line_key,line_kind,line_id,account_id,line_date,direction,line_amount_yen,tx_id,note,linked_at,linked_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -612,9 +626,9 @@ function linkIn(ledger: LedgerStore, line: LineRef, txIds: string[], note: strin
 
 /**
  * Ties a statement line to the transactions it is (their amounts add up to it), or marks it as in the books some other
- * way (no transactions: a note is needed). A line is tied once, a transaction to one line only.
+ * way (no transactions: a note is needed). A line is tied once, a transaction to one line only. `how.net`: see LinkHow.
  */
-export function linkLine(ledger: LedgerStore, line: LineRef, txIds: string[], note: string, opts: WriteOptions): void {
+export function linkLine(ledger: LedgerStore, line: LineRef, txIds: string[], note: string, opts: WriteOptions, how: LinkHow = {}): void {
   ledger.run(() => {
     ledger.assertWritable();
     const l = validateLineRef(line);
@@ -627,7 +641,7 @@ export function linkLine(ledger: LedgerStore, line: LineRef, txIds: string[], no
     }
     const text = oneLine(note, LEDGER_LIMITS.note, 'メモ', 'note');
     if (txIds.length === 0 && !text) invalid('note', '取引を結ばないときは、どこで記帳したかを書いてください。');
-    linkIn(ledger, l, txIds, text, opts);
+    linkIn(ledger, l, txIds, text, opts, how);
     ledger.books.bumpRevision();
   });
 }

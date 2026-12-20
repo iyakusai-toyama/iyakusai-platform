@@ -274,11 +274,12 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
     expect(transfer).toMatchObject({ source: 'match', tx: { id: move.json.registered[0].txId }, note: expect.stringContaining('普通預金の明細に結び付け済み') });
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/mark', { lineId: cashIn.id, expectedVersion: cashIn.version, note: transfer.note })).json).toEqual({ marked: true });
 
-    // 前例: a later line of the same 摘要 starts from what the earlier one was registered as.
+    // 前例: a later line of the same 摘要 starts from the 科目 the earlier one was registered as; its 相手先・部局 are on the
+    // candidate only (N4, 2026-12-20: put in by the candidate's［フォームに入力］, not at the start).
     const [, , , , , , feeAgain] = (await importInto(bank, [['2026/09/30', 'ﾃｽｳﾘｮｳ', '', '440', '654,132']])) as StatementLineRow[];
     const cAgain = await candidatesOf(bank, feeAgain!.id);
     expect(cAgain.candidates.find((c: { kind: string }) => c.kind === 'precedent')).toMatchObject({ source: 'precedent', categoryId: expense, counterparty: '合成銀行', department: '会計課', fromNumber: feeTx.number });
-    expect(cAgain.draft).toMatchObject({ categoryId: expense, counterparty: '合成銀行', department: '会計課' });
+    expect(cAgain.draft).toMatchObject({ categoryId: expense, counterparty: '', department: '' });
 
     // まとめて登録: one line that cannot (set aside) stops them all, nothing written; then both go in.
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/exclude', { lines: [{ id: lateLine.id, expectedVersion: lateLine.version }] })).json).toEqual({ excluded: 1 });

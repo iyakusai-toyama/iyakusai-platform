@@ -10,7 +10,20 @@ import { failureOf, InvoiceBadges, remainingOf } from './common';
 
 type Message = { text: string; tone: 'ok' | 'warning' | 'error'; near: string | 'top'; openInvoice?: string };
 
-export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: string; canConfirm: boolean; onChanged: () => void; onOpenInvoice: (id: string) => void }) {
+export function DepositPane({
+  id,
+  canConfirm,
+  onChanged,
+  onOpenInvoice,
+  afterConfirm,
+}: {
+  id: string;
+  canConfirm: boolean;
+  onChanged: () => void;
+  onOpenInvoice: (id: string) => void;
+  /** The next step said after a confirmation (会計 tab on the single-entry book: the deposit is not in the books yet, K5). */
+  afterConfirm?: string;
+}) {
   const [detail, setDetail] = useState<DepositDetailResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -96,7 +109,7 @@ export function DepositPane({ id, canConfirm, onChanged, onOpenInvoice }: { id: 
       const state = paid
         ? '入金済みになりました'
         : `残り ${yen(remainingOf(res.invoice.invoice))}`;
-      return { text: `請求 ${c.invoice.number} に充てて確定しました（${state}）。${org}`, tone: res.org === 'failed' ? 'warning' : 'ok', ...(paid ? {} : { openInvoice: c.invoice.id }) };
+      return { text: `請求 ${c.invoice.number} に充てて確定しました（${state}）。${org}${afterConfirm ?? ''}`, tone: res.org === 'failed' ? 'warning' : 'ok', ...(paid ? {} : { openInvoice: c.invoice.id }) };
     });
 
   const setExcluded = (on: boolean) =>

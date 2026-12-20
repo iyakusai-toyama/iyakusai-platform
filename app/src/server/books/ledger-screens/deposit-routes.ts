@@ -66,16 +66,22 @@ export function ledgerDeposits(books: BooksStore, payments: PaymentsStore, orgKi
     if (!d) continue;
     const links = ledger.liveLinksOfKey(depositLineRef(payments, d).key);
     const tied = links.find((l) => l.txId !== null);
+    // Booked from a statement line of another day (口座 K4, 2026-12-20): its 収入 is tied to that line, not to this
+    // deposit's own key, and is found by its source (the deposit's id) instead.
+    const elsewhere = tied ? null : ledger.txBySource('payments', d.id);
     if (tied) {
       const tx = ledger.tx(tied.txId!);
       out.booked.push({ ...view(c), journalId: tied.txId, journalNumber: tx?.number ?? '' });
-    } else if (links.length > 0) out.markedElsewhere.push({ ...view(c), note: links[0]!.note });
+    } else if (elsewhere) out.booked.push({ ...view(c), journalId: elsewhere.id, journalNumber: elsewhere.number });
+    else if (links.length > 0) out.markedElsewhere.push({ ...view(c), note: links[0]!.note });
     else out.toBook.push(view(c));
   }
   // A booking whose deposit is no longer confirmed (the payments screen took it back): it needs a look.
+  // A deposit's 収入 and the 支払手数料 booked with it (its id and #2, 口座 N11) are listed once: 取り消す withdraws both.
   for (const tx of ledger.txs("voided=0 AND source='payments'")) {
     const depositId = (tx.sourceRef ?? '').split('#')[0]!;
     if (seen.has(depositId)) continue;
+    seen.add(depositId);
     out.takenBack.push({
       depositId,
       bookedOn: tx.date,
