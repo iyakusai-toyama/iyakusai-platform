@@ -7,7 +7,7 @@ import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
 import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
-import { claimCandidates, invoiceCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
+import { claimCandidates, invoiceCandidates, itemCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
 import { lineStatuses } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
@@ -20,6 +20,8 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    A-2b: an invoice of 入金確認 whose remaining amount is the line's, and approved claims adding up to it (their
 //    refund), offered only when the account has no transaction of that money (並走中, a transaction from 弥生 or by hand
 //    is matched instead: a second one would count the money twice) (settle-sources.ts).
+//    K1 (2026-12-19): on the same terms, a 未払 (money out) or 未収 (money in) of 移行・弥生 of the line's amount, and a
+//    payment the books planned on another day (発生日 apart, more than a day from the line: plannedFits).
 // 0. 注意 (notice, A-2b): a 収入 of 入金から記帳 of the same amount within a day whose bank line this account's statement
 //    does not have under that key — very likely this very line read by 入金確認 without the balance column: it is
 //    marked as in the books rather than registered again (the hole A-2a left, docs/books-statements.md §9).
@@ -98,6 +100,39 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
 
 const dayDiff = (a: string, b: string) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 
+/** The sources a 照合 may move the day of (the entry form's, and what 手入力 may change: 移行・弥生). */
+export const PLANNED_SOURCES: readonly Tx['source'][] = ['manual', 'migration', 'yayoi'];
+
+/**
+ * Whether a transaction is a payment planned for another day that this line can take (支払予定, K1): a 支出 of the
+ * line's account and amount, on a line of money out, 発生日 apart from its day (記帳's 「まだ払っていない」), a source
+ * 手入力 may change, not tied to a line, more than a day from the line (within a day it is an ordinary 照合) and within
+ * plannedDays. The candidates and the write (match-planned) ask the same. Money in is left to 請求管理 (its invoices are
+ * the receipts planned), so that one sum of money has one way in.
+ */
+export function plannedFits(ledger: LedgerStore, t: Tx, line: Pick<StatementLineRow, 'accountId' | 'direction' | 'amountYen' | 'date'>): boolean {
+  if (line.direction !== 'out' || t.kind !== 'expense' || t.voided || !PLANNED_SOURCES.includes(t.source) || t.accrualDate === t.date) return false;
+  if (t.accountId !== line.accountId || t.amountYen !== line.amountYen) return false;
+  const days = dayDiff(t.date, line.date);
+  return days > LIMITS.txDays && days <= LIMITS.plannedDays && !ledger.liveLinkOfTx(t.id);
+}
+
+/** 支払予定 (K1): the transactions plannedFits takes, the nearest first. */
+function plannedCandidates(ledger: LedgerStore, line: StatementLineRow, txView: (t: Tx) => StatementCandidateTx): StatementCandidate[] {
+  return txList(ledger, { from: addDays(line.date, -LIMITS.plannedDays), to: addDays(line.date, LIMITS.plannedDays), accountId: line.accountId })
+    .filter((t) => plannedFits(ledger, t, line))
+    .sort((a, b) => dayDiff(a.date, line.date) - dayDiff(b.date, line.date) || a.number.localeCompare(b.number))
+    .slice(0, LIMITS.planned)
+    .map((t) => ({
+      kind: 'planned' as const,
+      source: 'match' as const,
+      tx: txView(t),
+      txVersion: t.version,
+      accrualDate: t.accrualDate,
+      reasons: [`帳簿では ${t.date} に払う予定の取引（同じ金額・${t.accrualDate} に立った費用）`, `照合すると、お金が動いた日をこの行の日付（${line.date}）に直します`],
+    }));
+}
+
 export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, statements: StatementsStore, sources: CandidateSources, line: StatementLineRow): { candidates: StatementCandidate[]; draft: StatementDraft } {
   const titleOf = (id: string | null) => {
     const a = id ? ctx.store.account(id) : null;
@@ -174,9 +209,13 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   }
   out.unshift(...notices.slice(0, LIMITS.txs));
   out.push(...[...single, ...groups].slice(0, LIMITS.txs));
-  // 請求の入金・立替の返金 (A-2b): only when no transaction of the books already moves this money, no move between
-  // accounts is its other side, and no confirmed deposit of the same bank line waits to be booked (it is the payment).
-  if (single.length + groups.length + transfers.length === 0 && !deposit) out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line));
+  // 請求の入金・立替の返金 (A-2b) and 未払・未収 of 移行・弥生 (K1): only when no transaction of the books already moves
+  // this money, no move between accounts is its other side, and no confirmed deposit of the same bank line waits to be
+  // booked (it is the payment).
+  if (single.length + groups.length + transfers.length === 0 && !deposit) {
+    out.push(...invoiceCandidates(sources.settle, line), ...claimCandidates(sources.settle, line), ...itemCandidates(sources.settle, line));
+    out.push(...plannedCandidates(ledger, line, txView));
+  }
   out.push(...transfers.slice(0, LIMITS.txs));
 
   // 証憑: the same amount within the days

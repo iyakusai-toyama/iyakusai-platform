@@ -207,14 +207,8 @@ export function StatementsPanel({
 
   return (
     <section className="stmt" aria-labelledby="stmt-head" data-testid="stmt">
-      <div className="stmt-head">
-        <h3 id="stmt-head">{`${account.name}の明細`}</h3>
-        {me.canEdit && (
-          <button type="button" className="stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
-            ＋ CSV を取り込む
-          </button>
-        )}
-      </div>
+      {/* The account is named by the bar above (H1, 2026-12-19): the heading is for screen readers, the import sits by the tabs. */}
+      <h3 id="stmt-head" className="sr-only">{`${account.name}の明細`}</h3>
       {notice?.error && (
         <p className="status error" role="alert" data-testid="stmt-error">
           {notice.error}
@@ -239,26 +233,33 @@ export function StatementsPanel({
         />
       )}
 
-      <div className="books-v2-utabs" role="tablist" aria-label="明細の状態">
-        {(['open', 'booked', 'excluded', 'all'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            className="books-v2-utab"
-            aria-selected={tab === t}
-            aria-pressed={tab === t}
-            onClick={() => {
-              setTab(t);
-              setChecked(new Set());
-              if (pane.kind === 'line') setPane({ kind: 'none' });
-            }}
-            data-testid={`stmt-tab-${t}`}
-          >
-            {t === 'all' ? 'すべて' : STATEMENT_LINE_STATE_LABELS[t]}{' '}
-            <span className="books-v2-utab-count">{data ? (t === 'all' ? counts.open + counts.booked + counts.excluded : counts[t]) : '…'}</span>
+      <div className="stmt-tabs-row">
+        <div className="books-v2-utabs" role="tablist" aria-label="明細の状態">
+          {(['open', 'booked', 'excluded', 'all'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              className="books-v2-utab"
+              aria-selected={tab === t}
+              aria-pressed={tab === t}
+              onClick={() => {
+                setTab(t);
+                setChecked(new Set());
+                if (pane.kind === 'line') setPane({ kind: 'none' });
+              }}
+              data-testid={`stmt-tab-${t}`}
+            >
+              {t === 'all' ? 'すべて' : STATEMENT_LINE_STATE_LABELS[t]}{' '}
+              <span className="books-v2-utab-count">{data ? (t === 'all' ? counts.open + counts.booked + counts.excluded : counts[t]) : '…'}</span>
+            </button>
+          ))}
+        </div>
+        {me.canEdit && (
+          <button type="button" className="stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
+            ＋ CSV を取り込む
           </button>
-        ))}
+        )}
       </div>
       <LoadStatus loader={loader} what="明細" />
 
@@ -293,7 +294,7 @@ export function StatementsPanel({
           )}
           {data && lines.length === 0 && (
             <p className="hint" data-testid="stmt-empty">
-              {me.canEdit ? 'まだ明細がありません。ネットバンキングで入出金明細を CSV で保存して、「明細を取り込む」から取り込んでください。' : 'まだ明細がありません。'}
+              {me.canEdit ? 'まだ明細がありません。ネットバンキングで入出金明細を CSV で保存して、「＋ CSV を取り込む」から取り込んでください。' : 'まだ明細がありません。'}
             </p>
           )}
           {data && lines.length > 0 && tab === 'open' && counts.open === 0 && (
@@ -389,7 +390,7 @@ export function StatementsPanel({
                               <span className="stmt-cand-text" data-testid="stmt-row-register-what">{`登録：${registerText(action.c, titleOf, action.filebox)}`}</span>
                             </>
                           )}
-                          {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">候補なし</span>}
+                          {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">照合の候補なし（開いて登録）</span>}
                           {l.state !== 'open' && <span className={`pay-badge ${l.state === 'booked' ? 'paid' : ''}`}>{STATEMENT_LINE_STATE_LABELS[l.state]}</span>}
                           {l.state === 'booked' && l.booked && <span className="stmt-cand-text">{l.booked.txs.length > 0 ? l.booked.txs.map((t) => t.number).join('・') : l.booked.note}</span>}
                           {l.state === 'excluded' && l.excluded?.note && <span className="stmt-cand-text">{l.excluded.note}</span>}
@@ -403,7 +404,7 @@ export function StatementsPanel({
                             )}
                             {l.state === 'open' && !action && (
                               <button type="button" className="secondary" onClick={() => setPane({ kind: 'line', id: l.id })} data-testid="stmt-row-open">
-                                {rowNeedsConfirm(c) ? '消込を確認' : '処理する'}
+                                {rowNeedsConfirm(c) ? '開いて照合' : top?.kind === 'notice' ? '開いて確かめる' : '開いて登録'}
                               </button>
                             )}
                             {l.state === 'open' && (
