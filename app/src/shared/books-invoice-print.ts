@@ -1,4 +1,5 @@
 import { BooksValidationError } from './books.js';
+import { isInvoiceTaxMode, type InvoiceTaxMode, type InvoiceTaxView } from './books-invoice-tax.js';
 
 // 請求書の印刷 (2026-12-20, 記帳テスト C-1 「請求書そのもの（PDF・印刷）を出す操作が見つからなかった」): 請求管理 keeps
 // the invoice's record only (団体・金額・請求日・支払の期限・振込名義・メモ). A printed invoice also says who issues it
@@ -17,10 +18,16 @@ export interface InvoiceIssuerInput {
   bank: string;
   /** 備考 (a note printed at the foot). */
   note: string;
+  /**
+   * 消費税の書き方の既定 (2026-12-21, books-invoice-tax.ts) for an invoice not chosen on its print screen. Absent in a
+   * PUT (a screen of before it): kept as it is.
+   */
+  taxDefault?: InvoiceTaxMode;
 }
 
 /** GET /api/books/invoice-issuer. */
 export interface InvoiceIssuer extends InvoiceIssuerInput {
+  taxDefault: InvoiceTaxMode;
   version: number;
   updatedAt: string | null;
   updatedByName: string | null;
@@ -42,6 +49,8 @@ export interface InvoicePrintResponse {
   /** Today in Japan (the day the sheet is printed). */
   printedOn: string;
   issuer: InvoiceIssuer;
+  /** 消費税の書き方 of this invoice (2026-12-21): mode 'none' prints the sheet as before. */
+  tax: InvoiceTaxView;
 }
 
 const fail = (field: string, message: string): never => {
@@ -52,7 +61,7 @@ const fail = (field: string, message: string): never => {
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/;
 
 /** Several lines of text: NFC, each line trimmed at its end, blank lines at the ends dropped; no other control. */
-function lines(value: unknown, field: keyof InvoiceIssuerInput, label: string): string {
+function lines(value: unknown, field: 'issuer' | 'bank' | 'note', label: string): string {
   if (typeof value !== 'string') return fail(field, `${label}の形式が正しくありません。`);
   const text = value
     .normalize('NFC')
@@ -71,7 +80,12 @@ function lines(value: unknown, field: keyof InvoiceIssuerInput, label: string): 
 export function validateInvoiceIssuer(input: unknown): InvoiceIssuerInput {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail('issuer', '請求書の発行者と振込先の形式が正しくありません。');
   const o = input as Record<string, unknown>;
-  return { issuer: lines(o.issuer, 'issuer', '発行者'), bank: lines(o.bank, 'bank', '振込先'), note: lines(o.note, 'note', '備考') };
+  const out: InvoiceIssuerInput = { issuer: lines(o.issuer, 'issuer', '発行者'), bank: lines(o.bank, 'bank', '振込先'), note: lines(o.note, 'note', '備考') };
+  if (o.taxDefault !== undefined) {
+    if (!isInvoiceTaxMode(o.taxDefault)) return fail('taxDefault', '消費税の書き方の既定は「表示しない」か「税込で内訳を出す」を選んでください。');
+    out.taxDefault = o.taxDefault;
+  }
+  return out;
 }
 
 /** 件名 by the kind of the organization when the memo has none (AI の案). */

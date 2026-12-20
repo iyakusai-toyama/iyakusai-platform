@@ -11,6 +11,7 @@ import { expect, loginAs, openBooksSection, openTab, resetSample, test } from '.
 // - 請求書を印刷: the sheet (請求書・番号・御中・件名・金額・お支払期限・お振込先), what is not set said on the detail and the
 //   print screen, then 会計設定 › 請求書の発行者と振込先 filled and the sheet carrying it. window.print is replaced (the
 //   dialog is not opened); the paper copy is checked with the print media, and printed to a PDF of one A4 page;
+// - 消費税の書き方 (2026-12-21): the default sheet as above, then 税込で内訳を出す chosen on the print screen;
 // - B-6: the line above 請求管理 for a bill to pay, with 領収書・証憑 on, and its link to that screen.
 // The books are shared by the specs of a worker: every organization, invoice and deposit is this run's own (RUN, amounts
 // no other spec uses), and each is taken back at the end. Synthetic only.
@@ -240,6 +241,112 @@ test('請求書を印刷: the sheet, what is not set said, then 振込先 set in
   await clearIssuer(editor);
   await cleanUp(editor, invoice.id, deposit.id);
   await editor.dispose();
+});
+
+/** 消費税の書き方の既定 put back to 表示しない (another run's is not left). */
+async function taxDefaultNone(ctx: APIRequestContext) {
+  const now = (await (await ctx.get('/api/books/invoice-issuer')).json()).issuer;
+  if (now.taxDefault !== 'none') expect((await ctx.put('/api/books/invoice-issuer', { data: { expectedVersion: now.version, issuer: { issuer: now.issuer, bank: now.bank, note: now.note, taxDefault: 'none' } } })).ok()).toBe(true);
+}
+
+// 消費税の書き方 (2026-12-21): the sheet of the default is the one of #360 (one line, 合計 only, no tax); 「税込で内訳を出す」
+// chosen on the print screen puts （税込） by the amount and 小計（税抜）・消費税（10%）・合計 on the sheet and the paper,
+// is kept, and leaves the invoice's amount; 会計設定's default applies to an invoice set back to it; 会計を見る sees the
+// words only. 61,230 × 10 ÷ 110 = 5,566.36…: 消費税 5,566円, 小計（税抜）55,664円.
+test('消費税の書き方: as before by default; 税込で内訳を出す puts 小計・消費税・合計 on the sheet and the paper', async ({ page, playwright, baseURL }) => {
+  test.setTimeout(150_000);
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  await clearIssuer(editor);
+  await taxDefaultNone(editor);
+  const { invoice, deposit } = await sponsorWithDeposit(editor, 'T');
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAs(page, 'u-editor-c');
+    await openInvoice(page, invoice.number);
+    await page.getByTestId('accounting-invoice-print').click();
+    const screen = page.getByTestId('invoice-print');
+    const tax = screen.getByTestId('invoice-print-tax');
+    const choice = tax.getByTestId('invoice-print-tax-choice');
+    await expect(choice).toHaveValue('default');
+    await expect(choice.locator('option:checked')).toHaveText('会計設定の既定（表示しない）');
+    await expect(tax).toContainText('登録番号は載せません（委員会はインボイスの登録をしていません）。消費税を載せるかは、会計課で決めてください。');
+    await expect(tax).not.toContainText('切り捨て');
+    const sheet = screen.getByTestId('invoice-print-sheet');
+    const paper = page.getByTestId('invoice-print-paper');
+    // The default: the sheet of #360, on the screen and on the paper.
+    for (const s of [sheet, paper]) {
+      await expect(s.locator('.inv-sheet-total')).toHaveText('ご請求金額61,230円');
+      await expect(s.locator('thead tr')).toHaveText('内容金額');
+      await expect(s.locator('tbody tr')).toHaveText(/^協賛金（\d{4}年度）61,230円$/);
+      await expect(s.locator('tfoot tr')).toHaveText(['合計61,230円']);
+      await expect(s).not.toContainText('税');
+    }
+    await page.screenshot({ path: `${SHOTS}/invoice-tax-1-default.png`, fullPage: false });
+
+    await choice.selectOption('included');
+    await expect(tax.getByTestId('invoice-print-tax-message')).toHaveText('消費税の書き方を「税込で内訳を出す」に変更しました。');
+    await expect(choice).toHaveValue('included');
+    await expect(tax).toContainText('消費税は、ご請求金額（税込）× 10 ÷ 110 の 1 円未満を切り捨てた額です。小計（税抜）は、ご請求金額から消費税を引いた額です。');
+    for (const s of [sheet, paper]) {
+      await expect(s.locator('.inv-sheet-total')).toHaveText('ご請求金額61,230円（税込）');
+      await expect(s.locator('thead tr')).toHaveText('内容金額（税抜）');
+      await expect(s.locator('tbody tr')).toHaveText(/^協賛金（\d{4}年度）55,664円$/);
+      await expect(s.locator('tfoot tr')).toHaveText(['小計（税抜）55,664円', '消費税（10%）5,566円', '合計61,230円']);
+      await expect(s).not.toContainText('登録番号');
+    }
+    await sheet.screenshot({ path: `${SHOTS}/invoice-tax-2-included.png` });
+    // On paper: the sheet with the lines, without the choice above it; still one A4 page.
+    await page.emulateMedia({ media: 'print' });
+    await expect(paper).toBeVisible();
+    await expect(paper).toContainText('消費税（10%）5,566円');
+    await expect(tax).toBeHidden();
+    await page.emulateMedia({ media: null });
+    const pdf = await PDFDocument.load(await page.pdf({ path: `${SHOTS}/invoice-tax-3.pdf`, preferCSSPageSize: true }));
+    expect(pdf.getPageCount()).toBe(1);
+
+    // Kept: closed and opened again. 入金確認's amount is the same (the total, tax included).
+    await screen.getByTestId('invoice-print-close').click();
+    await page.getByTestId('accounting-invoice-print').click();
+    await expect(page.getByTestId('invoice-print-tax-choice')).toHaveValue('included');
+    await expect(page.getByTestId('invoice-print-sheet').locator('tfoot tr')).toHaveText(['小計（税抜）55,664円', '消費税（10%）5,566円', '合計61,230円']);
+    const detail = await (await editor.get(`/api/payments/invoices/${invoice.id}`)).json();
+    expect(detail.invoice.amountYen).toBe(INVOICE_YEN);
+    await page.getByTestId('invoice-print-close').click();
+
+    // 会計設定 › 請求書の発行者と振込先: the default set to 税込で内訳を出す, then the invoice set back to the default.
+    await openBooksSection(page, 'settings');
+    await page.getByTestId('books-settings-cat-invoice').click();
+    const block = page.getByTestId('invoice-issuer');
+    await expect(block.getByTestId('invoice-issuer-tax-default')).toHaveText('表示しない');
+    await block.getByTestId('invoice-issuer-edit').click();
+    await expect(block.getByTestId('invoice-issuer-tax-default-input')).toHaveValue('none');
+    await block.getByTestId('invoice-issuer-tax-default-input').selectOption('included');
+    await block.getByTestId('invoice-issuer-save').click();
+    await expect(block.getByRole('status')).toHaveText('請求書の発行者と振込先を保存しました。');
+    await expect(block.getByTestId('invoice-issuer-tax-default')).toHaveText('税込で内訳を出す');
+    await openInvoice(page, invoice.number);
+    await page.getByTestId('accounting-invoice-print').click();
+    const again = page.getByTestId('invoice-print-tax-choice');
+    await again.selectOption('default');
+    await expect(page.getByTestId('invoice-print-tax-message')).toHaveText('消費税の書き方を「会計設定の既定（税込で内訳を出す）」に変更しました。');
+    await expect(again.locator('option:checked')).toHaveText('会計設定の既定（税込で内訳を出す）');
+    await expect(page.getByTestId('invoice-print-sheet').locator('tfoot tr')).toHaveText(['小計（税抜）55,664円', '消費税（10%）5,566円', '合計61,230円']);
+
+    // 会計を見る: the words, no choice.
+    await loginAs(page, 'u-viewer-b');
+    await openInvoice(page, invoice.number);
+    await page.getByTestId('accounting-invoice-print').click();
+    const viewer = page.getByTestId('invoice-print-tax');
+    await expect(viewer.getByTestId('invoice-print-tax-shown')).toHaveText('消費税の書き方：税込で内訳を出す（会計設定の既定）');
+    await expect(viewer.getByTestId('invoice-print-tax-choice')).toHaveCount(0);
+    await expect(viewer).toContainText('消費税の書き方を変更できるのは「会計の確定」の権限がある人です。');
+    await expect(page.getByTestId('invoice-print-sheet')).toContainText('消費税（10%）5,566円');
+  } finally {
+    await taxDefaultNone(editor);
+    await clearIssuer(editor);
+    await cleanUp(editor, invoice.id, deposit.id);
+    await editor.dispose();
+  }
 });
 
 test('B-6: 請求管理 says that a bill to pay is entered in 領収書・証憑, and its link opens that screen', async ({ page, playwright, baseURL }) => {

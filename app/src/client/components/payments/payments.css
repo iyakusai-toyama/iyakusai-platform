@@ -157,6 +157,10 @@
    alone (never on screen). A4 portrait; the app's colours are not used on paper. */
 
 .inv-print-notes { margin: 8px 0; padding: 8px 12px 8px 28px; display: grid; gap: 4px; }
+/* 消費税の書き方 (2026-12-21): above the sheet, on the screen only. */
+.inv-print-tax { margin: 12px 0 0; display: grid; gap: 4px; max-width: 720px; }
+.inv-print-tax label { max-width: 360px; }
+.inv-print-tax p { margin: 0; }
 .inv-sheet-frame { margin: 12px 0 0; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
 .inv-sheet-frame .inv-sheet { max-width: 720px; margin: 0 auto; padding: 32px 36px; background: #fff; color: #111; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
 
@@ -179,6 +183,9 @@
 .inv-sheet-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inv-sheet-table thead th { font-weight: 400; }
 .inv-sheet-table tfoot th, .inv-sheet-table tfoot td { font-weight: 700; }
+.inv-sheet-table tfoot .inv-sheet-sub th, .inv-sheet-table tfoot .inv-sheet-sub td { font-weight: 400; }
+/* （税込） right after the amount (the row's gap is for the label before it). */
+.inv-sheet-tax-in { font-size: 14px; margin-left: -16px; }
 .inv-sheet-block { margin: 12px 0 0; }
 .inv-sheet-block h2 { margin: 0 0 4px; font-size: 14px; }
 .inv-sheet-lines { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #111; padding: 6px 10px; }
@@ -202,6 +209,7 @@
   .inv-print .inv-sheet-title { font-size: 20pt; }
   .inv-print .inv-sheet-to { font-size: 14pt; border-color: #000; }
   .inv-print .inv-sheet-total strong { font-size: 16pt; }
+  .inv-print .inv-sheet-tax-in { font-size: 10.5pt; }
   .inv-print .inv-sheet-table th, .inv-print .inv-sheet-table td, .inv-print .inv-sheet-lines { border-color: #000; color: #000; }
   .inv-print .inv-sheet-table tr { break-inside: avoid; }
 }

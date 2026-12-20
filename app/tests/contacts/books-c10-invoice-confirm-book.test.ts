@@ -348,7 +348,8 @@ describe('請求書の印刷：発行者と振込先 (C-1)', () => {
     const d = await demoApp();
     const first = await d.call(VIEWER, 'GET', '/api/books/invoice-issuer');
     expect(first.status).toBe(200);
-    expect(first.json.issuer).toEqual({ issuer: '', bank: '', note: '', version: 1, updatedAt: null, updatedByName: null });
+    // taxDefault (2026-12-21): 消費税の書き方の既定, 「表示しない」 until someone sets it.
+    expect(first.json.issuer).toEqual({ issuer: '', bank: '', note: '', taxDefault: 'none', version: 1, updatedAt: null, updatedByName: null });
     expect((await d.call(MEMBER, 'GET', '/api/books/invoice-issuer')).status).toBe(403);
     const lines = { issuer: '合成学園祭実行委員会\r\n〒000-0000 合成県合成市1-1  \n\n', bank: '合成銀行 本店営業部\n普通預金 0000000', note: '' };
     expect((await d.call(VIEWER, 'PUT', '/api/books/invoice-issuer', { expectedVersion: 1, issuer: lines })).status).toBe(403);

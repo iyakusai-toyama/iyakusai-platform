@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { INVOICE_ISSUER_LIMITS, type InvoiceIssuer } from '../../../shared/books-invoice-print';
+import { INVOICE_TAX_MODE_LABELS, INVOICE_TAX_MODES, INVOICE_TAX_NOTICE, type InvoiceTaxMode } from '../../../shared/books-invoice-tax';
 import type { SignatureView } from '../../../shared/signature';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -10,6 +11,8 @@ import { failureOf, type Failure } from './common';
 // its record — who issues it, where to pay, a note (InvoicePrint.tsx). 会計を見る reads them, 会計の確定 changes them
 // (a version: 409 for an older screen). While 発行者 is empty, the form starts from the committee's lines of the mail
 // signature (its name, address and contact address), if they can be read; nothing is saved until 保存する.
+// 消費税の書き方の既定 (2026-12-21): how an invoice whose print screen did not choose shows the tax (表示しない by default:
+// the sheet as before; shared/books-invoice-tax.ts). Saved with the lines, in their version.
 
 const EXAMPLES = {
   issuer: '例：\n合成学園祭実行委員会\n〒000-0000 合成県合成市1-1\n連絡先：committee@example.com',
@@ -49,7 +52,7 @@ export function InvoiceIssuerSettings({ canEdit }: { canEdit: boolean }) {
           </button>
         )}
       </div>
-      <p className="hint">請求管理の［請求書を印刷］で、請求書に載せる発行者・振込先・備考です。未設定でも印刷はできます（その行が空になります）。</p>
+      <p className="hint">請求管理の［請求書を印刷］で、請求書に載せる発行者・振込先・備考と、消費税の書き方の既定です。未設定でも印刷はできます（その行が空になります）。</p>
       <LoadStatus loader={loader} what="請求書の発行者と振込先" />
       {issuer &&
         (editing ? (
@@ -77,6 +80,8 @@ export function InvoiceIssuerSettings({ canEdit }: { canEdit: boolean }) {
               <dd data-testid="invoice-issuer-bank">{shown(issuer.bank)}</dd>
               <dt>備考</dt>
               <dd data-testid="invoice-issuer-note">{shown(issuer.note)}</dd>
+              <dt>消費税の書き方の既定</dt>
+              <dd data-testid="invoice-issuer-tax-default">{INVOICE_TAX_MODE_LABELS[issuer.taxDefault]}</dd>
               {issuer.updatedAt && (
                 <>
                   <dt>更新</dt>
@@ -100,6 +105,7 @@ const draftOf = (s: SignatureView): string | null => {
 
 function IssuerForm({ issuer, onCancel, onSaved, onConflict }: { issuer: InvoiceIssuer; onCancel: () => void; onSaved: () => void; onConflict: () => void }) {
   const [text, setText] = useState({ issuer: issuer.issuer, bank: issuer.bank, note: issuer.note });
+  const [taxDefault, setTaxDefault] = useState<InvoiceTaxMode>(issuer.taxDefault);
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
@@ -125,7 +131,7 @@ function IssuerForm({ issuer, onCancel, onSaved, onConflict }: { issuer: Invoice
     setBusy(true);
     setError(null);
     try {
-      await api('PUT', '/api/books/invoice-issuer', { expectedVersion: issuer.version, issuer: text });
+      await api('PUT', '/api/books/invoice-issuer', { expectedVersion: issuer.version, issuer: { ...text, taxDefault } });
       onSaved();
     } catch (err) {
       const f = failureOf(err);
@@ -167,7 +173,24 @@ function IssuerForm({ issuer, onCancel, onSaved, onConflict }: { issuer: Invoice
       )}
       {area('bank', '振込先', 4, '銀行・支店・預金の種類・口座番号・口座名義を書きます。請求書の「お振込先」に載ります。')}
       {area('note', '備考', 3, '請求書の最後に載せる文です（任意）。')}
-      {error && !['issuer', 'bank', 'note'].includes(error.field ?? '') && (
+      <label>
+        消費税の書き方の既定
+        <select value={taxDefault} onChange={(e) => setTaxDefault(e.target.value as InvoiceTaxMode)} aria-invalid={error?.field === 'taxDefault'} data-testid="invoice-issuer-tax-default-input">
+          {INVOICE_TAX_MODES.map((m) => (
+            <option key={m} value={m}>
+              {INVOICE_TAX_MODE_LABELS[m]}
+            </option>
+          ))}
+        </select>
+        <span className="hint">請求書の印刷の画面で、請求ごとに選んでいないときの書き方です。「税込で内訳を出す」は、請求額を税込として、小計（税抜）・消費税（10%）・合計を載せます。請求額と帳簿は変わりません。</span>
+        <span className="hint">{INVOICE_TAX_NOTICE}</span>
+        {error?.field === 'taxDefault' && (
+          <span className="field-error" role="alert">
+            {error.message}
+          </span>
+        )}
+      </label>
+      {error && !['issuer', 'bank', 'note', 'taxDefault'].includes(error.field ?? '') && (
         <p className="status error" role="alert">
           {error.message}
         </p>
