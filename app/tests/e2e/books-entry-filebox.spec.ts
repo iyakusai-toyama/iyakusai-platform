@@ -26,7 +26,7 @@ interface Put {
 }
 
 /** The part on, 証憑を入れる for 編集担当C, and one file of its own put in with its day, amount, partner and memo. */
-async function putFile(playwright: Parameters<typeof as>[0], baseURL: string): Promise<Put> {
+async function putFile(playwright: Parameters<typeof as>[0], baseURL: string, kind: 'receipt' | 'invoice' = 'receipt'): Promise<Put> {
   const api = await as(playwright, baseURL, 'u-editor-c');
   const admin = await as(playwright, baseURL, 'u-admin');
   const f = await (await api.get('/api/books/features')).json();
@@ -42,7 +42,7 @@ async function putFile(playwright: Parameters<typeof as>[0], baseURL: string): P
   const up = await api.post('/api/books/filebox', { multipart: { file: { name: `IMG_${RUN}_${seq}.png`, mimeType: 'image/png', buffer: PNG } } });
   expect(up.ok()).toBe(true);
   const item = (await up.json()).item as { id: string; no: number; version: number };
-  const put = await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind: 'receipt', docDate: '2026-07-21', amountYen: amount, partner: '合成文具店', memo } } });
+  const put = await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind, docDate: '2026-07-21', amountYen: amount, partner: '合成文具店', memo } } });
   expect(put.ok()).toBe(true);
   return { id: item.id, no: item.no, amount, memo, api };
 }
@@ -160,5 +160,25 @@ test.describe('after the switch (版 2, the ledger demo)', () => {
     await form.getByTestId('tx-submit').click();
     await expect.poll(async () => (await stateOf(file)).state).toBe('attached');
     expect((await stateOf(file)).attached?.kind).toBe('tx');
+  });
+
+  test('a 請求書 of 証憑 says that an unpaid bill goes under まだ払っていない, and its day becomes the day the cost arose', async ({ page, playwright, baseURL }) => {
+    const file = await putFile(playwright, baseURL!, 'invoice');
+    await loginAs(page, 'u-editor-c');
+    await openTab(page, 'books');
+    await page.getByTestId('books-section-filebox').click();
+    await page.getByTestId('filebox-card').filter({ hasText: file.memo }).first().click();
+    const form = page.getByTestId('tx-form');
+    await expect(form.getByTestId('tx-invoice-later')).toContainText('証憑は請求書です');
+    await form.getByTestId('tx-paid-later').check();
+    await expect(form.getByTestId('tx-invoice-later')).toHaveCount(0);
+    await expect(form.getByTestId('tx-accrual')).toHaveValue('2026-07-21');
+    await expect(form.getByTestId('tx-date')).toHaveValue('');
+    const planned = new Date(Date.now() + 9 * 3600_000 + 14 * 86_400_000).toISOString().slice(0, 10);
+    await form.getByTestId('tx-date').fill(planned);
+    await form.getByTestId('tx-account').selectOption({ label: '普通預金' });
+    await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });
+    await form.getByTestId('tx-submit').click();
+    await expect.poll(async () => (await stateOf(file)).state).toBe('attached');
   });
 });

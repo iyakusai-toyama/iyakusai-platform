@@ -54,6 +54,7 @@ export function NewEntryFromFiles({
       heading={heading}
       submitLabel="記帳して添付"
       withReceipts={false}
+      fromInvoice={items.length > 0 && items.every((i) => i.kind === 'invoice')}
       onSaved={(r) => done({ kind: 'tx', id: r.tx.id }, r.tx.number)}
     />
   ) : (
