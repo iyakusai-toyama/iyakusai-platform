@@ -17,6 +17,7 @@ import { compareDepartments } from '../../../shared/departments.js';
 import { notFound } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { balancesAfter, bookMode, createTx, LedgerRefused, LedgerStore, listTotals, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
+import { attachMadeIn, fileboxRefs } from '../filebox/routes.js';
 import { receiptView, type Books } from '../views.js';
 
 // The books screen after the switch (帳簿・記帳 on the single-entry book, 版 '2', 担当 P1-4, 2026-12-04). The list of
@@ -314,8 +315,20 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
   app.post('/api/books/ledger/tx', async (request, reply) => {
     const user = ctx.editor(request);
     switched();
-    const body = deps.parse(z.strictObject({ clientToken, tx: draft }), request.body);
-    const tx = ctx.checked(() => createTx(ledger(), byHand(body.tx), { by: 'manual', clientToken: body.clientToken, actor: user.id, now: deps.clock() }));
+    // `filebox` (2026-12-19): files of 証憑 that go on it in the same transaction (記帳して添付 from 証憑, one or several).
+    const body = deps.parse(z.strictObject({ clientToken, tx: draft, filebox: fileboxRefs.optional() }), request.body);
+    const now = deps.clock();
+    const make = () => createTx(ledger(), byHand(body.tx), { by: 'manual', clientToken: body.clientToken, actor: user.id, now });
+    const files = body.filebox;
+    const tx = ctx.checked(() =>
+      files
+        ? ctx.store.tx(() => {
+            const made = make();
+            attachMadeIn(ctx, files, { kind: 'tx', id: made.id }, user.id, now);
+            return made;
+          })
+        : make(),
+    );
     ctx.changed();
     return reply.code(201).send(detail(tx.id));
   });

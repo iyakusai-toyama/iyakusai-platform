@@ -126,6 +126,7 @@ export function TxForm({
   submitLabel,
   withReceipts = true,
   filebox = false,
+  attachFiles,
   line,
   send,
   offer,
@@ -152,6 +153,8 @@ export function TxForm({
   withReceipts?: boolean;
   /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). */
   filebox?: boolean;
+  /** Files of 証憑 that go on the new transaction in the same request (証憑's 記帳して添付, 2026-12-19): all or nothing. */
+  attachFiles?: { id: string; expectedVersion: number }[];
   /**
    * 明細の行から登録 (口座, 2026-12-12 A-3): the day, the amount and this account are the line's and stay; the kind is
    * the line's way (収入 for money in, 支出 for money out) or a move to or from another account.
@@ -409,7 +412,7 @@ export function TxForm({
         ? await api<TxDetailResponse>('PUT', `/api/books/ledger/tx/${encodeURIComponent(editing.id)}`, { expectedVersion: editing.version, reason, tx })
         : send
           ? await send(tx)
-          : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx });
+          : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx, ...(attachFiles && attachFiles.length > 0 ? { filebox: attachFiles } : {}) });
       setToken(newClientToken());
       let after: AfterSave | undefined;
       if (takesFiles && (files.length > 0 || picked)) {

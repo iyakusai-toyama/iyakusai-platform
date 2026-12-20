@@ -78,7 +78,7 @@ import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
 import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
 import { fileboxIngestActorName } from './filebox/ingest-config.js';
-import { canReadFileboxReceipt, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
+import { attachMadeIn, canReadFileboxReceipt, fileboxRefs, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
@@ -542,8 +542,20 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   app.post('/api/books/journals', async (request, reply) => {
     const user = editor(request);
-    const body = deps.parse(z.strictObject({ clientToken: token, entry: z.unknown() }), request.body);
-    const row = checked(() => store.createJournal(newJournal(body.entry), body.clientToken, user.id, deps.clock()));
+    // `filebox` (2026-12-19): files of 証憑 that go on it in the same transaction (記帳して添付 from 証憑, one or several).
+    const body = deps.parse(z.strictObject({ clientToken: token, entry: z.unknown(), filebox: fileboxRefs.optional() }), request.body);
+    const journal = newJournal(body.entry);
+    const now = deps.clock();
+    const files = body.filebox;
+    const row = checked(() =>
+      files
+        ? store.tx(() => {
+            const made = store.journalByToken(body.clientToken) ?? store.insertJournal(journal, body.clientToken, user.id, now);
+            attachMadeIn(ctx, files, { kind: 'journal', id: made.id }, user.id, now);
+            return made;
+          })
+        : store.createJournal(journal, body.clientToken, user.id, now),
+    );
     changed();
     return reply.code(201).send({ journal: journalOf(row.id) });
   });

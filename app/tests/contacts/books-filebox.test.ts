@@ -412,6 +412,32 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
     expect(fileboxStore(books).item(open[0]!.id)!.state).toBe('open');
   });
 
+  it('offers the entries of the chosen files’ sum for 既存にまとめて添付, full when there is no room for all of them', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items.filter((i) => i.amountYen !== null);
+    expect(open.length).toBeGreaterThanOrEqual(2);
+    const two = open.slice(0, 2);
+    const sum = two[0]!.amountYen! + two[1]!.amountYen!;
+    const tx = txFor(sum);
+    const ids = two.map((i) => i.id).join(',');
+    const c = (await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).json as FileboxCandidates;
+    expect(c.basis).toBe('amount');
+    expect(c.candidates[0]).toMatchObject({ kind: 'tx', id: tx.id, amountYen: sum, receipts: 0, full: false });
+    // Room for one more only: full for two.
+    for (let i = 0; i < BOOKS_LIMITS.receipts - 1; i += 1) books.addReceipt('tx', tx.id, { name: `${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, BOOKS_LIMITS.receipts, EDITOR_C, T0);
+    const after = (await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).json as FileboxCandidates;
+    expect(after.candidates[0]).toMatchObject({ id: tx.id, full: true });
+    // One file alone still fits.
+    const one = (await call(EDITOR_C, 'GET', `/api/books/filebox/${two[0]!.id}/candidates?q=${encodeURIComponent(tx.number)}`)).json as FileboxCandidates;
+    expect(one.candidates.find((x) => x.id === tx.id)).toMatchObject({ full: false });
+    // A search, a file not there, and who may ask.
+    expect(((await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}&q=${encodeURIComponent(tx.number)}`)).json as FileboxCandidates).basis).toBe('query');
+    expect((await call(EDITOR_C, 'GET', `/api/books/filebox/bundle-candidates?ids=fb_0000000000000000`)).status).toBe(404);
+    expect((await call(EDITOR_C, 'GET', '/api/books/filebox/bundle-candidates?ids=')).status).toBe(400);
+    expect((await call(VIEWER_B, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).status).toBe(403);
+  });
+
   it('is for 会計の確定 only, and refuses the same file twice or too many', async () => {
     on();
     setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
@@ -427,6 +453,59 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
 expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: many.slice(0, BOOKS_LIMITS.receipts), target })).status).toBe(404);
     expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: [], target })).status).toBeGreaterThanOrEqual(400);
     expect(books.receipts('tx', tx.id)).toHaveLength(0);
+  });
+});
+
+describe('証憑: 記帳して添付 in one request (2026-12-19)', () => {
+  const id = (name: string) => books.accountNamed(name)!.id;
+  const txDraft = (amountYen: number) => ({ kind: 'expense', date: '2026-08-03', accrualDate: '2026-08-03', amountYen, accountId: id('現金'), toAccountId: null, categoryId: id('消耗品費'), toCategoryId: null, counterparty: '', memo: '合成の一度に', department: '' });
+  const refs = (items: FileboxItemView[]) => items.map((i) => ({ id: i.id, expectedVersion: i.version }));
+  const txCount = () => LedgerStore.of(books).txs('voided=0').length;
+
+  it('makes the transaction with every file on it, or nothing when a file cannot go on', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const open = (await list('open', EDITOR_C)).items;
+    const before = txCount();
+    // A file changed meanwhile: nothing is made, and the file is named.
+    const stale = refs(open);
+    stale[1] = { ...stale[1]!, expectedVersion: stale[1]!.expectedVersion + 1 };
+    const refused = await call(EDITOR_C, 'POST', '/api/books/ledger/tx', { clientToken: 'synthetic-one-request-0001', tx: txDraft(5_000), filebox: stale });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toContain(`証憑 No.${open[1]!.no}`);
+    expect(txCount()).toBe(before);
+    expect((await list('open', EDITOR_C)).items).toHaveLength(open.length);
+    // As read now: made, every file on it; the same click again answers the same transaction.
+    const body = { clientToken: 'synthetic-one-request-0002', tx: txDraft(5_000), filebox: refs(open) };
+    const made = await call(EDITOR_C, 'POST', '/api/books/ledger/tx', body);
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    expect(books.receipts('tx', made.json.tx.id)).toHaveLength(open.length);
+    const again = await call(EDITOR_C, 'POST', '/api/books/ledger/tx', body);
+    expect(again.json.tx.id).toBe(made.json.tx.id);
+    expect(txCount()).toBe(before + 1);
+    expect((await list('open', EDITOR_C)).items).toHaveLength(0);
+  });
+
+  it('does the same for a journal before the switch', async () => {
+    on();
+    const open = (await list('open', EDITOR_C)).items;
+    const journals = () => books.journalsOfYear(2026, false).length;
+    const before = journals();
+    const entry = { form: 'expense', date: '2026-08-03', amountYen: 5_000, moneyAccountId: books.accountNamed('普通預金')!.id, accountId: books.accountNamed('消耗品費')!.id, counterparty: '', memo: '合成の一度に', department: '' };
+    const stale = refs(open);
+    stale[0] = { ...stale[0]!, expectedVersion: stale[0]!.expectedVersion + 1 };
+    expect((await call(EDITOR_C, 'POST', '/api/books/journals', { clientToken: 'synthetic-one-request-0003', entry, filebox: stale })).status).toBe(409);
+    expect(journals()).toBe(before);
+    const made = await call(EDITOR_C, 'POST', '/api/books/journals', { clientToken: 'synthetic-one-request-0004', entry, filebox: refs(open) });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    expect(books.receipts('journal', made.json.journal.id)).toHaveLength(open.length);
+    expect(journals()).toBe(before + 1);
+  });
+
+  it('needs the part 証憑 switched on to send files with it', async () => {
+    const entry = { form: 'expense', date: '2026-08-03', amountYen: 5_000, moneyAccountId: books.accountNamed('普通預金')!.id, accountId: books.accountNamed('消耗品費')!.id, counterparty: '', memo: '合成', department: '' };
+    const res = await call(EDITOR_C, 'POST', '/api/books/journals', { clientToken: 'synthetic-one-request-0005', entry, filebox: [{ id: 'fb_0000000000000001', expectedVersion: 1 }] });
+    expect(res.status).toBe(404);
   });
 });
 
