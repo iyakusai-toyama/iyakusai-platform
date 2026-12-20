@@ -6,6 +6,7 @@ import {
   type StatementCandidate,
   type StatementLineCandidates,
   type StatementLineView,
+  type StatementMatchDepositResponse,
   type StatementMatchInvoiceResponse,
   type StatementRegisterResponse,
 } from '../../../../shared/books-statements';
@@ -20,7 +21,8 @@ const BASE = '/api/books/ledger/statements';
 export type RowAction =
   /** `what`: the transactions in words (番号・科目・相手先), said after the 照合 (N3). */
   | { kind: 'match'; label: string; txIds: string[]; what?: string }
-  | { kind: 'deposit'; label: string; depositId: string; categoryId: string }
+  /** `feeAsExpense` (N11): the difference the payer took off booked as 支払手数料 with the 収入 (from the open line only). */
+  | { kind: 'deposit'; label: string; depositId: string; categoryId: string; feeAsExpense?: boolean }
   | { kind: 'mark'; label: string; note: string }
   | { kind: 'invoice'; label: string; invoiceId: string; invoiceVersion: number; categoryId: string; number: string }
   | { kind: 'claims'; label: string; claims: { id: string; expectedVersion: number }[]; numbers: string }
@@ -41,7 +43,7 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   if (top?.kind === 'tx') return { kind: 'match', label: '照合', txIds: top.txs.map((t) => t.id), what: txsWords(top.txs) };
   // v2 委員長合意 (2026-12-18): 請求消込と立替返金消込は誤操作防止のため一覧から 1 クリック即確定せず、
   // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未払・未収と支払予定（K1）、日付の違う入金確認の入金（K4）も
-  // 金額と名前だけの一致なので同じ。
+  // 金額と名前だけの一致なので同じ。手数料を引かれた入金確認の入金（N11）も、分けるかを開いて選ぶ。
   if (rowNeedsConfirm(c)) return null;
   if (top?.kind === 'deposit' && top.categoryId && !top.apart) return { kind: 'deposit', label: '照合', depositId: top.depositId, categoryId: top.categoryId };
   if (top?.kind === 'transfer') return { kind: 'mark', label: '照合', note: top.note };
@@ -53,10 +55,13 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   return null;
 }
 
-/** Whether a statement line's top candidate is a settlement that requires drawer confirmation (v2; 未払・未収・支払予定 K1). */
+/**
+ * Whether a statement line's top candidate is a settlement that requires drawer confirmation (v2; 未払・未収・支払予定 K1;
+ * a deposit with the bank's fee taken off, N11: whether to book the difference as 支払手数料 is chosen on the open line).
+ */
 export function rowNeedsConfirm(c: StatementLineCandidates | undefined): boolean {
   const top = c?.candidates[0];
-  return top?.kind === 'invoice' || top?.kind === 'claims' || top?.kind === 'item' || top?.kind === 'planned' || (top?.kind === 'deposit' && top.apart !== null);
+  return top?.kind === 'invoice' || top?.kind === 'claims' || top?.kind === 'item' || top?.kind === 'planned' || (top?.kind === 'deposit' && (top.apart !== null || typeof top.feeYen === 'number'));
 }
 
 const ITEM_WORDS = { payable: '未払', receivable: '未収' } as const;
@@ -125,8 +130,8 @@ const one = (line: StatementLineView) => ({ lineId: line.id, expectedVersion: li
 /** The organization's stage after a confirmation, in 入金確認's own words (DepositPane.tsx). */
 export const orgWords = (org: StatementMatchInvoiceResponse['org']) => (org === 'advanced' ? '団体の状態を「入金済み」にしました。' : org === 'failed' ? '団体の状態は変えられませんでした。団体の画面で確認してください。' : '');
 
-/** What match-invoice booked, in words: the 収入, and the 支払手数料 when the difference went to it (N11). */
-export const invoiceBookedWords = (r: StatementMatchInvoiceResponse) =>
+/** What match-invoice (or match-deposit) booked, in words: the 収入, and the 支払手数料 when the difference went to it (N11). */
+export const invoiceBookedWords = (r: Pick<StatementMatchInvoiceResponse, 'number' | 'incomeYen' | 'fee' | 'feeNote'>) =>
   r.fee ? `収入 ${r.number}（${yen(r.incomeYen)}）と支払手数料 ${r.fee.number}（${yen(r.fee.amountYen)}）を登録しました。` : `${r.number} を登録しました。${r.feeNote ?? ''}`;
 
 /** Runs a row's action; answers what was done, in words (what the line was tied to, N3). */
@@ -138,8 +143,8 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
       return `${which}を、帳簿の${action.what ?? 'すでにある取引'}と照合しました（新しい取引は作っていません）。`;
     }
     case 'deposit': {
-      const r = await api<{ number: string }>('POST', `${BASE}/match-deposit`, { ...one(line), depositId: action.depositId, categoryId: action.categoryId });
-      return `${which}を入金確認の入金に照合し、${r.number} を登録しました。`;
+      const r = await api<StatementMatchDepositResponse>('POST', `${BASE}/match-deposit`, { ...one(line), depositId: action.depositId, categoryId: action.categoryId, ...(action.feeAsExpense !== undefined ? { feeAsExpense: action.feeAsExpense } : {}) });
+      return `${which}を入金確認の入金に照合し、${invoiceBookedWords(r)}`;
     }
     case 'mark':
       await api('POST', `${BASE}/mark`, { ...one(line), note: action.note });

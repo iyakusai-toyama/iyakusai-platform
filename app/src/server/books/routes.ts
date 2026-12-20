@@ -785,6 +785,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         suggestedAccountId: byKind[kind] ?? null,
         journalId: link?.journal_id ?? null,
         unconfirmedSince: false,
+        feeYen: null,
       };
     });
     // Booked from a deposit whose confirmation was taken back since: the journal needs a look.
@@ -792,7 +793,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       if (live.has(depositId) || !link.journal_id) continue;
       const j = store.journal(link.journal_id);
       if (!j || j.voided === 1) continue;
-      out.push({ depositId, bookedOn: j.date, description: j.memo, amountYen: 0, invoiceNumber: '', orgName: j.counterparty, orgKind: '', orgKindLabel: '', suggestedAccountId: null, journalId: j.id, unconfirmedSince: true });
+      out.push({ depositId, bookedOn: j.date, description: j.memo, amountYen: 0, invoiceNumber: '', orgName: j.counterparty, orgKind: '', orgKindLabel: '', suggestedAccountId: null, journalId: j.id, unconfirmedSince: true, feeYen: null });
     }
     return out;
   };

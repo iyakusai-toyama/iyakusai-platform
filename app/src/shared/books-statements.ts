@@ -346,6 +346,12 @@ export interface StatementMatchInvoiceResponse {
   feeNote: string | null;
 }
 
+/**
+ * What POST …/statements/match-deposit answers: the 収入 booked from 入金確認's deposit, and the 支払手数料 when the
+ * difference the payer took off was booked as one (N11, `feeAsExpense`).
+ */
+export type StatementMatchDepositResponse = Omit<StatementMatchInvoiceResponse, 'invoiceNumber' | 'org'>;
+
 /** The tag (札) a candidate shows: where it came from. Stronger first (AI の案). */
 export const STATEMENT_CANDIDATE_SOURCES = ['notice', 'match', 'filebox', 'precedent', 'rule'] as const;
 export type StatementCandidateSource = (typeof STATEMENT_CANDIDATE_SOURCES)[number];
@@ -437,7 +443,22 @@ export type StatementCandidate =
    * 2026-12-20): a deposit of another day of the same amount whose payer's name is close (入金確認 read it on another
    * day, by hand or without the balance column): opened and checked, never one press (server candidates.ts apartFits).
    */
-  | { kind: 'deposit'; source: 'match'; depositId: string; orgName: string; invoiceNumber: string; categoryId: string | null; reasons: string[]; apart: StatementDepositApart | null }
+  | {
+      kind: 'deposit';
+      source: 'match';
+      depositId: string;
+      orgName: string;
+      invoiceNumber: string;
+      categoryId: string | null;
+      reasons: string[];
+      apart: StatementDepositApart | null;
+      /**
+       * N11 (2026-12-20): the difference of the invoice the payer took off (its shortfall accepted on 入金確認) that can
+       * be booked as 支払手数料 with this deposit (server payments/fee.ts depositFee), else null. Then match-deposit's
+       * `feeAsExpense` books the 収入 as the line's amount plus it; the row never does it in one press (opened).
+       */
+      feeYen: number | null;
+    }
   /** An open 証憑 of the same amount near the day: register the line and attach it. */
   | { kind: 'filebox'; source: 'filebox'; fileboxId: string; no: number; version: number; date: string | null; partner: string; memo: string; dayDiff: number }
   /** The 科目・相手先・部局 of the latest line of the same 摘要 registered before. */

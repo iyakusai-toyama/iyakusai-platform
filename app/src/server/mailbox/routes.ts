@@ -10,6 +10,7 @@ import { RECIPIENT_LABELS_MAX, type MailLabelRecipientsResponse } from '../../sh
 import { fiscalYearOf, tokyoDate } from '../../shared/books.js';
 import { registerBankRoutes } from '../bank/routes.js';
 import { BANK_SWEEP_INTERVAL_MS, BankService } from '../bank/service.js';
+import { heldDepositFees } from '../books/ledger-screens/deposit-routes.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { sheetTabs } from '../books/sheet-tabs.js';
 import { SheetsSync, SheetsWriter } from '../books/sheets.js';
@@ -330,7 +331,9 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   // The bank connection (bank.json), made here because the payments read the statement from it too.
   const bank = rt.config.bank ? new BankService(rt.config.bank, { fetch: rt.bankFetch ?? fetch, now, clock: deps.clock }) : null;
   if (bank) rt.features?.started('bank');
-  registerPaymentRoutes(app, payments, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, parse: deps.parse, organizations, contacts, now: deps.now ?? Date.now, bank });
+  // N11: 入金確認's 「不足の承認を取り消す」 asks the books (opened below) whether they keep the difference as a fee.
+  let feeHeld: ((invoiceId: string) => string[]) | null = null;
+  registerPaymentRoutes(app, payments, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, parse: deps.parse, organizations, contacts, now: deps.now ?? Date.now, bank, feeHeld: (invoiceId) => feeHeld?.(invoiceId) ?? [] });
 
   // Books (会計の帳簿, 2026-11-05): their own file next to payments.sqlite3, with the payments' accounting permissions,
   // and the master spreadsheet when books-sheets.json is set up. A file that cannot be opened turns off the books only
@@ -344,6 +347,10 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     } catch {
       books = null;
     }
+  }
+  if (books && paymentsStore) {
+    const booksStore = books;
+    feeHeld = (invoiceId) => heldDepositFees(booksStore, paymentsStore, invoiceId);
   }
   // The spreadsheet, the refund accounts and the 証憑 intake are parts of the books: they start with them.
   for (const part of ['booksSheets', 'booksRefund', 'booksFileboxIngest'] as const) {

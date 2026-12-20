@@ -13,6 +13,7 @@ import { InvoiceSettleIntegrated, type IntegratedBooksOptions } from './InvoiceS
 //   to 未処理 (books/ledger-screens/invoice-cash-routes.ts). Before, the 収入 stayed counted for the invoice.
 // - K5: while 銀行明細 is on, the deposits are chosen on the bank's lines (InvoiceSettleIntegrated), and 入金確認's own
 //   list is limited to its deposits no statement line has (imported before the statements): they were nowhere.
+// - N11: while the books keep the difference as 支払手数料, 「不足の承認を取り消す」 is replaced by what to do instead.
 
 // One invoice: what was asked and what came in, the deposits that may be its payment (best first, chosen with a tap
 // on the whole row), and 確定 at the foot of the list (it stays in view while choosing). A shortfall is closed only
@@ -153,6 +154,8 @@ export function InvoicePane({
   // K5: the section of 入金確認's deposits, shown with 銀行明細 on only when there is one to choose.
   const legacyShown = statementsOn && good.length > 0;
   const messageAtSum = message !== null && message.near === 'sum' && sumShown;
+  /** N11: the 支払手数料 the books booked from this invoice's deposits (a 支出 of a deposit is its fee taken off). */
+  const heldFees = [...booked.values()].flat().filter((t) => t.kind === 'expense');
 
   /** After a conflict: the latest invoice, and the chosen deposits that can still be chosen (said when some could not). */
   const reloadAfterConflict = async (): Promise<string> => {
@@ -421,9 +424,16 @@ export function InvoicePane({
               );
             })}
           </ul>
-          {canConfirm && inv.shortAccepted && (
+          {canConfirm && inv.shortAccepted && heldFees.length > 0 && (
+            // N11: the books keep the difference as 支払手数料: taking the acceptance back alone would leave the invoice
+            // asking for it (the server refuses it too: payments/routes.ts feeHeld).
+            <p className="hint" data-testid="accounting-short-fee-held">
+              {`この請求の差額は、帳簿に支払手数料（${heldFees.map((t) => t.number).join('・')}）として記帳しています。不足の承認だけを取り消すと、請求と帳簿が食い違います。先に［確定を解除…］で入金の確定と取引を取り消してください。`}
+            </p>
+          )}
+          {canConfirm && inv.shortAccepted && heldFees.length === 0 && (
             <div className="actions">
-              <button type="button" className="secondary" disabled={busy} onClick={() => void unconfirm([])}>
+              <button type="button" className="secondary" disabled={busy || (withBooks && !bookedRead)} onClick={() => void unconfirm([])} data-testid="accounting-short-unconfirm">
                 不足の承認を取り消す
               </button>
             </div>
