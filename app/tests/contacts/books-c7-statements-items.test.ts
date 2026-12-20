@@ -276,6 +276,40 @@ describe('明細の行から未払・未収を清算して照合する (K1)', ()
     expect(d.ledger.tx(planned.id)).toMatchObject({ date: '2027-01-10', accrualDate: '2026-12-12' });
   });
 
+  it('the year closed through 12/31: the December bill planned for 1/15 and paid on 1/10 is matched, and its day can be edited in 帳簿; a day in the closed period is not', async () => {
+    const d = await demoApp();
+    const bill = (memo: string) =>
+      createTx(
+        d.ledger,
+        { kind: 'expense', date: '2027-01-15', accrualDate: '2026-12-12', amountYen: 33_000, accountId: d.bank, toAccountId: null, categoryId: idOf(d.books, '広告宣伝費'), toCategoryId: null, counterparty: '合成看板工房（例）', memo, department: '広報課', source: 'manual', sourceRef: null },
+        { actor: 'test', now: T0, by: 'manual' },
+      );
+    const viaLine = bill('案内看板 制作費');
+    const viaBook = bill('のぼり 制作費');
+    setClosedThrough(d.ledger, '2026-12-31', '合成の年末の締め', { actor: 'test', now: T0 });
+
+    // 銀行明細：1/10 の出金の行から、日付を 1/10 に直して照合（12 月の費用も 12/31 の未払も変わらない）。
+    const line = d.lineOf(await d.importLines([['2027/01/10', 'ｺﾞｳｾｲｶﾝﾊﾞﾝｺｳﾎﾞｳ', -33_000]]), 33_000, 'out');
+    const res = await d.call(EDITOR, 'POST', `${BASE}/match-planned`, { lineId: line.id, expectedVersion: line.version, txId: viaLine.id, txVersion: viaLine.version });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(d.ledger.tx(viaLine.id)).toMatchObject({ date: '2027-01-10', accrualDate: '2026-12-12' });
+
+    // 帳簿：払った日だけを直す（銀行明細を使っていないとき）。
+    const edit = (tx: typeof viaBook, change: Partial<typeof viaBook>) => {
+      const now = d.ledger.tx(tx.id)!;
+      const draft = { kind: now.kind, date: now.date, accrualDate: now.accrualDate, amountYen: now.amountYen, accountId: now.accountId, toAccountId: now.toAccountId, categoryId: now.categoryId, toCategoryId: now.toCategoryId, counterparty: now.counterparty, memo: now.memo, department: now.department, ...change };
+      return d.call(EDITOR, 'PUT', `/api/books/ledger/tx/${tx.id}`, { expectedVersion: now.version, reason: '払った日に直す', tx: draft });
+    };
+    const moved = await edit(viaBook, { date: '2027-01-08' });
+    expect(moved.status, JSON.stringify(moved.json)).toBe(200);
+    expect(d.ledger.tx(viaBook.id)).toMatchObject({ date: '2027-01-08', accrualDate: '2026-12-12' });
+    // Still refused: a day in the closed period (December's balances would change), or more than the day.
+    expect((await edit(viaBook, { date: '2026-12-28' })).status).toBe(409);
+    expect((await edit(viaBook, { date: '2027-01-09', memo: 'のぼり 制作費（直した）' })).status).toBe(409);
+    expect((await edit(viaBook, { amountYen: 33_330 })).status).toBe(409);
+    expect(d.ledger.tx(viaBook.id)).toMatchObject({ date: '2027-01-08', amountYen: 33_000, memo: 'のぼり 制作費' });
+  });
+
   it('refuses a line of a closed period', async () => {
     const d = await demoApp();
     const payable = d.item('payable', 44_444, '2026-09-01');

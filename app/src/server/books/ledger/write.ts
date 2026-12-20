@@ -207,8 +207,24 @@ export function updateTx(ledger: LedgerStore, id: string, expectedVersion: numbe
     const categoryChanged = v.categoryId !== before.categoryId || v.toCategoryId !== before.toCategoryId;
     if (before.itemId && (v.kind !== before.kind || v.amountYen !== before.amountYen || v.accrualDate !== before.accrualDate)) refuse('item_bound');
     checkAccounts(ledger, v, before);
+    // Only the day the money moved changes, nothing else (2026-12-19, 委員長「そこを縛る必要ってあるの?」: a bill of
+    // a closed month, entered as まだ払っていない, paid on another day than planned): the closed period's figures — its
+    // income and spending by 発生日, the balances and the 未払・未収 at its end — stay as they were whenever both days
+    // are after the close, so only the two days are checked, as for a transaction that paid an item. A day in the
+    // closed period, before or after, is still refused (its balances would change).
+    const onlyDayMoved =
+      v.date !== before.date &&
+      v.kind === before.kind &&
+      v.amountYen === before.amountYen &&
+      v.accrualDate === before.accrualDate &&
+      v.accountId === before.accountId &&
+      v.toAccountId === before.toAccountId &&
+      !categoryChanged &&
+      v.counterparty === before.counterparty &&
+      v.memo === before.memo &&
+      v.department === before.department;
     // A transaction that paid an item counts in its year only once the item is counted there (its money day matters).
-    checkClosed(ledger, before.itemId && !categoryChanged ? [before.date, v.date] : [before.date, before.accrualDate, v.date, v.accrualDate]);
+    checkClosed(ledger, (before.itemId && !categoryChanged) || onlyDayMoved ? [before.date, v.date] : [before.date, before.accrualDate, v.date, v.accrualDate]);
     checkOpening(ledger, v);
     ledger.db
       .prepare(
