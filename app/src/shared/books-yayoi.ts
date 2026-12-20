@@ -146,7 +146,7 @@ export interface YayoiLedgerExportResponse {
 
 /**
  * What the import does with a 弥生 journal of the file:
- * - new: written (a 収入・支出・移動・付け替え, an item 未払・未収, or the payment of items);
+ * - new: written (a 収入・支出・移動・付け替え, an item 未収・未払, or the payment of items);
  * - mismatch: does not fit yet, or may be money the book has already (the same amount on its day, made here and not in
  *   弥生: the parallel run's double entry): choose (組む・科目を決める・あとで・基盤で記録済み・新しく取り込む), then
  *   preview again;

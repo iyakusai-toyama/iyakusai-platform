@@ -308,7 +308,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   }
   out.unshift(...notices.slice(0, LIMITS.txs));
   out.push(...[...single, ...groups].slice(0, LIMITS.txs));
-  // 請求の入金・立替の返金 (A-2b) and 未払・未収 of 移行・弥生 (K1): only when no transaction of the books already moves
+  // 請求の入金・立替の返金 (A-2b) and 未収・未払 of 移行・弥生 (K1): only when no transaction of the books already moves
   // this money, no move between accounts is its other side, and no confirmed deposit of the same bank line waits to be
   // booked (it is the payment).
   // A deposit 入金確認 confirmed on another day (K4) comes first: it is confirmed already, and its payer's name is close.

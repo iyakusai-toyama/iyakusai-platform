@@ -47,7 +47,7 @@ interface Filters {
   /** 日付 (the day the money moved) from and to, YYYY-MM-DD or empty. */
   from: string;
   to: string;
-  /** Only those whose money moves after today (日付が明日以降: 未払・未収 and what is only to come). */
+  /** Only those whose money moves after today (日付が明日以降: 未収・未払 and what is only to come). */
   upcoming: boolean;
 }
 

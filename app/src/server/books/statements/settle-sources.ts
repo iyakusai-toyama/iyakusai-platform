@@ -27,8 +27,8 @@ import { StatementsStore, type StatementLineRow } from './store.js';
 //   (返金先: 現金). Not any set adding up to it: with 15 claims waiting, a free search (subsetSum) found a set for 34 of
 //   100 lines of other money out (books-c6), which only misleads.
 // K1 (2026-12-19, 記帳テストの指摘_v1 §3 K1: a 55,000 line paying a 未払 of 移行 was registered as a new 支出, the
-// 未払 left open and the spending counted twice — the 未払 was nowhere on the line): an item of 未払・未収 that only
-// レポート › 未収・未払 settles (移行・弥生, item-routes.ts settledHere) whose remaining amount is the line's, money out
+// 未払 left open and the spending counted twice — the 未払 was nowhere on the line): an item of 未収・未払 that only
+// 未収・未払 settles (移行・弥生, item-routes.ts settledHere) whose remaining amount is the line's, money out
 // for 未払 and in for 未収, arisen by the line's day. The items of 立替精算・入金確認 are not offered: their own
 // candidates (the claims, the invoices) settle them on their screens' terms.
 
@@ -54,7 +54,7 @@ export interface SettleSources {
   claims: ClaimRow[];
   /** The claimants paid back in cash (their claims are not in a bank's 総合振込). */
   cashClaimants: Set<string>;
-  /** 未払・未収 of 移行・弥生 still open (K1), the oldest first; none before the switch. */
+  /** 未収・未払 of 移行・弥生 still open (K1), the oldest first; none before the switch. */
   items: Item[];
   /**
    * 入金確認's deposits on no invoice, not set aside, whose own bank line no statement has (K4: read there on another
@@ -150,7 +150,7 @@ export function apartDeposit(s: SettleSources, line: Pick<StatementLineRow, 'acc
 export const itemDirection = (kind: Item['kind']): 'in' | 'out' | null => (kind === 'payable' ? 'out' : kind === 'receivable' ? 'in' : null);
 
 /**
- * The 未払・未収 a line can settle (K1): money out for 未払 and in for 未収, the remaining amount the line's, arisen by the
+ * The 未収・未払 a line can settle (K1): money out for 未払 and in for 未収, the remaining amount the line's, arisen by the
  * line's day; the nearest 発生日 first. Never one press (the amount alone says it is this one).
  */
 export function itemCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {

@@ -445,7 +445,7 @@ export function surplus(ledger: LedgerStore, fiscalYear: number, range: AccrualR
   return { incomeYen, expenseYen, surplusYen: incomeYen - expenseYen };
 }
 
-// ---- what is owed on a day (ある日の未払・未収) and the balance sheet
+// ---- what is owed on a day (ある日の未収・未払) and the balance sheet
 
 export interface OpenRow {
   kind: OpenItemKind;

@@ -27,7 +27,7 @@ import { receiptView, type Books } from '../views.js';
 //   switch) every route answers 409 ledger_inactive, as the writes would.
 // - Writes go through ledger/write.ts only (by 'manual'), lists come from ledger/read.ts (txList).
 // The design: _目録/設計/会計機能の拡張_20261203/版2の画面の入口_v1.md.
-// 2026-12-20 (記帳テスト B-6・C-5): each transaction says whether its money moves after today (upcoming: 未払・未収 as
+// 2026-12-20 (記帳テスト B-6・C-5): each transaction says whether its money moves after today (upcoming: 未収・未払 as
 // 未収・未払 counts them, or only to come), the list is narrowed to those (upcoming=1) and to those without a 部局
 // (noDepartment=1, 残高と予算's 部局なし).
 

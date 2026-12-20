@@ -1,6 +1,6 @@
 // 月の締め (第 3 弾 R8, 担当 D, 2026-12-12; 見直し_v1.md §5.3 (e), 委員長の決定 Q5「会計の確定が締める」). やること shows the
 // next month to close with its checks; 会計の確定 closes it, which moves the book's 締めの日 (ledger.closedThrough, the one
-// 設定 › 期首と締め changes) to the month's last day, and can take the last close back (with a reason). Months close in
+// 会計設定 › 期首残高と締め changes) to the month's last day, and can take the last close back (with a reason). Months close in
 // order from the one after the 締めの日; since K3 (2026-12-20) the person chooses up to which month, and the months up to
 // it close at once (the first close offers the month before today's). A closed month has its sheet for the 役員会 (口座の残高・
 // その月の収支・予算の残り・実査の結果). Behind the switch 'month-close' (off by default), after the switch to the

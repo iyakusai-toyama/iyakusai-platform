@@ -15,6 +15,7 @@ import { FeatureSwitches } from './FeatureSwitches';
 import { FileboxSection } from './filebox/FileboxSection';
 import { ConversionSection } from './ledger/ConversionSection';
 import { DepositsLedgerSection } from './ledger/DepositsLedgerSection';
+import { OpenItemsSection } from './ledger/OpenItemsSection';
 import { LedgerReportSection } from './ledger/ReportSection';
 import { TxSection } from './ledger/TxSection';
 import { YayoiLedgerSection } from './ledger/YayoiLedgerSection';
@@ -31,7 +32,7 @@ import './books.css';
 import './ui/books-v2.css';
 
 // 会計 (2026-11-05 / v2 再構成 2026-12-18):
-// - 版 '2'（単式帳簿・bookMode === 'ledger'）は、仕事軸の 4 グループ 11 画面＋折りたたみ可能な左サイドナビ
+// - 版 '2'（単式帳簿・bookMode === 'ledger'）は、仕事軸の 4 グループの画面（2026-12-21 に「未収・未払」を足した）＋折りたたみ可能な左サイドナビ
 //   （最上部に年度セレクタ固定・900px 以下は上部バー＋スライドドロワー）で再構成。
 // - 版 '1'（旧仕訳帳・bookMode === 'journals'）は互換のため従来の横タブを維持。
 // - 会計権限の無い一般委員はサイドナビを出さず立替精算のみ表示。
@@ -241,6 +242,17 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
       </>
     ),
   },
+  // 未収・未払 (2026-12-21): 清算済にする・取り消す moved here from 分析・レポート, which only shows figures (the chair).
+  // No count on the switch: an item that is not due yet would keep one there and on ホーム all the time.
+  {
+    key: 'open-items',
+    label: '未収・未払',
+    mode: 'ledger',
+    group: 'work',
+    description: 'まだ払っていない・まだ受け取っていないお金を確かめ、払ったら清算済にし、要らなくなったら取り消します。',
+    visible: (me) => me.canView,
+    render: (p) => <OpenItemsSection me={p.me} year={p.year} onChanged={p.onChanged} onSection={p.onSection} sections={p.sections} />,
+  },
   {
     key: 'ledger',
     label: '帳簿',
@@ -283,9 +295,9 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     label: '分析・レポート',
     mode: 'ledger',
     group: 'books',
-    description: '予算と実績・未収未払の確認と、役員会・監査向け書類の出力を行います。',
+    description: '予算と実績・未収未払の確認と、役員会・監査向け書類の出力を行います（見るだけの画面）。',
     visible: (me) => me.canView,
-    render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} sections={p.sections} />,
+    render: (p) => <LedgerReportSection me={p.me} year={p.year} onSection={p.onSection} sections={p.sections} />,
   },
   {
     key: 'yayoi',
@@ -319,6 +331,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     labelFor: (me) => (me.bookMode === 'ledger' ? '会計設定' : '設定'),
     group: 'admin',
     description: '科目・ルール・期首残高・外部連携・高度な設定を管理します。',
+    describe: (me) => (me.bookMode === 'ledger' ? '科目・ルール・予算・期首残高と締め・外部連携・高度な設定を管理します。' : '科目・ルール・期首残高・外部連携・高度な設定を管理します。'),
     visible: (me) => me.canView,
     render: (p) =>
       p.me.bookMode === 'ledger' ? (

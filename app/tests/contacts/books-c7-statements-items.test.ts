@@ -118,7 +118,7 @@ async function demoApp() {
   return { books, demo, call, statements, ledger, bank, importLines, lineOf, candidatesOf, stateOfLine, fresh, item };
 }
 
-describe('明細の行から未払・未収を清算して照合する (K1)', () => {
+describe('明細の行から未収・未払を清算して照合する (K1)', () => {
   it('offers a 未払 of 移行 of the line’s amount on money out, settles it tied to the line, and gives it back on 結び付けを解除', async () => {
     const d = await demoApp();
     const payable = d.item('payable', 55_555, '2026-09-01');
@@ -166,7 +166,7 @@ describe('明細の行から未払・未収を清算して照合する (K1)', ()
     expect(wrongWay.json.message).toContain('未収と結び付けられるのは、入金の行だけです');
     const wrongAmount = await send(other);
     expect(wrongAmount.status).toBe(422);
-    expect(wrongAmount.json.message).toContain('分析・レポート › 未収・未払');
+    expect(wrongAmount.json.message).toContain('「未収・未払」で清算済にしてから');
     expect((await send(money, receivable.version + 1)).status).toBe(409);
     expect((await send(money, receivable.version, VIEWER)).status).toBe(403);
     // Nothing was written by the refusals.
