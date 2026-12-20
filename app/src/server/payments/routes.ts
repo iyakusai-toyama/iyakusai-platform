@@ -64,6 +64,12 @@ export interface PaymentRouteDeps extends ContactRouteDeps {
   now: () => number;
   /** The bank connection (bank.json), when there is one: 入金確認 can then read the statement from the bank. */
   bank?: BankService | null;
+  /**
+   * The numbers of the live 支払手数料 the books booked from the deposits of an invoice (N11, books
+   * ledger-screens/deposit-routes.ts heldDepositFees), when the books are there: 「不足の承認を取り消す」 is refused while
+   * there is one. Absent or empty (no books, the double-entry book): nothing is refused.
+   */
+  feeHeld?: (invoiceId: string) => string[];
 }
 
 const invoiceParams = z.strictObject({ invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/) });
@@ -167,6 +173,15 @@ function historyText(h: HistoryRow): string {
       return `明細を取り込みました（${n('added')} 件）`;
     case 'import_removed':
       return '取り込みを取り消しました';
+  }
+}
+
+/** The books' 支払手数料 of an invoice's deposits (PaymentRouteDeps.feeHeld); books that cannot be read refuse nothing. */
+function feeHeldOf(deps: PaymentRouteDeps, invoiceId: string): string[] {
+  try {
+    return deps.feeHeld?.(invoiceId) ?? [];
+  } catch {
+    return [];
   }
 }
 
@@ -489,6 +504,15 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const { invoiceId } = deps.parse(invoiceParams, request.params);
     const body = deps.parse(unconfirmBody, request.body);
     if (new Set(body.depositIds).size !== body.depositIds.length) throw new DomainError('validation', '同じ入金が 2 回選ばれています。');
+    // 不足の承認だけを取り消す (no deposit named) while the books keep the difference as 支払手数料 (N11): the invoice would
+    // ask for money the books say the bank took. Refused before anything is written; 確定を解除 (請求管理, with the
+    // books) takes the deposit and its transactions back together.
+    if (body.depositIds.length === 0) {
+      const held = feeHeldOf(deps, invoiceId);
+      if (held.length > 0) {
+        throw new DomainError('conflict', `この請求の差額は、帳簿に支払手数料（${held.join('・')}）として記帳しています。不足の承認だけを取り消すと、請求と帳簿が食い違います。先に［確定を解除…］で入金の確定と取引を取り消してください。`);
+      }
+    }
     const now = deps.clock();
     // The one take-back (confirm.ts), which 請求管理's 確定を解除 with the books calls too.
     const result = checked(() => unconfirmInvoicePayment(store, orgs, { invoiceId, expectedVersion: body.expectedVersion, depositIds: body.depositIds, actor: user.id, now }));

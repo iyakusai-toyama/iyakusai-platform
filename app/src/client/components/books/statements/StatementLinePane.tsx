@@ -78,6 +78,8 @@ export function StatementLinePane({
   const [invCategory, setInvCategory] = useState('');
   /** N11: the difference of a fee taken off booked as 支払手数料 (the default when it can be). */
   const [feeAsExpense, setFeeAsExpense] = useState(true);
+  /** N11: the deposits of 入金確認 (confirmed with the fee taken off) whose difference is not to be split (default: split). */
+  const [depositFeeOff, setDepositFeeOff] = useState<Set<string>>(new Set());
   /** N4: the rule made with the registration gives the 科目 only, unless this is checked. */
   const [ruleWithParty, setRuleWithParty] = useState(false);
   /** What became of the rule asked for with the registration (said with it). */
@@ -265,7 +267,7 @@ export function StatementLinePane({
                       <span className="stmt-cand-text">
                         {candidateText(c, titleOf)}
                         {c.kind === 'rule' && c.note && <span className="hint stmt-cand-note">{c.note}</span>}
-                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims' || c.kind === 'item' || c.kind === 'planned' || (c.kind === 'deposit' && c.apart)) && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
+                        {(c.kind === 'notice' || c.kind === 'invoice' || c.kind === 'claims' || c.kind === 'item' || c.kind === 'planned' || (c.kind === 'deposit' && (c.apart || typeof c.feeYen === 'number'))) && <span className="hint stmt-cand-note">{c.reasons.join('。')}</span>}
                         {c.kind === 'precedent' && (c.counterparty || c.department) && (
                           <span className="hint stmt-cand-note" data-testid="stmt-cand-precedent-note">
                             フォームには科目だけが入っています。前回の相手先・部局は［フォームに入力］で入ります。相手が前回と違うときは押さずに、相手先を入力してください。
@@ -274,6 +276,27 @@ export function StatementLinePane({
                         {c.kind === 'item' && <span className="hint stmt-cand-note">{`${c.ownerLabel}。押すと、この行の日付・口座で${c.itemKind === 'payable' ? '払った' : '受け取った'}ことにして（清算済）、取引をこの行と結びます。`}</span>}
                         {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、返金はほかの「会計の確定」の人が照合します。</span>}
                       </span>
+                      {/* N11: 入金確認 accepted the shortfall; the 収入 can be the invoice's amount and the difference 支払手数料. */}
+                      {c.kind === 'deposit' && typeof c.feeYen === 'number' && canEdit && !closed && (
+                        <div className="stmt-cand-fee stmt-pc-only">
+                          <FeeChoice
+                            shortYen={c.feeYen}
+                            lineYen={line.amountYen}
+                            remainingYen={line.amountYen + c.feeYen}
+                            feeAccount={feeAccount !== null}
+                            on={!depositFeeOff.has(c.depositId)}
+                            onChange={(on) =>
+                              setDepositFeeOff((prev) => {
+                                const next = new Set(prev);
+                                if (on) next.delete(c.depositId);
+                                else next.add(c.depositId);
+                                return next;
+                              })
+                            }
+                            testId="stmt-cand-deposit-fee"
+                          />
+                        </div>
+                      )}
                       {canEdit && !closed && (
                         <span className="stmt-cand-act stmt-pc-only">
                           {c.kind === 'tx' && (
@@ -302,7 +325,7 @@ export function StatementLinePane({
                                 type="button"
                                 className="secondary"
                                 disabled={busy || !(c.categoryId ?? depositCategory)}
-                                onClick={() => void run({ kind: 'deposit', label: '照合', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)! })}
+                                onClick={() => void run({ kind: 'deposit', label: '照合', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)!, ...(typeof c.feeYen === 'number' && feeAccount !== null ? { feeAsExpense: !depositFeeOff.has(c.depositId) } : {}) })}
                                 data-testid={c.apart ? 'stmt-cand-deposit-apart' : 'stmt-cand-match'}
                               >
                                 {c.apart ? `この入金として照合（${line.date.slice(5).replace('-', '/')} の日付で記帳）` : '照合'}

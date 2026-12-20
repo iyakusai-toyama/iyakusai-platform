@@ -38,6 +38,8 @@
 .stmt-cand-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .stmt-cand-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .stmt-cand-act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+/* N11: whether to book a deposit's difference as 支払手数料, on its own row above the candidate's buttons. */
+.stmt-cand-fee { grid-column: 1 / -1; }
 .stmt-cand-act button, .stmt-cand-act select { min-height: 44px; }
 .stmt-exclude { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
 .stmt-exclude label { display: grid; gap: 4px; flex: 1 1 14rem; font-size: 14px; font-weight: 700; }

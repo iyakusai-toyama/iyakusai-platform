@@ -1,23 +1,26 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, oneLine } from '../../../shared/books.js';
-import { LEDGER_LIMITS, TX_ID, validateReason, type TxInput } from '../../../shared/books-ledger.js';
+import { LEDGER_LIMITS, TX_ID, validateReason, type Tx, type TxInput } from '../../../shared/books-ledger.js';
 import { FILEBOX_ID } from '../../../shared/books-filebox.js';
 import {
   STATEMENT_CANDIDATE_LIMITS,
+  STATEMENT_FEE_ACCOUNT_NAME,
   STATEMENT_LINE_ID,
   STATEMENT_YAYOI_NOTE,
   type StatementCandidatesResponse,
   type StatementLineCandidates,
+  type StatementMatchDepositResponse,
   type StatementRegisterResponse,
 } from '../../../shared/books-statements.js';
 import { DomainError } from '../../domain/types.js';
+import { depositFee } from '../../payments/fee.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { returnToFilebox } from '../filebox/routes.js';
 import { fileboxStore } from '../filebox/store.js';
 import { createTx, linkLine, unlinkLine, voidTx } from '../ledger/index.js';
 import { openStatements } from './access.js';
-import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
+import { bookDepositIncome, bookDepositWithFee, conflict, feeAccountOf, openLineOf } from './line-writes.js';
 import { apartFits, candidateSources, lineCandidates } from './candidates.js';
 import { lineStatus, lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore, type StatementLineRow } from './store.js';
@@ -63,7 +66,13 @@ const registerBody = z.strictObject({
     .max(STATEMENT_CANDIDATE_LIMITS.register),
 });
 const matchBody = z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) });
-const depositBody = z.strictObject({ ...lineRef, depositId: z.string().regex(/^dp_[0-9a-f]{16}$/), categoryId: z.string().regex(ACCOUNT_ID) });
+const depositBody = z.strictObject({
+  ...lineRef,
+  depositId: z.string().regex(/^dp_[0-9a-f]{16}$/),
+  categoryId: z.string().regex(ACCOUNT_ID),
+  /** N11: book the difference the payer took off (its shortfall accepted on 入金確認) as 支払手数料 with the 収入. */
+  feeAsExpense: z.boolean().optional(),
+});
 const markBody = z.strictObject({ ...lineRef, note: z.string().max(LEDGER_LIMITS.note * 2).optional() });
 const unlinkBody = z.strictObject({ ...lineRef, reason: z.string().max(LEDGER_LIMITS.reason * 2) });
 const candidatesQuery = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID), lineId: z.string().regex(STATEMENT_LINE_ID).optional() });
@@ -184,12 +193,22 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     return { matched: body.txIds.length };
   });
 
-  app.post('/api/books/ledger/statements/match-deposit', async (request) => {
+  app.post('/api/books/ledger/statements/match-deposit', async (request): Promise<StatementMatchDepositResponse> => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(depositBody, request.body);
     if (!deps.payments) conflict('入金確認が使えないので、入金を照合できません。');
     const opts = w(user.id);
-    const tx = ctx.checked(() =>
+    // N11: the difference that can be a fee (payments/fee.ts, the reading the candidate gave), refused when there is
+    // none; without an active 支払手数料 the 収入 is booked as before and the answer says why (as match-invoice does).
+    let feeYen: number | null = null;
+    if (body.feeAsExpense === true) {
+      const fee = depositFee(deps.payments!, body.depositId);
+      if (fee.feeYen === null) throw new DomainError('validation', `${fee.why}差額を分けずに照合するときは、印を外してください。`, { field: 'feeAsExpense' });
+      feeYen = fee.feeYen;
+    }
+    const feeCategory = feeYen !== null ? feeAccountOf(ctx) : null;
+    const feeNote = feeYen !== null && !feeCategory ? `科目に「${STATEMENT_FEE_ACCOUNT_NAME}」（有効なもの）が無いので、差額は分けずに、入金の額を収入として記帳しました。` : null;
+    const made = ctx.checked(() =>
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
         if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金に照合できるのは、入金の行だけです。', { field: 'lineId' });
@@ -198,15 +217,22 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
         const same = sources.deposits.get(row.lineKey);
         const d = same?.depositId === body.depositId ? same : (sources.apart.find((x) => x.depositId === body.depositId && apartFits(sources, x, row)) ?? null);
         if (!d) conflict('この入金は、この明細の行に照合できる「確定済みで、まだ帳簿にない入金」ではありません（同じ金額・名前の近い入金だけ）。再読み込みしてください。');
-        // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's day and account, tied to this line.
-        const made = bookDepositIncome(ledger, row, d!, body.categoryId, opts);
+        // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's day and account, tied to this line;
+        // with its 支払手数料 when asked (N11: the 収入 is then the line's amount and the difference, line-writes.ts).
+        const booked = feeYen !== null && feeCategory ? bookDepositWithFee(ledger, row, d!, body.categoryId, { categoryId: feeCategory, amountYen: feeYen }, opts) : { income: bookDepositIncome(ledger, row, d!, body.categoryId, opts), fee: null };
         statements.touch(row.id);
-        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: made.number });
-        return made;
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: [booked.income, booked.fee].filter((t): t is Tx => t !== null).map((t) => t.number).join('・') });
+        return booked;
       }),
     );
     ctx.changed();
-    return { txId: tx.id, number: tx.number };
+    return {
+      txId: made.income.id,
+      number: made.income.number,
+      incomeYen: made.income.amountYen,
+      fee: made.fee ? { txId: made.fee.id, number: made.fee.number, amountYen: made.fee.amountYen } : null,
+      feeNote,
+    };
   });
 
   // ---- 弥生で記帳済み (並走中)

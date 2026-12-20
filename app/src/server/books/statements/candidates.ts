@@ -1,4 +1,4 @@
-import { accountTitle } from '../../../shared/books.js';
+import { accountTitle, yen } from '../../../shared/books.js';
 import { nameSimilarity, normalizePayerName } from '../../../shared/payments.js';
 import { TX_SOURCE_LABELS, type Tx } from '../../../shared/books-ledger.js';
 import { ruleCategoryFits, STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateTx, type StatementDraft } from '../../../shared/books-statements.js';
@@ -43,6 +43,8 @@ export interface DepositToBookSource {
   amountYen: number;
   /** The payer's names it may come under, normalized: its own 摘要, the organization, the invoice's 振込名義. */
   names: string[];
+  /** N11: the difference that can be booked as 支払手数料 with it (payments/fee.ts depositFee), else null. */
+  feeYen: number | null;
 }
 
 /** What every line's candidates read once per request. */
@@ -90,7 +92,7 @@ export function candidateSources(ctx: BooksRouteContext, statements: StatementsS
       const categoryId = d.suggestedAccountId && income.has(d.suggestedAccountId) ? d.suggestedAccountId : null;
       const invoice = row.invoice_id ? payments.invoice(row.invoice_id) : null;
       const names = [...new Set([row.payer_key, normalizePayerName(d.orgName), normalizePayerName(invoice?.payer_kana ?? '')].filter(Boolean))];
-      const source: DepositToBookSource = { depositId: d.depositId, orgName: d.orgName, invoiceNumber: d.invoiceNumber, categoryId, bookedOn: d.bookedOn, description: d.description, amountYen: d.amountYen, names };
+      const source: DepositToBookSource = { depositId: d.depositId, orgName: d.orgName, invoiceNumber: d.invoiceNumber, categoryId, bookedOn: d.bookedOn, description: d.description, amountYen: d.amountYen, names, feeYen: d.feeYen };
       const key = depositLineRef(payments, row).key;
       deposits.set(key, source);
       if (!lineKeys.has(key)) apart.push(source);
@@ -148,6 +150,9 @@ export function apartFits(sources: Pick<CandidateSources, 'depositMoneyAccountId
   return apartName(d, line) >= LIMITS.depositApartName;
 }
 
+/** N11: what a deposit with a difference that can be a fee says (the pane offers to split it). */
+const feeReason = (d: DepositToBookSource): string[] => (d.feeYen !== null ? [`入金確認で、請求との差額 ${yen(d.feeYen)} を不足として認めて確定した入金です（差額を支払手数料に分けて記帳できます）`] : []);
+
 /** K4: the deposits apartFits takes, the nearest day first; never one press. */
 function apartCandidates(sources: CandidateSources, line: StatementLineRow): StatementCandidate[] {
   return sources.apart
@@ -165,9 +170,11 @@ function apartCandidates(sources: CandidateSources, line: StatementLineRow): Sta
         invoiceNumber: d.invoiceNumber,
         categoryId: d.categoryId,
         apart: { bookedOn: d.bookedOn, description: d.description, dayDiff: days },
+        feeYen: d.feeYen,
         reasons: [
           `入金確認で請求 ${d.invoiceNumber} に確定した入金で、まだ帳簿にありません（入金確認の日付 ${d.bookedOn}・この行と ${days} 日違い・同じ金額）`,
           name >= 0.9 ? '振込人の名前が一致' : '振込人の名前が近い',
+          ...feeReason(d),
           `照合すると、この行の日付（${line.date}）・この口座で収入を記帳し、この行と結びます。「未記帳の入金（移行回収）」からは消えます`,
         ],
       };
@@ -228,7 +235,17 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   // 照合: 入金確認's deposit of the same bank line
   const deposit = line.direction === 'in' ? sources.deposits.get(line.lineKey) : undefined;
   if (deposit) {
-    out.push({ kind: 'deposit', source: 'match', depositId: deposit.depositId, orgName: deposit.orgName, invoiceNumber: deposit.invoiceNumber, categoryId: deposit.categoryId, apart: null, reasons: ['入金確認で請求に確定した、同じ銀行の行の入金'] });
+    out.push({
+      kind: 'deposit',
+      source: 'match',
+      depositId: deposit.depositId,
+      orgName: deposit.orgName,
+      invoiceNumber: deposit.invoiceNumber,
+      categoryId: deposit.categoryId,
+      apart: null,
+      feeYen: deposit.feeYen,
+      reasons: ['入金確認で請求に確定した、同じ銀行の行の入金', ...feeReason(deposit)],
+    });
   }
 
   // 照合: existing transactions moving the same money on this account within the days
@@ -242,7 +259,13 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
     const flow = flowOn(t, line.accountId);
     if (flow === 0 || Math.sign(flow) !== Math.sign(signed)) continue;
     const tied = ledger.liveLinkOfTx(t.id);
-    if (flow === signed) {
+    // N11: a 収入 入金から記帳 booked is compared by the money its tie says came in (the deposit's amount), not by its own
+    // amount: booked with its 支払手数料 it is the invoice's amount (5,000 for 4,560 in). So a line of the deposit's amount
+    // is noticed, and a line of the invoice's amount (another payer's 5,000) is not.
+    const depositTie = t.kind === 'income' && tied?.lineKind === 'payments_deposit' ? tied : null;
+    const sameMoney = depositTie ? depositTie.direction === line.direction && depositTie.lineAmountYen === line.amountYen : flow === signed;
+    const splitDeposit = depositTie !== null && flow !== signed;
+    if (sameMoney) {
       const diff = dayDiff(t.date, line.date);
       if (!tied) single.push({ kind: 'tx', source: 'match', txs: [txView(t)], dayDiff: diff, reasons: [diff === 0 ? '同じ日・同じ金額' : `${diff} 日違い・同じ金額`, `出どころ：${TX_SOURCE_LABELS[t.source]}`] });
       else if (t.kind === 'move' && tied.accountId !== null && tied.accountId !== line.accountId) {
@@ -263,7 +286,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
           tx: txView(t),
           note: `入金から記帳で記帳済み（${t.number}）`,
           reasons: [
-            `入金確認の「入金から記帳」で記帳した収入 ${t.number}（${diff === 0 ? '同じ日' : `${diff} 日違い`}・同じ金額）`,
+            `入金確認の「入金から記帳」で記帳した収入 ${t.number}（${diff === 0 ? '同じ日' : `${diff} 日違い`}・${splitDeposit ? `入金の額が同じ。差額を支払手数料に分けたので、収入は ${yen(t.amountYen)}` : '同じ金額'}）`,
             exact ? 'その入金は、この行と同じ日・同じ摘要です（入金確認が残高の列なしで取り込んだ同じ行）' : 'その入金は、この行と日付か摘要が違います。同じお金か確かめてください',
           ],
         });
