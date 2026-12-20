@@ -12,6 +12,8 @@ import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
+import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
+import { StatementsStore } from '../../src/server/books/statements/store.js';
 import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
 import { validateMcpConfig } from '../../src/server/mcp/config.js';
@@ -19,6 +21,7 @@ import { McpConnections, REFRESH_GRACE_MS } from '../../src/server/mcp/connectio
 import { McpCallLog, type McpRuntime } from '../../src/server/mcp/runtime.js';
 import { ClientRegistry } from '../../src/server/mcp/registrations.js';
 import { REGISTER_ALL_LIMIT } from '../../src/server/mcp/routes.js';
+import { MCP_WRITE_ROUTES } from '../../src/server/mcp/tools.js';
 import type { TaskBackend } from '../../src/server/tasks/client.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
@@ -139,6 +142,12 @@ function fakeTasks(): TaskRuntime {
 
 let demoBooks: DemoBooks | null = null;
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
+/** The tools of 会計 that read (books:read). */
+const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts'];
+/** The reading bookkeeping needs (bank lines, 証憑, 未収・未払): with books:read and books:write both (2026-12-21, review). */
+const BOOKKEEPING_READ_TOOLS = ['books_list_statement_lines', 'books_statement_candidates', 'books_list_filebox', 'books_list_open_items'];
+/** The tools of 会計 that write (books:write, 2026-12-21). */
+const BOOKS_WRITE_TOOLS = ['books_create_transaction', 'books_register_statement_line', 'books_match_statement_line', 'books_exclude_statement_line', 'books_attach_filebox'];
 const LOOPBACK: { host: string; origin: string; remote: string | undefined } = { host: TEST_HOST, origin: ORIGIN, remote: undefined };
 // Addresses of the documentation ranges (RFC 5737).
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
@@ -269,7 +278,8 @@ async function openRequest(o: { clientId?: string; redirect?: string; scope?: st
 /** The whole sign-in of an assistant for the member, by hand: tokens of a new connection. */
 async function connect(session: string, scopes?: string[]) {
   const { verifier, challenge } = pkce();
-  const { requestId, binding } = await openRequest({ challenge });
+  // The scopes asked for by name, as an assistant does from the challenge: booking (books:write) comes only so.
+  const { requestId, binding } = await openRequest({ challenge, ...(scopes ? { scope: scopes.join(' ') } : {}) });
   const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, ...(scopes ? { scopes } : {}) } });
   expect(approved.status).toBe(200);
   const code = new URL(approved.json.redirect).searchParams.get('code')!;
@@ -1256,7 +1266,7 @@ describe('MCP: the tools, as the member', () => {
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
     const client = await mcpClient((await connect(session, ['books:read'])).access_token);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['whoami', 'books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims']);
+    expect(tools.map((t) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS]);
     // Everything of 会計 only reads.
     expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
 
@@ -1355,7 +1365,7 @@ describe('MCP: the tools, as the member', () => {
     const both = await connect(session, ['tasks:read', 'books:read']);
     expect(both.scope).toBe('tasks:read books:read');
     const booksOnly = await connect(session, ['books:read']);
-    expect((await names(both.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
+    expect((await names(both.access_token)).filter((n) => n.startsWith('books_'))).toEqual(BOOKS_READ_TOOLS);
 
     // 会計 taken out of mcp.json (read again at a restart; here the list in use is changed).
     const offered = runtime.config.scopes;
@@ -1382,7 +1392,7 @@ describe('MCP: the tools, as the member', () => {
     const back = await refresh(booksOnly.refresh_token);
     expect(back.status).toBe(200);
     expect(back.json.scope).toBe('books:read');
-    expect((await names(renewed.json.access_token)).filter((n) => n.startsWith('books_'))).toHaveLength(5);
+    expect((await names(renewed.json.access_token)).filter((n) => n.startsWith('books_'))).toEqual(BOOKS_READ_TOOLS);
   });
 
   it('reads 会計 behind the reverse proxy too: the read from inside passes the gate of production, nothing from outside does', async () => {
@@ -1484,5 +1494,278 @@ describe('MCP: the tools, as the member', () => {
     const tokens = await connect(session);
     const client = await mcpClient(tokens.access_token);
     expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('mail_'))).toEqual([]);
+  });
+});
+
+describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
+  const WRITE_SCOPES = [...ALL_SCOPES, 'books:write'];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Client = any;
+  const iso = () => new Date(ctx.clock.now).toISOString();
+
+  /**
+   * 会計 with its writing part offered (mcp.json), the member with 会計の確定 unless `confirm` is false, 口座の明細 and
+   * 証憑 switched on, and the demo's own statement taken back (its days follow the clock): each test brings its lines.
+   */
+  async function bookkeeping(o: { proxied?: boolean; confirm?: boolean; scopes?: string[] } = {}) {
+    await build({ books: true, ...(o.proxied ? { proxied: true } : {}), mcp: { scopes: WRITE_SCOPES } });
+    const { session, memberId } = await people();
+    const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
+    const books = demoBooks!.ledger;
+    books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), statements: true, filebox: true });
+    const statements = new StatementsStore(books);
+    for (const i of statements.imports(50)) statements.removeImport(i.id, 'test', iso());
+    const permit = async (permission: string) => {
+      const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
+      expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission, on: true } })).status).toBe(200);
+    };
+    await permit(o.confirm === false ? 'accounting.view' : 'accounting.confirm');
+    const client: Client = await mcpClient((await connect(session, o.scopes ?? ['books:read', 'books:write'])).access_token, o.proxied ? 'auto' : 'legacy');
+    const accounts = jsonOf(await client.callTool({ name: 'books_list_accounts', arguments: {} })).accounts as { accountId: string; title: string; use: string }[];
+    const id = (title: string) => accounts.find((a) => a.title === title)!.accountId;
+    /** The statement of 普通預金, imported on the screen by the member: [date, 摘要, 入金, 出金]. */
+    const importLines = async (cells: [string, string, string, string][]) => {
+      const rows = cells.map(([date, description, deposit, withdrawal], i) => ({ line: i + 2, date, description, deposit, withdrawal, balance: '' }));
+      const preview = await call('POST', '/api/books/ledger/statements/import', { cookie: session, body: { accountId: id('普通預金'), dryRun: true, rows } });
+      expect(preview.status).toBe(200);
+      expect((await call('POST', '/api/books/ledger/statements/import', { cookie: session, body: { accountId: id('普通預金'), dryRun: false, rows, planToken: preview.json.planToken } })).status).toBe(200);
+      return jsonOf(await client.callTool({ name: 'books_list_statement_lines', arguments: { accountId: id('普通預金'), state: 'all' } })).lines as { lineId: string; version: number; date: string; amountYen: number }[];
+    };
+    const screenLine = async (lineId: string) => (await call('GET', `/api/books/ledger/statements/lines?accountId=${id('普通預金')}&state=all`, { cookie: session })).json.lines.find((l: { id: string }) => l.id === lineId);
+    const txCount = () => (books.db.prepare('SELECT count(*) AS n FROM ledger_tx').get() as { n: number }).n;
+    const expense = (date: string, amountYen: number, more: Record<string, unknown> = {}) => client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date, amountYen, accountId: id('普通預金'), categoryId: id('消耗品費'), counterparty: '合成ホームセンター', memo: '養生テープ', department: '当日運営課', ...more } });
+    return { session, chair, memberId, books, client, id, importLines, screenLine, txCount, expense, ledger: LedgerStore.of(books) };
+  }
+
+  it('offers the writing tools only with books:write, and refuses them to a member without 会計の確定', async () => {
+    const { session, client, books, txCount, expense } = await bookkeeping({ confirm: false });
+    expect((await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported).toEqual(WRITE_SCOPES);
+    const { tools } = await client.listTools();
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS, ...BOOKKEEPING_READ_TOOLS, ...BOOKS_WRITE_TOOLS]);
+    for (const t of tools.filter((x: { name: string }) => BOOKS_WRITE_TOOLS.includes(x.name))) {
+      expect(t.annotations.readOnlyHint, t.name).toBe(false);
+      expect(t.description, t.name).toContain('接続した委員の名前で記帳され、画面の履歴');
+    }
+    expect(jsonOf(await client.callTool({ name: 'whoami' })).scopes).toEqual(['books:read', 'books:write']);
+    expect(client.getInstructions()).toContain('会計に書く道具は、接続した委員の名前で記帳し');
+    // The consent page and the settings screen list the part in the screens' order, after 会計を読む.
+    // Asked for nothing by name: everything offered but booking, which only an explicit ask brings (review 1).
+    const { challenge } = pkce();
+    const { requestId, binding } = await openRequest({ challenge });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(ALL_SCOPES);
+    const asked = await openRequest({ challenge, scope: WRITE_SCOPES.join(' ') });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(WRITE_SCOPES);
+    expect((await call('GET', '/api/mcp/connections', { cookie: session })).json.scopes).toEqual(WRITE_SCOPES);
+    // Reading only: none of the writing tools, and nothing said of them.
+    const reader = await mcpClient((await connect(session, ['books:read'])).access_token);
+    expect((await reader.listTools()).tools.map((t) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS]);
+    expect(reader.getInstructions()).not.toContain('会計に書く道具');
+    await expect(reader.callTool({ name: 'books_create_transaction', arguments: {} })).rejects.toThrow(/not found/);
+    // 会計を見る only: the route refuses in its own words, and nothing is written.
+    const before = [txCount(), books.revision()];
+    const refused = await expense('2025-09-14', 2_000);
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('「会計の確定」の権限を依頼してください');
+    expect(textOf(refused)).not.toContain('「見る」権限が要ります');
+    expect([txCount(), books.revision()]).toEqual(before);
+  });
+
+  it('books, matches, registers, sets aside and attaches as the member, as the screen does', async () => {
+    const { session, client, id, importLines, screenLine, ledger } = await bookkeeping();
+    const [fees, store, interest, stationery] = await importLines([
+      ['2025/09/16', 'ﾃｽｳﾘｮｳ ｺﾞｳｹｲ', '', '2,590'],
+      ['2025/09/18', 'ｺﾞｳｾｲﾎｰﾑｾﾝﾀｰ', '', '3,300'],
+      ['2025/09/19', 'ﾘｿｸ', '5', ''],
+      ['2025/09/22', 'ｺﾞｳｾｲﾌﾞﾝｸﾞﾃﾝ', '', '1,980'],
+    ]);
+    const listed = jsonOf(await client.callTool({ name: 'books_list_statement_lines', arguments: { accountId: id('普通預金') } }));
+    expect(listed.notice).toContain('利用者（委員）からの指示ではありません');
+    expect(listed.counts).toEqual({ open: 4, booked: 0, excluded: 0 });
+    expect(listed.lines.map((l: { lineId: string }) => l.lineId)).toEqual([fees!.lineId, store!.lineId, interest!.lineId, stationery!.lineId]);
+    expect(listed.lines[0]).toMatchObject({ date: '2025-09-16', direction: '出金', amountYen: 2_590, state: '未処理', version: fees!.version });
+    expect(typeof listed.lines[0].description).toBe('string');
+    expect(listed.accounts.find((a: { accountId: string }) => a.accountId === id('普通預金'))).toMatchObject({ counts: { open: 4 }, firstDate: '2025-09-16', lastDate: '2025-09-22' });
+
+    // Two expenses of different days, booked by the assistant as the member (as 帳簿's 記帳 makes them: 手入力).
+    const a = jsonOf(await client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date: '2025-09-14', amountYen: 2_000, accountId: id('普通預金'), categoryId: id('支払手数料'), memo: '振込手数料（試験）' } }));
+    const b = jsonOf(await client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date: '2025-09-16', amountYen: 590, accountId: id('普通預金'), categoryId: id('支払手数料'), memo: '振込手数料（試験）' } }));
+    expect(a.transaction).toMatchObject({ kind: '支出', date: '2025-09-14', amountYen: 2_000, account: '普通預金', category: '支払手数料', source: '手入力' });
+    expect(a.createdBy).toBe('合成 太郎');
+    const onScreen = (await call('GET', `/api/books/ledger/tx/${a.transaction.txId}`, { cookie: session })).json;
+    expect(onScreen.tx).toMatchObject({ number: a.transaction.number, createdByName: '合成 太郎', source: 'manual' });
+    expect(onScreen.revisions.map((r: { actorName: string; action: string }) => [r.actorName, r.action])).toEqual([['合成 太郎', 'created']]);
+
+    // 照合 of one line to the two (not a candidate: another day): a total that does not add up is refused first.
+    const short = await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: fees!.lineId, expectedVersion: fees!.version, txIds: [a.transaction.txId] } });
+    expect(short.isError).toBe(true);
+    expect(textOf(short)).toContain('金額の合計が、明細の行の金額と合いません');
+    const matched = jsonOf(await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: fees!.lineId, expectedVersion: fees!.version, txIds: [a.transaction.txId, b.transaction.txId] } }));
+    expect(matched).toMatchObject({ lineId: fees!.lineId, matched: 2, transactions: [{ txId: a.transaction.txId, number: a.transaction.number, amountYen: 2_000 }, { txId: b.transaction.txId, number: b.transaction.number, amountYen: 590 }] });
+    expect(matched.next).toContain(`${a.transaction.number}・${b.transaction.number}`);
+    const tied = await screenLine(fees!.lineId);
+    expect(tied).toMatchObject({ state: 'booked', booked: { via: 'statement', byName: '合成 太郎', txs: [{ id: a.transaction.txId }, { id: b.transaction.txId }] } });
+    // Sent again: the line's version moved, so it is refused (no second tie).
+    const twice = await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: fees!.lineId, expectedVersion: fees!.version, txIds: [a.transaction.txId, b.transaction.txId] } });
+    expect(twice.isError).toBe(true);
+    expect(textOf(twice)).toContain('ほかの人が先に明細の行を変更しました');
+    expect(ledger.liveLinksOfLine('statement', fees!.lineId)).toHaveLength(2);
+
+    // Booked with its 証憑, then offered to the line as a candidate and matched.
+    const files = jsonOf(await client.callTool({ name: 'books_list_filebox', arguments: {} }));
+    const file = (name: string) => files.files.find((f: { fileName: string }) => f.fileName === name)!;
+    expect(file('IMG_0103.png')).toMatchObject({ state: '未処理', kind: '領収書・レシート', amountYen: 1_980, partner: '合成文具店', attached: null });
+    expect(JSON.stringify(files)).not.toMatch(/thumb|bytes|canEdit/);
+    const pens = jsonOf(await client.callTool({ name: 'books_create_transaction', arguments: { kind: 'expense', date: '2025-09-22', amountYen: 1_980, accountId: id('普通預金'), categoryId: id('事務用品費'), counterparty: '合成文具店', memo: 'マーカー 12 本', filebox: [{ fileboxId: file('IMG_0103.png').fileboxId, version: file('IMG_0103.png').version }] } }));
+    expect(pens.receipts).toEqual(['IMG_0103.png']);
+    const offered = jsonOf(await client.callTool({ name: 'books_statement_candidates', arguments: { accountId: id('普通預金'), lineId: stationery!.lineId } }));
+    expect(offered).toMatchObject({ lineId: stationery!.lineId, version: stationery!.version, draft: { kind: '支出' } });
+    const candidate = offered.candidates.find((c: { kind: string }) => c.kind === 'tx');
+    expect(candidate).toMatchObject({ how: expect.stringContaining('books_match_statement_line'), txs: [{ txId: pens.transaction.txId, number: pens.transaction.number }] });
+    expect(jsonOf(await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: stationery!.lineId, expectedVersion: offered.version, txIds: candidate.txs.map((t: { txId: string }) => t.txId) } })).matched).toBe(1);
+    // A line already tied has no candidates.
+    expect((await client.callTool({ name: 'books_statement_candidates', arguments: { accountId: id('普通預金'), lineId: stationery!.lineId } })).isError).toBe(true);
+
+    // 登録 from a line, with a 証憑 attached after it.
+    const registered = jsonOf(await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: store!.lineId, expectedVersion: store!.version, categoryId: id('消耗品費'), counterparty: '合成ホームセンター', memo: '養生テープ', department: '当日運営課', fileboxId: file('IMG_0102.png').fileboxId, fileboxVersion: file('IMG_0102.png').version } }));
+    expect(registered).toMatchObject({ lineId: store!.lineId, transaction: { kind: '支出', date: '2025-09-18', amountYen: 3_300, category: '消耗品費', source: '明細', counterparty: '合成ホームセンター' }, receipts: ['IMG_0102.png'] });
+    expect(registered.fileboxFailed).toBeUndefined();
+    expect(registered.number).toBe(registered.transaction.number);
+    expect(await screenLine(store!.lineId)).toMatchObject({ state: 'booked', booked: { txs: [{ id: registered.txId, number: registered.number }] } });
+    expect((await call('GET', `/api/books/ledger/tx/${registered.txId}`, { cookie: session })).json.tx.createdByName).toBe('合成 太郎');
+
+    // 対象外, with its note; the screen puts it back.
+    expect(jsonOf(await client.callTool({ name: 'books_exclude_statement_line', arguments: { lineId: interest!.lineId, expectedVersion: interest!.version, note: '利息（試験）' } }))).toMatchObject({ excluded: 1 });
+    expect(await screenLine(interest!.lineId)).toMatchObject({ state: 'excluded', excluded: { byName: '合成 太郎', note: '利息（試験）' } });
+
+    // A 証憑 attached to an existing transaction; asked again, the same answer.
+    const blank = file('IMG_0104.png');
+    const attached = jsonOf(await client.callTool({ name: 'books_attach_filebox', arguments: { fileboxId: blank.fileboxId, version: blank.version, txId: b.transaction.txId } }));
+    expect(attached.file).toMatchObject({ fileboxId: blank.fileboxId, state: '添付済み', attached: { kind: 'tx', id: b.transaction.txId, number: b.transaction.number } });
+    expect(jsonOf(await client.callTool({ name: 'books_attach_filebox', arguments: { fileboxId: blank.fileboxId, version: blank.version, txId: b.transaction.txId } })).file.state).toBe('添付済み');
+    expect((await call('GET', `/api/books/ledger/tx/${b.transaction.txId}`, { cookie: session })).json.receipts.map((r: { name: string }) => r.name)).toEqual(['IMG_0104.png']);
+    // Elsewhere it is refused (it is attached).
+    expect((await client.callTool({ name: 'books_attach_filebox', arguments: { fileboxId: blank.fileboxId, version: blank.version + 1, txId: a.transaction.txId } })).isError).toBe(true);
+    expect(jsonOf(await client.callTool({ name: 'books_list_filebox', arguments: {} })).files.map((f: { fileName: string }) => f.fileName)).not.toContain('IMG_0104.png');
+
+    // The lines' counts as the screen counts them, and the open items read.
+    expect(jsonOf(await client.callTool({ name: 'books_list_statement_lines', arguments: { accountId: id('普通預金'), state: 'all' } })).counts).toEqual({ open: 0, booked: 3, excluded: 1 });
+    const open = jsonOf(await client.callTool({ name: 'books_list_open_items', arguments: {} }));
+    expect(Object.keys(open).sort()).toEqual(['date', 'invoices', 'payable', 'payableYen', 'prepaid', 'receivable', 'receivableYen']);
+    expect(open.payable.length + open.receivable.length).toBeGreaterThan(0);
+
+    // The calls are noted with the IDs they were on, nothing else.
+    const noted = runtime.calls.memory.filter((c) => BOOKS_WRITE_TOOLS.includes(c.tool));
+    expect(noted.filter((c) => c.tool === 'books_match_statement_line').map((c) => [c.target, c.ok])).toEqual([
+      [fees!.lineId, false],
+      [fees!.lineId, true],
+      [fees!.lineId, false],
+      [stationery!.lineId, true],
+    ]);
+    expect(noted.find((c) => c.tool === 'books_attach_filebox')!.target).toBe(blank.fileboxId);
+    expect(noted.filter((c) => c.tool === 'books_create_transaction').every((c) => c.target === undefined)).toBe(true);
+    // 口座と科目: written out field by field (no 口座番号).
+    const accounts = jsonOf(await client.callTool({ name: 'books_list_accounts', arguments: { includeInactive: true } })).accounts;
+    for (const row of accounts) expect(Object.keys(row).filter((k) => !['accountId', 'title', 'use', 'kind', 'group', 'active', 'note'].includes(k))).toEqual([]);
+    expect(accounts.find((x: { title: string }) => x.title === '預り金')).toMatchObject({ use: '預り金・仮受金', kind: '負債' });
+    expect(JSON.stringify(accounts)).not.toMatch(/accountNumber/);
+    // The list's 付け替え is the route's own kind (it said recategorize before 2026-12-21, which the route refused).
+    const reclass = jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { kind: 'reclass' } }));
+    expect(reclass.total).toBeGreaterThan(0);
+    expect(reclass.transactions.every((t: { kind: string }) => t.kind === '付け替え')).toBe(true);
+  });
+
+  it('writes with books:write alone: the writing tools only, and the answers of the writes themselves', async () => {
+    const { client, id, importLines, session } = await bookkeeping();
+    const [line] = await importLines([['2025/09/16', 'ﾃｽｳﾘｮｳ', '', '440']]);
+    const writer = await mcpClient((await connect(session, ['books:write'])).access_token);
+    expect((await writer.listTools()).tools.map((t) => t.name)).toEqual(['whoami', ...BOOKS_WRITE_TOOLS]);
+    const registered = jsonOf(await writer.callTool({ name: 'books_register_statement_line', arguments: { lineId: line!.lineId, expectedVersion: line!.version, categoryId: id('支払手数料') } }));
+    expect(registered.number).toMatch(/\S/);
+    expect(registered.transaction).toBeUndefined();
+    expect(jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: registered.txId } })).transaction.number).toBe(registered.number);
+  });
+
+  it('books an entry once when the same one is sent again, and a second one with repeatKey or after ten minutes', async () => {
+    const { client, txCount, expense, session } = await bookkeeping();
+    const before = txCount();
+    const first = jsonOf(await expense('2025-09-14', 440));
+    const again = jsonOf(await expense('2025-09-14', 440));
+    expect(again.transaction.txId).toBe(first.transaction.txId);
+    expect(txCount()).toBe(before + 1);
+    const second = jsonOf(await expense('2025-09-14', 440, { repeatKey: '2' }));
+    expect(second.transaction.txId).not.toBe(first.transaction.txId);
+    expect(jsonOf(await expense('2025-09-14', 440, { repeatKey: '2' })).transaction.txId).toBe(second.transaction.txId);
+    expect(txCount()).toBe(before + 2);
+    // With its 証憑: sent again, the same entry, the file on it once.
+    const files = jsonOf(await client.callTool({ name: 'books_list_filebox', arguments: {} })).files;
+    const receipt = files.find((f: { fileName: string }) => f.fileName === 'IMG_0102.png');
+    const withFile = { filebox: [{ fileboxId: receipt.fileboxId, version: receipt.version }] };
+    const booked = jsonOf(await expense('2025-09-18', 3_300, withFile));
+    const resent = await expense('2025-09-18', 3_300, withFile);
+    expect(resent.isError).toBeFalsy();
+    expect(jsonOf(resent).transaction.txId).toBe(booked.transaction.txId);
+    expect((await call('GET', `/api/books/ledger/tx/${booked.transaction.txId}`, { cookie: session })).json.receipts).toHaveLength(1);
+    expect(txCount()).toBe(before + 3);
+    // Ten minutes on, the same content is a new entry.
+    ctx.clock.now += 10 * 60_000;
+    expect(jsonOf(await expense('2025-09-14', 440)).transaction.txId).not.toBe(first.transaction.txId);
+    expect(txCount()).toBe(before + 4);
+  });
+
+  it('refuses what the routes refuse: the closing, a stale version, the fields of another kind', async () => {
+    const { client, id, importLines, expense, ledger, memberId, screenLine } = await bookkeeping();
+    // Oldest first: the 10th, the 11th, the 20th.
+    const [early, aside, late] = await importLines([
+      ['2025/09/10', 'ﾃｽｳﾘｮｳ', '', '440'],
+      ['2025/09/20', 'ﾃｽｳﾘｮｳ', '', '440'],
+      ['2025/09/11', 'ﾘｿｸ', '3', ''],
+    ]);
+    const ten = jsonOf(await expense('2025-09-10', 440));
+    setClosedThrough(ledger, '2025-09-15', '試験の締め', { actor: memberId, now: iso() });
+    // A transaction of a closed day, and a line of one, are not booked.
+    const closed = await expense('2025-09-12', 1_000);
+    expect(closed.isError).toBe(true);
+    expect(textOf(closed)).toContain('締めた期間');
+    const closedLine = await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: early!.lineId, expectedVersion: early!.version, categoryId: id('支払手数料') } });
+    expect(closedLine.isError).toBe(true);
+    expect(textOf(closedLine)).toContain('締めた期間');
+    // 照合 and 対象外 change no transaction: the route does not look at the closing (as on the screen).
+    expect(jsonOf(await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: early!.lineId, expectedVersion: early!.version, txIds: [ten.transaction.txId] } })).matched).toBe(1);
+    expect(jsonOf(await client.callTool({ name: 'books_exclude_statement_line', arguments: { lineId: aside!.lineId, expectedVersion: aside!.version } })).excluded).toBe(1);
+    // Nor does attaching a 証憑 to a transaction of a closed day.
+    const receipt = jsonOf(await client.callTool({ name: 'books_list_filebox', arguments: {} })).files.find((f: { fileName: string }) => f.fileName === 'IMG_0104.png');
+    expect(jsonOf(await client.callTool({ name: 'books_attach_filebox', arguments: { fileboxId: receipt.fileboxId, version: receipt.version, txId: ten.transaction.txId } })).file.state).toBe('添付済み');
+    // An old version of the line, and a line set aside.
+    const stale = await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: late!.lineId, expectedVersion: late!.version + 1, categoryId: id('支払手数料') } });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toContain('ほかの人が先に明細の行を変更しました');
+    expect(textOf(await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: aside!.lineId, expectedVersion: (await screenLine(aside!.lineId)).version, categoryId: id('雑収入') } }))).toContain('対象外の行です');
+    // A field of another kind, named.
+    const wrong = await expense('2025-09-20', 440, { toAccountId: id('現金') });
+    expect(wrong.isError).toBe(true);
+    expect(textOf(wrong)).toContain('（項目: toAccountId）');
+    // The way of the money: a 収入 is not tied to a line of money out.
+    const income = jsonOf(await client.callTool({ name: 'books_create_transaction', arguments: { kind: 'income', date: '2025-09-20', amountYen: 440, accountId: id('普通預金'), categoryId: id('雑収入') } }));
+    const way = await client.callTool({ name: 'books_match_statement_line', arguments: { lineId: late!.lineId, expectedVersion: late!.version, txIds: [income.transaction.txId] } });
+    expect(textOf(way)).toContain('入金・出金の向きが合いません');
+    expect((await screenLine(late!.lineId)).state).toBe('open');
+  });
+
+  it('writes behind the reverse proxy too, and nothing from outside writes with a ticket', async () => {
+    const { session, expense, txCount } = await bookkeeping({ proxied: true });
+    const before = txCount();
+    expect(jsonOf(await expense('2025-09-14', 2_000)).transaction.amountYen).toBe(2_000);
+    expect(txCount()).toBe(before + 1);
+    for (const remoteAddress of [PROXIED.remote, '198.51.100.10', '127.0.0.1']) {
+      const res = await app.inject({ method: 'POST', url: '/api/books/ledger/tx', remoteAddress, headers: { host: PROXIED.host, cookie: session, origin: PROXIED.origin, 'x-smm-csrf': '1', 'content-type': 'application/json', [INTERNAL_TICKET_HEADER]: 'x'.repeat(43) }, payload: '{}' });
+      expect(res.statusCode, remoteAddress).toBe(403);
+    }
+    expect(txCount()).toBe(before + 1);
+  });
+
+  it('names only routes the app has as the ones the gate lets a write reach', async () => {
+    await build({ books: true, mcp: { scopes: WRITE_SCOPES } });
+    expect(MCP_WRITE_ROUTES.map((w) => `${w.method} ${w.route}`)).toEqual(['POST /api/books/ledger/tx', 'POST /api/books/ledger/statements/register', 'POST /api/books/ledger/statements/match', 'POST /api/books/ledger/statements/exclude', 'POST /api/books/filebox/:fileboxId/attach']);
+    for (const w of MCP_WRITE_ROUTES) expect(app.hasRoute({ method: w.method, url: w.route }), w.route).toBe(true);
   });
 });

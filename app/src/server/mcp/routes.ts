@@ -4,7 +4,7 @@ import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { McpConnectionView, McpConnectionsResponse, McpRedirect, McpScope } from '../../shared/mcp.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
-import { AttemptLimiter, FailureLimiter, type StandingMember } from '../discord-auth/http.js';
+import { AttemptLimiter, FailureLimiter, type InternalWriteRoute, type StandingMember } from '../discord-auth/http.js';
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
 import type { TaskRuntime } from '../tasks/routes.js';
@@ -51,6 +51,8 @@ export interface McpRouteDeps {
   standingMember: (discordUserId: string, accountVersion: number, grantedAt: number) => Promise<StandingMember | null>;
   /** One of this app's GET routes under /api/, read as that member (the read tools of the parts that have no service of their own to call). */
   readAs: (who: StandingMember, url: string) => Promise<{ status: number; body: unknown }>;
+  /** One of this app's write routes the gate lets an in-process write reach (internalWrites), written as that member (会計's writing tools). */
+  writeAs: (who: StandingMember, method: InternalWriteRoute['method'], url: string, body: unknown) => Promise<{ status: number; body: unknown }>;
   nameOf: (discordUserId: string) => string | null;
   /** The iy- ID of an account, for the log (stored data, never for authorization); absent: the log names no account. */
   accountOf?: (discordUserId: string) => string | null;
@@ -417,7 +419,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     if (!caller) return challenge(reply, false);
     const { connection, who, scopes } = caller;
     rt.connections.touch(connection.id);
-    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes, connectionId: connection.id, clientName: hostOfConnection(connection), read: (url) => d.readAs(who, url) };
+    const mcpMember: McpMember = { user: who.user, discordUserId: who.discordUserId, scopes, connectionId: connection.id, clientName: hostOfConnection(connection), read: (url) => d.readAs(who, url), write: (method, url, body) => d.writeAs(who, method, url, body) };
     const authInfo: AuthInfo = { token: caller.token, clientId: connection.clientId, scopes: [...scopes], expiresAt: Math.floor(connection.accessExpiresAt / 1000), resource: new URL(authorization.resource), extra: { member: mcpMember } };
     // The handler is web-standard: the headers MCP reads, and the body Fastify parsed already.
     const headers = new Headers();
