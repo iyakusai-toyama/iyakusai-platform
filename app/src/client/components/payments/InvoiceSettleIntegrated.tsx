@@ -12,6 +12,8 @@ export interface IntegratedBooksOptions {
   openBankCount: number;
   onGoBank: () => void;
   canConfirmBooks: boolean;
+  /** 領収書・証憑 is on: 請求管理 says that a bill to pay is entered there (記帳テスト B-6). */
+  fileboxOn?: boolean;
 }
 
 function todayJst(): string {
