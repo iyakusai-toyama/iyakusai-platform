@@ -180,5 +180,12 @@ test.describe('after the switch (版 2, the ledger demo)', () => {
     await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });
     await form.getByTestId('tx-submit').click();
     await expect.poll(async () => (await stateOf(file)).state).toBe('attached');
+    // The books are shared by the specs of a worker, and 帳簿 lists the newest day first: a transaction left on a day
+    // to come would sit on top of the other specs' lists. It is withdrawn once checked.
+    const target = (await (await file.api.get(`/api/books/filebox/${file.id}?state=all`)).json()).item.attached as { kind: string; id: string };
+    expect(target.kind).toBe('tx');
+    const made = (await (await file.api.get(`/api/books/ledger/tx/${target.id}`)).json()).tx as { version: number; date: string };
+    expect(made.date).toBe(planned);
+    expect((await file.api.post(`/api/books/ledger/tx/${target.id}/void`, { data: { expectedVersion: made.version, reason: '試験の片付け（未来の日付の取引）' } })).ok()).toBe(true);
   });
 });
