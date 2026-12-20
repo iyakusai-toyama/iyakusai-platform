@@ -1,0 +1,115 @@
+import type { APIRequestContext } from '@playwright/test';
+import { expect, loginAs, openBooksSection, openTab, test } from './fixtures.js';
+
+// 立替の確認 (記帳テストの直し, 2026-12-20, N7・U2): the days from the day paid on the row and in the claim, the committee's
+// rule of days and of receipts (会計設定 › 記帳・照合ルール), the next claim's 承認・差し戻す held a moment after one is
+// decided, and the count on the 立替精算 switch. The single-entry book (版 '2', as in production); the rules are put back
+// to their defaults after the file. Every name and amount is synthetic.
+
+test.use({ server: 'ledger' });
+
+const RUN = Date.now().toString(36);
+const dayInJapan = (msAgo = 0) => new Date(Date.now() - msAgo).toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+const DAY = 86_400_000;
+
+async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
+  const ctx = await playwright.request.newContext({ baseURL });
+  expect((await ctx.post('/api/session', { data: { userId } })).ok()).toBe(true);
+  return ctx;
+}
+
+async function putRules(ctx: APIRequestContext, rules: { deadlineDays: number; noReceipt: string }) {
+  const now = (await (await ctx.get('/api/books/claims/rules')).json()).rules as { version: number; deadlineDays: number; noReceipt: string };
+  if (now.deadlineDays === rules.deadlineDays && now.noReceipt === rules.noReceipt) return;
+  expect((await ctx.put('/api/books/claims/rules', { data: { expectedVersion: now.version, rules } })).ok()).toBe(true);
+}
+
+let tokens = 0;
+async function fileClaim(ctx: APIRequestContext, purpose: string, spentOn: string) {
+  tokens += 1;
+  const res = await ctx.post('/api/books/claims', { data: { clientToken: `e2e-review-${RUN}-${String(tokens).padStart(3, '0')}`, claim: { spentOn, amountYen: 700 + tokens, payee: '合成文具店', purpose, department: '', accountId: null, preapproval: '' } } });
+  expect(res.ok()).toBe(true);
+  return (await res.json()).claim as { id: string; number: string };
+}
+
+test.afterAll(async ({ playwright, servers }) => {
+  const ctx = await as(playwright, await servers.url('ledger'), 'u-editor-c');
+  await putRules(ctx, { deadlineDays: 30, noReceipt: 'unset' });
+  await ctx.dispose();
+});
+
+test('checking claims: the days from the day paid and the committee’s rule, and the next claim’s buttons wait a moment', async ({ page, playwright, baseURL }) => {
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  await putRules(editor, { deadlineDays: 30, noReceipt: 'unset' });
+  await editor.dispose();
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const late = `合成の古いレシート ${RUN}`;
+  const recent = `合成の新しいレシート ${RUN}`;
+  await fileClaim(member, late, dayInJapan(45 * DAY));
+  await fileClaim(member, recent, dayInJapan());
+  await member.dispose();
+
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims');
+  const lateRow = page.locator('.pay-list li', { hasText: late });
+  await expect(lateRow.getByTestId('claim-row-late')).toHaveText('払った日から 45 日');
+  await expect(page.locator('.pay-list li', { hasText: recent }).getByTestId('claim-row-late')).toHaveCount(0);
+  await lateRow.getByRole('button').click();
+  const pane = page.getByTestId('claim-pane');
+  await expect(pane.getByTestId('claim-days')).toHaveText('払った日から 45 日後に申請');
+  await expect(pane.getByTestId('claim-late')).toContainText('払った日から 30 日を過ぎた申請です（委員会の決まり）。');
+  await expect(pane.getByTestId('claim-no-receipt')).toHaveText('領収書が付いていません。付けてもらうなら差し戻してください。');
+
+  // Approved: the next claim opens by itself, and its 承認・差し戻す can be pressed only after a moment.
+  await pane.getByTestId('claim-approve-account').selectOption({ label: '消耗品費' });
+  await pane.getByTestId('claim-approve').click();
+  await expect(page.locator('.books-advanced')).toContainText('次の確認待ちを開きました');
+  const reject = page.getByTestId('claim-pane').getByTestId('claim-reject');
+  await expect.poll(async () => (await reject.count()) === 1 && (await reject.isDisabled()), { intervals: [20], timeout: 5_000 }).toBe(true);
+  await expect(reject).toBeEnabled();
+});
+
+test('会計設定: 立替の確認の決まり changes the claim form’s line and what the check says of a claim without a receipt', async ({ page, playwright, baseURL }) => {
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const bare = `合成の領収書なし ${RUN}`;
+  await fileClaim(member, bare, dayInJapan());
+  await member.dispose();
+
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'settings');
+  await page.getByTestId('books-settings-cat-rules').click();
+  const rules = page.getByTestId('claim-rules');
+  await expect(rules.getByTestId('claim-rules-days')).toHaveText('払った日から 30 日以内');
+  await expect(rules.getByTestId('claim-rules-receipt')).toHaveText('決めていない');
+  await rules.getByTestId('claim-rules-edit').click();
+  await rules.getByTestId('claim-rules-days-input').fill('400');
+  await rules.getByTestId('claim-rules-save').click();
+  await expect(rules.locator('.field-error')).toContainText('0〜365');
+  await rules.getByTestId('claim-rules-days-input').fill('10');
+  await rules.getByTestId('claim-rules-receipt-reject').check();
+  await rules.getByTestId('claim-rules-save').click();
+  await expect(rules.getByTestId('claim-rules-days')).toHaveText('払った日から 10 日以内');
+  await expect(rules.getByTestId('claim-rules-receipt')).toHaveText('差し戻す');
+
+  await openBooksSection(page, 'claims');
+  await page.locator('.pay-list li', { hasText: bare }).getByRole('button').click();
+  await expect(page.getByTestId('claim-pane').getByTestId('claim-no-receipt')).toHaveText('領収書が付いていません。委員会の決まりでは、領収書の無い申請は差し戻します。');
+  await page.getByTestId('claim-new').click();
+  await expect(page.getByTestId('claim-rule')).toContainText('払った日から 10 日以内に申請してください。');
+});
+
+test('the 立替精算 switch counts 確認待ち and the claims paid back on the spot that wait for 承認, as やること says', async ({ page, playwright, baseURL }) => {
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  const year = (await (await editor.get('/api/books/me')).json()).fiscalYear as number;
+  const summary = await (await editor.get(`/api/books/summary?fiscalYear=${year}`)).json();
+  await editor.dispose();
+  const n = summary.claimsWaiting + (summary.sectionCounts.claimsSpot ?? 0);
+  expect(n).toBeGreaterThan(0);
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  // The switch shows the number; its words are read out (and said in やること).
+  await expect(page.getByTestId('books-section-claims')).toContainText(`（確認待ちの立替精算（その場で返金した未承認を含む） ${n} 件）`);
+  await expect(page.getByTestId('books-todo-claims')).toContainText('確認待ちの立替精算（その場で返金した未承認を含む）');
+});

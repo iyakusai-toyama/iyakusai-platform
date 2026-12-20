@@ -190,7 +190,7 @@ describe('books a: over HTTP (the demo)', () => {
       expect(overview.refundAvailable).toBe(true);
       const claim = overview.submitted[0];
       expect(claim.claimantId).toBe('u-viewer-b');
-      expect(overview.refunds['u-viewer-b']).toEqual({ method: 'transfer', registered: true, unreadable: false, line: LINE });
+      expect(overview.refunds['u-viewer-b']).toEqual({ method: 'transfer', registered: true, unreadable: false, line: LINE, codesMissing: false, setBy: null, setByYou: false });
       expect((await call('u-viewer-b', 'GET', `/api/books/claims/${claim.id}`)).json.refunds['u-viewer-b'].line).toBe(LINE);
       // Not ready to pay back yet: the file names the claim and says why.
       const early = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
@@ -207,7 +207,7 @@ describe('books a: over HTTP (the demo)', () => {
       expect(own.status).toBe(201);
       expect((await call('u-editor-c', 'PUT', '/api/books/refund-account', { expectedVersion: 0, account: { ...ACCOUNT, holder: 'ごうせい　はなこ' } })).status).toBe(200);
       const seen = (await call('u-viewer-b', 'GET', '/api/books/claims')).json;
-      expect(seen.refunds['u-editor-c']).toEqual({ method: 'transfer', registered: true, unreadable: false, line: null });
+      expect(seen.refunds['u-editor-c']).toEqual({ method: 'transfer', registered: true, unreadable: false, line: null, codesMissing: false, setBy: null, setByYou: false });
       expect(JSON.stringify(seen.refunds['u-editor-c'])).not.toContain('0123456');
 
       // The bank's file: Shift_JIS, no header, one line a member; 会計の確定 only; one's own claim refused.
@@ -228,7 +228,7 @@ describe('books a: over HTTP (the demo)', () => {
       const cash = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
       expect(cash.status).toBe(422);
       expect(cash.json.message).toContain('現金で受け取る');
-      expect((await call('u-editor-c', 'GET', '/api/books/claims')).json.refunds['u-viewer-b']).toEqual({ method: 'cash', registered: false, unreadable: false, line: null });
+      expect((await call('u-editor-c', 'GET', '/api/books/claims')).json.refunds['u-viewer-b']).toEqual({ method: 'cash', registered: false, unreadable: false, line: null, codesMissing: false, setBy: null, setByYou: false });
     } finally {
       await app.close();
     }

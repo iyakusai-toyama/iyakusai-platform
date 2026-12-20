@@ -6,3 +6,10 @@
 /* A code and its name side by side on a wide screen (金融機関コード・金融機関名), one above the other on a phone. */
 .books-refund-pair { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 0 12px; align-items: start; }
 @media (max-width: 680px) { .books-refund-pair { grid-template-columns: minmax(0, 1fr); } }
+/* 返金先を代わりに登録 (2026-12-20, K2): under the member's name in 返金待ち, the button and what it means in one line. */
+.books-refund-for { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 8px; padding: 0 4px 0 28px; }
+.books-refund-for button { min-height: 44px; }
+.books-refund-for .hint { margin: 0; flex: 1 1 240px; }
+.books-transfer .books-transfer-out { flex-basis: 100%; }
+/* A claim's 返金先 with its button (代わりに登録) beside the line. */
+.claim-refund-fact { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }

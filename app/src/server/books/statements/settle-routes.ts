@@ -8,6 +8,7 @@ import { depositKey, normalizePayerName } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
 import { stateOf } from '../../payments/store.js';
+import { requireNotRefundProxy } from '../claims/refund-routes.js';
 import { NOT_OWN_PAYMENT } from '../claims/routes.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
@@ -190,6 +191,8 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     // One's own claim is paid back by another member (not-self.ts), as on 立替精算's screen.
     const own = ownedBySelf(user.id, rows, (c) => c?.claimant_id);
     if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);
+    // Nor the members whose 返金先 the person asking saved for them (代わりに登録, 2026-12-20).
+    requireNotRefundProxy(ctx, user, rows);
     const total = rows.reduce((n, c) => n + c!.amount_yen, 0);
     if (total !== row.amountYen) throw new DomainError('validation', `選んだ立替の合計（${total.toLocaleString('ja-JP')}円）が、行の金額（${row.amountYen.toLocaleString('ja-JP')}円）と違います。`, { field: 'claims' });
     const now = deps.clock();

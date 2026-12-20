@@ -5,8 +5,9 @@ import { DomainError, notFound, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import { ownedBySelf, requireNotSelf } from '../not-self.js';
-import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra } from '../../../shared/books-claims.js';
-import { refundCipherOf, refundSummaries } from './refund-routes.js';
+import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra, type ClaimsRulesExtra } from '../../../shared/books-claims.js';
+import { refundCipherOf, refundSummaries, requireNotRefundProxy } from './refund-routes.js';
+import { claimRules, registerClaimRulesRoutes, transferMoneyAccountId } from './rules.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
 import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
 import { registerClaimsOnBehalfRoutes, withdrawClaim } from './on-behalf.js';
@@ -103,6 +104,10 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
   const { store, deps } = ctx;
   const claims = claimsStore(store);
   ctx.addHistoryText(claimHistoryText);
+  // 記帳テスト U2 (2026-12-20): the claims paid back on the spot that wait for another member's 承認 are counted beside
+  // 確認待ち (BooksSummary.claimsWaiting) on the 立替精算 switch; claimsWaiting itself stays 確認待ち only.
+  ctx.addSummaryCount('claimsSpot', () => claims.spotUnchecked().length);
+  registerClaimRulesRoutes(app, ctx);
 
   const claimRow = (id: string): ClaimRow => {
     const row = claims.claim(id);
@@ -142,7 +147,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
   const refundExtra = (claimantIds: string[], viewer: User): ClaimsRefundExtra | Record<string, never> =>
     ctx.featureOn(CLAIMS_REFUND_FEATURE) ? { refunds: refundSummaries(ctx, claimantIds, viewer), refundAvailable: refundCipherOf(ctx) !== null } : {};
 
-  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & Partial<ClaimsRefundExtra>> => {
+  app.get('/api/books/claims', async (request): Promise<ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & ClaimsRulesExtra & Partial<ClaimsRefundExtra>> => {
     const user = ctx.member(request);
     const q = deps.parse(yearQuery, request.query);
     const fiscalYear = q.fiscalYear ?? ctx.thisYear();
@@ -184,6 +189,8 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
       departments: ctx.departmentsOf(user),
       preapprovalAboveYen: PREAPPROVAL_ABOVE_YEN,
       moneyAccounts: ctx.can(user, 'accounting.confirm') ? ctx.accountViews().filter((a) => a.active && a.money) : null,
+      rules: claimRules(store),
+      transferMoneyAccountId: ctx.can(user, 'accounting.confirm') ? transferMoneyAccountId(store) : null,
       ...refundExtra([user.id, ...(submitted ?? []).map((c) => c.claimantId), ...(approved ?? []).map((c) => c.claimantId)], user),
     };
   });
@@ -310,6 +317,8 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。');
     const own = ownedBySelf(user.id, body.claims.map((c) => claims.claim(c.id)), (c) => c?.claimant_id);
     if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);
+    // The members whose 返金先 the person asking saved for them are paid back by another member (2026-12-20, K2).
+    requireNotRefundProxy(ctx, user, body.claims.map((c) => claims.claim(c.id)));
     const money = store.account(body.moneyAccountId);
     if (!money || money.money !== 1 || money.active !== 1) throw new DomainError('validation', '返金した口座を選び直してください。', { field: 'moneyAccountId' });
     if (!fiscalRange(ctx.yearOf(body.paidOn), store.fiscalStartMonth()) || Number.isNaN(Date.parse(`${body.paidOn}T00:00:00Z`))) throw new DomainError('validation', '返金した日を選び直してください。', { field: 'paidOn' });
