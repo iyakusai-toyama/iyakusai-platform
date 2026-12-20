@@ -70,6 +70,27 @@ export const fileboxRefusal = (err: FileboxRefused): DomainError => {
 };
 
 const TX_ID = /^tx_[0-9a-f]{16}$/;
+
+/** Files of 証憑 sent with what they go on (each with the version the screen read): 1 to the most receipts, each once. */
+export const fileboxRefs = z
+  .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1) }))
+  .min(1)
+  .max(BOOKS_LIMITS.receipts)
+  .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。');
+
+/**
+ * 記帳して添付 in one request (2026-12-19): files of 証憑 onto the journal or transaction just made, inside the
+ * caller's transaction, so that a refusal (answered as the API answers it) leaves nothing made.
+ */
+export function attachMadeIn(ctx: BooksRouteContext, items: { id: string; expectedVersion: number }[], target: FileboxTarget, actor: string, now: string): void {
+  ctx.requireFeature(FILEBOX_FEATURE);
+  try {
+    if (!fileboxStore(ctx.store).attachManyIn(items, target, actor, now)) throw notFound();
+  } catch (err) {
+    if (err instanceof FileboxRefused) throw fileboxRefusal(err);
+    throw err;
+  }
+}
 const fileboxParams = z.strictObject({ fileboxId: z.string().regex(FILEBOX_ID) });
 const version = z.number().int().min(1);
 const filterQuery = z.enum(['all', ...FILEBOX_STATES]).default('open');
@@ -455,12 +476,42 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
   });
 
   /**
+   * What several chosen files may be attached to together (まとめて既存に添付, 2026-12-19): the same as for one file,
+   * with the sum of their amounts (when every file has one) and the latest of their days; a target counts as full
+   * when it has no room for all of them. Each file as this member may see it (404 otherwise).
+   */
+  app.get('/api/books/filebox/bundle-candidates', async (request): Promise<FileboxCandidates> => {
+    const user = editor(request);
+    const q = deps.parse(
+      z.strictObject({
+        ids: z
+          .string()
+          .transform((v) => v.split(','))
+          .pipe(z.array(z.string().regex(FILEBOX_ID)).min(1).max(BOOKS_LIMITS.receipts)),
+        q: z.string().max(FILEBOX_LIMITS.query).optional(),
+      }),
+      request.query,
+    );
+    const rows = [...new Set(q.ids)].map((id) => rowOr404(id, user));
+    const amounts = rows.map((r) => r.amount_yen);
+    const days = rows.map((r) => r.doc_date).filter((d): d is string => d !== null).sort();
+    const sum = amounts.every((a): a is number => a !== null) ? amounts.reduce((a, b) => a + b, 0) : null;
+    return candidatesAround({ amountYen: sum, day: days.at(-1) ?? null, adding: rows.length }, q.q);
+  });
+
+  /**
    * What a file may be attached to, in the book in use: the same amount first (or what the search names), the days
    * nearest the file's day first. Journals and transactions taken back are left out, and so are claims taken back.
    */
   function candidatesFor(row: FileboxRow, query: string | undefined, withClaims = true): FileboxCandidates {
-    const day = row.doc_date ?? ctx.today();
+    return candidatesAround({ amountYen: row.amount_yen, day: row.doc_date, adding: 1 }, query, withClaims);
+  }
+
+  /** candidatesFor, around an amount and a day; `adding` files are to go on the one chosen. */
+  function candidatesAround(around: { amountYen: number | null; day: string | null; adding: number }, query: string | undefined, withClaims = true): FileboxCandidates {
+    const day = around.day ?? ctx.today();
     const year = ctx.yearOf(day);
+    const full = (n: number) => n + around.adding > BOOKS_LIMITS.receipts;
     const titles = new Map(ctx.accountViews().map((a) => [a.id, a.title]));
     let all: FileboxCandidate[];
     if (bookMode(store) === 'journals') {
@@ -474,13 +525,13 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
         memo: v.memo,
         accountTitle: v.accountTitle,
         receipts: v.receipts.length,
-        full: v.receipts.length >= BOOKS_LIMITS.receipts,
+        full: full(v.receipts.length),
       }));
     } else {
       const ledger = LedgerStore.of(store);
       all = ledger.txs('fiscal_year=? AND voided=0', year).map((t) => {
         const n = store.receipts('tx', t.id).length;
-        return { kind: 'tx', id: t.id, number: t.number, date: t.date, amountYen: t.amountYen, counterparty: t.counterparty, memo: t.memo, accountTitle: t.categoryId ? (titles.get(t.categoryId) ?? null) : null, receipts: n, full: n >= BOOKS_LIMITS.receipts };
+        return { kind: 'tx', id: t.id, number: t.number, date: t.date, amountYen: t.amountYen, counterparty: t.counterparty, memo: t.memo, accountTitle: t.categoryId ? (titles.get(t.categoryId) ?? null) : null, receipts: n, full: full(n) };
       });
     }
     // The year's claims still open (2026-12-19, design v1 §3-1): a receipt handed over on paper for a claim filed
@@ -491,7 +542,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const claimReceipts = store.receiptsOf('claim', claimRows.map((c) => c.id));
     for (const c of claimRows) {
       const n = claimReceipts.get(c.id)?.length ?? 0;
-      all.push({ kind: 'claim', id: c.id, number: claimNumber(c.fiscal_year, c.seq), date: c.spent_on, amountYen: c.amount_yen, counterparty: c.claimant_name, memo: `立替精算（${CLAIM_STATE_LABELS[c.state]}）${c.purpose}`, accountTitle: c.account_id ? (titles.get(c.account_id) ?? null) : null, receipts: n, full: n >= BOOKS_LIMITS.receipts });
+      all.push({ kind: 'claim', id: c.id, number: claimNumber(c.fiscal_year, c.seq), date: c.spent_on, amountYen: c.amount_yen, counterparty: c.claimant_name, memo: `立替精算（${CLAIM_STATE_LABELS[c.state]}）${c.purpose}`, accountTitle: c.account_id ? (titles.get(c.account_id) ?? null) : null, receipts: n, full: full(n) });
     }
     const words = fold(query?.trim() ?? '');
     let basis: FileboxCandidates['basis'] = 'recent';
@@ -499,8 +550,8 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     if (words) {
       basis = 'query';
       chosen = all.filter((c) => fold(`${c.number} ${c.counterparty} ${c.memo} ${c.accountTitle ?? ''} ${c.amountYen}`).includes(words));
-    } else if (row.amount_yen !== null) {
-      const same = all.filter((c) => c.amountYen === row.amount_yen);
+    } else if (around.amountYen !== null) {
+      const same = all.filter((c) => c.amountYen === around.amountYen);
       if (same.length > 0) {
         basis = 'amount';
         chosen = same;
@@ -530,11 +581,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const user = editor(request);
     const body = deps.parse(
       z.strictObject({
-        items: z
-          .array(z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: version }))
-          .min(1)
-          .max(BOOKS_LIMITS.receipts)
-          .refine((items) => new Set(items.map((i) => i.id)).size === items.length, '同じ証憑が 2 回入っています。'),
+        items: fileboxRefs,
         target,
       }),
       request.body,
