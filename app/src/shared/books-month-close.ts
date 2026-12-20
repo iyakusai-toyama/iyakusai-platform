@@ -26,13 +26,15 @@ export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
  */
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
 
+// The items by their names only (2026-12-20): their badge says the state. 「未処理の明細 0」 read as a count of 0 next to
+// 「残りあり」, and 「未処理の明細なし」 (#355) as the opposite of it (the bookkeeping test done again the same day).
 export const CLOSE_CHECK_LABELS: Record<CloseCheckKey, string> = {
-  statements: '未処理の明細なし（口座ごと）',
-  filebox: '未処理の証憑なし',
-  claims: '確認待ちの立替なし',
+  statements: '未処理の明細（口座ごと）',
+  filebox: '未処理の証憑',
+  claims: '確認待ちの立替',
   balances: '口座ごとに残高が一致',
   cash: '現金の実査',
-  yayoi: '弥生への未反映なし（並走中）',
+  yayoi: '弥生への未反映（並走中）',
 };
 
 /** The words of a state on its badge. */
