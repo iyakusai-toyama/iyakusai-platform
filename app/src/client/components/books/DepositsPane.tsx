@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView, type BooksSettings, type DepositToBook } from '../../../shared/books';
+import type { StatementDepositTwinsResponse } from '../../../shared/books-statements';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -49,6 +50,18 @@ export function DepositsPane({
   );
   const loader = useLoader(load);
   const data = loader.data;
+  // K4 (2026-12-20): the open bank lines of a deposit's amount (銀行明細 on, 版 '2'): matched there, the money is booked
+  // once; booked here as well, the line would stay 未処理 and be booked a second time. 404 while 銀行明細 is off: none.
+  const [twins, setTwins] = useState<StatementDepositTwinsResponse['twins']>({});
+  useEffect(() => {
+    if (!ledger) return;
+    const ac = new AbortController();
+    void refresh;
+    api<StatementDepositTwinsResponse>('GET', '/api/books/ledger/statements/deposit-twins', undefined, ac.signal)
+      .then((r) => setTwins(r.twins))
+      .catch(() => setTwins({}));
+    return () => ac.abort();
+  }, [ledger, refresh]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [money, setMoney] = useState<Record<string, string>>({});
   const [income, setIncome] = useState<Record<string, string>>({});
@@ -220,6 +233,12 @@ export function DepositsPane({
                   </span>
                 </span>
               </label>
+              {twins[d.depositId] && (
+                <p className="status warning books-deposit-twin" role="note" data-testid="deposits-twin">
+                  {`銀行明細に同じ金額の行があります（${twins[d.depositId]!.map((t) => `${t.date} ${t.description}・${t.accountName}`).join('／')}）。そちらで照合すると二重になりません。ここで記帳すると、明細の行が未処理のまま残ります。`}
+                  <a href="#/books/accounts">銀行明細で照合する ›</a>
+                </p>
+              )}
               {canEdit && (
                 <div className="books-deposit-fields">
                   <label className="books-inline-field">

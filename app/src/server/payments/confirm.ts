@@ -121,6 +121,23 @@ export function confirmInvoicePayment(
   return { after: result.after, org };
 }
 
+/**
+ * 確定を解除: takes deposits off the invoice (none: the accepted shortfall only), then puts the organization's stage
+ * back in line (a line in its history). Moved here from routes.ts unchanged (2026-12-20) for 請求管理's 確定を解除 with
+ * its 収入 in the books (K4, books/ledger-screens/invoice-cash-routes.ts): 入金確認's own route and that one take the
+ * same way. null: no such invoice. Refusals are thrown as the store throws them (paymentsChecked).
+ */
+export function unconfirmInvoicePayment(
+  store: PaymentsStore,
+  orgs: OrganizationsStore | null,
+  c: { invoiceId: string; expectedVersion: number; depositIds: string[]; actor: string; now: string },
+): { after: InvoiceRow; org: ConfirmResponse['org'] } | null {
+  const result = store.unconfirm(c.invoiceId, c.expectedVersion, c.depositIds, c.actor, c.now);
+  if (!result) return null;
+  const detail: OrgPaymentDetail = { amountYen: result.amountYen, date: null, invoiceNumber: result.after.number, acceptShort: result.before.short_accepted === 1, paidYen: result.after.paid_yen };
+  return { after: result.after, org: syncOrgPayment(store, orgs, result.after, c.actor, c.now, { action: 'payment_unconfirmed', detail }) };
+}
+
 /** The names a payer of an invoice may use, normalized: 振込名義, the organization, its contact, earlier payments. */
 export function invoiceRanker(store: PaymentsStore, orgs: OrganizationsStore | null, contacts: ContactsStore | null): (r: InvoiceRow) => RankInvoice {
   const namesOf = (r: InvoiceRow): string[] => {

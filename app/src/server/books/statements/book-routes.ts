@@ -18,7 +18,7 @@ import { fileboxStore } from '../filebox/store.js';
 import { createTx, linkLine, unlinkLine, voidTx } from '../ledger/index.js';
 import { openStatements } from './access.js';
 import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
-import { candidateSources, lineCandidates } from './candidates.js';
+import { apartFits, candidateSources, lineCandidates } from './candidates.js';
 import { lineStatus, lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore, type StatementLineRow } from './store.js';
 
@@ -193,9 +193,12 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
         if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金に照合できるのは、入金の行だけです。', { field: 'lineId' });
-        const d = candidateSources(ctx, statements, user.id).deposits.get(row.lineKey);
-        if (!d || d.depositId !== body.depositId) conflict('この入金は、この明細の行と同じ銀行の行の「確定済みで、まだ帳簿にない入金」ではありません。再読み込みしてください。');
-        // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's account and tied to this line.
+        const sources = candidateSources(ctx, statements, user.id);
+        // The deposit of the same bank line, or one of another day the line's candidates offer (K4: apartFits).
+        const same = sources.deposits.get(row.lineKey);
+        const d = same?.depositId === body.depositId ? same : (sources.apart.find((x) => x.depositId === body.depositId && apartFits(sources, x, row)) ?? null);
+        if (!d) conflict('この入金は、この明細の行に照合できる「確定済みで、まだ帳簿にない入金」ではありません（同じ金額・名前の近い入金だけ）。再読み込みしてください。');
+        // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's day and account, tied to this line.
         const made = bookDepositIncome(ledger, row, d!, body.categoryId, opts);
         statements.touch(row.id);
         ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_registered', { number: made.number });

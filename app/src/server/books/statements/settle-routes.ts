@@ -2,9 +2,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, CLAIM_ID, yen } from '../../../shared/books.js';
 import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
-import { ITEM_ID, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID } from '../../../shared/books-ledger.js';
-import { STATEMENT_CANDIDATE_LIMITS, STATEMENT_LINE_ID, type StatementOpenDepositsResponse, type StatementOpenInvoicesResponse } from '../../../shared/books-statements.js';
-import { depositKey, normalizePayerName } from '../../../shared/payments.js';
+import { ITEM_ID, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, type Tx } from '../../../shared/books-ledger.js';
+import {
+  STATEMENT_CANDIDATE_LIMITS,
+  STATEMENT_FEE_ACCOUNT_NAME,
+  STATEMENT_LINE_ID,
+  type StatementDepositTwinsResponse,
+  type StatementLegacyDepositsResponse,
+  type StatementMatchInvoiceResponse,
+  type StatementOpenDepositsResponse,
+  type StatementOpenInvoicesResponse,
+} from '../../../shared/books-statements.js';
+import { depositKey, normalizePayerName, rankDeposit, rankInvoicesFor, TRANSFER_FEE_MAX } from '../../../shared/payments.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
 import { stateOf } from '../../payments/store.js';
@@ -14,12 +23,12 @@ import { claimNumber, claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { settledElsewhere, settledHere } from '../ledger-screens/item-routes.js';
 import { lineKey, linkLine, settleItems, updateTx } from '../ledger/index.js';
-import { PLANNED_SOURCES, plannedFits } from './candidates.js';
+import { candidateSources, PLANNED_SOURCES, plannedFits } from './candidates.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ownedBySelf } from '../not-self.js';
 import { openStatements } from './access.js';
-import { bookDepositIncome, conflict, openLineOf } from './line-writes.js';
-import { invoiceBlock, itemDirection, settleSources } from './settle-sources.js';
+import { bookDepositIncome, bookDepositWithFee, conflict, feeAccountOf, openLineOf } from './line-writes.js';
+import { apartDeposit, invoiceBlock, itemDirection, looseKey, settleSources } from './settle-sources.js';
 import { lineStatuses, statementLineRef } from './state.js';
 import { StatementsStore } from './store.js';
 
@@ -58,6 +67,8 @@ const invoiceBody = z.strictObject({
   categoryId: z.string().regex(ACCOUNT_ID),
   allowPartial: z.boolean().optional(),
   acceptShortNote: z.string().max(200).optional(),
+  /** N11: with acceptShortNote, book the difference as 支払手数料 (the 収入 is then the invoice's remaining amount). */
+  feeAsExpense: z.boolean().optional(),
 });
 const claimsBody = z.strictObject({
   ...lineRef,
@@ -132,12 +143,21 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     if (flexible && row.amountYen > remaining) {
       conflict(`この行の金額（${row.amountYen.toLocaleString('ja-JP')}円）が請求の残額（${remaining.toLocaleString('ja-JP')}円）を超えています。`);
     }
+    // N11: the difference of an accepted shortfall as 支払手数料 — a bank's fee only (at most TRANSFER_FEE_MAX), on an
+    // active 支払手数料. Without one the 収入 is booked as before, and the answer says why (AI の判断).
+    const shortYen = shortNote.length > 0 ? remaining - row.amountYen : 0;
+    if (body.feeAsExpense === true && shortYen > 0 && shortYen > TRANSFER_FEE_MAX) {
+      throw new DomainError('validation', `差額（${yen(shortYen)}）が振込手数料としては大きいため、支払手数料として記帳できません（${yen(TRANSFER_FEE_MAX)} まで）。差額を分けずに確定するときは、印を外してください。`, { field: 'feeAsExpense' });
+    }
+    const feeCategory = body.feeAsExpense === true && shortYen > 0 ? feeAccountOf(ctx) : null;
+    const feeNote = body.feeAsExpense === true && shortYen > 0 && !feeCategory ? `科目に「${STATEMENT_FEE_ACCOUNT_NAME}」（有効なもの）が無いので、差額は分けずに、入金の額 ${yen(row.amountYen)} を収入として記帳しました。` : null;
     // 入金確認's deposit of the same bank line, or one made from the line (its key must come out as the line's). The same
     // money under another key there (read without the balance column) is not made twice (settle-sources.ts).
     const sources = settleSources(ctx, user.id);
     const blocked = invoiceBlock(sources, row);
     if (blocked) conflict(blocked);
-    let deposit = sources.depositsByKey.get(row.lineKey) ?? null;
+    // K4: else 入金確認's deposit of this money read on another day, on no invoice (no second deposit of it).
+    let deposit = sources.depositsByKey.get(row.lineKey) ?? apartDeposit(sources, row);
     if (!deposit) {
       if (payments.deposits().some((d) => d.invoice_id !== null && depositLineRef(payments, d).key === row.lineKey)) conflict('この行の入金は、入金確認でほかの請求に確定済みです。再読み込みしてください。');
       const fields = { bookedOn: row.date, description: row.description, amountYen: row.amountYen, balanceYen: row.balanceYen };
@@ -158,15 +178,16 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     // (2) The books: the 収入, tied to the line. A failure here leaves the deposit confirmed and not booked (see above).
     const orgName = deps.organizations?.get(invoice.org_id)?.data.name ?? invoice.org_name;
     const d = { depositId: deposit.id, orgName, invoiceNumber: invoice.number };
-    let made;
+    let made: { income: Tx; fee: Tx | null } | undefined;
     try {
       made = ctx.checked(() =>
         ctx.store.tx(() => {
           const line = openLine(ledger, row.id, body.expectedVersion);
-          const tx = bookDepositIncome(ledger, line, d, category.id, { actor: user.id, now });
+          const w = { actor: user.id, now };
+          const booked = feeCategory ? bookDepositWithFee(ledger, line, d, category.id, { categoryId: feeCategory, amountYen: shortYen }, w) : { income: bookDepositIncome(ledger, line, d, category.id, w), fee: null };
           statements.touch(line.id);
-          ctx.store.addHistory('stmt_line', line.id, user.id, now, 'statement_invoice_matched', { invoiceNumber: invoice.number, number: tx.number });
-          return tx;
+          ctx.store.addHistory('stmt_line', line.id, user.id, now, 'statement_invoice_matched', { invoiceNumber: invoice.number, number: [booked.income, booked.fee].filter((t): t is Tx => t !== null).map((t) => t.number).join('・') });
+          return booked;
         }),
       );
     } catch (err) {
@@ -174,7 +195,16 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
       conflict(`請求 ${invoice.number} の入金として入金確認で確定しましたが、帳簿への記帳はできませんでした（${why}）。この行の候補の「入金確認の入金」か、「請求」の「入金から記帳」で記帳できます。`);
     }
     ctx.changed();
-    return { txId: made!.id, number: made!.number, invoiceNumber: invoice.number, org: confirmed.org };
+    const answer: StatementMatchInvoiceResponse = {
+      txId: made!.income.id,
+      number: made!.income.number,
+      invoiceNumber: invoice.number,
+      org: confirmed.org,
+      incomeYen: made!.income.amountYen,
+      fee: made!.fee ? { txId: made!.fee.id, number: made!.fee.number, amountYen: made!.fee.amountYen } : null,
+      feeNote,
+    };
+    return answer;
   });
 
   // ---- 立替の返金への照合
@@ -304,28 +334,38 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
 
   // ---- v2 フロー統合: 銀行明細ドロワーから全未入金請求を選ぶ / 請求詳細から未処理銀行入金を選ぶ
 
+  // ?lineId=: the invoices best for that line first (金額・名義, 入金確認's ranking), with why (N10, 2026-12-20).
+  const openInvoicesQuery = z.strictObject({ lineId: z.string().regex(STATEMENT_LINE_ID).optional() });
   app.get('/api/books/ledger/statements/open-invoices', async (request): Promise<StatementOpenInvoicesResponse> => {
     const { user } = openStatements(ctx, request, 'viewer');
+    const q = deps.parse(openInvoicesQuery, request.query);
     const sources = settleSources(ctx, user.id);
-    return {
-      invoices: sources.invoices
-        .filter((i) => stateOf(i.row) !== 'void')
-        .map((i) => ({
-          invoiceId: i.row.id,
-          invoiceVersion: i.row.version,
-          number: i.row.number,
-          orgName: i.orgName,
-          amountYen: i.row.amount_yen,
-          paidYen: i.row.paid_yen,
-          remainingYen: i.remainingYen,
-          dueOn: i.row.due_on,
-          categoryId: i.categoryId,
-        })),
-    };
+    const live = sources.invoices.filter((i) => stateOf(i.row) !== 'void');
+    const view = (i: (typeof live)[number], reasons?: string[]) => ({
+      invoiceId: i.row.id,
+      invoiceVersion: i.row.version,
+      number: i.row.number,
+      orgName: i.orgName,
+      amountYen: i.row.amount_yen,
+      paidYen: i.row.paid_yen,
+      remainingYen: i.remainingYen,
+      dueOn: i.row.due_on,
+      categoryId: i.categoryId,
+      ...(reasons ? { reasons } : {}),
+    });
+    const line = q.lineId ? statements.line(q.lineId) : null;
+    if (!line || line.removedAt) return { invoices: live.map((i) => view(i)) };
+    const byId = new Map(live.map((i) => [i.row.id, i]));
+    const ranked = rankInvoicesFor({ id: line.id, bookedOn: line.date, amountYen: line.amountYen, payerKey: normalizePayerName(line.description) }, live.map((i) => i.rank));
+    return { invoices: ranked.map((r) => view(byId.get(r.invoice.id)!, r.reasons)) };
   });
 
+  // ?invoiceId=: the lines best for that invoice first (金額の合い方・名義, rankDeposit), with why (N10, 2026-12-20: the
+  // list was every open line by day, and a payment with the fee taken off was hard to find among them).
+  const openDepositsQuery = z.strictObject({ invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/).optional() });
   app.get('/api/books/ledger/statements/open-deposits', async (request): Promise<StatementOpenDepositsResponse> => {
-    const { ledger } = openStatements(ctx, request, 'viewer');
+    const { ledger, user } = openStatements(ctx, request, 'viewer');
+    const q = deps.parse(openDepositsQuery, request.query);
     const allIn = statements.liveLines().filter((l) => l.direction === 'in');
     const statusMap = lineStatuses(ledger, statements, allIn);
     const accNames = new Map(ctx.store.accounts().map((a) => [a.id, accountTitle(a)]));
@@ -344,6 +384,51 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         description: l.description,
         amountYen: l.amountYen,
       }));
-    return { deposits };
+    const invoice = q.invoiceId ? (settleSources(ctx, user.id).invoices.find((i) => i.row.id === q.invoiceId) ?? null) : null;
+    if (!invoice) return { deposits };
+    const ranked = deposits
+      .map((d) => ({ d, r: rankDeposit(invoice.rank, { id: d.lineId, bookedOn: d.date, amountYen: d.amountYen, payerKey: normalizePayerName(d.description) }) }))
+      .sort((a, b) => b.r.score - a.r.score || b.d.date.localeCompare(a.d.date) || a.d.lineId.localeCompare(b.d.lineId));
+    return { deposits: ranked.map(({ d, r }) => ({ ...d, score: r.score, amountFit: r.amountFit, reasons: r.reasons })) };
+  });
+
+  // ---- K5: 入金確認's deposits on no invoice that no statement line has (imported there before the statements)
+
+  app.get('/api/books/ledger/statements/legacy-deposits', async (request): Promise<StatementLegacyDepositsResponse> => {
+    openStatements(ctx, request, 'viewer');
+    const payments = deps.payments;
+    if (!payments) return { depositIds: [] };
+    const lines = statements.liveLines();
+    const keys = new Set(lines.map((l) => l.lineKey));
+    const loose = new Set(lines.filter((l) => l.direction === 'in').map((l) => looseKey(l.date, l.description, l.amountYen)));
+    const depositIds = payments
+      .deposits()
+      .filter((d) => d.invoice_id === null && d.excluded === 0 && d.removed_at === null)
+      .filter((d) => !keys.has(depositLineRef(payments, d).key) && !loose.has(looseKey(d.booked_on, d.description, d.amount_yen)))
+      .map((d) => d.id);
+    return { depositIds };
+  });
+
+  // ---- K4: the open lines a deposit 入金から記帳 waits to book may be (its amount, within depositApartDays)
+
+  app.get('/api/books/ledger/statements/deposit-twins', async (request): Promise<StatementDepositTwinsResponse> => {
+    const { ledger, user } = openStatements(ctx, request, 'viewer');
+    const toBook = [...candidateSources(ctx, statements, user.id).deposits.values()];
+    if (toBook.length === 0) return { twins: {} };
+    const allIn = statements.liveLines().filter((l) => l.direction === 'in');
+    const statuses = lineStatuses(ledger, statements, allIn);
+    const open = allIn.filter((l) => statuses.get(l.id)?.state === 'open' && !statuses.get(l.id)?.conflict);
+    const accNames = new Map(ctx.store.accounts().map((a) => [a.id, accountTitle(a)]));
+    const days = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+    const twins: StatementDepositTwinsResponse['twins'] = {};
+    for (const d of toBook) {
+      const same = open
+        .filter((l) => l.amountYen === d.amountYen && days(l.date, d.bookedOn) <= STATEMENT_CANDIDATE_LIMITS.depositApartDays)
+        .sort((a, b) => days(a.date, d.bookedOn) - days(b.date, d.bookedOn) || a.id.localeCompare(b.id))
+        .slice(0, 3)
+        .map((l) => ({ lineId: l.id, accountId: l.accountId, accountName: accNames.get(l.accountId) ?? '', date: l.date, description: l.description }));
+      if (same.length > 0) twins[d.depositId] = same;
+    }
+    return { twins };
   });
 }

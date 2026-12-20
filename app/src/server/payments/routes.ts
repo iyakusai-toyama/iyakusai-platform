@@ -45,7 +45,7 @@ import { DomainError, notFound, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
 import type { OrganizationsStore } from '../organizations/store.js';
-import { confirmInvoicePayment, invoiceRanker, paymentsChecked, syncOrgPayment } from './confirm.js';
+import { confirmInvoicePayment, invoiceRanker, paymentsChecked, syncOrgPayment, unconfirmInvoicePayment } from './confirm.js';
 import { stateOf, type DepositRow, type HistoryRow, type InvoiceRow, type NewDeposit, type PaymentsStore } from './store.js';
 
 // Payments (入金確認, 2026-11-03), at /api/payments next to the organizations (the committee mailbox's people and
@@ -490,11 +490,10 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const body = deps.parse(unconfirmBody, request.body);
     if (new Set(body.depositIds).size !== body.depositIds.length) throw new DomainError('validation', '同じ入金が 2 回選ばれています。');
     const now = deps.clock();
-    const result = checked(() => store.unconfirm(invoiceId, body.expectedVersion, body.depositIds, user.id, now));
+    // The one take-back (confirm.ts), which 請求管理's 確定を解除 with the books calls too.
+    const result = checked(() => unconfirmInvoicePayment(store, orgs, { invoiceId, expectedVersion: body.expectedVersion, depositIds: body.depositIds, actor: user.id, now }));
     if (!result) throw notFound();
-    const detail: OrgPaymentDetail = { amountYen: result.amountYen, date: null, invoiceNumber: result.after.number, acceptShort: result.before.short_accepted === 1, paidYen: result.after.paid_yen };
-    const org = syncOrg(result.after, user.id, now, { action: 'payment_unconfirmed', detail });
-    return { invoice: invoiceDetail(result.after), org };
+    return { invoice: invoiceDetail(result.after), org: result.org };
   });
 
   // ---- deposits

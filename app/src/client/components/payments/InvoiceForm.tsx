@@ -162,8 +162,11 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
       </label>
 
       <label>
-        振込名義（カナ。通帳に出る名前。候補を探すのに使います）
-        <input type="text" value={payerKana} maxLength={PAYMENT_LIMITS.payerKana} onChange={(e) => setPayerKana(e.target.value)} aria-invalid={error?.field === 'payerKana'} />
+        振込名義（カナ。通帳に出る名前）
+        <input type="text" value={payerKana} maxLength={PAYMENT_LIMITS.payerKana} onChange={(e) => setPayerKana(e.target.value)} aria-invalid={error?.field === 'payerKana'} aria-describedby="pay-payer-kana-hint" />
+        <span className="hint" id="pay-payer-kana-hint">
+          入れておくと、入金の候補が出ます（銀行の明細の振込人の名前と比べます）。空のままだと、団体名に近い入金しか候補に出ません。
+        </span>
         {fieldError('payerKana')}
       </label>
 

@@ -218,12 +218,14 @@ describe('明細のルール (A-4b)', () => {
     expect(c.candidates.filter((x: { kind: string }) => x.kind === 'rule').map((x: { name: string }) => x.name)).toEqual(['同じ', '始まる', '含む・長い']);
     expect(c.draft.categoryId).toBe(fees);
 
-    // A 前例 of the same 摘要 registered with another 科目: it starts the form, the rule is still offered.
+    // A 前例 of the same 摘要 registered with another 科目: its 科目 starts the form (its 相手先 only on the candidate, N4
+    // 2026-12-20), the rule is still offered.
     const [, second] = (await d.importInto(d.bank, statementFrom(moneyBalance(d.ledger, d.bank, '2026-08-09') - 440, [['2026/08/12', 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', -440]]))) as [StatementLineRow, StatementLineRow];
     expect((await d.call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: [{ lineId: line.id, expectedVersion: line.version, categoryId: supplies, counterparty: '合成文具', memo: '', department: '' }] })).status).toBe(200);
     c = await d.candidatesOf(second);
     expect(c.candidates.map((x: { kind: string }) => x.kind)).toEqual(['precedent', 'rule', 'rule', 'rule']);
-    expect(c.draft).toMatchObject({ categoryId: supplies, counterparty: '合成文具' });
+    expect(c.draft).toMatchObject({ categoryId: supplies, counterparty: '' });
+    expect(c.candidates[0]).toMatchObject({ kind: 'precedent', counterparty: '合成文具' });
 
     // A rule whose 科目 is turned off offers nothing, and says why.
     const settings = (await d.call(EDITOR, 'GET', '/api/books/settings')).json;
