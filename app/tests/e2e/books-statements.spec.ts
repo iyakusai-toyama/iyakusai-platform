@@ -152,8 +152,10 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(pane.getByTestId('tx-offered')).toContainText('前例から相手先');
   await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
   await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('消耗品費'));
-  // A move without the other account is stopped before it is sent.
+  // A move without the other account is stopped before it is sent. Since 2026-12-20 the other side starts at the one
+  // cash account (books-statements-month.spec.ts): emptied here by hand.
   await pane.getByTestId('tx-kind-move').check();
+  await pane.getByTestId('tx-to-account').selectOption('');
   await pane.getByTestId('tx-submit').click();
   await expect(pane).toContainText('移す先の口座を選んでください。');
   await pane.getByTestId('tx-kind-expense').check();

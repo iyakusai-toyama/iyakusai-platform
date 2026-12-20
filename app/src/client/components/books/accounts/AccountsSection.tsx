@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import type { LedgerReport } from '../../../../shared/books-ledger-reports';
-import { reconcileParts, type StatementAccountView, type StatementsOverview } from '../../../../shared/books-statements';
+import { diffWords, reconcileParts, type StatementAccountView, type StatementsOverview } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -10,7 +10,6 @@ import { openCashbookOf } from '../ledger/cashbookHandoff';
 import { openLedgerWith } from '../ledger/ledgerHandoff';
 import { dayInJapan } from '../statements/statementActions';
 import { StatementsPanel } from '../statements/StatementsPanel';
-import { diffWords } from '../statements/StatementsReconcile';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { cardName, groupAccounts } from './accountGroups';
 import './accounts.css';
@@ -70,6 +69,9 @@ export function AccountsSection({
   const stmtOf = new Map((overview.data?.accounts ?? []).filter((a) => !a.cash).map((a) => [a.accountId, a]));
   const cashIds = new Set((overview.data?.accounts ?? []).filter((a) => a.cash).map((a) => a.accountId));
   const isCash = (id: string) => cashIds.has(id) || ['現金', '小口現金'].includes(named.get(id)?.name ?? '');
+  // The other side of a move from a bank line (ATM の預け入れ・引き出し), filled in when there is one cash account in use.
+  const activeCash = (overview.data?.accounts ?? []).filter((a) => a.cash && a.active);
+  const moveCashId = activeCash.length === 1 ? activeCash[0]!.accountId : null;
   const groups = groupAccounts(r?.balances ?? [], named, isCash);
 
   const titleOf = (b: { accountId: string; title: string }) => {
@@ -164,14 +166,15 @@ export function AccountsSection({
                 <span className="books-v2-metric-label">{sb ? `${sb.date} の帳簿との差` : '差額'}</span>
                 <span className="books-v2-metric-value">{!sb ? '—' : diffZero ? '0円（一致）' : diffWords(sb.diffYen)}</span>
               </div>
+            </div>
+            {/* 最後の取り込み on the second row (2026-12-20): the difference, said with the books as the subject, is longer. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {selected.lastImportAt && (
                 <div className="books-v2-metric">
                   <span className="books-v2-metric-label">最後の取り込み</span>
                   <span className="books-v2-metric-value is-small">{dayInJapan(selected.lastImportAt)}</span>
                 </div>
               )}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {parts.length > 0 && (
                 <span className="pay-badge partial" data-testid="money-accounts-diff-parts">
                   {parts.join('・')}
@@ -191,6 +194,7 @@ export function AccountsSection({
               account={selected}
               accounts={accountsList}
               imports={overview.data.imports}
+              cashAccountId={moveCashId}
               me={me}
               closedThrough={r?.closedThrough ?? null}
               onChanged={changed}

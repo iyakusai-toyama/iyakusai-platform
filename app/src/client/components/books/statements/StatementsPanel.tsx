@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe } from '../../../../shared/books';
+import { monthLabel } from '../../../../shared/books-month-close';
 import {
   STATEMENT_CANDIDATE_LIMITS,
   STATEMENT_CANDIDATE_SOURCE_LABELS,
@@ -21,6 +22,7 @@ import {
   bulkMatchOf,
   candidateText,
   excludeLines,
+  inJapan,
   lineWords,
   linesNotInBooks,
   matchBulk,
@@ -32,6 +34,7 @@ import {
   rowNeedsConfirm,
   runRowAction,
 } from './statementActions';
+import { countsByState, inLinesView, lastImportOf, monthsOfLines, type LinesView } from './linesView';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
 import { notInBooksWords, reconcileDayText, StatementsReconcile } from './StatementsReconcile';
@@ -54,6 +57,10 @@ import './statements.css';
 //   just vanishing), and the next line opened is the next 未処理 one after it, else the one before it (never the top).
 // - H2: while a line is open at the right, the list keeps 日付・摘要・金額・状態 only (it ran off the side), and the
 //   open line has a 閉じる of its own (the list's checks and buttons come back with the whole list).
+// 記帳テストの再試験 (2026-12-20, A の 1 位の声): 「表示する行」 narrows the list to one month or to the lines the last import
+// added (right after an import, to that import: AI の判断); the tabs then count inside it, a line says so with the whole
+// account's counts, and 絞り込みを解除 shows every month again. 残高照合's day and ［その n 行だけを表示］ are narrowings
+// of their own: choosing one lifts the view, and choosing a view lifts them.
 
 type Tab = StatementLineState | 'all';
 type Pane = { kind: 'none' } | { kind: 'line'; id: string } | { kind: 'import' };
@@ -66,12 +73,15 @@ export function StatementsPanel({
   closedThrough,
   onChanged,
   onCashbook,
+  cashAccountId = null,
 }: {
   account: StatementAccountView;
   accounts: AccountView[];
   imports: StatementImportView[];
   me: BooksMe;
   closedThrough: string | null;
+  /** The one cash account in use: the other side of a move registered from a line (StatementLinePane). */
+  cashAccountId?: string | null;
   /** After a write: the cards, the counts and the summary are read again. */
   onChanged: () => void;
   /** Opens レポート › 出納帳 of this account at a day (残高照合). */
@@ -89,8 +99,19 @@ export function StatementsPanel({
   const [onlyMissing, setOnlyMissing] = useState(false);
   /** N3: the line just dealt with, kept in its place with what was done until the next action. */
   const [lastDone, setLastDone] = useState<{ lineId: string; text: string } | null>(null);
+  /** 表示する行: every month, the last import's lines, or one month. */
+  const [view, setView] = useState<LinesView>('all');
+  /** The import just made on this screen (its lines are the last import's before the overview is read again). */
+  const [justImported, setJustImported] = useState<string | null>(null);
   const fileboxOn = (me.features as Record<string, boolean> | undefined)?.filebox === true;
   const detailRef = useRef<HTMLDivElement>(null);
+  /** After an import, the head of the statement (its notice, the tabs and 表示する行) is brought back into view: the page stayed where the import's pane ended. */
+  const headRef = useRef<HTMLElement>(null);
+  const [toHead, setToHead] = useState(0);
+  useEffect(() => {
+    const el = headRef.current;
+    if (toHead > 0 && el && el.getBoundingClientRect().top < 0) el.scrollIntoView?.({ block: 'start' });
+  }, [toHead]);
 
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -117,10 +138,19 @@ export function StatementsPanel({
     const m = linesNotInBooks(lines, byLine, { after: data.reconcile.bookStart, upTo: last.date });
     return { ...m, ids: new Set(m.lines.map((l) => l.id)), count: m.lines.length };
   }, [data, lines, byLine]);
-  const filterOf = (l: StatementLineView) => (onlyMissing ? (missing?.ids.has(l.id) ?? false) : (tab === 'all' || l.state === tab) && (day === null || l.date === day));
+  // 表示する行: a month no line is in any more, or the last import gone, shows every month.
+  const months = useMemo(() => monthsOfLines(lines), [lines]);
+  const lastImport = useMemo(() => lastImportOf(imports, account.accountId, lines, justImported), [imports, account.accountId, lines, justImported]);
+  const shownView: LinesView = view === 'last' ? (lastImport ? 'last' : 'all') : view !== 'all' && !months.some((m) => m.month === view) ? 'all' : view;
+  const narrowed = shownView !== 'all';
+  const inView = (l: StatementLineView) => inLinesView(shownView, l, lastImport);
+  const viewWords = shownView === 'last' ? '最後に取り込んだ分' : narrowed ? monthLabel(shownView) : '';
+  const filterOf = (l: StatementLineView) => (onlyMissing ? (missing?.ids.has(l.id) ?? false) : (tab === 'all' || l.state === tab) && (day === null || l.date === day) && inView(l));
   // The line just dealt with stays where it was (N3), with what was done, while its new state is not the tab's.
   const shown = lines.filter((l) => filterOf(l) || l.id === lastDone?.lineId);
   const counts = data?.lines.counts ?? { open: 0, booked: 0, excluded: 0 };
+  // The tabs count inside the view while it narrows the list (the lines the list has: the newest STATEMENT_LIMITS.shown).
+  const tabCounts = narrowed ? countsByState(lines.filter(inView)) : counts;
   const opened = pane.kind === 'line' ? (lines.find((l) => l.id === pane.id) ?? null) : null;
   const titleOf = (id: string | null) => accounts.find((a) => a.id === id)?.title ?? '';
   const compact = pane.kind !== 'none';
@@ -249,12 +279,22 @@ export function StatementsPanel({
     setOnlyMissing(false);
     setLastDone(null);
   };
+  /** 表示する行 chosen: 残高照合's day and its lines the books lack give way to it. */
+  const chooseView = (v: LinesView) => {
+    setView(v);
+    setDay(null);
+    setOnlyMissing(false);
+    setLastDone(null);
+    setChecked(new Set());
+    if (pane.kind === 'line') setPane({ kind: 'none' });
+  };
+  const lastImportWords = lastImport ? `最後に取り込んだ分（${lastImport.at ? `${inJapan(lastImport.at).slice(5).replace('-', '/')}・` : ''}${lastImport.lines} 行）` : '';
   // The columns of a row (H2): the whole list, or 日付・摘要・金額・状態 while a line is open at the right.
   const actionCol = me.canEdit && !compact;
   const amountWords = (l: StatementLineView) => `${l.direction === 'in' ? '入金' : '出金'} ${yen(l.amountYen)}`;
 
   return (
-    <section className="stmt" aria-labelledby="stmt-head" data-testid="stmt">
+    <section className="stmt" aria-labelledby="stmt-head" data-testid="stmt" ref={headRef}>
       {/* The account is named by the bar above (H1, 2026-12-19): the heading is for screen readers, the import sits by the tabs. */}
       <h3 id="stmt-head" className="sr-only">{`${account.name}の明細`}</h3>
       {notice?.error && (
@@ -274,6 +314,7 @@ export function StatementsPanel({
           day={day}
           onDay={(d) => {
             setDay(d);
+            setView('all');
             setTab('all');
             setOnlyMissing(false);
             setLastDone(null);
@@ -288,6 +329,7 @@ export function StatementsPanel({
               return;
             }
             setOnlyMissing(true);
+            setView('all');
             setTab('open');
             setDay(null);
             setLastDone(null);
@@ -316,16 +358,44 @@ export function StatementsPanel({
               data-testid={`stmt-tab-${t}`}
             >
               {t === 'all' ? 'すべて' : STATEMENT_LINE_STATE_LABELS[t]}{' '}
-              <span className="books-v2-utab-count">{data ? (t === 'all' ? counts.open + counts.booked + counts.excluded : counts[t]) : '…'}</span>
+              <span className="books-v2-utab-count">{data ? (t === 'all' ? tabCounts.open + tabCounts.booked + tabCounts.excluded : tabCounts[t]) : '…'}</span>
             </button>
           ))}
         </div>
+        {data && lines.length > 0 && (
+          <div className="stmt-filter" role="group" aria-label="表示する明細の行">
+            <label className="books-inline-field">
+              表示する行
+              <select value={shownView} onChange={(e) => chooseView(e.target.value)} data-testid="stmt-filter">
+                <option value="all">すべての月</option>
+                {lastImport && <option value="last">{lastImportWords}</option>}
+                <optgroup label="月">
+                  {months.map((m) => (
+                    <option key={m.month} value={m.month}>
+                      {`${monthLabel(m.month)}${m.open > 0 ? `（未処理 ${m.open}）` : ''}`}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+          </div>
+        )}
         {me.canEdit && (
           <button type="button" className="stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
             ＋ CSV を取り込む
           </button>
         )}
       </div>
+      {narrowed && (
+        <div className="stmt-filter-note">
+          <p className="hint" data-testid="stmt-filter-note">
+            {`${viewWords}の行だけを表示しています。タブの件数も、この中の件数です（口座全体では 未処理 ${counts.open}・登録済み ${counts.booked}・対象外 ${counts.excluded}）。残高照合は口座全体で比べています。`}
+          </p>
+          <button type="button" className="secondary" onClick={() => chooseView('all')} data-testid="stmt-filter-clear">
+            絞り込みを解除
+          </button>
+        </div>
+      )}
       <LoadStatus loader={loader} what="明細" />
 
       <div className={`pay-body ledger-tx-tabled ${pane.kind !== 'none' ? 'has-detail ledger-tx-forming' : ''}`}>
@@ -380,7 +450,12 @@ export function StatementsPanel({
               {`この口座は ${account.lastDate ?? ''} まで片付いています。`}
             </p>
           )}
-          {data && !day && !onlyMissing && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '' : STATEMENT_LINE_STATE_LABELS[tab]}の行はありません。`}</p>}
+          {data && !narrowed && !day && !onlyMissing && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '' : STATEMENT_LINE_STATE_LABELS[tab]}の行はありません。`}</p>}
+          {data && narrowed && !day && !onlyMissing && shown.length === 0 && !(tab === 'open' && counts.open === 0) && (
+            <p className="hint" data-testid="stmt-filter-empty">
+              {`${tab === 'all' ? `${viewWords}の行` : `${viewWords}に${STATEMENT_LINE_STATE_LABELS[tab]}の行`}はありません。${tab === 'open' ? `口座全体では未処理の行が ${counts.open} 行あります。` : ''}「絞り込みを解除」で、すべての月を表示します。`}
+            </p>
+          )}
           {checkable && checkedLines.length > 0 && (
             <div className="stmt-bulk stmt-pc-only" role="group" aria-label="選んだ行" data-testid="stmt-bulk">
               <span>{`${checkedLines.length} 件を選択中`}</span>
@@ -401,7 +476,7 @@ export function StatementsPanel({
           {shown.length > 0 && (
             <div className="ledger-tx-scroll">
               <table className={`books-table stmt-table ${compact ? 'is-compact' : ''}`} data-testid="stmt-table">
-                <caption className="sr-only">{`${account.name}の明細（${onlyMissing ? '帳簿に入っていない行' : (STATEMENT_LINE_STATE_LABELS[tab as StatementLineState] ?? 'すべて')}）。行を選ぶと右に開きます。`}</caption>
+                <caption className="sr-only">{`${account.name}の明細（${onlyMissing ? '帳簿に入っていない行' : (STATEMENT_LINE_STATE_LABELS[tab as StatementLineState] ?? 'すべて')}${narrowed ? `・${viewWords}` : ''}）。行を選ぶと右に開きます。`}</caption>
                 <thead>
                   <tr>
                     {checkable && (
@@ -565,13 +640,26 @@ export function StatementsPanel({
                 accountName={account.name}
                 imports={imports}
                 onCancel={closePane}
-                onDone={(text) => {
+                onDone={(text, importId) => {
                   setPane({ kind: 'none' });
                   setTab('open');
                   setOnlyMissing(false);
+                  setDay(null);
+                  // AI の判断 (2026-12-20): the lines just imported are the ones to deal with; every month is one press away.
+                  if (importId) {
+                    setJustImported(importId);
+                    setView('last');
+                  }
+                  setToHead((n) => n + 1);
                   done({ text, next: false }, null);
                 }}
-                onRemoved={(text) => done({ text, next: false }, null)}
+                onRemoved={(text, importId) => {
+                  if (justImported === importId || lastImport?.id === importId) {
+                    setJustImported(null);
+                    if (view === 'last') setView('all');
+                  }
+                  done({ text, next: false }, null);
+                }}
               />
             )}
             {pane.kind === 'line' && opened && (
@@ -583,6 +671,7 @@ export function StatementsPanel({
                 me={me}
                 closedThrough={closedThrough}
                 fileboxOn={fileboxOn}
+                cashAccountId={cashAccountId}
                 onDone={(o) => done(o, opened.id)}
                 onConflict={conflict}
                 onClose={closePane}

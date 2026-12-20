@@ -187,40 +187,54 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
   const row = useRef<HTMLUListElement>(null);
   // Again when tabs come or go (パスワード帳 and Webサイト appear once the server says so), which moves the one shown.
   const shown = entries.map((entry) => entry.key).join(' ');
+  // Where the row is wider than the nav (a phone), ‹ and › buttons sit at its ends and move it about a screen (2026-12-20,
+  // 記帳テストの再試験 B-1: 会計 was past the right edge and the drawn › of 2026-12-19 did nothing when pressed). The one
+  // at the row's end stays, marked aria-disabled, so that a keyboard's focus is not lost on it. Read again as the row
+  // scrolls or resizes.
+  const [more, setMore] = useState({ over: false, left: false, right: false });
+  // After the buttons come (the row narrows by their width), the module shown is brought into view again.
   useEffect(() => {
     const ul = row.current;
     const tab = ul?.querySelector<HTMLElement>('a[aria-current="page"]');
     if (ul && tab) showInRow(ul, tab);
-  }, [current, shown]);
+  }, [current, shown, more.over]);
   // Room under the end of the panes that scroll on their own, on every screen that has the tabs (../headRoom.ts).
   const nav = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const screen = nav.current?.parentElement;
     return screen ? followHeadRoom(screen) : undefined;
   }, []);
-  // Where the row goes on past an edge (a phone), that edge fades and shows ‹ or › (2026-12-19, 記帳テストの指摘 H4: on
-  // a phone 会計 was past the right edge and nothing said the row went on). Read again as the row scrolls or resizes.
-  const [more, setMore] = useState({ left: false, right: false });
   useEffect(() => {
     const ul = row.current;
-    if (!ul) return;
+    const box = nav.current;
+    if (!ul || !box) return;
     const read = () => {
-      const left = ul.scrollLeft > 2;
-      const right = ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2;
-      setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+      // Wider than the nav itself (not the row, which the buttons narrow): the buttons come and go at one width.
+      const over = ul.scrollWidth > box.clientWidth + 1;
+      const left = over && ul.scrollLeft > 2;
+      const right = over && ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2;
+      setMore((m) => (m.over === over && m.left === left && m.right === right ? m : { over, left, right }));
     };
     read();
     ul.addEventListener('scroll', read, { passive: true });
     const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
     resized?.observe(ul);
+    resized?.observe(box);
     return () => {
       ul.removeEventListener('scroll', read);
       resized?.disconnect();
     };
   }, [shown]);
+  const page = (way: -1 | 1) => {
+    const ul = row.current;
+    if (ul) pageRow(ul, way);
+  };
 
   return (
-    <nav ref={nav} className="global-nav" aria-label="機能" data-more-left={more.left ? '' : undefined} data-more-right={more.right ? '' : undefined}>
+    <nav ref={nav} className="global-nav" aria-label="機能" data-scrolls={more.over ? '' : undefined} data-more-left={more.left ? '' : undefined} data-more-right={more.right ? '' : undefined}>
+      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.left} aria-label="前の機能を表示" title="前の機能を表示" onClick={() => more.left && page(-1)} data-testid="nav-scroll-prev">
+        <span aria-hidden="true">‹</span>
+      </button>
       <ul ref={row}>
         {entries.map((entry) => (
           <li key={entry.key}>
@@ -228,8 +242,27 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
           </li>
         ))}
       </ul>
+      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.right} aria-label="次の機能を表示" title="次の機能を表示" onClick={() => more.right && page(1)} data-testid="nav-scroll-next">
+        <span aria-hidden="true">›</span>
+      </button>
     </nav>
   );
+}
+
+/**
+ * Moves the row about a screen sideways, a whole tab at its edge: › brings the tab cut at the right edge to the left
+ * edge, ‹ the tab cut at the left edge to the right edge (a step of a fixed width could leave a wide tab cut at both
+ * screens). Smoothly, unless the person asked for less motion. The rental screens' nav.js does the same.
+ */
+function pageRow(ul: HTMLElement, way: -1 | 1): void {
+  const box = ul.getBoundingClientRect();
+  const tabs = [...ul.querySelectorAll<HTMLElement>(':scope > li:not([hidden]) > a')].map((a) => a.getBoundingClientRect());
+  const cut = way > 0 ? tabs.find((t) => t.right > box.right + 1) : tabs.reverse().find((t) => t.left < box.left - 1);
+  let step = cut ? (way > 0 ? cut.left - box.left : cut.right - box.right) : way * ul.clientWidth;
+  // A tab as wide as the row (none today): a fixed step instead.
+  if (step * way < 24) step = way * Math.max(ul.clientWidth - 56, 56);
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  ul.scrollBy({ left: step, behavior: still ? 'auto' : 'smooth' });
 }
 
 /**

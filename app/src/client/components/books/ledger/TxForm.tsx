@@ -243,6 +243,15 @@ export function TxForm({
   const fixedTo = moveIn;
   const formAccountId = line ? (moveIn ? accountId : line.accountId) : shownAccountId;
   const formToAccountId = moveIn ? line!.accountId : toAccountId;
+  // A move from a statement line, its way in one line beside the bank's (2026-12-20): 普通預金 → 現金（この行は出金）.
+  const moveWay = (() => {
+    if (!line || kind !== 'move') return '';
+    const titleOf = (id: string) => accounts.find((a) => a.id === id)?.title ?? '';
+    const from = titleOf(formAccountId);
+    const to = titleOf(formToAccountId);
+    const way = line.direction === 'in' ? '入金' : '出金';
+    return from && to ? `${from} → ${to}（この行は${way}）` : `${from || '？'} → ${to || '？'}（この行は${way}。${from ? '移す先' : '移す元'}の口座を選んでください）`;
+  })();
 
   // A candidate's values (口座): into the fields that show nothing, never over what was typed or chosen (pressed on
   // purpose, so a field emptied by hand takes it too).
@@ -694,6 +703,11 @@ export function TxForm({
         <>
           {select('移す元の口座', line ? formAccountId : accountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
           {select('移す先の口座', formToAccountId, setToAccountId, 'toAccountId', moneyOptions, 'tx-to-account', moneyLocked || fixedTo)}
+          {moveWay && (
+            <p className="hint" data-testid="tx-move-way">
+              {moveWay}
+            </p>
+          )}
         </>
       )}
       {kind === 'reclass' && (

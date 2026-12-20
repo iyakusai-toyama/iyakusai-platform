@@ -6,6 +6,8 @@ import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 // Narrower screens close the gaps, then drop the icons, then (900px and narrower) put the label under its icon and
 // let the row scroll sideways. Every tab is a plain link; nothing opens or closes. The password book's and the
 // site's answers are stand-ins, so the row holds all fifteen (カレンダー from 2026-12-07, ログ from 2026-12-08).
+// Where the row is wider than the nav, ‹ and › buttons at its ends move it about a screen (2026-12-20, 記帳テストの再試験
+// B-1: the drawn › of 2026-12-19 did nothing when pressed); where every tab fits there are none.
 
 async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
   await resetSample(page);
@@ -16,6 +18,31 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
 }
 
 const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', 'ログ', '設定'];
+
+/** How far the row has scrolled, and how wide it shows. */
+async function scrollOf(page: Page) {
+  return page.locator('.global-nav > ul').evaluate((ul) => ({ left: ul.scrollLeft, width: ul.clientWidth, max: ul.scrollWidth - ul.clientWidth }));
+}
+
+/** Waits until the row stops moving (‹ › scroll it smoothly). */
+async function settled(page: Page) {
+  let last = -1;
+  for (let i = 0; i < 25; i++) {
+    const now = (await scrollOf(page)).left;
+    if (now === last) return;
+    last = now;
+    await page.waitForTimeout(80);
+  }
+}
+
+/** Whether a tab is wholly inside the row's view (not cut at an edge, not under ‹ ›). */
+async function inRow(page: Page, testId: string) {
+  return page.getByTestId(testId).evaluate((a) => {
+    const row = a.closest('ul')!.getBoundingClientRect();
+    const box = a.getBoundingClientRect();
+    return box.left >= row.left - 1 && box.right <= row.right + 1;
+  });
+}
 
 /** The row's own scroll (none when every tab fits), and each tab's box and icon. */
 async function rowOf(page: Page) {
@@ -122,15 +149,62 @@ for (const width of [375, 320]) {
     for (const [label, count] of lines) expect(count, `${label}`).toBeLessThanOrEqual(label === 'パスワード帳' || label === '公式LINE' || label === 'Webサイト' || label === '物品貸出' ? 2 : 1);
     // The page itself never scrolls sideways: only the row does.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // Where the row goes on past an edge, that edge says so (‹ ›): at the start only the right one, at the end only the left.
+    // Where the row goes on past an edge, ‹ and › say so and are buttons (2026-12-20): at the start only › moves it,
+    // at the end only ‹. Each is large enough to press (44px), beside the row and never over a tab.
     const nav = page.locator('.global-nav');
+    const prev = page.getByTestId('nav-scroll-prev');
+    const next = page.getByTestId('nav-scroll-next');
     await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: 0 }));
     await expect(nav).toHaveAttribute('data-more-right', '');
     await expect(nav).not.toHaveAttribute('data-more-left', '');
-    expect(await nav.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('"›"');
-    await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: ul.scrollWidth }));
+    await expect(prev).toBeVisible();
+    await expect(next).toBeVisible();
+    await expect(prev).toHaveAttribute('aria-disabled', 'true');
+    await expect(next).toHaveAttribute('aria-disabled', 'false');
+    await expect(next).toHaveAccessibleName('次の機能を表示');
+    for (const b of [prev, next]) {
+      const box = (await b.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    expect((await prev.boundingBox())!.x).toBeLessThanOrEqual(1);
+    expect(Math.round((await next.boundingBox())!.x + (await next.boundingBox())!.width)).toBeGreaterThanOrEqual(width - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    // ›: about a screen at a press, the tab cut at the right edge coming to the left edge (B-1: 会計 was past the right
+    // edge), until 会計's tab is in the row. Every tab is wholly in the row at one of the presses.
+    const start0 = await scrollOf(page);
+    await next.click();
+    await settled(page);
+    expect((await scrollOf(page)).left).toBeGreaterThanOrEqual(Math.min(start0.max, start0.width * 0.5));
+    for (let i = 0; i < 5 && !(await inRow(page, 'nav-books')); i++) {
+      await next.click();
+      await settled(page);
+    }
+    expect(await inRow(page, 'nav-books')).toBe(true);
+    await expect(prev).toHaveAttribute('aria-disabled', 'false');
+    const navBox = (await nav.boundingBox())!;
+    await page.screenshot({ path: `.tmp/nav-tabs-phone-${width}.png`, clip: { x: 0, y: navBox.y, width, height: navBox.height } });
+    // ‹ back to the start.
+    for (let i = 0; i < 8 && (await scrollOf(page)).left > 2; i++) {
+      await prev.click();
+      await settled(page);
+    }
+    await expect.poll(async () => (await scrollOf(page)).left).toBeLessThanOrEqual(2);
+    await expect(prev).toHaveAttribute('aria-disabled', 'true');
+
+    // By keyboard: Enter on › moves the row; at the end it is dimmed and keeps the focus.
+    await next.focus();
+    for (let i = 0; i < 10 && (await next.getAttribute('aria-disabled')) !== 'true'; i++) {
+      await page.keyboard.press('Enter');
+      await settled(page);
+    }
+    await expect(next).toHaveAttribute('aria-disabled', 'true');
+    await expect(next).toBeFocused();
     await expect(nav).toHaveAttribute('data-more-left', '');
     await expect(nav).not.toHaveAttribute('data-more-right', '');
+    await page.keyboard.press('Enter');
+    await expect(next).toBeFocused();
     await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: 0 }));
 
     // A module past the edge: the tap scrolls it in, and once shown it stays in view, with its neighbour peeking.
@@ -138,10 +212,14 @@ for (const width of [375, 320]) {
     await expect(page).toHaveURL(/#\/print$/);
     await page.reload();
     await expect(page.getByTestId('nav-print')).toHaveAttribute('aria-current', 'page');
-    await expect.poll(async () => {
-      const box = (await page.getByTestId('nav-print').boundingBox())!;
-      return box.x >= 0 && box.x + box.width <= width - 20;
-    }).toBe(true);
+    // In the row between ‹ and ›, not under either (2026-12-20).
+    await expect.poll(() => inRow(page, 'nav-print')).toBe(true);
+    // 会計 opened from 印刷: its own tab is brought into the row too.
+    await page.getByTestId('nav-books').click();
+    await expect(page).toHaveURL(/#\/books/);
+    await page.reload();
+    await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
+    await expect.poll(() => inRow(page, 'nav-books')).toBe(true);
     expect(await page.evaluate(() => window.scrollX)).toBe(0);
     await page.getByTestId('nav-home').click();
     await expect(page).toHaveURL(/#\/home$/);
@@ -212,7 +290,28 @@ test('the rental screen: the same row of tabs, its own marked, and on a phone it
     return box.x >= 0 && box.x + box.width <= 375 - 20;
   }).toBe(true);
   expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  // The row goes on past an edge there too: that edge says so (‹ ›), as on the common screens.
+  // The row goes on past an edge there too: ‹ and › are buttons (nav.js makes them), as on the common screens.
   expect(await rental.locator('.global-nav').evaluate((el) => el.hasAttribute('data-more-left') || el.hasAttribute('data-more-right'))).toBe(true);
+  const rprev = rental.getByTestId('nav-scroll-prev');
+  const rnext = rental.getByTestId('nav-scroll-next');
+  await expect(rprev).toBeVisible();
+  await expect(rnext).toBeVisible();
+  for (const b of [rprev, rnext]) expect((await b.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  expect(await rental.locator('.global-nav a[aria-current="page"]').evaluate((a) => {
+    const row = a.closest('ul')!.getBoundingClientRect();
+    const box = a.getBoundingClientRect();
+    return box.left >= row.left - 1 && box.right <= row.right + 1;
+  })).toBe(true);
+  await rental.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: 0 }));
+  await expect(rprev).toHaveAttribute('aria-disabled', 'true');
+  const before = await scrollOf(rental);
+  await rnext.click();
+  await settled(rental);
+  expect((await scrollOf(rental)).left).toBeGreaterThanOrEqual(Math.min(before.max, before.width * 0.5));
+  await expect(rprev).toHaveAttribute('aria-disabled', 'false');
+  // Back on a wide screen every tab fits again: no buttons.
+  await rental.setViewportSize({ width: 1280, height: 800 });
+  await expect(rnext).toBeHidden();
+  await expect(rental.getByRole('navigation', { name: '機能' }).getByRole('button')).toHaveCount(0);
   await rental.close();
 });

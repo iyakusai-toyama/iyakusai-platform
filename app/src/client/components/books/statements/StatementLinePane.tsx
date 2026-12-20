@@ -33,6 +33,8 @@ import { candidateText, dayInJapan, excludeLines, invoiceBookedWords, lineWords,
 // (one of the same 摘要 is there already…) is said after the registration, which stays.
 // Under 候補 (2026-12-13): what 照合 does and what the buttons that fill the form do, so that pressing one is not taken
 // for the registration.
+// 移動 (2026-12-20, 記帳テストの再試験): the side of a move the line is not on starts at the cash account when there is one
+// (ATM の預け入れ: 現金 → this account, 引き出し: this account → 現金); before, it was left to be chosen either way.
 
 export interface PaneOutcome {
   text: string;
@@ -48,6 +50,7 @@ export function StatementLinePane({
   me,
   closedThrough,
   fileboxOn,
+  cashAccountId = null,
   onDone,
   onConflict,
   onClose,
@@ -58,6 +61,8 @@ export function StatementLinePane({
   me: BooksMe;
   closedThrough: string | null;
   fileboxOn: boolean;
+  /** The one cash account in use (null: none, or more than one): the other side of a move from this line. */
+  cashAccountId?: string | null;
   onDone: (o: PaneOutcome) => void;
   onConflict: (message: string) => void;
   onClose: () => void;
@@ -143,6 +148,8 @@ export function StatementLinePane({
   };
 
   const amount = `${line.direction === 'in' ? '入金' : '出金'} ${yen(line.amountYen)}`;
+  // A move's other side: money in came from the cash (移す元), money out went to it (移す先). Only a move reads it.
+  const moveOther = cashAccountId && cashAccountId !== line.accountId ? (line.direction === 'in' ? { accountId: cashAccountId } : { toAccountId: cashAccountId }) : {};
   return (
     <section className="ledger-tx-pane stmt-pane" aria-labelledby="stmt-pane-head" data-testid="stmt-pane">
       <button type="button" className="back-link" onClick={onClose}>
@@ -506,7 +513,7 @@ export function StatementLinePane({
                 submitLabel="登録する"
                 filebox={fileboxOn}
                 line={{ date: line.date, amountYen: line.amountYen, accountId: line.accountId, direction: line.direction }}
-                initial={cands ? { categoryId: cands.draft.categoryId, counterparty: cands.draft.counterparty, memo: cands.draft.memo, department: cands.draft.department } : { memo: line.description }}
+                initial={cands ? { categoryId: cands.draft.categoryId, counterparty: cands.draft.counterparty, memo: cands.draft.memo, department: cands.draft.department, ...moveOther } : { memo: line.description, ...moveOther }}
                 offer={offer}
                 send={async (tx) => {
                   const r = await registerDraft(line, tx);
