@@ -80,15 +80,23 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
   };
   for (const key of opts.on ?? ['month-close']) await switchOn(key);
   const ledger = LedgerStore.of(books);
-  const view = async (persona = VIEWER) => {
-    const res = await call(persona, 'GET', BASE);
+  const view = async (persona = VIEWER, month?: string) => {
+    const res = await call(persona, 'GET', month ? `${BASE}?month=${month}` : BASE);
     expect(res.status).toBe(200);
     return res.json;
   };
+  /**
+   * The close of the next month alone (the first of the choices; K3 2026-12-20): the screen offers the month before
+   * today's on the first close, so the tests that go month by month choose it, as a person does with the select.
+   */
+  const viewNext = async (persona = VIEWER) => {
+    const v = await view(persona);
+    return v.target.month === v.choices[0].month ? v : view(persona, v.choices[0].month);
+  };
   const check = (v: { target: { checks: CloseCheck[] } }, key: string): CloseCheck => v.target.checks.find((c) => c.key === key)!;
-  /** Closes the month shown next (as the screen sends it). */
+  /** Closes the next month alone (as the screen sends it once that month is chosen). */
   const closeNext = async (persona = EDITOR) => {
-    const v = await view();
+    const v = await viewNext();
     return call(persona, 'POST', BASE, { month: v.target.month, expected: v.closedThrough });
   };
   /** 弥生会計連携's export up to a day (the journals of 2026 not in 弥生 yet): 弥生 then has the months up to it. */
@@ -96,7 +104,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
     const plan = planLedgerExport(books, { fiscalYear: 2026, to });
     recordLedgerExport(books, { fiscalYear: 2026, to, planHash: plan.hash }, EDITOR, T0, { rows: 10_000 });
   };
-  return { books, ledger, call, switchOn, view, check, closeNext, yayoiUpTo };
+  return { books, ledger, call, switchOn, view, viewNext, check, closeNext, yayoiUpTo };
 }
 
 describe('the order of the checks', () => {
@@ -126,9 +134,16 @@ describe('the order of the checks', () => {
 describe('closing month by month', () => {
   it('starts at the book’s first month, closes in order, and keeps the record of the 締めの日', async () => {
     const d = await demoApp();
-    const v = await d.view();
+    // Nothing closed yet (K3): the screen offers January (the book's first month) up to September (the month before
+    // today's), and January alone when it is chosen.
+    const offered = await d.view();
+    expect(offered.target).toMatchObject({ month: '2026-09', firstMonth: '2026-01', rangeLabel: '2026年1月〜9月', rangeShortLabel: '1月〜9月', months: 9, from: '2026-01-01', to: '2026-09-30', first: true });
+    expect(offered.defaultMonth).toBe('2026-09');
+    expect(offered.choices.map((c: { month: string }) => c.month)).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09']);
+    expect(offered.choices[0]).toEqual({ month: '2026-01', label: '2026年1月' });
+    const v = await d.viewNext();
     // The demo's 期首 is 2026-01-01: the first close is January, with the book's own checks.
-    expect(v.target).toMatchObject({ month: '2026-01', label: '2026年1月', shortLabel: '1月', from: '2026-01-01', to: '2026-01-31', ended: true, first: true, ready: true });
+    expect(v.target).toMatchObject({ month: '2026-01', label: '2026年1月', shortLabel: '1月', firstMonth: '2026-01', rangeLabel: '2026年1月', rangeShortLabel: '1月', months: 1, from: '2026-01-01', to: '2026-01-31', ended: true, first: true, ready: true });
     expect(v.target.checks.map((c: { key: string; state: string }) => [c.key, c.state])).toEqual([
       ['statements', 'off'],
       ['filebox', 'off'],
@@ -141,14 +156,20 @@ describe('closing month by month', () => {
     expect(v.canEdit).toBe(false);
     expect((await d.view(EDITOR)).canEdit).toBe(true);
 
-    // Only the month shown next, with the 締めの日 the person saw.
-    expect((await d.call(EDITOR, 'POST', BASE, { month: '2026-02', expected: null })).json.message).toContain('締められるのは2026年1月です');
+    // With the 締めの日 the person saw.
     expect((await d.call(EDITOR, 'POST', BASE, { month: '2026-01', expected: '2025-12-31' })).status).toBe(409);
     const closed = await d.call(EDITOR, 'POST', BASE, { month: '2026-01', expected: null });
     expect(closed.status).toBe(200);
     expect(d.ledger.closedThrough()).toBe('2026-01-31');
-    expect(closed.json.target).toMatchObject({ month: '2026-02', first: false });
-    expect(closed.json.last).toMatchObject({ month: '2026-01', label: '2026年1月', closedByName: expect.any(String) });
+    // The next close starts at February and offers it first (the month after the last close).
+    expect(closed.json.target).toMatchObject({ month: '2026-02', firstMonth: '2026-02', first: false });
+    expect(closed.json.defaultMonth).toBe('2026-02');
+    expect(closed.json.choices.map((c: { month: string }) => c.month)).toEqual(['2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09']);
+    expect(closed.json.last).toMatchObject({ month: '2026-01', label: '2026年1月', firstMonth: '2026-01', rangeLabel: '2026年1月', reopensTo: null, closedByName: expect.any(String) });
+    // A month closed already is not closed again (from a screen with the 締めの日 of now).
+    const again = await d.call(EDITOR, 'POST', BASE, { month: '2026-01', expected: '2026-01-31' });
+    expect(again.status).toBe(409);
+    expect(again.json.message).toContain('2026年1月はもう締めています。締められるのは2026年2月からです');
     expect(closed.json.closedMonths).toEqual([{ month: '2026-01', label: '2026年1月' }]);
     // The same record as a 締めの日 set in 設定 › 期首と締め, with the month and what the app could not check.
     const rev = d.ledger.revisions('closed', 'ledger', 1)[0]!;
@@ -175,7 +196,7 @@ describe('closing month by month', () => {
       expect(res.status, m).toBe(200);
     }
     // August: the demo's claim of 08-20 waits for its check.
-    let v = await d.view();
+    let v = await d.viewNext();
     expect(v.target.month).toBe('2026-08');
     expect(d.check(v, 'claims')).toMatchObject({ state: 'open' });
     expect(d.check(v, 'claims').text).toContain('確認待ちが 1 件');
@@ -190,12 +211,12 @@ describe('closing month by month', () => {
     expect((await d.call(EDITOR, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: idOf(d.books, '事務用品費') })).status).toBe(200);
     expect((await d.closeNext()).status).toBe(200);
     // September: the receivable's money of 09-20 is not in 弥生 yet, which does not stop it (手で確認).
-    v = await d.view();
+    v = await d.viewNext();
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown' });
     expect(v.target.ready).toBe(true);
     expect((await d.closeNext()).status).toBe(200);
     // October is not over (today 2026-10-01 is in it).
-    v = await d.view();
+    v = await d.viewNext();
     expect(v.target).toMatchObject({ month: '2026-10', ended: false, ready: false, closableFrom: '2026-11-01' });
     const early = await d.closeNext();
     expect(early.status).toBe(422);
@@ -208,7 +229,7 @@ describe('closing month by month', () => {
     const d = await demoApp();
     expect((await d.closeNext()).status).toBe(200);
     expect((await d.closeNext()).status).toBe(200);
-    const v = await d.view();
+    const v = await d.viewNext();
     expect(v.last.month).toBe('2026-02');
     expect((await d.call(EDITOR, 'POST', `${BASE}/reopen`, { month: '2026-02', expected: v.closedThrough, reason: '  ' })).status).toBe(422);
     expect((await d.call(EDITOR, 'POST', `${BASE}/reopen`, { month: '2026-01', expected: v.closedThrough, reason: '合成の理由' })).status).toBe(409);
@@ -223,14 +244,15 @@ describe('closing month by month', () => {
     expect(first.status).toBe(200);
     expect(d.ledger.closedThrough()).toBeNull();
     expect(first.json.last).toBeNull();
-    expect(first.json.target).toMatchObject({ month: '2026-01', first: true });
+    // Nothing closed again: the first close's offer (January up to the month before today's).
+    expect(first.json.target).toMatchObject({ month: '2026-09', firstMonth: '2026-01', first: true });
   });
 
   it('starts from a 締めの日 set by hand, and takes back only a close to a month’s end', async () => {
     const d = await demoApp();
     // 設定 › 期首と締め, a day inside a month: the next close is that month.
     expect((await d.call(EDITOR, 'PUT', '/api/books/ledger/closed-through', { closedThrough: '2026-03-15', expected: null, reason: '合成の理由' })).status).toBe(200);
-    const v = await d.view();
+    const v = await d.viewNext();
     expect(v.target).toMatchObject({ month: '2026-03', first: false });
     expect(v.last).toBeNull();
     expect(v.closedMonths.map((m: { month: string }) => m.month)).toEqual(['2026-02', '2026-01']);
@@ -252,7 +274,7 @@ describe('the checks of the parts', () => {
   it('明細: lines up to the month’s end left 未処理 stop it, per account', async () => {
     const d = await demoApp({ on: ['month-close', 'statements'] });
     const bank = idOf(d.books, '普通預金');
-    let v = await d.view();
+    let v = await d.viewNext();
     expect(d.check(v, 'statements')).toMatchObject({ state: 'unknown' });
     expect(d.check(v, 'statements').text).toContain('明細をまだ 1 行も取り込んでいません');
     const rows = [
@@ -261,7 +283,7 @@ describe('the checks of the parts', () => {
     ];
     const preview = await d.call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: true, rows });
     expect((await d.call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: false, rows, planToken: preview.json.planToken })).status).toBe(200);
-    v = await d.view();
+    v = await d.viewNext();
     const s = d.check(v, 'statements');
     expect(s.state).toBe('open');
     expect(s.parts).toContainEqual({ name: '普通預金', state: 'open', text: '未処理 1 件（1/31 までの日付）' });
@@ -271,24 +293,24 @@ describe('the checks of the parts', () => {
     const lines = (await d.call(VIEWER, 'GET', `/api/books/ledger/statements/lines?accountId=${bank}`)).json.lines;
     const jan = lines.find((l: { date: string }) => l.date === '2026-01-20');
     expect((await d.call(EDITOR, 'POST', '/api/books/ledger/statements/exclude', { lines: [{ id: jan.id, expectedVersion: jan.version }], note: '合成' })).status).toBe(200);
-    v = await d.view();
+    v = await d.viewNext();
     expect(d.check(v, 'statements').parts).toContainEqual({ name: '普通預金', state: 'ok', text: '未処理 0 件（明細は 2026-02-05 まで）' });
     expect((await d.closeNext()).status).toBe(200);
-    v = await d.view();
+    v = await d.viewNext();
     expect(d.check(v, 'statements').parts).toContainEqual({ name: '普通預金', state: 'open', text: '未処理 1 件（2/28 までの日付）' });
   });
 
   it('実査: a count of each cash account since the month began; the sheet shows it', async () => {
     const d = await demoApp({ on: ['month-close', 'cash'] });
     const cash = idOf(d.books, '現金');
-    let v = await d.view();
-    expect(d.check(v, 'cash')).toMatchObject({ state: 'open', parts: [{ name: '現金', state: 'open', text: 'まだ数えていません' }] });
+    let v = await d.viewNext();
+    expect(d.check(v, 'cash')).toMatchObject({ state: 'open', parts: [{ name: '現金', state: 'open', text: 'まだ数えていません（1/31 までの出し入れ 0 件）' }] });
     expect((await d.closeNext()).status).toBe(409);
     const book = 20_000 + 50_000 - 3_300;
     const counted = await d.call(EDITOR, 'POST', '/api/books/ledger/cash/counts', { clientToken: 'month-close-count-0001', count: { accountId: cash, countedOn: '2026-09-30', countedYen: book - 100, denominations: null, witnessId: null, reason: '合成の差の理由' } });
     expect(counted.status).toBe(201);
-    v = await d.view();
-    expect(d.check(v, 'cash')).toMatchObject({ state: 'ok', parts: [{ name: '現金', state: 'ok', text: '最後に数えた日 2026-09-30（帳簿との差 −100円）' }] });
+    v = await d.viewNext();
+    expect(d.check(v, 'cash')).toMatchObject({ state: 'ok', parts: [{ name: '現金', state: 'ok', text: '最後に数えた日 2026-09-30（現金が帳簿より 100円 少ない）' }] });
     expect((await d.closeNext()).status).toBe(200);
     const sheet = await d.call(VIEWER, 'GET', `${BASE}/sheet?month=2026-01`);
     expect(sheet.json.cash).toEqual([
@@ -300,7 +322,7 @@ describe('the checks of the parts', () => {
     const d = await demoApp({ on: ['month-close', 'filebox'] });
     d.yayoiUpTo('2026-07-31');
     for (let i = 0; i < 7; i += 1) expect((await d.closeNext()).status).toBe(200);
-    const v = await d.view();
+    const v = await d.viewNext();
     expect(v.target.month).toBe('2026-08');
     // The demo's open receipts are of 08-03 and 09-12, and one without a day put in on 2026-10-01 (T0).
     expect(d.check(v, 'filebox')).toMatchObject({ state: 'open' });
@@ -309,13 +331,13 @@ describe('the checks of the parts', () => {
 
   it('弥生: what is not written to 弥生 up to the month’s end is 手で確認 and does not stop it (the chair, 2026-12-12)', async () => {
     const d = await demoApp();
-    let v = await d.view();
+    let v = await d.viewNext();
     // January: nothing of the demo is dated in it.
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });
     expect((await d.closeNext()).status).toBe(200);
     // June: the 55,000 of 06-10 is not in 弥生.
     for (let i = 0; i < 4; i += 1) expect((await d.closeNext()).status).toBe(200);
-    v = await d.view();
+    v = await d.viewNext();
     expect(v.target.month).toBe('2026-06');
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown', text: '6/30 までの分で、弥生へ書き出していない仕訳 1 本があります。締めは止めません。弥生会計連携で書き出してから締めると、弥生とそろいます。' });
     expect(v.target.ready).toBe(true);
@@ -324,12 +346,12 @@ describe('the checks of the parts', () => {
     const rev = d.ledger.revisions('closed', 'ledger', 1)[0]!;
     expect(rev.reason).toBe('2026年6月の締め（やること・月の締め）。手で確認の項目：口座ごとに残高が一致・弥生への未反映（並走中）');
     // July: June's piece (closed without writing it to 弥生) and July's two are left; written to 弥生, it is done again.
-    v = await d.view();
+    v = await d.viewNext();
     expect(v.target.month).toBe('2026-07');
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'unknown' });
     expect(d.check(v, 'yayoi').text).toContain('弥生へ書き出していない仕訳 3 本');
     d.yayoiUpTo('2026-07-31');
-    v = await d.view();
+    v = await d.viewNext();
     expect(d.check(v, 'yayoi')).toMatchObject({ state: 'ok' });
     expect((await d.closeNext()).status).toBe(200);
   });

@@ -66,6 +66,23 @@
 .cash-figures dd { margin: 0; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cash-ok { color: var(--green); }
 .cash-warn { color: var(--amber); }
+.cash-sub.cash-warn { color: var(--amber); font-weight: 700; }
+.cash-form-lead { margin: 0; }
+
+/* N5 (2026-12-20): the count just kept (the form closed), and 差を記帳する under it or under the newest count. */
+.cash-result { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 520px; min-width: 0; }
+.cash-result-warn { border-color: var(--amber-line); }
+.cash-result p { margin: 0; overflow-wrap: anywhere; }
+.cash-result .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cash-settle { display: grid; gap: 6px; min-width: 0; max-width: 520px; }
+.cash-settle label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.cash-settle select { width: 100%; min-width: 0; font-weight: 400; }
+.cash-settle .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cash-settle-lead { margin: 0; font-size: 14px; }
+
+/* N8 (2026-12-20): 預かっているお金, and the kinds' words while a 預りの科目 is chosen. */
+.cash-held .cash-row-actions { justify-content: flex-start; }
+.cash-held-note { margin: 0; }
 
 .cash-tools { display: grid; gap: 4px; }
 .cash-tools label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; max-width: 360px; }
@@ -74,6 +91,9 @@
 .cash .cash-lead { margin: 0 0 8px; }
 .cash-accounts { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .cash-accounts legend { font-size: 14px; font-weight: 700; padding: 0; }
+/* 月次締めで実査が無いとき (K3): the choice and what it does under it. */
+.pay-form .cash-accounts .checkbox input[type='radio'] { width: auto; min-height: 0; margin: 0; flex: none; }
+.cash-close-rule-note { display: block; font-weight: 400; }
 
 @media (max-width: 680px) {
   .cash-tabs button { padding: 6px 10px; }

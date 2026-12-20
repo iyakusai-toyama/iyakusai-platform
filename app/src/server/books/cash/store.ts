@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { CASH_DEFAULT_CHECK_YEN, CASH_LIMITS, type CashCountInput } from '../../../shared/books-cash.js';
+import { CASH_CLOSE_RULES, CASH_DEFAULT_CHECK_YEN, CASH_DEFAULT_CLOSE_RULE, CASH_LIMITS, type CashCloseRule, type CashCountInput } from '../../../shared/books-cash.js';
 import { newId, type BooksStore } from '../store.js';
 
 // The rows of 現金出納帳・金庫 (cash_entries, cash_counts; schema.ts) and its settings (books' settings table, keys
@@ -110,9 +110,17 @@ export class CashStore {
     return this.books.setting<number>('cash.settingsVersion', 1);
   }
 
-  saveSettings(checkYen: number, accountIds: string[]): void {
+  /** 月の締め without a count since the month began (K3): stop the close (the default) or leave it to 手で確認. */
+  closeRule(): CashCloseRule {
+    const v = this.books.setting<unknown>('cash.closeRule', CASH_DEFAULT_CLOSE_RULE);
+    return (CASH_CLOSE_RULES as readonly unknown[]).includes(v) ? (v as CashCloseRule) : CASH_DEFAULT_CLOSE_RULE;
+  }
+
+  /** closeRule null: the one kept stays (a screen of before K3 does not send it). */
+  saveSettings(checkYen: number, accountIds: string[], closeRule: CashCloseRule | null = null): void {
     this.books.setSetting('cash.checkYen', checkYen);
     this.books.setSetting('cash.accountIds', accountIds);
+    if (closeRule !== null) this.books.setSetting('cash.closeRule', closeRule);
     this.books.setSetting('cash.settingsVersion', this.settingsVersion() + 1);
   }
 
@@ -180,6 +188,31 @@ export class CashStore {
   /** The counts of the days between two days, newest first. */
   countsBetween(from: string, to: string, limit: number = CASH_LIMITS.shown): CashCountRow[] {
     return (this.db.prepare('SELECT * FROM cash_counts WHERE counted_on>=? AND counted_on<=? ORDER BY counted_on DESC, created_at DESC LIMIT ?').all(from, to, limit) as Raw[]).map(countOf);
+  }
+
+  /** The newest count of an account (the day counted, then the time it was kept), or null. */
+  latestCount(accountId: string): CashCountRow | null {
+    const r = this.db.prepare('SELECT * FROM cash_counts WHERE account_id=? ORDER BY counted_on DESC, created_at DESC, id DESC LIMIT 1').get(accountId) as Raw | undefined;
+    return r ? countOf(r) : null;
+  }
+
+  /** The newest count of each account (one reading for a list). */
+  latestCountIds(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY counted_on DESC, created_at DESC, id DESC) AS n FROM cash_counts) WHERE n=1')
+      .all() as { id: string }[];
+    return new Set(rows.map((r) => String(r.id)));
+  }
+
+  // ---- the movements that put a count's difference in the book (実査の差を記帳する, N5)
+
+  linkCountEntry(countId: string, entryId: string): void {
+    this.db.prepare('INSERT INTO cash_count_entries(entry_id, count_id) VALUES(?,?)').run(entryId, countId);
+  }
+
+  /** The movements of a count's difference still in the book (not withdrawn), oldest first. */
+  countEntries(countId: string): CashEntryRow[] {
+    return (this.db.prepare('SELECT e.* FROM cash_count_entries l JOIN cash_entries e ON e.id=l.entry_id WHERE l.count_id=? AND e.voided=0 ORDER BY e.entered_at').all(countId) as Raw[]).map(entryOf);
   }
 }
 

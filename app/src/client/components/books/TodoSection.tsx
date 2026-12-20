@@ -40,7 +40,7 @@ function MonthCloseSummaryBar({ onOpen }: { onOpen: () => void }) {
   return (
     <div className={`books-v2-status-bar ${t.ready ? 'is-ok' : ''}`} data-testid="books-home-month-close">
       <div>
-        <strong>{`${t.label}の締め進捗：${t.checks.length}項目中 ${done}項目済み`}</strong>
+        <strong>{`${t.rangeLabel}の締め進捗：${t.checks.length}項目中 ${done}項目済み`}</strong>
         <span style={{ color: 'var(--muted)', marginLeft: 8, fontSize: 13 }}>
           {leftLabels ? `残り：${leftLabels}` : t.ready ? '締めを実行できます' : `${t.closableFrom} から締められます`}
         </span>

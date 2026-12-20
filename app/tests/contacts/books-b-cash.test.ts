@@ -226,7 +226,8 @@ describe('the second person’s check', () => {
     expect([bad.status, bad.json.details?.field]).toEqual([422, 'checkYen']);
     const set = await call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: 1, settings: { checkYen: 50_000, accountIds: [cash] } });
     expect(set.status).toBe(200);
-    expect(set.json.settings).toEqual({ checkYen: 50_000, accountIds: [cash], version: 2 });
+    // A screen of before K3 sends no closeRule: the one kept (the default, stop) stays.
+    expect(set.json.settings).toEqual({ checkYen: 50_000, accountIds: [cash], closeRule: 'stop', version: 2 });
     expect((await call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: 1, settings: { checkYen: 70_000, accountIds: [cash] } })).status).toBe(409);
     // From now on 50,000 needs a check; 49,999 does not; the movement of before keeps its line.
     expect((await entry(EDITOR, { amountYen: 49_999 })).json.entry).toMatchObject({ state: 'recorded', checkYen: 50_000 });

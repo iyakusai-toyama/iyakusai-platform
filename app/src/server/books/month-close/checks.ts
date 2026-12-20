@@ -149,22 +149,40 @@ function cashCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const ids = cash.cashAccountIds().filter((id) => accounts.get(id)?.active === 1);
   if (ids.length === 0) return { state: 'off', text: '現金の口座がありません。' };
   // A count on or after the month's first day (in the month, or after it before the close) does (AI の案): the last
-  // one counted is shown. Counts are kept per day and never changed (cash/store.ts).
+  // one counted is shown. Counts are kept per day and never changed (cash/store.ts). Without one, the close stops, or
+  // (the setting 会計設定 › 記帳・照合ルール › 現金の設定, K3 2026-12-20) it is 手で確認: the last day counted and the
+  // movements since are shown either way, so a month in which the safe did not move is seen as such.
+  const missing: CloseCheckState = cash.closeRule() === 'manual' ? 'unknown' : 'open';
   const since = cash.countsBetween(m.from, d.today, 10_000);
   const before = cash.countsBetween('0000-01-01', addDays(m.from, -1), 10_000);
+  /** The live movements of the account after a day (or all) up to the month's last day. */
+  const movedAfter = (id: string, day: string | null) =>
+    d.ledger.txs(`voided=0 AND date<=? AND (account_id=? OR to_account_id=?)${day ? ' AND date>?' : ''}`, ...(day ? [m.to, id, id, day] : [m.to, id, id])).length;
   const parts: CloseCheckPart[] = ids.map((id) => {
     const name = accountTitle(accounts.get(id)!);
     const last = since.find((c) => c.accountId === id);
     if (last) {
       const diff = last.countedYen - last.bookYen;
-      const diffText = diff === 0 ? '帳簿と一致' : `帳簿との差 ${diff > 0 ? '＋' : '−'}${Math.abs(diff).toLocaleString('ja-JP')}円`;
+      const diffText = diff === 0 ? '帳簿と一致' : `現金が帳簿より ${Math.abs(diff).toLocaleString('ja-JP')}円 ${diff > 0 ? '多い' : '少ない'}`;
       return { name, state: 'ok', text: `最後に数えた日 ${last.countedOn}（${diffText}）` };
     }
     const earlier = before.find((c) => c.accountId === id);
-    return { name, state: 'open', text: earlier ? `${md(m.from)} より後の実査がありません（最後に数えた日 ${earlier.countedOn}）` : 'まだ数えていません' };
+    return {
+      name,
+      state: missing,
+      text: earlier
+        ? `${md(m.from)} 以降の実査がありません（最後に数えた日 ${earlier.countedOn}・その翌日から ${md(m.to)} までの出し入れ ${movedAfter(id, earlier.countedOn)} 件）`
+        : `まだ数えていません（${md(m.to)} までの出し入れ ${movedAfter(id, null)} 件）`,
+    };
   });
   const state = worst(parts);
-  return { state, text: state === 'open' ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。口座 › 現金 の「実査」で数えてください。` : `現金の口座ごとに、${md(m.from)} 以降の実査があります。`, parts };
+  const text =
+    state === 'open'
+      ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。「現金（金庫）› 金種実査」で数えてください（数えずに締めるときの扱いは、会計設定 › 記帳・照合ルール › 現金の設定で選べます）。`
+      : state === 'unknown'
+        ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。締めは止めません（会計設定で「手で確認」にしています）。金庫の現金と帳簿の残高を見比べてから締めてください。`
+        : `現金の口座ごとに、${md(m.from)} 以降の実査があります。`;
+  return { state, text, parts };
 }
 
 // ---- 弥生への未反映（並走中）

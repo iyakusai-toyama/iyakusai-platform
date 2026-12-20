@@ -356,7 +356,8 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     expect(BALANCE_DIFFERENCE_STOPS_CLOSE).toBe(false);
     const d = await demoApp({ on: ['month-close', 'statements'] });
     const check = async () => {
-      const v = await d.call(VIEWER, 'GET', BASE);
+      // January alone (K3, 2026-12-20: the first close offers the month before today's unless one is chosen).
+      const v = await d.call(VIEWER, 'GET', `${BASE}?month=2026-01`);
       expect(v.status).toBe(200);
       return { view: v.json, balances: v.json.target.checks.find((c: { key: string }) => c.key === 'balances') };
     };

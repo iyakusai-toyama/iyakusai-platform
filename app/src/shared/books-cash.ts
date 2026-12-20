@@ -127,18 +127,54 @@ export interface CashCountView {
   bookYen: number;
   /** countedYen − bookYen: more cash than the book is positive. */
   differenceYen: number;
+  /**
+   * What is left of the difference to put in the book from this count (N5, 2026-12-20): differenceYen less what the
+   * movements booked from it (差を記帳する, `booked`) moved, those withdrawn giving theirs back. Movements put in
+   * otherwise (出し入れ, even of the same day) are never taken off: a forgotten one found later is counted again.
+   * The record itself never changes.
+   */
+  unbookedYen: number;
+  /** The movements that put its difference in the book, still in the book. */
+  booked: { entryId: string; number: string; kind: 'income' | 'expense'; amountYen: number; categoryTitle: string }[];
+  /** The newest count of its account: only its difference can be booked (an older one is counted again since). */
+  latest: boolean;
   reason: string;
   countedByName: string;
+  witnessId: string | null;
   witnessName: string;
   createdAt: string;
 }
+
+/**
+ * 月の締め without a count of the safe since the month began (K3, 2026-12-20): 'stop' keeps the close from going on
+ * (残りあり, as before: the default); 'manual' lets it close as 手で確認, named in the close's record.
+ */
+export const CASH_CLOSE_RULES = ['stop', 'manual'] as const;
+export type CashCloseRule = (typeof CASH_CLOSE_RULES)[number];
+export const CASH_DEFAULT_CLOSE_RULE: CashCloseRule = 'stop';
 
 export interface CashSettings {
   /** The line of the second person's check (yen, inclusive). */
   checkYen: number;
   /** The money accounts that are cash (the safe, the change…). null: those whose 科目名 holds 現金. */
   accountIds: string[] | null;
+  /** 月の締め without a count since the month began. */
+  closeRule: CashCloseRule;
   version: number;
+}
+
+/**
+ * What is held for others now (N8, 2026-12-20): the transactions of each 預り金・仮受金 account added up by 相手先
+ * (ledger/read.ts heldFlow: in and moved onto it +, out and moved off it −), whichever money account they went through.
+ */
+export interface CashHeldRow {
+  accountId: string;
+  accountTitle: string;
+  /** The 相手先 written on its transactions ('' when none was). */
+  counterparty: string;
+  balanceYen: number;
+  /** The last day it moved. */
+  lastDate: string;
 }
 
 export interface CashAccountView {
@@ -163,9 +199,14 @@ export interface CashScreen {
   cashAccounts: CashAccountView[];
   /** Every active money account (the other side of a 移動). */
   moneyAccounts: { accountId: string; title: string }[];
-  /** The active 科目 of income and spending. */
-  /** 科目 of income and spending, and 預り金・仮受金・仮払金 ('held': no 収支; either way, as found money comes in and is handed over, or change is handed out and comes back). */
-  categories: { id: string; title: string; kind: 'income' | 'expense' | 'held' }[];
+  /**
+   * The active 科目 of income and spending, and 預り金・仮受金・仮払金 ('held': no 収支; either way, as found money comes
+   * in and is handed over, or change is handed out and comes back). `suspense` tells which of the two those are:
+   * 'held' (預り金・仮受金: 入金 is 預かる, 出金 is 返す) or 'advance' (仮払金: 出金 is 渡す, 入金 is 戻る); null otherwise.
+   */
+  categories: { id: string; title: string; kind: 'income' | 'expense' | 'held'; suspense: 'held' | 'advance' | null }[];
+  /** What is held for others now, by account and 相手先, without the ones back to 0 (largest first). */
+  held: CashHeldRow[];
   /** Who may be named as the person who watched: the members with 会計を見る. */
   witnesses: CashPerson[];
   /** Every movement waiting for its check, of any year, oldest first. */
@@ -269,7 +310,8 @@ export function validateCashCount(input: unknown): CashCountInput {
   return { accountId, countedOn, denominations, countedYen, witnessId: person(o.witnessId, 'witnessId'), reason: oneLine(o.reason, CASH_LIMITS.reason, '差の理由', 'reason') };
 }
 
-export function validateCashSettings(input: unknown): { checkYen: number; accountIds: string[] } {
+/** The settings to keep; closeRule null: not sent (a screen of before K3), the one kept stays. */
+export function validateCashSettings(input: unknown): { checkYen: number; accountIds: string[]; closeRule: CashCloseRule | null } {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return fail(null, '設定の形式が正しくありません。');
   const o = input as Record<string, unknown>;
   const checkYen = o.checkYen;
@@ -277,5 +319,10 @@ export function validateCashSettings(input: unknown): { checkYen: number; accoun
   if (!Array.isArray(o.accountIds) || o.accountIds.length === 0) return fail('accountIds', '現金の口座を 1 つ以上選んでください。');
   if (o.accountIds.length > CASH_LIMITS.accounts) return fail('accountIds', `現金の口座は ${CASH_LIMITS.accounts} までです。`);
   const ids = o.accountIds.map((id) => accountRef(id, 'accountIds', '現金の口座を選び直してください。'));
-  return { checkYen, accountIds: [...new Set(ids)] };
+  let closeRule: CashCloseRule | null = null;
+  if (!none(o.closeRule)) {
+    if (typeof o.closeRule !== 'string' || !(CASH_CLOSE_RULES as readonly string[]).includes(o.closeRule)) return fail('closeRule', '月の締めで実査が無いときの扱いを、選び直してください。');
+    closeRule = o.closeRule as CashCloseRule;
+  }
+  return { checkYen, accountIds: [...new Set(ids)], closeRule };
 }
