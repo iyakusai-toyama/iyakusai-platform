@@ -175,7 +175,7 @@ function apartCandidates(sources: CandidateSources, line: StatementLineRow): Sta
           `入金確認で請求 ${d.invoiceNumber} に確定した入金で、まだ帳簿にありません（入金確認の日付 ${d.bookedOn}・この行と ${days} 日違い・同じ金額）`,
           name >= 0.9 ? '振込人の名前が一致' : '振込人の名前が近い',
           ...feeReason(d),
-          `照合すると、この行の日付（${line.date}）・この口座で収入を記帳し、この行と結びます。「未記帳の入金（移行回収）」からは消えます`,
+          `押すと、この行の日付（${line.date}）・この口座で収入を記帳し、この行と結び付けます。「未記帳の入金（移行回収）」からは消えます`,
         ],
       };
     });
@@ -210,7 +210,7 @@ function plannedCandidates(ledger: LedgerStore, line: StatementLineRow, txView: 
       tx: txView(t),
       txVersion: t.version,
       accrualDate: t.accrualDate,
-      reasons: [`帳簿では ${t.date} に払う予定の取引（同じ金額・${t.accrualDate} に立った費用）`, `照合すると、お金が動いた日をこの行の日付（${line.date}）に直します`],
+      reasons: [`帳簿では ${t.date} に払う予定の取引（同じ金額・${t.accrualDate} に立った費用）`, `結び付けると、お金が動いた日をこの行の日付（${line.date}）に直します`],
     }));
 }
 

@@ -603,7 +603,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
 
   const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string) => {
     // A file in the box of 証憑 is set aside or put back on its own screen (filebox/routes.ts), not taken off here.
-    if (ownerKind === 'box') throw new DomainError('validation', 'この証憑は「証憑」の画面で扱います（対象外にする・未処理に戻す）。');
+    if (ownerKind === 'box') throw new DomainError('validation', 'この証憑は「証憑」の画面で扱います（帳簿に付けない・未処理に戻す）。');
     if (ownerKind === 'journal' || ownerKind === 'tx') {
       if (!can(user, 'accounting.confirm')) throw new DomainError('forbidden', '帳簿を付ける権限がありません。');
       if (!(ownerKind === 'journal' ? store.journal(ownerId) : LedgerStore.of(store).tx(ownerId))) throw notFound();

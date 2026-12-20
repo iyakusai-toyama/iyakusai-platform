@@ -40,13 +40,13 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   const top = c.candidates[0];
   // 注意 (A-2b): the money is very likely in the books already (入金から記帳): the row marks it, never registers it.
   if (top?.kind === 'notice') return top.exact ? { kind: 'mark', label: '記帳済みにする', note: top.note } : null;
-  if (top?.kind === 'tx') return { kind: 'match', label: '照合', txIds: top.txs.map((t) => t.id), what: txsWords(top.txs) };
+  if (top?.kind === 'tx') return { kind: 'match', label: '結び付ける', txIds: top.txs.map((t) => t.id), what: txsWords(top.txs) };
   // v2 委員長合意 (2026-12-18): 請求消込と立替返金消込は誤操作防止のため一覧から 1 クリック即確定せず、
   // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未払・未収と支払予定（K1）、日付の違う入金確認の入金（K4）も
   // 金額と名前だけの一致なので同じ。手数料を引かれた入金確認の入金（N11）も、分けるかを開いて選ぶ。
   if (rowNeedsConfirm(c)) return null;
-  if (top?.kind === 'deposit' && top.categoryId && !top.apart) return { kind: 'deposit', label: '照合', depositId: top.depositId, categoryId: top.categoryId };
-  if (top?.kind === 'transfer') return { kind: 'mark', label: '照合', note: top.note };
+  if (top?.kind === 'deposit' && top.categoryId && !top.apart) return { kind: 'deposit', label: '結び付ける', depositId: top.depositId, categoryId: top.categoryId };
+  if (top?.kind === 'transfer') return { kind: 'mark', label: '記帳済みにする', note: top.note };
   if (top?.source === 'match') return null;
   if (c.draft.categoryId) {
     const box = c.candidates.find((x): x is Extract<StatementCandidate, { kind: 'filebox' }> => x.kind === 'filebox' && x.fileboxId === c.draft.fileboxId);
@@ -120,9 +120,9 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
  */
 export function noMatchText(direction: 'in' | 'out', invoiceForm: boolean): string {
   if (direction === 'out') {
-    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結べるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合します。`;
+    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結び付けられるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と結び付けます。`;
   }
-  return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結べるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで照合」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
+  return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結び付けられるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで結び付ける」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
 }
 
 const one = (line: StatementLineView) => ({ lineId: line.id, expectedVersion: line.version });
@@ -140,11 +140,11 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
   switch (action.kind) {
     case 'match': {
       await api('POST', `${BASE}/match`, { ...one(line), txIds: action.txIds });
-      return `${which}を、帳簿の${action.what ?? 'すでにある取引'}と照合しました（新しい取引は作っていません）。`;
+      return `${which}を、帳簿の${action.what ?? 'すでにある取引'}と結び付けました（新しい取引は作っていません）。`;
     }
     case 'deposit': {
       const r = await api<StatementMatchDepositResponse>('POST', `${BASE}/match-deposit`, { ...one(line), depositId: action.depositId, categoryId: action.categoryId, ...(action.feeAsExpense !== undefined ? { feeAsExpense: action.feeAsExpense } : {}) });
-      return `${which}を入金確認の入金に照合し、${invoiceBookedWords(r)}`;
+      return `${which}を入金確認の入金と結び付け、${invoiceBookedWords(r)}`;
     }
     case 'mark':
       await api('POST', `${BASE}/mark`, { ...one(line), note: action.note });
@@ -155,15 +155,15 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
     }
     case 'claims': {
       const r = await api<{ paid: string[]; txs: { number: string }[] }>('POST', `${BASE}/match-claims`, { ...one(line), claims: action.claims });
-      return `${which}を立替 ${r.paid.join('・')} の返金として照合しました（${r.txs.map((t) => t.number).join('・')}）。`;
+      return `${which}を立替 ${r.paid.join('・')} の返金として結び付け、立替を返金済みにしました（${r.txs.map((t) => t.number).join('・')}）。`;
     }
     case 'item': {
       const r = await api<{ number: string; kindLabel: string; name: string }>('POST', `${BASE}/match-item`, { ...one(line), itemId: action.itemId, itemVersion: action.itemVersion });
-      return `${which}で、${r.kindLabel}「${r.name}」を清算済にして照合し、${r.number} を登録しました。`;
+      return `${which}を${r.kindLabel}「${r.name}」と結び付けて清算済にし、${r.number} を登録しました。`;
     }
     case 'planned': {
       const r = await api<{ number: string; from: string; to: string }>('POST', `${BASE}/match-planned`, { ...one(line), txId: action.txId, txVersion: action.txVersion });
-      return `${which}を ${r.number} と照合し、お金が動いた日を ${r.from} から ${r.to} に直しました。`;
+      return `${which}を帳簿の ${r.number} と結び付け、お金が動いた日を ${r.from} から ${r.to} に直しました。`;
     }
     case 'register': {
       const r = await register([{ line, draft: action.c.draft, filebox: action.filebox }]);

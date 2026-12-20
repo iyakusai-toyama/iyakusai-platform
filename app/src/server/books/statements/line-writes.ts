@@ -25,14 +25,14 @@ export function openLineOf(ctx: BooksRouteContext, statements: StatementsStore) 
     const row = statements.line(lineId);
     if (!row || row.removedAt) return conflict('この明細の行が見つかりません（取り込みが取り消されたなど）。再読み込みしてください。');
     if (row.version !== expectedVersion) conflict('ほかの人が先に明細の行を変更しました。再読み込みしてから、もう一度操作してください。');
-    if (row.excludedAt) conflict('対象外の行です。登録・照合するときは、先に未処理に戻してください。');
+    if (row.excludedAt) conflict('帳簿に入れない行です。登録するときや帳簿の記録と結び付けるときは、先に未処理に戻してください。');
     const status = lineStatus(ledger, statements, row);
     if (status.state === 'booked') {
       conflict(status.link?.lineKind === 'payments_deposit' ? 'この行は、入金確認の「入金から記帳」で帳簿に入っています。二重に記帳しないよう、そちらを確認してください。' : 'この行は、もう帳簿に登録済みです。再読み込みしてください。');
     }
     if (status.conflict) {
       conflict(
-        `別の口座（${nameOfAccount(status.conflict.accountId)}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています（残高の列が無い明細では見分けられません）。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、この行は帳簿に手で記帳して、対象外にしてメモを残してください。`,
+        `別の口座（${nameOfAccount(status.conflict.accountId)}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています（残高の列が無い明細では見分けられません）。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、この行は帳簿に手で記帳して、「帳簿に入れない」にしてメモを残してください。`,
       );
     }
     return row;

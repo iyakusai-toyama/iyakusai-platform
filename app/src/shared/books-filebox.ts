@@ -16,7 +16,7 @@ export const FILEBOX_KIND_LABELS: Record<FileboxKind, string> = { receipt: '領�
 /** 未処理 (in the box), 添付済み (on a journal or a transaction), 対象外 (set aside, or taken off the books by an older version). */
 export const FILEBOX_STATES = ['open', 'attached', 'ignored'] as const;
 export type FileboxState = (typeof FILEBOX_STATES)[number];
-export const FILEBOX_STATE_LABELS: Record<FileboxState, string> = { open: '未処理', attached: '添付済み', ignored: '対象外' };
+export const FILEBOX_STATE_LABELS: Record<FileboxState, string> = { open: '未処理', attached: '添付済み', ignored: '帳簿に付けない' };
 export type FileboxFilter = FileboxState | 'all';
 
 export const FILEBOX_LIMITS = {

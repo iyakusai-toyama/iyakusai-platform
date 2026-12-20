@@ -34,7 +34,7 @@ type SettingsCat = 'accounts' | 'rules' | 'invoice' | 'fiscal' | 'external' | 'a
 
 const SETTINGS_CATS: readonly { key: SettingsCat; label: string }[] = [
   { key: 'accounts', label: '科目と口座' },
-  { key: 'rules', label: '記帳・照合ルール' },
+  { key: 'rules', label: '記帳のルール' },
   { key: 'invoice', label: '請求書の発行者と振込先' },
   { key: 'fiscal', label: '年度・期首残高' },
   { key: 'external', label: '外部連携' },
@@ -284,7 +284,7 @@ export function BooksSettingsSection({
           title="会計設定"
           purpose="科目・ルール・期首残高・外部連携をカテゴリ別に管理します"
           help={[
-            'よく触る「科目と口座」「記帳・照合ルール」と、年初の「年度・期首残高」、普段触らない「高度な設定」を分けています。',
+            'よく触る「科目と口座」「記帳のルール」と、年初の「年度・期首残高」、普段触らない「高度な設定」を分けています。',
             '毎月の締め作業は「月次締め」画面で行います。',
           ]}
         />
@@ -517,7 +517,7 @@ function SettingsForm({ data, onCancel, onSaved }: { data: SettingsData; onCance
       </label>
       <fieldset className="books-forms">
         <legend>団体の種類ごとの収入の科目</legend>
-        <p className="hint">その種類の団体からの入金を帳簿に入れるときの収入の科目です（入金から記帳と、口座の明細の照合で使います）。決めないと、そのたびに選びます。</p>
+        <p className="hint">その種類の団体からの入金を帳簿に入れるときの収入の科目です（入金から記帳と、口座の明細の行を請求・入金確認の入金と結び付けるときに使います）。決めないと、そのたびに選びます。</p>
         {data.orgKinds.map((k) => (
           <label key={k.key}>
             {k.label}

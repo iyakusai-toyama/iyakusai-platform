@@ -125,8 +125,8 @@ export function registerInvoiceBookRoutes(app: FastifyInstance, ctx: BooksRouteC
       const what = `${d.booked_on} ${yen(d.amount_yen)} の入金`;
       const txs = bookedOfDeposit(ledger, d.id);
       if (txs.length > 0) conflict(`${what}は、帳簿にもう取引があります（${txs.map((t) => t.number).join('・')}）。二重に記帳しないよう、［記帳せずに確定］で確定してください。`);
-      if (ledger.liveLinksOfKey(depositLineRef(payments, d).key).length > 0) conflict(`${what}は、帳簿に記帳済みです（銀行明細で照合した・「別に記帳済み」の印がある）。［記帳せずに確定］で確定してください。`);
-      if (onLines(d)) conflict(`${what}は、銀行明細にも取り込まれています。この請求の「取り込み済みの銀行入金と照合」で、銀行明細の行として確定・記帳してください。`);
+      if (ledger.liveLinksOfKey(depositLineRef(payments, d).key).length > 0) conflict(`${what}は、帳簿に記帳済みです（銀行明細で帳簿の記録と結び付けた・「別に記帳済み」の印がある）。［記帳せずに確定］で確定してください。`);
+      if (onLines(d)) conflict(`${what}は、銀行明細にも取り込まれています。この請求の「取り込み済みの銀行入金と結び付ける」で、銀行明細の行として確定・記帳してください。`);
       return d;
     });
 

@@ -173,7 +173,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-balances').getByRole('link', { name: 'レポートを開く' })).toBeVisible();
     for (const key of ['statements', 'filebox', 'cash']) await expect(page.getByTestId(`books-close-${key}`)).toHaveAttribute('data-state', 'off');
     await expect(page.getByTestId('books-close-yayoi')).toHaveAttribute('data-state', 'ok');
-    await expect(block).toContainText('「対象外」（使っていない機能）と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差）は締めを止めません');
+    await expect(block).toContainText('「使っていない機能」と「手で確認」（アプリではまだ確かめられないもの・弥生への未反映・明細との残高の差）は締めを止めません');
     const submit = page.getByTestId('books-close-submit');
     await expect(submit).toHaveText(`${t.shortLabel}を締める`);
     await expect(submit).toBeEnabled();
@@ -259,7 +259,7 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(cash).toBeVisible();
     if ((await cash.getAttribute('data-state')) === 'open') {
       await expect(cash).toContainText('残りあり');
-      await expect(cash).toContainText('会計設定 › 記帳・照合ルール › 現金の設定で選べます');
+      await expect(cash).toContainText('会計設定 › 記帳のルール › 現金の設定で選べます');
       await expect(page.getByTestId('books-close-submit')).toBeDisabled();
       await expect(page.getByTestId('books-close-wait')).toContainText(`「残りあり」の 1 項目が済むと、${t.shortLabel}を締められます。`);
       await page.screenshot({ path: `${SHOTS}/pc-blocked.png`, fullPage: true });

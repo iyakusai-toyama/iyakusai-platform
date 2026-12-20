@@ -116,10 +116,10 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
 
   // 照合 in one press: the candidate (照合) is the transaction put in by hand, a day off.
   const shopping = row(page, `カイモノ${RUN}`);
-  await expect(shopping).toContainText('照合');
+  await expect(shopping).toContainText('結び付け先');
   await expect(shopping).toContainText('1 日違い');
   await shopping.getByTestId('stmt-row-match').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('照合しました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('と結び付けました');
   await expect(row(page, `カイモノ${RUN}`)).toHaveCount(0);
 
   // 登録 from the form: the line opens at the right; the day, the amount and the account stay as the line has them.
@@ -178,7 +178,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await on(page, day('11-08')).getByTestId('stmt-check').check();
   await on(page, day('11-09')).getByTestId('stmt-check').check();
   await page.getByTestId('stmt-bulk-register').click();
-  await expect(page.getByTestId('stmt-error')).toContainText('1 件は照合の候補がある行です');
+  await expect(page.getByTestId('stmt-error')).toContainText('1 件は結び付ける帳簿の記録の候補がある行です');
   await expect(on(page, day('11-08'))).toHaveCount(1);
   await expect(on(page, day('11-09'))).toHaveCount(1);
   await on(page, day('11-08')).getByTestId('stmt-check').uncheck();
@@ -186,11 +186,11 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
   await expect(on(page, day('11-09'))).toHaveCount(0);
   await on(page, day('11-08')).getByTestId('stmt-row-match').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('照合しました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('と結び付けました');
 
   // 対象外, from the row, and back to 未処理 from its tab.
   await row(page, `リソク${RUN}`).getByTestId('stmt-row-exclude').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('対象外にしました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('帳簿に入れない行にしました');
   await page.getByTestId('stmt-tab-excluded').click();
   await row(page, `リソク${RUN}`).click();
   await page.getByTestId('stmt-restore').click();
@@ -202,7 +202,7 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await row(page, `フリコミ ゴウセイ${RUN}`).getByTestId('stmt-check').check();
   await expect(page.getByTestId('stmt-bulk')).toContainText('2 件を選択中');
   await page.getByTestId('stmt-bulk-exclude').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('2 件を対象外にしました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('2 件を帳簿に入れない行にしました');
   await expect(row(page, RUN)).toHaveCount(0);
   await page.getByTestId('stmt-tab-excluded').click();
   await expect(row(page, RUN)).toHaveCount(2);

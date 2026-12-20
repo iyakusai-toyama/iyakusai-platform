@@ -156,7 +156,7 @@ test('銀行明細: 入金確認’s deposit with the fee taken off is opened, n
     const category = pane.getByTestId('stmt-cand-deposit-category');
     if (await category.count()) await category.selectOption(idOf('協賛金'));
     await pane.getByTestId('stmt-cand-match').first().click();
-    await expect(page.getByTestId('stmt-notice')).toContainText('入金確認の入金に照合し、収入');
+    await expect(page.getByTestId('stmt-notice')).toContainText('入金確認の入金と結び付け、収入');
     await expect(page.getByTestId('stmt-notice')).toContainText('支払手数料');
     const lines = (await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=all`)).json()).lines as { description: string; state: string; booked: { txs: { id: string }[] } | null }[];
     const booked = lines.find((l) => l.description === `フリコミ ゴウセイワケル${RUN}`)!;

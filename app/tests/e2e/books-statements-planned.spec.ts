@@ -90,7 +90,7 @@ test('PC: a bill entered as まだ払っていない is offered on the bank line
   const row = page.getByTestId('stmt-row').filter({ hasText: `ゴウセイカンバン${RUN}` });
   await expect(row).toContainText('支払予定');
   await expect(row.getByTestId('stmt-row-match')).toHaveCount(0);
-  await expect(row.getByTestId('stmt-row-open')).toHaveText('開いて照合');
+  await expect(row.getByTestId('stmt-row-open')).toHaveText('開いて結び付ける');
   await row.getByTestId('stmt-row-open').click();
   const pane = page.getByTestId('stmt-pane');
   await expect(pane.getByTestId('stmt-pane-tabhint')).toContainText('新しく登録はしません');

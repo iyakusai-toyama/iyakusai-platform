@@ -42,8 +42,8 @@ export const notInBooksWords = (m: NotInBooks) =>
  */
 export function missingWords(day: string, diffYen: number, m: NotInBooks): string {
   const after = diffYen - (m.inYen - m.outYen);
-  if (after === 0) return `${day} は${diffWords(diffYen)}。この差は、帳簿に入っていない明細の行 ${m.count} 行（${notInBooksWords(m)}）のぶんです。この行を照合・登録すると、差はなくなります。`;
-  return `帳簿に入っていない明細の行が、${day} までにあと ${m.count} 行あります（${notInBooksWords(m)}）。この行を照合・登録すると、${day} の差は「${diffWords(after)}」になります（残りは、対象外の明細・明細と結び付いていない帳簿の取引・説明のつかない差のどれかです）。`;
+  if (after === 0) return `${day} は${diffWords(diffYen)}。この差は、帳簿に入っていない明細の行 ${m.count} 行（${notInBooksWords(m)}）のぶんです。この行を帳簿の記録と結び付けるか登録すると、差はなくなります。`;
+  return `帳簿に入っていない明細の行が、${day} までにあと ${m.count} 行あります（${notInBooksWords(m)}）。この行を帳簿の記録と結び付けるか登録すると、${day} の差は「${diffWords(after)}」になります（残りは、帳簿に入れない明細・明細と結び付いていない帳簿の取引・説明のつかない差のどれかです）。`;
 }
 
 export function StatementsReconcile({
@@ -85,11 +85,11 @@ export function StatementsReconcile({
   else if (c.explained > 0)
     summary = {
       cls: 'info',
-      text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。${lastWords}どれも、未処理・対象外の明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
+      text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。${lastWords}どれも、未処理・帳簿に入れない明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
       next: missing
-        ? '「その行だけを表示」で行を出し、照合・登録してください。帳簿に入れないお金（利息の端数など）なら対象外にします。'
+        ? '「その行だけを表示」で行を出し、帳簿の記録と結び付けるか登録してください。帳簿に入れないお金（利息の端数など）なら「帳簿に入れない」にします。'
         : last && last.open > 0
-          ? '下の「未処理」の行を片付けると（照合・登録）、この差は小さくなります。'
+          ? '下の「未処理」の行を片付けると（帳簿の記録と結び付ける・登録する）、この差は小さくなります。'
           : undefined,
     };
   else summary = { cls: 'ok', text: `照らした ${compared} 日（${data.from}〜${data.to}）は、毎日、明細の残高と帳簿の残高が一致しています。` };
@@ -100,7 +100,7 @@ export function StatementsReconcile({
     <section className="stmt-rec" aria-labelledby="stmt-rec-head" data-testid="stmt-rec">
       <div className="stmt-rec-head">
         <div>
-          <h4 id="stmt-rec-head">残高照合</h4>
+          <h4 id="stmt-rec-head">銀行と帳簿の残高の比較</h4>
           <p className="stmt-rec-what" data-testid="stmt-rec-what">
             銀行の明細の残高と、帳簿の残高を日ごとに比べます。
           </p>
@@ -148,7 +148,7 @@ export function StatementsReconcile({
                   未処理の明細
                 </th>
                 <th scope="col" className="num stmt-wide-only">
-                  対象外の明細
+                  帳簿に入れない明細
                 </th>
                 <th scope="col" className="num stmt-wide-only">
                   明細と結び付いていない帳簿の取引

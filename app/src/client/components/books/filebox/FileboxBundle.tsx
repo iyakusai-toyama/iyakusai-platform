@@ -91,7 +91,7 @@ export function FileboxBundle({
           )}
           {taken.length > 0 && (
             <p className="status warning" data-testid="filebox-bundle-taken">
-              {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、対象外になった）。［← 一覧］に戻ると選択から外れます。
+              {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、帳簿に付けない証憑になった）。［← 一覧］に戻ると選択から外れます。
             </p>
           )}
           <ul className="filebox-bundle-list">

@@ -197,7 +197,7 @@ export function StatementLinePane({
               <label>
                 解除する理由（記録に残ります）
                 <input type="text" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="stmt-unlink-reason" />
-                <span className="hint">登録した取引は取り消します。照合しただけの取引はそのまま残ります。</span>
+                <span className="hint">登録した取引は取り消します。結び付けただけの帳簿の取引はそのまま残ります。</span>
               </label>
               <div className="actions">
                 <button type="submit" className="secondary danger" disabled={busy} data-testid="stmt-unlink">
@@ -212,7 +212,7 @@ export function StatementLinePane({
 
       {line.state === 'excluded' && line.excluded && (
         <div className="stmt-pane-block">
-          <p>{`対象外にしました${line.excluded.note ? `（${line.excluded.note}）` : ''}。`}</p>
+          <p>{`帳簿に入れない行にしました${line.excluded.note ? `（${line.excluded.note}）` : ''}。`}</p>
           <p className="hint">{`${dayInJapan(line.excluded.at)}・${line.excluded.byName}`}</p>
           {canEdit && (
             <div className="actions stmt-pc-only">
@@ -228,39 +228,39 @@ export function StatementLinePane({
         <>
           {line.conflict && (
             <p className="status error" role="alert" data-testid="stmt-pane-conflict">
-              {`別の口座（${line.conflict.accountName}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、帳簿に手で記帳して、この行は対象外にしてください。`}
+              {`別の口座（${line.conflict.accountName}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、帳簿に手で記帳して、この行は「帳簿に入れない」にしてください。`}
             </p>
           )}
           {closed && !line.conflict && (
             <p className="status info" role="status" data-testid="stmt-pane-closed">
-              {`${closedThrough} まで締めてあるので、この行は登録・照合できません。登録するには「設定」の「期首と締め」で締めの日を戻します。`}
+              {`${closedThrough} まで締めてあるので、この行は登録も、帳簿の記録との結び付けもできません。登録するには「設定」の「期首と締め」で締めの日を戻します。`}
             </p>
           )}
-          {!canEdit && <p className="hint">登録・照合は「会計の確定」の権限がある人が行います。</p>}
-          <p className="hint stmt-phone-note">明細の片付け（登録・照合）はパソコンの画面で行います。</p>
+          {!canEdit && <p className="hint">登録と、帳簿の記録との結び付けは、「会計の確定」の権限がある人が行います。</p>}
+          <p className="hint stmt-phone-note">明細の片付け（登録・帳簿の記録との結び付け）はパソコンの画面で行います。</p>
 
           <div className="books-v2-utabs" role="tablist" aria-label="明細行の処理方法" data-testid="stmt-pane-tabs">
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'match'} onClick={() => setPaneTab('match')} data-testid="stmt-pane-tab-match">
-              ① 照合
+              ① 帳簿の記録と結び付ける
             </button>
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'new'} onClick={() => setPaneTab('new')} data-testid="stmt-pane-tab-new">
               ② 新しく登録
             </button>
             <button type="button" role="tab" className="books-v2-utab" aria-selected={paneTab === 'other'} onClick={() => setPaneTab('other')} data-testid="stmt-pane-tab-other">
-              ③ 対象外・その他
+              ③ 帳簿に入れない・その他
             </button>
           </div>
           <p className="hint stmt-pane-tabhint" data-testid="stmt-pane-tabhint">
             {paneTab === 'match'
-              ? '帳簿にもうある取引・請求・立替・未払と、この行を結びます。新しく登録はしません（二重になるため）。'
+              ? '帳簿にもうある取引・請求・立替・未払と、この行を結び付けます。新しく登録はしません（二重になるため）。'
               : paneTab === 'new'
-                ? `この行を、新しい取引として帳簿に登録します。${hasMatchCand ? '' : line.direction === 'out' ? '照合できる候補はありません（帳簿の取引・立替・未払を探しました）。' : '照合できる候補はありません（帳簿の取引・請求・未収を探しました）。'}`
-                : '帳簿に入れない行にする（対象外。あとで未処理に戻せます）か、弥生で記帳済みの印を付けます。'}
+                ? `この行を、新しい取引として帳簿に登録します。${hasMatchCand ? '' : line.direction === 'out' ? '結び付けられる帳簿の記録はありません（帳簿の取引・立替・未払を探しました）。' : '結び付けられる帳簿の記録はありません（帳簿の取引・請求・未収を探しました）。'}`
+                : '帳簿に入れない行にする（あとで未処理に戻せます）か、弥生で記帳済みの印を付けます。'}
           </p>
 
           {paneTab === 'match' && !line.conflict && (
             <section className="stmt-cands" aria-labelledby="stmt-cands-head">
-              <h4 id="stmt-cands-head">照合の候補</h4>
+              <h4 id="stmt-cands-head">結び付ける帳簿の記録の候補</h4>
               {!hasMatchCand && (
                 <p className="hint" data-testid="stmt-cands-none">
                   {noMatchText(line.direction, canEdit && !closed && openInvoices.length > 0)}
@@ -280,8 +280,8 @@ export function StatementLinePane({
                             フォームには科目だけが入っています。前回の相手先・部局は［フォームに入力］で入ります。相手が前回と違うときは押さずに、相手先を入力してください。
                           </span>
                         )}
-                        {c.kind === 'item' && <span className="hint stmt-cand-note">{`${c.ownerLabel}。押すと、この行の日付・口座で${c.itemKind === 'payable' ? '払った' : '受け取った'}ことにして（清算済）、取引をこの行と結びます。`}</span>}
-                        {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、返金はほかの「会計の確定」の人が照合します。</span>}
+                        {c.kind === 'item' && <span className="hint stmt-cand-note">{`${c.ownerLabel}。押すと、この行の日付・口座で${c.itemKind === 'payable' ? '払った' : '受け取った'}ことにして（清算済）、取引をこの行と結び付けます。`}</span>}
+                        {c.kind === 'claims' && c.own && <span className="hint stmt-cand-note">ご自身の立替が含まれるので、この行と返金の結び付けは、ほかの「会計の確定」の人が行います。</span>}
                       </span>
                       {/* N11: 入金確認 accepted the shortfall; the 収入 can be the invoice's amount and the difference 支払手数料. */}
                       {c.kind === 'deposit' && typeof c.feeYen === 'number' && canEdit && !closed && (
@@ -307,13 +307,13 @@ export function StatementLinePane({
                       {canEdit && !closed && (
                         <span className="stmt-cand-act stmt-pc-only">
                           {c.kind === 'tx' && (
-                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'match', label: '照合', txIds: c.txs.map((t) => t.id) })} data-testid="stmt-cand-match">
-                              照合
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'match', label: '結び付ける', txIds: c.txs.map((t) => t.id) })} data-testid="stmt-cand-match">
+                              結び付ける
                             </button>
                           )}
                           {c.kind === 'transfer' && (
-                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'mark', label: '照合', note: c.note })} data-testid="stmt-cand-match">
-                              照合
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'mark', label: '記帳済みにする', note: c.note })} data-testid="stmt-cand-match">
+                              記帳済みにする
                             </button>
                           )}
                           {c.kind === 'deposit' && (
@@ -332,10 +332,10 @@ export function StatementLinePane({
                                 type="button"
                                 className="secondary"
                                 disabled={busy || !(c.categoryId ?? depositCategory)}
-                                onClick={() => void run({ kind: 'deposit', label: '照合', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)!, ...(typeof c.feeYen === 'number' && feeAccount !== null ? { feeAsExpense: !depositFeeOff.has(c.depositId) } : {}) })}
+                                onClick={() => void run({ kind: 'deposit', label: '結び付ける', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)!, ...(typeof c.feeYen === 'number' && feeAccount !== null ? { feeAsExpense: !depositFeeOff.has(c.depositId) } : {}) })}
                                 data-testid={c.apart ? 'stmt-cand-deposit-apart' : 'stmt-cand-match'}
                               >
-                                {c.apart ? `この入金として照合（${line.date.slice(5).replace('-', '/')} の日付で記帳）` : '照合'}
+                                {c.apart ? `この入金と結び付ける（${line.date.slice(5).replace('-', '/')} の日付で記帳）` : '結び付ける'}
                               </button>
                             </>
                           )}
@@ -360,10 +360,10 @@ export function StatementLinePane({
                                 type="button"
                                 className="secondary"
                                 disabled={busy || !(c.categoryId ?? depositCategory)}
-                                onClick={() => void run({ kind: 'invoice', label: '照合', invoiceId: c.invoiceId, invoiceVersion: c.invoiceVersion, categoryId: (c.categoryId ?? depositCategory)!, number: c.number })}
+                                onClick={() => void run({ kind: 'invoice', label: '結び付ける', invoiceId: c.invoiceId, invoiceVersion: c.invoiceVersion, categoryId: (c.categoryId ?? depositCategory)!, number: c.number })}
                                 data-testid="stmt-cand-invoice"
                               >
-                                請求の入金として照合
+                                請求の入金として結び付ける
                               </button>
                             </>
                           )}
@@ -372,10 +372,10 @@ export function StatementLinePane({
                               type="button"
                               className="secondary"
                               disabled={busy}
-                              onClick={() => void run({ kind: 'claims', label: '照合', claims: c.claims.map((x) => ({ id: x.id, expectedVersion: x.version })), numbers: c.claims.map((x) => x.number).join('・') })}
+                              onClick={() => void run({ kind: 'claims', label: '結び付ける', claims: c.claims.map((x) => ({ id: x.id, expectedVersion: x.version })), numbers: c.claims.map((x) => x.number).join('・') })}
                               data-testid="stmt-cand-claims"
                             >
-                              返金済みにして照合
+                              立替を返金済みにして結び付ける
                             </button>
                           )}
                           {c.kind === 'filebox' && fileboxOn && (
@@ -389,13 +389,13 @@ export function StatementLinePane({
                             </button>
                           )}
                           {c.kind === 'item' && (
-                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'item', label: '照合', itemId: c.itemId, itemVersion: c.itemVersion })} data-testid="stmt-cand-item">
-                              清算済にして照合
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'item', label: '結び付ける', itemId: c.itemId, itemVersion: c.itemVersion })} data-testid="stmt-cand-item">
+                              {c.itemKind === 'payable' ? '未払を払い済みにして結び付ける' : '未収を受け取り済みにして結び付ける'}
                             </button>
                           )}
                           {c.kind === 'planned' && (
-                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'planned', label: '照合', txId: c.tx.id, txVersion: c.txVersion })} data-testid="stmt-cand-planned">
-                              {`日付を ${line.date.slice(5).replace('-', '/')} に直して照合`}
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void run({ kind: 'planned', label: '結び付ける', txId: c.tx.id, txVersion: c.txVersion })} data-testid="stmt-cand-planned">
+                              {`日付を ${line.date.slice(5).replace('-', '/')} に直して結び付ける`}
                             </button>
                           )}
                         </span>
@@ -431,11 +431,11 @@ export function StatementLinePane({
                           ...(isShort && invMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き', feeAsExpense: feeOn } : {}),
                           ...(isShort && invMode === 'partial' ? { allowPartial: true } : {}),
                         });
-                        return { text: `${lineWords(line)} の行を請求 ${r.invoiceNumber} の入金として照合し、${invoiceBookedWords(r)}${orgWords(r.org)}`, next: true };
+                        return { text: `${lineWords(line)} の行を請求 ${r.invoiceNumber} の入金として結び付け、${invoiceBookedWords(r)}${orgWords(r.org)}`, next: true };
                       });
                     }}
                   >
-                    <h4 style={{ margin: '0 0 8px' }}>請求を選んで照合（手数料が引かれた入金・一部だけの入金も）</h4>
+                    <h4 style={{ margin: '0 0 8px' }}>請求を選んで結び付ける（手数料が引かれた入金・一部だけの入金も）</h4>
                     <label>
                       未入金・一部入金の請求（この行に近い順）
                       <select value={pickedInvId} onChange={(e) => setPickedInvId(e.target.value)} data-testid="stmt-flex-invoice-select">
@@ -481,7 +481,7 @@ export function StatementLinePane({
                     {isOver && <p className="status error">この行の金額が請求の残額を超えています。</p>}
                     <div className="actions stmt-sticky-actions">
                       <button type="submit" disabled={busy || !picked || !catId || isOver} data-testid="stmt-flex-invoice-submit">
-                        請求の入金として照合する
+                        請求の入金として結び付ける
                       </button>
                     </div>
                   </form>
@@ -540,15 +540,15 @@ export function StatementLinePane({
                 className="stmt-exclude"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void act(async () => (await excludeLines([line], note), { text: `${line.date} ${yen(line.amountYen)} の行を対象外にしました。「対象外」から未処理に戻せます。`, next: true }));
+                  void act(async () => (await excludeLines([line], note), { text: `${line.date} ${yen(line.amountYen)} の行を帳簿に入れない行にしました。「帳簿に入れない」のタブから未処理に戻せます。`, next: true }));
                 }}
               >
                 <label>
-                  対象外にするときのメモ（任意）
+                  帳簿に入れない理由のメモ（任意）
                   <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} data-testid="stmt-exclude-note" />
                 </label>
                 <button type="submit" className="secondary" disabled={busy} data-testid="stmt-exclude">
-                  対象外にする
+                  帳簿に入れない
                 </button>
               </form>
             </div>

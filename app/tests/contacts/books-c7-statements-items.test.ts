@@ -163,7 +163,7 @@ describe('明細の行から未払・未収を清算して照合する (K1)', ()
     const send = (line: StatementLineRow, itemVersion = receivable.version, persona = EDITOR) => d.call(persona, 'POST', `${BASE}/match-item`, { lineId: line.id, expectedVersion: d.fresh(line).version, itemId: receivable.id, itemVersion });
     const wrongWay = await send(out);
     expect(wrongWay.status).toBe(422);
-    expect(wrongWay.json.message).toContain('未収に照合できるのは、入金の行だけです');
+    expect(wrongWay.json.message).toContain('未収と結び付けられるのは、入金の行だけです');
     const wrongAmount = await send(other);
     expect(wrongAmount.status).toBe(422);
     expect(wrongAmount.json.message).toContain('分析・レポート › 未収・未払');

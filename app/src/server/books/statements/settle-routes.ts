@@ -99,13 +99,13 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     const { s } = historyDetail(h);
     switch (h.action) {
       case 'statement_invoice_matched':
-        return `明細の行を請求 ${s('invoiceNumber')} の入金として照合し、${s('number')} を登録しました`;
+        return `明細の行を請求 ${s('invoiceNumber')} の入金として結び付け、${s('number')} を登録しました`;
       case 'statement_claims_matched':
-        return `明細の行を立替 ${s('claims')} の返金として照合しました（${s('numbers')}）`;
+        return `明細の行を立替 ${s('claims')} の返金として結び付け、立替を返金済みにしました（${s('numbers')}）`;
       case 'statement_item_settled':
-        return `明細の行で${s('kind')}「${s('name')}」を清算済にして照合し、${s('number')} を登録しました`;
+        return `明細の行を${s('kind')}「${s('name')}」と結び付けて清算済にし、${s('number')} を登録しました`;
       case 'statement_planned_matched':
-        return `明細の行を ${s('number')} と照合し、お金が動いた日を ${s('from')} から ${s('to')} に直しました`;
+        return `明細の行を帳簿の ${s('number')} と結び付け、お金が動いた日を ${s('from')} から ${s('to')} に直しました`;
       default:
         return null;
     }
@@ -117,14 +117,14 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(invoiceBody, request.body);
     const payments = deps.payments;
-    if (!payments) return conflict('入金確認が使えないので、請求に照合できません。');
+    if (!payments) return conflict('入金確認が使えないので、請求と結び付けられません。');
     // Everything that can be checked first is checked before 入金確認 is written.
     const row = ctx.checked(() => openLine(ledger, body.lineId, body.expectedVersion));
-    if (row.direction !== 'in') throw new DomainError('validation', '請求に照合できるのは、入金の行だけです。', { field: 'lineId' });
+    if (row.direction !== 'in') throw new DomainError('validation', '請求と結び付けられるのは、入金の行だけです。', { field: 'lineId' });
     const closed = ledger.closedThrough();
-    if (closed && row.date <= closed) conflict(`${closed} まで締めてあるので、この行は照合できません。`);
+    if (closed && row.date <= closed) conflict(`${closed} まで締めてあるので、この行は請求と結び付けられません。`);
     // What the book's write gate refuses for certain is refused here, before 入金確認 is written.
-    if (ctx.store.account(row.accountId)?.active !== 1) conflict('この口座は無効です。科目の設定で有効に戻してから照合してください。');
+    if (ctx.store.account(row.accountId)?.active !== 1) conflict('この口座は無効です。科目の設定で有効に戻してから結び付けてください。');
     const opening = ledger.opening(row.accountId);
     if (opening && row.date < opening.onDate) conflict(`この行は、口座の期首（${opening.onDate}）より前の日付です。`);
     const category = ctx.store.account(body.categoryId);
@@ -214,7 +214,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     const body = deps.parse(claimsBody, request.body);
     if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。', { field: 'claims' });
     const row = ctx.checked(() => openLine(ledger, body.lineId, body.expectedVersion));
-    if (row.direction !== 'out') throw new DomainError('validation', '立替の返金に照合できるのは、出金の行だけです。', { field: 'lineId' });
+    if (row.direction !== 'out') throw new DomainError('validation', '立替の返金と結び付けられるのは、出金の行だけです。', { field: 'lineId' });
     const claims = claimsStore(ctx.store);
     const rows = body.claims.map((c) => claims.claim(c.id));
     if (rows.some((c) => !c)) throw notFound();
@@ -260,9 +260,9 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         if (item.version !== body.itemVersion) conflict(`ほかの人が先にこの${label}を変更しました。再読み込みしてから、もう一度操作してください。`);
         const way = itemDirection(item.kind);
         if (way === null) throw new DomainError('validation', `${label}は、明細の行から清算済にできません。`, { field: 'itemId' });
-        if (way !== row.direction) throw new DomainError('validation', way === 'out' ? '未払に照合できるのは、出金の行だけです。' : '未収に照合できるのは、入金の行だけです。', { field: 'itemId' });
+        if (way !== row.direction) throw new DomainError('validation', way === 'out' ? '未払と結び付けられるのは、出金の行だけです。' : '未収と結び付けられるのは、入金の行だけです。', { field: 'itemId' });
         if (item.openYen !== row.amountYen) {
-          throw new DomainError('validation', `この行の金額（${yen(row.amountYen)}）が、${label}の残り（${yen(item.openYen)}）と違います。一部だけの支払い・受け取りは「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と照合してください。`, { field: 'itemId' });
+          throw new DomainError('validation', `この行の金額（${yen(row.amountYen)}）が、${label}の残り（${yen(item.openYen)}）と違います。一部だけの支払い・受け取りは「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と結び付けてください。`, { field: 'itemId' });
         }
         const [tx] = settleItems(ledger, [{ itemId: item.id, expectedVersion: body.itemVersion, sourceRef: row.id }], { date: row.date, accountId: row.accountId, line: statementLineRef(row) }, { actor: user.id, now, by: 'statement' });
         statements.touch(row.id);
@@ -293,7 +293,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         if (!PLANNED_SOURCES.includes(t.source)) conflict('この取引の日付は、明細の画面からは直せません（ほかの画面で作った取引です）。');
         // The candidate's own terms (candidates.ts plannedFits): a 支出 of the line's account and amount, 発生日 apart.
         if (!plannedFits(ledger, t, row)) {
-          throw new DomainError('validation', 'この取引は、この行の支払予定として照合できません（出金の行で、口座・金額が同じ、発生日が日付と違う、日付が 2〜45 日離れた支出だけ）。', { field: 'txId' });
+          throw new DomainError('validation', 'この取引は、この行の支払予定として結び付けられません（出金の行で、口座・金額が同じ、発生日が日付と違う、日付が 2〜45 日離れた支出だけ）。', { field: 'txId' });
         }
         const from = t.date;
         const reason = `銀行の明細の行（${row.date}）に合わせて、お金が動いた日を ${from} から直しました`;

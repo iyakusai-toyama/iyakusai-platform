@@ -404,7 +404,7 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
             </>
           ) : (
             <>
-              <p>{FILTER_LABELS[filter]}の証憑はありません。</p>
+              <p>{filter === 'ignored' ? `${FILTER_LABELS[filter]}証憑` : `${FILTER_LABELS[filter]}の証憑`}はありません。</p>
               {filter !== 'all' && (
                 <button type="button" className="secondary" onClick={() => choose('all')}>
                   すべてを見る
@@ -745,8 +745,8 @@ function FileboxDetail({
             <div className="filebox-attached" data-testid="filebox-split-into">
               <p>
                 {item.state === 'ignored'
-                  ? `${item.ignoredByName ?? ''}さんがページで ${item.splitInto.length} 件に分けたため、この PDF は対象外にしています。分けてできた証憑を帳簿に付けてください。`
-                  : `この PDF はページで ${item.splitInto.length} 件に分けてあります。同じページが帳簿に 2 回付かないよう、この PDF は「対象外にする」を押してください。`}
+                  ? `${item.ignoredByName ?? ''}さんがページで ${item.splitInto.length} 件に分けたため、この PDF は帳簿に付けない証憑にしています。分けてできた証憑を帳簿に付けてください。`
+                  : `この PDF はページで ${item.splitInto.length} 件に分けてあります。同じページが帳簿に 2 回付かないよう、この PDF は「帳簿に付けない」を押してください。`}
               </p>
               <ul className="filebox-split-links">
                 {item.splitInto.map((part) => (
@@ -761,7 +761,7 @@ function FileboxDetail({
           )}
           {item.state === 'ignored' && item.splitInto.length === 0 && (
             <div className="filebox-attached">
-              <p>{item.removedFromBooks ? '帳簿の画面で削除されたため、対象外になっています。' : `${item.ignoredByName ?? ''}さんが対象外にしました。`}</p>
+              <p>{item.removedFromBooks ? '帳簿の画面で削除されたため、帳簿に付けない証憑になっています。' : `${item.ignoredByName ?? ''}さんが帳簿に付けない証憑にしました。`}</p>
               {item.canIgnore && (
                 <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/restore`, { expectedVersion: item.version }))} data-testid="filebox-restore">
                   未処理に戻す
@@ -845,10 +845,10 @@ function FileboxDetail({
           )}
           {!splitting && item.state === 'open' && item.canIgnore && (
             <div className="filebox-aside">
-              <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/ignore`, { expectedVersion: item.version }), () => moveOn(`No.${item.no} を対象外にしました。`))} data-testid="filebox-ignore">
-                対象外にする
+              <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api('POST', `/api/books/filebox/${encodeURIComponent(id)}/ignore`, { expectedVersion: item.version }), () => moveOn(`No.${item.no} を帳簿に付けない証憑にしました。`))} data-testid="filebox-ignore">
+                帳簿に付けない
               </button>
-              <span className="hint">帳簿に付けない書類（重複・控えなど）。消えずに「対象外」に残ります。</span>
+              <span className="hint">重複・控えなど、帳簿に付けない書類に使います。消えずに「帳簿に付けない」の一覧に残ります。</span>
             </div>
           )}
           {d.history.length > 0 && (

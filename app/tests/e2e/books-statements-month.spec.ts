@@ -183,7 +183,7 @@ test('PC: 月と最後に取り込んだ分で絞る・タブの件数・解除�
   await expect(countOf(page, 'booked')).toHaveText('2');
   // A tab with nothing inside the narrowing says so, and how to see every month.
   await page.getByTestId('stmt-tab-excluded').click();
-  await expect(page.getByTestId('stmt-filter-empty')).toContainText('最後に取り込んだ分に対象外の行はありません。「絞り込みを解除」で、すべての月を表示します。');
+  await expect(page.getByTestId('stmt-filter-empty')).toContainText('最後に取り込んだ分に帳簿に入れない行はありません。「絞り込みを解除」で、すべての月を表示します。');
   await page.getByTestId('stmt-tab-open').click();
 
   // 絞り込みを解除: every month again, the note gone, the tabs counting the whole account.

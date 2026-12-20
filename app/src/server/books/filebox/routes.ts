@@ -47,9 +47,9 @@ import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, 
 
 const REFUSALS: Record<FileboxRefusal, { code: 'conflict' | 'validation'; message: string }> = {
   version: { code: 'conflict', message: 'ほかの人がこの証憑を先に変えました。画面を再読み込みしてから、もう一度してください。' },
-  not_open: { code: 'conflict', message: 'この証憑は未処理ではありません（添付済みか対象外です）。画面を再読み込みしてください。' },
+  not_open: { code: 'conflict', message: 'この証憑は未処理ではありません（添付済みか、帳簿に付けない証憑です）。画面を再読み込みしてください。' },
   not_attached: { code: 'conflict', message: 'この証憑は添付されていません。画面を再読み込みしてください。' },
-  not_ignored: { code: 'conflict', message: 'この証憑は対象外ではありません。画面を再読み込みしてください。' },
+  not_ignored: { code: 'conflict', message: 'この証憑は、帳簿に付けない証憑ではありません。画面を再読み込みしてください。' },
   attached_elsewhere: { code: 'conflict', message: 'この証憑はもうほかの仕訳・取引・立替精算に添付されています。画面を再読み込みしてください。' },
   target_missing: { code: 'validation', message: '添付する先の仕訳・取引・立替精算が見つかりません。選び直してください。' },
   target_voided: { code: 'validation', message: '取り消された仕訳・取引と、取り下げた立替精算には添付できません。選び直してください。' },
@@ -112,7 +112,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
       case 'filebox_updated':
         return '内容を変更しました';
       case 'filebox_ignored':
-        return '対象外にしました';
+        return '帳簿に付けない証憑にしました';
       case 'filebox_restored':
         return '未処理に戻しました';
       case 'filebox_attached':
@@ -392,7 +392,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     const { fileboxId } = deps.parse(fileboxParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
     const row = rowOr404(fileboxId, user);
-    if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人がアップロードした証憑を対象外にできるのは「会計の確定」の権限がある人です。');
+    if (!mayEdit(user, row)) throw new DomainError('forbidden', 'ほかの人がアップロードした証憑を「帳簿に付けない」にできるのは「会計の確定」の権限がある人です。');
     const saved = refusing(() => files.ignore(fileboxId, body.expectedVersion, user.id, deps.clock()));
     if (!saved) throw notFound();
     ctx.changed();

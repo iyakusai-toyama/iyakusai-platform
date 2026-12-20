@@ -290,7 +290,7 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
     const txsBefore = ledger.txs('voided=0').length;
     const refused = await call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: both(lateLine) });
     expect(refused.status).toBe(409);
-    expect(refused.json.message).toContain('対象外');
+    expect(refused.json.message).toContain('帳簿に入れない');
     expect(ledger.txs('voided=0')).toHaveLength(txsBefore);
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: [{ ...both(lateLine)[0]!, expectedVersion: 99 }] })).status).toBe(409);
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/restore', { lines: [{ id: lateLine.id, expectedVersion: fresh(lateLine).version }] })).json).toEqual({ restored: 1 });

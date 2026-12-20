@@ -200,7 +200,7 @@ describe('K3: 現金の実査 for the close', () => {
     const d = await demoApp(['month-close', 'cash']);
     let v = await d.view('2026-03');
     expect(d.check(v, 'cash')).toMatchObject({ state: 'open', parts: [{ name: '現金', state: 'open', text: 'まだ数えていません（3/31 までの出し入れ 0 件）' }] });
-    expect(d.check(v, 'cash').text).toContain('会計設定 › 記帳・照合ルール › 現金の設定で選べます');
+    expect(d.check(v, 'cash').text).toContain('会計設定 › 記帳のルール › 現金の設定で選べます');
     // Counted in January: March has no count since its first day; the movements after it up to 3/31 are counted.
     expect((await d.count(moneyBalance(d.ledger, d.cash, '2026-01-15'), { countedOn: '2026-01-15', reason: '' })).status).toBe(201);
     v = await d.view('2026-03');

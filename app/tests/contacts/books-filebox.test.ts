@@ -243,7 +243,7 @@ describe('証憑: putting files in and describing them', () => {
     const back = await call(VIEWER_B, 'POST', `/api/books/filebox/${mine.id}/restore`, { expectedVersion: ignored.json.item.version });
     expect(back.json.item.state).toBe('open');
     const detail = (await call(VIEWER_B, 'GET', `/api/books/filebox/${mine.id}`)).json;
-    expect(detail.history.map((h: { text: string }) => h.text)).toEqual(expect.arrayContaining(['対象外にしました', '未処理に戻しました']));
+    expect(detail.history.map((h: { text: string }) => h.text)).toEqual(expect.arrayContaining(['帳簿に付けない証憑にしました', '未処理に戻しました']));
   });
 });
 

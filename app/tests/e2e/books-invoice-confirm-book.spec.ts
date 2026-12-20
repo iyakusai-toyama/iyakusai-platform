@@ -219,7 +219,7 @@ test('請求書を印刷: the sheet, what is not set said, then 振込先 set in
   await block.getByTestId('invoice-issuer-note-input').fill('合成の備考：お問い合わせは委員会まで');
   await page.screenshot({ path: `${SHOTS}/invoice-print-2-settings.png`, fullPage: false });
   await block.getByTestId('invoice-issuer-save').click();
-  await expect(block.getByRole('status')).toHaveText('請求書の発行者と振込先を保存しました。');
+  await expect(block.getByRole('status').filter({ hasText: '保存しました' })).toHaveText('請求書の発行者と振込先を保存しました。');
   await expect(block.getByTestId('invoice-issuer-bank')).toContainText('普通預金 0000000');
 
   await openInvoice(page, invoice.number);
@@ -322,7 +322,7 @@ test('消費税の書き方: as before by default; 税込で内訳を出す puts
     await expect(block.getByTestId('invoice-issuer-tax-default-input')).toHaveValue('none');
     await block.getByTestId('invoice-issuer-tax-default-input').selectOption('included');
     await block.getByTestId('invoice-issuer-save').click();
-    await expect(block.getByRole('status')).toHaveText('請求書の発行者と振込先を保存しました。');
+    await expect(block.getByRole('status').filter({ hasText: '保存しました' })).toHaveText('請求書の発行者と振込先を保存しました。');
     await expect(block.getByTestId('invoice-issuer-tax-default')).toHaveText('税込で内訳を出す');
     await openInvoice(page, invoice.number);
     await page.getByTestId('accounting-invoice-print').click();

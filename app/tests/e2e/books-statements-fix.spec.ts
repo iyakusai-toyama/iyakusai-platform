@@ -138,7 +138,7 @@ test('口座: the row’s 照合 says what it did, the next line after the last 
   await rowOf(`ゴウセイショウテン${RUN}`).getByTestId('stmt-row-match').click();
   const doneRow = page.getByTestId('stmt-row-done').filter({ hasText: `ゴウセイショウテン${RUN}` });
   await expect(doneRow).toContainText(`帳簿の${tx.number}`);
-  await expect(doneRow).toContainText('と照合しました');
+  await expect(doneRow).toContainText('と結び付けました');
   await expect(page.getByTestId('stmt-notice')).toContainText('出金 7,311円 の行を');
 
   // H2: an open line leaves 日付・摘要・金額・状態 in the list, and closes from its own 閉じる.
@@ -173,9 +173,9 @@ test('口座: the row’s 照合 says what it did, the next line after the last 
   await expect(pane.getByTestId('stmt-flex-fee')).toBeChecked();
   await expect(pane).toContainText('収入 5,000円（請求の額）と支払手数料 440円');
   await shot(page, 'stmt-fix-3-fee');
-  await buttonInView(page, pane.getByTestId('stmt-pane-tabs'), pane.getByTestId('stmt-flex-invoice-submit'), 'H2 請求の入金として照合する');
+  await buttonInView(page, pane.getByTestId('stmt-pane-tabs'), pane.getByTestId('stmt-flex-invoice-submit'), 'H2 請求の入金として結び付ける');
   await pane.getByTestId('stmt-flex-invoice-submit').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText(`請求 ${invoice.number} の入金として照合し、収入`);
+  await expect(page.getByTestId('stmt-notice')).toContainText(`請求 ${invoice.number} の入金として結び付け、収入`);
   await expect(page.getByTestId('stmt-notice')).toContainText('支払手数料');
   const lines = (await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=all`)).json()).lines as { description: string; state: string; booked: { txs: { id: string }[] } | null }[];
   const feeLine = lines.find((l) => l.description === `フリコミ ゴウセイテスウ${RUN}`)!;
@@ -217,7 +217,7 @@ test('口座 and 請求管理: a deposit confirmed on another day is offered on 
   const category = pane.getByTestId('stmt-cand-deposit-category');
   if (await category.count()) await category.selectOption({ index: 1 });
   await pane.getByTestId('stmt-cand-deposit-apart').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('入金確認の入金に照合し');
+  await expect(page.getByTestId('stmt-notice')).toContainText('入金確認の入金と結び付け');
   const deposits = await (await editor.get('/api/books/ledger/deposits')).json();
   expect((deposits.toBook as { depositId: string }[]).map((d) => d.depositId)).not.toContain(deposit.id);
 
