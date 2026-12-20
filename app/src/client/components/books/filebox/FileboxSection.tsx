@@ -7,7 +7,6 @@ import {
   FILEBOX_STATE_LABELS,
   FILEBOX_STATES,
   pagesLabel,
-  type FileboxCandidates,
   type FileboxFields,
   type FileboxFilter,
   type FileboxItemView,
@@ -23,7 +22,8 @@ import { failureOf, History, parseYen } from '../common';
 import { canShowPdfInPage, PdfPreview } from './PdfPreview';
 import { pdfThumbnail } from './pdfThumb';
 import { bundleFields, fileUrl, isPdf, shownOf, summaryOf, Thumb } from './parts';
-import { FileboxBundle, type BundleHow, type Unfinished } from './FileboxBundle';
+import { Candidates } from './Candidates';
+import { FileboxBundle, type BundleHow } from './FileboxBundle';
 import { NewEntryFromFiles } from './NewEntryFromFiles';
 import { SplitPane } from './SplitPane';
 
@@ -191,8 +191,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<FileboxItemView[]>([]);
   const [bundle, setBundle] = useState<BundleHow | null>(null);
-  // An entry made from the chosen files whose attach was refused: offered again instead of a second entry.
-  const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reload = useCallback(() => {
     setRefresh((n) => n + 1);
@@ -218,7 +216,6 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
   const stopPicking = () => {
     setPicking(false);
     setChosen([]);
-    setUnfinished(null);
   };
   const choose = (f: FileboxFilter) => {
     setFilter(f);
@@ -241,9 +238,9 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
         items={chosen}
         start={bundle}
         me={me}
-        unfinished={unfinished}
-        onUnfinished={setUnfinished}
-        onBack={() => {
+        onBack={(files) => {
+          // A file attached elsewhere or set aside meanwhile is no longer listed here: it leaves the choice.
+          setChosen(files.filter((f) => f.state === 'open'));
           setBundle(null);
           reload();
         }}
@@ -550,6 +547,11 @@ function PickBar({ chosen, ledger, onBundle, onClear }: { chosen: FileboxItemVie
             {b.missing > 0 && <span className="hint">（金額が未入力の {b.missing} 件を除く）</span>}
           </>
         )}
+        {chosen.length > 0 && (
+          <button type="button" className="link-button filebox-pick-clear" onClick={onClear}>
+            選択をすべて外す
+          </button>
+        )}
       </p>
       <div className="filebox-pick-actions">
         {few && <span className="hint">2 件以上選んでください</span>}
@@ -559,11 +561,9 @@ function PickBar({ chosen, ledger, onBundle, onClear }: { chosen: FileboxItemVie
         <button type="button" className="secondary" disabled={few} onClick={() => onBundle('claim')} data-testid="filebox-bundle-claim">
           まとめて立替として登録
         </button>
-        {chosen.length > 0 && (
-          <button type="button" className="link-button" onClick={onClear}>
-            選択をすべて外す
-          </button>
-        )}
+        <button type="button" className="secondary" disabled={few} onClick={() => onBundle('existing')} data-testid="filebox-bundle-existing">
+          既存にまとめて添付
+        </button>
       </div>
     </div>
   );
@@ -811,6 +811,11 @@ function FileboxDetail({
                   item={item}
                   busy={busy}
                   onAttach={attach}
+                  onMade={(number) => {
+                    // Made with the file on it (one request, 2026-12-19).
+                    onChanged();
+                    moveOn(`No.${item.no} を ${number} として記帳し、添付しました。`);
+                  }}
                   ledger={me.bookMode === 'ledger'}
                   onRecorded={(claim, problem) => {
                     onChanged();
@@ -867,12 +872,15 @@ function AttachPane({
   item,
   busy,
   onAttach,
+  onMade,
   ledger,
   onRecorded,
 }: {
   item: FileboxItemView;
   busy: boolean;
   onAttach: (target: FileboxTarget, number: string) => void;
+  /** 記帳して添付: the journal or transaction made with the file on it. */
+  onMade: (number: string) => void;
   ledger: boolean;
   onRecorded: (claim: ClaimView, problem: string | null) => void;
 }) {
@@ -892,60 +900,11 @@ function AttachPane({
         </button>
       </div>
       {how === 'new' ? (
-        <NewEntryFromFiles items={[item]} ledger={ledger} busy={busy} onAttach={onAttach} />
+        <NewEntryFromFiles items={[item]} ledger={ledger} onSaved={onMade} />
       ) : how === 'claim' ? (
         <ClaimOnBehalfForm files={[item]} withFilebox={false} onSaved={onRecorded} />
       ) : (
-        <Candidates item={item} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
-      )}
-    </div>
-  );
-}
-
-function Candidates({ item, busy, onAttach, thing }: { item: FileboxItemView; busy: boolean; onAttach: (target: FileboxTarget, number: string) => void; thing: string }) {
-  const [query, setQuery] = useState('');
-  const [sent, setSent] = useState('');
-  const load = useCallback((signal: AbortSignal) => api<FileboxCandidates>('GET', `/api/books/filebox/${encodeURIComponent(item.id)}/candidates${sent ? `?q=${encodeURIComponent(sent)}` : ''}`, undefined, signal), [item.id, sent]);
-  const found = useLoader(load);
-  const basis = found.data?.basis;
-  return (
-    <div className="filebox-candidates">
-      <form
-        className="filebox-search"
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSent(query.trim());
-        }}
-      >
-        <label>
-          {thing}を検索
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="" data-testid="filebox-candidate-query" />
-        </label>
-        <button type="submit" className="secondary">
-          検索
-        </button>
-      </form>
-      <p className="hint">{basis === 'amount' ? `同じ金額（${yen(item.amountYen ?? 0)}）の${thing}を、日付の近い順に出しています。` : basis === 'query' ? `「${sent}」を含む${thing}です。番号・取引先・摘要・科目・金額で検索します。` : `この証憑の日付に近い${thing}です。番号・取引先・摘要・金額で検索できます。`}</p>
-      {!found.data ? (
-        <LoadStatus loader={found} what={thing} />
-      ) : found.data.candidates.length === 0 ? (
-        <p className="hint">見つかりませんでした。</p>
-      ) : (
-        <ul className="filebox-candidate-list" data-testid="filebox-candidates">
-          {found.data.candidates.map((c) => (
-            <li key={c.id}>
-              <span className="filebox-candidate-text">
-                <strong>{c.number}</strong> {c.date}
-                <span className="num">{yen(c.amountYen)}</span>
-                <span className="hint">{[c.accountTitle, c.counterparty, c.memo].filter(Boolean).join('・')}</span>
-              </span>
-              <button type="button" className="secondary" disabled={busy || c.full} onClick={() => onAttach({ kind: c.kind, id: c.id }, c.number)} aria-label={`${c.number} に添付`}>
-                {c.full ? `${BOOKS_LIMITS.receipts} 枚付いています` : '添付'}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <Candidates base={`/api/books/filebox/${encodeURIComponent(item.id)}/candidates`} amountYen={item.amountYen} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
       )}
     </div>
   );
