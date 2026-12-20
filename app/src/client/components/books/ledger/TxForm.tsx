@@ -129,6 +129,7 @@ export function TxForm({
   line,
   send,
   offer,
+  fromInvoice = false,
 }: {
   accounts: AccountView[];
   editing: TxView | null;
@@ -160,6 +161,8 @@ export function TxForm({
   send?: (tx: TxDraft) => Promise<TxDetailResponse>;
   /** Values a candidate offers (前例・ルール・証憑), put into the fields still empty each time `seq` changes. */
   offer?: TxOffer | null;
+  /** The document is a 請求書 (証憑の種類): an unpaid bill goes under まだ払っていない, which the form says (2026-12-19). */
+  fromInvoice?: boolean;
 }) {
   const lineKind: TxKind | null = line ? (line.direction === 'in' ? 'income' : 'expense') : null;
   const [kind, setKind] = useState<TxKind>(editing?.kind ?? lineKind ?? initial?.kind ?? 'expense');
@@ -563,6 +566,11 @@ export function TxForm({
               ? '届いた請求書など、費用は立ったがまだ払っていないもの。払う予定の日までは「未払」として数え、その日が来ると口座から払ったものとして数えます。払ったら、銀行明細を使っているなら明細の行と照合すると払った日に直ります（使っていなければ、この取引の日付を払った日に直します）。'
               : 'もう口座や現金から払ったもの。届いた請求書をまだ払っていないなら「まだ払っていない」を選びます。'}
           </p>
+          {!later && (fromInvoice || picked?.kind === 'invoice') && (
+            <p className="hint" data-testid="tx-invoice-later">
+              証憑は請求書です。まだ払っていないなら「まだ払っていない」を選びます（請求書の日付が、費用が立った日に入ります）。
+            </p>
+          )}
         </fieldset>
       )}
       <div className="ledger-tx-pair">
