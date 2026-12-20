@@ -102,10 +102,13 @@ describe('証憑: the switch and who sees it', () => {
 });
 
 describe('証憑: the permission 証憑を入れる', () => {
-  it('needs 証憑を入れる to put a file in, apart from 会計を見る and 会計の確定', async () => {
+  it('needs 証憑を入れる to put a file in, apart from 会計を見る; 会計の確定 holds it too (2026-12-20)', async () => {
     books.setSetting('features', { filebox: true });
     expect((await upload(VIEWER_B, 'a.png', demoReceiptPng(1))).status).toBe(403);
-    expect((await upload(EDITOR_C, 'a.png', demoReceiptPng(1))).status).toBe(403);
+    // 会計の確定 puts files in without the grant (the chair's decision, 2026-12-20).
+    expect((await call(EDITOR_C, 'GET', '/api/books/me')).json.canFilebox).toBe(true);
+    expect((await upload(EDITOR_C, 'a.png', demoReceiptPng(1))).status).toBe(201);
+    expect(await list('open', EDITOR_C)).toMatchObject({ canUpload: true, onlyOwn: false });
     const l = await list('open');
     expect(l).toMatchObject({ canUpload: false, onlyOwn: false });
     expect((await call(VIEWER_B, 'GET', '/api/books/me')).json.canFilebox).toBe(false);
