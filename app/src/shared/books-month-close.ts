@@ -27,12 +27,12 @@ export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
 
 export const CLOSE_CHECK_LABELS: Record<CloseCheckKey, string> = {
-  statements: '未処理の明細 0（口座ごと）',
-  filebox: '未処理の証憑 0',
-  claims: '確認待ちの立替 0',
+  statements: '未処理の明細なし（口座ごと）',
+  filebox: '未処理の証憑なし',
+  claims: '確認待ちの立替なし',
   balances: '口座ごとに残高が一致',
   cash: '現金の実査',
-  yayoi: '弥生への未反映 0（並走中）',
+  yayoi: '弥生への未反映なし（並走中）',
 };
 
 /** The words of a state on its badge. */

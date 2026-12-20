@@ -186,10 +186,10 @@ export function registerMonthCloseRoutes(app: FastifyInstance, ctx: BooksRouteCo
 
   /**
    * The reason the 締めの日 keeps for a close: the months, and the checks left to the person (手で確認: what the app
-   * cannot check, and what is left to 弥生, which does not stop it). A label's target (「 0」) is left out (AI の案).
+   * cannot check, and what is left to 弥生, which does not stop it). A label's target (「なし」, 「 0」 before 2026-12-20) is left out (AI の案): the record names the item.
    */
   const closeReason = (t: MonthCloseTarget): string => {
-    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label.replace(/ 0(?=（|$)/, ''));
+    const unchecked = t.checks.filter((c) => c.state === 'unknown').map((c) => c.label.replace(/(なし| 0)(?=（|$)/, ''));
     const text = `${t.rangeLabel}の締め（やること・月の締め）${unchecked.length > 0 ? `。手で確認の項目：${unchecked.join('・')}` : ''}`;
     return text.slice(0, LEDGER_LIMITS.reason);
   };
