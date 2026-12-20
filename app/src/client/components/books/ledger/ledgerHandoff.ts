@@ -2,14 +2,19 @@
 // the 出納帳 (cashbookHandoff.ts): the name sets the conditions, 帳簿 reads them when it is next shown and then forgets
 // them (read in the state's first value, cleared after the first paint, so a second first value in development reads
 // the same conditions).
+// 2026-12-20 (記帳テスト C-5): 部局ごとの収支 opens it narrowed to a 部局, or to those without one (部局なし).
 
-import { ACCOUNT_ID } from '../../../../shared/books';
+import { ACCOUNT_ID, BOOKS_LIMITS } from '../../../../shared/books';
 
 const KEY = 'books-ledger-tx-filter';
 
 export interface LedgerFilterHandoff {
   accountId?: string;
   categoryId?: string;
+  /** A 部局's name (as written on the transactions). */
+  department?: string;
+  /** Those without a 部局. */
+  noDepartment?: boolean;
   openNew?: boolean;
 }
 
@@ -29,7 +34,8 @@ export function readLedgerFilter(): LedgerFilterHandoff {
     if (!raw) return {};
     const v = JSON.parse(raw) as Record<string, unknown>;
     const id = (x: unknown) => (typeof x === 'string' && ACCOUNT_ID.test(x) ? x : undefined);
-    return { accountId: id(v.accountId), categoryId: id(v.categoryId), openNew: v.openNew === true };
+    const department = typeof v.department === 'string' && v.department !== '' && v.department.length <= BOOKS_LIMITS.department ? v.department : undefined;
+    return { accountId: id(v.accountId), categoryId: id(v.categoryId), department, noDepartment: v.noDepartment === true, openNew: v.openNew === true };
   } catch {
     return {};
   }

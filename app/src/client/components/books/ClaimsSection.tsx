@@ -6,6 +6,7 @@ import { LoadStatus } from '../LoadStatus';
 import { CLAIMS_REFUND_FEATURE, type ClaimRules, type ClaimsRefundExtra, type ClaimsRulesExtra } from '../../../shared/books-claims';
 import { FILEBOX_FEATURE } from '../../../shared/books-filebox';
 import { claimDepartmentOptions, defaultDepartment } from './claims/claimDepartment';
+import { clearClaimsHandoff, readClaimsHandoff } from './claims/claimsHandoff';
 import { ClaimOnBehalfForm } from './claims/ClaimOnBehalfForm';
 import { ClaimPayBack } from './claims/ClaimPayBack';
 import { ClaimReceiptPicker } from './claims/ClaimReceiptPicker';
@@ -17,6 +18,8 @@ import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receip
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
 // 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
 // claim (the account, then 承認: the spending goes into the books), and pays back several together (返金済みにする).
+// 2026-12-20 (記帳テスト B-4): [代わりに登録] says what it is for under its name (a receipt handed over, paid back on the
+// spot too); 現金（金庫） opens it with その場で返金した chosen (claims/claimsHandoff.ts).
 
 // While the refund part is on (担当 A, 2026-12-03), the answers carry the claimants' refund accounts (refunds).
 // 立替の確認の決まり (2026-12-20): the days from the day paid and the words for a claim without a receipt (rules).
@@ -29,7 +32,8 @@ type Pane =
   | { kind: 'new' }
   | { kind: 'edit'; claim: ClaimView }
   | { kind: 'refund' }
-  | { kind: 'onBehalf' }
+  /** spot: その場で返金した chosen at first (opened from 現金（金庫）). */
+  | { kind: 'onBehalf'; spot?: boolean }
   | { kind: 'refundFor'; member: { id: string; name: string }; from: string | null };
 
 const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', spot: 'その場で返金・未承認', mine: '自分の申請' };
@@ -38,7 +42,10 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   const [tab, setTab] = useState<Tab>(me.canView ? 'submitted' : 'mine');
   /** 返金先と総合振込 (担当 A): shown only while 会計の設定 switches it on. */
   const refundOn = me.features?.[CLAIMS_REFUND_FEATURE] === true;
-  const [pane, setPane] = useState<Pane>({ kind: 'none' });
+  // 現金（金庫） may have asked for 代わりに登録 (read once: cleared after the first paint).
+  const [handed] = useState(readClaimsHandoff);
+  useEffect(() => clearClaimsHandoff(), []);
+  const [pane, setPane] = useState<Pane>(() => (handed.onBehalf && me.canEdit ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
   // [返金先] pressed while a claim is being written (2026-12-12): the form's own 返金先 opens, so what was typed stays.
   const [refundAsk, setRefundAsk] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -231,7 +238,9 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         <>
           {back}
           <ClaimOnBehalfForm
+            key={pane.spot ? 'spot' : 'plain'}
             files={[]}
+            initialSpot={pane.spot}
             withFilebox={me.features?.[FILEBOX_FEATURE] === true}
             onCancel={() => setPane({ kind: 'none' })}
             onSaved={(claim, problem) => {
@@ -332,8 +341,9 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
             立替精算を申請する
           </button>
           {me.canEdit && (
-            <button type="button" className="secondary" onClick={() => open({ kind: 'onBehalf' })} data-testid="claim-onbehalf">
+            <button type="button" className="secondary claim-onbehalf-open" onClick={() => open({ kind: 'onBehalf' })} data-testid="claim-onbehalf">
               代わりに登録
+              <span className="claim-onbehalf-sub">手渡しのレシート・その場で返金も</span>
             </button>
           )}
           {refundOn && (

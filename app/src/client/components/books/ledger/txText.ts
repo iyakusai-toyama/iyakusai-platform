@@ -1,5 +1,5 @@
-import { yen } from '../../../../shared/books';
-import type { TxView } from '../../../../shared/books-ledger-tx';
+import { yen } from '../../../../shared/books.js';
+import type { TxView } from '../../../../shared/books-ledger-tx.js';
 
 // How a transaction of the single-entry book reads on the screens (版 '2', 担当 P1-4): its amount with the way the
 // money went, and its accounts and 科目 (a 移動 from → to, a 付け替え from → to). No 借方・貸方.
@@ -46,4 +46,24 @@ export function rowInOut(t: Pick<TxView, 'kind' | 'amountYen' | 'accountId' | 't
   if (t.kind === 'income') return { inYen: t.amountYen, outYen: null };
   if (t.kind === 'expense') return { inYen: null, outYen: t.amountYen };
   return { inYen: null, outYen: null };
+}
+
+/** A day as the badges say it: 1/15 (the whole day is beside the badge, on the row and in the opened one). */
+const shortDay = (day: string) => {
+  const [, m, d] = day.split('-');
+  return `${Number(m)}/${Number(d)}`;
+};
+
+/**
+ * The badge of a transaction whose money moves after today (2026-12-20, 記帳テスト B-6): 「未払・1/15 に払う予定」 and
+ * 「未収・1/15 に入る予定」 for those 未収・未払 counts today, 「1/15 に払う予定」「1/15 に入る予定」「1/15 に移す予定」 for those
+ * only to come (the server decides which: TxUpcoming). Null for the rest.
+ */
+export function upcomingText(t: Pick<TxView, 'kind' | 'date' | 'upcoming'>): string | null {
+  if (!t.upcoming || t.kind === 'reclass') return null;
+  const day = shortDay(t.date);
+  const when = t.kind === 'expense' ? `${day} に払う予定` : t.kind === 'income' ? `${day} に入る予定` : `${day} に移す予定`;
+  if (t.upcoming === 'open' && t.kind === 'expense') return `未払・${when}`;
+  if (t.upcoming === 'open' && t.kind === 'income') return `未収・${when}`;
+  return when;
 }

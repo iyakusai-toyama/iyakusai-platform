@@ -10,7 +10,7 @@ import { TxForm } from './TxForm';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxPane } from './TxPane';
 import { flowLine, txAmount } from './txText';
-import { TxTable } from './TxTable';
+import { TxTable, UpcomingBadge } from './TxTable';
 import type { BooksSection } from '../booksSections';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { saveText, txCsv } from './txCsv';
@@ -27,6 +27,9 @@ import './tx.css';
 // amount at least under ほかの条件. レポート's names open it narrowed to their account or 科目 (ledgerHandoff.ts, R7).
 // 2026-12-20 (記帳テスト N9・H3): a period of 日付 (from・to) under ほかの条件, the totals of the period; the table takes the
 // layout that fits the list's width (full → compact → the cards), so it never runs past its box.
+// 2026-12-20 (記帳テスト B-6・C-5): a transaction whose money moves after today says so (「未払・1/15 に払う予定」, the
+// server's day), and ほかの条件 narrows to those (まだ払っていない・入っていない) and to those without a 部局; 部局ごとの収支
+// of レポート opens the list narrowed to a 部局 (ledgerHandoff.ts).
 
 /** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
 type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
@@ -44,9 +47,14 @@ interface Filters {
   /** 日付 (the day the money moved) from and to, YYYY-MM-DD or empty. */
   from: string;
   to: string;
+  /** Only those whose money moves after today (日付が明日以降: 未払・未収 and what is only to come). */
+  upcoming: boolean;
 }
 
-const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '', from: '', to: '' };
+const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '', from: '', to: '', upcoming: false };
+
+/** The 部局 filter's choice of those without a 部局 (no 部局 is named so: the writes trim the spaces around a 部局). */
+const NO_DEPARTMENT = ' 部局なし';
 
 /** The list as a table with 口座 and 科目 as columns, as a table with them under 摘要, or as the cards (a phone's). */
 type Layout = 'full' | 'compact' | 'cards';
@@ -115,10 +123,15 @@ export function TxSection({
   // レポート may have asked for an account or a 科目 (read once: cleared after the first paint).
   const [handed] = useState(readLedgerFilter);
   useEffect(() => clearLedgerFilter(), []);
-  const [filters, setFilters] = useState<Filters>(() => ({ ...NO_FILTERS, accountId: handed.accountId ?? '', categoryId: handed.categoryId ?? '' }));
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...NO_FILTERS,
+    accountId: handed.accountId ?? '',
+    categoryId: handed.categoryId ?? '',
+    department: handed.noDepartment ? NO_DEPARTMENT : (handed.department ?? ''),
+  }));
   const [minTyped, setMinTyped] = useState('');
   // The other conditions are folded (the list first); the button says how many are set (open when one came set).
-  const [more, setMore] = useState(handed.categoryId !== undefined);
+  const [more, setMore] = useState(handed.categoryId !== undefined || handed.department !== undefined || handed.noDepartment === true);
   const wide = useWide();
   const [pane, setPane] = useState<Pane>(() => (handed.openNew && me.canEdit ? { kind: 'new' } : { kind: 'none' }));
   const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
@@ -141,13 +154,15 @@ export function TxSection({
       if (filters.kind) p.set('kind', filters.kind);
       if (filters.accountId) p.set('accountId', filters.accountId);
       if (filters.categoryId) p.set('categoryId', filters.categoryId);
-      if (filters.department) p.set('department', filters.department);
+      if (filters.department === NO_DEPARTMENT) p.set('noDepartment', '1');
+      else if (filters.department) p.set('department', filters.department);
       if (filters.source) p.set('source', filters.source);
       if (filters.voided) p.set('voided', '1');
       if (filters.receipts) p.set('receipts', filters.receipts);
       if (filters.minYen) p.set('minYen', filters.minYen);
       if (filters.from) p.set('from', filters.from);
       if (filters.to) p.set('to', filters.to);
+      if (filters.upcoming) p.set('upcoming', '1');
       return api<TxListResponse>('GET', `/api/books/ledger/tx?${p.toString()}`, undefined, signal);
     },
     [year, q, filters, refresh],
@@ -194,9 +209,10 @@ export function TxSection({
   const moneyAccounts = accounts.filter((a) => a.money);
   const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isSuspenseAccount(a)));
   const period = filters.from !== '' || filters.to !== '';
-  const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0) + (period ? 1 : 0);
+  const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0) + (period ? 1 : 0) + (filters.upcoming ? 1 : 0);
   const filtered = q !== '' || otherCount > 0 || filters.kind !== '' || filters.accountId !== '';
-  const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])];
+  // The one handed over by レポート stays a choice even when no transaction of the year has it (its figures may be all 未払).
+  const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? []), ...(filters.department && filters.department !== NO_DEPARTMENT ? [filters.department] : [])])];
   const clear = () => {
     setTyped('');
     setQ('');
@@ -224,6 +240,7 @@ export function TxSection({
           <span>{t.number}</span>
           <span className={t.source === 'manual' ? undefined : 'pay-badge'}>{t.sourceLabel}</span>
           {t.voided && <span className="pay-badge short">取り消し</span>}
+          <UpcomingBadge t={t} />
           {(t.receiptCount ?? 0) > 0 && <span>領収書 {t.receiptCount}</span>}
           {/* On a PC the list falls back to these cards when it is narrow: the balance the table would show stays (a phone's card is as it was). */}
           {wide && t.balanceYen !== undefined && <span>残高 {yen(t.balanceYen)}</span>}
@@ -412,6 +429,7 @@ export function TxSection({
                     {d}
                   </option>
                 ))}
+                <option value={NO_DEPARTMENT}>（部局なし）</option>
               </select>
             </label>
             <label className="books-inline-field">
@@ -446,6 +464,10 @@ export function TxSection({
             <label className="books-inline-field">
               金額（この額以上）
               <input type="text" inputMode="numeric" value={minTyped} maxLength={14} onChange={(e) => setMinTyped(e.target.value)} data-testid="ledger-tx-min" />
+            </label>
+            <label className="ledger-tx-check">
+              <input type="checkbox" checked={filters.upcoming} onChange={(e) => set('upcoming', e.target.checked)} data-testid="ledger-tx-upcoming-only" />
+              まだ払っていない・入っていない（日付が明日以降）
             </label>
             <label className="ledger-tx-check">
               <input type="checkbox" checked={filters.voided} onChange={(e) => set('voided', e.target.checked)} data-testid="ledger-tx-voided" />

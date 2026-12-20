@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { yen } from '../../../../shared/books';
 import type { TxListResponse, TxView } from '../../../../shared/books-ledger-tx';
-import { accountsLine, categoriesLine, flowLine, rowInOut } from './txText';
+import { accountsLine, categoriesLine, flowLine, rowInOut, upcomingText } from './txText';
 
 // 帳簿 on a wide screen (2026-12-11, R4・委員長の決定 Q2「PCは表、スマホはカード」): one row a transaction, the columns of
 // freee's 取引の一覧 and of the bank's book — 日付・番号・区分・口座・科目・相手先・摘要・入金・出金, the balance of the
@@ -13,6 +13,8 @@ import { accountsLine, categoriesLine, flowLine, rowInOut } from './txText';
 // columns (入金・出金, a 移動 or a 付け替え says so in their place) — and 相手先 and 摘要 share one column. The section
 // picks the layout that fits the list's width (TxSection.tsx): `full` with 口座 and 科目 as columns, `compact` (a row
 // open, or a narrow window) with them under 摘要, else the cards.
+// 2026-12-20 (記帳テスト B-6): a transaction whose money moves after today carries a badge (UpcomingBadge) with the other
+// badges under 摘要: 「未払・1/15 に払う予定」 was not told apart from one paid.
 
 type SortKey = 'date' | 'in' | 'out';
 interface Sort {
@@ -103,6 +105,17 @@ export function TxTable({ data, openId, compact, onOpen }: { data: TxListRespons
   );
 }
 
+/** 「未払・1/15 に払う予定」 (amber: 未収・未払 counts it today) or 「1/15 に払う予定」; nothing for the rest. */
+export function UpcomingBadge({ t }: { t: TxView }) {
+  const text = upcomingText(t);
+  if (!text) return null;
+  return (
+    <span className={`pay-badge ledger-tx-upcoming ${t.upcoming === 'open' ? 'partial' : ''}`} data-testid="ledger-tx-upcoming" data-upcoming={t.upcoming}>
+      {text}
+    </span>
+  );
+}
+
 function Row({ t, inYen, outYen, open, compact, withBalance, onOpen }: { t: TxView; inYen: number | null; outYen: number | null; open: boolean; compact: boolean; withBalance: boolean; onOpen: (id: string) => void }) {
   const transfer = inYen === null && outYen === null;
   const receipts = t.receiptCount ?? 0;
@@ -127,6 +140,7 @@ function Row({ t, inYen, outYen, open, compact, withBalance, onOpen }: { t: TxVi
         {t.memo && <span className="ledger-tx-memo-line">{t.memo}</span>}
         {compact && <span className="ledger-rep-sub">{flowLine(t)}</span>}
         {t.department && <span className="ledger-rep-sub">{t.department}</span>}
+        <UpcomingBadge t={t} />
         {t.source !== 'manual' && <span className="pay-badge">{t.sourceLabel}</span>}
         {t.voided && <span className="pay-badge short">取り消し</span>}
       </td>

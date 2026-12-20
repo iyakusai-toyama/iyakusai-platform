@@ -152,8 +152,14 @@ function Form({
           {error.message}
         </p>
       )}
+      {/* Said again by the button (2026-12-20, 記帳テスト B-3): the rule at the top was read after the account was typed. */}
+      {member && (
+        <p className="hint" id="refund-for-save-note" data-testid="refund-for-save-note">
+          登録すると、あなたは{member.name}さんへの返金をしません（ほかの「会計の確定」の人がします）。
+        </p>
+      )}
       <div className="actions">
-        <button type="submit" disabled={busy} data-testid="refund-submit">
+        <button type="submit" disabled={busy} aria-describedby={member ? 'refund-for-save-note' : undefined} data-testid="refund-submit">
           {busy ? '保存中…' : member ? '代わりに登録する' : '保存する'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>

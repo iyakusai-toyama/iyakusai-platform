@@ -60,7 +60,16 @@ export interface TxView {
   editElsewhere: string | null;
   /** 科目を直す: whatever made it (not a 移動, which has no 科目; not a withdrawn one). */
   recategorizable: boolean;
+  /** Its money moves after today (2026-12-20, 記帳テスト B-6: TxUpcoming); absent when it has moved, or never does. */
+  upcoming?: TxUpcoming;
 }
+
+/**
+ * A transaction whose 日付 is after today (Japan): 'open' when 未収・未払 counts it today (it arose by today — 未払・
+ * 未収 on the list), 'planned' when its money is only to come (it arises later too, it is of 預り金・仮受金・仮払金, or
+ * it is a 移動). A 付け替え moves no money and a withdrawn one nothing: they have none.
+ */
+export type TxUpcoming = 'open' | 'planned';
 
 export interface TxListResponse {
   fiscalYear: number;
@@ -78,6 +87,8 @@ export interface TxListResponse {
   totals: { inYen: number; outYen: number; leftOut: number };
   /** The account the list is narrowed to (its balance on each row), or null. */
   accountId: string | null;
+  /** Today in Japan (the server's day: `upcoming` of each row is of it). */
+  today: string;
 }
 
 /** A field changed by one revision, as the screen reads it (口座・科目 by title, amounts in yen). */

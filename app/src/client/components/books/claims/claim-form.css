@@ -34,3 +34,8 @@
 .pay-form label.claim-spot-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; }
 .pay-form label.claim-spot-toggle input { width: 20px; height: 20px; flex: none; }
 .pay-form .claim-spot .status, .pay-form .claim-spot .hint { margin: 0; }
+
+/* [代わりに登録] says what it is for under its name (2026-12-20, 記帳テスト B-4): a receipt handed over, paid back on the
+   spot too. Two lines in the head's row of buttons. */
+button.claim-onbehalf-open { flex-direction: column; gap: 0; line-height: 1.25; }
+.claim-onbehalf-sub { font-size: 12px; font-weight: 400; }

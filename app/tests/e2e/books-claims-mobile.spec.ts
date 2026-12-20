@@ -8,6 +8,8 @@ import { expect, loginAs, openBooksSection, openTab, resetSample, test } from '.
 // 記帳テストの直し (2026-12-20): the line says what to do and why (U4); a refused field comes into view with the keyboard on
 // it and the button says so, 今は登録しない takes away the line about 返金先, and the claim sent is said where it is seen
 // (U4); 会計課 saves a member's 返金先 for them, who sees it, and the transfer file and 返金した口座 (K2・N6).
+// 再試験の直し (2026-12-20, B-3): the rule is said again by the button that saves it, and 返金待ち says first in one line
+// whose claims the person may mark paid back.
 
 test.use({ server: 'ledger' });
 
@@ -302,6 +304,8 @@ test.describe('on a computer', () => {
     await expect(form.getByRole('heading', { level: 2 })).toHaveText('委員Dさんの返金先を代わりに登録');
     await expect(form.getByTestId('refund-for-rule')).toContainText('委員Dさんへの返金（返金済みにする・総合振込のファイル）は、ほかの「会計の確定」の人がします');
     await expect(form.getByTestId('refund-code-hint')).toContainText('分からなければ空のまま保存できます');
+    await expect(form.getByTestId('refund-for-save-note')).toHaveText('登録すると、あなたは委員Dさんへの返金をしません（ほかの「会計の確定」の人がします）。');
+    await expect(form.getByTestId('refund-submit')).toHaveAttribute('aria-describedby', 'refund-for-save-note');
     await form.getByTestId('refund-method-transfer').check();
     await form.getByTestId('refund-bank-code').fill('');
     await form.getByTestId('refund-bank-name').fill('合成銀行');
@@ -320,6 +324,7 @@ test.describe('on a computer', () => {
     await expect(group.locator('.books-owed-head')).toContainText('あなたが返金先を代わりに登録したので、ほかの「会計の確定」の権限がある人が返金済みにします');
     await expect(page.getByRole('checkbox', { name: `${claim.number} ${purpose}` })).toBeDisabled();
     await expect(group.getByTestId('payback-refund-for')).toHaveText('返金先を代わりに変更');
+    await expect(page.getByTestId('payback-reach')).toContainText('あなたが返金先を代わりに登録した人の分は、ほかの「会計の確定」の人が返金済みにします。');
 
     // 委員D is told on their own 返金先, and enters the codes.
     await loginAs(page, 'u-noaccess-d');

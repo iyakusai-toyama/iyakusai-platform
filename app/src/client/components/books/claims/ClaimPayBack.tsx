@@ -4,6 +4,7 @@ import type { RefundSummary } from '../../../../shared/books-claims';
 import type { ApiError } from '../../../../shared/api';
 import { api, ApiFailure, toFailure } from '../../../api';
 import { failureOf, todayInJapan } from '../common';
+import { payBackBlocked, payBackReachText } from './payBackReach';
 import { refundText } from './RefundAccount';
 import './claims-refund.css';
 
@@ -21,6 +22,8 @@ import './claims-refund.css';
 //   代わりに登録した): they are left out of it, not refused all at once.
 // - A member without an account (or without its codes) has 返金先を代わりに登録 (会計の確定, refund-routes.ts); a member
 //   whose account the person asking saved is paid back by another member (not chosen here, the server refuses too).
+// - Above the list (2026-12-20, 記帳テスト B-3), one line of how many members' claims the person may mark paid back and
+//   who pays back the rest (payBackReach.ts): it was found out after pressing.
 
 export interface PayBackData {
   approved: ClaimView[] | null;
@@ -115,6 +118,7 @@ export function ClaimPayBack({
     for (const c of approved) groups.set(c.claimantId, [...(groups.get(c.claimantId) ?? []), c]);
     return [...groups.values()].sort((a, b) => a[0]!.claimantName.localeCompare(b[0]!.claimantName, 'ja'));
   }, [approved]);
+  const reach = payBackReachText(byClaimant.map((g) => ({ claims: g.length, blocked: payBackBlocked(g[0]!, refunds?.[g[0]!.claimantId]) })));
 
   if (approved.length === 0) {
     return (
@@ -178,6 +182,11 @@ export function ClaimPayBack({
 
   return (
     <>
+      {reach && (
+        <p className="status info books-payback-reach" data-testid="payback-reach">
+          {reach}
+        </p>
+      )}
       {byClaimant.map((group) => {
         const ids = group.map((c) => c.id);
         const all = ids.every((id) => picked.has(id));
@@ -185,9 +194,10 @@ export function ClaimPayBack({
         const refund = refunds?.[first.claimantId];
         // One's own claims, and those of a member whose 返金先 one saved for them, are paid back by another member
         // (the server refuses them): shown, not chosen.
-        const own = first.mine;
-        const proxied = !own && refund?.setByYou === true;
-        const blocked = own || proxied;
+        const why = payBackBlocked(first, refund);
+        const own = why === 'own';
+        const proxied = why === 'proxied';
+        const blocked = why !== null;
         // No account to transfer to yet (or no codes): 会計の確定 may save it for the member.
         const needsAccount = refunds && !own && (!refund?.method || refund.unreadable || (refund.method === 'transfer' && (!refund.registered || refund.codesMissing)));
         return (
