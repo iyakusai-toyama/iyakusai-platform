@@ -1,10 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { yen, type AccountView } from '../../../../shared/books';
-import { isHeldAccount, isSuspenseAccount, LEDGER_LIMITS, reclassSide } from '../../../../shared/books-ledger';
+import { isHeldAccount, isSuspenseAccount, LEDGER_LIMITS, reclassSide, type TxSource } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxRevisionView, TxView } from '../../../../shared/books-ledger-tx';
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import type { BooksSection } from '../booksSections';
 import { Facts, failureOf, Receipts } from '../common';
 import { accountsLine, categoriesLine, txAmount } from './txText';
 
@@ -14,8 +15,27 @@ import { accountsLine, categoriesLine, txAmount } from './txText';
 // buttons shown but not pressable. 科目を直す is for any transaction but a 移動. Every change asks for its reason.
 // 複製 (2026-12-11, R5) opens a new entry with its kind, amount, accounts, 科目, 相手先, 摘要 and 部局 (today's date,
 // no receipts), for any transaction, a withdrawn one too.
+// 2026-12-20 (記帳テスト U3): the note of a transaction of another screen links to that screen (when this person has
+// it), and an empty reason is asked for by the field before anything is sent.
 
 type Asking = null | 'void' | 'restore' | 'recategorize';
+
+/** The 会計 screens where a transaction of another screen is changed or withdrawn (the server's editElsewhere names them). */
+const CHANGED_ON: Partial<Record<TxSource, { key: BooksSection; label: string }[]>> = {
+  statement: [{ key: 'statements', label: '銀行明細を開く' }],
+  payments: [
+    { key: 'deposits', label: '未記帳の入金（移行回収）を開く' },
+    { key: 'payments', label: '請求管理を開く' },
+  ],
+  claim: [{ key: 'claims', label: '立替精算を開く' }],
+  cash: [{ key: 'cash', label: '現金（金庫）を開く' }],
+};
+
+const REASON_ASKED: Record<'void' | 'restore' | 'recategorize', string> = {
+  void: '取り消す理由を書いてください。',
+  restore: '取り消しを戻す理由を書いてください。',
+  recategorize: '科目を変更する理由を書いてください。',
+};
 
 export function TxPane({
   id,
@@ -24,6 +44,8 @@ export function TxPane({
   onChanged,
   onEdit,
   onDuplicate,
+  sections,
+  onSection,
 }: {
   id: string;
   accounts: AccountView[];
@@ -32,6 +54,9 @@ export function TxPane({
   onEdit: (detail: TxDetailResponse) => void;
   /** 複製: a new entry from this one (absent: no such button). */
   onDuplicate?: (tx: TxView) => void;
+  /** The 会計 screens this person has, and the way to one (the links of a transaction of another screen). */
+  sections?: readonly { key: BooksSection }[];
+  onSection?: (section: BooksSection) => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
@@ -54,6 +79,11 @@ export function TxPane({
   };
   const act = async (path: 'void' | 'restore' | 'recategorize', body: Record<string, unknown>, done: string) => {
     if (busy) return;
+    // The button can be pressed with the field empty: it says why nothing happened, at the field (not a disabled button).
+    if (reason.trim() === '') {
+      setError({ message: REASON_ASKED[path], field: 'reason' });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -138,6 +168,7 @@ export function TxPane({
   );
   const linkedNote = data.link ? '明細の行と結び付いているため、取り消せません。先に明細との結び付けを解除してください。' : null;
   const blockedNote = t.editableHere ? null : t.editElsewhere;
+  const elsewhere = blockedNote && onSection ? (CHANGED_ON[t.source] ?? []).filter((s) => sections?.some((x) => x.key === s.key)) : [];
   const closed = data.closedThrough && (t.date <= data.closedThrough || t.accrualDate <= data.closedThrough) ? data.closedThrough : null;
 
   const actions = () => {
@@ -276,6 +307,21 @@ export function TxPane({
           {blockedNote && (
             <p className="hint" id="tx-blocked">
               {blockedNote}
+              {elsewhere.map((s) => (
+                <a
+                  key={s.key}
+                  className="ledger-tx-elsewhere"
+                  href={`#/books/${s.key}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onSection!(s.key);
+                  }}
+                  data-testid={`tx-elsewhere-${s.key}`}
+                >
+                  {s.label}
+                </a>
+              ))}
             </p>
           )}
           {!blockedNote && linkedNote && !t.voided && (

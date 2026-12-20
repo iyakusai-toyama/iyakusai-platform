@@ -7,6 +7,7 @@ import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf, yearChoices, y
 import { DepositPane } from './DepositPane';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoicePane } from './InvoicePane';
+import { clearInvoiceHandoff, readInvoiceHandoff } from './invoiceHandoff';
 import type { IntegratedBooksOptions } from './InvoiceSettleIntegrated';
 import { StatementImport } from './StatementImport';
 import './payments.css';
@@ -68,7 +69,12 @@ export function AccountingView({
   const year = tabYear ?? ownYear;
   const setYear = (next: number) => (onYear ? onYear(next) : setOwnYear(next));
   const [tab, setTab] = useState<Tab>('unpaid');
-  const [pane, setPane] = useState<Pane>({ kind: 'none' });
+  // 未収・未払 may have asked for an invoice (invoiceHandoff.ts, read once: cleared after the first paint).
+  const [pane, setPane] = useState<Pane>(() => {
+    const id = readInvoiceHandoff();
+    return id ? { kind: 'invoice', id } : { kind: 'none' };
+  });
+  useEffect(() => clearInvoiceHandoff(), []);
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);

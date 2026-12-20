@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import { isSuspenseAccount, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type TxKind, type TxSource } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxListResponse, TxView } from '../../../../shared/books-ledger-tx';
@@ -11,6 +11,7 @@ import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxPane } from './TxPane';
 import { flowLine, txAmount } from './txText';
 import { TxTable } from './TxTable';
+import type { BooksSection } from '../booksSections';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { saveText, txCsv } from './txCsv';
 import { clearLedgerFilter, readLedgerFilter } from './ledgerHandoff';
@@ -24,6 +25,8 @@ import './tx.css';
 // 2026-12-11 (R4・R9・委員長の決定 Q2): on a wide screen the list is a table (TxTable.tsx) over the whole width until a row is
 // opened, with the totals of what is listed and a CSV file of it; a phone keeps the cards. 証憑 (with or without) and an
 // amount at least under ほかの条件. レポート's names open it narrowed to their account or 科目 (ledgerHandoff.ts, R7).
+// 2026-12-20 (記帳テスト N9・H3): a period of 日付 (from・to) under ほかの条件, the totals of the period; the table takes the
+// layout that fits the list's width (full → compact → the cards), so it never runs past its box.
 
 /** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
 type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
@@ -38,9 +41,45 @@ interface Filters {
   receipts: '' | 'with' | 'without';
   /** Yen, as applied (digits only, or empty). */
   minYen: string;
+  /** 日付 (the day the money moved) from and to, YYYY-MM-DD or empty. */
+  from: string;
+  to: string;
 }
 
-const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '' };
+const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '', from: '', to: '' };
+
+/** The list as a table with 口座 and 科目 as columns, as a table with them under 摘要, or as the cards (a phone's). */
+type Layout = 'full' | 'compact' | 'cards';
+
+/**
+ * The widest layout whose table does not run past the list's box (2026-12-20, H3). Started again from the widest one the
+ * pane allows (`full` while nothing is open) whenever the width, the list or the pane changes, then narrowed before the
+ * paint while the table is wider than its box (layout effects: the wider one is never shown).
+ */
+function useFittingLayout(widest: Layout, data: TxListResponse | null) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // The list's outer width (its own scroll bar inside it does not change it: no back and forth as the layout changes).
+  const [width, setWidth] = useState(0);
+  const listed = data !== null;
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const measure = () => setWidth(Math.round(el.getBoundingClientRect().width));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el, { box: 'border-box' });
+    return () => ro.disconnect();
+  }, [listed]);
+  const [fit, setFit] = useState<{ widest: Layout; width: number; data: TxListResponse | null; layout: Layout }>({ widest, width, data, layout: widest });
+  const layout = fit.widest === widest && fit.width === width && fit.data === data ? fit.layout : widest;
+  useLayoutEffect(() => {
+    const box = listRef.current?.querySelector('.ledger-tx-scroll');
+    const next: Layout = box && box.scrollWidth > box.clientWidth ? (layout === 'full' ? 'compact' : 'cards') : layout;
+    if (fit.widest !== widest || fit.width !== width || fit.data !== data || fit.layout !== next) setFit({ widest, width, data, layout: next });
+  }, [fit, layout, widest, width, data]);
+  return [listRef, layout] as const;
+}
 
 const WIDE = '(min-width: 901px)';
 /** Whether the screen is wide enough for the table (the cards below, as the rest of the app's lists at 900px). */
@@ -56,7 +95,21 @@ function useWide(): boolean {
   return wide;
 }
 
-export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
+export function TxSection({
+  me,
+  year,
+  onChanged,
+  sections,
+  onSection,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  onChanged: () => void;
+  /** The 会計 screens this person has, and the way to one (an opened transaction of another screen links to it). */
+  sections?: readonly { key: BooksSection }[];
+  onSection?: (section: BooksSection) => void;
+}) {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   // レポート may have asked for an account or a 科目 (read once: cleared after the first paint).
@@ -93,6 +146,8 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
       if (filters.voided) p.set('voided', '1');
       if (filters.receipts) p.set('receipts', filters.receipts);
       if (filters.minYen) p.set('minYen', filters.minYen);
+      if (filters.from) p.set('from', filters.from);
+      if (filters.to) p.set('to', filters.to);
       return api<TxListResponse>('GET', `/api/books/ledger/tx?${p.toString()}`, undefined, signal);
     },
     [year, q, filters, refresh],
@@ -115,6 +170,15 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
     setPane(next);
   };
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => setFilters((f) => ({ ...f, [key]: value }));
+  /** A day of the period: the other one follows when they would cross (the period stays in order, as 仕訳帳's does). */
+  const setDay = (which: 'from' | 'to', value: string) => {
+    if (value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+    setFilters((f) => {
+      const next = { ...f, [which]: value };
+      if (next.from && next.to && next.from > next.to) next[which === 'from' ? 'to' : 'from'] = value;
+      return next;
+    });
+  };
   const detailRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = detailRef.current;
@@ -125,9 +189,12 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
   }, [pane]);
 
   const data = list.data;
+  const [listRef, fitted] = useFittingLayout(pane.kind === 'none' ? 'full' : 'compact', data ?? null);
+  const layout: Layout = wide ? fitted : 'cards';
   const moneyAccounts = accounts.filter((a) => a.money);
   const categories = accounts.filter((a) => !a.money && (a.kind === 'income' || a.kind === 'expense' || isSuspenseAccount(a)));
-  const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0);
+  const period = filters.from !== '' || filters.to !== '';
+  const otherCount = [filters.categoryId, filters.department, filters.source, filters.receipts, filters.minYen].filter(Boolean).length + (filters.voided ? 1 : 0) + (period ? 1 : 0);
   const filtered = q !== '' || otherCount > 0 || filters.kind !== '' || filters.accountId !== '';
   const departments = [...new Set([...departmentChoices(), ...(data?.departments ?? [])])];
   const clear = () => {
@@ -137,7 +204,8 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
     setFilters(NO_FILTERS);
   };
   const saveCsv = () => {
-    if (data) saveText(`帳簿_${data.fiscalYear}年度${filtered ? '_絞り込み' : ''}.csv`, txCsv(data));
+    const days = period ? `_${filters.from || '年度の初め'}から${filters.to || '年度の終わり'}まで` : '';
+    if (data) saveText(`帳簿_${data.fiscalYear}年度${days}${filtered ? '_絞り込み' : ''}.csv`, txCsv(data));
   };
 
   const row = (t: TxView) => (
@@ -157,6 +225,8 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
           <span className={t.source === 'manual' ? undefined : 'pay-badge'}>{t.sourceLabel}</span>
           {t.voided && <span className="pay-badge short">取り消し</span>}
           {(t.receiptCount ?? 0) > 0 && <span>領収書 {t.receiptCount}</span>}
+          {/* On a PC the list falls back to these cards when it is narrow: the balance the table would show stays (a phone's card is as it was). */}
+          {wide && t.balanceYen !== undefined && <span>残高 {yen(t.balanceYen)}</span>}
         </span>
       </button>
     </li>
@@ -231,6 +301,8 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
           }}
           onEdit={(d) => open({ kind: 'edit', detail: d })}
           onDuplicate={me.canEdit ? (tx) => open({ kind: 'new', from: tx }) : undefined}
+          sections={sections}
+          onSection={onSection}
         />
       </>
     );
@@ -361,6 +433,16 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
                 <option value="without">なし</option>
               </select>
             </label>
+            <div className="ledger-tx-period" role="group" aria-label="期間（日付＝お金が動いた日）">
+              <label className="books-inline-field">
+                日付（この日から）
+                <input type="date" value={filters.from} onChange={(e) => setDay('from', e.target.value)} data-testid="ledger-tx-from" />
+              </label>
+              <label className="books-inline-field">
+                日付（この日まで）
+                <input type="date" value={filters.to} onChange={(e) => setDay('to', e.target.value)} data-testid="ledger-tx-to" />
+              </label>
+            </div>
             <label className="books-inline-field">
               金額（この額以上）
               <input type="text" inputMode="numeric" value={minTyped} maxLength={14} onChange={(e) => setMinTyped(e.target.value)} data-testid="ledger-tx-min" />
@@ -377,11 +459,11 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
       </div>
       {data && (
         <div className={`pay-body ${pane.kind !== 'none' ? 'has-detail' : ''} ${wide ? 'ledger-tx-tabled' : ''} ${pane.kind === 'new' || pane.kind === 'edit' ? 'ledger-tx-forming' : ''}`}>
-          <div className="pay-list">
+          <div className="pay-list" ref={listRef}>
             <div className="ledger-tx-sum">
               <p className="hint" data-testid="ledger-tx-total">
                 {data.total} 件{filtered ? '（条件で絞っています）' : ''}
-                {!wide && data.total > 0 && `・入金 ${yen(data.totals.inYen)}・出金 ${yen(data.totals.outYen)}`}
+                {layout === 'cards' && data.total > 0 && `・入金 ${yen(data.totals.inYen)}・出金 ${yen(data.totals.outYen)}`}
               </p>
               {filtered && (
                 <button type="button" className="link-button ledger-tx-clear" onClick={clear} data-testid="ledger-tx-clear">
@@ -394,8 +476,13 @@ export function TxSection({ me, year, onChanged }: { me: BooksMe; year: number; 
                 </button>
               )}
             </div>
-            {data.txs.length > 0 && wide ? (
-              <TxTable data={data} openId={pane.kind === 'tx' ? pane.id : pane.kind === 'edit' ? pane.detail.tx.id : null} compact={pane.kind !== 'none'} onOpen={(id) => open({ kind: 'tx', id })} />
+            {period && (
+              <p className="ledger-rep-note ledger-tx-period-note" data-testid="ledger-tx-period-note">
+                {`${filters.from || '年度の初め'}から${filters.to || '年度の終わり'}までの日付（お金が動いた日）で絞っています。合計もこの期間の分です。発生日で数えた月ごとの収支は「分析・レポート」の「予算と実績」にあります。`}
+              </p>
+            )}
+            {data.txs.length > 0 && layout !== 'cards' ? (
+              <TxTable data={data} openId={pane.kind === 'tx' ? pane.id : pane.kind === 'edit' ? pane.detail.tx.id : null} compact={layout === 'compact'} onOpen={(id) => open({ kind: 'tx', id })} />
             ) : data.txs.length > 0 ? (
               <ul className="rows-list pay-rows" aria-label="取引">
                 {data.txs.map(row)}

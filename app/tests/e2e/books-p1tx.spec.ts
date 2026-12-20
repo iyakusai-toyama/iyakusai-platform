@@ -94,7 +94,10 @@ test('the table (2026-12-11): the whole width, totals, one account\'s balance, r
   await expect(table).toBeVisible();
   // Nothing at the right until a row is opened.
   await expect(page.getByText('一覧から選ぶと、取引の中身と変更した記録を見られます。')).toHaveCount(0);
-  await expect(table.getByRole('columnheader', { name: '番号' })).toBeVisible();
+  // 口座 and 科目 have columns of their own; the number is under the date (2026-12-20, H3: no columns of 番号 and 区分).
+  await expect(table.getByRole('columnheader', { name: '口座' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: '番号' })).toHaveCount(0);
+  await expect(page.getByTestId('ledger-tx-row').first().locator('.ledger-tx-date')).toContainText(/T-\d{4}-\d{6}/);
   await expect(table.getByRole('columnheader', { name: '残高' })).toHaveCount(0);
   await expect(page.getByTestId('ledger-tx-totals')).toContainText('合計（');
   // A 移動 without an account chosen is in neither column.
@@ -136,11 +139,11 @@ test('the table (2026-12-11): the whole width, totals, one account\'s balance, r
   expect(text.startsWith('\ufeff"日付","発生日","番号","区分"')).toBe(true);
   expect(text).toContain('"ポスター印刷"');
 
-  // A row opens the transaction at the right; the table keeps its rows, without 番号 and 区分.
+  // A row opens the transaction at the right; the table keeps its rows, with 口座 and 科目 under 摘要.
   await page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' }).click();
   await expect(page.getByTestId('tx-pane').getByRole('heading', { level: 2 })).toHaveText('ポスター印刷');
   await expect(table).toBeVisible();
-  await expect(table.getByRole('columnheader', { name: '番号' })).toHaveCount(0);
+  await expect(table.getByRole('columnheader', { name: '口座' })).toHaveCount(0);
   await expect(page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' }).getByRole('button')).toHaveAttribute('aria-current', 'true');
 });
 

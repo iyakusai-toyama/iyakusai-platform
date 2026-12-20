@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, yen } from '../../../shared/books.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, BooksValidationError, yen } from '../../../shared/books.js';
 import { isSuspenseAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxKind, type TxSource } from '../../../shared/books-ledger.js';
 import {
   ITEM_OWNER_LABELS,
@@ -36,10 +36,11 @@ const CHANGED_ELSEWHERE: Record<TxSource, string | null> = {
   manual: null,
   migration: null,
   yayoi: null,
-  statement: '明細から作った取引です。修正する・取り消すのは明細の画面です（科目はここで変更できます）。',
-  payments: '入金確認から記帳した取引です。修正する・取り消すのは入金確認の画面です（科目はここで変更できます）。',
+  // The names of the screens as the 会計 tab's menu shows them (2026-12-20, 記帳テスト U3; the pane adds a link to each).
+  statement: '銀行明細から作った取引です。修正する・取り消すのは銀行明細の画面です（科目はここで変更できます）。',
+  payments: '請求の入金から記帳した取引です。取り消すのは「未記帳の入金（移行回収）」の画面、入金の確定を変えるのは請求管理の画面です（科目はここで変更できます）。',
   claim: '立替精算の返金でできた取引です。修正する・取り消すのは立替精算の画面です（科目はここで変更できます）。',
-  cash: '現金出納帳で登録した取引です。修正する・取り消すのは現金出納帳の画面です（科目はここで変更できます）。',
+  cash: '現金（金庫）で登録した取引です。修正する・取り消すのは現金（金庫）の画面です（科目はここで変更できます）。',
   purchase: '購入申請から来た取引です。修正する・取り消すのは購入申請の画面です（科目はここで変更できます）。',
 };
 
@@ -73,6 +74,9 @@ const listQuery = z.strictObject({
   receipts: z.enum(['with', 'without']).optional(),
   /** The smallest amount (yen, 2026-12-11, R9: over 50,000 yen without a receipt). */
   minYen: z.coerce.number().int().min(0).max(BOOKS_LIMITS.amountMax).optional(),
+  /** 日付 (the day the money moved) from and to, both in (2026-12-20, 記帳テスト N9): txList's own from・to. */
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 /**
@@ -238,8 +242,11 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     const b = ctx.books();
     const ofYear = txList(l, { fiscalYear, includeVoided: true });
     const departments = [...new Set(ofYear.map((t) => t.department).filter((d) => d !== ''))].sort(compareDepartments);
-    // 年度・口座・科目・出どころ・取り消し by txList; 区分 and 部局 narrow what it gives (txList has no such filter).
-    let rows = txList(l, { fiscalYear, accountId: q.accountId, categoryId: q.categoryId, source: q.source, includeVoided: q.voided === '1' });
+    ctx.checked(() => {
+      if (q.from && q.to && q.to < q.from) throw new BooksValidationError('to', '期間の終わりの日は、始めの日と同じかあとにしてください。');
+    });
+    // 年度・期間・口座・科目・出どころ・取り消し by txList; 区分 and 部局 narrow what it gives (txList has no such filter).
+    let rows = txList(l, { fiscalYear, from: q.from, to: q.to, accountId: q.accountId, categoryId: q.categoryId, source: q.source, includeVoided: q.voided === '1' });
     if (q.kind) rows = rows.filter((t) => t.kind === q.kind);
     if (q.department) rows = rows.filter((t) => t.department === q.department);
     if (q.minYen !== undefined) rows = rows.filter((t) => t.amountYen >= q.minYen!);

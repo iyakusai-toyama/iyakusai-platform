@@ -1,13 +1,18 @@
 import { useMemo, useState } from 'react';
 import { yen } from '../../../../shared/books';
 import type { TxListResponse, TxView } from '../../../../shared/books-ledger-tx';
-import { accountsLine, categoriesLine, rowInOut } from './txText';
+import { accountsLine, categoriesLine, flowLine, rowInOut } from './txText';
 
 // 帳簿 on a wide screen (2026-12-11, R4・委員長の決定 Q2「PCは表、スマホはカード」): one row a transaction, the columns of
 // freee's 取引の一覧 and of the bank's book — 日付・番号・区分・口座・科目・相手先・摘要・入金・出金, the balance of the
 // account when the list is narrowed to one, and whether a receipt is on it. The totals of what is listed under it
 // (counted by the server: listTotals). A row opens the transaction at the right; while one is open (compact) the
 // number and the kind give their room to it, and 相手先 goes under 摘要. Sorted by 日付 (as listed: newest first), 入金 or 出金.
+// 2026-12-20 (記帳テスト H3: at 1280px the table ran 8〜22px past its box and 証憑 was cut; with a row open, 190px): the
+// number and the kind are no columns of their own any more — the number goes under the date, the kind is read from the
+// columns (入金・出金, a 移動 or a 付け替え says so in their place) — and 相手先 and 摘要 share one column. The section
+// picks the layout that fits the list's width (TxSection.tsx): `full` with 口座 and 科目 as columns, `compact` (a row
+// open, or a narrow window) with them under 摘要, else the cards.
 
 type SortKey = 'date' | 'in' | 'out';
 interface Sort {
@@ -42,8 +47,8 @@ export function TxTable({ data, openId, compact, onOpen }: { data: TxListRespons
     </th>
   );
   const withBalance = accountId !== null;
-  // 日付・(番号・区分)・口座・科目・(相手先)・摘要 before the figures.
-  const leading = compact ? 4 : 7;
+  // 日付・(口座・科目)・相手先と摘要 before the figures.
+  const leading = compact ? 2 : 4;
   const voidedShown = data.txs.some((t) => t.voided);
 
   return (
@@ -54,12 +59,9 @@ export function TxTable({ data, openId, compact, onOpen }: { data: TxListRespons
           <thead>
             <tr>
               {head('date')}
-              {!compact && <th scope="col">番号</th>}
-              {!compact && <th scope="col">区分</th>}
-              <th scope="col">口座</th>
-              <th scope="col">科目</th>
-              {!compact && <th scope="col">相手先</th>}
-              <th scope="col">{compact ? '相手先・摘要' : '摘要'}</th>
+              {!compact && <th scope="col">口座</th>}
+              {!compact && <th scope="col">科目</th>}
+              <th scope="col">相手先・摘要</th>
               {head('in', 'num')}
               {head('out', 'num')}
               {withBalance && (
@@ -111,16 +113,19 @@ function Row({ t, inYen, outYen, open, compact, withBalance, onOpen }: { t: TxVi
         <button type="button" className="ledger-tx-rowbtn" aria-current={open ? 'true' : undefined} aria-label={`${t.date}・${t.number} を開く`}>
           {t.date}
         </button>
-        {t.accrualDate !== t.date && <span className="ledger-rep-sub">{`発生日 ${t.accrualDate}`}</span>}
+        {t.accrualDate !== t.date && (
+          <span className="ledger-rep-sub ledger-tx-accrual">
+            発生日 <span className="ledger-tx-nowrap">{t.accrualDate}</span>
+          </span>
+        )}
+        {!compact && <span className="ledger-rep-sub ledger-tx-number">{t.number}</span>}
       </td>
-      {!compact && <td className="ledger-tx-number">{t.number}</td>}
-      {!compact && <td className="ledger-tx-short">{t.kindLabel}</td>}
-      <td className="ledger-tx-short">{accountsLine(t) ?? '—'}</td>
-      <td className="ledger-tx-short">{categoriesLine(t) ?? '—'}</td>
-      {!compact && <td className="ledger-tx-party">{t.counterparty}</td>}
+      {!compact && <td className="ledger-tx-name">{accountsLine(t) ?? '—'}</td>}
+      {!compact && <td className="ledger-tx-name">{categoriesLine(t) ?? '—'}</td>}
       <td className="ledger-tx-memo">
-        {compact && t.counterparty && <span className="ledger-tx-party-line">{t.counterparty}</span>}
-        {t.memo}
+        {t.counterparty && <span className="ledger-tx-party-line">{t.counterparty}</span>}
+        {t.memo && <span className="ledger-tx-memo-line">{t.memo}</span>}
+        {compact && <span className="ledger-rep-sub">{flowLine(t)}</span>}
         {t.department && <span className="ledger-rep-sub">{t.department}</span>}
         {t.source !== 'manual' && <span className="pay-badge">{t.sourceLabel}</span>}
         {t.voided && <span className="pay-badge short">取り消し</span>}
