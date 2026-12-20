@@ -6,6 +6,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksSection } from './BooksView';
 import { CashSettings } from './cash/CashSettings';
+import { ClaimRulesSettings } from './claims/ClaimRulesSettings';
 import { failureOf, YearSelect } from './common';
 import { FeatureSwitches } from './FeatureSwitches';
 import { ReportOpenings } from './ledger/ReportOpenings';
@@ -317,6 +318,7 @@ export function BooksSettingsSection({
                 {rulesBlock}
                 {statementsOn && <StatementRulesSection me={me} />}
                 {cashOn && <CashSettingsBlock year={year} onSaved={onChanged} />}
+                {me.canView && <ClaimRulesSettings canEdit={me.canEdit} />}
               </>
             )}
             {cat === 'fiscal' && (
@@ -364,6 +366,7 @@ export function BooksSettingsSection({
       {data && (
         <>
           {rulesBlock}
+          {me.canView && <ClaimRulesSettings canEdit={me.canEdit} />}
           <section className="books-report" aria-labelledby="openings-head">
             <div className="books-report-head">
               <h3 id="openings-head">期首残高</h3>

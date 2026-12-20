@@ -1,17 +1,22 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { expect, loginAs, openTab, resetSample, test } from './fixtures.js';
+import { expect, loginAs, openBooksSection, openTab, resetSample, test } from './fixtures.js';
 
 // 立替精算の申請 on a phone (2026-12-12, 見直し R6): the year's closing in one line at the top (no payday), the
 // receipts first (the camera on a touch screen) with small pictures, and 返金先 registered or changed inside the form —
 // the claim typed so far stays, and a refused 返金先 sends nothing. The single-entry book (版 '2', as in production),
 // 返金先と総合振込 (claims-refund) switched on for this file and off again after it. Every name and number is synthetic.
+// 記帳テストの直し (2026-12-20): the line says what to do and why (U4); a refused field comes into view with the keyboard on
+// it and the button says so, 今は登録しない takes away the line about 返金先, and the claim sent is said where it is seen
+// (U4); 会計課 saves a member's 返金先 for them, who sees it, and the transfer file and 返金した口座 (K2・N6).
 
 test.use({ server: 'ledger' });
 
 // A 1×1 PNG for the receipts.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const RUN = Date.now().toString(36);
-const RULE = '12/31 までに払った分は 12/31 までに申請';
+// The fiscal year starts in January in the demo, and the committee's days are the default 30 (立替の確認の決まり).
+const YEAR = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 4);
+const RULE = `払った日から 30 日以内に申請してください。${YEAR}年度に払った分は、12/31 までに申請してください（年度末に帳簿を締めるため）。`;
 
 async function as(playwright: { request: { newContext: (o: { baseURL: string }) => Promise<APIRequestContext> } }, baseURL: string, userId: string): Promise<APIRequestContext> {
   const ctx = await playwright.request.newContext({ baseURL });
@@ -51,6 +56,7 @@ async function openClaimForm(page: Page, persona: string, viaSection: boolean) {
 }
 
 const top = async (l: Locator) => (await l.boundingBox())!.y;
+const TODAY = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 
 async function noSidewaysScroll(page: Page) {
   const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
@@ -184,6 +190,48 @@ test.describe('on a phone', () => {
     expect((await (await self.get('/api/books/refund-account')).json()).account).toMatchObject({ method: 'cash' });
     await self.dispose();
   });
+
+  test('a refused field comes into view and is said by the button; 今は登録しない takes the 返金先 line away; the claim sent is said in view', async ({ page, playwright, baseURL }) => {
+    // 閲覧担当B has no 返金先 (the computer's test below relies on it: nothing is saved here).
+    await loginAs(page, 'u-viewer-b');
+    await openTab(page, 'books');
+    await openBooksSection(page, 'claims');
+    await page.getByTestId('claim-new').click();
+    const form = page.getByTestId('claim-form');
+    await expect(form.getByTestId('claim-rule')).toHaveText(RULE);
+    // 部局: the committee's departments, not the member's role (K8).
+    await expect(form.getByTestId('claim-department').locator('option', { hasText: '広報課' })).toHaveCount(1);
+    await form.getByTestId('claim-department').selectOption('広報課');
+
+    const box = form.getByTestId('claim-refund-box');
+    await box.getByTestId('refund-bank-code').fill('31');
+    await form.getByTestId('claim-amount').fill('550');
+    await form.getByTestId('claim-submit').click();
+    await expect(form.locator('.status.error').last()).toContainText('返金先を保存できませんでした');
+    // 今は登録しない: the fields close, and the line about 返金先 goes with them.
+    await box.getByTestId('claim-refund-close').click();
+    await expect(form).not.toContainText('返金先を保存できませんでした');
+
+    // 何を is empty: refused by the server; the field comes into view with the keyboard on it, and the button says so.
+    await form.getByTestId('claim-submit').click();
+    await expect(form.getByTestId('claim-purpose')).toBeFocused();
+    await expect(form.getByTestId('claim-purpose')).toBeInViewport();
+    await expect(form.getByTestId('claim-form-refused')).toHaveText('申請していません。「何を、何のために」の欄を確認してください。');
+    await noSidewaysScroll(page);
+
+    const purpose = `合成のポスター用紙 ${RUN}`;
+    await form.getByTestId('claim-purpose').fill(purpose);
+    await form.getByTestId('claim-submit').click();
+    const notice = page.getByTestId('claims-notice');
+    await expect(notice).toContainText('を申請しました。');
+    await expect(notice).toBeInViewport();
+    const pane = page.getByTestId('claim-pane');
+    await expect(pane.getByRole('heading', { level: 2 })).toHaveText(purpose);
+    await expect(pane).toContainText('広報課');
+    const self = await as(playwright, baseURL!, 'u-viewer-b');
+    expect((await (await self.get('/api/books/refund-account')).json()).account).toBeNull();
+    await self.dispose();
+  });
 });
 
 test.describe('on a computer', () => {
@@ -225,5 +273,88 @@ test.describe('on a computer', () => {
     // With no claim being written, [返金先] opens its own screen, as before.
     await page.getByTestId('claim-refund').click();
     await expect(page.getByTestId('refund-form')).toBeVisible();
+  });
+
+  test('会計課 saves a member’s 返金先 for them and pays them back no more; the member is told and corrects it; then the transfer file and 返金した口座', async ({ page, playwright, baseURL }) => {
+    const member = await as(playwright, baseURL!, 'u-noaccess-d');
+    const editor = await as(playwright, baseURL!, 'u-editor-c');
+    const amount = 1_000 + (Date.now() % 900);
+    const shown = `${amount.toLocaleString('ja-JP')}円`;
+    const purpose = `合成の画用紙 ${RUN}`;
+    const filed = await member.post('/api/books/claims', { data: { clientToken: `e2e-proxy-${RUN}-0001`, claim: { spentOn: TODAY, amountYen: amount, payee: '合成画材店', purpose, department: '', accountId: null, preapproval: '' } } });
+    expect(filed.ok()).toBe(true);
+    const claim = (await filed.json()).claim as { id: string; version: number; number: string };
+    const accounts = (await (await editor.get('/api/books/settings')).json()).accounts as { id: string; name: string }[];
+    expect((await editor.post(`/api/books/claims/${claim.id}/approve`, { data: { expectedVersion: claim.version, accountId: accounts.find((a) => a.name === '消耗品費')!.id } })).ok()).toBe(true);
+    await member.dispose();
+    await editor.dispose();
+
+    // 編集担当C opens the claim in 返金待ち and saves 委員D's account for them, without the codes.
+    await loginAs(page, 'u-editor-c');
+    await openTab(page, 'books');
+    await openBooksSection(page, 'claims');
+    await page.getByRole('button', { name: /^返金待ち/ }).click();
+    const group = page.getByRole('region', { name: '委員Dさんへの返金' });
+    await group.locator('li', { hasText: purpose }).getByRole('button', { name: '開く' }).click();
+    await page.getByTestId('claim-refund-for').click();
+    const form = page.getByTestId('refund-form');
+    await expect(form.getByRole('heading', { level: 2 })).toHaveText('委員Dさんの返金先を代わりに登録');
+    await expect(form.getByTestId('refund-for-rule')).toContainText('委員Dさんへの返金（返金済みにする・総合振込のファイル）は、ほかの「会計の確定」の人がします');
+    await expect(form.getByTestId('refund-code-hint')).toContainText('分からなければ空のまま保存できます');
+    await form.getByTestId('refund-method-transfer').check();
+    await form.getByTestId('refund-bank-code').fill('');
+    await form.getByTestId('refund-bank-name').fill('合成銀行');
+    await form.getByTestId('refund-branch-code').fill('');
+    await form.getByTestId('refund-branch-name').fill('駅前支店');
+    await form.getByTestId('refund-number').fill('7654321');
+    await form.getByTestId('refund-holder').fill('いいん でー');
+    await form.getByTestId('refund-submit').click();
+    await expect(page.getByTestId('claims-notice')).toContainText('委員Dさんの返金先を代わりに登録しました（振込）。委員Dさんへの返金は、ほかの「会計の確定」の人がします。');
+    const line = page.getByTestId('claim-refund-line');
+    await expect(line).toContainText('振込：合成銀行 / 駅前支店 / 普通 7654321 / ｲｲﾝ ﾃﾞ-');
+    await expect(line).toContainText('金融機関コードか支店コードが未入力');
+    await expect(line).toContainText('編集担当Cさんが代わりに登録');
+
+    // In 返金待ち (the list beside the claim) the one who saved it does not choose 委員D's claims.
+    await expect(group.locator('.books-owed-head')).toContainText('あなたが返金先を代わりに登録したので、ほかの「会計の確定」の権限がある人が返金済みにします');
+    await expect(page.getByRole('checkbox', { name: `${claim.number} ${purpose}` })).toBeDisabled();
+    await expect(group.getByTestId('payback-refund-for')).toHaveText('返金先を代わりに変更');
+
+    // 委員D is told on their own 返金先, and enters the codes.
+    await loginAs(page, 'u-noaccess-d');
+    await openTab(page, 'books');
+    await page.getByTestId('claim-refund').click();
+    const own = page.getByTestId('refund-form');
+    await expect(own.getByTestId('refund-set-by')).toContainText('編集担当Cさん（会計課）が');
+    await expect(own.getByTestId('refund-set-by')).toContainText('違っていたら直してください。');
+    await expect(own.getByTestId('refund-bank-name')).toHaveValue('合成銀行');
+    await own.getByTestId('refund-bank-code').fill('0005');
+    await own.getByTestId('refund-branch-code').fill('201');
+    await own.getByTestId('refund-submit').click();
+    await expect(page.getByTestId('claims-notice')).toContainText('返金先を保存しました（振込）');
+
+    // 編集担当C pays them back again: 返金した口座 is chosen first, the bank's file is made, then 返金済みにする.
+    await loginAs(page, 'u-editor-c');
+    await openTab(page, 'books');
+    await openBooksSection(page, 'claims');
+    await page.getByRole('button', { name: /^返金待ち/ }).click();
+    const pick = page.getByRole('checkbox', { name: `${claim.number} ${purpose}` });
+    await expect(pick).toBeEnabled();
+    await pick.check();
+    const pay = page.getByTestId('claims-pay');
+    const money = page.getByTestId('claims-pay-money');
+    await expect(money).toHaveValue('');
+    await expect(pay).toHaveText('返金した口座を選んでください');
+    await expect(pay).toBeDisabled();
+    await expect(page.getByTestId('claims-transfer-file')).toHaveText(`総合振込のファイルを作成（1 人・${shown}）`);
+    const download = page.waitForEvent('download');
+    await page.getByTestId('claims-transfer-file').click();
+    expect((await download).suggestedFilename()).toMatch(/^総合振込_立替精算_\d{8}\.csv$/);
+    const made = page.getByTestId('claims-transfer-made');
+    await expect(made).toHaveText(`総合振込のファイルを作成しました（1 人・1 件・${shown}：委員Dさん ${shown}）。銀行で振り込んだら［返金済みにする］を押します（返金した口座は「普通預金」）。`);
+    await expect(money.locator('option:checked')).toContainText('普通預金');
+    await expect(pay).toHaveText('1 件を返金済みにする');
+    await pay.click();
+    await expect(page.getByTestId('claims-notice')).toContainText(`1 件（${shown}）を返金済みにして、帳簿に登録しました。`);
   });
 });

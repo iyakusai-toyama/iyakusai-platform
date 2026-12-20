@@ -163,8 +163,9 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'work',
     description: '委員が立て替えた費用の申請を確認・承認し、返金データを作ります。',
     visible: () => true,
-    count: (s) => s.claimsWaiting,
-    countMeaning: '確認待ちの立替精算',
+    // 記帳テスト U2 (2026-12-20): with the claims paid back on the spot that wait for another member's 承認.
+    count: (s) => s.claimsWaiting + (s.sectionCounts.claimsSpot ?? 0),
+    countMeaning: '確認待ちの立替精算（その場で返金した未承認を含む）',
     countLabel: '確認待ち',
     render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
   },
