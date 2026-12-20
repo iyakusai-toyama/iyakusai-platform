@@ -122,6 +122,16 @@ for (const width of [375, 320]) {
     for (const [label, count] of lines) expect(count, `${label}`).toBeLessThanOrEqual(label === 'パスワード帳' || label === '公式LINE' || label === 'Webサイト' || label === '物品貸出' ? 2 : 1);
     // The page itself never scrolls sideways: only the row does.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // Where the row goes on past an edge, that edge says so (‹ ›): at the start only the right one, at the end only the left.
+    const nav = page.locator('.global-nav');
+    await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: 0 }));
+    await expect(nav).toHaveAttribute('data-more-right', '');
+    await expect(nav).not.toHaveAttribute('data-more-left', '');
+    expect(await nav.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('"›"');
+    await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: ul.scrollWidth }));
+    await expect(nav).toHaveAttribute('data-more-left', '');
+    await expect(nav).not.toHaveAttribute('data-more-right', '');
+    await page.locator('.global-nav > ul').evaluate((ul) => ul.scrollTo({ left: 0 }));
 
     // A module past the edge: the tap scrolls it in, and once shown it stays in view, with its neighbour peeking.
     await page.getByTestId('nav-print').click();
@@ -202,5 +212,7 @@ test('the rental screen: the same row of tabs, its own marked, and on a phone it
     return box.x >= 0 && box.x + box.width <= 375 - 20;
   }).toBe(true);
   expect(await rental.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  // The row goes on past an edge there too: that edge says so (‹ ›), as on the common screens.
+  expect(await rental.locator('.global-nav').evaluate((el) => el.hasAttribute('data-more-left') || el.hasAttribute('data-more-right'))).toBe(true);
   await rental.close();
 });

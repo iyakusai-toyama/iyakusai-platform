@@ -24,6 +24,9 @@
 /* One tab for every module on one line, as on the common screens (2026-12-05): narrower screens close the gaps, then drop the icons, then (900px and narrower) put the label under its icon and let the row scroll sideways; nav.js brings this screen's tab into view. */
 .global-nav>ul{list-style:none;margin:0;padding:4px max(8px,calc((100vw - 1440px)/2 + 6px)) 0;display:flex;flex-wrap:nowrap;gap:2px;overflow-x:auto;scrollbar-width:thin}
 .global-nav>ul>li{flex:0 0 auto}
+.global-nav[data-more-left]::before,.global-nav[data-more-right]::after{position:absolute;top:0;bottom:1px;width:28px;display:flex;align-items:center;z-index:1;color:var(--muted);font-size:20px;font-weight:700;pointer-events:none}
+.global-nav[data-more-left]::before{content:"‹";left:0;justify-content:flex-start;padding-left:4px;background:linear-gradient(to left,transparent,white 65%)}
+.global-nav[data-more-right]::after{content:"›";right:0;justify-content:flex-end;padding-right:4px;background:linear-gradient(to right,transparent,white 65%)}
 .global-nav>ul>li>a{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:48px;padding:0 14px;color:var(--muted);font-weight:700;text-decoration:none;white-space:nowrap;border-bottom:3px solid transparent}
 .global-nav>ul>li>a:hover{color:var(--navy);background:#f5f8fc}
 .global-nav>ul>li>a[aria-current=page]{color:var(--navy);border-bottom-color:var(--blue)}

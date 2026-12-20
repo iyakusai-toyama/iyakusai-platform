@@ -198,9 +198,29 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
     const screen = nav.current?.parentElement;
     return screen ? followHeadRoom(screen) : undefined;
   }, []);
+  // Where the row goes on past an edge (a phone), that edge fades and shows ‹ or › (2026-12-19, 記帳テストの指摘 H4: on
+  // a phone 会計 was past the right edge and nothing said the row went on). Read again as the row scrolls or resizes.
+  const [more, setMore] = useState({ left: false, right: false });
+  useEffect(() => {
+    const ul = row.current;
+    if (!ul) return;
+    const read = () => {
+      const left = ul.scrollLeft > 2;
+      const right = ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2;
+      setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+    };
+    read();
+    ul.addEventListener('scroll', read, { passive: true });
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    resized?.observe(ul);
+    return () => {
+      ul.removeEventListener('scroll', read);
+      resized?.disconnect();
+    };
+  }, [shown]);
 
   return (
-    <nav ref={nav} className="global-nav" aria-label="機能">
+    <nav ref={nav} className="global-nav" aria-label="機能" data-more-left={more.left ? '' : undefined} data-more-right={more.right ? '' : undefined}>
       <ul ref={row}>
         {entries.map((entry) => (
           <li key={entry.key}>
@@ -221,7 +241,8 @@ function showInRow(ul: HTMLElement, tab: HTMLElement): void {
   if (ul.scrollWidth <= ul.clientWidth) return;
   const box = ul.getBoundingClientRect();
   const at = tab.getBoundingClientRect();
-  const peek = 24;
+  // Past the edge's fade (‹ ›, 28px wide in styles.css), so the tab is never under it.
+  const peek = 32;
   if (at.left < box.left + peek) ul.scrollLeft -= box.left + peek - at.left;
   else if (at.right > box.right - peek) ul.scrollLeft += at.right - (box.right - peek);
 }

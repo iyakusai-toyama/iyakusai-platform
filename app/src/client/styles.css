@@ -603,6 +603,16 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
    second line would slide under what sticks at --tabs-h. Should a font run wider than measured, the row scrolls. */
 .global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
 .global-nav > ul > li { flex: 0 0 auto; }
+/* The row goes on past an edge (a phone, 2026-12-19): that edge fades and shows ‹ or ›, so the tabs out of view are
+   known to be there (data-more-left / data-more-right, set by GlobalNav as the row scrolls). Drawn over the row and
+   never taking a tap: the row still scrolls under it. */
+.global-nav[data-more-left]::before,
+.global-nav[data-more-right]::after {
+  position: absolute; top: 0; bottom: 1px; width: 28px; display: flex; align-items: center; z-index: 1;
+  color: var(--muted); font-size: 20px; font-weight: 700; pointer-events: none;
+}
+.global-nav[data-more-left]::before { content: '‹'; left: 0; justify-content: flex-start; padding-left: 4px; background: linear-gradient(to left, transparent, var(--surface) 65%); }
+.global-nav[data-more-right]::after { content: '›'; right: 0; justify-content: flex-end; padding-right: 4px; background: linear-gradient(to right, transparent, var(--surface) 65%); }
 .global-nav > ul > li > a {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 48px; padding: 0 14px; color: var(--muted);
   font-weight: 700; text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent;
