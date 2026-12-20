@@ -2,15 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, yen, type DepositsBookResponse, type DepositToBook } from '../../../shared/books.js';
 import { ORG_KIND_LABELS } from '../../../shared/organizations.js';
-import { validateReason, type Tx } from '../../../shared/books-ledger.js';
+import { validateReason, type LineRef, type Tx } from '../../../shared/books-ledger.js';
 import { STATEMENT_FEE_ACCOUNT_NAME } from '../../../shared/books-statements.js';
 import { DomainError } from '../../domain/types.js';
 import { depositFee } from '../../payments/fee.js';
 import type { PaymentsStore } from '../../payments/store.js';
 import type { BooksRouteContext } from '../context.js';
-import { bookMode, createTx, LedgerRefused, LedgerStore, linkLine, unlinkLine, voidTx, type LinkRow } from '../ledger/index.js';
+import { bookMode, createTx, LedgerRefused, LedgerStore, linkLine, unlinkLine, voidTx, type LinkRow, type WriteOptions } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
-import { bookDepositPair, depositIncomeInput, feeAccountOf } from '../statements/line-writes.js';
+import { bookDepositPair, depositIncomeInput, feeAccountOf, type DepositOfInvoice } from '../statements/line-writes.js';
 import type { BooksStore } from '../store.js';
 
 // 入金から記帳、切り替えのあと (版 '2', P1-6, 2026-12-04): the deposits the payments screen confirmed against an invoice
@@ -41,6 +41,26 @@ export function heldDepositFees(books: BooksStore, payments: PaymentsStore, invo
   if (bookMode(books) !== 'ledger') return [];
   const ledger = LedgerStore.of(books);
   return payments.allocations(invoiceId).flatMap((a) => bookedOfDeposit(ledger, a.deposit_id).filter((t) => t.kind === 'expense').map((t) => t.number));
+}
+
+/**
+ * 入金から記帳's write of one confirmed deposit, and 請求管理's 確定して帳簿に記帳する (invoice-book-routes.ts, 2026-12-20):
+ * its 収入 on the deposit's day and the chosen money account, tied to `line` (the deposit's line, depositLineRef); with
+ * `fee`, the 収入 of the deposit and the difference and a 支払手数料 of the difference, tied to it together (net, N11).
+ * Runs inside the caller's write.
+ */
+export function bookConfirmedDeposit(
+  ledger: LedgerStore,
+  line: LineRef,
+  d: DepositOfInvoice & { bookedOn: string; amountYen: number },
+  moneyAccountId: string,
+  accountId: string,
+  fee: { categoryId: string; amountYen: number } | null,
+  w: WriteOptions,
+): { income: Tx; fee: Tx | null } {
+  const on = { date: d.bookedOn, accountId: moneyAccountId, amountYen: d.amountYen };
+  if (fee) return bookDepositPair(ledger, on, line, d, accountId, fee, w);
+  return { income: createTx(ledger, depositIncomeInput(on, d, accountId, d.amountYen), { ...w, by: 'payments', line }), fee: null };
 }
 
 interface Confirmed {
@@ -221,15 +241,10 @@ export function registerLedgerDepositRoutes(app: FastifyInstance, ctx: BooksRout
         for (const item of body.items) {
           const d = toBook.get(item.depositId);
           if (!d) throw conflictOf();
-          const on = { date: d.bookedOn, accountId: item.moneyAccountId, amountYen: d.amountYen };
           const feeYen = feeCategory ? fees.get(item.depositId) : undefined;
-          if (feeCategory && feeYen !== undefined) {
-            // The 収入 (deposit + difference) and the 支払手数料, then the two tied to the deposit's line together (net).
-            const pair = bookDepositPair(ledger, on, lineOf(d.depositId), d, item.accountId, { categoryId: feeCategory, amountYen: feeYen }, w(user.id));
-            out.push({ depositId: d.depositId, number: pair.fee.number, amountYen: pair.fee.amountYen });
-          } else {
-            createTx(ledger, depositIncomeInput(on, d, item.accountId, d.amountYen), { ...w(user.id), by: 'payments', line: lineOf(d.depositId) });
-          }
+          // The 収入 (deposit + difference) and the 支払手数料, then the two tied to the deposit's line together (net).
+          const made = bookConfirmedDeposit(ledger, lineOf(d.depositId), d, item.moneyAccountId, item.accountId, feeCategory && feeYen !== undefined ? { categoryId: feeCategory, amountYen: feeYen } : null, w(user.id));
+          if (made.fee) out.push({ depositId: d.depositId, number: made.fee.number, amountYen: made.fee.amountYen });
         }
         return out;
       }),

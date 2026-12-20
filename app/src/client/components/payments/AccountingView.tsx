@@ -28,6 +28,8 @@ import './payments.css';
 //   invoice or set aside on the deposit's own pane.
 // - H5: the line about the bank's statements is one small line; ［＋ 請求を作成］ is the head's main button.
 // - N10: after an invoice is made, the next step (how its payment is found) is said.
+// - B-6: a bill a vendor sent (to pay) was first entered here; one small line says it goes to 領収書・証憑 (only while
+//   that part is on: integratedBooks.fileboxOn).
 
 type Tab = 'unpaid' | 'paid' | 'unmatched' | 'legacy' | 'discrepancies';
 type Pane = { kind: 'none' } | { kind: 'invoice'; id: string } | { kind: 'deposit'; id: string } | { kind: 'new' } | { kind: 'import' };
@@ -374,6 +376,14 @@ export function AccountingView({
           <button type="button" className="link-button pay-link" onClick={integratedBooks.onGoBank}>
             銀行明細で照合する ›
           </button>
+        </p>
+      )}
+      {integratedBooks?.fileboxOn && (
+        <p className="hint pay-bank-link" data-testid="accounting-filebox-link">
+          {'業者などから届いた請求書（払うもの）は、'}
+          <a className="link-button pay-link" href="#/books/filebox">
+            「領収書・証憑」から登録します ›
+          </a>
         </p>
       )}
       {!me.canConfirm && <p className="hint">閲覧の権限だけがあります。請求の作成と入金の確定には「請求と入金の確定」の権限が必要です。</p>}

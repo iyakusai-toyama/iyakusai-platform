@@ -196,6 +196,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
                     openBankCount: p.summary?.sectionCounts.statements ?? 0,
                     onGoBank: () => p.onSection('accounts'),
                     canConfirmBooks: p.me.canEdit,
+                    fileboxOn: switchedOn(p.me, 'filebox'),
                   }
                 : undefined
             }
