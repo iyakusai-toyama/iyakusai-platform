@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { MCP_SCOPES, isMcpScope, type McpRefusal, type McpRequestView, type McpScope } from '../../shared/mcp.js';
+import { MCP_SCOPES, OPT_IN_MCP_SCOPES, isMcpScope, type McpRefusal, type McpRequestView, type McpScope } from '../../shared/mcp.js';
 import type { SessionIdentity } from '../discord-auth/service.js';
 import { AssertionReplay, JWS_ALGS, JWT_BEARER, basicCredentials, claimedIssuer, secretMatches, verifyClientAssertion } from './client-auth.js';
 import { isLoopbackRedirect, redirectAllowed, type ClientDirectory, type McpClient } from './client-metadata.js';
@@ -241,12 +241,15 @@ export class McpAuthorization {
     return url.href;
   }
 
-  /** The scopes of a request: those asked that this server offers; all it offers when none was asked or none is known. */
+  /**
+   * The scopes of a request: those asked that this server offers; when none was asked or none is known, all it offers
+   * but the ones a member turns on by hand (OPT_IN_MCP_SCOPES: booking), which only an explicit ask brings.
+   */
   private scopesOf(scope: string | null): McpScope[] {
     const asked = (scope ?? '').split(' ').filter(isMcpScope);
     const offered = MCP_SCOPES.filter((s) => this.o.config.scopes.includes(s));
     const granted = offered.filter((s) => asked.includes(s));
-    return granted.length > 0 ? granted : offered;
+    return granted.length > 0 ? granted : offered.filter((s) => !OPT_IN_MCP_SCOPES.includes(s));
   }
 
   /** Checks an authorization request (its query, each parameter once) and opens it for the consent page. */

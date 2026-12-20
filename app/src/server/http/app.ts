@@ -571,7 +571,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         console.error(`「すべての端末からログアウト」で終えた AI の接続 ${ended.length} 件を、ログインの記録に残せませんでした。`);
       }
     };
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp ? MCP_WRITE_ROUTES : [], onSignOutEverywhere });
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp?.config.scopes.includes('books:write') ? MCP_WRITE_ROUTES : [], onSignOutEverywhere });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;

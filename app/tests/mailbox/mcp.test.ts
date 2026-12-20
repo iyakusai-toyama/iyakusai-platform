@@ -143,7 +143,9 @@ function fakeTasks(): TaskRuntime {
 let demoBooks: DemoBooks | null = null;
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
 /** The tools of 会計 that read (books:read). */
-const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts', 'books_list_statement_lines', 'books_statement_candidates', 'books_list_filebox', 'books_list_open_items'];
+const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts'];
+/** The reading bookkeeping needs (bank lines, 証憑, 未収・未払): with books:read and books:write both (2026-12-21, review). */
+const BOOKKEEPING_READ_TOOLS = ['books_list_statement_lines', 'books_statement_candidates', 'books_list_filebox', 'books_list_open_items'];
 /** The tools of 会計 that write (books:write, 2026-12-21). */
 const BOOKS_WRITE_TOOLS = ['books_create_transaction', 'books_register_statement_line', 'books_match_statement_line', 'books_exclude_statement_line', 'books_attach_filebox'];
 const LOOPBACK: { host: string; origin: string; remote: string | undefined } = { host: TEST_HOST, origin: ORIGIN, remote: undefined };
@@ -276,7 +278,8 @@ async function openRequest(o: { clientId?: string; redirect?: string; scope?: st
 /** The whole sign-in of an assistant for the member, by hand: tokens of a new connection. */
 async function connect(session: string, scopes?: string[]) {
   const { verifier, challenge } = pkce();
-  const { requestId, binding } = await openRequest({ challenge });
+  // The scopes asked for by name, as an assistant does from the challenge: booking (books:write) comes only so.
+  const { requestId, binding } = await openRequest({ challenge, ...(scopes ? { scope: scopes.join(' ') } : {}) });
   const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, ...(scopes ? { scopes } : {}) } });
   expect(approved.status).toBe(200);
   const code = new URL(approved.json.redirect).searchParams.get('code')!;
@@ -1538,7 +1541,7 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     const { session, client, books, txCount, expense } = await bookkeeping({ confirm: false });
     expect((await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported).toEqual(WRITE_SCOPES);
     const { tools } = await client.listTools();
-    expect(tools.map((t: { name: string }) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS, ...BOOKS_WRITE_TOOLS]);
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS, ...BOOKKEEPING_READ_TOOLS, ...BOOKS_WRITE_TOOLS]);
     for (const t of tools.filter((x: { name: string }) => BOOKS_WRITE_TOOLS.includes(x.name))) {
       expect(t.annotations.readOnlyHint, t.name).toBe(false);
       expect(t.description, t.name).toContain('接続した委員の名前で記帳され、画面の履歴');
@@ -1546,9 +1549,12 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     expect(jsonOf(await client.callTool({ name: 'whoami' })).scopes).toEqual(['books:read', 'books:write']);
     expect(client.getInstructions()).toContain('会計に書く道具は、接続した委員の名前で記帳し');
     // The consent page and the settings screen list the part in the screens' order, after 会計を読む.
+    // Asked for nothing by name: everything offered but booking, which only an explicit ask brings (review 1).
     const { challenge } = pkce();
     const { requestId, binding } = await openRequest({ challenge });
-    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(WRITE_SCOPES);
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(ALL_SCOPES);
+    const asked = await openRequest({ challenge, scope: WRITE_SCOPES.join(' ') });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(WRITE_SCOPES);
     expect((await call('GET', '/api/mcp/connections', { cookie: session })).json.scopes).toEqual(WRITE_SCOPES);
     // Reading only: none of the writing tools, and nothing said of them.
     const reader = await mcpClient((await connect(session, ['books:read'])).access_token);
