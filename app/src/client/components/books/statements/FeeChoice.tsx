@@ -42,7 +42,7 @@ export function FeeChoice({
       <label className="stmt-check-line">
         <input type="radio" name={name} checked={on} onChange={() => onChange(true)} data-testid={testId} />
         {`分ける：収入 ${yen(remainingYen)}（請求の額）と${STATEMENT_FEE_ACCOUNT_NAME} ${yen(shortYen)}（おすすめ）`}
-        <span className="hint">予算と実績では、請求の科目が請求の額で数えられます。2 つの取引にして、入金の行と結びます。</span>
+        <span className="hint">予算と実績では、請求の科目が請求の額で数えられます。2 つの取引にして、入金の行と結び付けます。</span>
       </label>
       <label className="stmt-check-line">
         <input type="radio" name={name} checked={!on} onChange={() => onChange(false)} data-testid={`${testId}-no`} />

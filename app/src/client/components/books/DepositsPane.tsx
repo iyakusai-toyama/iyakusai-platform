@@ -279,8 +279,8 @@ export function DepositsPane({
               )}
               {twins[d.depositId] && (
                 <p className="status warning books-deposit-twin" role="note" data-testid="deposits-twin">
-                  {`銀行明細に同じ金額の行があります（${twins[d.depositId]!.map((t) => `${t.date} ${t.description}・${t.accountName}`).join('／')}）。そちらで照合すると二重になりません。ここで記帳すると、明細の行が未処理のまま残ります。`}
-                  <a href="#/books/accounts">銀行明細で照合する ›</a>
+                  {`銀行明細に同じ金額の行があります（${twins[d.depositId]!.map((t) => `${t.date} ${t.description}・${t.accountName}`).join('／')}）。そちらで明細の行をこの入金と結び付けると、二重になりません。ここで記帳すると、明細の行が未処理のまま残ります。`}
+                  <a href="#/books/accounts">銀行明細で結び付ける ›</a>
                 </p>
               )}
               {canEdit && (

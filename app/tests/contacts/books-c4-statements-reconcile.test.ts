@@ -375,7 +375,7 @@ describe('月の締め: 口座ごとに残高が一致 from 残高照合', () =>
     balances = after.balances;
     expect(view.target.month).toBe('2026-01');
     expect(balances).toMatchObject({ state: 'unknown', section: 'statements' });
-    expect(balances.parts).toContainEqual({ name: '普通預金', state: 'unknown', text: '1/31 の差 +1,000円（対象外の明細 1 件 +1,000円）。明細は 2026-01-20 まで' });
+    expect(balances.parts).toContainEqual({ name: '普通預金', state: 'unknown', text: '1/31 の差 +1,000円（帳簿に入れない明細 1 件 +1,000円）。明細は 2026-01-20 まで' });
     expect(balances.text).toContain('締めは止めません');
     expect(view.target.ready).toBe(true);
     // A difference does not stop the close (委員長の決定, 2026-12-12: 手で確認 with the difference and its day).

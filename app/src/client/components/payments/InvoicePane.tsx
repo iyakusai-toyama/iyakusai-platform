@@ -296,7 +296,7 @@ export function InvoicePane({
       setReloadKey((n) => n + 1);
       const books =
         res.voided.length > 0
-          ? `帳簿の ${res.voided.join('・')} を取り消しました。${res.linesReopened > 0 ? `銀行明細の行 ${res.linesReopened} 件を未処理に戻しました（銀行明細でもう一度照合できます）。` : ''}`
+          ? `帳簿の ${res.voided.join('・')} を取り消しました。${res.linesReopened > 0 ? `銀行明細の行 ${res.linesReopened} 件を未処理に戻しました（銀行明細で、もう一度帳簿の記録と結び付けられます）。` : ''}`
           : txs.length > 0
             ? `帳簿の ${txs.map((t) => t.number).join('・')} はそのまま残しています（「未記帳の入金（移行回収）」に「帳簿に残っています」と出ます）。`
             : '';
@@ -473,7 +473,7 @@ export function InvoicePane({
                           {closedTxs.length > 0
                             ? `${closedTxs.map((t) => t.number).join('・')} は締めた期間の取引なので取り消せません。確定だけを解除します。`
                             : voidBooked
-                              ? `取り消すと、請求の入金としても帳簿のお金としても数えなくなります。${txs.some((t) => t.onLine) ? '結んでいた銀行明細の行は未処理に戻ります（銀行明細でもう一度照合できます）。' : ''}`
+                              ? `取り消すと、請求の入金としても帳簿のお金としても数えなくなります。${txs.some((t) => t.onLine) ? '結び付けていた銀行明細の行は未処理に戻ります（銀行明細で、もう一度帳簿の記録と結び付けられます）。' : ''}`
                               : '取り消さないと、帳簿にはこのお金が残ります（「未記帳の入金（移行回収）」に「帳簿に残っています」と出ます）。'}
                         </span>
                       </label>
@@ -532,7 +532,7 @@ export function InvoicePane({
 
       {open && canConfirm && (!statementsOn || legacyShown) && (
         <section className="pay-section" aria-labelledby="pay-candidates-title" data-testid={statementsOn ? 'accounting-legacy-candidates' : undefined}>
-          <h3 id="pay-candidates-title">{statementsOn ? '移行前の未照合の入金から選ぶ' : 'この請求の入金を選ぶ'}</h3>
+          <h3 id="pay-candidates-title">{statementsOn ? '移行前の請求に充てていない入金から選ぶ' : 'この請求の入金を選ぶ'}</h3>
           {statementsOn && (
             <p className="hint">
               {withBooks
@@ -541,12 +541,12 @@ export function InvoicePane({
             </p>
           )}
           {candidates.length === 0 ? (
-            <p className="hint">照合できていない入金がありません。</p>
+            <p className="hint">請求に充てていない入金がありません。</p>
           ) : (
             <>
               {!statementsOn && detail.candidatesTotal > detail.candidates.length && (
                 <p className="hint">
-                  照合できていない入金 {detail.candidatesTotal} 件のうち、近い順に {detail.candidates.length} 件を表示しています。
+                  請求に充てていない入金 {detail.candidatesTotal} 件のうち、近い順に {detail.candidates.length} 件を表示しています。
                 </p>
               )}
               {good.length > 0 ? (
@@ -559,7 +559,7 @@ export function InvoicePane({
               {rest.length > 0 &&
                 (showAll || good.length === 0 ? (
                   <>
-                    <p className="hint">そのほかの照合できていない入金（{rest.length} 件）</p>
+                    <p className="hint">そのほかの、請求に充てていない入金（{rest.length} 件）</p>
                     <ul className="pay-picks" aria-label="そのほかの入金">
                       {rest.map(pickRow)}
                     </ul>

@@ -21,7 +21,7 @@ export const BOOKS_FEATURES: readonly BooksFeature[] = [
   { key: 'ledger-switch', label: '単式への切り替えのプレビュー', owner: 'P1' },
   { key: 'filebox', label: '証憑：領収書・請求書を先に入れて、あとで帳簿に添付する', owner: 'UI' },
   { key: 'cash', label: '現金出納帳・金庫（現金の出し入れ・2 人目の確認・実査。単式の帳簿に切り替えたあとに出る）', owner: 'B' },
-  { key: 'statements', label: '口座：銀行の明細から記帳（明細の取り込み・登録・照合。単式の帳簿に切り替えたあとに出る）', owner: 'C' },
+  { key: 'statements', label: '口座：銀行の明細から記帳（明細の取り込み・登録・帳簿の記録との結び付け。単式の帳簿に切り替えたあとに出る）', owner: 'C' },
   { key: 'month-close', label: '月の締め（やることに「今月の締め」の段と、役員会に出す 1 枚。単式の帳簿に切り替えたあとに出る）', owner: 'D' },
   { key: 'double-entry', label: '仕訳帳・総勘定元帳（レポートに、借方・貸方の形の帳簿と印刷・CSV。単式の帳簿に切り替えたあとに出る）', owner: 'E' },
   { key: 'financial-report', label: '財務レポート（レポートに、収支計算書・月別の収支・貸借対照表などをまとめた 1 本と印刷・CSV。単式の帳簿に切り替えたあとに出る）', owner: 'F' },

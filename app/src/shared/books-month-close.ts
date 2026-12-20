@@ -41,7 +41,7 @@ export const CLOSE_CHECK_LABELS: Record<CloseCheckKey, string> = {
 export const CLOSE_STATE_LABELS: Record<CloseCheckState, string> = {
   ok: '済み',
   open: '残りあり',
-  off: '対象外',
+  off: '使っていない機能',
   unknown: '手で確認',
 };
 

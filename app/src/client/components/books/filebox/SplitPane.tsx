@@ -117,7 +117,7 @@ export function SplitPane({ item, onCancel, onDone }: { item: FileboxItemView; o
       <p className="filebox-split-summary" aria-live="polite" data-testid="filebox-split-summary">
         {parts.length >= 2 ? `${parts.length} 件の証憑に分けます：${parts.map((p) => `${pagesLabel(p)} ページ`).join('／')}` : '全部のページが 1 件のままです。分けるページの印を外してください。'}
       </p>
-      <p className="hint">元の PDF は消さずに「対象外」に残します。分けたあとは、1 ページ目の証憑から順に開きます（日付・金額・取引先はそれぞれに入力します）。</p>
+      <p className="hint">元の PDF は消さずに「帳簿に付けない」の一覧に残します。分けたあとは、1 ページ目の証憑から順に開きます（日付・金額・取引先はそれぞれに入力します）。</p>
       <p className="hint">分け方を間違えたとき：まとめすぎた証憑は、開いてもう一度ページで分けられます。分けすぎた証憑は、両方を同じ仕訳・取引に添付してください。</p>
       {error && (
         <p className="status error" role="alert">

@@ -107,7 +107,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
       case 'statement_import_removed':
         return `明細の取り込みを取り消しました（${s('accountName')}・${n('added')} 件）`;
       case 'statement_excluded':
-        return withNote('明細の行を対象外にしました');
+        return withNote('明細の行を帳簿に入れない行にしました');
       case 'statement_restored':
         return '明細の行を未処理に戻しました';
       default:
@@ -338,7 +338,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
       const lines = statements.linesOfImport(importId);
       const statuses = lineStatuses(ledger, statements, lines);
       const done = lines.some((l) => l.excludedAt !== null || statuses.get(l.id)!.own);
-      if (done) throw new DomainError('conflict', 'この取り込みの行に、登録したもの・対象外にしたものがあります。先にそれを未処理に戻してから取り消してください。');
+      if (done) throw new DomainError('conflict', 'この取り込みの行に、登録したもの・帳簿に入れない行にしたものがあります。先にそれを未処理に戻してから取り消してください。');
       const now = deps.clock();
       statements.removeImport(importId, user.id, now);
       ctx.store.addHistory('stmt_import', importId, user.id, now, 'statement_import_removed', { accountId: imp.accountId, accountName: nameOfAccount(imp.accountId), added: imp.added });
@@ -369,8 +369,8 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const excluded = ctx.store.tx(() => {
       const rows = linesOfBody(body);
       const statuses = lineStatuses(ledger, statements, rows);
-      if (rows.some((r) => statuses.get(r.id)!.state === 'booked')) throw new DomainError('conflict', '帳簿に登録済みの行は対象外にできません。再読み込みしてください。');
-      if (rows.some((r) => r.excludedAt !== null)) throw new DomainError('conflict', '選んだ行の一部は、もう対象外です。再読み込みしてください。');
+      if (rows.some((r) => statuses.get(r.id)!.state === 'booked')) throw new DomainError('conflict', '帳簿に登録済みの行は「帳簿に入れない」にできません。再読み込みしてください。');
+      if (rows.some((r) => r.excludedAt !== null)) throw new DomainError('conflict', '選んだ行の一部は、もう帳簿に入れない行です。再読み込みしてください。');
       const now = deps.clock();
       for (const r of rows) {
         statements.setExcluded(r.id, note, user.id, now);
@@ -386,7 +386,7 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const body = deps.parse(linesBody, request.body);
     const restored = ctx.store.tx(() => {
       const rows = linesOfBody(body);
-      if (rows.some((r) => r.excludedAt === null)) throw new DomainError('conflict', '選んだ行の一部は、対象外ではありません。再読み込みしてください。');
+      if (rows.some((r) => r.excludedAt === null)) throw new DomainError('conflict', '選んだ行の一部は、帳簿に入れない行ではありません。再読み込みしてください。');
       const now = deps.clock();
       for (const r of rows) {
         statements.clearExcluded(r.id);

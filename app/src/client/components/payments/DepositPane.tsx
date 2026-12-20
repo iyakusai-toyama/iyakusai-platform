@@ -117,7 +117,7 @@ export function DepositPane({
       await api<DepositDetailResponse>('POST', `/api/payments/deposits/${encodeURIComponent(d.id)}/exclude`, { excluded: on, note: on ? note.trim() : '' });
       setExcluding(false);
       setNote('');
-      return { text: on ? '照合の対象外にしました。' : '照合の対象に戻しました。', tone: 'ok' };
+      return { text: on ? '請求に充てない入金にしました。' : '請求に充てる入金に戻しました。', tone: 'ok' };
     });
 
   const messageContent = (m: Message) => (
@@ -227,7 +227,7 @@ export function DepositPane({
         </dd>
         {d.excluded && (
           <>
-            <dt>照合の対象外</dt>
+            <dt>請求に充てない理由</dt>
             <dd>{d.excludedNote || '理由なし'}</dd>
           </>
         )}
@@ -247,7 +247,7 @@ export function DepositPane({
         canConfirm && (
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void setExcluded(false)}>
-              照合の対象に戻す
+              請求に充てる入金に戻す
             </button>
           </div>
         )
@@ -278,13 +278,13 @@ export function DepositPane({
           {canConfirm && (
             <div className="pay-danger-zone">
               {excluding ? (
-                <div className="status info" role="group" aria-label="照合の対象外にする">
+                <div className="status info" role="group" aria-label="請求に充てない入金にする">
                   <label style={{ display: 'grid', gap: 4, width: '100%' }}>
                     理由（利息、委員の立替の戻り、など）
                     <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
                   </label>
                   <button type="button" disabled={busy} onClick={() => void setExcluded(true)}>
-                    対象外にする
+                    請求に充てない
                   </button>
                   <button type="button" className="secondary" disabled={busy} onClick={() => setExcluding(false)}>
                     キャンセル
@@ -293,7 +293,7 @@ export function DepositPane({
               ) : (
                 <div className="actions">
                   <button type="button" className="secondary" disabled={busy} onClick={() => setExcluding(true)}>
-                    請求の入金ではない（照合の対象外にする）…
+                    請求の入金ではない（請求に充てない）…
                   </button>
                 </div>
               )}

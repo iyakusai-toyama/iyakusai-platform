@@ -225,7 +225,7 @@ export function InvoiceConfirmBook({
                   </option>
                 ))}
               </select>
-              {plan.accountId && category === null && <span className="hint">{`団体の種類（${plan.orgKindLabel}）の科目です（会計設定 › 記帳・照合ルール）。`}</span>}
+              {plan.accountId && category === null && <span className="hint">{`団体の種類（${plan.orgKindLabel}）の科目です（会計設定 › 記帳のルール）。`}</span>}
             </label>
             {feeFits && <FeeChoice shortYen={shortYen} lineYen={sum} remainingYen={sum + shortYen} feeAccount={feeAccount} on={feeOn} onChange={setFeeOn} testId="accounting-book-fee" />}
             {closedHit.length > 0 && <p className="status warning">{`${plan.closedThrough} まで締めてあるので、${closedHit.map((c) => c.deposit.bookedOn).join('・')} の入金は帳簿に記帳できません。記帳せずに確定してください。`}</p>}

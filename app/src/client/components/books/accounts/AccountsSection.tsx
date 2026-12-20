@@ -22,8 +22,8 @@ import './accounts.css';
 const BANK_HELP = [
   '銀行の明細を取り込んで 1 行ずつ帳簿と結び付け、残高が合うことを確認します。',
   '銀行 CSV の取り込み口はここ 1 か所に統一されています。',
-  '前例・ルールどおりの登録と、同じ日・同じ金額の取引との照合は、行のボタン 1 つ。請求・立替・未払・支払予定と結ぶ照合は、行を開いて中身を確かめてから押します。',
-  '差額があるときは残高照合から日別の内訳や出納帳を見比べられます。',
+  '前例・ルールどおりの登録と、同じ日・同じ金額の帳簿の取引との結び付けは、行のボタン 1 つ。請求・立替・未払・支払予定との結び付けは、行を開いて中身を確かめてから押します。',
+  '差額があるときは「銀行と帳簿の残高の比較」から日別の内訳や出納帳を見比べられます。',
 ];
 
 export function AccountsSection({
@@ -112,7 +112,7 @@ export function AccountsSection({
       <div className="pay-view money-accounts" data-testid="money-accounts">
         <BooksPageHeader
           title="銀行明細"
-          purpose="入出金を取り込み、請求・立替・帳簿と照合して残高を合わせます"
+          purpose="入出金を取り込み、請求・立替・帳簿の記録と結び付けて残高を合わせます"
           help={BANK_HELP}
         />
         <LoadStatus loader={loader} what="口座の残高" />

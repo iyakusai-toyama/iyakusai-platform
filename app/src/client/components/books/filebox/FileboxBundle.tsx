@@ -141,7 +141,7 @@ export function FileboxBundle({
                 </p>
                 {taken.length > 0 ? (
                   <p className="hint">
-                    {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、対象外になった）。一覧に戻って選択から外してから、ここに戻ってください。
+                    {numbersOf(taken)} はもう未処理ではありません（ほかに添付されたか、帳簿に付けない証憑になった）。一覧に戻って選択から外してから、ここに戻ってください。
                   </p>
                 ) : (
                   <p className="hint">選んだ証憑を {unfinished.number} に付けます（もう一度記帳はしません）。</p>

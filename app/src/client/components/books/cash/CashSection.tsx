@@ -37,7 +37,7 @@ const remembered = (): View => {
 const HELP = [
   '金庫の現金の出し入れを記録し、基準金額以上の記録は別の会計課員が確認します。',
   '月末は「金種実査」タブで金種ごとの枚数を入力し、帳簿残高との差額がないか確かめます。',
-  '現金確認の基準金額や対象口座は「会計設定 › 記帳・照合ルール」で変更できます。',
+  '現金確認の基準金額や対象口座は「会計設定 › 記帳のルール」で変更できます。',
 ];
 
 export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection?: (s: BooksSection) => void }) {

@@ -103,10 +103,10 @@ test('PC: 100 lines of the past — 90 matched in 2 presses with まとめて照
     await target.click();
   };
   await press(page.getByTestId('stmt-check-all'));
-  await expect(page.getByTestId('stmt-bulk-match')).toContainText('まとめて照合（');
+  await expect(page.getByTestId('stmt-bulk-match')).toContainText('まとめて結び付ける（');
   await shot(page, 'a2b-e2e-pc-1-bulk');
   await press(page.getByTestId('stmt-bulk-match'));
-  await expect(page.getByTestId('stmt-notice')).toContainText('件を照合しました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('件を帳簿の取引と結び付けました');
   expect(presses).toBe(2);
   const lines = await (await editor.get(`/api/books/ledger/statements/lines?accountId=${bank}&state=all`)).json();
   const ofRun = (lines.lines as { description: string; state: string }[]).filter((l) => l.description.endsWith(RUN));
@@ -116,7 +116,7 @@ test('PC: 100 lines of the past — 90 matched in 2 presses with まとめて照
   const dayOff = mine.filter({ hasText: '1 日違い' });
   await expect(dayOff).toHaveCount(5);
   await press(dayOff.first().getByTestId('stmt-row-match'));
-  await expect(page.getByTestId('stmt-notice')).toContainText('照合しました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('と結び付けました');
   expect(presses).toBe(3);
   await expect(mine.filter({ has: page.getByTestId('stmt-row-open') })).toHaveCount(5);
   await editor.dispose();
@@ -160,7 +160,7 @@ test('PC: a line of an invoice and a line of an approved claim, each confirmed o
   await expect(page.getByTestId('stmt-pane').getByTestId('stmt-cand-claims')).toBeVisible();
   await shot(page, 'a2b-e2e-pc-3-claims-pane');
   await page.getByTestId('stmt-pane').getByTestId('stmt-cand-claims').click();
-  await expect(page.getByTestId('stmt-notice')).toContainText('の返金として照合しました');
+  await expect(page.getByTestId('stmt-notice')).toContainText('の返金として結び付け、立替を返金済みにしました');
   expect((await (await editor.get(`/api/books/claims/${claim.id}`)).json()).claim.state).toBe('paid');
   const line = page.getByTestId('stmt-row').filter({ hasText: `ゴウセイキョウサン${RUN}` });
   await line.click();

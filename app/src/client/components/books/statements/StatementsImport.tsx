@@ -223,7 +223,7 @@ export function StatementsImport({
                     この取り込みを取り消す
                   </button>
                 )}
-                {!i.removed && !i.removable && <span className="hint">登録・対象外にした行があるので取り消せません（先に未処理に戻します）。</span>}
+                {!i.removed && !i.removable && <span className="hint">登録した行か、帳簿に入れない行にした行があるので取り消せません（先に未処理に戻します）。</span>}
               </li>
             ))}
           </ul>

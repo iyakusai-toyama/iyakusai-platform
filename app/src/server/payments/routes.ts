@@ -166,9 +166,9 @@ function historyText(h: HistoryRow): string {
       if (h.subject === 'deposit') return `請求 ${s('number')} の確定を解除しました`;
       return [n('amountYen') > 0 ? `入金の確定を解除しました（${yen(n('amountYen'))}）` : '', d.shortTakenBack === true ? '不足の承認を取り消しました' : ''].filter(Boolean).join('。');
     case 'deposit_excluded':
-      return `照合の対象外にしました${s('note') ? `（${s('note')}）` : ''}`;
+      return `請求に充てない入金にしました${s('note') ? `（${s('note')}）` : ''}`;
     case 'deposit_included':
-      return '照合の対象に戻しました';
+      return '請求に充てる入金に戻しました';
     case 'statement_imported':
       return `明細を取り込みました（${n('added')} 件）`;
     case 'import_removed':
@@ -550,7 +550,7 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
     const user = confirmer(request);
     const { depositId } = deps.parse(depositParams, request.params);
     const body = deps.parse(excludeBody, request.body);
-    const note = checked(() => validateNote(body.note, '対象外にする理由'));
+    const note = checked(() => validateNote(body.note, '請求に充てない理由'));
     const d = checked(() => store.setExcluded(depositId, body.excluded, note, user.id, deps.clock()));
     if (!d) throw notFound();
     const ctx = depositContext();

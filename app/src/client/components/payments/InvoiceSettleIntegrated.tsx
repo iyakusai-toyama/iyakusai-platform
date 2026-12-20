@@ -126,7 +126,7 @@ export function InvoiceSettleIntegrated({
         ...(isShort && bankMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き', feeAsExpense: feeFits && feeAccount && feeAsExpense } : {}),
         ...(isShort && bankMode === 'partial' ? { allowPartial: true } : {}),
       });
-      onDone(`銀行の入金（${pickedLine.date} ${yen(pickedLine.amountYen)}）と照合し、${invoiceBookedWords(r)}${orgWords(r.org)}`);
+      onDone(`銀行の入金（${pickedLine.date} ${yen(pickedLine.amountYen)}）と結び付け、${invoiceBookedWords(r)}${orgWords(r.org)}`);
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -164,7 +164,7 @@ export function InvoiceSettleIntegrated({
 
   return (
     <section className="pay-section" aria-labelledby="inv-integrated-head" data-testid="invoice-integrated-settle">
-      <h3 id="inv-integrated-head">入金の照合・現金受領（確定と同時に帳簿へ記帳）</h3>
+      <h3 id="inv-integrated-head">銀行の入金との結び付け・現金受領（確定と同時に帳簿へ記帳）</h3>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -173,7 +173,7 @@ export function InvoiceSettleIntegrated({
 
       {statementsOn && (
         <form className="pay-form books-v2-surface" onSubmit={(e) => void submitBank(e)} data-testid="invoice-bank-match-form">
-          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と照合</h4>
+          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と結び付ける</h4>
           {deposits.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
               未処理の銀行入金はありません。「銀行明細」で CSV を取り込むとここに表示されます。

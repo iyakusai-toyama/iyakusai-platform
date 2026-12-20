@@ -13,7 +13,7 @@ import { PAYMENT_LIMITS, parseStatementAmount, readStatementRow, type StatementR
  */
 export const STATEMENT_LINE_STATES = ['open', 'booked', 'excluded'] as const;
 export type StatementLineState = (typeof STATEMENT_LINE_STATES)[number];
-export const STATEMENT_LINE_STATE_LABELS: Record<StatementLineState, string> = { open: '未処理', booked: '登録済み', excluded: '対象外' };
+export const STATEMENT_LINE_STATE_LABELS: Record<StatementLineState, string> = { open: '未処理', booked: '登録済み', excluded: '帳簿に入れない' };
 
 export const STATEMENT_LIMITS = {
   /** Rows of one import (the same as 入金確認's). */
@@ -215,7 +215,7 @@ export const signedYen = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${ye
 export function reconcileParts(d: StatementReconcileDay): string[] {
   return [
     d.openYen !== 0 ? `未処理の明細 ${d.open} 件 ${signedYen(d.openYen)}` : '',
-    d.excludedYen !== 0 ? `対象外の明細 ${d.excluded} 件 ${signedYen(d.excludedYen)}` : '',
+    d.excludedYen !== 0 ? `帳簿に入れない明細 ${d.excluded} 件 ${signedYen(d.excludedYen)}` : '',
     d.bookOnlyYen !== 0 ? `明細と結び付いていない帳簿の取引 ${d.bookOnly} 件 ${signedYen(d.bookOnlyYen)}` : '',
     d.unexplainedYen !== 0 ? `説明のつかない差 ${signedYen(d.unexplainedYen)}` : '',
   ].filter(Boolean);
@@ -366,7 +366,7 @@ export type StatementMatchDepositResponse = Omit<StatementMatchInvoiceResponse, 
 /** The tag (札) a candidate shows: where it came from. Stronger first (AI の案). */
 export const STATEMENT_CANDIDATE_SOURCES = ['notice', 'match', 'filebox', 'precedent', 'rule'] as const;
 export type StatementCandidateSource = (typeof STATEMENT_CANDIDATE_SOURCES)[number];
-export const STATEMENT_CANDIDATE_SOURCE_LABELS: Record<StatementCandidateSource, string> = { notice: '注意', match: '照合', filebox: '証憑', precedent: '前例', rule: 'ルール' };
+export const STATEMENT_CANDIDATE_SOURCE_LABELS: Record<StatementCandidateSource, string> = { notice: '注意', match: '結び付け先', filebox: '証憑', precedent: '前例', rule: 'ルール' };
 
 /** The note of a line marked as booked in 弥生 (並走中。入金確認の「別に記帳済み」と同じ扱い). */
 export const STATEMENT_YAYOI_NOTE = '弥生で記帳済み';

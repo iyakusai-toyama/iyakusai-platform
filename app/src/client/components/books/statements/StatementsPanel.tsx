@@ -63,6 +63,9 @@ import './statements.css';
 // of their own: choosing one lifts the view, and choosing a view lifts them.
 
 type Tab = StatementLineState | 'all';
+
+/** The lines of a state in words: 未処理の行, 帳簿に入れない行 (the state's name is a verb phrase, not a noun to put の after). */
+const linesOfState = (state: StatementLineState) => (state === 'excluded' ? `${STATEMENT_LINE_STATE_LABELS[state]}行` : `${STATEMENT_LINE_STATE_LABELS[state]}の行`);
 type Pane = { kind: 'none' } | { kind: 'line'; id: string } | { kind: 'import' };
 
 export function StatementsPanel({
@@ -206,7 +209,7 @@ export function StatementsPanel({
     const matches = ready.filter((r) => r.action && r.action.kind !== 'register').length;
     const unknown = ready.filter((r) => !r.action).length;
     if (matches + unknown > 0) {
-      const why = [matches > 0 ? `${matches} 件は照合の候補がある行です（行の「照合」で結んでください）` : '', unknown > 0 ? `${unknown} 件は科目が決まっていない行です（開いて登録してください）` : ''].filter(Boolean).join('。');
+      const why = [matches > 0 ? `${matches} 件は結び付ける帳簿の記録の候補がある行です（行の「結び付ける」で結び付けてください）` : '', unknown > 0 ? `${unknown} 件は科目が決まっていない行です（開いて登録してください）` : ''].filter(Boolean).join('。');
       setNotice({ text: '', error: `まとめて登録できるのは、行のボタンが「登録」の行だけです。選んだ行のうち ${why}。何も登録していません。` });
       return;
     }
@@ -236,13 +239,13 @@ export function StatementsPanel({
     const later = items.length - sent.length;
     const left = checkedLines.length - items.length;
     if (items.length === 0) {
-      setNotice({ text: '', error: '選んだ行に、まとめて照合できる行がありません（照合の候補が 1 つだけで、日付と金額が同じ取引の行だけを、まとめて照合します）。' });
+      setNotice({ text: '', error: '選んだ行に、まとめて結び付けられる行がありません（結び付ける候補が帳簿の取引 1 つだけで、日付と金額がその取引と同じ行だけを、まとめて結び付けます）。' });
       return;
     }
     setBusy(true);
     try {
       const r = await matchBulk(sent);
-      setNotice({ text: `${r.matched} 件を照合しました。${later > 0 ? `まだ ${later} 件あります。もう一度選んで押してください。` : ''}${left > 0 ? `残りの ${left} 件は、照合の候補が 1 つで日付と金額が同じ行ではない（または同じ取引をほかの行と取り合う）ので、そのままです（1 行ずつ確かめてください）。` : ''}`, error: null });
+      setNotice({ text: `${r.matched} 件を帳簿の取引と結び付けました。${later > 0 ? `まだ ${later} 件あります。もう一度選んで押してください。` : ''}${left > 0 ? `残りの ${left} 件は、結び付ける候補が日付と金額の同じ帳簿の取引 1 つだけ、という行ではない（または同じ取引をほかの行と取り合う）ので、そのままです（1 行ずつ確かめてください）。` : ''}`, error: null });
       setLastDone(null);
       reload();
     } catch (err) {
@@ -258,7 +261,7 @@ export function StatementsPanel({
     setBusy(true);
     try {
       const r = await excludeLines(checkedLines, '');
-      setNotice({ text: `${r.excluded} 件を対象外にしました。「対象外」から未処理に戻せます。`, error: null });
+      setNotice({ text: `${r.excluded} 件を帳簿に入れない行にしました。「帳簿に入れない」のタブから未処理に戻せます。`, error: null });
       setLastDone(null);
       reload();
     } catch (err) {
@@ -389,7 +392,7 @@ export function StatementsPanel({
       {narrowed && (
         <div className="stmt-filter-note">
           <p className="hint" data-testid="stmt-filter-note">
-            {`${viewWords}の行だけを表示しています。タブの件数も、この中の件数です（口座全体では 未処理 ${counts.open}・登録済み ${counts.booked}・対象外 ${counts.excluded}）。残高照合は口座全体で比べています。`}
+            {`${viewWords}の行だけを表示しています。タブの件数も、この中の件数です（口座全体では 未処理 ${counts.open}・登録済み ${counts.booked}・帳簿に入れない ${counts.excluded}）。銀行と帳簿の残高の比較は、口座全体で行っています。`}
           </p>
           <button type="button" className="secondary" onClick={() => chooseView('all')} data-testid="stmt-filter-clear">
             絞り込みを解除
@@ -404,7 +407,7 @@ export function StatementsPanel({
             <div className="stmt-day" role="group" aria-label="帳簿に入っていない明細の行" data-testid="stmt-missing">
               <p>
                 <strong>{`帳簿に入っていない明細の行（${missing.count} 行）`}</strong>
-                <span>{missing.count > 0 ? `：${notInBooksWords(missing)}。残高照合の差の原因です。照合・登録するか、帳簿に入れない行なら対象外にします。` : '：もうありません。'}</span>
+                <span>{missing.count > 0 ? `：${notInBooksWords(missing)}。銀行と帳簿の残高の差の原因です。帳簿の記録と結び付けるか登録するか、帳簿に入れないお金なら「帳簿に入れない」にします。` : '：もうありません。'}</span>
               </p>
               <div className="actions">
                 <button type="button" className="secondary" onClick={showAll} data-testid="stmt-missing-clear">
@@ -414,7 +417,7 @@ export function StatementsPanel({
             </div>
           )}
           {day && (
-            <div className="stmt-day" role="group" aria-label="残高照合で選んだ日" data-testid="stmt-day">
+            <div className="stmt-day" role="group" aria-label="銀行と帳簿の残高の比較で選んだ日" data-testid="stmt-day">
               <p>
                 <strong>{`${day} の明細`}</strong>
                 {reconcileDayText(data?.reconcile, day) && <span>{`：${reconcileDayText(data?.reconcile, day)}`}</span>}
@@ -450,23 +453,23 @@ export function StatementsPanel({
               {`この口座は ${account.lastDate ?? ''} まで片付いています。`}
             </p>
           )}
-          {data && !narrowed && !day && !onlyMissing && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '' : STATEMENT_LINE_STATE_LABELS[tab]}の行はありません。`}</p>}
+          {data && !narrowed && !day && !onlyMissing && shown.length === 0 && lines.length > 0 && tab !== 'open' && <p className="hint">{`${tab === 'all' ? '行' : linesOfState(tab)}はありません。`}</p>}
           {data && narrowed && !day && !onlyMissing && shown.length === 0 && !(tab === 'open' && counts.open === 0) && (
             <p className="hint" data-testid="stmt-filter-empty">
-              {`${tab === 'all' ? `${viewWords}の行` : `${viewWords}に${STATEMENT_LINE_STATE_LABELS[tab]}の行`}はありません。${tab === 'open' ? `口座全体では未処理の行が ${counts.open} 行あります。` : ''}「絞り込みを解除」で、すべての月を表示します。`}
+              {`${tab === 'all' ? `${viewWords}の行` : `${viewWords}に${linesOfState(tab)}`}はありません。${tab === 'open' ? `口座全体では未処理の行が ${counts.open} 行あります。` : ''}「絞り込みを解除」で、すべての月を表示します。`}
             </p>
           )}
           {checkable && checkedLines.length > 0 && (
             <div className="stmt-bulk stmt-pc-only" role="group" aria-label="選んだ行" data-testid="stmt-bulk">
               <span>{`${checkedLines.length} 件を選択中`}</span>
               <button type="button" disabled={busy} onClick={() => void bulkMatch()} data-testid="stmt-bulk-match">
-                {`まとめて照合（${bulkMatchItems(checkedLines, (l) => (!l.conflict && !isClosed(l) ? bulkMatchOf(byLine.get(l.id)) : null)).length} 件）`}
+                {`まとめて結び付ける（${bulkMatchItems(checkedLines, (l) => (!l.conflict && !isClosed(l) ? bulkMatchOf(byLine.get(l.id)) : null)).length} 件）`}
               </button>
               <button type="button" disabled={busy} onClick={() => void bulkRegister()} data-testid="stmt-bulk-register">
                 まとめて登録
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => void bulkExclude()} data-testid="stmt-bulk-exclude">
-                まとめて対象外
+                まとめて帳簿に入れない
               </button>
               <button type="button" className="secondary" onClick={() => setChecked(new Set())}>
                 選択を解除
@@ -597,7 +600,7 @@ export function StatementsPanel({
                                 <span className="stmt-cand-text" data-testid="stmt-row-register-what">{`登録：${registerText(action.c, titleOf, action.filebox)}`}</span>
                               </>
                             )}
-                            {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">照合の候補なし（開いて登録）</span>}
+                            {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">結び付ける候補なし（開いて登録）</span>}
                             {l.state !== 'open' && <span className={`pay-badge ${l.state === 'booked' ? 'paid' : ''}`}>{STATEMENT_LINE_STATE_LABELS[l.state]}</span>}
                             {l.state === 'booked' && l.booked && <span className="stmt-cand-text">{l.booked.txs.length > 0 ? l.booked.txs.map((t) => t.number).join('・') : l.booked.note}</span>}
                             {l.state === 'excluded' && l.excluded?.note && <span className="stmt-cand-text">{l.excluded.note}</span>}
@@ -612,12 +615,12 @@ export function StatementsPanel({
                             )}
                             {l.state === 'open' && !action && (
                               <button type="button" className="secondary" onClick={() => setPane({ kind: 'line', id: l.id })} data-testid="stmt-row-open">
-                                {rowNeedsConfirm(c) ? '開いて照合' : top?.kind === 'notice' ? '開いて確かめる' : '開いて登録'}
+                                {rowNeedsConfirm(c) ? '開いて結び付ける' : top?.kind === 'notice' ? '開いて確かめる' : '開いて登録'}
                               </button>
                             )}
                             {l.state === 'open' && (
-                              <button type="button" className="secondary" disabled={busy} onClick={() => void rowRun(l, async () => (await excludeLines([l], ''), `${lineWords(l)} の行を対象外にしました。「対象外」から未処理に戻せます。`))} data-testid="stmt-row-exclude">
-                                対象外
+                              <button type="button" className="secondary" disabled={busy} onClick={() => void rowRun(l, async () => (await excludeLines([l], ''), `${lineWords(l)} の行を帳簿に入れない行にしました。「帳簿に入れない」のタブから未処理に戻せます。`))} data-testid="stmt-row-exclude">
+                                帳簿に入れない
                               </button>
                             )}
                           </td>

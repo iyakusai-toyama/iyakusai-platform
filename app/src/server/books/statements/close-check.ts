@@ -69,11 +69,11 @@ export function balancesCloseCheck(d: { store: BooksStore; featureOn(key: string
       state === 'ok'
         ? `口座ごとに、${md(m.to)} の残高が明細と一致しています。`
         : differing > 0
-          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「残高照合」で、差の出た日を確かめてください。${stops ? '差がなくなるまで締められません。' : '締めは止めません。'}`
+          ? `${md(m.to)} の残高が明細と合わない口座があります。口座の明細の「銀行と帳簿の残高の比較」で、差の出た日を確かめてください。${stops ? '差がなくなるまで締められません。' : '締めは止めません。'}`
           : `明細で照らせない口座があります。${BY_HAND}`;
     return { state, text, parts, section: 'statements' };
   } catch {
     // Read only and never in the way of the close's transaction: what cannot be counted is left to the person.
-    return { state: 'unknown', text: `残高照合を数えられませんでした。${BY_HAND}` };
+    return { state: 'unknown', text: `銀行と帳簿の残高を比べられませんでした。${BY_HAND}` };
   }
 }

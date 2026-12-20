@@ -39,13 +39,13 @@ const TABS: { key: Tab; label: string; what: string }[] = [
   { key: 'paid', label: '入金済み', what: '入金を確定した請求です。' },
   {
     key: 'unmatched',
-    label: '照合できていない入金',
-    what: '銀行の明細から取り込んだ入金のうち、まだどの請求にも充てていないものです（年度に関係なく並べます）。開いて請求を選んで確定するか、請求の入金でなければ照合の対象外にします。',
+    label: '請求に充てていない入金',
+    what: '銀行の明細から取り込んだ入金のうち、まだどの請求にも充てていないものです（年度に関係なく並べます）。開いて請求を選んで確定するか、請求の入金でなければ「請求に充てない入金」にします。',
   },
   {
     key: 'legacy',
-    label: '移行前の未照合の入金',
-    what: '銀行明細を使い始める前に「入金確認」で取り込んだ入金のうち、まだどの請求にも結んでいないものです（銀行明細には無い入金）。開いて請求を選んで確定するか、請求の入金でなければ照合の対象外にします。確定した入金は「未記帳の入金（移行回収）」で帳簿に記帳します。',
+    label: '移行前の請求に充てていない入金',
+    what: '銀行明細を使い始める前に「入金確認」で取り込んだ入金のうち、まだどの請求にも充てていないものです（銀行明細には無い入金）。開いて請求を選んで確定するか、請求の入金でなければ「請求に充てない入金」にします。確定した入金は「未記帳の入金（移行回収）」で帳簿に記帳します。',
   },
   { key: 'discrepancies', label: '過不足', what: '入金済みのうち、入金額が請求額と違う（多い・少ない）請求です。' },
 ];
@@ -189,7 +189,7 @@ export function AccountingView({
         </span>
         <span className="row-meta">
           <span>{d.bookedOn}</span>
-          {d.excluded && <span className="pay-badge">対象外{d.excludedNote ? `（${d.excludedNote}）` : ''}</span>}
+          {d.excluded && <span className="pay-badge">請求に充てない{d.excludedNote ? `（${d.excludedNote}）` : ''}</span>}
         </span>
       </button>
     </li>
@@ -221,7 +221,7 @@ export function AccountingView({
       return empty('未入金の請求はありません。');
     }
     if (shownTab === 'paid') return data.paid.length > 0 ? <ul className="rows-list pay-rows" aria-label="入金済みの請求">{data.paid.map(invoiceRow)}</ul> : empty('入金済みの請求はまだありません。');
-    if (shownTab === 'legacy') return legacy.length > 0 ? <ul className="rows-list pay-rows" aria-label="移行前の未照合の入金" data-testid="accounting-legacy-list">{legacy.map(depositRow)}</ul> : empty('移行前の未照合の入金はありません。');
+    if (shownTab === 'legacy') return legacy.length > 0 ? <ul className="rows-list pay-rows" aria-label="移行前の請求に充てていない入金" data-testid="accounting-legacy-list">{legacy.map(depositRow)}</ul> : empty('移行前の請求に充てていない入金はありません。');
     if (shownTab === 'discrepancies') {
       return data.discrepancies.length > 0 ? (
         <ul className="rows-list pay-rows" aria-label="過不足のある請求">{data.discrepancies.map(invoiceRow)}</ul>
@@ -231,13 +231,13 @@ export function AccountingView({
     }
     if (data.unmatched.length > 0) {
       return (
-        <ul className="rows-list pay-rows" aria-label="照合できていない入金">
+        <ul className="rows-list pay-rows" aria-label="請求に充てていない入金">
           {data.unmatched.map(depositRow)}
         </ul>
       );
     }
     return empty(
-      '照合できていない入金はありません。',
+      '請求に充てていない入金はありません。',
       me.canConfirm && data.imports.length === 0 ? (
         <button type="button" onClick={() => open({ kind: 'import' })}>
           明細を取り込む
@@ -289,7 +289,7 @@ export function AccountingView({
                 setTab('unpaid');
                 // N10: how its payment is found next.
                 const next = statementsOn
-                  ? '次に：入金が届いたら、銀行明細の入金の行にこの請求が候補として出ます（振込名義が合うと先頭に出ます）。この請求の「取り込み済みの銀行入金と照合」からも確定できます。'
+                  ? '次に：入金が届いたら、銀行明細の入金の行にこの請求が候補として出ます（振込名義が合うと先頭に出ます）。この請求の「取り込み済みの銀行入金と結び付ける」からも確定できます。'
                   : '次に：入金が届いたら明細を取り込み、この請求を開いて入金を選んで確定します。';
                 setNotice(`請求 ${saved.invoice.number}（${saved.invoice.orgName}）を作成しました。${ORG_AFTER_CHANGE[saved.org ?? 'unchanged']}${next}`);
               }}
@@ -372,9 +372,9 @@ export function AccountingView({
       {integratedBooks?.statementsOn && integratedBooks.openBankCount > 0 && (
         // H5 (2026-12-20): one small line; the head's main button is［＋ 請求を作成］.
         <p className="hint pay-bank-link" data-testid="accounting-bank-link-bar">
-          {`未処理の銀行明細が ${integratedBooks.openBankCount} 件あります（請求の詳細からも、銀行明細からも照合できます）。`}
+          {`未処理の銀行明細が ${integratedBooks.openBankCount} 件あります（明細の入金の行は、請求の詳細からも銀行明細からも、請求と結び付けられます）。`}
           <button type="button" className="link-button pay-link" onClick={integratedBooks.onGoBank}>
-            銀行明細で照合する ›
+            銀行明細で結び付ける ›
           </button>
         </p>
       )}
@@ -435,7 +435,7 @@ export function AccountingView({
             <div className="pay-more">
               {data.excluded.length > 0 && (
                 <details>
-                  <summary>照合の対象外にした入金（{data.excluded.length} 件）</summary>
+                  <summary>請求に充てない入金（{data.excluded.length} 件）</summary>
                   <ul className="rows-list pay-rows">{data.excluded.map(depositRow)}</ul>
                 </details>
               )}

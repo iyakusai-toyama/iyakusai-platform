@@ -76,7 +76,7 @@ export const looseKey = (date: string, description: string, amountYen: number) =
  */
 export function invoiceBlock(s: SettleSources, line: StatementLineRow): string | null {
   const own = s.depositsByKey.get(line.lineKey) ?? null;
-  if (own) return own.excluded === 1 ? '入金確認で、この入金は照合の対象外になっています。「請求」の画面で確かめてください。' : null;
+  if (own) return own.excluded === 1 ? '入金確認で、この入金は「請求に充てない入金」になっています。「請求」の画面で確かめてください。' : null;
   if ((s.depositsLoose.get(looseKey(line.date, line.description, line.amountYen)) ?? []).length > 0) {
     return '入金確認に、同じ日・同じ摘要・同じ金額の入金があります（残高の列なしで取り込んだものなど）。二重にしないよう、「請求」の画面で確定してください。';
   }

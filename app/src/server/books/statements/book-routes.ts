@@ -89,11 +89,11 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       case 'statement_registered':
         return `明細の行から登録しました（${s('number')}）`;
       case 'statement_matched':
-        return `明細の行を照合しました（${s('numbers')}）`;
+        return `明細の行を帳簿の取引と結び付けました（${s('numbers')}）`;
       case 'statement_marked':
         return withNote('明細の行に「帳簿に別に記帳済み」の印を付けました');
       case 'statement_unlinked':
-        return n('voided') > 0 ? `明細の行の登録を解除し、取引 ${n('voided')} 件を取り消しました（${s('reason')}）` : `明細の行の照合を解除しました（${s('reason')}）`;
+        return n('voided') > 0 ? `明細の行の登録を解除し、取引 ${n('voided')} 件を取り消しました（${s('reason')}）` : `明細の行と帳簿の取引の結び付けを解除しました（${s('reason')}）`;
       default:
         return null;
     }
@@ -168,7 +168,7 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
       try {
         if (!files.attach(item.fileboxId!, item.fileboxVersion!, { kind: 'tx', id: made.txId }, user.id, deps.clock())) throw new Error('missing');
       } catch {
-        fileboxFailed.push({ lineId: item.lineId, fileboxId: item.fileboxId!, message: `${made.number} は登録しましたが、証憑を添付できませんでした（ほかの人が先に添付した・対象外にしたなど）。証憑の画面で確かめてください。` });
+        fileboxFailed.push({ lineId: item.lineId, fileboxId: item.fileboxId!, message: `${made.number} は登録しましたが、証憑を添付できませんでした（ほかの人が先に添付した・帳簿に付けない証憑にしたなど）。証憑の画面で確かめてください。` });
       }
     }
     ctx.changed();
@@ -196,14 +196,14 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
   app.post('/api/books/ledger/statements/match-deposit', async (request): Promise<StatementMatchDepositResponse> => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(depositBody, request.body);
-    if (!deps.payments) conflict('入金確認が使えないので、入金を照合できません。');
+    if (!deps.payments) conflict('入金確認が使えないので、この行を入金確認の入金と結び付けられません。');
     const opts = w(user.id);
     // N11: the difference that can be a fee (payments/fee.ts, the reading the candidate gave), refused when there is
     // none; without an active 支払手数料 the 収入 is booked as before and the answer says why (as match-invoice does).
     let feeYen: number | null = null;
     if (body.feeAsExpense === true) {
       const fee = depositFee(deps.payments!, body.depositId);
-      if (fee.feeYen === null) throw new DomainError('validation', `${fee.why}差額を分けずに照合するときは、印を外してください。`, { field: 'feeAsExpense' });
+      if (fee.feeYen === null) throw new DomainError('validation', `${fee.why}差額を分けずに結び付けるときは、印を外してください。`, { field: 'feeAsExpense' });
       feeYen = fee.feeYen;
     }
     const feeCategory = feeYen !== null ? feeAccountOf(ctx) : null;
@@ -211,12 +211,12 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const made = ctx.checked(() =>
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
-        if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金に照合できるのは、入金の行だけです。', { field: 'lineId' });
+        if (row.direction !== 'in') throw new DomainError('validation', '入金確認の入金と結び付けられるのは、入金の行だけです。', { field: 'lineId' });
         const sources = candidateSources(ctx, statements, user.id);
         // The deposit of the same bank line, or one of another day the line's candidates offer (K4: apartFits).
         const same = sources.deposits.get(row.lineKey);
         const d = same?.depositId === body.depositId ? same : (sources.apart.find((x) => x.depositId === body.depositId && apartFits(sources, x, row)) ?? null);
-        if (!d) conflict('この入金は、この明細の行に照合できる「確定済みで、まだ帳簿にない入金」ではありません（同じ金額・名前の近い入金だけ）。再読み込みしてください。');
+        if (!d) conflict('この入金は、この明細の行と結び付けられる「確定済みで、まだ帳簿にない入金」ではありません（同じ金額・名前の近い入金だけ）。再読み込みしてください。');
         // The 収入 入金から記帳 makes for the deposit (deposit-routes.ts), on this line's day and account, tied to this line;
         // with its 支払手数料 when asked (N11: the 収入 is then the line's amount and the difference, line-writes.ts).
         const booked = feeYen !== null && feeCategory ? bookDepositWithFee(ledger, row, d!, body.categoryId, { categoryId: feeCategory, amountYen: feeYen }, opts) : { income: bookDepositIncome(ledger, row, d!, body.categoryId, opts), fee: null };

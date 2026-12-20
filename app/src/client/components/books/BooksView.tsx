@@ -111,7 +111,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'work',
     describe: (me) =>
       switchedOn(me, 'statements')
-        ? '銀行の入出金を取り込み、請求・立替・帳簿と照合して残高を合わせます。'
+        ? '銀行の入出金を取り込み、請求・立替・帳簿の記録と結び付けて残高を合わせます。'
         : '口座ごとの帳簿残高を確認します。',
     visible: (me) => me.canView,
     render: (p) => <AccountsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} />,
@@ -124,7 +124,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     feature: 'statements',
     tab: 'accounts',
     group: 'work',
-    description: '銀行の明細を取り込み、1 行ずつ帳簿に登録・照合します。',
+    description: '銀行の明細を取り込み、1 行ずつ帳簿に登録するか、帳簿の記録と結び付けます。',
     visible: (me) => me.canView,
     count: (s) => s.sectionCounts.statements ?? 0,
     countMeaning: '未処理の銀行明細',
@@ -305,7 +305,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     label: '弥生会計連携',
     mode: 'ledger',
     group: 'admin',
-    description: '並走期間中の仕訳書き出し・取り込み・期首残高照合を行います。',
+    description: '並走期間中の仕訳書き出し・取り込みと、期首残高の弥生との比較を行います。',
     visible: (me) => me.canEdit,
     count: (s) => s.sectionCounts.yayoi ?? 0,
     countMeaning: '弥生へ書き出す仕訳・弥生で手で直すもの',

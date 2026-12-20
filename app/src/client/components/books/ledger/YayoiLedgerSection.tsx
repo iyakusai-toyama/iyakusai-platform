@@ -121,7 +121,7 @@ export function YayoiLedgerSection({ year, onChanged }: { year: number; onYear: 
     <div className="pay-view yl" data-testid="yayoi-ledger">
       <BooksPageHeader
         title="弥生会計連携"
-        purpose="弥生会計との並走期間中、仕訳の書き出し・取り込み・期首照合を行います"
+        purpose="弥生会計との並走期間中、仕訳の書き出し・取り込みと、期首残高の弥生との比較を行います"
         help={[
           'アプリで記帳した分は「弥生へ書き出す」でファイルにして弥生で読み込みます。',
           '弥生だけで記帳した分は「弥生から取り込む」でアプリに取り込めます。',
@@ -136,7 +136,7 @@ export function YayoiLedgerSection({ year, onChanged }: { year: number; onYear: 
           弥生から取り込む
         </button>
         <button type="button" role="tab" className="books-v2-utab" aria-selected={yTab === 'openings'} onClick={() => setYTab('openings')} data-testid="yayoi-tab-openings">
-          期首残高を照合
+          期首残高を弥生と比べる
         </button>
       </nav>
 
