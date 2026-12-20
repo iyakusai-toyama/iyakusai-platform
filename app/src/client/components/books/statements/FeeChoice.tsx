@@ -38,7 +38,7 @@ export function FeeChoice({
   }
   return (
     <fieldset className="stmt-fee-choice">
-      <legend>{`差額 ${yen(shortYen)}（振込手数料を引かれた分）の記帳のしかた`}</legend>
+      <legend>{`帳簿への記帳のしかた（差額 ${yen(shortYen)}・振込手数料を引かれた分）`}</legend>
       <label className="stmt-check-line">
         <input type="radio" name={name} checked={on} onChange={() => onChange(true)} data-testid={testId} />
         {`分ける：収入 ${yen(remainingYen)}（請求の額）と${STATEMENT_FEE_ACCOUNT_NAME} ${yen(shortYen)}（おすすめ）`}

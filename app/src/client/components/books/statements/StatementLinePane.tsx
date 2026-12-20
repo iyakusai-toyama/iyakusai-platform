@@ -456,7 +456,7 @@ export function StatementLinePane({
                     {isShort && (
                       <>
                         <label>
-                          差額（{yen(picked!.remainingYen - line.amountYen)}）の扱い
+                          請求の扱い（差額 {yen(picked!.remainingYen - line.amountYen)}）
                           <select value={invMode} onChange={(e) => setInvMode(e.target.value as 'short' | 'partial')} data-testid="stmt-flex-invoice-mode">
                             <option value="short">振込手数料差引などで完済として確定</option>
                             <option value="partial">一部入金として記録（残額を残す）</option>
