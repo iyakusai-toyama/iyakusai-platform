@@ -41,3 +41,16 @@
   .money-accounts-card > a .money-accounts-figure { justify-items: end; margin-top: 0; }
   .money-accounts-figure .money-accounts-k { font-size: 12px; }
 }
+
+/* 銀行明細の状態の帯を 1 行に（2026-12-19・記帳テストの指摘 H1）：口座の名前はラベルなしで、各数字は名前の横に。
+   一覧が PC の最初の画面に入るように、余白と字の大きさを詰める（書き方の決まり「帳簿の残高」「銀行の明細が ◯円 多い」はそのまま）。 */
+.money-accounts .stmt-status-compact { padding: 6px 12px; margin-bottom: 8px; gap: 4px 12px; }
+.money-accounts .stmt-status-compact .books-v2-metrics { align-items: baseline; gap: 4px 18px; }
+.money-accounts .stmt-status-compact .books-v2-metric { flex-direction: row; align-items: baseline; gap: 6px; }
+.money-accounts .stmt-status-compact .books-v2-metric-value { font-size: 15px; }
+.money-accounts .stmt-status-compact .books-v2-metric-value.is-small { font-size: 13px; font-weight: 600; }
+.money-accounts .stmt-status-compact .stmt-status-name { font-size: 15px; }
+.money-accounts .stmt-status-compact .pay-badge { font-size: 12px; }
+@media (max-width: 680px) {
+  .money-accounts .stmt-status-compact .books-v2-metric { flex-direction: column; gap: 0; }
+}

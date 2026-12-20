@@ -163,8 +163,9 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'work',
     description: '委員が立て替えた費用の申請を確認・承認し、返金データを作ります。',
     visible: () => true,
-    count: (s) => s.claimsWaiting,
-    countMeaning: '確認待ちの立替精算',
+    // 記帳テスト U2 (2026-12-20): with the claims paid back on the spot that wait for another member's 承認.
+    count: (s) => s.claimsWaiting + (s.sectionCounts.claimsSpot ?? 0),
+    countMeaning: '確認待ちの立替精算（その場で返金した未承認を含む）',
     countLabel: '確認待ち',
     render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
   },
@@ -195,6 +196,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
                     openBankCount: p.summary?.sectionCounts.statements ?? 0,
                     onGoBank: () => p.onSection('accounts'),
                     canConfirmBooks: p.me.canEdit,
+                    fileboxOn: switchedOn(p.me, 'filebox'),
                   }
                 : undefined
             }
@@ -255,7 +257,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'books',
     description: '全取引の検索・修正・手入力と、口座選択時の出納帳確認を行います。',
     visible: (me) => me.canView,
-    render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
+    render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} sections={p.sections} onSection={p.onSection} />,
   },
   {
     key: 'month-close',
@@ -283,7 +285,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'books',
     description: '予算と実績・未収未払の確認と、役員会・監査向け書類の出力を行います。',
     visible: (me) => me.canView,
-    render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} />,
+    render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} sections={p.sections} />,
   },
   {
     key: 'yayoi',

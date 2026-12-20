@@ -140,19 +140,22 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await expect(on(page, day('11-02'))).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-2-open.png`, fullPage: true });
 
-  // 前例: the next line of the same 摘要 starts from it. フォームに入力 puts it only into the fields that are empty.
+  // 前例: the next line of the same 摘要 starts from its 科目 only (N4, 2026-12-20: its 相手先・部局 are on the candidate).
+  // フォームに入力 puts it only into the fields that are empty.
   await on(page, day('11-06')).click();
   await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('支払手数料'));
-  await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
-  await pane.getByTestId('tx-counterparty').fill('');
+  await expect(pane.getByTestId('tx-counterparty')).toHaveValue('');
   await pane.getByTestId('tx-category').selectOption({ label: '消耗品費' });
   await pane.getByTestId('stmt-pane-tab-match').click();
   await pane.getByTestId('stmt-cands').getByTestId('stmt-cand').filter({ hasText: '前例' }).getByTestId('stmt-cand-fill').click();
-  await expect(pane.getByTestId('tx-offered')).toHaveText('前例から相手先を入力しました。');
+  // The 前例's 相手先 (and its 部局, now that the form starts without them: N4) go into the empty fields.
+  await expect(pane.getByTestId('tx-offered')).toContainText('前例から相手先');
   await expect(pane.getByTestId('tx-counterparty')).toHaveValue(`合成銀行${RUN}`);
   await expect(pane.getByTestId('tx-category')).toHaveValue(idOf('消耗品費'));
-  // A move without the other account is stopped before it is sent.
+  // A move without the other account is stopped before it is sent. Since 2026-12-20 the other side starts at the one
+  // cash account (books-statements-month.spec.ts): emptied here by hand.
   await pane.getByTestId('tx-kind-move').check();
+  await pane.getByTestId('tx-to-account').selectOption('');
   await pane.getByTestId('tx-submit').click();
   await expect(pane).toContainText('移す先の口座を選んでください。');
   await pane.getByTestId('tx-kind-expense').check();
@@ -160,9 +163,12 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
   await pane.getByTestId('tx-submit').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('を登録しました（440円）');
 
-  // 登録 in one press: the row says what it writes (the 前例's 科目・相手先・部局) before it is pressed.
+  // 登録 in one press: the row says what it writes (the 前例's 科目) before it is pressed. The next line opened at the
+  // right; closed, the list has its checks and row buttons again (H2, 2026-12-20).
+  await expect(pane).toContainText(day('11-07'));
+  await pane.getByTestId('stmt-pane-close').click();
   const seventh = on(page, day('11-07'));
-  await expect(seventh.getByTestId('stmt-row-register-what')).toHaveText(`登録：支払手数料・合成銀行${RUN}・会計課`);
+  await expect(seventh.getByTestId('stmt-row-register-what')).toHaveText('登録：支払手数料');
   await seventh.getByTestId('stmt-row-register').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('1 件を登録しました');
   await expect(on(page, day('11-07'))).toHaveCount(0);

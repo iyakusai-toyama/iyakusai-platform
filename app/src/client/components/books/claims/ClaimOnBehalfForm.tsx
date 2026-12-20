@@ -8,6 +8,7 @@ import { LoadStatus } from '../../LoadStatus';
 import { failureOf, newClientToken, parseYen, todayInJapan } from '../common';
 import { FileboxPick } from '../filebox/FileboxPick';
 import { bundleFields, numbersOf } from '../filebox/parts';
+import { claimDepartmentOptions, defaultDepartment } from './claimDepartment';
 import { ClaimReceiptPicker } from './ClaimReceiptPicker';
 import './claim-form.css';
 
@@ -16,15 +17,20 @@ import './claim-form.css';
 // photos taken there). The member is chosen first; the fields are read off the receipt; approval is left to another
 // member with 会計の確定 (the chair's decision (a)), and the form says so before it is sent.
 // まとめて (2026-12-19): several files chosen in 証憑 go on one claim (a shopping run's receipts), the fields their sum.
+// 部局 (2026-12-20, 記帳テスト K8): the committee's departments, as in the claim form; the member's own first chosen.
+// その場で返金した may come chosen (2026-12-20, B-4: opened from 現金（金庫）, where such a receipt was put in first).
 
 type Load = { claimants: ClaimantChoice[]; accounts: AccountView[] };
 
 export function ClaimOnBehalfForm({
   files,
   withFilebox,
+  initialSpot = false,
   onSaved,
   onCancel,
 }: {
+  /** その場で返金した chosen at first (opened from 現金（金庫）). */
+  initialSpot?: boolean;
   /** The files of 証憑 this claim is recorded from (opened from 証憑, one or several): they go on the claim, and fill the fields. */
   files: FileboxItemView[];
   /** 証憑 is switched on: a file not dealt with may be chosen here (opened from 立替精算). */
@@ -44,7 +50,7 @@ export function ClaimOnBehalfForm({
   );
   const loaded = useLoader(load);
   if (!loaded.data) return <LoadStatus loader={loaded} what="委員と科目" />;
-  return <Form data={loaded.data} files={files} withFilebox={withFilebox} onSaved={onSaved} onCancel={onCancel} />;
+  return <Form data={loaded.data} files={files} withFilebox={withFilebox} initialSpot={initialSpot} onSaved={onSaved} onCancel={onCancel} />;
 }
 
 const fromFiles = (files: FileboxItemView[]) => {
@@ -53,7 +59,21 @@ const fromFiles = (files: FileboxItemView[]) => {
   return { spentOn: b.date, amount: b.amountYen !== null ? String(b.amountYen) : null, payee: b.partner || null, purpose: b.memo };
 };
 
-function Form({ data, files, withFilebox, onSaved, onCancel }: { data: Load; files: FileboxItemView[]; withFilebox: boolean; onSaved: (claim: ClaimView, problem: string | null) => void; onCancel?: () => void }) {
+function Form({
+  data,
+  files,
+  withFilebox,
+  initialSpot,
+  onSaved,
+  onCancel,
+}: {
+  data: Load;
+  files: FileboxItemView[];
+  withFilebox: boolean;
+  initialSpot: boolean;
+  onSaved: (claim: ClaimView, problem: string | null) => void;
+  onCancel?: () => void;
+}) {
   const first = fromFiles(files);
   const missing = files.length > 1 ? bundleFields(files).missing : 0;
   const [claimantId, setClaimantId] = useState('');
@@ -66,7 +86,7 @@ function Form({ data, files, withFilebox, onSaved, onCancel }: { data: Load; fil
   const [preapproval, setPreapproval] = useState('');
   // その場で返金した (2026-12-19): the cash went back with the receipt; recorded, approved and paid back at once.
   const moneyChoices = useMemo(() => data.accounts.filter((a) => a.active && a.money), [data.accounts]);
-  const [spot, setSpot] = useState(false);
+  const [spot, setSpot] = useState(initialSpot);
   const [paidOn, setPaidOn] = useState(todayInJapan());
   const [moneyId, setMoneyId] = useState(() => moneyChoices.find((a) => a.name === '現金')?.id ?? moneyChoices[0]?.id ?? '');
   const [picked, setPicked] = useState<FileboxItemView | null>(null);
@@ -181,7 +201,7 @@ function Form({ data, files, withFilebox, onSaved, onCancel }: { data: Load; fil
           onChange={(e) => {
             setClaimantId(e.target.value);
             const next = data.claimants.find((c) => c.id === e.target.value);
-            setDepartment(next && next.departments.length === 1 ? next.departments[0]! : '');
+            setDepartment(next ? defaultDepartment(next.departments) : '');
           }}
           required
           aria-invalid={error?.field === 'claimantId'}
@@ -237,14 +257,15 @@ function Form({ data, files, withFilebox, onSaved, onCancel }: { data: Load; fil
       {fieldError('purpose')}
       <label>
         部局
-        <select value={department} onChange={(e) => setDepartment(e.target.value)}>
+        <select value={department} onChange={(e) => setDepartment(e.target.value)} data-testid="claim-onbehalf-department">
           <option value="">（選ばない）</option>
-          {(claimant?.departments ?? []).map((d) => (
+          {claimDepartmentOptions(null).map((d) => (
             <option key={d} value={d}>
               {d}
             </option>
           ))}
         </select>
+        <span className="hint">何のために使ったお金か（ほかの部局のための買い物なら、その部局）。</span>
       </label>
       <label>
         {spot ? '科目' : '科目（分かれば）'}

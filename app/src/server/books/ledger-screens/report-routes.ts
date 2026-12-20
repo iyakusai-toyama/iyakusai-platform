@@ -11,11 +11,18 @@ import {
   type LedgerOpenings,
   type LedgerOpenItems,
   type LedgerReport,
+  type OpenInvoiceLine,
+  type OpenInvoices,
   type OpenItemLine,
   type OpeningView,
   type PrepaidLine,
+  type ReportDepartmentRow,
+  type ReportMonthRow,
 } from '../../../shared/books-ledger-reports.js';
+import { compareDepartments } from '../../../shared/departments.js';
+import { stateOf } from '../../payments/store.js';
 import type { BooksRouteContext } from '../context.js';
+import { reportMonths } from '../ledger/financial.js';
 import {
   addDays,
   balanceSheet,
@@ -23,6 +30,7 @@ import {
   bookMode,
   cashbook,
   categoryTotals,
+  departmentTotals,
   LedgerRefused,
   LedgerStore,
   moneyBalances,
@@ -44,6 +52,11 @@ import { closedItems, itemNow } from './item-routes.js';
 // item, a transaction's number). Reads: 会計を見る. Writes (期首, 締めの日): 会計の確定, through ledger/write.ts, each
 // with a reason when it changes something already there. While the books are at version '1' every route answers 409
 // ledger_inactive (the screens of the old journals are used then).
+// 2026-12-20 (記帳テスト K7・N9): 未収・未払 also lists 請求管理's invoices not paid yet (the single-entry book takes an
+// invoice in when it is paid: not counted in 未収 nor in 貸借対照表), and 残高と予算 the year's 収入・支出 of each month
+// (surplus of the month, as 財務レポート counts its months).
+// 2026-12-20 (記帳テスト C-5): 残高と予算 also gives the year's 収入・支出 of each 部局 (departmentTotals, as 財務レポート's
+// 部局ごとの収支 counts them): 「今年度の広報課の支出は」 was read off 帳簿 narrowed by 部局 (transactions only, by 日付).
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const fiscalYear = z.coerce.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax);
@@ -77,6 +90,60 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     const inYear = today < from ? from : today > to ? to : today;
     return { year, from, to, today, day: asked.day ?? inYear };
   };
+
+  /** Every month of the year with its 収入・支出 (by 発生日), counted by surplus as 財務レポート counts its months. */
+  const monthsOf = (ledger: LedgerStore, year: number, from: string, to: string): ReportMonthRow[] =>
+    reportMonths(from, to).map((m) => ({ month: m.month, from: m.from, through: m.through, ...surplus(ledger, year, { from: m.from, through: m.through }) }));
+
+  /**
+   * 請求管理's invoices of the year not paid yet, as they are today (請求管理's own state; null without it). Only what
+   * the list shows: the organization, the number, the amounts and the days (no 振込名義, no memo). An invoice the book
+   * already keeps as an item of its own (owner 'payments', if the invoices are ever put in as 未収) is not listed twice.
+   */
+  const openInvoices = (ledger: LedgerStore, year: number): OpenInvoices | null => {
+    const payments = deps.payments;
+    if (!payments) return null;
+    const today = ctx.today();
+    const kept = new Set(ledger.items({ owner: 'payments' }).map((i) => i.ownerRef));
+    const rows: OpenInvoiceLine[] = [];
+    const otherYears = { count: 0, totalYen: 0 };
+    // openInvoices: every year's invoices not void and not paid (未入金・一部入金).
+    for (const r of payments.openInvoices()) {
+      const state = stateOf(r);
+      if (state !== 'open' && state !== 'partial') continue;
+      if (kept.has(r.id) || kept.has(r.number)) continue;
+      if (r.fiscal_year !== year) {
+        otherYears.count += 1;
+        otherYears.totalYen += r.amount_yen - r.paid_yen;
+        continue;
+      }
+      rows.push({
+        invoiceId: r.id,
+        number: r.number,
+        orgName: deps.organizations?.get(r.org_id)?.data.name ?? r.org_name,
+        state,
+        amountYen: r.amount_yen,
+        paidYen: r.paid_yen,
+        openYen: r.amount_yen - r.paid_yen,
+        issuedOn: r.issued_on,
+        dueOn: r.due_on,
+        overdue: r.due_on !== null && r.due_on < today,
+      });
+    }
+    const due = (i: OpenInvoiceLine) => i.dueOn ?? '9999-12-31';
+    rows.sort((a, b) => Number(b.overdue) - Number(a.overdue) || due(a).localeCompare(due(b)) || a.number.localeCompare(b.number));
+    return { fiscalYear: year, today, rows, totalYen: rows.reduce((s, i) => s + i.openYen, 0), otherYears };
+  };
+
+  /**
+   * The year's 収入・支出 of each 部局 (by 発生日, with what is still owed: surplus's figures split by the 部局 of each
+   * transaction and item), in the committee's order, those without one last; a 部局 whose figures are all 0 is left out.
+   */
+  const departmentsOf = (ledger: LedgerStore, year: number): ReportDepartmentRow[] =>
+    departmentTotals(ledger, year)
+      .filter((d) => d.incomeYen !== 0 || d.expenseYen !== 0)
+      .map((d) => ({ department: d.department, incomeYen: d.incomeYen + 0, expenseYen: d.expenseYen + 0, surplusYen: d.incomeYen - d.expenseYen + 0 }))
+      .sort((x, y) => Number(x.department === '') - Number(y.department === '') || compareDepartments(x.department, y.department));
 
   const changeView = (r: RevisionRow, text: string): LedgerChangeView => ({ at: r.at, actorName: ctx.nameOf(r.actorId), text, reason: r.reason });
 
@@ -143,6 +210,8 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         budget: budgetStatus(ledger, year),
         budgetLines: ctx.store.budget(year).map((l) => ({ accountName: l.account_name, amountYen: l.amount_yen })),
         budgetNames: names,
+        months: monthsOf(ledger, year, from, to),
+        departments: departmentsOf(ledger, year),
       };
     });
   });
@@ -200,7 +269,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     ctx.viewer(request);
     const ledger = ledgerOf();
     const q = deps.parse(dayQuery, request.query);
-    const { day: date } = yearAndDay(ledger, { fiscalYear: q.fiscalYear, day: q.date });
+    const { year, day: date } = yearAndDay(ledger, { fiscalYear: q.fiscalYear, day: q.date });
     return ctx.checked(() => {
       const accounts = accountsById();
       const lines: OpenItemLine[] = openAt(ledger, date).map((r) => {
@@ -248,6 +317,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
           .filter((a) => a.money === 1 && a.active === 1)
           .map((a) => ({ id: a.id, title: accountTitle(a) })),
         closed: closedItems(ledger, ctx.nameOf, (id) => titleOf(accounts, id)),
+        invoices: openInvoices(ledger, year),
       };
     });
   });

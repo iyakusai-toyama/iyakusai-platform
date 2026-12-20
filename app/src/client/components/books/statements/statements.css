@@ -18,7 +18,13 @@
 .stmt-table .stmt-check input { width: 20px; height: 20px; margin: 0; }
 .stmt-row-act { white-space: nowrap; }
 .stmt-row-act button { min-height: 36px; margin: 0 4px 4px 0; padding: 4px 12px; }
-.stmt-table.is-compact .stmt-what { display: none; }
+/* H2 (2026-12-20): while a line is open at the right the table has 日付・摘要・金額・状態 only (StatementsPanel). */
+.stmt-table.is-compact .stmt-desc { min-width: 8em; }
+.stmt-table.is-compact td.num { white-space: nowrap; }
+.stmt-table .stmt-state { min-width: 5.5em; }
+.stmt-table .stmt-state .pay-badge { display: inline-block; margin: 0 4px 2px 0; white-space: nowrap; }
+.stmt-table .stmt-state .stmt-cand-text { display: block; font-size: 13px; }
+.stmt-compact-note { margin: 6px 0 0; font-size: 13px; }
 .stmt-cand-text { overflow-wrap: anywhere; }
 .stmt-tag-match { background: var(--blue-bg, var(--neutral-bg)); }
 .stmt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
@@ -32,6 +38,8 @@
 .stmt-cand-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .stmt-cand-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .stmt-cand-act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+/* N11: whether to book a deposit's difference as 支払手数料, on its own row above the candidate's buttons. */
+.stmt-cand-fee { grid-column: 1 / -1; }
 .stmt-cand-act button, .stmt-cand-act select { min-height: 44px; }
 .stmt-exclude { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
 .stmt-exclude label { display: grid; gap: 4px; flex: 1 1 14rem; font-size: 14px; font-weight: 700; }
@@ -135,3 +143,63 @@
 .stmt-legend-tags .stmt-legend-list { margin-top: 4px; }
 .stmt-legend-view { margin: 0 0 10px; }
 .stmt-cands-what { margin: 0 0 6px; }
+
+/* 一覧を最初の画面へ（2026-12-19・記帳テストの指摘 H1）：取り込みのボタンを状態のタブの行に、残高照合の名前と説明を 1 行に、
+   余白を詰める。残高照合の文（何と何を比べるか・次に）はそのまま（2026-12-13 の決まり）。 */
+.stmt { margin-top: 8px; padding-top: 8px; }
+.stmt-tabs-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; }
+.stmt-tabs-row > button { margin-bottom: 4px; }
+.stmt-rec { margin: 6px 0 8px; gap: 4px; }
+.stmt-rec-head > div { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.stmt-rec-what { margin: 0; font-size: 13px; }
+.stmt-rec .status { padding-top: 6px; padding-bottom: 6px; font-size: 14px; }
+.stmt-pane-tabhint { margin: 6px 0 0; }
+
+/* 記帳テストの指摘 (2026-12-20). */
+/* N3: the line just dealt with, kept in its place with what was done (until the next action). */
+.stmt-table tbody tr.stmt-row-done > * { background: var(--green-bg, var(--surface)); }
+.stmt-table:not(.is-compact) tr.stmt-row-done .stmt-done-text { min-width: 14em; }
+.stmt-table tr.stmt-row-done .stmt-done-text .pay-badge { margin: 0 6px 2px 0; }
+/* H2: the open line's head in two lines (its day and amount, then 摘要・残高), and its own 閉じる on a PC. */
+.stmt-pane .pane-title { margin-bottom: 2px; }
+.stmt-pane-close { margin-left: auto; min-height: 36px; padding: 4px 14px; }
+.stmt-pane-facts { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0 0 8px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.stmt-pane .stmt-make-rule { margin-top: 8px; }
+.stmt-make-rule-sub { margin: 4px 0 0 28px; font-weight: 400; }
+@media (max-width: 900px) {
+  .stmt-pane-close { display: none; }
+}
+/* N2: 残高照合's difference said by its cause, with the press that shows those lines. */
+.stmt-rec-cause { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 4px; }
+.stmt-rec-cause button { min-height: 36px; }
+/* N11: a check with its explanation under it (支払手数料として記帳する). */
+.stmt-check-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; font-weight: 700; }
+.stmt-check-line input { width: 20px; height: 20px; margin: 2px 0 0; }
+.stmt-check-line .hint { grid-column: 2; font-weight: 400; overflow-wrap: anywhere; }
+/* 差額の記帳のしかた (FeeChoice, 2026-12-20): two choices under one question, no frame of its own. */
+.stmt-fee-choice { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.stmt-fee-choice legend { padding: 0; margin: 0 0 2px; font-weight: 700; }
+/* H2: 帳簿's entry form inside an open line, tighter (the form itself, TxForm, is not changed; elsewhere it is as it was). */
+.stmt-form .ledger-tx-form { gap: 8px; }
+.stmt-form .ledger-tx-form > h2 { margin: 8px 0 0; font-size: 15px; }
+/* H2: the open line's own buttons stay at the foot of the screen while its form is longer than the screen (as 請求's
+   確定 does: payments.css .pay-sum): 帳簿's entry form's［登録する］and「請求を選んで照合」's button. */
+.stmt-form .ledger-tx-form > .actions,
+.stmt-sticky-actions { position: sticky; bottom: 0; z-index: 2; margin: 0; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -2px 8px var(--shadow); }
+/* 表示する行 (2026-12-20, 記帳テストの再試験): one month or the last import, beside the state tabs; the line under them
+   says that the tabs count inside it. */
+.stmt-filter { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-end; margin: 0 auto 4px 0; }
+/* The label beside its select, so the row of the tabs stays one select high. */
+.stmt-filter .books-inline-field { display: inline-flex; align-items: center; gap: 8px; }
+.stmt-filter select { min-height: 44px; max-width: 22rem; }
+.stmt-filter-note { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0 6px; }
+.stmt-filter-note p { margin: 0; flex: 1 1 24rem; font-size: 13px; overflow-wrap: anywhere; }
+.stmt-filter-note button { min-height: 44px; }
+/* Brought back into view after an import: below the module tabs that stick at the top. */
+.stmt { scroll-margin-top: calc(var(--tabs-h, 53px) + 8px); }
+/* On a phone (680px and narrower) 表示する行 takes its own line: the label above, the select the full width. */
+@media (max-width: 680px) {
+  .stmt-filter { flex: 1 1 100%; margin-right: 0; }
+  .stmt-filter .books-inline-field { display: grid; gap: 4px; width: 100%; }
+  .stmt-filter select { width: 100%; max-width: none; }
+}

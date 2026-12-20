@@ -26,22 +26,34 @@
 .ledger-tx-sum .secondary { margin-left: auto; }
 .ledger-tx-scroll { overflow-x: auto; }
 .books-table.ledger-tx-table { max-width: none; }
-/* The names of an account, a 科目 and a kind are short: kept on one line, so 相手先 and 摘要 take the rest. */
-.ledger-tx-table .ledger-tx-short { white-space: nowrap; }
-.ledger-tx-table .ledger-tx-party { min-width: 6em; }
-.ledger-tx-table .ledger-tx-memo { min-width: 10em; }
-.ledger-tx-table .ledger-tx-party-line { display: block; color: var(--muted); }
+/* 2026-12-20 (記帳テスト H3): the columns fit the list's width (TxSection.tsx picks the layout that does not run past
+   its box). A name of an account or a 科目 stays whole — a 移動's 元 → 先 and a 付け替え break at the arrow only — and
+   相手先・摘要 takes the rest: it wraps anywhere (a pasted reference) but not below 9em. */
+.ledger-tx-table .ledger-tx-name { word-break: keep-all; overflow-wrap: break-word; min-width: 4em; }
+.ledger-tx-table .ledger-tx-memo { min-width: 9em; overflow-wrap: anywhere; }
+.ledger-tx-table .ledger-tx-party-line, .ledger-tx-table .ledger-tx-memo-line { display: block; }
+.ledger-tx-nowrap { white-space: nowrap; }
+.ledger-tx-table .ledger-tx-date .ledger-tx-accrual { white-space: normal; }
+.ledger-tx-table .ledger-tx-date .ledger-tx-number { font-size: 13px; }
+/* The period of the other conditions (日付 from and to): a row of their grid of its own. */
+.ledger-tx-period { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: end; grid-column: 1 / -1; min-width: 0; }
+.ledger-tx-period .books-inline-field { flex: 0 1 13rem; min-width: 0; }
+.ledger-tx-period input { width: 100%; min-width: 0; }
+.ledger-tx-period-note { grid-column: 1 / -1; margin: 0; }
+/* A link after the note of a transaction of another screen: to that screen. */
+.ledger-tx-elsewhere { display: inline-block; margin-left: 8px; font-weight: 700; }
 .ledger-tx-table tbody tr { cursor: pointer; }
 .ledger-tx-table tbody tr:hover > * { background: var(--hover); }
 .ledger-tx-table tbody tr.is-open > * { background: var(--selected); }
 .ledger-tx-table .ledger-tx-date { white-space: nowrap; }
-.ledger-tx-table .ledger-tx-number { white-space: nowrap; color: var(--muted); }
 .ledger-tx-rowbtn { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 400; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .ledger-tx-rowbtn:hover:not(:disabled) { background: transparent; border: 0; color: var(--blue-dark); }
 .ledger-tx-table .ledger-tx-transfer { color: var(--muted); }
 .ledger-tx-table .ledger-tx-none { color: var(--muted); }
 .ledger-tx-table .ledger-rep-sub { display: block; }
 .ledger-tx-table .pay-badge { margin: 2px 6px 0 0; }
+/* 未払・1/15 に払う予定 (2026-12-20, B-6): wraps in a narrow 摘要 column rather than widen it (the table fits its box, H3). */
+.pay-badge.ledger-tx-upcoming { white-space: normal; border-radius: 10px; }
 .ledger-tx-voided > * { color: var(--muted); }
 .ledger-tx-sort { background: transparent; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; white-space: nowrap; }
 .ledger-tx-sort:hover:not(:disabled) { background: transparent; border: 0; color: var(--ink); text-decoration: underline; }
@@ -69,9 +81,10 @@
   .ledger-tx-tools .list-search, .ledger-tx-tools .ledger-tx-toggle { grid-column: 1 / -1; }
   .ledger-tx-tools .ledger-tx-toggle { justify-self: start; }
   .ledger-tx-open .ledger-tx-tools, .ledger-tx-open .ledger-tx-what { display: none; }
+  .ledger-tx-period .books-inline-field { flex: 1 1 9rem; }
 }
 @media (pointer: coarse) {
   .ledger-tx-toggle { min-height: 44px; }
-  .ledger-tx-rowbtn, .ledger-tx-sort, .ledger-tx-clear { min-height: 44px; display: inline-flex; align-items: center; }
+  .ledger-tx-rowbtn, .ledger-tx-sort, .ledger-tx-clear, .ledger-tx-elsewhere { min-height: 44px; display: inline-flex; align-items: center; }
   .ledger-tx-check input { width: 22px; height: 22px; }
 }

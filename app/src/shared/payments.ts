@@ -4,7 +4,8 @@
 // anything is sent). Synthetic data only in tests; no personal data in this file.
 
 // accounting.filebox (2026-12-04, the chair's decision): putting files in the box of 証憑, a permission of its own (not
-// part of 会計を見る or 請求と入金の確定). Without 会計を見る a person sees only the files they put in themselves.
+// part of 会計を見る). Without 会計を見る a person sees only the files they put in themselves. Since 2026-12-20 (the
+// chair's decision) 請求と入金の確定 includes it, as it includes 会計を見る (PaymentsStore.permissionsOf).
 export const ACCOUNTING_PERMISSIONS = ['accounting.view', 'accounting.confirm', 'accounting.filebox'] as const;
 export type AccountingPermission = (typeof ACCOUNTING_PERMISSIONS)[number];
 

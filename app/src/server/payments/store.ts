@@ -616,7 +616,10 @@ export class PaymentsStore {
     return this.db.prepare('SELECT department, permission FROM department_grants ORDER BY department, permission').all() as { department: string; permission: AccountingPermission }[];
   }
 
-  /** The permissions a member holds: their own and their departments'. accounting.confirm includes accounting.view. */
+  /**
+   * The permissions a member holds: their own and their departments'. accounting.confirm includes accounting.view, and
+   * accounting.filebox (2026-12-20, the chair's decision: 会計課 put the bills they record into 証憑 without a second grant).
+   */
   permissionsOf(userId: string, departments: string[]): AccountingPermission[] {
     const own = (this.db.prepare('SELECT permission FROM grants WHERE user_id=?').all(userId) as { permission: string }[]).map((r) => r.permission);
     const dept =
@@ -624,7 +627,10 @@ export class PaymentsStore {
         ? []
         : (this.db.prepare(`SELECT permission FROM department_grants WHERE department IN (${departments.map(() => '?').join(',')})`).all(...departments) as { permission: string }[]).map((r) => r.permission);
     const all = new Set([...own, ...dept].filter((p): p is AccountingPermission => (ACCOUNTING_PERMISSIONS as readonly string[]).includes(p)));
-    if (all.has('accounting.confirm')) all.add('accounting.view');
+    if (all.has('accounting.confirm')) {
+      all.add('accounting.view');
+      all.add('accounting.filebox');
+    }
     return ACCOUNTING_PERMISSIONS.filter((p) => all.has(p));
   }
 

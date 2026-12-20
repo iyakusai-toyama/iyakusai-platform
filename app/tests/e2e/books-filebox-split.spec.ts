@@ -78,7 +78,8 @@ test('証憑: a PDF of several receipts is named when put in, cut by its pages (
   await page.getByTestId('filebox-split-submit').click();
 
   // The first page's file opens, saying what was done and where it came from; › goes to pages 2–3.
-  await expect(detail.getByRole('status')).toContainText(`No.${no} を 2 件に分けました`);
+  // The result line only: the next 証憑 opened after it may show its own status (科目を読み込み中…) at the same time.
+  await expect(detail.getByRole('status').filter({ hasText: '分けました' })).toContainText(`No.${no} を 2 件に分けました`);
   await expect(page.getByTestId('filebox-split-from')).toContainText(`No.${no} の PDF の 1 ページから作った証憑です。`);
   await expect(page.getByTestId('filebox-split-offer')).toHaveCount(0);
   await page.getByTestId('filebox-next').click();

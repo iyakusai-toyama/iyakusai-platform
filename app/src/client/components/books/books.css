@@ -170,6 +170,8 @@
 
 .books-deposit { display: grid; gap: 0; }
 .books-deposit-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; padding: 0 4px 10px 40px; }
+/* N11: whether the difference of a deposit is booked as 支払手数料, under the deposit as its fields are. */
+.books-deposit-fee { padding: 0 4px 8px 40px; }
 
 .books-budget-group { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
 .books-budget-group legend { font-size: 15px; font-weight: 700; padding: 0; margin-bottom: 4px; }
@@ -206,7 +208,7 @@
   .books-flow-what .books-tab-count { font-size: 14px; }
   .books-todo-list a { grid-template-columns: minmax(0, 1fr) auto; }
   .books-todo-go { grid-column: 1 / -1; }
-  .books-deposit-fields { padding-left: 4px; }
+  .books-deposit-fields, .books-deposit-fee { padding-left: 4px; }
   .pay-form .books-budget-line { grid-template-columns: minmax(0, 1fr) 128px auto; }
   .books-lines th, .books-lines td, .books-table th, .books-table td { padding: 6px 4px; }
 }

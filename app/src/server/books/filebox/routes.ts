@@ -32,7 +32,8 @@ import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, 
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる) at /api/books/filebox, switched on one by one
 // (FILEBOX_FEATURE, off by default: 404).
-// - 証憑を入れる (accounting.filebox, a permission of its own since 2026-12-04, the chair's decision) puts files in (a
+// - 証憑を入れる (accounting.filebox, a permission of its own since 2026-12-04, the chair's decision; 会計の確定 holds it
+//   too since 2026-12-20, PaymentsStore.permissionsOf) puts files in (a
 //   photo or a PDF, one a request). 会計を見る sees every file; a member with 証憑を入れる only sees the files they put
 //   in. What a file is (種類・日付・金額・取引先・メモ) can be written later, by whoever put it in (while it is not
 //   attached) or by 会計の確定.

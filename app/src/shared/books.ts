@@ -718,6 +718,20 @@ export interface DepositToBook {
   journalId: string | null;
   /** Booked, but its confirmation was taken back in the payments screen since: the journal needs a look. */
   unconfirmedSince: boolean;
+  /**
+   * The difference a payer took off that can be booked as 支払手数料 with the deposit (N11, server payments/fee.ts
+   * depositFee), on the single-entry book's deposits to book only; null otherwise.
+   */
+  feeYen: number | null;
+}
+
+/** What POST /api/books/ledger/deposits/book answers. `fees` and `feeNote` only when an item asked for the fee (N11). */
+export interface DepositsBookResponse {
+  booked: number;
+  /** The 支払手数料 booked with the deposits that asked for it. */
+  fees?: { depositId: string; number: string; amountYen: number }[];
+  /** Why a difference asked for was not booked as a fee (no active 支払手数料), else null. */
+  feeNote?: string | null;
 }
 
 /** The settings of the books (設定): who reads them is in BooksMe; these change how entries are made. */

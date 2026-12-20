@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BooksMe } from '../../../../shared/books';
 import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
 import { FINANCIAL_REPORT_FEATURE } from '../../../../shared/books-financial-report';
+import { openInvoiceLater } from '../../payments/invoiceHandoff';
 import type { BooksSection } from '../BooksView';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashbookPane } from './CashbookPane';
@@ -34,8 +35,8 @@ const DOC_CARDS: readonly { key: DocKey; group: 'exec' | 'audit'; label: string;
 ];
 
 const REPORT_HELP = [
-  '日常の残高・予算チェックは「予算と実績」、未回収・未払の確認は「未収・未払」で行います。',
-  '科目名や口座名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
+  '日常の残高・予算チェックは「予算と実績」（月ごと・部局ごとの収支もここ）、未回収・未払の確認は「未収・未払」で行います。',
+  '科目名・口座名・部局名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
   '役員会や監査に出す印刷物・CSV は「書類・帳票出力」から用途別に選んで開きます。',
 ];
 
@@ -52,7 +53,21 @@ function initialReportView(): { tab: TopTab; doc: DocKey | null } {
   return { tab: 'balances', doc: null };
 }
 
-export function LedgerReportSection({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
+export function LedgerReportSection({
+  me,
+  year,
+  onChanged,
+  onSection,
+  sections,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  onChanged: () => void;
+  onSection: (section: BooksSection) => void;
+  /** The 会計 screens this person has (未収・未払's invoices open in 請求管理 only when it is one of them). */
+  sections?: readonly { key: BooksSection }[];
+}) {
   const [initial] = useState(initialReportView);
   const [tab, setTab] = useState<TopTab>(initial.tab);
   const [doc, setDoc] = useState<DocKey | null>(initial.doc);
@@ -60,10 +75,16 @@ export function LedgerReportSection({ me, year, onChanged, onSection }: { me: Bo
   const availableDocs = DOC_CARDS.filter((d) => !d.feature || features?.[d.feature] === true);
   const execDocs = availableDocs.filter((d) => d.group === 'exec');
   const auditDocs = availableDocs.filter((d) => d.group === 'audit');
+  const openInvoice = sections?.some((s) => s.key === 'payments')
+    ? (invoiceId: string) => {
+        openInvoiceLater(invoiceId);
+        onSection('payments');
+      }
+    : undefined;
 
   return (
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
-      <BooksPageHeader title="分析・レポート" purpose="予算の進み具合の確認と、役員会・監査向け書類の出力を行います" help={REPORT_HELP} />
+      <BooksPageHeader title="分析・レポート" purpose="予算の進み具合・部局ごとの収支の確認と、役員会・監査向け書類の出力を行います" help={REPORT_HELP} />
 
       <nav className="books-v2-utabs" aria-label="レポートの画面" role="tablist">
         {TOP_TABS.map((t) => (
@@ -86,7 +107,7 @@ export function LedgerReportSection({ me, year, onChanged, onSection }: { me: Bo
       </nav>
 
       {tab === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
-      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
+      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} onOpenInvoice={openInvoice} />}
       {tab === 'docs' && !doc && (
         <div data-testid="ledger-rep-doc-hub">
           {execDocs.length > 0 && (

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
-import type { RefundAccountResponse } from '../../../../shared/books-claims';
+import type { RefundAccountResponse, RefundSetBy } from '../../../../shared/books-claims';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
-import { draftOf, ownRefundText, RefundFields, refundFailure, sameDraft, type Account, type RefundDraft, type RefundError } from './RefundAccount';
+import { codesMissing, draftOf, ownRefundText, RefundFields, refundFailure, sameDraft, setByText, type Account, type RefundDraft, type RefundError } from './RefundAccount';
 
 // 返金先 in the claim form (2026-12-12, 見直し R6): a member without one registers it here, in the form, instead of
 // being sent to the 返金先 screen (which dropped what they had typed in the claim). The account is still one per
@@ -14,11 +14,14 @@ import { draftOf, ownRefundText, RefundFields, refundFailure, sameDraft, type Ac
 // field (nothing is sent). A member may still send a claim without one (the accounting sees 未登録), as before.
 // Shown only while 返金先と総合振込 (claims-refund) is switched on, like the rest of that part. Without the server's key
 // (or the account not read) the form says so in one line, and the claim is sent as before.
+// 2026-12-20 (記帳テスト K2・U4): an account 会計課 saved for the member says so ("違っていたら直してください"), one
+// without its codes says it is not in the bank's file yet, and closing the fields (今は登録しない) tells the form, which
+// takes away its line about a refused 返金先.
 
 /** Saves what was typed in the claim form's 返金先 (nothing when untouched): false when the save was refused. */
 export type RefundStep = RefObject<(() => Promise<boolean>) | null>;
 
-export function ClaimRefund({ stepRef, ask, disabled }: { stepRef: RefundStep; ask: number; disabled: boolean }) {
+export function ClaimRefund({ stepRef, ask, disabled, onClose }: { stepRef: RefundStep; ask: number; disabled: boolean; onClose?: () => void }) {
   const load = useCallback((signal: AbortSignal) => api<RefundAccountResponse>('GET', '/api/books/refund-account', undefined, signal), []);
   const loader = useLoader(load);
   const data = loader.data;
@@ -44,14 +47,32 @@ export function ClaimRefund({ stepRef, ask, disabled }: { stepRef: RefundStep; a
       </fieldset>
     );
   } else {
-    body = <Editor start={data.account} version={data.version} unreadable={data.unreadable} stepRef={stepRef} ask={ask} disabled={disabled} />;
+    body = <Editor start={data.account} version={data.version} unreadable={data.unreadable} setBy={data.setBy ?? null} stepRef={stepRef} ask={ask} disabled={disabled} onClose={onClose} />;
   }
   return body && <div ref={wrap}>{body}</div>;
 }
 
-function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start: Account | null; version: number; unreadable: boolean; stepRef: RefundStep; ask: number; disabled: boolean }) {
+function Editor({
+  start,
+  version,
+  unreadable,
+  setBy,
+  stepRef,
+  ask,
+  disabled,
+  onClose,
+}: {
+  start: Account | null;
+  version: number;
+  unreadable: boolean;
+  setBy: RefundSetBy | null;
+  stepRef: RefundStep;
+  ask: number;
+  disabled: boolean;
+  onClose?: () => void;
+}) {
   // The account as saved (after a save here, the one just saved) and the version to send with the next save.
-  const [saved, setSaved] = useState<{ account: Account | null; version: number; unreadable: boolean }>({ account: start, version, unreadable });
+  const [saved, setSaved] = useState<{ account: Account | null; version: number; unreadable: boolean; setBy: RefundSetBy | null }>({ account: start, version, unreadable, setBy });
   // Open: the fields are shown. A member without an account sees them at once; one with an account, after [変更].
   const [open, setOpen] = useState(start === null);
   const [draft, setDraft] = useState<RefundDraft>(() => draftOf(start));
@@ -68,7 +89,7 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
     try {
       const res = await api<RefundAccountResponse>('PUT', '/api/books/refund-account', { expectedVersion: saved.version, account: draft });
       if (res.account) {
-        setSaved({ account: res.account, version: res.version, unreadable: false });
+        setSaved({ account: res.account, version: res.version, unreadable: false, setBy: res.setBy ?? null });
         setDraft(draftOf(res.account));
         setOpen(false);
         setJustSaved(true);
@@ -80,7 +101,7 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
         // 申請する saves it over the latest.
         try {
           const fresh = await api<RefundAccountResponse>('GET', '/api/books/refund-account');
-          setSaved({ account: fresh.account, version: fresh.version, unreadable: fresh.unreadable });
+          setSaved({ account: fresh.account, version: fresh.version, unreadable: fresh.unreadable, setBy: fresh.setBy ?? null });
         } catch {
           // The words below still say what to do; the next save is refused again until the account is read.
         }
@@ -123,6 +144,7 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
     setDraft(draftOf(saved.account));
     setError(null);
     setOpen(false);
+    onClose?.();
   };
 
   if (!open) {
@@ -130,9 +152,21 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
       <fieldset className="claim-refund" ref={box} data-testid="claim-refund-box">
         <legend>返金先</legend>
         {saved.account ? (
-          <p className="hint" data-testid="claim-own-refund">
-            返金の受け取り方：{ownRefundText(saved.account)}。{justSaved ? '保存しました。次の申請からもこの返金先を使います。' : '前に登録した返金先を使います。'}
-          </p>
+          <>
+            <p className="hint" data-testid="claim-own-refund">
+              返金の受け取り方：{ownRefundText(saved.account)}。{justSaved ? '保存しました。次の申請からもこの返金先を使います。' : '前に登録した返金先を使います。'}
+            </p>
+            {saved.setBy && (
+              <p className="status warning" role="note" data-testid="refund-set-by">
+                {setByText(saved.setBy)}違っていたら［返金先を変更］で直してください。
+              </p>
+            )}
+            {codesMissing(saved.account) && (
+              <p className="status warning" role="note" data-testid="refund-codes-missing">
+                金融機関コードか支店コードが入っていません。分かったら［返金先を変更］で入力してください（入力するまで、振込のファイルに入りません）。
+              </p>
+            )}
+          </>
         ) : (
           <p className="status warning" data-testid="claim-own-refund">
             返金先がまだ登録されていません。登録しないまま申請することもできますが、返金を受け取るには登録が必要です。
@@ -158,7 +192,7 @@ function Editor({ start, version, unreadable, stepRef, ask, disabled }: { start:
       <p className="hint">
         {saved.account
           ? '変更した返金先は、申請と一緒に保存します（次の申請からもこの返金先を使います）。'
-          : 'ここで登録すると、申請と一緒に保存します。次の申請からはこの返金先が入ります。口座は、ご本人と「会計の確定」の権限がある人だけが閲覧できます。'}
+          : 'ここで登録すると、申請と一緒に保存します。次の申請からはこの返金先が入ります。口座を閲覧できるのは、ご本人と会計課だけです。'}
       </p>
       <RefundFields draft={draft} onDraft={setDraft} error={error} disabled={disabled} />
       {error && error.field === null && (

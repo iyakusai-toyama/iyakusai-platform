@@ -1,15 +1,19 @@
+import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
+import { ITEM_KIND_LABELS, type Item } from '../../../shared/books-ledger.js';
 import { STATEMENT_CANDIDATE_LIMITS as LIMITS, type StatementCandidate, type StatementCandidateClaim } from '../../../shared/books-statements.js';
-import { tokyoDate } from '../../../shared/books.js';
-import { normalizePayerName, rankInvoicesFor, yen, type RankInvoice } from '../../../shared/payments.js';
+import { accountTitle, tokyoDate } from '../../../shared/books.js';
+import { nameSimilarity, normalizePayerName, rankInvoicesFor, yen, type RankInvoice } from '../../../shared/payments.js';
 import { invoiceRanker } from '../../payments/confirm.js';
 import type { DepositRow, InvoiceRow } from '../../payments/store.js';
 import { stateOf } from '../../payments/store.js';
 import { refundAccountsStore } from '../claims/refund-store.js';
 import { claimNumber, claimsStore, type ClaimRow } from '../claims/store.js';
 import type { BooksRouteContext } from '../context.js';
+import { settledHere } from '../ledger-screens/item-routes.js';
+import { bookMode, LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { isSelf } from '../not-self.js';
-import type { StatementLineRow } from './store.js';
+import { StatementsStore, type StatementLineRow } from './store.js';
 
 // 口座：明細から記帳 A-2b (2026-12-12; 見直し_v1 §5.1・§5.3 (a), 委員長の決定 Q3「照合で取引を作る」): what a line can be
 // matched to besides the book's own transactions — an invoice of 入金確認 waiting for its money (a line of money in)
@@ -22,6 +26,11 @@ import type { StatementLineRow } from './store.js';
 //   every claim waiting, those approved on one day, or one claimant's — leaving out the members paid back in cash
 //   (返金先: 現金). Not any set adding up to it: with 15 claims waiting, a free search (subsetSum) found a set for 34 of
 //   100 lines of other money out (books-c6), which only misleads.
+// K1 (2026-12-19, 記帳テストの指摘_v1 §3 K1: a 55,000 line paying a 未払 of 移行 was registered as a new 支出, the
+// 未払 left open and the spending counted twice — the 未払 was nowhere on the line): an item of 未払・未収 that only
+// レポート › 未収・未払 settles (移行・弥生, item-routes.ts settledHere) whose remaining amount is the line's, money out
+// for 未払 and in for 未収, arisen by the line's day. The items of 立替精算・入金確認 are not offered: their own
+// candidates (the claims, the invoices) settle them on their screens' terms.
 
 export interface InvoiceChoice {
   row: InvoiceRow;
@@ -45,6 +54,16 @@ export interface SettleSources {
   claims: ClaimRow[];
   /** The claimants paid back in cash (their claims are not in a bank's 総合振込). */
   cashClaimants: Set<string>;
+  /** 未払・未収 of 移行・弥生 still open (K1), the oldest first; none before the switch. */
+  items: Item[];
+  /**
+   * 入金確認's deposits on no invoice, not set aside, whose own bank line no statement has (K4: read there on another
+   * day, by hand, or before the statements), and the account 入金から記帳 starts with: apartDeposit's ground.
+   */
+  unmatchedApart: DepositRow[];
+  depositMoneyAccountId: string | null;
+  /** The name of an account of income or spending (an item's 科目). */
+  titleOf: (accountId: string) => string;
 }
 
 /** A bank line by its day, 摘要 and amount, whatever its balance (入金確認 may have read it without the column). */
@@ -69,6 +88,7 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
   const invoices: InvoiceChoice[] = [];
   const depositsByKey = new Map<string, DepositRow>();
   const depositsLoose = new Map<string, DepositRow[]>();
+  const unmatchedApart: DepositRow[] = [];
   if (payments) {
     const orgs = ctx.deps.organizations;
     const rank = invoiceRanker(payments, orgs, null);
@@ -79,8 +99,11 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
       const suggested = byKind[org?.data.kind ?? 'other'] ?? null;
       invoices.push({ row, remainingYen: row.amount_yen - row.paid_yen, orgName: org?.data.name ?? row.org_name, categoryId: suggested && income.has(suggested) ? suggested : null, rank: rank(row) });
     }
+    const lineKeys = new Set(new StatementsStore(ctx.store).liveLines().map((l) => l.lineKey));
     for (const d of payments.deposits()) {
-      if (d.invoice_id === null) depositsByKey.set(depositLineRef(payments, d).key, d);
+      const key = d.invoice_id === null ? depositLineRef(payments, d).key : null;
+      if (key !== null) depositsByKey.set(key, d);
+      if (key !== null && d.excluded === 0 && !lineKeys.has(key)) unmatchedApart.push(d);
       const loose = looseKey(d.booked_on, d.description, d.amount_yen);
       depositsLoose.set(loose, [...(depositsLoose.get(loose) ?? []), d]);
     }
@@ -91,7 +114,72 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
     .sort((a, b) => (a.approved_at ?? '').localeCompare(b.approved_at ?? '') || a.id.localeCompare(b.id));
   const refunds = refundAccountsStore(ctx.store);
   const cashClaimants = new Set(claims.map((c) => c.claimant_id).filter((id) => refunds.row(id)?.method === 'cash'));
-  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants };
+  const items =
+    bookMode(ctx.store) === 'ledger'
+      ? LedgerStore.of(ctx.store)
+          .items()
+          .filter((i) => i.state === 'open' && !i.voided && i.openYen > 0 && (i.kind === 'payable' || i.kind === 'receivable') && settledHere(i.owner))
+      : [];
+  const titleOf = (id: string) => {
+    const a = ctx.store.account(id);
+    return a ? accountTitle(a) : '';
+  };
+  const depositMoneyAccountId = ctx.store.setting<string | null>('depositMoneyAccountId', null);
+  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants, items, unmatchedApart, depositMoneyAccountId, titleOf };
+}
+
+const apartDays = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+
+/**
+ * 入金確認's deposit on no invoice that is very likely this line's money read on another day (K4, 2026-12-20): the same
+ * amount, within depositApartDays, the payer's name close, on the account 入金から記帳 starts with (when one is set);
+ * the nearest day. 請求への照合 confirms it instead of making a second deposit of the same money from the line (which
+ * left the first one on no invoice, in 請求管理's 移行前の未照合の入金). null: none.
+ */
+export function apartDeposit(s: SettleSources, line: Pick<StatementLineRow, 'accountId' | 'direction' | 'amountYen' | 'date' | 'description'>): DepositRow | null {
+  if (line.direction !== 'in' || (s.depositMoneyAccountId !== null && s.depositMoneyAccountId !== line.accountId)) return null;
+  const key = normalizePayerName(line.description);
+  return (
+    s.unmatchedApart
+      .filter((d) => d.amount_yen === line.amountYen && apartDays(d.booked_on, line.date) <= LIMITS.depositApartDays && nameSimilarity(d.payer_key, key) >= LIMITS.depositApartName)
+      .sort((a, b) => apartDays(a.booked_on, line.date) - apartDays(b.booked_on, line.date) || a.id.localeCompare(b.id))[0] ?? null
+  );
+}
+
+/** The way an item's money goes: 未払 is paid out, 未収 comes in. */
+export const itemDirection = (kind: Item['kind']): 'in' | 'out' | null => (kind === 'payable' ? 'out' : kind === 'receivable' ? 'in' : null);
+
+/**
+ * The 未払・未収 a line can settle (K1): money out for 未払 and in for 未収, the remaining amount the line's, arisen by the
+ * line's day; the nearest 発生日 first. Never one press (the amount alone says it is this one).
+ */
+export function itemCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
+  const fit = s.items.filter((i) => itemDirection(i.kind) === line.direction && i.openYen === line.amountYen && i.accrualDate <= line.date);
+  const days = (d: string) => Math.abs(Date.parse(`${line.date}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`));
+  return fit
+    .sort((a, b) => days(a.accrualDate) - days(b.accrualDate) || a.id.localeCompare(b.id))
+    .slice(0, LIMITS.items)
+    .map((i) => {
+      const label = ITEM_KIND_LABELS[i.kind];
+      return {
+        kind: 'item' as const,
+        source: 'match' as const,
+        itemId: i.id,
+        itemVersion: i.version,
+        itemKind: i.kind as 'payable' | 'receivable',
+        counterparty: i.counterparty,
+        memo: i.memo,
+        categoryTitle: s.titleOf(i.categoryId),
+        accrualDate: i.accrualDate,
+        openYen: i.openYen,
+        ownerLabel: REPORT_OWNER_LABELS[i.owner] ?? i.owner,
+        reasons: [
+          `${label}の残り ${yen(i.openYen)} と同じ金額（${i.accrualDate} に立った${label}）`,
+          ...(fit.length > 1 ? [`同じ金額の${label}がほかにもあります`] : []),
+          i.kind === 'payable' ? 'この出金がその支払いか、相手先と中身を確かめてください' : 'この入金がその受け取りか、相手先と中身を確かめてください',
+        ],
+      };
+    });
 }
 
 /**
@@ -100,7 +188,8 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
  */
 export function invoiceCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
   if (line.direction !== 'in' || invoiceBlock(s, line)) return [];
-  const deposit = s.depositsByKey.get(line.lineKey) ?? null;
+  const deposit = s.depositsByKey.get(line.lineKey) ?? apartDeposit(s, line);
+  const apart = deposit !== null && !s.depositsByKey.has(line.lineKey);
   const fit = s.invoices.filter((i) => i.remainingYen === line.amountYen && stateOf(i.row) !== 'void');
   if (fit.length === 0) return [];
   const byId = new Map(fit.map((i) => [i.row.id, i]));
@@ -123,7 +212,12 @@ export function invoiceCandidates(s: SettleSources, line: StatementLineRow): Sta
         amountYen: i.remainingYen,
         depositId: deposit?.id ?? null,
         categoryId: i.categoryId,
-        reasons: [`残りの請求額 ${yen(i.remainingYen)} と同じ金額`, ...r.reasons.filter((x) => x !== '金額が一致' && x !== '残りの額と一致'), ...(deposit ? ['入金確認に取り込み済みの入金'] : []), ...(plain === i.row.id ? [] : ['同じ金額の請求がほかにもあります'])],
+        reasons: [
+          `残りの請求額 ${yen(i.remainingYen)} と同じ金額`,
+          ...r.reasons.filter((x) => x !== '金額が一致' && x !== '残りの額と一致'),
+          ...(deposit ? [apart ? `入金確認に ${deposit.booked_on} の日付で取り込んだ入金（同じ金額・名前が近い）を、この請求の入金にします` : '入金確認に取り込み済みの入金'] : []),
+          ...(plain === i.row.id ? [] : ['同じ金額の請求がほかにもあります']),
+        ],
         onePress: plain === i.row.id,
       };
     });

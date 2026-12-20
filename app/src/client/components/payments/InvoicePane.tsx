@@ -1,9 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
+import { INVOICE_BANK_MISSING, type InvoiceIssuer } from '../../../shared/books-invoice-print';
+import type { InvoiceBookedResponse, InvoiceBookedTx, InvoiceConfirmBookResponse, InvoiceUnconfirmResponse } from '../../../shared/books-invoices';
+import type { StatementLegacyDepositsResponse } from '../../../shared/books-statements';
 import { CANDIDATE_MIN_SCORE, yen, type ConfirmResponse, type DepositCandidate, type InvoiceDetailResponse } from '../../../shared/payments';
 import { api, fmtDate } from '../../api';
 import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf } from './common';
+import { InvoiceConfirmBook, type ConfirmBookRequest, type ConfirmOnlyRequest } from './InvoiceConfirmBook';
 import { InvoiceForm } from './InvoiceForm';
+import { InvoicePrintScreen } from './InvoicePrint';
 import { InvoiceSettleIntegrated, type IntegratedBooksOptions } from './InvoiceSettleIntegrated';
+
+// 記帳テストの指摘 (2026-12-20):
+// - K4: in the 会計 tab on the single-entry book, 確定を解除 of a deposit the books have a transaction of (its 収入, and
+//   a 支払手数料 booked with it) asks whether to withdraw them too — yes by default — and says the bank line goes back
+//   to 未処理 (books/ledger-screens/invoice-cash-routes.ts). Before, the 収入 stayed counted for the invoice.
+// - K5: while 銀行明細 is on, the deposits are chosen on the bank's lines (InvoiceSettleIntegrated), and 入金確認's own
+//   list is limited to its deposits no statement line has (imported before the statements): they were nowhere.
+// - N11: while the books keep the difference as 支払手数料, 「不足の承認を取り消す」 is replaced by what to do instead.
+// - C-1: on the single-entry book the chosen deposits are confirmed and booked in one press (InvoiceConfirmBook:
+//   請求の扱い, 口座・科目, 支払手数料 asked in the same place; before, 確定 → 不足を認める → 未記帳の入金 on another screen).
+//   ［記帳せずに確定］stays for a payment booked elsewhere. ［請求書を印刷］opens the invoice as a sheet to print or
+//   save as PDF (InvoicePrint.tsx); it says when 振込先 is not set (会計設定 › 請求書の発行者と振込先).
 
 // One invoice: what was asked and what came in, the deposits that may be its payment (best first, chosen with a tap
 // on the whole row), and 確定 at the foot of the list (it stays in view while choosing). A shortfall is closed only
@@ -14,6 +31,16 @@ import { InvoiceSettleIntegrated, type IntegratedBooksOptions } from './InvoiceS
 // top of the invoice, which is scrolled into view.
 
 type Message = { text: string; tone: 'ok' | 'warning' | 'error'; near: 'sum' | 'top' };
+
+/** 確定して帳簿に記帳する confirmed the invoice and could not book (409, details.confirmed): said as it is, then read again. */
+class ConfirmedNotBooked extends Error {}
+
+/** What 確定して帳簿に記帳する wrote, in words (the invoice, then each 収入 and 支払手数料 with its number). */
+function bookedWords(r: InvoiceConfirmBookResponse): string {
+  const txs = r.booked.map((b) => (b.fee ? `収入 ${b.income.number}（${yen(b.income.amountYen)}）と支払手数料 ${b.fee.number}（${yen(b.fee.amountYen)}）` : `収入 ${b.income.number}（${yen(b.income.amountYen)}）`)).join('・');
+  const head = r.state === 'paid' ? `請求 ${r.invoiceNumber} を入金済みにし、` : `請求 ${r.invoiceNumber} の入金を確定し（残り ${yen(r.remainingYen)}）、`;
+  return `${head}帳簿に${txs}を登録しました。${r.feeNote ?? ''}`;
+}
 
 const ORG_RESULT: Record<ConfirmResponse['org'], string> = {
   advanced: '団体の状態を「入金済み」にしました。',
@@ -47,7 +74,23 @@ export function InvoicePane({
   const [editing, setEditing] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [voidNote, setVoidNote] = useState('');
+  /** K4: the deposit whose 確定を解除 is being asked about, whether to withdraw its transactions, and the reason. */
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [voidBooked, setVoidBooked] = useState(true);
+  const [undoReason, setUndoReason] = useState('');
+  /** K4: what the books made from each deposit on the invoice (the single-entry book only). */
+  const [booked, setBooked] = useState<Map<string, InvoiceBookedTx[]>>(new Map());
+  /** Read: 確定を解除 waits for it (it asks only when the books have a transaction of the deposit). */
+  const [bookedRead, setBookedRead] = useState(false);
+  /** K5: 入金確認's deposits no statement line has (銀行明細 on). null: not read. */
+  const [legacy, setLegacy] = useState<Set<string> | null>(null);
+  /** C-1: the print screen of the invoice is open. */
+  const [printing, setPrinting] = useState(false);
+  /** C-1: whether 請求書の発行者と振込先 has 振込先 (null: not read, e.g. no 会計を見る: nothing is said). */
+  const [bankSet, setBankSet] = useState<boolean | null>(null);
   const topMessage = useRef<HTMLParagraphElement>(null);
+  const withBooks = integratedBooks?.canConfirmBooks === true;
+  const statementsOn = integratedBooks?.statementsOn === true;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,8 +104,31 @@ export function InvoicePane({
       .catch((err: unknown) => {
         if (!controller.signal.aborted) setLoadError(failureOf(err).message);
       });
+    if (withBooks) {
+      api<InvoiceBookedResponse>('GET', `/api/books/ledger/invoices/${encodeURIComponent(id)}/booked`, undefined, controller.signal)
+        .then((r) => setBooked(new Map(r.deposits.map((x) => [x.depositId, x.txs]))))
+        .catch(() => setBooked(new Map()))
+        .finally(() => {
+          if (!controller.signal.aborted) setBookedRead(true);
+        });
+    }
+    if (statementsOn) {
+      api<StatementLegacyDepositsResponse>('GET', '/api/books/ledger/statements/legacy-deposits', undefined, controller.signal)
+        .then((r) => setLegacy(new Set(r.depositIds)))
+        .catch(() => setLegacy(new Set()));
+    }
     return () => controller.abort();
-  }, [id, reloadKey]);
+  }, [id, reloadKey, withBooks, statementsOn]);
+
+  // Read again when the print screen is closed (振込先 may have been set in another tab meanwhile).
+  useEffect(() => {
+    if (printing) return;
+    const controller = new AbortController();
+    api<{ issuer: InvoiceIssuer }>('GET', '/api/books/invoice-issuer', undefined, controller.signal)
+      .then((r) => setBankSet(r.issuer.bank !== ''))
+      .catch(() => setBankSet(null));
+    return () => controller.abort();
+  }, [printing]);
 
   // A message at the top of the invoice may be above the screen (a phone, after scrolling the list of deposits).
   useEffect(() => {
@@ -103,18 +169,26 @@ export function InvoicePane({
     );
   }
 
+  if (printing) return <InvoicePrintScreen invoiceId={inv.id} onClose={() => setPrinting(false)} />;
+
   const open = inv.state === 'open' || inv.state === 'partial';
-  const good = detail.candidates.filter((c) => c.score >= CANDIDATE_MIN_SCORE);
-  const rest = detail.candidates.filter((c) => c.score < CANDIDATE_MIN_SCORE);
-  const pickedSum = detail.candidates.filter((c) => picked.has(c.deposit.id)).reduce((sum, c) => sum + c.deposit.amountYen, 0);
+  // K5: with 銀行明細 on, only 入金確認's deposits no statement line has (the others are chosen on the bank's lines).
+  const candidates = statementsOn ? detail.candidates.filter((c) => legacy?.has(c.deposit.id) === true) : detail.candidates;
+  const good = candidates.filter((c) => c.score >= CANDIDATE_MIN_SCORE);
+  const rest = candidates.filter((c) => c.score < CANDIDATE_MIN_SCORE);
+  const pickedSum = candidates.filter((c) => picked.has(c.deposit.id)).reduce((sum, c) => sum + c.deposit.amountYen, 0);
   const after = inv.paidYen + pickedSum;
   const diff = after - inv.amountYen;
   const canAcceptShort = diff < 0 && after > 0;
   const shortOn = acceptShort && canAcceptShort;
   const ready = open && (picked.size > 0 || shortOn) && (!shortOn || shortNote.trim().length > 0);
   // 確定 is offered while there is a deposit to choose, and for a part payment also without one (to accept the rest).
-  const sumShown = open && canConfirm && (detail.candidates.length > 0 || inv.state === 'partial');
+  const sumShown = open && canConfirm && (candidates.length > 0 || (inv.state === 'partial' && !statementsOn));
+  // K5: the section of 入金確認's deposits, shown with 銀行明細 on only when there is one to choose.
+  const legacyShown = statementsOn && good.length > 0;
   const messageAtSum = message !== null && message.near === 'sum' && sumShown;
+  /** N11: the 支払手数料 the books booked from this invoice's deposits (a 支出 of a deposit is its fee taken off). */
+  const heldFees = [...booked.values()].flat().filter((t) => t.kind === 'expense');
 
   /** After a conflict: the latest invoice, and the chosen deposits that can still be chosen (said when some could not). */
   const reloadAfterConflict = async (): Promise<string> => {
@@ -144,6 +218,14 @@ export function InvoicePane({
       setMessage({ ...next.message, near });
       onChanged();
     } catch (err) {
+      if (err instanceof ConfirmedNotBooked) {
+        // The invoice changed (confirmed): the latest is read, and the chosen deposits are on it now.
+        setPicked(new Set());
+        setReloadKey((n) => n + 1);
+        onChanged();
+        setMessage({ text: err.message, tone: 'warning', near });
+        return;
+      }
       const f = failureOf(err);
       const reloaded = f.conflict ? `（${await reloadAfterConflict()}）` : '';
       setMessage({ text: `${f.message}${reloaded}`, tone: 'error', near });
@@ -152,19 +234,41 @@ export function InvoicePane({
     }
   };
 
-  const confirm = () =>
+  /** 入金確認's own 確定 (no books): the old way, and ［記帳せずに確定］ beside 確定して帳簿に記帳する. */
+  const confirmOnly = (r: ConfirmOnlyRequest) =>
     write('sum', async () => {
       const res = await api<ConfirmResponse>('POST', `/api/payments/invoices/${encodeURIComponent(inv.id)}/confirm`, {
         expectedVersion: inv.version,
-        depositIds: [...picked],
-        ...(shortOn ? { acceptShort: { note: shortNote.trim() } } : {}),
+        depositIds: r.depositIds,
+        ...(r.acceptShort ? { acceptShort: r.acceptShort } : {}),
       });
       setPicked(new Set());
       setAcceptShort(false);
       setShortNote('');
       const paid = res.invoice.invoice.state === 'paid';
-      const text = `${paid ? '入金済みにしました。' : `入金を確定しました（残り ${yen(remainingOf(res.invoice.invoice))}）。`}${ORG_RESULT[res.org]}`;
+      // On the single-entry book a deposit confirmed so is not in the books (the next step said).
+      const next = withBooks && r.depositIds.length > 0 ? '帳簿には記帳していません。「未記帳の入金（移行回収）」で、記帳するか「別に記帳済み」の印を付けます。' : '';
+      const text = `${paid ? '入金済みにしました。' : `入金を確定しました（残り ${yen(remainingOf(res.invoice.invoice))}）。`}${ORG_RESULT[res.org]}${next}`;
       return { detail: res.invoice, message: { text, tone: res.org === 'failed' ? 'warning' : 'ok' } };
+    });
+  const confirm = () => confirmOnly({ depositIds: [...picked], ...(shortOn ? { acceptShort: { note: shortNote.trim() } } : {}) });
+
+  /** C-1: 確定して帳簿に記帳する — 入金確認's 確定, then the books, in one press (books/ledger-screens/invoice-book-routes.ts). */
+  const confirmBook = (r: ConfirmBookRequest) =>
+    write('sum', async () => {
+      let res: InvoiceConfirmBookResponse;
+      try {
+        res = await api<InvoiceConfirmBookResponse>('POST', '/api/books/ledger/invoices/confirm-and-book', { invoiceId: inv.id, expectedVersion: inv.version, ...r });
+      } catch (err) {
+        const f = failureOf(err);
+        if (f.details?.confirmed === true) throw new ConfirmedNotBooked(f.message);
+        throw err;
+      }
+      setPicked(new Set());
+      const latest = await api<InvoiceDetailResponse>('GET', `/api/payments/invoices/${encodeURIComponent(inv.id)}`);
+      // What the books made (帳簿 T-… on the deposits) is read again too.
+      setReloadKey((n) => n + 1);
+      return { detail: latest, message: { text: `${bookedWords(res)}${ORG_RESULT[res.org]}`, tone: res.org === 'failed' ? 'warning' : 'ok' } };
     });
 
   const unconfirm = (depositIds: string[]) =>
@@ -172,6 +276,31 @@ export function InvoicePane({
       const res = await api<ConfirmResponse>('POST', `/api/payments/invoices/${encodeURIComponent(inv.id)}/unconfirm`, { expectedVersion: inv.version, depositIds });
       const text = `${depositIds.length > 0 ? '入金の確定を解除しました。' : '不足の承認を取り消しました。'}${ORG_RESULT[res.org]}`;
       return { detail: res.invoice, message: { text, tone: res.org === 'failed' ? 'warning' : 'ok' } };
+    });
+
+  /** K4: 確定を解除 with the books — the transactions withdrawn too unless the person unchecked it. */
+  const unconfirmWithBooks = (depositId: string, txs: InvoiceBookedTx[]) =>
+    write('top', async () => {
+      const withdraw = voidBooked && txs.length > 0 && !txs.some((t) => t.closed);
+      let res: InvoiceUnconfirmResponse;
+      try {
+        res = await api<InvoiceUnconfirmResponse>('POST', '/api/books/ledger/invoices/unconfirm', { invoiceId: inv.id, expectedVersion: inv.version, depositIds: [depositId], voidBooked: withdraw, reason: undoReason.trim() });
+      } catch (err) {
+        // What the books made is read again too (the take-back may have been written before the books refused).
+        setReloadKey((n) => n + 1);
+        throw err;
+      }
+      setUndoing(null);
+      setUndoReason('');
+      const latest = await api<InvoiceDetailResponse>('GET', `/api/payments/invoices/${encodeURIComponent(inv.id)}`);
+      setReloadKey((n) => n + 1);
+      const books =
+        res.voided.length > 0
+          ? `帳簿の ${res.voided.join('・')} を取り消しました。${res.linesReopened > 0 ? `銀行明細の行 ${res.linesReopened} 件を未処理に戻しました（銀行明細でもう一度照合できます）。` : ''}`
+          : txs.length > 0
+            ? `帳簿の ${txs.map((t) => t.number).join('・')} はそのまま残しています（「未記帳の入金（移行回収）」に「帳簿に残っています」と出ます）。`
+            : '';
+      return { detail: latest, message: { text: `入金の確定を解除しました。${books}${ORG_RESULT[res.org]}`, tone: res.org === 'failed' ? 'warning' : 'ok' } };
     });
 
   const setVoid = (on: boolean) =>
@@ -281,35 +410,103 @@ export function InvoicePane({
           {fmtDate(inv.updatedAt)} · {inv.updatedByName}
         </dd>
       </dl>
+      {inv.state !== 'void' && (
+        <div className="pay-print-row">
+          <button type="button" className="secondary" onClick={() => setPrinting(true)} data-testid="accounting-invoice-print">
+            請求書を印刷
+          </button>
+          {bankSet === false && (
+            <span className="hint" data-testid="accounting-invoice-bank-missing">
+              {INVOICE_BANK_MISSING}
+            </span>
+          )}
+        </div>
+      )}
 
       {detail.allocations.length > 0 && (
         <section className="pay-section" aria-labelledby="pay-allocations-title">
           <h3 id="pay-allocations-title">この請求に充てた入金</h3>
           <ul className="pay-picks">
-            {detail.allocations.map((a) => (
-              <li key={a.transactionId} className="pay-pick-row">
-                <span className="pay-pick-main">
-                  <span className="pay-row-top">
-                    <button type="button" className="link-button pay-link pay-desc" onClick={() => onOpenDeposit(a.transactionId)}>
-                      {a.description || '（摘要なし）'}
+            {detail.allocations.map((a) => {
+              const txs = booked.get(a.transactionId) ?? [];
+              const closedTxs = txs.filter((t) => t.closed);
+              return (
+                <li key={a.transactionId} className="pay-pick-row">
+                  <span className="pay-pick-main">
+                    <span className="pay-row-top">
+                      <button type="button" className="link-button pay-link pay-desc" onClick={() => onOpenDeposit(a.transactionId)}>
+                        {a.description || '（摘要なし）'}
+                      </button>
+                      <span className="pay-amount">{yen(a.amountYen)}</span>
+                    </span>
+                    <span className="hint">
+                      {a.bookedOn} · 確定 {fmtDate(a.confirmedAt)} {a.confirmedByName}
+                      {txs.length > 0 && ` · 帳簿 ${txs.map((t) => t.number).join('・')}`}
+                    </span>
+                  </span>
+                  {canConfirm && undoing !== a.transactionId && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy || (withBooks && !bookedRead)}
+                      aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を解除`}
+                      onClick={() => {
+                        // With the books: asked first (K4). Without a transaction of it there is nothing to ask.
+                        if (withBooks && txs.length > 0) {
+                          setUndoing(a.transactionId);
+                          setVoidBooked(closedTxs.length === 0);
+                          setUndoReason('');
+                        } else void unconfirm([a.transactionId]);
+                      }}
+                      data-testid="accounting-unconfirm"
+                    >
+                      {withBooks && txs.length > 0 ? '確定を解除…' : '確定を解除'}
                     </button>
-                    <span className="pay-amount">{yen(a.amountYen)}</span>
-                  </span>
-                  <span className="hint">
-                    {a.bookedOn} · 確定 {fmtDate(a.confirmedAt)} {a.confirmedByName}
-                  </span>
-                </span>
-                {canConfirm && (
-                  <button type="button" className="secondary" disabled={busy} aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を解除`} onClick={() => void unconfirm([a.transactionId])}>
-                    確定を解除
-                  </button>
-                )}
-              </li>
-            ))}
+                  )}
+                  {canConfirm && undoing === a.transactionId && (
+                    <div className="pay-row-extra status warning" role="group" aria-label={`${a.bookedOn} ${yen(a.amountYen)} の確定を解除`} data-testid="accounting-unconfirm-ask">
+                      <p className="pay-unconfirm-what">{`この入金は、帳簿に ${txs.map((t) => `${t.number}（${t.kind === 'income' ? '収入' : '支払手数料'} ${yen(t.amountYen)}・${t.date}）`).join('・')} として記帳済みです。`}</p>
+                      <label className="pay-check-line">
+                        <input type="checkbox" checked={voidBooked && closedTxs.length === 0} disabled={busy || closedTxs.length > 0} onChange={(e) => setVoidBooked(e.target.checked)} data-testid="accounting-unconfirm-void" />
+                        帳簿の取引も取り消す
+                        <span className="hint">
+                          {closedTxs.length > 0
+                            ? `${closedTxs.map((t) => t.number).join('・')} は締めた期間の取引なので取り消せません。確定だけを解除します。`
+                            : voidBooked
+                              ? `取り消すと、請求の入金としても帳簿のお金としても数えなくなります。${txs.some((t) => t.onLine) ? '結んでいた銀行明細の行は未処理に戻ります（銀行明細でもう一度照合できます）。' : ''}`
+                              : '取り消さないと、帳簿にはこのお金が残ります（「未記帳の入金（移行回収）」に「帳簿に残っています」と出ます）。'}
+                        </span>
+                      </label>
+                      {voidBooked && closedTxs.length === 0 && (
+                        <label>
+                          取り消す理由（記録に残ります。空なら「請求 {inv.number} の入金の確定を解除したため」）
+                          <input type="text" value={undoReason} maxLength={200} onChange={(e) => setUndoReason(e.target.value)} data-testid="accounting-unconfirm-reason" />
+                        </label>
+                      )}
+                      <span className="actions">
+                        <button type="button" className="danger" disabled={busy} onClick={() => void unconfirmWithBooks(a.transactionId, txs)} data-testid="accounting-unconfirm-run">
+                          {busy ? '解除中…' : voidBooked && closedTxs.length === 0 ? '確定を解除して取引も取り消す' : '確定だけを解除する'}
+                        </button>
+                        <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(null)}>
+                          戻る
+                        </button>
+                      </span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          {canConfirm && inv.shortAccepted && (
+          {canConfirm && inv.shortAccepted && heldFees.length > 0 && (
+            // N11: the books keep the difference as 支払手数料: taking the acceptance back alone would leave the invoice
+            // asking for it (the server refuses it too: payments/routes.ts feeHeld).
+            <p className="hint" data-testid="accounting-short-fee-held">
+              {`この請求の差額は、帳簿に支払手数料（${heldFees.map((t) => t.number).join('・')}）として記帳しています。不足の承認だけを取り消すと、請求と帳簿が食い違います。先に［確定を解除…］で入金の確定と取引を取り消してください。`}
+            </p>
+          )}
+          {canConfirm && inv.shortAccepted && heldFees.length === 0 && (
             <div className="actions">
-              <button type="button" className="secondary" disabled={busy} onClick={() => void unconfirm([])}>
+              <button type="button" className="secondary" disabled={busy || (withBooks && !bookedRead)} onClick={() => void unconfirm([])} data-testid="accounting-short-unconfirm">
                 不足の承認を取り消す
               </button>
             </div>
@@ -333,14 +530,21 @@ export function InvoicePane({
         />
       )}
 
-      {open && canConfirm && !integratedBooks?.statementsOn && (
-        <section className="pay-section" aria-labelledby="pay-candidates-title">
-          <h3 id="pay-candidates-title">この請求の入金を選ぶ</h3>
-          {detail.candidates.length === 0 ? (
+      {open && canConfirm && (!statementsOn || legacyShown) && (
+        <section className="pay-section" aria-labelledby="pay-candidates-title" data-testid={statementsOn ? 'accounting-legacy-candidates' : undefined}>
+          <h3 id="pay-candidates-title">{statementsOn ? '移行前の未照合の入金から選ぶ' : 'この請求の入金を選ぶ'}</h3>
+          {statementsOn && (
+            <p className="hint">
+              {withBooks
+                ? '銀行明細を使い始める前に「入金確認」で取り込んだ入金（銀行明細には無い入金）のうち、この請求に近いものです。選んで［確定して帳簿に記帳する］を押すと、確定と帳簿への記帳を一度に済ませます。'
+                : '銀行明細を使い始める前に「入金確認」で取り込んだ入金（銀行明細には無い入金）のうち、この請求に近いものです。確定すると、帳簿には「未記帳の入金（移行回収）」で記帳します。'}
+            </p>
+          )}
+          {candidates.length === 0 ? (
             <p className="hint">照合できていない入金がありません。</p>
           ) : (
             <>
-              {detail.candidatesTotal > detail.candidates.length && (
+              {!statementsOn && detail.candidatesTotal > detail.candidates.length && (
                 <p className="hint">
                   照合できていない入金 {detail.candidatesTotal} 件のうち、近い順に {detail.candidates.length} 件を表示しています。
                 </p>
@@ -367,10 +571,23 @@ export function InvoicePane({
                 ))}
             </>
           )}
-          {sumShown && (
+          {sumShown && withBooks && (
+            <InvoiceConfirmBook
+              key={inv.version}
+              invoice={inv}
+              allocationsCount={detail.allocations.length}
+              picked={candidates.filter((c) => picked.has(c.deposit.id))}
+              hasCandidates={candidates.length > 0}
+              busy={busy}
+              message={messageAtSum ? statusLine(message) : null}
+              onBook={(r) => void confirmBook(r)}
+              onConfirmOnly={(r) => void confirmOnly(r)}
+            />
+          )}
+          {sumShown && !withBooks && (
             <div className="pay-sum" role="region" aria-label="確定">
               <p>
-                {detail.candidates.length > 0 && (
+                {candidates.length > 0 && (
                   <>
                     選んだ入金 <strong className="pay-amount">{yen(pickedSum)}</strong>（{picked.size} 件）→{' '}
                   </>
@@ -403,7 +620,7 @@ export function InvoicePane({
                   {shortOn && !shortNote.trim()
                     ? '不足を認める理由を書いてください。'
                     : picked.size === 0 && !shortOn
-                      ? detail.candidates.length > 0
+                      ? candidates.length > 0
                         ? '入金を選ぶと確定できます。'
                         : '不足を認めるときは、上の印を付けて理由を書いてください。'
                       : ''}

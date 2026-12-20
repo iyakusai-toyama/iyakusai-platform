@@ -10,6 +10,12 @@
 .books-close-wait { margin: 0; font-weight: 700; color: var(--amber); }
 .books-close-act { display: grid; gap: 8px; margin: 8px 0 0; }
 .books-close-act .books-close-note { margin: 0; }
+/* K3 (2026-12-20): why the close starts at its month, the month to close up to, the 1 枚 after a close. */
+.books-close-why { margin: 0 0 8px; font-size: 14px; max-width: 760px; }
+.books-close-pick { display: grid; gap: 4px; justify-items: start; margin: 0 0 8px; max-width: 760px; }
+.books-close-pick .books-inline-field select { min-width: 200px; }
+.books-close-pick .books-close-note { margin: 0; }
+.books-close-notice { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 
 /* The checks: the badge, what it is with its line (and an account a line), the way to the screen where it is done. */
 .books-close-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); max-width: 960px; }
@@ -78,7 +84,8 @@
   .books-close-item > .pay-badge { grid-row: 1; }
   .books-close-sheet { padding: 12px; }
   .books-close-sheet-pick > * { flex: 1 1 100%; }
-  .books-close-sheet-pick select { width: 100%; }
+  .books-close-sheet-pick select, .books-close-pick select { width: 100%; }
+  .books-close-notice button { width: 100%; }
   .books-close-act .actions button { width: 100%; }
 
   /* The sheet's tables as lists: each row a block, its name first, then each figure on a line of its own with its
@@ -93,3 +100,5 @@
   .books-close-sheet .books-close-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; }
   .books-close-sheet .books-close-stack td:empty { display: none; }
 }
+/* 記帳テストの再試験 (2026-12-20): why the months before the one chosen close with it, by the choice. */
+.books-close-pick .books-close-order { font-size: 14px; font-weight: 700; }

@@ -117,8 +117,9 @@ test('a claim of the accountant: no approve button, and the next-claim step skip
 
   // Approving the other claims never opens one's own as the next one.
   for (let i = 0; i < 20; i++) {
-    // Every claim of 編集担当C is its own (earlier runs leave theirs in the e2e books too).
-    const row = list.locator('li').filter({ hasNotText: '編集担当C' }).first();
+    // Every claim of 編集担当C is its own (earlier runs leave theirs in the e2e books too). A claim recorded for its member
+    // (代わりに登録, by 編集担当C in the specs sharing this worker's server) is approved by another member: skipped too.
+    const row = list.locator('li').filter({ hasNotText: '編集担当C' }).filter({ hasNotText: '代わりに登録' }).first();
     if ((await row.count()) === 0) break;
     await row.getByRole('button').click();
     const approve = page.getByTestId('claim-pane').getByTestId('claim-approve');

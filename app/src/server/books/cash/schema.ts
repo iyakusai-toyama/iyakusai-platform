@@ -43,6 +43,15 @@ CREATE TABLE IF NOT EXISTS cash_counts(
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cash_counts_day ON cash_counts(counted_on);
+CREATE TABLE IF NOT EXISTS cash_count_entries(
+  entry_id TEXT PRIMARY KEY,
+  count_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cash_count_entries_count ON cash_count_entries(count_id);
 `;
 
-export const CASH_TABLES = ['cash_entries', 'cash_counts'] as const;
+// - cash_count_entries (N5, 2026-12-20): which movement put a count's difference in the book (実査の差を記帳する). What
+//   is left of a count's difference is its own (counted − book_yen) less what its movements still in the book moved;
+//   a movement withdrawn (取り消し・差し戻し) gives its part back. A row is never changed or deleted.
+
+export const CASH_TABLES = ['cash_entries', 'cash_counts', 'cash_count_entries'] as const;

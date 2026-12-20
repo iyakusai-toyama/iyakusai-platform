@@ -51,7 +51,7 @@ describe('books a: without the key', () => {
       const overview = (await call('u-editor-c', 'GET', '/api/books/claims')).json;
       expect(overview.refundAvailable).toBe(false);
       const claim = overview.submitted[0];
-      expect(overview.refunds['u-viewer-b']).toEqual({ method: null, registered: false, unreadable: false, line: null });
+      expect(overview.refunds['u-viewer-b']).toEqual({ method: null, registered: false, unreadable: false, line: null, codesMissing: false, setBy: null, setByYou: false });
       expect((await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`)).status).toBe(503);
       // The claims themselves work as before.
       const accounts = (await call('u-editor-c', 'GET', '/api/books/settings')).json.accounts as { id: string; name: string }[];

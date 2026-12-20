@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, yen } from '../../../shared/books.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, BooksValidationError, yen } from '../../../shared/books.js';
 import { isSuspenseAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxKind, type TxSource } from '../../../shared/books-ledger.js';
 import {
   ITEM_OWNER_LABELS,
@@ -10,6 +10,7 @@ import {
   type TxLinkView,
   type TxListResponse,
   type TxRevisionView,
+  type TxUpcoming,
   type TxView,
 } from '../../../shared/books-ledger-tx.js';
 import { compareDepartments } from '../../../shared/departments.js';
@@ -27,6 +28,9 @@ import { receiptView, type Books } from '../views.js';
 //   switch) every route answers 409 ledger_inactive, as the writes would.
 // - Writes go through ledger/write.ts only (by 'manual'), lists come from ledger/read.ts (txList).
 // The design: _目録/設計/会計機能の拡張_20261203/版2の画面の入口_v1.md.
+// 2026-12-20 (記帳テスト B-6・C-5): each transaction says whether its money moves after today (upcoming: 未払・未収 as
+// 未収・未払 counts them, or only to come), the list is narrowed to those (upcoming=1) and to those without a 部局
+// (noDepartment=1, 残高と予算's 部局なし).
 
 /**
  * Where a transaction is changed when not here: the feature that made it (ledger/write.ts, mayChange, which is not
@@ -37,10 +41,11 @@ const CHANGED_ELSEWHERE: Record<TxSource, string | null> = {
   manual: null,
   migration: null,
   yayoi: null,
-  statement: '明細から作った取引です。修正する・取り消すのは明細の画面です（科目はここで変更できます）。',
-  payments: '入金確認から記帳した取引です。修正する・取り消すのは入金確認の画面です（科目はここで変更できます）。',
+  // The names of the screens as the 会計 tab's menu shows them (2026-12-20, 記帳テスト U3; the pane adds a link to each).
+  statement: '銀行明細から作った取引です。修正する・取り消すのは銀行明細の画面です（科目はここで変更できます）。',
+  payments: '請求の入金から記帳した取引です。取り消すのは「未記帳の入金（移行回収）」の画面、入金の確定を変えるのは請求管理の画面です（科目はここで変更できます）。',
   claim: '立替精算の返金でできた取引です。修正する・取り消すのは立替精算の画面です（科目はここで変更できます）。',
-  cash: '現金出納帳で登録した取引です。修正する・取り消すのは現金出納帳の画面です（科目はここで変更できます）。',
+  cash: '現金（金庫）で登録した取引です。修正する・取り消すのは現金（金庫）の画面です（科目はここで変更できます）。',
   purchase: '購入申請から来た取引です。修正する・取り消すのは購入申請の画面です（科目はここで変更できます）。',
 };
 
@@ -74,7 +79,27 @@ const listQuery = z.strictObject({
   receipts: z.enum(['with', 'without']).optional(),
   /** The smallest amount (yen, 2026-12-11, R9: over 50,000 yen without a receipt). */
   minYen: z.coerce.number().int().min(0).max(BOOKS_LIMITS.amountMax).optional(),
+  /** 日付 (the day the money moved) from and to, both in (2026-12-20, 記帳テスト N9): txList's own from・to. */
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** Only those whose money moves after today (2026-12-20, B-6): upcomingOf is not null. */
+  upcoming: z.enum(['1']).optional(),
+  /** Only those without a 部局 (2026-12-20, C-5: 部局なし of 残高と予算). */
+  noDepartment: z.enum(['1']).optional(),
 });
+
+/**
+ * Whether a transaction's money moves after `today` (2026-12-20, 記帳テスト B-6: one booked as まだ払っていない was not told
+ * apart from one paid). 'open' when 未収・未払 counts it today (ledger/read.ts openAt: arisen by today and paid or
+ * received after it — the transaction itself, or the item it pays, which stays open until the day it is paid), else
+ * 'planned': it arises after today too (前払・前受 to come), it is of 預り金・仮受金・仮払金 (openAt leaves them out), or it
+ * is a 移動. None for a 付け替え (no money moves), a withdrawn one, or one whose day has come.
+ */
+export function upcomingOf(t: Pick<Tx, 'kind' | 'date' | 'accrualDate' | 'categoryId' | 'voided'>, today: string, suspense: ReadonlySet<string>): TxUpcoming | null {
+  if (t.voided || t.kind === 'reclass' || t.date <= today) return null;
+  if (t.kind === 'move' || (t.categoryId !== null && suspense.has(t.categoryId))) return 'planned';
+  return t.accrualDate <= today ? 'open' : 'planned';
+}
 
 /**
  * The entry form's fields (TxDraft). Each is checked by the write (validateTxInput: the fields of another kind, the
@@ -126,9 +151,13 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     return a ? accountTitle(a) : '（不明な科目）';
   };
 
-  const view = (t: Tx, b: Books): TxView => {
+  /** The 預り金・仮受金・仮払金 accounts (their money is not 未収・未払: upcomingOf). */
+  const suspenseIds = () => new Set(store.accounts().filter((a) => isSuspenseAccount(a)).map((a) => a.id));
+
+  const view = (t: Tx, b: Books, upcoming: TxUpcoming | null = null): TxView => {
     const elsewhere = CHANGED_ELSEWHERE[t.source] ?? null;
     return {
+      ...(upcoming ? { upcoming } : {}),
       id: t.id,
       number: t.number,
       fiscalYear: t.fiscalYear,
@@ -220,7 +249,7 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
       : null;
     // A transaction of 手入力 that paid an item was made by 清算済にする (the entry form never pays an item).
     const settled = t.source === 'manual' && t.itemId !== null;
-    return { tx: view(t, b), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b, settled)), item, link, closedThrough: l.closedThrough(), receipts: store.receipts('tx', t.id).map(receiptView) };
+    return { tx: view(t, b, upcomingOf(t, ctx.today(), suspenseIds())), revisions: l.revisions('tx', t.id).map((r) => revisionView(r, b, settled)), item, link, closedThrough: l.closedThrough(), receipts: store.receipts('tx', t.id).map(receiptView) };
   };
 
   /** A transaction there, or 404 (before the write: the write would call a missing one a conflict). */
@@ -239,12 +268,20 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     const b = ctx.books();
     const ofYear = txList(l, { fiscalYear, includeVoided: true });
     const departments = [...new Set(ofYear.map((t) => t.department).filter((d) => d !== ''))].sort(compareDepartments);
-    // 年度・口座・科目・出どころ・取り消し by txList; 区分 and 部局 narrow what it gives (txList has no such filter).
-    let rows = txList(l, { fiscalYear, accountId: q.accountId, categoryId: q.categoryId, source: q.source, includeVoided: q.voided === '1' });
+    ctx.checked(() => {
+      if (q.from && q.to && q.to < q.from) throw new BooksValidationError('to', '期間の終わりの日は、始めの日と同じかあとにしてください。');
+    });
+    // 年度・期間・口座・科目・出どころ・取り消し by txList; 区分 and 部局 narrow what it gives (txList has no such filter).
+    let rows = txList(l, { fiscalYear, from: q.from, to: q.to, accountId: q.accountId, categoryId: q.categoryId, source: q.source, includeVoided: q.voided === '1' });
     if (q.kind) rows = rows.filter((t) => t.kind === q.kind);
     if (q.department) rows = rows.filter((t) => t.department === q.department);
+    if (q.noDepartment) rows = rows.filter((t) => t.department === '');
     if (q.minYen !== undefined) rows = rows.filter((t) => t.amountYen >= q.minYen!);
-    let views = rows.map((t) => view(t, b));
+    const today = ctx.today();
+    const suspense = suspenseIds();
+    const upcoming = new Map(rows.map((t) => [t.id, upcomingOf(t, today, suspense)]));
+    if (q.upcoming) rows = rows.filter((t) => upcoming.get(t.id) !== null);
+    let views = rows.map((t) => view(t, b, upcoming.get(t.id) ?? null));
     // The words as on the journals' screen: the number, 相手先・摘要・部局, the 口座・科目 and the amount (NFKC, any case).
     const text = q.q?.normalize('NFKC').trim().toLowerCase();
     if (text) {
@@ -262,9 +299,8 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
       views = views.map((v) => (after.has(v.id) ? { ...v, balanceYen: after.get(v.id)! } : v));
     }
     const shown = new Set(views.map((v) => v.id));
-    const suspense = new Set(store.accounts().filter((a) => isSuspenseAccount(a)).map((a) => a.id));
     const totals = listTotals(rows.filter((t) => shown.has(t.id)), q.accountId, suspense);
-    return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough(), totals, accountId: q.accountId ?? null };
+    return { fiscalYear, txs: views, total: views.length, departments, closedThrough: l.closedThrough(), totals, accountId: q.accountId ?? null, today };
   });
 
   app.get('/api/books/ledger/tx/:txId', async (request): Promise<TxDetailResponse> => {

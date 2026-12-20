@@ -11,6 +11,7 @@ import { inJapan } from './statementActions';
 // new line, one the account has already, and one that cannot be read, and marks the new lines already in the books
 // (入金確認) or in another account's statement; nothing is written until 取り込む, with that preview's token. Below it,
 // the account's imports, each taken back while nothing was done with it.
+// The import made, and the one taken back, are named to the list (2026-12-20): it shows the last import's lines only.
 
 const ACTION_LABEL: Record<StatementPlanLine['action'], string> = { new: '新しい行', duplicate: '取り込み済み', unreadable: '読めない行' };
 const FIELD_LABEL: Record<StatementField, string> = { ...STATEMENT_FIELD_LABELS, deposit: '入金額（入金と出金が 1 列なら、その列）', withdrawal: '出金額' };
@@ -21,7 +22,22 @@ interface Sheet {
   records: { line: number; cells: string[] }[];
 }
 
-export function StatementsImport({ accountId, accountName, imports, onDone, onCancel, onRemoved }: { accountId: string; accountName: string; imports: StatementImportView[]; onDone: (text: string) => void; onCancel: () => void; onRemoved: (text: string) => void }) {
+export function StatementsImport({
+  accountId,
+  accountName,
+  imports,
+  onDone,
+  onCancel,
+  onRemoved,
+}: {
+  accountId: string;
+  accountName: string;
+  imports: StatementImportView[];
+  /** Imported: what to say, and the import made (null when nothing was new). */
+  onDone: (text: string, importId: string | null) => void;
+  onCancel: () => void;
+  onRemoved: (text: string, importId: string) => void;
+}) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [headerRow, setHeaderRow] = useState(0);
   const [mapping, setMapping] = useState<StatementMapping>({});
@@ -74,7 +90,7 @@ export function StatementsImport({ accountId, accountName, imports, onDone, onCa
     try {
       const answer = await api<StatementImportResponse>('POST', '/api/books/ledger/statements/import', { accountId, dryRun, label: sheet.fileName, rows, ...(dryRun ? {} : { planToken: plan?.planToken }) });
       if (dryRun) setPlan(answer);
-      else onDone(`${accountName}に明細を ${answer.counts.new} 行取り込みました（入金 ${answer.counts.newIn}・出金 ${answer.counts.newOut}）。`);
+      else onDone(`${accountName}に明細を ${answer.counts.new} 行取り込みました（入金 ${answer.counts.newIn}・出金 ${answer.counts.newOut}）。`, answer.importId);
     } catch (err) {
       // Refused: the account's statement or the books changed since the preview. It is made again.
       if (!dryRun) setPlan(null);
@@ -90,7 +106,7 @@ export function StatementsImport({ accountId, accountName, imports, onDone, onCa
     setError(null);
     try {
       await api('POST', `/api/books/ledger/statements/imports/${encodeURIComponent(i.id)}/remove`);
-      onRemoved(`取り込み「${i.label}」（${i.added} 行）を取り消しました。`);
+      onRemoved(`取り込み「${i.label}」（${i.added} 行）を取り消しました。`, i.id);
     } catch (err) {
       setError(failureOf(err).message);
     } finally {

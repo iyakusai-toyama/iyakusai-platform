@@ -125,3 +125,91 @@
   .pay-deposit .pay-pick-row { grid-template-columns: minmax(0, 1fr); }
   .pay-deposit .pay-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; }
 }
+
+/* 記帳テストの指摘 (2026-12-20). H5: the line about the bank's statements is one small line, and ［＋ 請求を作成］ is the
+   head's main button (it was a small button under a large bar). */
+.pay-head .pay-head-main { min-height: 44px; padding: 8px 18px; font-size: 15px; }
+.pay-bank-link { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; margin: 0 0 8px; }
+.pay-bank-link .link-button { min-height: 32px; }
+/* N10: the bank lines of an invoice, narrowed by amount and by name; chosen with a radio button. */
+.pay-filter-row { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.pay-filter-row label { flex: 1 1 12rem; }
+.pay-filter-hint { margin: 0; font-size: 13px; }
+.pay-pick input[type='radio'] { margin: 2px 0 0; width: 20px; height: 20px; }
+/* K4: 確定を解除 asking whether to withdraw the transactions the books made from the deposit. */
+.pay-unconfirm-what { margin: 0; overflow-wrap: anywhere; }
+.pay-check-line { display: grid !important; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; }
+.pay-check-line input { width: 20px; height: 20px; margin: 2px 0 0; }
+.pay-check-line .hint { grid-column: 2; font-weight: 400; overflow-wrap: anywhere; }
+
+/* 確定して帳簿に記帳する (InvoiceConfirmBook.tsx, 2026-12-20): the questions above the bar that stays in view. */
+.pay-book-fields { display: grid; gap: 10px; padding: 12px 0 4px; }
+.pay-book-fields label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; min-width: 0; }
+.pay-book-fields select, .pay-book-fields input[type='text'] { width: 100%; min-width: 0; font-weight: 400; }
+.pay-book-fields .hint { font-weight: 400; }
+.pay-book-only summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+.pay-book-only[open] { display: grid; gap: 6px; }
+.pay-book-preview { overflow-wrap: anywhere; }
+.pay-print-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
+.pay-print-row .hint { margin: 0; }
+
+/* 請求書の印刷 (InvoicePrint.tsx, 2026-12-20): the sheet on the screen, framed as a page; and the copy under <body> that is printed
+   alone (never on screen). A4 portrait; the app's colours are not used on paper. */
+
+.inv-print-notes { margin: 8px 0; padding: 8px 12px 8px 28px; display: grid; gap: 4px; }
+/* 消費税の書き方 (2026-12-21): above the sheet, on the screen only. */
+.inv-print-tax { margin: 12px 0 0; display: grid; gap: 4px; max-width: 720px; }
+.inv-print-tax label { max-width: 360px; }
+.inv-print-tax p { margin: 0; }
+.inv-sheet-frame { margin: 12px 0 0; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.inv-sheet-frame .inv-sheet { max-width: 720px; margin: 0 auto; padding: 32px 36px; background: #fff; color: #111; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+
+.inv-sheet { font-size: 14px; line-height: 1.6; }
+.inv-sheet p { margin: 0 0 6px; }
+.inv-sheet-title { margin: 0 0 12px; text-align: center; font-size: 24px; letter-spacing: 0.5em; text-indent: 0.5em; }
+.inv-sheet-meta { display: grid; justify-content: end; gap: 2px; margin: 0 0 12px; }
+.inv-sheet-meta > div { display: flex; gap: 12px; justify-content: space-between; }
+.inv-sheet-meta dt { font-weight: 400; }
+.inv-sheet-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
+.inv-sheet-parties { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; margin: 0 0 16px; }
+.inv-sheet-to { font-size: 18px; border-bottom: 1px solid #111; padding-bottom: 2px; overflow-wrap: anywhere; }
+.inv-sheet-to-name { font-weight: 700; }
+.inv-sheet-from { white-space: pre-wrap; text-align: left; font-size: 13px; max-width: 46%; overflow-wrap: anywhere; }
+.inv-sheet-subject { overflow-wrap: anywhere; }
+.inv-sheet-total { display: flex; gap: 24px; align-items: baseline; margin: 12px 0 !important; padding: 6px 0; border-bottom: 2px solid #111; max-width: 420px; }
+.inv-sheet-total strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.inv-sheet-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+.inv-sheet-table th, .inv-sheet-table td { border: 1px solid #111; padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #111; background: #fff; }
+.inv-sheet-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inv-sheet-table thead th { font-weight: 400; }
+.inv-sheet-table tfoot th, .inv-sheet-table tfoot td { font-weight: 700; }
+.inv-sheet-table tfoot .inv-sheet-sub th, .inv-sheet-table tfoot .inv-sheet-sub td { font-weight: 400; }
+/* （税込） right after the amount (the row's gap is for the label before it). */
+.inv-sheet-tax-in { font-size: 14px; margin-left: -16px; }
+.inv-sheet-block { margin: 12px 0 0; }
+.inv-sheet-block h2 { margin: 0 0 4px; font-size: 14px; }
+.inv-sheet-lines { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #111; padding: 6px 10px; }
+.inv-sheet-blank { min-height: 4.8em; }
+
+@media (max-width: 680px) {
+  .inv-sheet-frame { padding: 8px; }
+  .inv-sheet-frame .inv-sheet { padding: 16px; }
+  .inv-sheet-parties { flex-direction: column; gap: 8px; }
+  .inv-sheet-from { max-width: none; }
+}
+
+/* The sheet on paper: never on screen; printed alone while it is open. */
+.inv-print { display: none; }
+@page invoice { size: A4 portrait; margin: 16mm 18mm; }
+@media print {
+  html:has(> body > .inv-print), body:has(> .inv-print) { background: #fff !important; }
+  body:has(> .inv-print) > *:not(.inv-print) { display: none !important; }
+  .inv-print { display: block; page: invoice; color: #000; background: #fff; }
+  .inv-print .inv-sheet { font-size: 10.5pt; color: #000; }
+  .inv-print .inv-sheet-title { font-size: 20pt; }
+  .inv-print .inv-sheet-to { font-size: 14pt; border-color: #000; }
+  .inv-print .inv-sheet-total strong { font-size: 16pt; }
+  .inv-print .inv-sheet-tax-in { font-size: 10.5pt; }
+  .inv-print .inv-sheet-table th, .inv-print .inv-sheet-table td, .inv-print .inv-sheet-lines { border-color: #000; color: #000; }
+  .inv-print .inv-sheet-table tr { break-inside: avoid; }
+}

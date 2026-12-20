@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { StatementLegacyDepositsResponse } from '../../../shared/books-statements';
 import { yen, type DepositView, type InvoiceView, type PaymentsMe, type PaymentsOverview } from '../../../shared/payments';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -7,6 +8,7 @@ import { failureOf, InvoiceBadges, ORG_AFTER_CHANGE, remainingOf, yearChoices, y
 import { DepositPane } from './DepositPane';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoicePane } from './InvoicePane';
+import { clearInvoiceHandoff, readInvoiceHandoff } from './invoiceHandoff';
 import type { IntegratedBooksOptions } from './InvoiceSettleIntegrated';
 import { StatementImport } from './StatementImport';
 import './payments.css';
@@ -20,7 +22,16 @@ import './payments.css';
 // 照合するのか、ユーザーが何をするのかぱっと見でわかりづらい」): 照合できていない入金 is a bank deposit not yet put to
 // any invoice. The 会計 tab may add a note to 明細を取り込む (importNote: 口座 takes the same statement).
 
-type Tab = 'unpaid' | 'paid' | 'unmatched' | 'discrepancies';
+// 記帳テストの指摘 (2026-12-20):
+// - K5: with 銀行明細 on, 照合できていない入金 gave way to the bank's lines, and the deposits 入金確認 took in before
+//   (no statement line has them) were nowhere: 移行前の未照合の入金 lists them (only while there are some), to put to an
+//   invoice or set aside on the deposit's own pane.
+// - H5: the line about the bank's statements is one small line; ［＋ 請求を作成］ is the head's main button.
+// - N10: after an invoice is made, the next step (how its payment is found) is said.
+// - B-6: a bill a vendor sent (to pay) was first entered here; one small line says it goes to 領収書・証憑 (only while
+//   that part is on: integratedBooks.fileboxOn).
+
+type Tab = 'unpaid' | 'paid' | 'unmatched' | 'legacy' | 'discrepancies';
 type Pane = { kind: 'none' } | { kind: 'invoice'; id: string } | { kind: 'deposit'; id: string } | { kind: 'new' } | { kind: 'import' };
 
 const TABS: { key: Tab; label: string; what: string }[] = [
@@ -30,6 +41,11 @@ const TABS: { key: Tab; label: string; what: string }[] = [
     key: 'unmatched',
     label: '照合できていない入金',
     what: '銀行の明細から取り込んだ入金のうち、まだどの請求にも充てていないものです（年度に関係なく並べます）。開いて請求を選んで確定するか、請求の入金でなければ照合の対象外にします。',
+  },
+  {
+    key: 'legacy',
+    label: '移行前の未照合の入金',
+    what: '銀行明細を使い始める前に「入金確認」で取り込んだ入金のうち、まだどの請求にも結んでいないものです（銀行明細には無い入金）。開いて請求を選んで確定するか、請求の入金でなければ照合の対象外にします。確定した入金は「未記帳の入金（移行回収）」で帳簿に記帳します。',
   },
   { key: 'discrepancies', label: '過不足', what: '入金済みのうち、入金額が請求額と違う（多い・少ない）請求です。' },
 ];
@@ -68,7 +84,12 @@ export function AccountingView({
   const year = tabYear ?? ownYear;
   const setYear = (next: number) => (onYear ? onYear(next) : setOwnYear(next));
   const [tab, setTab] = useState<Tab>('unpaid');
-  const [pane, setPane] = useState<Pane>({ kind: 'none' });
+  // 未収・未払 may have asked for an invoice (invoiceHandoff.ts, read once: cleared after the first paint).
+  const [pane, setPane] = useState<Pane>(() => {
+    const id = readInvoiceHandoff();
+    return id ? { kind: 'invoice', id } : { kind: 'none' };
+  });
+  useEffect(() => clearInvoiceHandoff(), []);
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -83,6 +104,18 @@ export function AccountingView({
   );
   const overview = useLoader(load);
   const data = overview.data;
+  const statementsOn = integratedBooks?.statementsOn === true;
+  // K5: 入金確認's deposits no statement line has (read with the overview while 銀行明細 is on).
+  const [legacyIds, setLegacyIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!statementsOn) return;
+    const ac = new AbortController();
+    api<StatementLegacyDepositsResponse>('GET', '/api/books/ledger/statements/legacy-deposits', undefined, ac.signal)
+      .then((r) => setLegacyIds(new Set(r.depositIds)))
+      .catch(() => setLegacyIds(new Set()));
+    return () => ac.abort();
+  }, [statementsOn, refresh]);
+  const legacy = statementsOn ? (data?.unmatched ?? []).filter((d) => legacyIds.has(d.id)) : [];
   const reload = () => {
     setRefresh((n) => n + 1);
     onChanged?.();
@@ -121,8 +154,12 @@ export function AccountingView({
     unpaid: data?.unpaid.length ?? 0,
     paid: data?.paid.length ?? 0,
     unmatched: data?.unmatched.length ?? 0,
+    legacy: legacy.length,
     discrepancies: data?.discrepancies.length ?? 0,
   };
+  // With 銀行明細 on: no 照合できていない入金 (the bank's lines are), and 移行前の未照合の入金 only while there are some.
+  const tabs = TABS.filter((t) => (statementsOn ? t.key !== 'unmatched' && (t.key !== 'legacy' || legacy.length > 0) : t.key !== 'legacy'));
+  const shownTab: Tab = tabs.some((t) => t.key === tab) ? tab : 'unpaid';
   const overdue = data?.unpaid.filter((i) => i.overdue).length ?? 0;
   const detailOpen = pane.kind !== 'none';
 
@@ -167,7 +204,7 @@ export function AccountingView({
 
   const list = () => {
     if (!data) return null;
-    if (tab === 'unpaid') {
+    if (shownTab === 'unpaid') {
       if (data.unpaid.length > 0) return <ul className="rows-list pay-rows" aria-label="未入金の請求">{data.unpaid.map(invoiceRow)}</ul>;
       if (data.paid.length + data.voided.length === 0) {
         return empty(
@@ -183,8 +220,9 @@ export function AccountingView({
       }
       return empty('未入金の請求はありません。');
     }
-    if (tab === 'paid') return data.paid.length > 0 ? <ul className="rows-list pay-rows" aria-label="入金済みの請求">{data.paid.map(invoiceRow)}</ul> : empty('入金済みの請求はまだありません。');
-    if (tab === 'discrepancies') {
+    if (shownTab === 'paid') return data.paid.length > 0 ? <ul className="rows-list pay-rows" aria-label="入金済みの請求">{data.paid.map(invoiceRow)}</ul> : empty('入金済みの請求はまだありません。');
+    if (shownTab === 'legacy') return legacy.length > 0 ? <ul className="rows-list pay-rows" aria-label="移行前の未照合の入金" data-testid="accounting-legacy-list">{legacy.map(depositRow)}</ul> : empty('移行前の未照合の入金はありません。');
+    if (shownTab === 'discrepancies') {
       return data.discrepancies.length > 0 ? (
         <ul className="rows-list pay-rows" aria-label="過不足のある請求">{data.discrepancies.map(invoiceRow)}</ul>
       ) : (
@@ -234,7 +272,7 @@ export function AccountingView({
       return (
         <>
           {back}
-          <DepositPane key={pane.id} id={pane.id} canConfirm={me.canConfirm} onChanged={reload} onOpenInvoice={(id) => open({ kind: 'invoice', id })} />
+          <DepositPane key={pane.id} id={pane.id} canConfirm={me.canConfirm} onChanged={reload} onOpenInvoice={(id) => open({ kind: 'invoice', id })} afterConfirm={integratedBooks ? '帳簿にはまだ入っていません。「未記帳の入金（移行回収）」で記帳します。' : undefined} />
         </>
       );
     }
@@ -249,7 +287,11 @@ export function AccountingView({
                 reload();
                 setPane({ kind: 'invoice', id: saved.invoice.id });
                 setTab('unpaid');
-                setNotice(`請求 ${saved.invoice.number}（${saved.invoice.orgName}）を作成しました。${ORG_AFTER_CHANGE[saved.org ?? 'unchanged']}`);
+                // N10: how its payment is found next.
+                const next = statementsOn
+                  ? '次に：入金が届いたら、銀行明細の入金の行にこの請求が候補として出ます（振込名義が合うと先頭に出ます）。この請求の「取り込み済みの銀行入金と照合」からも確定できます。'
+                  : '次に：入金が届いたら明細を取り込み、この請求を開いて入金を選んで確定します。';
+                setNotice(`請求 ${saved.invoice.number}（${saved.invoice.orgName}）を作成しました。${ORG_AFTER_CHANGE[saved.org ?? 'unchanged']}${next}`);
               }}
               onCancel={() => setPane({ kind: 'none' })}
             />
@@ -315,7 +357,7 @@ export function AccountingView({
           )}
           {me.canConfirm && (
             <>
-              <button type="button" onClick={() => open({ kind: 'new' })} data-testid="accounting-new-invoice">
+              <button type="button" className="pay-head-main" onClick={() => open({ kind: 'new' })} data-testid="accounting-new-invoice">
                 ＋ 請求を作成
               </button>
               {!integratedBooks?.statementsOn && (
@@ -328,14 +370,21 @@ export function AccountingView({
         </div>
       </div>
       {integratedBooks?.statementsOn && integratedBooks.openBankCount > 0 && (
-        <div className="books-v2-status-bar is-info" data-testid="accounting-bank-link-bar">
-          <span>
-            取り込み済みで未処理の銀行明細が <strong>{integratedBooks.openBankCount} 件</strong>あります（請求詳細からも銀行明細からも消込できます）。
-          </span>
-          <button type="button" className="secondary" onClick={integratedBooks.onGoBank}>
-            銀行明細で消込する ›
+        // H5 (2026-12-20): one small line; the head's main button is［＋ 請求を作成］.
+        <p className="hint pay-bank-link" data-testid="accounting-bank-link-bar">
+          {`未処理の銀行明細が ${integratedBooks.openBankCount} 件あります（請求の詳細からも、銀行明細からも照合できます）。`}
+          <button type="button" className="link-button pay-link" onClick={integratedBooks.onGoBank}>
+            銀行明細で照合する ›
           </button>
-        </div>
+        </p>
+      )}
+      {integratedBooks?.fileboxOn && (
+        <p className="hint pay-bank-link" data-testid="accounting-filebox-link">
+          {'業者などから届いた請求書（払うもの）は、'}
+          <a className="link-button pay-link" href="#/books/filebox">
+            「領収書・証憑」から登録します ›
+          </a>
+        </p>
       )}
       {!me.canConfirm && <p className="hint">閲覧の権限だけがあります。請求の作成と入金の確定には「請求と入金の確定」の権限が必要です。</p>}
       {notice && (
@@ -345,19 +394,20 @@ export function AccountingView({
       )}
 
       <div className="books-v2-utabs" role="tablist" aria-label="一覧の切り替え">
-        {TABS.filter((t) => !integratedBooks?.statementsOn || t.key !== 'unmatched').map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             type="button"
             role="tab"
             className="books-v2-utab"
-            aria-selected={tab === t.key}
-            aria-pressed={tab === t.key}
+            aria-selected={shownTab === t.key}
+            aria-pressed={shownTab === t.key}
             onClick={() => {
               setTab(t.key);
               if (pane.kind === 'new' || pane.kind === 'import') return;
               setPane({ kind: 'none' });
             }}
+            data-testid={`accounting-tab-${t.key}`}
           >
             {t.label} <span className="books-v2-utab-count">{data ? counts[t.key] : '…'}</span>
           </button>
@@ -365,7 +415,7 @@ export function AccountingView({
       </div>
 
       <p className="hint pay-tab-what" data-testid="accounting-tab-what">
-        {TABS.find((t) => t.key === tab)?.what}
+        {TABS.find((t) => t.key === shownTab)?.what}
       </p>
 
       <div style={{ position: 'relative' }}>
@@ -375,7 +425,7 @@ export function AccountingView({
       {data && (
         <div className={`pay-body ${detailOpen ? 'has-detail' : ''}`}>
           <div className="pay-list">
-            {tab === 'unpaid' && overdue > 0 && (
+            {shownTab === 'unpaid' && overdue > 0 && (
               <p className="hint">
                 期限を過ぎた請求が {overdue} 件あります。
               </p>

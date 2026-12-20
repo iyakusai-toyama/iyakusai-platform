@@ -1,15 +1,22 @@
-import { useCallback, useMemo, useState } from 'react';
-import { BOOKS_LIMITS, yen, type AccountView, type BooksSettings, type DepositToBook } from '../../../shared/books';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BOOKS_LIMITS, yen, type AccountView, type BooksSettings, type DepositsBookResponse, type DepositToBook } from '../../../shared/books';
+import type { StatementDepositTwinsResponse } from '../../../shared/books-statements';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf } from './common';
+import { FeeChoice } from './statements/FeeChoice';
 
 // 入金から記帳 (2026-11-05): the deposits the payments screen confirmed against an invoice, not in the books yet. Each
 // goes in as 収入 (the bank account ← the income of the organization's kind, as the settings say), several together;
 // one already entered in 弥生 is marked so instead (it then stays out of the books here).
 // After the switch (版 '2', P1-6) the same pane works on the single-entry book: `base` is /api/books/ledger/deposits,
 // the numbers are the transactions' (T-…), and a booking is taken back here (the line is untied with the transaction).
+// 2026-12-20 (記帳テスト U3): 記帳を取り消す can be pressed with the reason empty and then asks for it at the field (it was
+// disabled, with an example in the field that read as if it were filled in).
+// 2026-12-20 (記帳テスト N11): on the single-entry book, a deposit confirmed on 入金確認 with the shortfall accepted (請求
+// 5,000円・入金 4,560円) says the invoice's amount and the difference, and offers to book the difference as 支払手数料
+// (FeeChoice, on by default): the 収入 is then the invoice's amount. Each row's choice is sent with まとめて記帳.
 
 interface Deposits {
   paymentsAvailable: boolean;
@@ -20,6 +27,8 @@ interface Deposits {
   settings: BooksSettings;
   moneyAccounts: AccountView[];
   incomeAccounts: AccountView[];
+  /** 版 '2': the active 支払手数料 a difference is booked to, or null (N11). */
+  feeAccountId?: string | null;
 }
 
 export function DepositsPane({
@@ -47,6 +56,18 @@ export function DepositsPane({
   );
   const loader = useLoader(load);
   const data = loader.data;
+  // K4 (2026-12-20): the open bank lines of a deposit's amount (銀行明細 on, 版 '2'): matched there, the money is booked
+  // once; booked here as well, the line would stay 未処理 and be booked a second time. 404 while 銀行明細 is off: none.
+  const [twins, setTwins] = useState<StatementDepositTwinsResponse['twins']>({});
+  useEffect(() => {
+    if (!ledger) return;
+    const ac = new AbortController();
+    void refresh;
+    api<StatementDepositTwinsResponse>('GET', '/api/books/ledger/statements/deposit-twins', undefined, ac.signal)
+      .then((r) => setTwins(r.twins))
+      .catch(() => setTwins({}));
+    return () => ac.abort();
+  }, [ledger, refresh]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [money, setMoney] = useState<Record<string, string>>({});
   const [income, setIncome] = useState<Record<string, string>>({});
@@ -54,6 +75,9 @@ export function DepositsPane({
   const [note, setNote] = useState('');
   const [undoing, setUndoing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [reasonAsked, setReasonAsked] = useState(false);
+  /** N11: the deposits whose difference is not to be booked as 支払手数料 (the default is to book it). */
+  const [feeOff, setFeeOff] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moneyOf = (d: DepositToBook) => money[d.depositId] ?? data?.settings.depositMoneyAccountId ?? '';
@@ -70,10 +94,12 @@ export function DepositsPane({
     try {
       const text = await fn();
       setPicked(new Set());
+      setFeeOff(new Set());
       setMarking(null);
       setNote('');
       setUndoing(null);
       setReason('');
+      setReasonAsked(false);
       setRefresh((n) => n + 1);
       onBooked(text);
     } catch (err) {
@@ -83,10 +109,17 @@ export function DepositsPane({
       setBusy(false);
     }
   };
+  /** N11: whether a deposit's difference can be split here (版 '2', an active 支払手数料), and whether it is. */
+  const feeShown = (d: DepositToBook) => ledger && typeof d.feeYen === 'number';
+  const feeSent = (d: DepositToBook) => feeShown(d) && Boolean(data.feeAccountId);
   const book = () =>
     run(async () => {
-      const res = await api<{ booked: number }>('POST', `${base}/book`, { items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d) })) });
-      return `${res.booked} 件の入金を帳簿に登録しました（${yen(chosen.reduce((s, d) => s + d.amountYen, 0))}）。`;
+      const res = await api<DepositsBookResponse>('POST', `${base}/book`, {
+        items: chosen.map((d) => ({ depositId: d.depositId, moneyAccountId: moneyOf(d), accountId: incomeOf(d), ...(feeSent(d) ? { feeAsExpense: !feeOff.has(d.depositId) } : {}) })),
+      });
+      const fees = res.fees ?? [];
+      const feeWords = fees.length > 0 ? `差額は支払手数料として記帳しました（${fees.map((f) => `${f.number} ${yen(f.amountYen)}`).join('・')}）。収入は請求の額です。` : '';
+      return `${res.booked} 件の入金を帳簿に登録しました（${yen(chosen.reduce((s, d) => s + d.amountYen, 0))}）。${feeWords}${res.feeNote ?? ''}`;
     });
 
   const number = (d: DepositToBook & { journalNumber: string }, label = d.journalNumber) =>
@@ -102,19 +135,43 @@ export function DepositsPane({
       undoing === d.depositId ? (
         <div className="pay-row-extra">
           <label>
-            取り消す理由
-            <input type="text" value={reason} maxLength={200} placeholder="入金確認で確定を取り消したため" onChange={(e) => setReason(e.target.value)} autoFocus />
+            取り消す理由（記録に残ります）
+            <input
+              type="text"
+              value={reason}
+              maxLength={200}
+              placeholder="例：入金確認で確定を取り消したため"
+              onChange={(e) => {
+                setReason(e.target.value);
+                setReasonAsked(false);
+              }}
+              aria-invalid={reasonAsked}
+              aria-describedby={reasonAsked ? `unbook-reason-${d.depositId}` : undefined}
+              autoFocus
+              data-testid="deposits-unbook-reason"
+            />
           </label>
+          {reasonAsked && (
+            <p className="field-error" role="alert" id={`unbook-reason-${d.depositId}`}>
+              取り消す理由を書いてください。
+            </p>
+          )}
           <div className="actions">
             <button
               type="button"
-              disabled={busy || !reason.trim()}
-              onClick={() =>
+              disabled={busy}
+              onClick={() => {
+                if (!reason.trim()) {
+                  setReasonAsked(true);
+                  return;
+                }
                 void run(async () => {
-                  await api('POST', `${base}/unbook`, { depositId: d.depositId, reason });
-                  return `${d.journalNumber} を取り消し、${d.orgName} の入金を「記帳する入金」に戻しました。`;
-                })
-              }
+                  const res = await api<{ unbooked: number }>('POST', `${base}/unbook`, { depositId: d.depositId, reason });
+                  // A 支払手数料 booked with it (N11) is withdrawn with it.
+                  return `${d.journalNumber}${res.unbooked > 1 ? ` ほか ${res.unbooked - 1} 件（一緒に記帳した支払手数料）` : ''} を取り消し、${d.orgName} の入金を「記帳する入金」に戻しました。`;
+                });
+              }}
+              data-testid="deposits-unbook"
             >
               記帳を取り消す
             </button>
@@ -124,7 +181,17 @@ export function DepositsPane({
           </div>
         </div>
       ) : (
-        <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(d.depositId)}>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            setReason('');
+            setReasonAsked(false);
+            setUndoing(d.depositId);
+          }}
+          data-testid="deposits-unbook-open"
+        >
           取り消す…
         </button>
       )
@@ -181,8 +248,41 @@ export function DepositsPane({
                     <span>請求 {d.invoiceNumber}</span>
                     <span>{d.description}</span>
                   </span>
+                  {feeShown(d) && (
+                    <span className="row-meta" data-testid="deposits-fee-facts">
+                      <span>{`請求額 ${yen(d.amountYen + d.feeYen!)}`}</span>
+                      <span>{`入金額 ${yen(d.amountYen)}`}</span>
+                      <span>{`差額 ${yen(d.feeYen!)}（入金確認で不足を認めて確定）`}</span>
+                    </span>
+                  )}
                 </span>
               </label>
+              {canEdit && feeShown(d) && (
+                <div className="books-deposit-fee">
+                  <FeeChoice
+                    shortYen={d.feeYen!}
+                    lineYen={d.amountYen}
+                    remainingYen={d.amountYen + d.feeYen!}
+                    feeAccount={Boolean(data.feeAccountId)}
+                    on={!feeOff.has(d.depositId)}
+                    onChange={(on) =>
+                      setFeeOff((prev) => {
+                        const next = new Set(prev);
+                        if (on) next.delete(d.depositId);
+                        else next.add(d.depositId);
+                        return next;
+                      })
+                    }
+                    testId="deposits-fee"
+                  />
+                </div>
+              )}
+              {twins[d.depositId] && (
+                <p className="status warning books-deposit-twin" role="note" data-testid="deposits-twin">
+                  {`銀行明細に同じ金額の行があります（${twins[d.depositId]!.map((t) => `${t.date} ${t.description}・${t.accountName}`).join('／')}）。そちらで照合すると二重になりません。ここで記帳すると、明細の行が未処理のまま残ります。`}
+                  <a href="#/books/accounts">銀行明細で照合する ›</a>
+                </p>
+              )}
               {canEdit && (
                 <div className="books-deposit-fields">
                   <label className="books-inline-field">

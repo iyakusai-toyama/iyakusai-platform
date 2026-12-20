@@ -1,7 +1,8 @@
 // 月の締め (第 3 弾 R8, 担当 D, 2026-12-12; 見直し_v1.md §5.3 (e), 委員長の決定 Q5「会計の確定が締める」). やること shows the
 // next month to close with its checks; 会計の確定 closes it, which moves the book's 締めの日 (ledger.closedThrough, the one
 // 設定 › 期首と締め changes) to the month's last day, and can take the last close back (with a reason). Months close in
-// order: the next month is always the one after the 締めの日. A closed month has its sheet for the 役員会 (口座の残高・
+// order from the one after the 締めの日; since K3 (2026-12-20) the person chooses up to which month, and the months up to
+// it close at once (the first close offers the month before today's). A closed month has its sheet for the 役員会 (口座の残高・
 // その月の収支・予算の残り・実査の結果). Behind the switch 'month-close' (off by default), after the switch to the
 // single-entry book (版 '2') only. The design of the checks: app/docs/books-month-close.md.
 
@@ -25,13 +26,15 @@ export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
  */
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
 
+// The items by their names only (2026-12-20): their badge says the state. 「未処理の明細 0」 read as a count of 0 next to
+// 「残りあり」, and 「未処理の明細なし」 (#355) as the opposite of it (the bookkeeping test done again the same day).
 export const CLOSE_CHECK_LABELS: Record<CloseCheckKey, string> = {
-  statements: '未処理の明細 0（口座ごと）',
-  filebox: '未処理の証憑 0',
-  claims: '確認待ちの立替 0',
+  statements: '未処理の明細（口座ごと）',
+  filebox: '未処理の証憑',
+  claims: '確認待ちの立替',
   balances: '口座ごとに残高が一致',
   cash: '現金の実査',
-  yayoi: '弥生への未反映 0（並走中）',
+  yayoi: '弥生への未反映（並走中）',
 };
 
 /** The words of a state on its badge. */
@@ -66,13 +69,27 @@ export interface CloseCheck extends Omit<CloseCheckResult, 'section'> {
   section: string | null;
 }
 
-/** The month to close next. */
+/**
+ * The close the screen shows (K3, 2026-12-20): from the month after the 締めの日 (on the first close, the book's first
+ * month) up to the month chosen, closed at once. The checks are the chosen month's: each counts what is dated up to
+ * its last day, so what is left of the months before it is in them too.
+ */
 export interface MonthCloseTarget {
+  /** The month the close goes up to (the 締めの日 becomes its last day). */
   month: string;
   /** 2026年11月 */
   label: string;
   /** 11月 */
   shortLabel: string;
+  /** The first month the close takes in: the one after the 締めの日, or the book's first month on the first close. */
+  firstMonth: string;
+  /** 2026年1月〜11月 when the close takes in more than one month, else the label. */
+  rangeLabel: string;
+  /** 1月〜11月 (with the years when they differ) or 11月: the words of the button. */
+  rangeShortLabel: string;
+  /** How many months the close takes in (1 when it is the next month alone). */
+  months: number;
+  /** The first day of the first month it takes in. */
   from: string;
   to: string;
   /** The month is over (today is after its last day): only then can it be closed. */
@@ -91,6 +108,12 @@ export interface MonthCloseLast {
   month: string;
   label: string;
   shortLabel: string;
+  /** The first month that close took in (several when they were closed at once), and its words. */
+  firstMonth: string;
+  rangeLabel: string;
+  rangeShortLabel: string;
+  /** The 締めの日 a 解除 puts back (null: nothing closed). */
+  reopensTo: string | null;
   /** Who set the 締めの日 to this day, when, and why (the record of the 締めの日); null when not found. */
   closedAt: string | null;
   closedByName: string | null;
@@ -104,6 +127,13 @@ export interface MonthCloseView {
   last: MonthCloseLast | null;
   /** The closed months whose sheet can be opened, newest first (up to a year). */
   closedMonths: { month: string; label: string }[];
+  /**
+   * The months the close can go up to, oldest first: from target.firstMonth to the last month that is over (the month
+   * before today's). Only the first month when none of them is over yet (it is shown, and waits).
+   */
+  choices: { month: string; label: string }[];
+  /** The month offered when none is asked for (AI の案): the month before today's on the first close, else the next one. */
+  defaultMonth: string;
   canEdit: boolean;
 }
 
@@ -187,4 +217,23 @@ export function monthLabel(month: string): string {
 
 export function monthShortLabel(month: string): string {
   return `${Number(month.slice(5, 7))}月`;
+}
+
+/** 2026年1月〜11月, 2025年4月〜2026年3月, or 2026年11月 for one month. */
+export function monthRangeLabel(first: string, last: string): string {
+  if (first === last) return monthLabel(last);
+  return first.slice(0, 4) === last.slice(0, 4) ? `${monthLabel(first)}〜${monthShortLabel(last)}` : `${monthLabel(first)}〜${monthLabel(last)}`;
+}
+
+/** 1月〜11月 (with the years when they differ), or 11月 for one month. */
+export function monthRangeShortLabel(first: string, last: string): string {
+  if (first === last) return monthShortLabel(last);
+  return first.slice(0, 4) === last.slice(0, 4) ? `${monthShortLabel(first)}〜${monthShortLabel(last)}` : monthRangeLabel(first, last);
+}
+
+/** The months from one to another, both in (none when the first is after the last). */
+export function monthsBetween(first: string, last: string): string[] {
+  const out: string[] = [];
+  for (let m = first; m <= last; m = nextMonth(m)) out.push(m);
+  return out;
 }

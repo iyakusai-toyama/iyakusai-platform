@@ -7,6 +7,10 @@ import { RefundUnreadable, type RefundCipher, type SealedRefund } from './refund
 // prefix (claim_) and is made here, the first time the part is used, with "CREATE TABLE IF NOT EXISTS": the file's
 // version stays '1', an earlier image opens the file and leaves the table alone.
 // The history keeps that an account was set and the way of taking the money, never the account.
+// 会計課が代わりに登録 (2026-12-20, 記帳テスト K2): 会計の確定 may save another member's account. claim_refund_proxies
+// keeps who did, since the member last saved it themselves (a row a person, cleared when the member saves): each of
+// them pays this member back no more (返金済みにする・総合振込のファイル), whoever saved it last. A table of its own made
+// the same way, so an earlier image opens the file and leaves it alone.
 
 export const CLAIM_REFUND_SCHEMA = `
 CREATE TABLE IF NOT EXISTS claim_refund_accounts(
@@ -19,6 +23,12 @@ CREATE TABLE IF NOT EXISTS claim_refund_accounts(
   version INTEGER NOT NULL,
   updated_at TEXT NOT NULL,
   updated_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_refund_proxies(
+  user_id TEXT NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TEXT NOT NULL,
+  PRIMARY KEY(user_id, set_by)
 );
 `;
 
@@ -78,7 +88,19 @@ export class RefundAccountsStore {
     return { method: r.method, fields, version: r.version, updatedAt: r.updated_at };
   }
 
-  /** Sets a member's account. expectedVersion 0: there is none yet. Refused as 'conflict' when it changed. */
+  /**
+   * The people who saved this member's account for them since the member last saved it (代わりに登録): none of them
+   * pays this member back.
+   */
+  proxiesOf(userId: string): string[] {
+    return (this.db.prepare('SELECT set_by FROM claim_refund_proxies WHERE user_id=? ORDER BY set_at, set_by').all(userId) as { set_by: string }[]).map((r) => r.set_by);
+  }
+
+  /**
+   * Sets a member's account. expectedVersion 0: there is none yet. Refused as 'conflict' when it changed. Saved by
+   * someone else (actor ≠ the member: 代わりに登録), that person is kept among the proxies; saved by the member, the
+   * proxies are cleared.
+   */
   set(userId: string, expectedVersion: number, method: RefundMethod, fields: RefundAccountFields, cipher: RefundCipher, actor: string, now: string): RefundAccountRow {
     return this.books.tx(() => {
       const before = this.row(userId);
@@ -93,7 +115,9 @@ export class RefundAccountsStore {
           .prepare('INSERT INTO claim_refund_accounts(user_id, method, key_id, iv, tag, data, version, updated_at, updated_by) VALUES(?,?,?,?,?,?,1,?,?)')
           .run(userId, method, s.keyId, s.iv, s.tag, s.data, now, actor);
       }
-      this.books.addHistory('refund_account', userId, actor, now, before ? 'refund_account_changed' : 'refund_account_set', { method });
+      if (actor === userId) this.db.prepare('DELETE FROM claim_refund_proxies WHERE user_id=?').run(userId);
+      else this.db.prepare('INSERT INTO claim_refund_proxies(user_id, set_by, set_at) VALUES(?,?,?) ON CONFLICT(user_id, set_by) DO UPDATE SET set_at=excluded.set_at').run(userId, actor, now);
+      this.books.addHistory('refund_account', userId, actor, now, before ? 'refund_account_changed' : 'refund_account_set', actor === userId ? { method } : { method, forMember: true });
       return this.row(userId)!;
     });
   }

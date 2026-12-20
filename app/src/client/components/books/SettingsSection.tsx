@@ -6,8 +6,10 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksSection } from './BooksView';
 import { CashSettings } from './cash/CashSettings';
+import { ClaimRulesSettings } from './claims/ClaimRulesSettings';
 import { failureOf, YearSelect } from './common';
 import { FeatureSwitches } from './FeatureSwitches';
+import { InvoiceIssuerSettings } from './InvoiceIssuerSettings';
 import { ReportOpenings } from './ledger/ReportOpenings';
 import { StatementRulesSection } from './statements/StatementRulesSection';
 import { BooksPageHeader } from './ui/BooksPageHeader';
@@ -19,6 +21,7 @@ import { BooksPageHeader } from './ui/BooksPageHeader';
 // ReportOpenings), which were a view of 残高と予算 until 2026-12-11; the journals' opening balances are not shown.
 // Each part says what it is used for (2026-12-13): the rules are what the app books with by itself, and the spreadsheet
 // is a copy to read when the app is down.
+// 請求書の発行者と振込先 (2026-12-20, 記帳テスト C-1): what a printed invoice of 請求管理 says besides its record.
 
 interface SettingsData {
   settings: BooksSettings;
@@ -27,11 +30,12 @@ interface SettingsData {
 }
 
 type Pane = 'none' | 'settings' | 'new-account' | { account: AccountView } | 'openings';
-type SettingsCat = 'accounts' | 'rules' | 'fiscal' | 'external' | 'advanced';
+type SettingsCat = 'accounts' | 'rules' | 'invoice' | 'fiscal' | 'external' | 'advanced';
 
 const SETTINGS_CATS: readonly { key: SettingsCat; label: string }[] = [
   { key: 'accounts', label: '科目と口座' },
   { key: 'rules', label: '記帳・照合ルール' },
+  { key: 'invoice', label: '請求書の発行者と振込先' },
   { key: 'fiscal', label: '年度・期首残高' },
   { key: 'external', label: '外部連携' },
   { key: 'advanced', label: '高度な設定' },
@@ -317,8 +321,10 @@ export function BooksSettingsSection({
                 {rulesBlock}
                 {statementsOn && <StatementRulesSection me={me} />}
                 {cashOn && <CashSettingsBlock year={year} onSaved={onChanged} />}
+                {me.canView && <ClaimRulesSettings canEdit={me.canEdit} />}
               </>
             )}
+            {cat === 'invoice' && <InvoiceIssuerSettings canEdit={me.canEdit} />}
             {cat === 'fiscal' && (
               <>
                 {onSection && (
@@ -364,6 +370,8 @@ export function BooksSettingsSection({
       {data && (
         <>
           {rulesBlock}
+          {me.canView && <ClaimRulesSettings canEdit={me.canEdit} />}
+          {me.canView && <InvoiceIssuerSettings canEdit={me.canEdit} />}
           <section className="books-report" aria-labelledby="openings-head">
             <div className="books-report-head">
               <h3 id="openings-head">期首残高</h3>

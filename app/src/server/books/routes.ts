@@ -71,6 +71,8 @@ import { registerLedgerItemRoutes } from './ledger-screens/item-routes.js';
 import { registerDoubleEntryRoutes } from './ledger-screens/double-entry-routes.js';
 import { registerFinancialReportRoutes } from './ledger-screens/financial-report-routes.js';
 import { registerInvoiceCashRoutes } from './ledger-screens/invoice-cash-routes.js';
+import { registerInvoiceBookRoutes } from './ledger-screens/invoice-book-routes.js';
+import { registerInvoicePrintRoutes } from './invoice-print.js';
 import { canReadClaimReceipt, checkClaimReceiptWrite, registerClaimsRoutes } from './claims/routes.js';
 import { claimsStore } from './claims/store.js';
 import { historyDetail, type BooksRouteContext, type BooksRouteDeps, type BooksRouteModule } from './context.js';
@@ -126,6 +128,8 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerDoubleEntryRoutes, // 版 '2' の仕訳帳・総勘定元帳 (ledger-screens/double-entry-routes.ts, 2026-12-12)
   registerFinancialReportRoutes, // 版 '2' の財務レポート (ledger-screens/financial-report-routes.ts, 2026-12-12)
   registerInvoiceCashRoutes, // 版 '2' の請求からの現金直接受領 (ledger-screens/invoice-cash-routes.ts, 2026-12-18)
+  registerInvoiceBookRoutes, // 版 '2' の請求管理：確定して帳簿に記帳する (ledger-screens/invoice-book-routes.ts, 2026-12-20)
+  registerInvoicePrintRoutes, // 請求書の印刷と、その発行者と振込先 (invoice-print.ts, 2026-12-20)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
@@ -797,6 +801,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         suggestedAccountId: byKind[kind] ?? null,
         journalId: link?.journal_id ?? null,
         unconfirmedSince: false,
+        feeYen: null,
       };
     });
     // Booked from a deposit whose confirmation was taken back since: the journal needs a look.
@@ -804,7 +809,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       if (live.has(depositId) || !link.journal_id) continue;
       const j = store.journal(link.journal_id);
       if (!j || j.voided === 1) continue;
-      out.push({ depositId, bookedOn: j.date, description: j.memo, amountYen: 0, invoiceNumber: '', orgName: j.counterparty, orgKind: '', orgKindLabel: '', suggestedAccountId: null, journalId: j.id, unconfirmedSince: true });
+      out.push({ depositId, bookedOn: j.date, description: j.memo, amountYen: 0, invoiceNumber: '', orgName: j.counterparty, orgKind: '', orgKindLabel: '', suggestedAccountId: null, journalId: j.id, unconfirmedSince: true, feeYen: null });
     }
     return out;
   };

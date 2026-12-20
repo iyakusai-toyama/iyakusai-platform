@@ -88,18 +88,42 @@ async function noSidewaysScroll(page: Page) {
   expect(size.content, 'no sideways scroll').toBeLessThanOrEqual(size.viewport);
 }
 
-/** Lines of this run in 普通預金 (through the API, as the screen's import sends them), with balances of their own. */
-async function importLines(editor: APIRequestContext) {
+/** Lines of this run (through the API, as the screen's import sends them), with balances of their own: in 普通預金, or in another account. */
+async function importLines(editor: APIRequestContext, into?: string) {
   const settings = await (await editor.get('/api/books/settings')).json();
-  const bank = (settings.accounts as { id: string; name: string; sub: string }[]).find((a) => a.name === '普通預金' && a.sub === '')!.id;
+  const bank = into ?? (settings.accounts as { id: string; name: string; sub: string }[]).find((a) => a.name === '普通預金' && a.sub === '')!.id;
   const rows = [
     [slash('12-01'), `ﾌﾘｺﾐ ｺﾞｳｾｲ${RUN}`, '7,000', '', '123,456'],
     [slash('12-01'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '123,016'],
     [slash('12-03'), `ﾘｿｸ${RUN}`, '5', '', '123,021'],
   ].map(([date, description, deposit, withdrawal, balance], i) => ({ line: i + 2, date: date!, description: description!, deposit: deposit!, withdrawal: withdrawal!, balance: balance! }));
   const preview = await (await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: true, rows } })).json();
-  expect((await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: false, rows, planToken: preview.planToken } })).ok()).toBe(true);
-  return bank;
+  const made = await editor.post('/api/books/ledger/statements/import', { data: { accountId: bank, dryRun: false, rows, planToken: preview.planToken } });
+  expect(made.ok()).toBe(true);
+  return { bank, importId: (await made.json()).importId as string };
+}
+
+/**
+ * A bank account of this run's own (普通預金 under a synthetic bank), so that what 月の締め says of it does not hang on
+ * the lines the other specs of the worker put in 普通預金 (the books are shared: a line of theirs after 12-03, or one
+ * without a balance, changed the words; 2026-12-20). Its lines are taken back and the account turned off afterwards.
+ */
+async function withOwnAccount(editor: APIRequestContext, run: (a: { id: string; title: string }) => Promise<void>) {
+  const settings = await (await editor.get('/api/books/settings')).json();
+  const base = (settings.accounts as { name: string; sub: string; kind: string; group: string; taxClass: string }[]).find((a) => a.name === '普通預金' && a.sub === '')!;
+  const input = { name: '普通預金', sub: `合成銀行${RUN}`, kind: base.kind, group: base.group, money: true, label: '', taxClass: base.taxClass, active: true };
+  const made = await editor.post('/api/books/accounts', { data: { account: input } });
+  expect(made.status(), await made.text()).toBe(201);
+  const account = (await made.json()).account as { id: string; title: string; version: number };
+  let importId: string | null = null;
+  try {
+    importId = (await importLines(editor, account.id)).importId;
+    await run(account);
+  } finally {
+    if (importId) await editor.post(`/api/books/ledger/statements/imports/${importId}/remove`);
+    const now = ((await (await editor.get('/api/books/settings')).json()).accounts as { id: string; version: number }[]).find((a) => a.id === account.id)!;
+    expect((await editor.put(`/api/books/accounts/${account.id}`, { data: { expectedVersion: now.version, account: { ...input, active: false } } })).ok()).toBe(true);
+  }
 }
 
 test('PC: 残高照合 says how the balances compare, lists the days that differ, and opens a day and its 出納帳', async ({ page, playwright, baseURL }) => {
@@ -156,23 +180,29 @@ test('PC: 残高照合 says how the balances compare, lists the days that differ
 test('PC: やること’s 口座ごとに残高が一致 says the difference at the month’s end, and opens the statement', async ({ page, playwright, baseURL }) => {
   test.setTimeout(120_000);
   const editor = await as(playwright, baseURL!, 'u-editor-c');
-  await importLines(editor);
-  await withMonthClose(editor, async () => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await loginAs(page, 'u-editor-c');
-    await openTab(page, 'books');
-    await openBooksSection(page, 'month-close');
-    const balances = page.getByTestId('books-close-balances');
-    await expect(balances).toHaveAttribute('data-state', 'unknown');
-    await expect(balances).toContainText('の残高が明細と合わない口座があります');
-    await expect(balances).toContainText('締めは止めません');
-    await expect(balances).toContainText('説明のつかない差');
-    await expect(balances).toContainText(`明細は ${day('12-03')} まで`);
-    await shot(page, 'a4-e2e-pc-3-close');
-    await balances.getByRole('link', { name: '明細を開く' }).click();
-    await expect(page.getByTestId('stmt')).toBeVisible();
-    await expect(page.getByTestId('stmt-rec')).toBeVisible();
-  });
+  // The lines go into an account of this run's own: its part of the check is this run's alone, whatever order the
+  // specs of the worker run in (2026-12-20: after books-statements-planned or -fix it failed on main too).
+  await withOwnAccount(editor, async (own) =>
+    withMonthClose(editor, async () => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await loginAs(page, 'u-editor-c');
+      await openTab(page, 'books');
+      await openBooksSection(page, 'month-close');
+      const balances = page.getByTestId('books-close-balances');
+      // Its balance is not the book's (the book has nothing in it): the check says an account differs, and goes on.
+      await expect(balances).toHaveAttribute('data-state', 'unknown');
+      await expect(balances).toContainText('の残高が明細と合わない口座があります');
+      await expect(balances).toContainText('締めは止めません');
+      const part = balances.locator('li').filter({ hasText: own.title });
+      await expect(part).toHaveCount(1);
+      await expect(part).toContainText('説明のつかない差');
+      await expect(part).toContainText(`明細は ${day('12-03')} まで`);
+      await shot(page, 'a4-e2e-pc-3-close');
+      await balances.getByRole('link', { name: '明細を開く' }).click();
+      await expect(page.getByTestId('stmt')).toBeVisible();
+      await expect(page.getByTestId('stmt-rec')).toBeVisible();
+    }),
+  );
   await editor.dispose();
 });
 

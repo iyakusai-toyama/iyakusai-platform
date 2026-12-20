@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { yen, type AccountView, type BooksSettings } from '../../../shared/books';
-import type { StatementOpenDeposit, StatementOpenDepositsResponse } from '../../../shared/books-statements';
+import { STATEMENT_FEE_ACCOUNT_NAME, type StatementMatchInvoiceResponse, type StatementOpenDeposit, type StatementOpenDepositsResponse } from '../../../shared/books-statements';
+import { normalizePayerName, TRANSFER_FEE_MAX } from '../../../shared/payments';
 import { api } from '../../api';
+import { FeeChoice } from '../books/statements/FeeChoice';
+import { invoiceBookedWords, orgWords } from '../books/statements/statementActions';
 import { failureOf } from './common';
 
 export interface IntegratedBooksOptions {
@@ -9,6 +12,8 @@ export interface IntegratedBooksOptions {
   openBankCount: number;
   onGoBank: () => void;
   canConfirmBooks: boolean;
+  /** 領収書・証憑 is on: 請求管理 says that a bill to pay is entered there (記帳テスト B-6). */
+  fileboxOn?: boolean;
 }
 
 function todayJst(): string {
@@ -16,10 +21,17 @@ function todayJst(): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** How many bank lines the list shows before「ほかの入金も表示する」(AI の判断). */
+const FIRST_SHOWN = 6;
+
 /**
  * 請求詳細ドロワー内のフロー統合ブロック（v2, 2026-12-18）:
- * ① 取り込み済みの銀行入金から選んで消込（確定と同時に単式帳簿へ自動記帳）
+ * ① 取り込み済みの銀行入金から選んで照合（確定と同時に単式帳簿へ自動記帳）
  * ② 現金で直接受領（金庫現金へ記帳＋請求を入金済みに）
+ * 記帳テストの指摘 (2026-12-20):
+ * - N10: the bank lines come best first for this invoice (金額の合い方・振込人の名前, 入金確認's ranking on the server),
+ *   each with why, and can be narrowed by amount and by name; before, a select of every open line by day.
+ * - N11: a payment with the bank's fee taken off can be booked as its 収入 and its 支払手数料 (FeeChoice).
  */
 export function InvoiceSettleIntegrated({
   invoiceId,
@@ -44,6 +56,10 @@ export function InvoiceSettleIntegrated({
   const [bankMode, setBankMode] = useState<'short' | 'partial'>('short');
   const [shortNote, setShortNote] = useState('振込手数料差し引き');
   const [bankCatId, setBankCatId] = useState('');
+  const [feeAsExpense, setFeeAsExpense] = useState(true);
+  const [amountFilter, setAmountFilter] = useState('');
+  const [nameFilter, setNameFilter] = useState('');
+  const [showAll, setShowAll] = useState(false);
 
   const [cashOpen, setCashOpen] = useState(false);
   const [cashDate, setCashDate] = useState(todayJst);
@@ -68,7 +84,7 @@ export function InvoiceSettleIntegrated({
       })
       .catch(() => undefined);
     if (statementsOn) {
-      api<StatementOpenDepositsResponse>('GET', '/api/books/ledger/statements/open-deposits', undefined, ac.signal)
+      api<StatementOpenDepositsResponse>('GET', `/api/books/ledger/statements/open-deposits?invoiceId=${encodeURIComponent(invoiceId)}`, undefined, ac.signal)
         .then((r) => setDeposits(r.deposits))
         .catch(() => setDeposits([]));
     }
@@ -77,9 +93,23 @@ export function InvoiceSettleIntegrated({
 
   const incomeAccounts = accounts.filter((a) => a.active && !a.money && a.kind === 'income');
   const moneyAccounts = accounts.filter((a) => a.active && a.money);
+  const feeAccount = accounts.some((a) => a.active && !a.money && a.kind === 'expense' && a.name === STATEMENT_FEE_ACCOUNT_NAME);
   const pickedLine = deposits.find((d) => d.lineId === pickedLineId) ?? null;
   const isShort = pickedLine !== null && pickedLine.amountYen < remainingYen;
   const isOver = pickedLine !== null && pickedLine.amountYen > remainingYen;
+  const shortYen = pickedLine ? remainingYen - pickedLine.amountYen : 0;
+  const feeFits = isShort && bankMode === 'short' && shortYen <= TRANSFER_FEE_MAX;
+
+  // The filters (N10): an amount — the lines of it, and of it less a bank's fee —, and a name or a part of the 摘要.
+  const wantYen = Number(amountFilter.replace(/[,，円\s]/g, ''));
+  const wantName = normalizePayerName(nameFilter);
+  const filtered = deposits.filter((d) => {
+    if (amountFilter.trim() && Number.isFinite(wantYen) && wantYen > 0 && !(d.amountYen <= wantYen && wantYen - d.amountYen <= TRANSFER_FEE_MAX)) return false;
+    if (nameFilter.trim() && !(wantName ? normalizePayerName(d.description).includes(wantName) : d.description.includes(nameFilter.trim()))) return false;
+    return true;
+  });
+  const filtering = amountFilter.trim() !== '' || nameFilter.trim() !== '';
+  const listed = showAll || filtering ? filtered : filtered.slice(0, FIRST_SHOWN);
 
   const submitBank = async (e: FormEvent) => {
     e.preventDefault();
@@ -87,17 +117,16 @@ export function InvoiceSettleIntegrated({
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ number: string; org: string }>('POST', '/api/books/ledger/statements/match-invoice', {
+      const r = await api<StatementMatchInvoiceResponse>('POST', '/api/books/ledger/statements/match-invoice', {
         lineId: pickedLine.lineId,
         expectedVersion: pickedLine.version,
         invoiceId,
         invoiceVersion,
         categoryId: bankCatId,
-        ...(isShort && bankMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き' } : {}),
+        ...(isShort && bankMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き', feeAsExpense: feeFits && feeAccount && feeAsExpense } : {}),
         ...(isShort && bankMode === 'partial' ? { allowPartial: true } : {}),
       });
-      const orgMsg = r.org === 'advanced' ? '団体の状態を「入金済み」にしました。' : '';
-      onDone(`銀行入金と消込し、帳簿に ${r.number} を自動記帳しました。${orgMsg}`);
+      onDone(`銀行の入金（${pickedLine.date} ${yen(pickedLine.amountYen)}）と照合し、${invoiceBookedWords(r)}${orgWords(r.org)}`);
     } catch (err) {
       setError(failureOf(err).message);
     } finally {
@@ -135,7 +164,7 @@ export function InvoiceSettleIntegrated({
 
   return (
     <section className="pay-section" aria-labelledby="inv-integrated-head" data-testid="invoice-integrated-settle">
-      <h3 id="inv-integrated-head">入金の消込・現金受領（確定と同時に帳簿へ記帳）</h3>
+      <h3 id="inv-integrated-head">入金の照合・現金受領（確定と同時に帳簿へ記帳）</h3>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -144,24 +173,62 @@ export function InvoiceSettleIntegrated({
 
       {statementsOn && (
         <form className="pay-form books-v2-surface" onSubmit={(e) => void submitBank(e)} data-testid="invoice-bank-match-form">
-          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金から消込</h4>
+          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と照合</h4>
           {deposits.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
               未処理の銀行入金はありません。「銀行明細」で CSV を取り込むとここに表示されます。
             </p>
           ) : (
             <>
-              <label>
-                未処理の銀行入金
-                <select value={pickedLineId} onChange={(e) => setPickedLineId(e.target.value)} data-testid="invoice-bank-deposit-select">
-                  <option value="">入金行を選んでください</option>
-                  {deposits.map((d) => (
-                    <option key={d.lineId} value={d.lineId}>
-                      {`${d.date} ${yen(d.amountYen)}・${d.description}（${d.accountName}）`}
-                    </option>
+              <p className="hint" style={{ margin: 0 }}>
+                {`未処理の銀行入金 ${deposits.length} 件を、この請求（残り ${yen(remainingYen)}）に近い順に並べています（金額の合い方・振込人の名前）。`}
+              </p>
+              <div className="pay-filter-row" role="group" aria-label="銀行入金の絞り込み">
+                <label>
+                  金額で絞り込む（円）
+                  <input type="text" inputMode="numeric" value={amountFilter} onChange={(e) => setAmountFilter(e.target.value)} placeholder={String(remainingYen)} data-testid="invoice-bank-filter-amount" />
+                </label>
+                <label>
+                  振込人・摘要で絞り込む
+                  <input type="text" value={nameFilter} onChange={(e) => setNameFilter(e.target.value)} placeholder="例：ゴウセイ" data-testid="invoice-bank-filter-name" />
+                </label>
+              </div>
+              {amountFilter.trim() && <p className="hint pay-filter-hint">{`金額は、その額と、その額から振込手数料（${yen(TRANSFER_FEE_MAX)} まで）を引いた額の入金を出します。`}</p>}
+              {filtered.length === 0 ? (
+                <p className="hint">絞り込みに合う入金はありません。</p>
+              ) : (
+                <ul className="pay-picks" role="radiogroup" aria-label="未処理の銀行入金" data-testid="invoice-bank-deposits">
+                  {listed.map((d) => (
+                    <li key={d.lineId} className="pay-pick">
+                      <label>
+                        <input type="radio" name={`bank-line-${invoiceId}`} checked={pickedLineId === d.lineId} onChange={() => setPickedLineId(d.lineId)} data-testid="invoice-bank-deposit-option" />
+                        <span className="pay-pick-main">
+                          <span className="pay-row-top">
+                            <span className="pay-desc">{d.description}</span>
+                            <span className="pay-amount">{yen(d.amountYen)}</span>
+                          </span>
+                          <span className="row-meta">
+                            <span>{d.date}</span>
+                            <span>{d.accountName}</span>
+                          </span>
+                          {d.reasons && d.reasons.length > 0 && (
+                            <span className="pay-reasons">
+                              {d.reasons.map((r) => (
+                                <span key={r}>{r}</span>
+                              ))}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    </li>
                   ))}
-                </select>
-              </label>
+                </ul>
+              )}
+              {!showAll && !filtering && filtered.length > listed.length && (
+                <button type="button" className="secondary" onClick={() => setShowAll(true)} data-testid="invoice-bank-show-all">
+                  {`ほかの入金も表示する（${filtered.length - listed.length} 件）`}
+                </button>
+              )}
               <label>
                 収入の科目
                 <select value={bankCatId} onChange={(e) => setBankCatId(e.target.value)} data-testid="invoice-bank-cat-select">
@@ -176,8 +243,8 @@ export function InvoiceSettleIntegrated({
               {isShort && (
                 <>
                   <label>
-                    差額（{yen(remainingYen - pickedLine!.amountYen)}）の扱い
-                    <select value={bankMode} onChange={(e) => setBankMode(e.target.value as 'short' | 'partial')}>
+                    請求の扱い（差額 {yen(shortYen)}）
+                    <select value={bankMode} onChange={(e) => setBankMode(e.target.value as 'short' | 'partial')} data-testid="invoice-bank-mode">
                       <option value="short">振込手数料差引などで完済として確定</option>
                       <option value="partial">一部入金として記録</option>
                     </select>
@@ -188,6 +255,7 @@ export function InvoiceSettleIntegrated({
                       <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} />
                     </label>
                   )}
+                  {feeFits && <FeeChoice shortYen={shortYen} lineYen={pickedLine!.amountYen} remainingYen={remainingYen} feeAccount={feeAccount} on={feeAsExpense} onChange={setFeeAsExpense} testId="invoice-bank-fee" />}
                 </>
               )}
               {isOver && <p className="status error">選んだ入金額が請求の残額を超えています。</p>}
@@ -196,6 +264,7 @@ export function InvoiceSettleIntegrated({
                   銀行入金で確定・記帳する
                 </button>
               </div>
+              {!pickedLine && <p className="hint">入金を 1 つ選ぶと、確定して帳簿に記帳できます。</p>}
             </>
           )}
         </form>

@@ -33,7 +33,17 @@ export function NewEntryFromFiles({
   const files = items.map((i) => ({ id: i.id, expectedVersion: i.version }));
   const filled = { ...(b.date ? { date: b.date } : {}), ...(b.amountYen !== null ? { amountYen: b.amountYen } : {}), counterparty: b.partner, memo: b.memo };
   return ledger ? (
-    <TxForm accounts={settings.data.accounts} editing={null} initial={filled} heading={heading} submitLabel="記帳して添付" withReceipts={false} attachFiles={files} onSaved={(r) => onSaved(r.tx.number)} />
+    <TxForm
+      accounts={settings.data.accounts}
+      editing={null}
+      initial={filled}
+      heading={heading}
+      submitLabel="記帳して添付"
+      withReceipts={false}
+      fromInvoice={items.length > 0 && items.every((i) => i.kind === 'invoice')}
+      attachFiles={files}
+      onSaved={(r) => onSaved(r.tx.number)}
+    />
   ) : (
     <EntryForm accounts={settings.data.accounts} editing={null} initial={{ form: 'expense', ...filled }} heading={heading} submitLabel="記帳して添付" attachFiles={files} onSaved={(journal) => onSaved(journal.number)} />
   );

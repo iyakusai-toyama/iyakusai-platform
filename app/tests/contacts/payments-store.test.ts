@@ -159,10 +159,10 @@ describe('imports', () => {
 });
 
 describe('accounting permissions', () => {
-  it('adds the departments\' grants to a member\'s own, and confirming includes viewing', () => {
+  it('adds the departments\' grants to a member\'s own, and confirming includes viewing and 証憑を入れる (2026-12-20)', () => {
     expect(store.setAccess(0, { kind: 'department', id: '会計課' }, 'accounting.confirm', true, 'admin', NOW)).toBe(1);
     expect(store.setAccess(1, { kind: 'user', id: 'u-view' }, 'accounting.view', true, 'admin', NOW)).toBe(2);
-    expect(store.permissionsOf('u-any', ['会計課'])).toEqual(['accounting.view', 'accounting.confirm']);
+    expect(store.permissionsOf('u-any', ['会計課'])).toEqual(['accounting.view', 'accounting.confirm', 'accounting.filebox']);
     expect(store.permissionsOf('u-view', ['企画部'])).toEqual(['accounting.view']);
     expect(store.permissionsOf('u-none', [])).toEqual([]);
     expect(store.setAccess(1, { kind: 'user', id: 'u-view' }, 'accounting.view', false, 'admin', NOW)).toBe('conflict');
