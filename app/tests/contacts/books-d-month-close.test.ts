@@ -203,7 +203,7 @@ describe('closing month by month', () => {
     expect(v.target.ready).toBe(false);
     const refused = await d.closeNext();
     expect(refused.status).toBe(409);
-    expect(refused.json.message).toContain('「確認待ちの立替なし」が済んでいないため、2026年8月は締められません');
+    expect(refused.json.message).toContain('「確認待ちの立替」が済んでいないため、2026年8月は締められません');
     expect(d.ledger.closedThrough()).toBe('2026-07-31');
     // Checked (approved: owed on the list of 未払), it no longer waits.
     const claims = await d.call(EDITOR, 'GET', '/api/books/claims');
