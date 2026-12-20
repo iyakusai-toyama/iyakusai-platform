@@ -16,6 +16,7 @@ import { installDiscordAuth, singleCookie, type DiscordAuthRuntime } from '../di
 import { OIDC_CONSENT_PATH, OIDC_SERVER_PATHS, registerOidcRoutes } from '../oidc/routes.js';
 import { MCP_CONSENT_PATH, MCP_SERVER_PATHS, registerMcpRoutes, type McpRoutesHandle } from '../mcp/routes.js';
 import type { McpRuntime } from '../mcp/runtime.js';
+import { MCP_WRITE_ROUTES } from '../mcp/tools.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -570,7 +571,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         console.error(`「すべての端末からログアウト」で終えた AI の接続 ${ended.length} 件を、ログインの記録に残せませんでした。`);
       }
     };
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], onSignOutEverywhere });
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp ? MCP_WRITE_ROUTES : [], onSignOutEverywhere });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;
@@ -703,6 +704,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       standingGrantOf: (identity) => options.discord!.service.standingGrantOf(identity),
       standingMember: (discordUserId, accountVersion, grantedAt) => api.standingMember(discordUserId, accountVersion, grantedAt),
       readAs: (who, url) => api.readAs(who, url),
+      writeAs: (who, method, url, body) => api.writeAs(who, method, url, body),
       books: () => committeeMail !== null,
       nameOf: (uid) => options.discord!.names.nameOf(uid),
       accountOf: (uid) => options.discord!.store.read((s) => s.accounts[uid]?.initialLoginId ?? null),

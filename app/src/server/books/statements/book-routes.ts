@@ -181,16 +181,19 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const { user, ledger } = openStatements(ctx, request, 'editor');
     const body = deps.parse(matchBody, request.body);
     const opts = w(user.id);
-    ctx.checked(() =>
+    // The transactions tied, with their numbers (2026-12-21: the AI connections' 照合 answers them; the screen reads the count).
+    const txs = ctx.checked(() =>
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
         linkLine(ledger, statementLineRef(row), body.txIds, '', opts);
         statements.touch(row.id);
-        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_matched', { numbers: body.txIds.map((id) => ledger.tx(id)?.number ?? '').join('・') });
+        const tied = body.txIds.map((id) => ledger.tx(id)!);
+        ctx.store.addHistory('stmt_line', row.id, user.id, opts.now, 'statement_matched', { numbers: tied.map((t) => t.number).join('・') });
+        return tied.map((t) => ({ id: t.id, number: t.number, date: t.date, amountYen: t.amountYen }));
       }),
     );
     ctx.changed();
-    return { matched: body.txIds.length };
+    return { matched: body.txIds.length, txs };
   });
 
   app.post('/api/books/ledger/statements/match-deposit', async (request): Promise<StatementMatchDepositResponse> => {

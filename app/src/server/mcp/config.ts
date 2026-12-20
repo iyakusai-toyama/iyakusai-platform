@@ -14,7 +14,8 @@ import { listedKeys } from '../config-names.js';
 //   the whole URL, or, ending in "/", every document under that path. Never a whole host: a page anyone could put on
 //   the host must not pass for an assistant. Nothing is fetched from any other address.
 // - members (optional): Discord user IDs; when not empty, only these members can connect (a trial before everyone).
-// - scopes (optional): the parts offered. Left out: mail and tasks. 会計 (books:read) is offered only when written here.
+// - scopes (optional): the parts offered. Left out: mail and tasks. 会計 (books:read, and books:write to book in it) is
+//   offered only when written here.
 // - connectionDays (optional, 1-365, default 90): how long a connection lasts before the member signs it in again.
 // - accessTokenMinutes (optional, 5-1440, default 60): how long one access token lasts before it is renewed.
 // - registration (optional): the registration endpoint (RFC 7591) for assistants that do not name themselves with a
