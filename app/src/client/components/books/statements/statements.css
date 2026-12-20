@@ -186,3 +186,20 @@
    確定 does: payments.css .pay-sum): 帳簿's entry form's［登録する］and「請求を選んで照合」's button. */
 .stmt-form .ledger-tx-form > .actions,
 .stmt-sticky-actions { position: sticky; bottom: 0; z-index: 2; margin: 0; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -2px 8px var(--shadow); }
+/* 表示する行 (2026-12-20, 記帳テストの再試験): one month or the last import, beside the state tabs; the line under them
+   says that the tabs count inside it. */
+.stmt-filter { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-end; margin: 0 auto 4px 0; }
+/* The label beside its select, so the row of the tabs stays one select high. */
+.stmt-filter .books-inline-field { display: inline-flex; align-items: center; gap: 8px; }
+.stmt-filter select { min-height: 44px; max-width: 22rem; }
+.stmt-filter-note { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0 6px; }
+.stmt-filter-note p { margin: 0; flex: 1 1 24rem; font-size: 13px; overflow-wrap: anywhere; }
+.stmt-filter-note button { min-height: 44px; }
+/* Brought back into view after an import: below the module tabs that stick at the top. */
+.stmt { scroll-margin-top: calc(var(--tabs-h, 53px) + 8px); }
+/* On a phone (680px and narrower) 表示する行 takes its own line: the label above, the select the full width. */
+@media (max-width: 680px) {
+  .stmt-filter { flex: 1 1 100%; margin-right: 0; }
+  .stmt-filter .books-inline-field { display: grid; gap: 4px; width: 100%; }
+  .stmt-filter select { width: 100%; max-width: none; }
+}

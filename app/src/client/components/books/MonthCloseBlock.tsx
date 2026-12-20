@@ -16,6 +16,8 @@ import './month-close.css';
 // Which checks stop the close (AI の案): those with something left; 対象外 and 手で確認 do not (the screen says so).
 // K3 (2026-12-20): up to which month is chosen here (the months up to it close at once; the first close offers the month
 // before today's), a line says why the screen starts at that month, and after a close a button opens the 1 枚.
+// 記帳テストの再試験 (2026-12-20): 「1月〜11月を一度に締めるのは頼まれた 11 月分より広い」: by the choice of the month, a line
+// says that the close goes in order from its first month up to the one chosen (one month in between cannot be closed).
 
 const BADGE: Record<CloseCheckState, string> = { ok: 'paid', open: 'partial', off: '', unknown: 'books-close-unknown' };
 
@@ -51,6 +53,13 @@ function CheckRow({ c, sections, onSection }: { c: CloseCheck; sections: readonl
       )}
     </li>
   );
+}
+
+/** Why the months before the one chosen close with it: the close goes in order, from its first month. */
+function orderLine(v: MonthCloseView): string {
+  const first = monthLabel(v.target.firstMonth);
+  const from = v.closedThrough === null ? `帳簿の始まりの月（${first}）` : `まだ締めていない最初の月（${first}）`;
+  return `締めは${from}から順に、選んだ月までをまとめて締めます（途中の 1 か月だけは締められません）。`;
 }
 
 /** Why the close starts at its first month: nothing closed yet, the last close, or a 締めの日 set by hand. */
@@ -200,6 +209,9 @@ export function MonthCloseBlock({ me, sections, onSection, onChanged }: { me: Bo
                   ))}
                 </select>
               </label>
+              <span className="books-close-order" data-testid="books-close-order">
+                {orderLine(v)}
+              </span>
               <span className="books-close-note">{`選んだ月の末日（${t.to}）までを一度に締めます。下の項目は、その日までの日付で残っているものを全部数えています。`}</span>
             </div>
           )}

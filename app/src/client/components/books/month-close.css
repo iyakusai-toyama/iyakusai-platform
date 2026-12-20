@@ -100,3 +100,5 @@
   .books-close-sheet .books-close-stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; }
   .books-close-sheet .books-close-stack td:empty { display: none; }
 }
+/* 記帳テストの再試験 (2026-12-20): why the months before the one chosen close with it, by the choice. */
+.books-close-pick .books-close-order { font-size: 14px; font-weight: 700; }

@@ -221,6 +221,17 @@ export function reconcileParts(d: StatementReconcileDay): string[] {
   ].filter(Boolean);
 }
 
+/**
+ * A difference (明細 − 帳簿) in words, the books as the subject and the bank's way beside it: 帳簿が銀行より 1,000円
+ * 少ない（銀行の明細が 1,000円 多い）. The same on 口座's bar and in 残高照合 (2026-12-20, 記帳テストの再試験: 「銀行の明細が
+ * 1,000円 多い」 alone left it unclear which side was short).
+ */
+export function diffWords(diffYen: number): string {
+  if (diffYen === 0) return '差なし';
+  const amount = yen(Math.abs(diffYen));
+  return diffYen > 0 ? `帳簿が銀行より ${amount} 少ない（銀行の明細が ${amount} 多い）` : `帳簿が銀行より ${amount} 多い（銀行の明細が ${amount} 少ない）`;
+}
+
 /** A compared day's difference in words: 差 +1,000円（未処理の明細 1 件 +1,000円）. */
 export function differenceText(d: StatementReconcileDay): string {
   const parts = reconcileParts(d);

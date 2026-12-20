@@ -148,6 +148,22 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-month')).toHaveText(offered.target.rangeLabel);
     if (t.first) await expect(page.getByTestId('books-close-why')).toContainText(`まだ一度も締めていないので、帳簿の始まりの月（${t.label}）から出しています。`);
     else await expect(page.getByTestId('books-close-why')).toContainText(`次の${t.label}から出しています。`);
+    // 記帳テストの再試験 (2026-12-20): by the choice, why the months before the one chosen close with it; the choice is
+    // on the first screen of a laptop (1280×800).
+    if (offered.choices.length > 1) {
+      const order = page.getByTestId('books-close-order');
+      const first = monthLabel(offered.target.firstMonth);
+      await expect(order).toContainText(`締めは${offered.closedThrough === null ? `帳簿の始まりの月（${first}）` : `まだ締めていない最初の月（${first}）`}から順に、選んだ月までをまとめて締めます（途中の 1 か月だけは締められません）。`);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const box = (await page.getByTestId('books-close-pick').boundingBox())!;
+      const line = (await order.boundingBox())!;
+      console.info(`どの月まで締めるか 1280x800: the choice ${Math.round(box.y)}–${Math.round(box.y + box.height)}px, the line ${Math.round(line.y)}–${Math.round(line.y + line.height)}px`);
+      expect(box.y + box.height, 'the choice on the first screen').toBeLessThanOrEqual(800);
+      expect(line.y + line.height, 'the line on the first screen').toBeLessThanOrEqual(800);
+      await page.screenshot({ path: `${SHOTS}/pc-first-screen.png` });
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
     await pick(page, t.month);
     await expect(page.getByTestId('books-close-month')).toHaveText(t.label);
     await expect(page.getByTestId('books-close-claims')).toHaveAttribute('data-state', 'ok');

@@ -603,16 +603,22 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
    second line would slide under what sticks at --tabs-h. Should a font run wider than measured, the row scrolls. */
 .global-nav > ul { list-style: none; margin: 0; padding: 4px 8px 0; display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
 .global-nav > ul > li { flex: 0 0 auto; }
-/* The row goes on past an edge (a phone, 2026-12-19): that edge fades and shows ‹ or ›, so the tabs out of view are
-   known to be there (data-more-left / data-more-right, set by GlobalNav as the row scrolls). Drawn over the row and
-   never taking a tap: the row still scrolls under it. */
-.global-nav[data-more-left]::before,
-.global-nav[data-more-right]::after {
-  position: absolute; top: 0; bottom: 1px; width: 28px; display: flex; align-items: center; z-index: 1;
-  color: var(--muted); font-size: 20px; font-weight: 700; pointer-events: none;
+/* The row goes on past an edge (a phone): ‹ and › buttons at its ends move it about a screen (2026-12-20, 記帳テストの再試験
+   B-1; from 2026-12-19 a drawn ‹ › that took no tap). They are there only while the row is wider than the nav
+   (data-scrolls, set by GlobalNav), beside the row, never over a tab. The one at the row's end is dimmed
+   (aria-disabled) and keeps the focus. 44px wide, as tall as the row. */
+.global-nav[data-scrolls] { display: flex; align-items: stretch; }
+.global-nav[data-scrolls] > ul { flex: 1 1 auto; min-width: 0; }
+.global-nav .nav-scroll-btn {
+  flex: 0 0 44px; width: 44px; min-height: 44px; margin: 0; padding: 0 0 2px; border: 0; border-radius: 0;
+  background: var(--surface); color: var(--navy); font-size: 28px; font-weight: 700; line-height: 1;
 }
-.global-nav[data-more-left]::before { content: '‹'; left: 0; justify-content: flex-start; padding-left: 4px; background: linear-gradient(to left, transparent, var(--surface) 65%); }
-.global-nav[data-more-right]::after { content: '›'; right: 0; justify-content: flex-end; padding-right: 4px; background: linear-gradient(to right, transparent, var(--surface) 65%); }
+.global-nav .nav-scroll-btn[hidden] { display: none; }
+.global-nav .nav-scroll-btn:first-child { box-shadow: 6px 0 6px -6px var(--shadow); }
+.global-nav .nav-scroll-btn:last-child { box-shadow: -6px 0 6px -6px var(--shadow); }
+.global-nav .nav-scroll-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
+.global-nav .nav-scroll-btn[aria-disabled='true'] { color: var(--line); background: var(--surface); cursor: default; }
+.global-nav .nav-scroll-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--focus); }
 .global-nav > ul > li > a {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 48px; padding: 0 14px; color: var(--muted);
   font-weight: 700; text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent;
