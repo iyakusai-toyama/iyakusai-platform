@@ -10,6 +10,8 @@ import { failureOf } from './common';
 // one already entered in 弥生 is marked so instead (it then stays out of the books here).
 // After the switch (版 '2', P1-6) the same pane works on the single-entry book: `base` is /api/books/ledger/deposits,
 // the numbers are the transactions' (T-…), and a booking is taken back here (the line is untied with the transaction).
+// 2026-12-20 (記帳テスト U3): 記帳を取り消す can be pressed with the reason empty and then asks for it at the field (it was
+// disabled, with an example in the field that read as if it were filled in).
 
 interface Deposits {
   paymentsAvailable: boolean;
@@ -54,6 +56,7 @@ export function DepositsPane({
   const [note, setNote] = useState('');
   const [undoing, setUndoing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [reasonAsked, setReasonAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const moneyOf = (d: DepositToBook) => money[d.depositId] ?? data?.settings.depositMoneyAccountId ?? '';
@@ -74,6 +77,7 @@ export function DepositsPane({
       setNote('');
       setUndoing(null);
       setReason('');
+      setReasonAsked(false);
       setRefresh((n) => n + 1);
       onBooked(text);
     } catch (err) {
@@ -102,19 +106,42 @@ export function DepositsPane({
       undoing === d.depositId ? (
         <div className="pay-row-extra">
           <label>
-            取り消す理由
-            <input type="text" value={reason} maxLength={200} placeholder="入金確認で確定を取り消したため" onChange={(e) => setReason(e.target.value)} autoFocus />
+            取り消す理由（記録に残ります）
+            <input
+              type="text"
+              value={reason}
+              maxLength={200}
+              placeholder="例：入金確認で確定を取り消したため"
+              onChange={(e) => {
+                setReason(e.target.value);
+                setReasonAsked(false);
+              }}
+              aria-invalid={reasonAsked}
+              aria-describedby={reasonAsked ? `unbook-reason-${d.depositId}` : undefined}
+              autoFocus
+              data-testid="deposits-unbook-reason"
+            />
           </label>
+          {reasonAsked && (
+            <p className="field-error" role="alert" id={`unbook-reason-${d.depositId}`}>
+              取り消す理由を書いてください。
+            </p>
+          )}
           <div className="actions">
             <button
               type="button"
-              disabled={busy || !reason.trim()}
-              onClick={() =>
+              disabled={busy}
+              onClick={() => {
+                if (!reason.trim()) {
+                  setReasonAsked(true);
+                  return;
+                }
                 void run(async () => {
                   await api('POST', `${base}/unbook`, { depositId: d.depositId, reason });
                   return `${d.journalNumber} を取り消し、${d.orgName} の入金を「記帳する入金」に戻しました。`;
-                })
-              }
+                });
+              }}
+              data-testid="deposits-unbook"
             >
               記帳を取り消す
             </button>
@@ -124,7 +151,17 @@ export function DepositsPane({
           </div>
         </div>
       ) : (
-        <button type="button" className="secondary" disabled={busy} onClick={() => setUndoing(d.depositId)}>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            setReason('');
+            setReasonAsked(false);
+            setUndoing(d.depositId);
+          }}
+          data-testid="deposits-unbook-open"
+        >
           取り消す…
         </button>
       )

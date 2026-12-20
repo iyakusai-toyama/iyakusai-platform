@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import type { LedgerBalanceSheet, LedgerOpenItems, OpenItemActionResult, OpenItemLine, OpenItemNow } from '../../../../shared/books-ledger-reports';
+import type { LedgerBalanceSheet, LedgerOpenItems, OpenInvoices, OpenItemActionResult, OpenItemLine, OpenItemNow } from '../../../../shared/books-ledger-reports';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -12,6 +12,7 @@ import { money, Num, ReportDayField } from './ReportParts';
 // The day starts at today within the year shown (or the year's last day for a year that is over).
 // 会計の確定 settles or withdraws an item of 移行・弥生 on its line (清算済にする・取り消す, P1-9, 2026-12-07); an item of
 // another feature says where it is settled. A line shows what became of its item since the day (清算済, 今の残り).
+// Under 未収, 請求管理's invoices not paid yet (2026-12-20, 記帳テスト K7), apart from 未収 and 貸借対照表.
 
 /** The words of the balance sheet's lines, said where the figures are (no 借方・貸方). */
 function Words({ kinds }: { kinds: ('receivable' | 'payable' | 'prepaid' | 'deferred' | 'net')[] }) {
@@ -151,7 +152,76 @@ function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable'
   );
 }
 
-export function ReportOpenItems({ year, canEdit = false, onChanged }: { year: number; canEdit?: boolean; onChanged?: () => void }) {
+/**
+ * 請求管理's invoices not paid yet (2026-12-20, 記帳テスト K7: the question 「まだもらっていないお金は」 was not answered
+ * by the 未収 above, which has only what the book keeps). Apart from 未収: the single-entry book takes an invoice in when
+ * it is paid. The year's invoices as they are today, and how many of the other years are not paid yet. No sum with 未収:
+ * an item moved from the old books may be the same invoice. A row opens the invoice in 請求管理 (`onOpen`; absent when
+ * this person cannot open 請求管理).
+ */
+function OpenInvoicesTable({ invoices, onOpen }: { invoices: OpenInvoices; onOpen?: (invoiceId: string) => void }) {
+  const rows = invoices.rows;
+  return (
+    <section className="books-report" aria-labelledby="rep-open-invoices" data-testid="ledger-rep-open-invoices">
+      <h3 id="rep-open-invoices">{`請求管理の未入金の請求（${invoices.fiscalYear}年度・${rows.length} 件・${money(invoices.totalYen)}）`}</h3>
+      <p className="ledger-rep-note">帳簿には入金のときに収入として入るため、上の未収の合計と貸借対照表には入れていません。請求管理の今日の状態です（「この日の終わり」を変えても変わりません）。</p>
+      {rows.length === 0 ? (
+        <p className="hint">{`${invoices.fiscalYear}年度の未入金の請求はありません。`}</p>
+      ) : (
+        <table className="books-table ledger-rep-stack ledger-rep-open-table" data-testid="ledger-rep-invoices">
+          <caption className="sr-only">{`${invoices.fiscalYear}年度の請求のうち、まだ入金が済んでいないもの（${invoices.today} の時点）`}</caption>
+          <thead>
+            <tr>
+              <th scope="col">請求先・請求番号</th>
+              <th scope="col">支払の期限</th>
+              <th scope="col" className="num">
+                請求額
+              </th>
+              <th scope="col" className="num">
+                入金済み
+              </th>
+              <th scope="col" className="num">
+                残り
+              </th>
+              {onOpen && <th scope="col">開く</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.invoiceId} data-testid="ledger-rep-invoice-row" data-invoice={r.invoiceId}>
+                <th scope="row">
+                  {r.orgName}
+                  <span className="ledger-rep-sub">{`請求 ${r.number}${r.state === 'partial' ? '・一部入金' : ''}`}</span>
+                </th>
+                <td data-label="支払の期限">
+                  {r.dueOn ?? '（期限なし）'}
+                  {r.overdue && <span className="ledger-rep-sub ledger-rep-warn">期限を過ぎています</span>}
+                </td>
+                <Num label="請求額">{money(r.amountYen)}</Num>
+                <Num label="入金済み">{money(r.paidYen)}</Num>
+                <Num label="残り">
+                  <strong>{money(r.openYen)}</strong>
+                </Num>
+                {onOpen && (
+                  <td className="ledger-rep-open-ops-cell">
+                    <button type="button" className="secondary" onClick={() => onOpen(r.invoiceId)} aria-label={`請求 ${r.number}（${r.orgName}）を請求管理で開く`} data-testid="ledger-rep-invoice-open">
+                      請求管理で開く
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {invoices.otherYears.count > 0 && (
+        <p className="ledger-rep-note" data-testid="ledger-rep-invoices-other-years">{`ほかの年度の請求にも、未入金が ${invoices.otherYears.count} 件・${money(invoices.otherYears.totalYen)} あります（請求管理で年度を切り替えると見られます）。`}</p>
+      )}
+    </section>
+  );
+}
+
+export function ReportOpenItems({ year, canEdit = false, onChanged, onOpenInvoice }: { year: number; canEdit?: boolean; onChanged?: () => void; onOpenInvoice?: (invoiceId: string) => void }) {
   const [date, setDate] = useState<string | null>(null);
   const [acting, setActing] = useState<Acting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -220,6 +290,7 @@ export function ReportOpenItems({ year, canEdit = false, onChanged }: { year: nu
         <>
           <Words kinds={['receivable', 'payable']} />
           <OpenTable kind="receivable" rows={o.receivable} totalYen={o.receivableYen} date={o.date} actions={actions} />
+          {o.invoices && <OpenInvoicesTable invoices={o.invoices} onOpen={onOpenInvoice} />}
           <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} actions={actions} />
           {o.prepaid.length > 0 && (
             <section className="books-report" aria-labelledby="rep-prepaid-head">
@@ -255,7 +326,7 @@ export function ReportOpenItems({ year, canEdit = false, onChanged }: { year: nu
               </table>
             </section>
           )}
-          <p className="ledger-rep-note">立替・請求などを入金・返金すると、その分は一覧から外れて取引になります。修正するときは、それぞれの画面（立替精算・入金確認）で行います。</p>
+          <p className="ledger-rep-note">立替・請求などを入金・返金すると、その分は一覧から外れて取引になります。修正するときは、それぞれの画面（立替精算・請求管理）で行います。</p>
           {canEdit && <p className="ledger-rep-note">前の帳簿・弥生から来たものは、お金が動いたら「清算済にする」、不要になったら「取り消す」で片付けます。清算済にした取引を帳簿で取り消すと、一覧に戻ります。</p>}
           <ClosedItems rows={o.closed} />
         </>

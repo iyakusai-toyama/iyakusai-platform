@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BooksMe } from '../../../../shared/books';
 import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
 import { FINANCIAL_REPORT_FEATURE } from '../../../../shared/books-financial-report';
+import { openInvoiceLater } from '../../payments/invoiceHandoff';
 import type { BooksSection } from '../BooksView';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashbookPane } from './CashbookPane';
@@ -52,7 +53,21 @@ function initialReportView(): { tab: TopTab; doc: DocKey | null } {
   return { tab: 'balances', doc: null };
 }
 
-export function LedgerReportSection({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; onSection: (section: BooksSection) => void }) {
+export function LedgerReportSection({
+  me,
+  year,
+  onChanged,
+  onSection,
+  sections,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  onChanged: () => void;
+  onSection: (section: BooksSection) => void;
+  /** The 会計 screens this person has (未収・未払's invoices open in 請求管理 only when it is one of them). */
+  sections?: readonly { key: BooksSection }[];
+}) {
   const [initial] = useState(initialReportView);
   const [tab, setTab] = useState<TopTab>(initial.tab);
   const [doc, setDoc] = useState<DocKey | null>(initial.doc);
@@ -60,6 +75,12 @@ export function LedgerReportSection({ me, year, onChanged, onSection }: { me: Bo
   const availableDocs = DOC_CARDS.filter((d) => !d.feature || features?.[d.feature] === true);
   const execDocs = availableDocs.filter((d) => d.group === 'exec');
   const auditDocs = availableDocs.filter((d) => d.group === 'audit');
+  const openInvoice = sections?.some((s) => s.key === 'payments')
+    ? (invoiceId: string) => {
+        openInvoiceLater(invoiceId);
+        onSection('payments');
+      }
+    : undefined;
 
   return (
     <div className="pay-view ledger-rep" data-testid="ledger-reports">
@@ -86,7 +107,7 @@ export function LedgerReportSection({ me, year, onChanged, onSection }: { me: Bo
       </nav>
 
       {tab === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
-      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} />}
+      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} onOpenInvoice={openInvoice} />}
       {tab === 'docs' && !doc && (
         <div data-testid="ledger-rep-doc-hub">
           {execDocs.length > 0 && (

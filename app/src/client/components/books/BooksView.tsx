@@ -255,7 +255,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'books',
     description: '全取引の検索・修正・手入力と、口座選択時の出納帳確認を行います。',
     visible: (me) => me.canView,
-    render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
+    render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} sections={p.sections} onSection={p.onSection} />,
   },
   {
     key: 'month-close',
@@ -283,7 +283,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'books',
     description: '予算と実績・未収未払の確認と、役員会・監査向け書類の出力を行います。',
     visible: (me) => me.canView,
-    render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} />,
+    render: (p) => <LedgerReportSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} onSection={p.onSection} sections={p.sections} />,
   },
   {
     key: 'yayoi',

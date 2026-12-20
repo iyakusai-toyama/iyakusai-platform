@@ -13,6 +13,8 @@ import type { BooksSection } from '../BooksView';
 // and out of each account, the year's income and spending (収支), and the budget of each 科目 against its 実績 with
 // what is left. 実績 is counted by 発生日: the year's transactions and what is still owed of the year's 未収・未払
 // (数え方の定義). The accounting section's editor sets the budget here (the same budget as before the switch).
+// Under the year's 収支, its months (2026-12-20, 記帳テスト N9: a table of the months rather than a month to pick, so the
+// question of one month and the run of the year are both read at once).
 
 export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection: (section: BooksSection) => void }) {
   const [asOf, setAsOf] = useState<string | null>(null);
@@ -99,6 +101,7 @@ export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe
               </dd>
             </dl>
             <p className="ledger-rep-note">発生日がこの年度の取引と、発生日がこの年度でまだ入金・返金されていない未収・未払を足しています（取り消した取引は数えません）。</p>
+            <MonthTable report={r} />
           </section>
 
           <section className="books-report" aria-labelledby="rep-budget-head">
@@ -225,6 +228,57 @@ export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe
           </section>
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * The year's 収入・支出 of each month (2026-12-20, 記帳テスト N9: 「11 月の収支は」 was only at the foot of 財務レポート).
+ * Counted as the year's 収支 above and 財務レポート's months (by 発生日, with what is still owed). The months still to come
+ * are left out while nothing has arisen in them, so the rows add up to the year's figures in the foot.
+ */
+function MonthTable({ report: r }: { report: LedgerReport }) {
+  const rows = r.months.filter((m) => m.from <= r.today || m.incomeYen !== 0 || m.expenseYen !== 0);
+  if (rows.length === 0) return null;
+  const label = (month: string) => `${Number(month.slice(0, 4))}年${Number(month.slice(5, 7))}月`;
+  return (
+    <>
+      <table className="books-table ledger-rep-stack ledger-rep-cols" data-testid="ledger-rep-months">
+        <caption>月ごとの収支</caption>
+        <thead>
+          <tr>
+            <th scope="col">月</th>
+            <th scope="col" className="num">
+              収入
+            </th>
+            <th scope="col" className="num">
+              支出
+            </th>
+            <th scope="col" className="num">
+              収支差
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((m) => (
+            <tr key={m.month} data-testid="ledger-rep-month" data-month={m.month}>
+              <th scope="row">{label(m.month)}</th>
+              <Num label="収入">{money(m.incomeYen)}</Num>
+              <Num label="支出">{money(m.expenseYen)}</Num>
+              <Num label="収支差">{money(m.surplusYen)}</Num>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">年度の合計</th>
+            <Num label="収入">{money(r.surplus.incomeYen)}</Num>
+            <Num label="支出">{money(r.surplus.expenseYen)}</Num>
+            <Num label="収支差">{money(r.surplus.surplusYen)}</Num>
+          </tr>
+        </tfoot>
+      </table>
+      <p className="ledger-rep-note">月は発生日で分けています（財務レポートの月別と同じ数え方）。帳簿の「ほかの条件」の期間は日付（お金が動いた日）で絞るため、合計が違うことがあります。</p>
     </>
   );
 }

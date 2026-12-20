@@ -77,6 +77,22 @@ export interface LedgerReport {
   budgetLines: { accountName: string; amountYen: number }[];
   /** The names of income and spending 科目 a budget can be set for. */
   budgetNames: { name: string; kind: 'income' | 'expense'; group: string; active: boolean }[];
+  /**
+   * The year's 収入・支出 of each month (2026-12-20, N9): surplus of the month's days (by 発生日, with what is still owed),
+   * as 財務レポート's monthly figures are counted; every month of the year, so they add up to `surplus`.
+   */
+  months: ReportMonthRow[];
+}
+
+export interface ReportMonthRow {
+  /** YYYY-MM. */
+  month: string;
+  /** The month's first and last day. */
+  from: string;
+  through: string;
+  incomeYen: number;
+  expenseYen: number;
+  surplusYen: number;
 }
 
 // ---- 出納帳 (GET /api/books/ledger/cashbook)
@@ -209,6 +225,37 @@ export interface LedgerOpenItems {
   moneyAccounts: { id: string; title: string }[];
   /** 清算済にした・取り消した on this screen, newest first (at most 20). */
   closed: ClosedItemLine[];
+  /**
+   * 請求管理's invoices of the year not paid yet (2026-12-20, K7). The single-entry book takes an invoice in when it is
+   * paid, so they are not 未収 above nor in 貸借対照表: listed apart, as they are today. null: 請求管理 is not there.
+   */
+  invoices: OpenInvoices | null;
+}
+
+/** An invoice of 請求管理 not paid yet (未入金・一部入金), as the open items list it. */
+export interface OpenInvoiceLine {
+  invoiceId: string;
+  number: string;
+  orgName: string;
+  state: 'open' | 'partial';
+  amountYen: number;
+  paidYen: number;
+  /** What is still to come: the amount − what was paid. */
+  openYen: number;
+  issuedOn: string | null;
+  dueOn: string | null;
+  overdue: boolean;
+}
+
+export interface OpenInvoices {
+  fiscalYear: number;
+  /** The day their state is of (today, in Japan), whatever day the list above is of. */
+  today: string;
+  /** Past their deadline first, then by deadline (as 請求管理's 未入金). */
+  rows: OpenInvoiceLine[];
+  totalYen: number;
+  /** The invoices of the other years not paid yet (請求管理 shows them under their own year): how many, and their rest. */
+  otherYears: { count: number; totalYen: number };
 }
 
 // ---- 貸借対照表 (GET /api/books/ledger/balance-sheet)
