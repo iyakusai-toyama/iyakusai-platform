@@ -331,7 +331,7 @@ describe('after the switch (版 2)', () => {
     const claimTx = createTx(d.ledger, { ...expense(d), memo: '合成の立替', source: 'claim', sourceRef: 'cl_00000000000000aa:payment' } as TxInput, { by: 'claim', actor: EDITOR_C, now: NOW });
     const shown = (await d.detail(claimTx.id)).tx;
     expect(shown).toMatchObject({ editableHere: false, recategorizable: true, sourceLabel: '立替精算' });
-    expect(shown.editElsewhere).toContain('立替精算の画面');
+    expect(shown.editElsewhere).toContain('「立替の確認・返金」の画面');
     expect((await recat(claimTx.id, { expectedVersion: 1, categoryId: d.id('事務用品費') })).json.details?.field).toBe('reason');
     const done = await recat(claimTx.id, { expectedVersion: 1, reason: '文具だった', categoryId: d.id('事務用品費') });
     expect(done.status).toBe(200);

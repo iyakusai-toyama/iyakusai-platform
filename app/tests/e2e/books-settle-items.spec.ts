@@ -157,13 +157,15 @@ test('取り消す asks for a reason before anything is sent; 会計を見る se
   expect(after.line).toMatchObject({ id: line.id, now: { version: line.now!.version } });
   await editor.dispose();
 
-  await openList(page, 'u-viewer-b');
+  // 会計を見る (2026-12-21): 未収・未払 is a screen of 編集・記帳, not offered; the list is read in 分析・レポート's 未収・未払.
+  await loginAs(page, 'u-viewer-b');
+  await openTab(page, 'books');
+  await expect(page.getByTestId('books-section-open-items')).toHaveCount(0);
+  await openBooksSection(page, 'reports');
+  await page.getByTestId('ledger-rep-view-open').click();
   await expect(page.getByTestId('ledger-rep-open-payable').or(page.getByTestId('ledger-rep-open-receivable')).first()).toBeVisible();
   await expect(page.getByTestId('ledger-rep-settle')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-void')).toHaveCount(0);
-  await expect(page.getByRole('columnheader', { name: '片付け' })).toHaveCount(0);
-  // Where the buttons would be, the one line that says a permission is needed.
-  await expect(page.getByTestId('books-open-items-readonly')).toHaveText('清算済にする・取り消すには、会計の確定の権限が要ります。');
 });
 
 test.describe('on a phone (375px, touch)', () => {

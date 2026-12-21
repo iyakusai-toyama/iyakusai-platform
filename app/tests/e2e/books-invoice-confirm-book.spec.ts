@@ -332,15 +332,11 @@ test('消費税の書き方: as before by default; 税込で内訳を出す puts
     await expect(again.locator('option:checked')).toHaveText('会計設定の既定（税込で内訳を出す）');
     await expect(page.getByTestId('invoice-print-sheet').locator('tfoot tr')).toHaveText(['小計（税抜）55,664円', '消費税（10%）5,566円', '合計61,230円']);
 
-    // 会計を見る: the words, no choice.
+    // 会計を見る: 請求管理 is a screen of 編集・記帳, not offered to them (2026-12-21, the chair).
     await loginAs(page, 'u-viewer-b');
-    await openInvoice(page, invoice.number);
-    await page.getByTestId('accounting-invoice-print').click();
-    const viewer = page.getByTestId('invoice-print-tax');
-    await expect(viewer.getByTestId('invoice-print-tax-shown')).toHaveText('消費税の書き方：税込で内訳を出す（会計設定の既定）');
-    await expect(viewer.getByTestId('invoice-print-tax-choice')).toHaveCount(0);
-    await expect(viewer).toContainText('消費税の書き方を変更できるのは「会計の確定」の権限がある人です。');
-    await expect(page.getByTestId('invoice-print-sheet')).toContainText('消費税（10%）5,566円');
+    await openTab(page, 'books');
+    await expect(page.getByTestId('books-section-todo')).toBeVisible();
+    await expect(page.getByTestId('books-section-payments')).toHaveCount(0);
   } finally {
     await taxDefaultNone(editor);
     await clearIssuer(editor);

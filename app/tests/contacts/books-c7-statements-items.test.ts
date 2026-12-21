@@ -207,7 +207,7 @@ describe('明細の行から未収・未払を清算して照合する (K1)', ()
     const claimLine = d.lineOf(lines, 4_321, 'out');
     const elsewhere = await d.call(EDITOR, 'POST', `${BASE}/match-item`, { lineId: claimLine.id, expectedVersion: claimLine.version, itemId: claimItem.id, itemVersion: claimItem.version });
     expect(elsewhere.status).toBe(409);
-    expect(elsewhere.json.message).toContain('立替精算の画面で返金してください');
+    expect(elsewhere.json.message).toContain('「立替の確認・返金」の画面で返金してください');
 
     const sameMoney = await d.candidatesOf(d.lineOf(lines, 11_111, 'out'));
     expect(sameMoney[0]).toMatchObject({ kind: 'tx' });

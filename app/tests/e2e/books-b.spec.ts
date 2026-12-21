@@ -126,10 +126,16 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   await expect(page.getByTestId('cash-pending-row').filter({ hasText: `合成の差し戻し ${RUN}` })).toBeVisible();
   await expect(page.getByTestId('books-section-cash')).toContainText(/\d/);
 
-  // The person who watched: sees the section (会計を見る), checks one, sends the other back with a reason.
-  await openCash(page, 'u-viewer-b');
+  // The person who watched (会計を見る only): not 現金（金庫） of 編集・記帳 (2026-12-21) but 申請 › 現金の立ち会い確認, with only
+  // the movements they were named for; checks one, sends the other back with a reason.
+  await loginAs(page, 'u-viewer-b');
+  await openTab(page, 'books');
+  await expect(page.getByTestId('books-section-cash')).toHaveCount(0);
+  await openBooksSection(page, 'cash-witness');
+  await expect(page.getByTestId('cash-witness-view')).toBeVisible();
   await expect(page.getByTestId('cash-form')).toHaveCount(0);
-  await expect(page.getByTestId('cash-tab-settings')).toHaveCount(0);
+  await expect(page.getByTestId('cash-tab-count')).toHaveCount(0);
+  await expect(page.getByTestId('cash-status-bar')).toHaveCount(0);
   const mine = page.getByTestId('cash-pending-row').filter({ hasText: `合成の協賛金 ${RUN}` });
   await mine.getByTestId('cash-confirm').click();
   await expect(page.getByTestId('cash-pending-row').filter({ hasText: `合成の協賛金 ${RUN}` })).toHaveCount(0);
@@ -143,6 +149,9 @@ test('現金: switched on from 設定, a movement out, one of 100,000 yen checke
   const sent = page.getByTestId('cash-entry-row').filter({ hasText: `合成の差し戻し ${RUN}` });
   await expect(sent).toContainText('差し戻し');
   await expect(sent).toContainText('金額が違う（合成）');
+  // An old link to 現金（金庫） opens this screen.
+  await page.goto('/#/books/cash');
+  await expect(page.getByTestId('books-section-cash-witness')).toHaveAttribute('aria-current', 'page');
 
   // In the book: the checked one counts, the sent back one does not.
   const after = await (await editor.get('/api/books/ledger/cash')).json();
@@ -200,7 +209,8 @@ test('現金: a count of the safe against the book, the reason of a difference, 
 
   // The cash book (帳簿 filtered to the cash account): status bar link opens it directly in cashbook mode.
   await page.getByTestId('cash-open-cashbook').click();
-  await expect(page).toHaveURL(/#\/books\/ledger$/);
+  // Read in 閲覧's 帳簿（取引一覧） (2026-12-21).
+  await expect(page).toHaveURL(/#\/books\/ledger-view$/);
   await expect(page.getByTestId('ledger-tx-cashbook-bar')).toBeVisible();
   await expect(page.getByTestId('ledger-tx-account')).toHaveValue(cash.accountId);
   await editor.dispose();

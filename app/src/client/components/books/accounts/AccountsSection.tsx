@@ -99,7 +99,7 @@ export function AccountsSection({
 
   const openCashbook = (accountId: string) => {
     openLedgerWith({ accountId });
-    onSection('ledger');
+    onSection('ledger-view');
   };
 
   if (statementsOn) {

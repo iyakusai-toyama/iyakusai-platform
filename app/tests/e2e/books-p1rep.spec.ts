@@ -146,11 +146,10 @@ test('版 2 の残高と予算: 会計を見る reads without the buttons that c
   await expect(page.getByTestId('ledger-rep-budget-edit')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-to-budget-note')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-view-openings')).toHaveCount(0);
-  await openBooksSection(page, 'settings');
-  await page.getByTestId('books-settings-cat-fiscal').click();
-  await expect(page.locator('[data-testid^="ledger-rep-opening-ac_"]').first()).toBeVisible();
-  await expect(page.getByTestId('ledger-rep-opening-edit')).toHaveCount(0);
-  await expect(page.getByTestId('ledger-rep-closed-edit')).toHaveCount(0);
+  // 会計設定 is in 設定, for 会計の確定 only (2026-12-21, the chair): not offered, and its link opens ホーム.
+  await expect(page.getByTestId('books-section-settings')).toHaveCount(0);
+  await page.goto('/#/books/settings');
+  await expect(page.getByTestId('books-section-todo')).toHaveAttribute('aria-current', 'page');
 });
 
 test.describe('on a phone (375px, touch)', () => {

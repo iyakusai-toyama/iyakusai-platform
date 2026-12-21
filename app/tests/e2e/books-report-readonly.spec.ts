@@ -179,10 +179,9 @@ test('会計設定 › 予算: 会計の確定 changes the budget (put back afte
     await editor.dispose();
   }
 
-  await openSection(page, 'settings', 'u-viewer-b');
-  await page.getByTestId('books-settings-cat-budget').click();
-  await expect(page.getByTestId('books-budget-expense')).toBeVisible();
-  await expect(page.getByTestId('books-budget-edit')).toHaveCount(0);
+  // 会計を見る reads the budget in 分析・レポート; 会計設定 is not offered (設定 is for 会計の確定, 2026-12-21).
+  await openSection(page, 'reports', 'u-viewer-b');
+  await expect(page.getByTestId('books-section-settings')).toHaveCount(0);
 });
 
 test.describe('on a phone (375px, touch)', () => {

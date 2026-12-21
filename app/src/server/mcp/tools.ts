@@ -1051,7 +1051,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       {
         title: '会計：取引を記帳する',
         description: [
-          `帳簿に取引を 1 件記帳します（画面の「会計 › 帳簿」の記帳と同じ。出どころは手入力）。${AS_MEMBER}`,
+          `帳簿に取引を 1 件記帳します（画面の「会計 › 取引の記帳・修正」の記帳と同じ。出どころは手入力）。${AS_MEMBER}`,
           'kind ごとに入れる項目：income（収入）・expense（支出）＝accountId（口座）と categoryId（科目）。move（口座の移動）＝accountId（移す元の口座）と toAccountId（移す先の口座）。reclass（付け替え）＝categoryId（元の科目）と toCategoryId（先の科目）。ほかの項目は入れません。ID は books_list_accounts から選びます。',
           'date はお金が動いた日、accrualDate は収入・支出が生じた日（省くと date と同じ。まだ払っていない支出は、date に払う予定の日、accrualDate に生じた日）。',
           '締めた期間（締めの日まで）の日付では記帳できません。口座の期首より前の日付も断られます。',
@@ -1088,7 +1088,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
             transaction: txRow(made.tx),
             createdBy: made.tx.createdByName,
             receipts: made.receipts.map((x) => x.name),
-            next: `${made.tx.number} を記帳しました。画面の「会計 › 帳簿」に出ます。直す・取り消すのは画面で行います。`,
+            next: `${made.tx.number} を記帳しました。画面の「会計 › 帳簿（取引一覧）」に出ます。直す・取り消すのは画面の「取引の記帳・修正」で行います。`,
           };
         }),
     );

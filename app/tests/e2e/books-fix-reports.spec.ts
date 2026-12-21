@@ -216,9 +216,9 @@ test('U3: a transaction of 立替精算 links to its screen; 記帳を取り消�
   await openSection(page, 'ledger');
   await page.getByTestId('ledger-tx-row').filter({ hasText: purpose }).first().click();
   const pane = page.getByTestId('tx-pane');
-  await expect(pane.locator('#tx-blocked')).toContainText('立替精算の画面');
-  await pane.getByTestId('tx-elsewhere-claims').click();
-  await expect(page.getByTestId('books-section-claims')).toHaveAttribute('aria-current', 'page');
+  await expect(pane.locator('#tx-blocked')).toContainText('「立替の確認・返金」の画面');
+  await pane.getByTestId('tx-elsewhere-claims-review').click();
+  await expect(page.getByTestId('books-section-claims-review')).toHaveAttribute('aria-current', 'page');
   // The one booked from the deposit links to 未記帳の入金 and 請求管理.
   await openBooksSection(page, 'ledger');
   await page.getByTestId('ledger-tx-row').filter({ hasText: name }).first().click();
