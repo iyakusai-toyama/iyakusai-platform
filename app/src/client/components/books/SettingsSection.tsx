@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, DEFAULT_TAX_CLASS, normalSide, yen, type AccountInput, type AccountKind, type AccountView, type BooksMe, type BooksSettings, type BooksSummary, type OpeningRow, type SheetsStatus } from '../../../shared/books';
 import type { CashScreen } from '../../../shared/books-cash';
 import { api, fmtDate } from '../../api';
@@ -10,7 +10,9 @@ import { ClaimRulesSettings } from './claims/ClaimRulesSettings';
 import { failureOf, YearSelect } from './common';
 import { FeatureSwitches } from './FeatureSwitches';
 import { InvoiceIssuerSettings } from './InvoiceIssuerSettings';
+import { BudgetSettings } from './ledger/BudgetSettings';
 import { ReportOpenings } from './ledger/ReportOpenings';
+import { clearSettingsHandoff, readSettingsCat } from './settingsHandoff';
 import { StatementRulesSection } from './statements/StatementRulesSection';
 import { BooksPageHeader } from './ui/BooksPageHeader';
 
@@ -22,6 +24,8 @@ import { BooksPageHeader } from './ui/BooksPageHeader';
 // Each part says what it is used for (2026-12-13): the rules are what the app books with by itself, and the spreadsheet
 // is a copy to read when the app is down.
 // 請求書の発行者と振込先 (2026-12-20, 記帳テスト C-1): what a printed invoice of 請求管理 says besides its record.
+// 予算 (2026-12-21): the budget, set in 予算と実績 of 分析・レポート until the chair made that screen read only; its line
+// opens this part (settingsHandoff.ts). 期首残高と締め (the part named 年度・期首残高 until then) keeps 期首と締め.
 
 interface SettingsData {
   settings: BooksSettings;
@@ -30,16 +34,23 @@ interface SettingsData {
 }
 
 type Pane = 'none' | 'settings' | 'new-account' | { account: AccountView } | 'openings';
-type SettingsCat = 'accounts' | 'rules' | 'invoice' | 'fiscal' | 'external' | 'advanced';
+type SettingsCat = 'accounts' | 'rules' | 'invoice' | 'budget' | 'fiscal' | 'external' | 'advanced';
 
 const SETTINGS_CATS: readonly { key: SettingsCat; label: string }[] = [
   { key: 'accounts', label: '科目と口座' },
   { key: 'rules', label: '記帳のルール' },
   { key: 'invoice', label: '請求書の発行者と振込先' },
-  { key: 'fiscal', label: '年度・期首残高' },
+  { key: 'budget', label: '予算' },
+  { key: 'fiscal', label: '期首残高と締め' },
   { key: 'external', label: '外部連携' },
   { key: 'advanced', label: '高度な設定' },
 ];
+
+/** The part a link asked for (分析・レポート's 予算; forgotten after the first paint), else 科目と口座. */
+function initialCat(): SettingsCat {
+  const asked = readSettingsCat();
+  return SETTINGS_CATS.find((c) => c.key === asked)?.key ?? 'accounts';
+}
 
 function CashSettingsBlock({ year, onSaved }: { year: number; onSaved: () => void }) {
   const [refresh, setRefresh] = useState(0);
@@ -81,7 +92,8 @@ export function BooksSettingsSection({
   onChanged: () => void;
   onSection?: (s: BooksSection) => void;
 }) {
-  const [cat, setCat] = useState<SettingsCat>('accounts');
+  const [cat, setCat] = useState<SettingsCat>(initialCat);
+  useEffect(() => clearSettingsHandoff(), []);
   const [accQuery, setAccQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
@@ -282,10 +294,11 @@ export function BooksSettingsSection({
       <div className="pay-view" data-testid="books-settings">
         <BooksPageHeader
           title="会計設定"
-          purpose="科目・ルール・期首残高・外部連携をカテゴリ別に管理します"
+          purpose="科目・ルール・予算・期首残高と締め・外部連携をカテゴリ別に管理します"
           help={[
-            'よく触る「科目と口座」「記帳のルール」と、年初の「年度・期首残高」、普段触らない「高度な設定」を分けています。',
+            'よく触る「科目と口座」「記帳のルール」と、年初の「予算」「期首残高と締め」、普段触らない「高度な設定」を分けています。',
             '毎月の締め作業は「月次締め」画面で行います。',
+            '分析・レポートは見るだけの画面です。予算・期首残高・締めの日を変えるときは、ここで行います。',
           ]}
         />
         {notice && (
@@ -325,6 +338,7 @@ export function BooksSettingsSection({
               </>
             )}
             {cat === 'invoice' && <InvoiceIssuerSettings canEdit={me.canEdit} />}
+            {cat === 'budget' && <BudgetSettings key={year} me={me} year={year} onChanged={onChanged} />}
             {cat === 'fiscal' && (
               <>
                 {onSection && (

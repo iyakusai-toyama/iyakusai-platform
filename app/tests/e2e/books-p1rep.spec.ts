@@ -7,6 +7,8 @@ import { expect, loginAs, openBooksSection, openTab, resetSample, test } from '.
 // sideways and every control is 44px high. The demo's book stays between runs and is shared with the other specs of
 // this port: no amount is assumed (each is read from the API), the 期首 changed here is put back, and the books are
 // never left closed (closing is tried over HTTP only: books-p1rep-reports.test.ts).
+// 分析・レポート is read only since 2026-12-21 (the chair): the budget is changed in 会計設定 › 予算, 期首 and 締めの日 in
+// 会計設定 › 期首残高と締め (books-report-readonly.spec.ts has the rest).
 
 test.use({ server: 'ledger' });
 
@@ -17,7 +19,7 @@ async function openReports(page: Page, persona = 'u-editor-c') {
   await expect(page.getByTestId('ledger-reports')).toBeVisible();
 }
 
-/** 期首と締め: a part of 会計設定 › 年度・期首残高. */
+/** 期首と締め: a part of 会計設定 › 期首残高と締め. */
 async function openOpenings(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
@@ -142,6 +144,7 @@ test('版 2 の残高と予算: 会計を見る reads without the buttons that c
   await openReports(page, 'u-viewer-b');
   await expect(page.getByTestId('ledger-rep-balances')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-budget-edit')).toHaveCount(0);
+  await expect(page.getByTestId('ledger-rep-to-budget-note')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-view-openings')).toHaveCount(0);
   await openBooksSection(page, 'settings');
   await page.getByTestId('books-settings-cat-fiscal').click();
@@ -159,11 +162,7 @@ test.describe('on a phone (375px, touch)', () => {
     await noSideScroll(page, '残高と予算');
     await page.getByTestId('ledger-rep-categories').locator('summary').click();
     await noSideScroll(page, '科目ごとの内訳');
-    await page.getByTestId('ledger-rep-budget-edit').click();
-    await expect(page.getByTestId('ledger-rep-budget-form')).toBeVisible();
-    await noSideScroll(page, '予算を編集');
     expect(await smallControls(page)).toEqual([]);
-    await page.getByTestId('ledger-rep-budget-form').getByRole('button', { name: 'キャンセル' }).click();
 
     await page.getByTestId('ledger-rep-view-docs').click();
     await page.getByTestId('ledger-rep-view-cashbook').click();
@@ -180,7 +179,7 @@ test.describe('on a phone (375px, touch)', () => {
     await expect(page.getByTestId('ledger-rep-check-result')).toBeVisible();
     await noSideScroll(page, '貸借対照表');
 
-    // 期首と締め, in 会計設定 › 年度・期首残高.
+    // 期首と締め, in 会計設定 › 期首残高と締め.
     await openBooksSection(page, 'settings');
     await page.getByTestId('books-settings-cat-fiscal').click();
     const first = page.locator('[data-testid^="ledger-rep-opening-ac_"]').first();

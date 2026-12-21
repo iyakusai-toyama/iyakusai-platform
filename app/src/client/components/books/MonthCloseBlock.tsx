@@ -70,7 +70,7 @@ function whyLine(v: MonthCloseView): string {
   if (v.closedThrough === null) return `まだ一度も締めていないので、帳簿の始まりの月（${first}）から出しています。${pick ? `${pick}はじめは前の月を選んでいます。` : ''}`;
   const through = v.closedThrough;
   if (monthRange(monthOf(through)).to === through) return `${monthLabel(monthOf(through))}まで締めてあるので、次の${first}から出しています。${pick}`;
-  return `締めの日が ${through}（「設定 › 期首と締め」で入力した日）なので、その続きの${first}から出しています。${pick}`;
+  return `締めの日が ${through}（「会計設定 › 期首残高と締め」で入力した日）なので、その続きの${first}から出しています。${pick}`;
 }
 
 export function MonthCloseBlock({ me, sections, onSection, onChanged }: { me: BooksMe; sections: readonly BooksSectionDef[]; onSection: (s: BooksSection) => void; onChanged: () => void }) {
@@ -258,7 +258,7 @@ export function MonthCloseBlock({ me, sections, onSection, onChanged }: { me: Bo
                   {v.last.closedAt && v.last.closedByName && <span className="books-close-who">{`（${fmtDate(v.last.closedAt)}・${v.last.closedByName}）`}</span>}
                 </p>
               ) : (
-                v.closedThrough && <p data-testid="books-close-last">{`締めの日は ${v.closedThrough} です（月の途中）。変更は「設定 › 期首と締め」でします。`}</p>
+                v.closedThrough && <p data-testid="books-close-last">{`締めの日は ${v.closedThrough} です（月の途中）。変更は「会計設定 › 期首残高と締め」でします。`}</p>
               )}
               {v.closedMonths.length > 0 && (
                 <div className="books-close-sheet-pick">

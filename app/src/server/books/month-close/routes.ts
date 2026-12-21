@@ -28,7 +28,7 @@ import { closingRevision, monthSheet } from './sheet.js';
 // order: the part's switch (404 while 'month-close' is off), the permission (403: 会計を見る reads, 会計の確定 closes and
 // takes a close back), the book's version (409 before the switch to the single-entry book).
 // - A close starts at the month after the 締めの日 (ledger.closedThrough): months close in order, and a 締めの日 set by
-//   hand in 設定 › 期首と締め (any day, or none) is where the next close starts. Before any close, the first month is
+//   hand in 会計設定 › 期首残高と締め (any day, or none) is where the next close starts. Before any close, the first month is
 //   the book's first: its earliest 期首, else its first transaction (AI の案).
 // - Up to which month is the person's choice (K3, 2026-12-20; GET ?month=): any month from that first one to the last
 //   month over, and the months up to it close at once. Offered first: the month before today's on the first close

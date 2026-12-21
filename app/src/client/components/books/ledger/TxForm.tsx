@@ -175,7 +175,7 @@ export function TxForm({
   /**
    * まだ払っていない・まだ受け取っていない (K1, 2026-12-19): a cost or an income that arose (請求書が届いた) and is paid or
    * received later. Kept as before — the day is the planned one and the 発生日 the day it arose — so the book counts it
-   * as 未払・未収 until that day; paid on another day, 銀行明細 offers it on the bank's line and moves its day there.
+   * as 未収・未払 until that day; paid on another day, 銀行明細 offers it on the bank's line and moves its day there.
    */
   const [later, setLater] = useState(editing ? editing.accrualDate !== editing.date && editing.date > todayInJapan() : false);
   const [amount, setAmount] = useState(editing ? String(editing.amountYen) : line ? String(line.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : '');

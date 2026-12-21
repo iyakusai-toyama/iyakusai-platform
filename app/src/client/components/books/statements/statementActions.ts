@@ -42,7 +42,7 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
   if (top?.kind === 'notice') return top.exact ? { kind: 'mark', label: '記帳済みにする', note: top.note } : null;
   if (top?.kind === 'tx') return { kind: 'match', label: '結び付ける', txIds: top.txs.map((t) => t.id), what: txsWords(top.txs) };
   // v2 委員長合意 (2026-12-18): 請求消込と立替返金消込は誤操作防止のため一覧から 1 クリック即確定せず、
-  // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未払・未収と支払予定（K1）、日付の違う入金確認の入金（K4）も
+  // 必ず詳細ペイン（確認ドロワー）を開いて確認してから確定する。未収・未払と支払予定（K1）、日付の違う入金確認の入金（K4）も
   // 金額と名前だけの一致なので同じ。手数料を引かれた入金確認の入金（N11）も、分けるかを開いて選ぶ。
   if (rowNeedsConfirm(c)) return null;
   if (top?.kind === 'deposit' && top.categoryId && !top.apart) return { kind: 'deposit', label: '結び付ける', depositId: top.depositId, categoryId: top.categoryId };
@@ -56,7 +56,7 @@ export function rowAction(c: StatementLineCandidates | undefined): RowAction | n
 }
 
 /**
- * Whether a statement line's top candidate is a settlement that requires drawer confirmation (v2; 未払・未収・支払予定 K1;
+ * Whether a statement line's top candidate is a settlement that requires drawer confirmation (v2; 未収・未払・支払予定 K1;
  * a deposit with the bank's fee taken off, N11: whether to book the difference as 支払手数料 is chosen on the open line).
  */
 export function rowNeedsConfirm(c: StatementLineCandidates | undefined): boolean {
@@ -115,12 +115,12 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
 
 /**
  * What a line with no 照合 says, and the next step (K1, 2026-12-19): the places looked in, as far as they reach (a
- * transaction of the books within a day of the same amount, a claim, a 未払・未収 of the same amount), so that "none"
+ * transaction of the books within a day of the same amount, a claim, a 未収・未払 of the same amount), so that "none"
  * is not taken for "none anywhere"; then where to go. `invoiceForm`: the form choosing an invoice is under it.
  */
 export function noMatchText(direction: 'in' | 'out', invoiceForm: boolean): string {
   if (direction === 'out') {
-    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結び付けられるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と結び付けます。`;
+    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結び付けられるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「未収・未払」で清算済にしてから、この行をその取引と結び付けます。`;
   }
   return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結び付けられるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで結び付ける」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
 }

@@ -1,10 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { yen, type BooksMe } from '../../../../shared/books';
 import type { LedgerReport, ReportBudgetRow } from '../../../../shared/books-ledger-reports';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
-import { failureOf } from '../common';
 import { money, Num, ReportDayField } from './ReportParts';
 import { openLedgerWith, type LedgerFilterHandoff } from './ledgerHandoff';
 import type { BooksSection } from '../BooksView';
@@ -12,25 +11,22 @@ import type { BooksSection } from '../BooksView';
 // 残高と予算 (版 '2'): the money in each account at the end of a day (today, within the year shown), the year's money in
 // and out of each account, the year's income and spending (収支), and the budget of each 科目 against its 実績 with
 // what is left. 実績 is counted by 発生日: the year's transactions and what is still owed of the year's 未収・未払
-// (数え方の定義). The accounting section's editor sets the budget here (the same budget as before the switch).
+// (数え方の定義). The budget is set in 会計設定 › 予算 (BudgetSettings.tsx) since 2026-12-21, when the chair made
+// 分析・レポート a screen to read only: 予算と実績 says so in one line (a link for 会計の確定).
 // Under the year's 収支, its months (2026-12-20, 記帳テスト N9: a table of the months rather than a month to pick, so the
 // question of one month and the run of the year are both read at once).
 // Then the year's 収支 of each 部局 (2026-12-20, 記帳テスト C-5: 「今年度の広報課の支出は」 was read off 帳簿 narrowed by
 // 部局): counted as the year's 収支, a 部局's name opening 帳簿 narrowed to it (部局なし: to those without one).
 
-export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection: (section: BooksSection) => void }) {
+export function ReportBalances({ me, year, onSection, onBudget }: { me: BooksMe; year: number; onSection: (section: BooksSection) => void; onBudget?: () => void }) {
   const [asOf, setAsOf] = useState<string | null>(null);
-  const [refresh, setRefresh] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const load = useCallback(
     (signal: AbortSignal) => {
-      void refresh;
       const p = new URLSearchParams({ fiscalYear: String(year) });
       if (asOf) p.set('asOf', asOf);
       return api<LedgerReport>('GET', `/api/books/ledger/report?${p.toString()}`, undefined, signal);
     },
-    [year, asOf, refresh],
+    [year, asOf],
   );
   const loader = useLoader(load);
   const r = loader.data;
@@ -39,11 +35,6 @@ export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe
     <>
       <LoadStatus loader={loader} what="残高と予算" />
       {r && r.closedThrough && <p className="status info ledger-rep-closed">{`${r.closedThrough} まで締めてあります。その日までの取引は変更できません。`}</p>}
-      {notice && (
-        <p className="status ok" role="status">
-          {notice}
-        </p>
-      )}
       {r && (
         <>
           <section className="books-report" aria-labelledby="rep-balances-head">
@@ -109,45 +100,16 @@ export function ReportBalances({ me, year, onChanged, onSection }: { me: BooksMe
           <DepartmentTable report={r} onSection={onSection} />
 
           <section className="books-report" aria-labelledby="rep-budget-head">
-            <div className="books-report-head">
-              <h3 id="rep-budget-head">予算と実績</h3>
-              {me.canEdit && !editing && (
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => {
-                    setNotice(null);
-                    setEditing(true);
-                  }}
-                  data-testid="ledger-rep-budget-edit"
-                >
-                  予算を編集
-                </button>
-              )}
-            </div>
-            {editing ? (
-              <ReportBudgetEditor
-                report={r}
-                onCancel={() => setEditing(false)}
-                onSaved={() => {
-                  setEditing(false);
-                  setNotice(`${r.fiscalYear}年度の予算を保存しました。`);
-                  setRefresh((n) => n + 1);
-                  onChanged();
-                }}
-              />
+            <h3 id="rep-budget-head">予算と実績</h3>
+            <BudgetElsewhere canEdit={me.canEdit} onOpen={onBudget} />
+            {r.budgetLines.length === 0 && <p className="hint">{`${r.fiscalYear}年度の予算はまだありません。実績だけを出しています。`}</p>}
+            {r.budget.length === 0 ? (
+              <p className="hint">収入・支出の取引も予算もまだありません。</p>
             ) : (
               <>
-                {r.budgetLines.length === 0 && <p className="hint">{`${r.fiscalYear}年度の予算はまだありません。実績だけを出しています。`}</p>}
-                {r.budget.length === 0 ? (
-                  <p className="hint">収入・支出の取引も予算もまだありません。</p>
-                ) : (
-                  <>
-                    <BudgetTable kind="income" rows={r.budget.filter((b) => b.kind === 'income')} onSection={onSection} />
-                    <BudgetTable kind="expense" rows={r.budget.filter((b) => b.kind === 'expense')} onSection={onSection} />
-                    <p className="ledger-rep-note">残りは「予算 − 実績」で、支出がマイナスなら予算超過です。補助科目は科目ごとにまとめています。</p>
-                  </>
-                )}
+                <BudgetTable kind="income" rows={r.budget.filter((b) => b.kind === 'income')} onSection={onSection} />
+                <BudgetTable kind="expense" rows={r.budget.filter((b) => b.kind === 'expense')} onSection={onSection} />
+                <p className="ledger-rep-note">残りは「予算 − 実績」で、支出がマイナスなら予算超過です。補助科目は科目ごとにまとめています。</p>
               </>
             )}
           </section>
@@ -411,75 +373,20 @@ function BudgetTable({ kind, rows, onSection }: { kind: 'income' | 'expense'; ro
   );
 }
 
-/** The budget of the year, per 科目 name (補助科目 together): an empty field is no budget. */
-function ReportBudgetEditor({ report, onCancel, onSaved }: { report: LedgerReport; onCancel: () => void; onSaved: () => void }) {
-  const initial = useMemo(() => new Map(report.budgetLines.map((l) => [l.accountName, String(l.amountYen)])), [report]);
-  const [values, setValues] = useState<Map<string, string>>(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const names = report.budgetNames.filter((a) => a.active || initial.has(a.name));
-  const save = async () => {
-    if (busy) return;
-    const lines: { accountName: string; amountYen: number }[] = [];
-    for (const a of names) {
-      const text = (values.get(a.name) ?? '').normalize('NFKC').replace(/[,円\s]/g, '');
-      if (text === '') continue;
-      if (!/^\d{1,9}$/.test(text)) {
-        setError(`「${a.name}」の予算は数字で入力してください（空にすると予算なし）。`);
-        return;
-      }
-      lines.push({ accountName: a.name, amountYen: Number(text) });
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await api('PUT', '/api/books/budget', { fiscalYear: report.fiscalYear, lines });
-      onSaved();
-    } catch (err) {
-      setError(failureOf(err).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const group = (kind: 'income' | 'expense') => (
-    <fieldset className="books-budget-group">
-      <legend>{kind === 'income' ? '収入' : '支出'}</legend>
-      {names
-        .filter((a) => a.kind === kind)
-        .map((a) => (
-          <label key={a.name} className="books-budget-line">
-            <span>{a.name}</span>
-            <input type="text" inputMode="numeric" autoComplete="off" value={values.get(a.name) ?? ''} placeholder="予算なし" onChange={(e) => setValues(new Map(values).set(a.name, e.target.value))} />
-            <span aria-hidden="true">円</span>
-          </label>
-        ))}
-    </fieldset>
-  );
+/** 予算と実績's line to 会計設定 › 予算 (2026-12-21): 会計の確定 opens it; the others read who sets the budget there. */
+function BudgetElsewhere({ canEdit, onOpen }: { canEdit: boolean; onOpen?: () => void }) {
+  if (canEdit && onOpen) {
+    return (
+      <p className="ledger-rep-note">
+        <button type="button" className="link-button pay-link" onClick={onOpen} data-testid="ledger-rep-to-budget">
+          予算は「会計設定 › 予算」で入力・変更します<span aria-hidden="true"> ›</span>
+        </button>
+      </p>
+    );
+  }
   return (
-    <form
-      className="pay-form books-budget"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-      data-testid="ledger-rep-budget-form"
-    >
-      <p className="hint">{`${report.fiscalYear}年度の予算を科目ごとに入力します。空の科目は予算なしになります。`}</p>
-      {group('income')}
-      {group('expense')}
-      {error && (
-        <p className="status error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="actions">
-        <button type="submit" disabled={busy} data-testid="ledger-rep-budget-save">
-          {busy ? '保存中…' : '予算を保存する'}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
-          キャンセル
-        </button>
-      </div>
-    </form>
+    <p className="ledger-rep-note" data-testid="ledger-rep-to-budget-note">
+      予算は、会計の確定の権限がある人が「会計設定 › 予算」で入力します。
+    </p>
   );
 }

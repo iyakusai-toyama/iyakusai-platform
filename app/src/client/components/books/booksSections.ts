@@ -5,7 +5,7 @@
 export type BooksSection = string;
 
 /** The keys of BOOKS_SECTIONS. */
-export const BOOKS_SECTION_KEYS = ['todo', 'accounts', 'statements', 'cash', 'filebox', 'claims', 'payments', 'deposits', 'ledger', 'month-close', 'reports', 'settings', 'yayoi', 'conversion'] as const;
+export const BOOKS_SECTION_KEYS = ['todo', 'accounts', 'statements', 'cash', 'filebox', 'claims', 'payments', 'deposits', 'open-items', 'ledger', 'month-close', 'reports', 'settings', 'yayoi', 'conversion'] as const;
 export type BooksSectionKey = (typeof BOOKS_SECTION_KEYS)[number];
 
 /** Keys of screens that moved into another key (aliases for existing links / bookmarks). */

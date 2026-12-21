@@ -8,6 +8,8 @@ import { expect, loginAs, openBooksSection, openTab, resetSample, test } from '.
 // 取り消す is opened and refused without a reason only (it cannot be undone here: books-p1-settle-items.test.ts).
 // On a phone (375px, touch) the forms fit the width and every control is 44px high. SMM_E2E_LEDGER_URL points the spec
 // at another server of the same demo (another run's server).
+// Since 2026-12-21 this is the screen 未収・未払 (日々の処理): the chair made 分析・レポート read only, and its list of
+// 未収・未払 has no buttons now (books-report-readonly.spec.ts).
 
 test.use(process.env.SMM_E2E_LEDGER_URL ? { server: null, baseURL: process.env.SMM_E2E_LEDGER_URL } : { server: 'ledger' });
 
@@ -41,9 +43,8 @@ async function settleable(api: APIRequestContext): Promise<{ line: Line; kind: '
 async function openList(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await openBooksSection(page, 'reports');
-  await expect(page.getByTestId('ledger-reports')).toBeVisible();
-  await page.getByTestId('ledger-rep-view-open').click();
+  await openBooksSection(page, 'open-items');
+  await expect(page.getByTestId('books-open-items')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-open-date')).toBeVisible();
 }
 
@@ -56,7 +57,7 @@ async function noSideScroll(page: Page, where: string) {
 
 /** The visible controls of the section lower than 44px (none expected). */
 async function smallControls(page: Page): Promise<string[]> {
-  return page.getByTestId('ledger-reports').evaluate((root) =>
+  return page.getByTestId('books-open-items').evaluate((root) =>
     [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), summary')]
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -161,6 +162,8 @@ test('取り消す asks for a reason before anything is sent; 会計を見る se
   await expect(page.getByTestId('ledger-rep-settle')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-void')).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: '片付け' })).toHaveCount(0);
+  // Where the buttons would be, the one line that says a permission is needed.
+  await expect(page.getByTestId('books-open-items-readonly')).toHaveText('清算済にする・取り消すには、会計の確定の権限が要ります。');
 });
 
 test.describe('on a phone (375px, touch)', () => {

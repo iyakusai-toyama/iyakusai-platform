@@ -49,7 +49,8 @@ test.describe('after the switch (the ledger demo)', () => {
   });
 
   test('the tabs go by the work done, and the links to a screen that moved still open it', async ({ page }) => {
-    // v2 構成 (2026-12-18): 状況(ホーム) / 日々の処理(銀行明細・現金・証憑・立替精算・請求管理) / 帳簿と報告(帳簿・月次締め・分析・レポート) / 管理(弥生会計連携・会計設定).
+    // v2 構成 (2026-12-18): 状況(ホーム) / 日々の処理(銀行明細・現金・証憑・立替精算・請求管理・未収・未払) / 帳簿と報告(帳簿・月次締め・分析・レポート) / 管理(弥生会計連携・会計設定).
+    // 未収・未払 (2026-12-21): 清算済にする・取り消す moved there from 分析・レポート.
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
     // 請求管理 shows once the payments screen's permissions are read (after BooksMe).
@@ -62,6 +63,7 @@ test.describe('after the switch (the ledger demo)', () => {
       'books-section-accounts',
       'books-section-claims',
       'books-section-payments',
+      'books-section-open-items',
       'books-section-ledger',
       'books-section-reports',
       'books-section-yayoi',
@@ -69,6 +71,7 @@ test.describe('after the switch (the ledger demo)', () => {
     ]);
     await expect(page.getByTestId('books-section-reports')).toContainText('分析・レポート');
     await expect(page.getByTestId('books-section-settings')).toContainText('会計設定');
+    await expect(page.getByTestId('books-section-open-items')).toHaveText('未収・未払');
     // Moved aliases still route cleanly.
     await page.goto('/#/books/bank');
     await expect(page.getByTestId('books-section-accounts')).toHaveAttribute('aria-current', 'page');

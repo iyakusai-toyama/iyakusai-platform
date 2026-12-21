@@ -207,7 +207,7 @@ export function YayoiLedgerImport({ onImported }: { onImported: () => void }) {
             </ul>
             {p.writes.journals > 0 && (
               <p className="hint" data-testid="yayoi-import-writes">
-                帳簿に入るもの：取引 {p.writes.txs} 件（うち未払・未収の項目を減らすもの {p.writes.settled} 件）・未払・未収の項目 {p.writes.items} 件
+                帳簿に入るもの：取引 {p.writes.txs} 件（うち未収・未払の項目を減らすもの {p.writes.settled} 件）・未収・未払の項目 {p.writes.items} 件
               </p>
             )}
           </div>
@@ -321,7 +321,7 @@ function DoneMessage({ done }: { done: { result: YayoiLedgerImportPreview; fileN
       </p>
     );
   }
-  const parts = [`取引 ${w.txs} 件`, `未払・未収の項目 ${w.items} 件`];
+  const parts = [`取引 ${w.txs} 件`, `未収・未払の項目 ${w.items} 件`];
   if (w.matched > 0) parts.push(`基盤で記録済み ${w.matched} 件`);
   if (w.ours > 0) parts.push(`基盤から書き出したもの ${w.ours} 件の番号を控えた`);
   if (done.result.counts.later > 0) parts.push(`あとで ${done.result.counts.later} 件`);

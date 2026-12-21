@@ -436,7 +436,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
 
     await expect(page.getByTestId('yayoi-import-count-mismatch')).toHaveCount(0);
     await expect(page.getByTestId('yayoi-import-count-new')).toHaveText('取り込む 7 件');
-    await expect(page.getByTestId('yayoi-import-writes')).toContainText('取引 5 件（うち未払・未収の項目を減らすもの 2 件）・未払・未収の項目 2 件');
+    await expect(page.getByTestId('yayoi-import-writes')).toContainText('取引 5 件（うち未収・未払の項目を減らすもの 2 件）・未収・未払の項目 2 件');
     await expect(run).toHaveText('仕訳 7 件を取り込む');
 
     // The book changes after the preview (the matched transaction is edited): refused (409), read again, choices kept.
@@ -452,7 +452,7 @@ test('版 2 の弥生から取り込む: the preview, every choice, a refused ch
     await expect(line(page, 4).getByTestId('yayoi-import-chosen')).toContainText('1 件の発生と組む');
     await run.click();
     const done = page.getByTestId('yayoi-import-done');
-    await expect(done).toContainText(`${NAME} から、仕訳 7 件を取り込みました（取引 5 件・未払・未収の項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
+    await expect(done).toContainText(`${NAME} から、仕訳 7 件を取り込みました（取引 5 件・未収・未払の項目 2 件・基盤で記録済み 1 件・あとで 1 件）`);
     imported = true;
     await expect(page.getByTestId('yayoi-import-preview')).toHaveCount(0);
     const records = page.getByTestId('yayoi-import-records');

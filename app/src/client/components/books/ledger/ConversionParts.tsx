@@ -64,7 +64,7 @@ export function JournalView({ journal, names }: { journal: OldJournal; names: Na
 
 export const ITEM_KIND_LABELS: Record<PlanItem['kind'], string> = { payable: '未払', receivable: '未収' };
 
-/** A list item (未払・未収) the conversion opens: 発生日・金額・科目・相手先・摘要 and the journal it came from. */
+/** A list item (未収・未払) the conversion opens: 発生日・金額・科目・相手先・摘要 and the journal it came from. */
 export function ItemText({ item, names }: { item: PlanItem; names: Names }) {
   return (
     <span className="conv-item">
