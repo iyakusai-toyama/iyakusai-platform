@@ -110,8 +110,8 @@ export function TodoSection({
           help={me.canEdit ? HOME_HELP : HOME_HELP.slice(1)}
         />
 
-        {/* 会計課's work only (2026-12-21): a member who only reads has none of its screens. */}
-        {me.canEdit && (
+        {/* 会計課's work (2026-12-21); a member who only reads sees it only when something waits for them (現金の立ち会い確認). */}
+        {(me.canEdit || waiting.length > 0) && (
           <section className="books-v2-surface" aria-labelledby="todo-waiting">
             <h3 id="todo-waiting" style={{ margin: '0 0 10px' }}>
               いま対応が必要なもの

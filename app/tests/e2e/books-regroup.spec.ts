@@ -124,8 +124,10 @@ test('閲覧の人: ホーム, 閲覧 and 申請 only; links to 会計課\'s scr
   expect(nav.map((g) => g.label)).toEqual(['', '閲覧', '申請']);
   expect(nav[1]!.keys).toEqual(['ledger-view', 'reports', 'month-report']);
   expect(nav[2]!.keys).toEqual(['claims', 'cash-witness']);
-  // No work list on ホーム, no 記帳.
-  await expect(page.getByRole('heading', { name: 'いま対応が必要なもの' })).toHaveCount(0);
+  // No work list on ホーム unless a movement of cash waits for their check (the next test); no 記帳.
+  if (((await (await page.request.get('/api/books/summary')).json()).sectionCounts.cashWitness ?? 0) === 0) {
+    await expect(page.getByRole('heading', { name: 'いま対応が必要なもの' })).toHaveCount(0);
+  }
   await expect(page.getByTestId('books-home-new-tx')).toHaveCount(0);
 
   for (const [link, opens] of [
@@ -142,6 +144,39 @@ test('閲覧の人: ホーム, 閲覧 and 申請 only; links to 会計課\'s scr
   await page.goto('/#/books/ledger');
   await expect(page.getByTestId('ledger-tx-readonly')).toContainText('記帳と修正は会計課がします。');
   await expect(page.getByTestId('ledger-tx-new')).toHaveCount(0);
+});
+
+test('閲覧の人 named to watch a movement of cash: ホーム and 現金の立ち会い確認 say it waits for them, until checked', async ({ page, playwright, baseURL }) => {
+  const editor = await as(playwright, baseURL!, 'u-editor-c');
+  const screen = (await (await editor.get('/api/books/ledger/cash')).json()) as { today: string; settings: { checkYen: number }; cashAccounts: { accountId: string }[] };
+  const settings = (await (await editor.get('/api/books/settings')).json()) as { accounts: { id: string; name: string; active: boolean }[] };
+  const category = settings.accounts.find((a) => a.name === '雑収入' && a.active)!;
+  const memo = `合成の立ち会い ${Date.now().toString(36)}`;
+  const made = await editor.post('/api/books/ledger/cash/entries', {
+    data: {
+      clientToken: `e2e-regroup-witness-${Date.now().toString(36)}`,
+      entry: { kind: 'income', date: screen.today, accountId: screen.cashAccounts[0]!.accountId, toAccountId: null, categoryId: category.id, counterparty: '合成の相手先', memo, department: '', witnessId: 'u-viewer-b', amountYen: Math.max(screen.settings.checkYen, 1) },
+    },
+  });
+  expect(made.status()).toBe(201);
+  await editor.dispose();
+
+  await loginAs(page, 'u-viewer-b');
+  await openTab(page, 'books');
+  const mine = (await (await page.request.get('/api/books/summary')).json()).sectionCounts.cashWitness as number;
+  expect(mine).toBeGreaterThan(0);
+  // ホーム's list (shown to them only while something waits) and the switch: their own count.
+  await expect(page.getByRole('heading', { name: 'いま対応が必要なもの' })).toBeVisible();
+  await expect(page.getByTestId('books-todo-cash-witness')).toContainText(`あなたの確認を待っている現金の出し入れ${mine} 件`);
+  await expect(page.getByTestId('books-section-cash-witness')).toContainText(`（あなたの確認を待っている現金の出し入れ ${mine} 件）`);
+  await page.getByTestId('books-todo-cash-witness').click();
+  const row = page.getByTestId('cash-pending-row').filter({ hasText: memo });
+  await row.getByTestId('cash-confirm').click();
+  await expect(page.getByTestId('cash-pending-row').filter({ hasText: memo })).toHaveCount(0);
+  if (mine === 1) {
+    await page.getByTestId('books-section-todo').click();
+    await expect(page.getByRole('heading', { name: 'いま対応が必要なもの' })).toHaveCount(0);
+  }
 });
 
 test('委員: 立替の申請 alone (no side nav); with 「証憑を入れる」 also 証憑を出す, in 申請', async ({ page, playwright, baseURL }) => {
