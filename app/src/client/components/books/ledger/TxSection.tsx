@@ -14,7 +14,7 @@ import { TxTable, UpcomingBadge } from './TxTable';
 import type { BooksSection } from '../booksSections';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { saveText, txCsv } from './txCsv';
-import { clearLedgerFilter, readLedgerFilter } from './ledgerHandoff';
+import { clearLedgerFilter, openLedgerWith, readLedgerFilter } from './ledgerHandoff';
 import './tx.css';
 
 // 帳簿 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04): the year's transactions (by 発生日),
@@ -30,6 +30,8 @@ import './tx.css';
 // 2026-12-20 (記帳テスト B-6・C-5): a transaction whose money moves after today says so (「未払・1/15 に払う予定」, the
 // server's day), and ほかの条件 narrows to those (まだ払っていない・入っていない) and to those without a 部局; 部局ごとの収支
 // of レポート opens the list narrowed to a 部局 (ledgerHandoff.ts).
+// 2026-12-21 (区分の再編, the chair): two screens of the same list. 閲覧's 帳簿（取引一覧） (readOnly) changes nothing: no 記帳,
+// no 変更・取り消し・複製, no 証憑 to add; 会計課 opens a transaction from there in 取引の記帳・修正 (編集・記帳) to change it.
 
 /** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
 type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
@@ -109,8 +111,11 @@ export function TxSection({
   onChanged,
   sections,
   onSection,
+  readOnly = false,
 }: {
   me: BooksMe;
+  /** 閲覧's 帳簿（取引一覧）: nothing here changes a record, whatever this person may do elsewhere. */
+  readOnly?: boolean;
   year: number;
   onYear: (year: number) => void;
   onChanged: () => void;
@@ -133,7 +138,10 @@ export function TxSection({
   // The other conditions are folded (the list first); the button says how many are set (open when one came set).
   const [more, setMore] = useState(handed.categoryId !== undefined || handed.department !== undefined || handed.noDepartment === true);
   const wide = useWide();
-  const [pane, setPane] = useState<Pane>(() => (handed.openNew && me.canEdit ? { kind: 'new' } : { kind: 'none' }));
+  const canEdit = me.canEdit && !readOnly;
+  const [pane, setPane] = useState<Pane>(() => (handed.openNew && canEdit ? { kind: 'new' } : handed.txId ? { kind: 'tx', id: handed.txId } : { kind: 'none' }));
+  /** 会計課 reading 閲覧's list: the opened transaction goes to 取引の記帳・修正 to be changed there. */
+  const editThere = readOnly && me.canEdit && onSection && sections?.some((s) => s.key === 'ledger') ? onSection : undefined;
   const [notice, setNotice] = useState<{ text: string; again?: boolean; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -281,7 +289,7 @@ export function TxSection({
                 : undefined
             }
             copiedFrom={from?.number}
-            filebox={me.canEdit && (me.features as Record<string, boolean> | undefined)?.filebox === true}
+            filebox={canEdit && (me.features as Record<string, boolean> | undefined)?.filebox === true}
             onSaved={(saved, after) => {
               reload();
               setPane({ kind: 'tx', id: saved.tx.id });
@@ -310,14 +318,22 @@ export function TxSection({
           key={`${pane.id}:${refresh}`}
           id={pane.id}
           accounts={accounts}
-          canEdit={me.canEdit}
+          canEdit={canEdit}
+          onEditThere={
+            editThere
+              ? () => {
+                  openLedgerWith({ txId: pane.id });
+                  editThere('ledger');
+                }
+              : undefined
+          }
           onChanged={(text) => {
             reload();
             // A receipt added or taken off says nothing more than the pane shows.
             if (text) setNotice({ text });
           }}
           onEdit={(d) => open({ kind: 'edit', detail: d })}
-          onDuplicate={me.canEdit ? (tx) => open({ kind: 'new', from: tx }) : undefined}
+          onDuplicate={canEdit ? (tx) => open({ kind: 'new', from: tx }) : undefined}
           sections={sections}
           onSection={onSection}
         />
@@ -329,10 +345,10 @@ export function TxSection({
     // On a phone an opened transaction or the form is shown alone: the search and the conditions wait in the list.
     <div className={`pay-view ${pane.kind !== 'none' ? 'ledger-tx-open' : ''}`} data-testid="ledger-tx">
       <BooksPageHeader
-        title="帳簿（取引一覧）"
-        purpose="お金の出入りを検索・修正・記帳します。口座を 1 つ選ぶと出納帳モードになります"
+        title={readOnly ? '帳簿（取引一覧）' : '取引の記帳・修正'}
+        purpose={readOnly ? 'お金の出入りを検索して見ます。口座を 1 つ選ぶと出納帳モードになり、印刷できます' : 'お金の出入りを記帳し、検索して直します。口座を 1 つ選ぶと出納帳モードになります'}
         primary={
-          me.canEdit ? (
+          canEdit ? (
             <button type="button" onClick={() => open({ kind: 'new' })} data-testid="ledger-tx-new">
               ＋ 取引を記帳
             </button>
@@ -343,7 +359,31 @@ export function TxSection({
           '下のフィルタで「口座」を 1 つ選ぶと、残高列つきの出納帳モードに切り替わり、そのまま印刷できます。',
         ]}
       />
-      {!me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>}
+      {readOnly ? (
+        <p className="hint" data-testid="ledger-tx-readonly">
+          見るだけの帳簿です（記帳・修正・取り消しはできません）。
+          {editThere ? (
+            <>
+              記帳と修正は
+              <a
+                href="#/books/ledger"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  editThere('ledger');
+                }}
+              >
+                取引の記帳・修正
+              </a>
+              でします。
+            </>
+          ) : (
+            '記帳と修正は会計課がします。'
+          )}
+        </p>
+      ) : (
+        !me.canEdit && <p className="hint">閲覧の権限だけがあります。記帳するのは「会計の確定」の権限がある人です。</p>
+      )}
       {data?.closedThrough && <p className="hint">{data.closedThrough} までは締めてあります。</p>}
       {filters.accountId && (
         <div className="books-v2-status-bar is-info" data-testid="ledger-tx-cashbook-bar">

@@ -180,7 +180,8 @@ function useUpload(onDone: (first: FileboxItemView | null) => void) {
   return { busy, result, send, seen, clear: () => setResult(null) };
 }
 
-export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () => void }) {
+/** apply: 申請's 証憑を出す (2026-12-21) for 「証憑を入れる」 without 会計の確定: put files in for 会計課, see one's own. */
+export function FileboxSection({ me, onChanged, apply = false }: { me: BooksMe; onChanged: () => void; apply?: boolean }) {
   const [filter, setFilter] = useState<FileboxFilter>('open');
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -311,8 +312,8 @@ export function FileboxSection({ me, onChanged }: { me: BooksMe; onChanged: () =
     >
       <div className="filebox-head">
         <div>
-          <h2 id="filebox-title">証憑</h2>
-          <p className="hint">領収書・請求書の写真や PDF を先にアップロードし、あとで帳簿に添付します。</p>
+          <h2 id="filebox-title">{apply ? '証憑を出す' : '証憑'}</h2>
+          <p className="hint">{apply ? '領収書・請求書の写真や PDF をアップロードして、会計課に渡します。帳簿に付けるのは会計課です。' : '領収書・請求書の写真や PDF を先にアップロードし、あとで帳簿に添付します。'}</p>
           {data?.onlyOwn && <p className="hint">ご自身がアップロードした証憑だけが出ます。</p>}
         </div>
         {canUpload ? (

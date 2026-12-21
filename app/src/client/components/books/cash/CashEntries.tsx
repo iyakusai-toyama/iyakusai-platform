@@ -48,11 +48,14 @@ export function CashEntries({
   screen,
   onChanged,
   onClaimOnTheSpot,
+  witnessOnly = false,
 }: {
   screen: CashScreen;
   onChanged: () => void;
   /** Opens 立替精算's 代わりに登録 with その場で返金した chosen (B-4). */
   onClaimOnTheSpot?: () => void;
+  /** 現金の立ち会い確認 (2026-12-21): only the movements this person was named to watch; no form, no 預かっているお金. */
+  witnessOnly?: boolean;
 }) {
   const [shown, setShown] = useState(50);
   // 返す from 預かっているお金: the form starts again with these (a new key).
@@ -60,26 +63,33 @@ export function CashEntries({
   const cashIds = screen.cashAccounts.map((a) => a.accountId);
   const mine = screen.pending.filter((e) => e.canConfirm);
   const others = screen.pending.filter((e) => !e.canConfirm);
-  const done = screen.entries.filter((e) => e.state !== 'pending');
+  const watched = (e: CashEntryView) => e.witnessId === screen.me.id;
+  const waiting = witnessOnly ? mine : [...mine, ...others];
+  const done = screen.entries.filter((e) => e.state !== 'pending' && (!witnessOnly || watched(e)));
   return (
     <div className="cash-pane" data-testid="cash-entries">
-      {screen.pending.length > 0 && (
+      {witnessOnly && waiting.length === 0 && (
+        <p className="books-todo-none" data-testid="cash-witness-none">
+          いま、あなたの確認を待っている出し入れはありません。
+        </p>
+      )}
+      {waiting.length > 0 && (
         <section className="cash-block cash-waiting" aria-labelledby="cash-pending-head" data-testid="cash-pending">
-          <h3 id="cash-pending-head">確認待ち（{screen.pending.length} 件）</h3>
+          <h3 id="cash-pending-head">確認待ち（{waiting.length} 件）</h3>
           <p className="hint">{`${yen(screen.settings.checkYen)}以上の出し入れは、立ち会った人がここで「確認する」を押すまで確認待ちです（帳簿にはもう入っています）。`}</p>
           <ul className="cash-list">
-            {[...mine, ...others].map((e) => (
+            {waiting.map((e) => (
               <EntryRow key={e.id} entry={e} cashIds={cashIds} onChanged={onChanged} />
             ))}
           </ul>
         </section>
       )}
-      {screen.me.canEdit ? (
+      {witnessOnly ? null : screen.me.canEdit ? (
         <EntryForm key={prefill?.n ?? 0} screen={screen} initial={prefill?.values ?? null} onSaved={onChanged} onClaimOnTheSpot={onClaimOnTheSpot} />
       ) : (
         <p className="hint">現金の出し入れを登録するには「会計の確定」の権限が要ります。立ち会った人として選ばれたら、上の「確認待ち」で確認できます。</p>
       )}
-      {screen.held.length > 0 && (
+      {!witnessOnly && screen.held.length > 0 && (
         <HeldList
           screen={screen}
           onReturn={(values) => {
@@ -88,7 +98,7 @@ export function CashEntries({
         />
       )}
       <section className="cash-block" aria-labelledby="cash-list-head">
-        <h3 id="cash-list-head">{`${screen.fiscalYear}年度の出し入れ`}</h3>
+        <h3 id="cash-list-head">{witnessOnly ? `${screen.fiscalYear}年度にあなたが立ち会った出し入れ` : `${screen.fiscalYear}年度の出し入れ`}</h3>
         {done.length === 0 ? (
           <p className="hint">まだありません。</p>
         ) : (
@@ -303,7 +313,7 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
       {onClaimOnTheSpot && (
         <p className="cash-claim-hint">
           <button type="button" className="link-button pay-link" onClick={onClaimOnTheSpot} data-testid="cash-claim-hint">
-            立替のレシートを受け取ってその場で現金で返したときは、立替精算の［代わりに登録］から記録します（領収書と返した記録が残ります）›
+            立替のレシートを受け取ってその場で現金で返したときは、立替の確認・返金の［代わりに登録］から記録します（領収書と返した記録が残ります）›
           </button>
         </p>
       )}

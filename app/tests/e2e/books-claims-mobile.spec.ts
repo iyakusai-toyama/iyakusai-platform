@@ -295,7 +295,7 @@ test.describe('on a computer', () => {
     // 編集担当C opens the claim in 返金待ち and saves 委員D's account for them, without the codes.
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await openBooksSection(page, 'claims');
+    await openBooksSection(page, 'claims-review');
     await page.getByRole('button', { name: /^返金待ち/ }).click();
     const group = page.getByRole('region', { name: '委員Dさんへの返金' });
     await group.locator('li', { hasText: purpose }).getByRole('button', { name: '開く' }).click();
@@ -342,7 +342,7 @@ test.describe('on a computer', () => {
     // 編集担当C pays them back again: 返金した口座 is chosen first, the bank's file is made, then 返金済みにする.
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
-    await openBooksSection(page, 'claims');
+    await openBooksSection(page, 'claims-review');
     await page.getByRole('button', { name: /^返金待ち/ }).click();
     const pick = page.getByRole('checkbox', { name: `${claim.number} ${purpose}` });
     await expect(pick).toBeEnabled();

@@ -49,26 +49,33 @@ test.describe('after the switch (the ledger demo)', () => {
   });
 
   test('the tabs go by the work done, and the links to a screen that moved still open it', async ({ page }) => {
-    // v2 構成 (2026-12-18): 状況(ホーム) / 日々の処理(銀行明細・現金・証憑・立替精算・請求管理・未収・未払) / 帳簿と報告(帳簿・月次締め・分析・レポート) / 管理(弥生会計連携・会計設定).
-    // 未収・未払 (2026-12-21): 清算済にする・取り消す moved there from 分析・レポート.
+    // 区分の再編 (2026-12-21, the chair): ホーム / 編集・記帳(銀行明細・現金・証憑・立替の確認・返金・請求管理・未収・未払・取引の記帳・修正・月次締め)
+    // / 閲覧(帳簿（取引一覧）・分析・レポート・月次の報告) / 申請(立替の申請) / 設定(弥生会計連携・会計設定).
     await loginAs(page, 'u-editor-c');
     await openTab(page, 'books');
     // 請求管理 shows once the payments screen's permissions are read (after BooksMe).
     await expect(page.getByTestId('books-section-payments')).toBeVisible();
     const names = (await page.locator('nav[aria-label="会計の画面"] a').evaluateAll((links) => links.map((a) => a.getAttribute('data-testid')))).filter(
-      (t) => t !== 'books-section-filebox' && t !== 'books-section-month-close' && t !== 'books-section-cash',
+      (t) => t !== 'books-section-filebox' && t !== 'books-section-month-close' && t !== 'books-section-month-report' && t !== 'books-section-cash',
     );
     expect(names).toEqual([
       'books-section-todo',
       'books-section-accounts',
-      'books-section-claims',
+      'books-section-claims-review',
       'books-section-payments',
       'books-section-open-items',
       'books-section-ledger',
+      'books-section-ledger-view',
       'books-section-reports',
+      'books-section-claims',
       'books-section-yayoi',
       'books-section-settings',
     ]);
+    const groups = await page.locator('[data-testid="books-sidenav"] .books-v2-group').evaluateAll((gs) => gs.map((g) => g.querySelector('.books-v2-group-label')?.textContent ?? ''));
+    expect(groups).toEqual(['', '編集・記帳', '閲覧', '申請', '設定']);
+    await expect(page.getByTestId('books-section-ledger')).toHaveText('取引の記帳・修正');
+    await expect(page.getByTestId('books-section-ledger-view')).toHaveText('帳簿（取引一覧）');
+    await expect(page.getByTestId('books-section-claims')).toHaveText('立替の申請');
     await expect(page.getByTestId('books-section-reports')).toContainText('分析・レポート');
     await expect(page.getByTestId('books-section-settings')).toContainText('会計設定');
     await expect(page.getByTestId('books-section-open-items')).toHaveText('未収・未払');

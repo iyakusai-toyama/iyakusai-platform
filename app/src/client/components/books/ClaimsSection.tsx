@@ -38,14 +38,29 @@ type Pane =
 
 const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', spot: 'その場で返金・未承認', mine: '自分の申請' };
 
-export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void }) {
-  const [tab, setTab] = useState<Tab>(me.canView ? 'submitted' : 'mine');
+/**
+ * 区分の再編 (2026-12-21, the chair): 版 '2' shows 立替精算 as two screens. 'apply' (申請, everyone): one's own claims, 申請する
+ * and 返金先. 'review' (編集・記帳, 会計の確定): the claims of the committee to check, approve and pay back, and 代わりに登録.
+ * Without it (版 '1') the screen holds both, as before.
+ */
+export type ClaimsView = 'apply' | 'review';
+
+const VIEW_HEADS: Record<ClaimsView | 'both', { title: string; sub: string }> = {
+  apply: { title: '立替の申請', sub: '立て替えたお金を返してもらう' },
+  review: { title: '立替の確認・返金', sub: '委員の立替を確かめて承認し、返金する' },
+  both: { title: '立替精算', sub: '委員が立て替えたお金の返金' },
+};
+
+export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; view?: ClaimsView }) {
+  /** The claims of the committee (確認待ち and the rest) are listed: 会計課's screen, or 版 '1' for 会計を見る. */
+  const checks = view === 'review' || (view === undefined && me.canView);
+  const [tab, setTab] = useState<Tab>(checks ? 'submitted' : 'mine');
   /** 返金先と総合振込 (担当 A): shown only while 会計の設定 switches it on. */
   const refundOn = me.features?.[CLAIMS_REFUND_FEATURE] === true;
   // 現金（金庫） may have asked for 代わりに登録 (read once: cleared after the first paint).
   const [handed] = useState(readClaimsHandoff);
   useEffect(() => clearClaimsHandoff(), []);
-  const [pane, setPane] = useState<Pane>(() => (handed.onBehalf && me.canEdit ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
+  const [pane, setPane] = useState<Pane>(() => (handed.onBehalf && me.canEdit && view !== 'apply' ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
   // [返金先] pressed while a claim is being written (2026-12-12): the form's own 返金先 opens, so what was typed stays.
   const [refundAsk, setRefundAsk] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -83,7 +98,11 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
 
   // その場で返金・未承認 (2026-12-19): shown while there is one (paid back on the spot, not approved by another yet).
   const spotCount = data?.spotUnchecked?.length ?? 0;
-  const tabs: Tab[] = me.canView ? ['submitted', 'approved', 'closed', ...(spotCount > 0 || tab === 'spot' ? (['spot'] as Tab[]) : []), 'mine'] : ['mine'];
+  const committeeTabs: Tab[] = ['submitted', 'approved', 'closed', ...(spotCount > 0 || tab === 'spot' ? (['spot'] as Tab[]) : [])];
+  const tabs: Tab[] = view === 'review' ? committeeTabs : checks ? [...committeeTabs, 'mine'] : ['mine'];
+  const head = VIEW_HEADS[view ?? 'both'];
+  // 立替の申請 is the claimant's screen: 会計課's buttons (承認の取り消し・返金の取り消し…) are in 立替の確認・返金 only.
+  const paneMe = view === 'apply' ? { ...me, canEdit: false } : me;
   const listOf = (t: Tab): ClaimView[] => (!data ? [] : t === 'mine' ? data.mine : t === 'spot' ? (data.spotUnchecked ?? []) : (data[t] ?? []));
 
   /**
@@ -192,7 +211,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
       return (
         <div className="detail-placeholder">
           <h2>申請を選択</h2>
-          <p>{me.canView ? '一覧から選ぶと、ここで中身と領収書を確認して承認できます。' : '一覧から選ぶと、ここで状況と領収書を見られます。'}</p>
+          <p>{checks && me.canEdit ? '一覧から選ぶと、ここで中身と領収書を確認して承認できます。' : '一覧から選ぶと、ここで状況と領収書を見られます。'}</p>
         </div>
       );
     }
@@ -305,7 +324,7 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
         <ClaimPane
           key={`${pane.id}:${refresh}`}
           id={pane.id}
-          me={me}
+          me={paneMe}
           accounts={data.accounts}
           rules={data.rules}
           hold={previous !== null}
@@ -323,11 +342,11 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
   };
 
   return (
-    <div className="pay-view" data-testid="books-claims">
+    <div className="pay-view" data-testid="books-claims" data-view={view ?? 'both'}>
       <div className="pay-head">
         <div className="pane-title">
-          <h2>立替精算</h2>
-          <span className="pane-sub">委員が立て替えたお金の返金</span>
+          <h2>{head.title}</h2>
+          <span className="pane-sub">{head.sub}</span>
         </div>
         <div className="actions">
           <YearSelect
@@ -337,16 +356,18 @@ export function ClaimsSection({ me, year, onYear, onChanged }: { me: BooksMe; ye
               setPane({ kind: 'none' });
             }}
           />
-          <button type="button" onClick={() => open({ kind: 'new' })} data-testid="claim-new">
-            立替精算を申請する
-          </button>
-          {me.canEdit && (
+          {view !== 'review' && (
+            <button type="button" onClick={() => open({ kind: 'new' })} data-testid="claim-new">
+              立替精算を申請する
+            </button>
+          )}
+          {me.canEdit && view !== 'apply' && (
             <button type="button" className="secondary claim-onbehalf-open" onClick={() => open({ kind: 'onBehalf' })} data-testid="claim-onbehalf">
               代わりに登録
               <span className="claim-onbehalf-sub">手渡しのレシート・その場で返金も</span>
             </button>
           )}
-          {refundOn && (
+          {refundOn && view !== 'review' && (
             <button type="button" className="secondary" onClick={() => (pane.kind === 'new' || pane.kind === 'edit' ? setRefundAsk((n) => n + 1) : open({ kind: 'refund' }))} data-testid="claim-refund">
               返金先
             </button>

@@ -116,7 +116,7 @@ describe('after the switch (版 2)', () => {
     const receivable = d.lineOf(o, d.demoItem('demo-receivable-1').id)!;
     expect(receivable.now).toMatchObject({ state: 'open', openYen: 40_000, settledYen: 60_000, here: true });
     expect(receivable.now!.lastTx!.date).toBe(`${YEAR}-09-20`);
-    expect(d.lineOf(o, claim.id)!.now).toMatchObject({ here: false, elsewhere: '立替精算の画面で返金してください。' });
+    expect(d.lineOf(o, claim.id)!.now).toMatchObject({ here: false, elsewhere: '「立替の確認・返金」の画面で返金してください。' });
     expect(o.moneyAccounts.map((a) => a.title)).toEqual(expect.arrayContaining(['普通預金', '現金']));
     expect(o.closed).toEqual(expect.any(Array));
   });
@@ -216,7 +216,7 @@ describe('after the switch (版 2)', () => {
   it('refuses the items of 立替精算・入金確認・届いた請求書・現金・購入申請, saying where they are settled; takes 弥生’s', async () => {
     const d = await demoApp();
     const where: [ItemOwner, string, string][] = [
-      ['claim', '立替精算の項目は、ここでは清算済にできません。立替精算の画面で返金してください。', '立替精算の項目は、ここでは取り消せません。立替精算の画面で承認を取り消してください。'],
+      ['claim', '立替精算の項目は、ここでは清算済にできません。「立替の確認・返金」の画面で返金してください。', '立替精算の項目は、ここでは取り消せません。「立替の確認・返金」の画面で承認を取り消してください。'],
       ['payments', '入金確認（請求）の項目は、ここでは清算済にできません。入金確認で入金を確認し、「入金から記帳」で帳簿に登録してください。', '入金確認（請求）の項目は、ここでは取り消せません。入金確認の画面で請求を取り消してください。'],
       ['bill', '届いた請求書の項目は、ここでは清算済にできません。届いた請求書の機能で払ってください。', '届いた請求書の項目は、ここでは取り消せません。届いた請求書の機能で取り消してください。'],
       ['cash', '現金の項目は、ここでは清算済にできません。現金の画面で片付けてください。', '現金の項目は、ここでは取り消せません。現金の画面で片付けてください。'],

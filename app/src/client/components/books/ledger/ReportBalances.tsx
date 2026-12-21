@@ -315,7 +315,7 @@ function ToLedger({ onSection, filter, what }: { onSection: (section: BooksSecti
       className="link-button ledger-rep-link"
       onClick={() => {
         openLedgerWith(filter);
-        onSection('ledger');
+        onSection('ledger-view');
       }}
       aria-label={`${what}の取引を帳簿で見る`}
       title="この条件で絞った帳簿を開きます"
