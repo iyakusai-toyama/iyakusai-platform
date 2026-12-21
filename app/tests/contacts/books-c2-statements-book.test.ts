@@ -241,12 +241,12 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
     const cPrint = await candidatesOf(bank, printLine.id);
     expect(cPrint.candidates[0]).toMatchObject({ kind: 'tx', source: 'match', dayDiff: 1, txs: [{ id: manualId, sourceLabel: '手入力' }] });
     expect((await candidatesOf(bank, lateLine.id)).candidates.filter((c: { kind: string }) => c.kind === 'tx')).toEqual([]);
-    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/match', { lineId: printLine.id, expectedVersion: printLine.version, txIds: [manualId] })).json).toEqual({ matched: 1 });
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/match', { lineId: printLine.id, expectedVersion: printLine.version, txIds: [manualId] })).json).toEqual({ matched: 1, txs: [{ id: manualId, number: ledger.tx(manualId)!.number, date: ledger.tx(manualId)!.date, amountYen: ledger.tx(manualId)!.amountYen }] });
     expect(refusal(() => voidTx(ledger, manualId, ledger.tx(manualId)!.version, '試験', { by: 'manual', ...W }))).toBe('linked');
     // Two refunds of one day adding up to the bulk transfer: one candidate with both.
     const cBulk = await candidatesOf(bank, bulkLine.id);
     expect(cBulk.candidates[0]).toMatchObject({ kind: 'tx', txs: refunds.map((t) => ({ id: t.id, sourceLabel: '立替精算' })) });
-    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/match', { lineId: bulkLine.id, expectedVersion: bulkLine.version, txIds: refunds.map((t) => t.id) })).json).toEqual({ matched: 2 });
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/match', { lineId: bulkLine.id, expectedVersion: bulkLine.version, txIds: refunds.map((t) => t.id) })).json).toEqual({ matched: 2, txs: refunds.map((t) => ({ id: t.id, number: t.number, date: t.date, amountYen: t.amountYen })) });
 
     // 登録 with a 証憑 of the same amount (証憑 on): the 支出 is made from the line and the 証憑 attached to it.
     await switchOn('filebox');
