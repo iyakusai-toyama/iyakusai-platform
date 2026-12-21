@@ -366,7 +366,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
   },
   // 現金の立ち会い確認 (2026-12-21, the chair's answer): the person who watched a movement of 現金（金庫） is one of 会計を見る
   // and checks it or sends it back (server: cash/routes.ts). Without 会計の確定 that is all they do of 現金: only what they
-  // were named for. No count on the switch: the summary counts every movement waiting, not this person's.
+  // were named for. The count is this member's own (sectionCounts.cashWitness, 2026-12-21: the chair said yes to it).
   {
     key: 'cash-witness',
     label: '現金の立ち会い確認',
@@ -375,6 +375,9 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'apply',
     description: '現金の出し入れに立ち会った人として選ばれたら、ここで確認するか差し戻します。',
     visible: (me) => me.canView && !me.canEdit,
+    count: (s) => s.sectionCounts.cashWitness ?? 0,
+    countMeaning: 'あなたの確認を待っている現金の出し入れ',
+    countLabel: '確認待ち',
     render: (p) => <CashSection witness me={p.me} year={p.year} onChanged={p.onChanged} onSection={p.onSection} />,
   },
   // 証憑を出す: 「証憑を入れる」 without 会計の確定 (会計課 put files in from 領収書・証憑). Nothing here attaches them.

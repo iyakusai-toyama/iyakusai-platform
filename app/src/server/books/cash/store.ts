@@ -160,6 +160,11 @@ export class CashStore {
     return Number((this.db.prepare(`SELECT count(*) AS n FROM cash_entries WHERE ${WAITING}`).get() as { n: number }).n);
   }
 
+  /** Those waiting for this member's check: named as the person who watched, not the one who put them in. */
+  waitingFor(memberId: string): number {
+    return Number((this.db.prepare(`SELECT count(*) AS n FROM cash_entries WHERE ${WAITING} AND witness_id=? AND entered_by<>?`).get(memberId, memberId) as { n: number }).n);
+  }
+
   /** The movements of the days between two days, newest first. */
   entriesBetween(from: string, to: string, limit: number = CASH_LIMITS.shown): CashEntryRow[] {
     return (this.db.prepare('SELECT * FROM cash_entries WHERE date>=? AND date<=? ORDER BY date DESC, entered_at DESC LIMIT ?').all(from, to, limit) as Raw[]).map(entryOf);
