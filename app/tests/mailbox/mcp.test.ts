@@ -1739,7 +1739,7 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     const stale = await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: late!.lineId, expectedVersion: late!.version + 1, categoryId: id('支払手数料') } });
     expect(stale.isError).toBe(true);
     expect(textOf(stale)).toContain('ほかの人が先に明細の行を変更しました');
-    expect(textOf(await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: aside!.lineId, expectedVersion: (await screenLine(aside!.lineId)).version, categoryId: id('雑収入') } }))).toContain('対象外の行です');
+    expect(textOf(await client.callTool({ name: 'books_register_statement_line', arguments: { lineId: aside!.lineId, expectedVersion: (await screenLine(aside!.lineId)).version, categoryId: id('雑収入') } }))).toContain('帳簿に入れない行です');
     // A field of another kind, named.
     const wrong = await expense('2025-09-20', 440, { toAccountId: id('現金') });
     expect(wrong.isError).toBe(true);
