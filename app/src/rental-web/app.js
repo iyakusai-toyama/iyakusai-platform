@@ -21,11 +21,28 @@ async function labelPDFHash(blob) { return [...new Uint8Array(await crypto.subtl
 function downloadLabelExport() { if (!labelExport) return; const blob = new Blob([labelExport.json], { type: 'application/json;charset=utf-8' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${labelExport.basename}.issuance.json`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
 let pollCursor = 0;
 
-function message(text, error = false, anchor = state.feedbackAnchor) {
+const feedbackByKey = (key) => key ? document.querySelector(`[data-feedback-key="${CSS.escape(key)}"]`) : null;
+// Where a message may go: the row that was pressed (found again by its key when its list was rebuilt), if it can be seen.
+function visibleAnchor(anchor) {
+  const now = anchor && !anchor.isConnected ? feedbackByKey(anchor.dataset?.feedbackKey) : anchor;
+  return now?.isConnected && !now.closest('[hidden], dialog:not([open]), details:not([open])') ? now : null;
+}
+/** `action` is one button after the text, such as putting back what was just removed. */
+function message(text, error = false, anchor = state.feedbackAnchor, action = null) {
   const box = $('message');
-  const target = anchor?.isConnected && !anchor.closest('[hidden]') ? anchor : !$('workspace').hidden ? document.querySelector('.identify') : $('login-panel');
+  const target = visibleAnchor(anchor) || ($('workspace').hidden ? $('login-panel') : document.querySelector(state.view === 'info' ? '.info-head' : '.identify'));
   target.append(box);
   box.textContent = text; box.hidden = !text; box.classList.toggle('error', error); box.setAttribute('role', error ? 'alert' : 'status');
+  if (text && action) { const button = document.createElement('button'); button.type = 'button'; button.textContent = action.label; button.onclick = action.run; box.append(button); }
+  // Never leave a failure, or the way to undo, outside the screen. An open dialog keeps its own place.
+  if (text && (error || action) && !document.querySelector('dialog[open]')) box.scrollIntoView({ block: 'nearest' });
+}
+// The message box survives its list being rebuilt: back to the same row, or above the list when the row is gone.
+function rebuildList(list, nodes) {
+  const box = $('message'), inside = list.contains(box); const key = inside ? box.closest('[data-feedback-key]')?.dataset.feedbackKey : '';
+  if (inside) list.before(box);
+  list.replaceChildren(...nodes);
+  feedbackByKey(key)?.append(box);
 }
 function staffKey(key) { return `${key}:${state.staff.id}`; }
 async function dbOpen() { return new Promise((resolve, reject) => { const req = indexedDB.open('iyakusai-rental-v1', 1); req.onupgradeneeded = () => { const db = req.result; db.createObjectStore('settings'); db.createObjectStore('items', { keyPath: 'code' }); db.createObjectStore('operations', { keyPath: 'id' }); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); }); }
@@ -99,6 +116,8 @@ async function activateSession(result) {
   state.staff = result.staff; state.serverMode = result.mode || ''; if (!state.staff?.id) throw new Error('スタッフ情報を取得できません');
   state.canEditItems = result.can_edit_items === true && (result.capabilities || []).includes('item_edit_v1');
   state.canCorrect = result.can_correct === true && (result.capabilities || []).includes('operation_corrections_v1');
+  state.canRemoveItems = result.can_remove_items === true && (result.capabilities || []).includes('item_removal_v1');
+  $('removed-items').hidden = !state.canRemoveItems;
   state.trialShortCodes = result.trial_short_codes === true;
   state.config = (await dbGet('settings', staffKey('config'))) || { mode: 'borrow', borrower: '' };
   state.draft = (await dbGet('settings', staffKey('draft'))) || null;
@@ -240,6 +259,7 @@ function codeFromInput(raw) {
 async function openItem(raw, refresh = false, selectedMode = null) {
   const code = codeFromInput(raw); if (!code) { message('個体コードまたは物品ページのURLを入力してください。', true); return; }
   if (!state.staff || lockedDraft()) return;
+  if (!refresh) state.scanAgain = false;
   const checking = state.config.mode === 'check';
   const sameItem = state.draft?.item.code === code;
   // Re-reading the displayed card is a new read, even if this tab has stayed open.
@@ -294,7 +314,6 @@ async function openItem(raw, refresh = false, selectedMode = null) {
     if (config.borrowerSource === 'planned' && config.borrower && !state.borrowers.includes(config.borrower)) { state.borrowers.push(config.borrower); renderBorrowers(); }
     $('borrower').value = config.borrower || ''; $('item-code').value = ''; $('check-photos').dataset.key = ''; renderBatch();
     message(cached ? (mode === 'check' ? '保存済み情報を表示しています。団体の現在の貸出数・写真は通信回復後に確認してください。' : '通信なし：以前の状態から処理を選んでいます。登録は未送信として保管します。') : '');
-    // With the photo skip, the camera stays on the next QR and the screen shows the one-tap loan button.
     state.completion = null; stopCamera();
     if (navigator.vibrate) navigator.vibrate(30);
     return true;
@@ -345,9 +364,16 @@ async function commitItem(condition) {
   try {
     // Queue and draft clear commit atomically: refresh cannot duplicate the active draft.
     await dbWriteBatch([{store:'operations', value:op}, {store:'settings', key:staffKey('draft'), value:null}]);
-    state.queue.push(op); state.draft = null; state.completion = op.id; if (state.stream) state.cameraMode = 'scan'; message(''); renderQueue(); renderWorkflow(); $('completion-title').focus(); void processQueue();
+    state.queue.push(op); state.draft = null; state.completion = op.id; if (state.stream) state.cameraMode = 'scan'; message(''); renderQueue(); renderWorkflow(); void processQueue();
+    readNext(d.item, '登録しました');
   } catch (error) { state.localDraftUnsaved = true; message(localSaveMessage(error), true); }
   finally { state.commitBusy = false; renderDraft(); }
+}
+// Ready for the next item without another press: the camera reads again if this item came from it, and at a PC the number
+// field takes the next number or a USB reader. On a phone the field would open the keyboard, so the result is focused.
+function readNext(item, what) {
+  if (state.scanAgain) { state.scanDone = { code: item.code, until: Infinity, text: `${itemLabel(item)} を${what}。` }; void startCamera('scan', true); }
+  if (!state.scanAgain && matchMedia('(pointer: fine)').matches) $('item-code').focus(); else if (state.completion) $('completion-title').focus();
 }
 function statusAccepted(status) { return ['complete', 'drive_pending', 'local_saved', 'drive_error'].includes(status); }
 function receiptNeedsPoll(op) { return op.acknowledged && (['drive_pending', 'drive_error'].includes(op.status) || (op.status === 'local_saved' && ['pending', 'error'].includes(op.mirrorStatus))); }
@@ -357,8 +383,8 @@ function renderQueue() {
   const unsent = state.queue.filter((o) => !o.acknowledged && o.status !== 'archived_conflict').length; const driveWait = state.queue.filter((o) => o.acknowledged && ['drive_pending', 'drive_error'].includes(o.status)).length; const complete = state.queue.filter((o) => o.status === 'complete').length; const local = state.queue.filter((o) => o.status === 'local_saved' && !o.mirrorStatus).length; const mirrorWait = state.queue.filter((o) => o.status === 'local_saved' && ['pending', 'error'].includes(o.mirrorStatus)).length; const mirrorSaved = state.queue.filter((o) => o.status === 'local_saved' && o.mirrorStatus === 'saved').length;
   $('queue-summary').replaceChildren(...[['端末・未送信', unsent], ['Drive待ち', driveWait], ['Drive済', complete], ...(local ? [['サーバー保存', local]] : []), ...(mirrorWait || mirrorSaved || state.serverMode === 'mounted_drive' ? [['実験待ち', mirrorWait], ['実験保存', mirrorSaved]] : [])].map(([label, count]) => { const span = document.createElement('span'); span.append(document.createTextNode(label)); const strong = document.createElement('strong'); strong.textContent = count; span.append(strong); return span; }));
   // Keep DOM and memory light even after thousands of operations. All receipts remain in IndexedDB.
-  $('queue-list').replaceChildren(...[...state.queue].sort((a, b) => { const pendingA = receiptNeedsPoll(a) || !['complete', 'local_saved', 'archived_conflict'].includes(a.status); const pendingB = receiptNeedsPoll(b) || !['complete', 'local_saved', 'archived_conflict'].includes(b.status); return Number(pendingB) - Number(pendingA) || b.createdAt.localeCompare(a.createdAt); }).slice(0, 40).map((op) => {
-    const li = document.createElement('li'), left = document.createElement('div'), title = document.createElement('div'), details = document.createElement('div'), status = document.createElement('span'); title.className = 'item-name'; title.textContent = op.itemName || op.meta.item_code; details.className = 'details'; details.textContent = `${op.meta.item_code} ／ ${op.meta.action === 'borrow' ? `${op.meta.borrower}${op.meta.condition === 'damage' ? '・損傷あり' : ''}` : CONDITION_LABELS[op.meta.condition]} ／ ${op.meta.photo_skip && !op.expectedPhotos ? '写真省略' : `${op.expectedPhotos}枚`}${op.error || op.mirrorError ? ` ／ ${op.error || op.mirrorError}` : ''}`; status.className = `status ${op.status}${op.mirrorStatus ? ' mirror' : ''}`; status.textContent = receiptLabel(op); left.append(title, details);
+  rebuildList($('queue-list'), [...state.queue].sort((a, b) => { const pendingA = receiptNeedsPoll(a) || !['complete', 'local_saved', 'archived_conflict'].includes(a.status); const pendingB = receiptNeedsPoll(b) || !['complete', 'local_saved', 'archived_conflict'].includes(b.status); return Number(pendingB) - Number(pendingA) || b.createdAt.localeCompare(a.createdAt); }).slice(0, 40).map((op) => {
+    const li = document.createElement('li'), left = document.createElement('div'), title = document.createElement('div'), details = document.createElement('div'), status = document.createElement('span'); title.className = 'item-name'; title.textContent = op.itemName || op.meta.item_code; details.className = 'details'; details.textContent = `${op.meta.item_code} ／ ${op.meta.action === 'borrow' ? `${op.meta.borrower}${op.meta.condition === 'damage' ? '・損傷あり' : ''}` : CONDITION_LABELS[op.meta.condition]} ／ ${op.meta.photo_skip && !op.expectedPhotos ? '写真省略' : `${op.expectedPhotos}枚`}${op.error || op.mirrorError ? ` ／ ${op.error || op.mirrorError}` : ''}`; status.className = `status ${op.status}${op.mirrorStatus ? ' mirror' : ''}`; status.textContent = receiptLabel(op); left.append(title, details); left.dataset.feedback = ''; left.dataset.feedbackKey = `op:${op.id}`;
     details.textContent = `${ACTION_TEXT[op.meta.action] || op.meta.action}：${details.textContent}`;
     if (op.status === 'conflict') { const button = document.createElement('button'); button.textContent = '最新状態を確認'; button.onclick = () => inspectConflict(op); const archive = document.createElement('button'); archive.textContent = '未受付記録を保管して再読み込み'; archive.onclick = () => archiveConflict(op); left.append(button, archive); }
     li.append(left, status); return li;
@@ -385,7 +411,8 @@ async function processQueue() {
         if (receipt) { await applyReceipt(op, receipt); continue; }
         const form = new FormData(); form.append('metadata', JSON.stringify(op.meta)); for (const photo of op.photos) form.append('photos', photo.blob, photo.name);
         const result = await request('/api/operations', { method: 'POST', body: form }); await applyReceipt(op, result); state.pollDelay = 5000;
-      } catch (e) { op.status = e.status === 409 ? 'conflict' : 'error'; op.error = e.message; await dbPut('operations', op); renderQueue(); if (e.status === 401 || !navigator.onLine) break; }
+      // Sending again cannot help when the item changed first or was removed: that record is kept aside instead.
+      } catch (e) { op.status = e.status === 409 || e.code === 'archived_item' ? 'conflict' : 'error'; op.error = e.message; await dbPut('operations', op); renderQueue(); if (e.status === 401 || !navigator.onLine) break; }
     } } finally { state.uploadBusy = false; schedulePoll(); }
   };
   // Prevent same-origin tabs from sending a queue simultaneously when Web Locks is available.
@@ -406,7 +433,7 @@ async function archiveConflict(op) {
   if (op.status !== 'conflict' || op.acknowledged || lockedDraft()) return;
   try { const preserved = { ...op, status: 'archived_conflict', archivedAt: new Date().toISOString() }; await dbPut('operations', preserved); Object.assign(op, preserved); renderQueue();
     if (state.draft) { message(`${op.meta.item_code} の未受付記録と写真を保管しました。入力中の物品を終えてから、もう一度開いてください。`); return; }
-    await openItem(op.meta.item_code); if (state.draft) message('前の未受付記録と写真は保管しています。現在の状態を確認し、新しい写真で改めて登録してください。');
+    await openItem(op.meta.item_code); if (state.draft) message('前の未受付記録と写真は保管しています。現在の状態を確認し、新しい写真で改めて登録してください。', false, $('workflow-navigation'));
   } catch (e) { message(e.message || '未受付記録を保管できませんでした。', true); }
 }
 async function storageInfo() { if (!navigator.storage?.estimate) return; try { const info = await navigator.storage.estimate(); $('storage-info').textContent = `端末の使用量 約${Math.round((info.usage || 0) / 1024 / 1024)} MB` + (Number.isFinite(info.quota) ? ` ／ 保存領域の残り 約${Math.max(0, Math.floor((info.quota - (info.usage || 0)) / 1024 / 1024))} MB（目安）` : ''); } catch {} }
@@ -427,13 +454,14 @@ async function loadOverview(force = false) {
   if (!state.staff) return; if (state.overviewBusy) { if (force) state.overviewForce = state.infoInteractionSeq; return; } const requestedAt = state.infoInteractionSeq; state.overviewBusy = true; $('info-refresh').disabled = true; $('info-refresh').textContent = '読込み中';
   try { const result = await request('/api/overview'); state.overview = { ...result, cached: false }; try { await dbPut('settings', result, staffKey('overview')); } catch { /* still shown on screen */ } }
   catch (e) {
-    if (e.status) message(e.message, true);
-    else { let cached = null; try { cached = await dbGet('settings', staffKey('overview')); } catch {} if (cached) state.overview = { ...cached, cached: true }; else message('通信がないため物品の情報を読み込めません。通信が戻ってから「更新」を押してください。', true); }
+    const head = document.querySelector('.info-head');
+    if (e.status) message(e.message, true, head);
+    else { let cached = null; try { cached = await dbGet('settings', staffKey('overview')); } catch {} if (cached) state.overview = { ...cached, cached: true }; else message('通信がないため物品の情報を読み込めません。通信が戻ってから「更新」を押してください。', true, head); }
   } finally { state.overviewBusy = false; $('info-refresh').disabled = false; $('info-refresh').textContent = '更新'; const show = (force && requestedAt === state.infoInteractionSeq) || state.overviewForce === state.infoInteractionSeq; state.overviewForce = null; presentOverview(show); }
 }
 function overviewGroups(items) {
   const groups = new Map();
-  for (const item of items) { const id = item.group?.id || ''; let g = groups.get(id); if (!g) { g = { id, name: item.group?.name || '団体の割当なし', items: [], counts: {} }; groups.set(id, g); } g.items.push(item); g.counts[item.phase] = (g.counts[item.phase] || 0) + 1; }
+  for (const item of items) { const id = item.group?.id || ''; let g = groups.get(id); if (!g) { g = { id, name: item.group?.name || '団体の割当なし', items: [], counts: {} }; groups.set(id, g); } g.items.push(item); if (!item.removed) g.counts[item.phase] = (g.counts[item.phase] || 0) + 1; }
   return [...groups.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name, 'ja'));
 }
 function sortedItems(items) { return [...items].sort((a, b) => PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase) || a.code.localeCompare(b.code)); }
@@ -493,7 +521,9 @@ function renderOverview() {
   $('info-drive').hidden = !o?.drive_sync?.enabled; $('info-drive').textContent = driveSyncText(o);
   const total = {}; for (const item of items) total[item.phase] = (total[item.phase] || 0) + 1; $('info-total').replaceChildren(...countChips(total));
   const query = $('info-filter').value.trim(); const lower = query.toLowerCase(); const code = query ? codeFromInput(query) : null; const openOnly = $('info-open-only').checked;
-  const groups = overviewGroups(items).filter((g) => !openOnly || g.counts.loaned || g.counts.review);
+  // The row removed last stays as an empty place until the next press: its message and "元に戻す" are shown there.
+  const gone = state.removedItem && !items.some((i) => i.code === state.removedItem.code) ? [state.removedItem] : [];
+  const groups = overviewGroups([...items, ...gone]).filter((g) => !openOnly || g.counts.loaned || g.counts.review);
   const nodes = [];
   for (const g of groups) {
     const groupHit = !query || g.name.toLowerCase().includes(lower);
@@ -503,11 +533,13 @@ function renderOverview() {
     const summary = document.createElement('summary'); const name = document.createElement('strong'); name.textContent = g.name; const chips = document.createElement('span'); chips.className = 'chips'; chips.append(...countChips(g.counts)); summary.append(name, chips);
     const list = document.createElement('ol'); list.className = 'info-items';
     for (const item of sortedItems(shown)) {
-      const li = document.createElement('li'); const open = document.createElement('button'); open.type = 'button'; open.className = 'info-no'; const number = shortNumber(item.code); open.textContent = number ? `No.${number}` : item.code; open.setAttribute('aria-label', `${item.code} ${item.name} を貸出・返却の画面で開く`); open.onclick = async () => {
+      const li = document.createElement('li'); li.dataset.feedback = ''; li.dataset.feedbackKey = `item:${item.code}`;
+      if (item.removed) { li.className = 'removed-slot'; list.append(li); continue; }
+      const open = document.createElement('button'); open.type = 'button'; open.className = 'info-no'; const number = shortNumber(item.code); open.textContent = number ? `No.${number}` : item.code; open.setAttribute('aria-label', `${item.code} ${item.name} を貸出・返却の画面で開く`); open.onclick = async () => {
         // Explain here, beside the row that was tapped, instead of switching to a screen that still shows the previous item.
-        state.feedbackAnchor = body;
-        if (lockedDraft()) { message(state.opening ? '前の物品の情報を取得中です。表示されてから選び直してください。' : '前の物品を保存しています。終わってから選び直してください。', true); $('message').scrollIntoView({ block: 'nearest' }); return; }
-        if (state.draft && draftHasContent()) { message(`${itemLabel(state.draft.item)} の入力が残っています。貸出・返却の画面で登録するか「この物品を閉じる」を押してから選んでください。`, true); $('message').scrollIntoView({ block: 'nearest' }); return; }
+        state.feedbackAnchor = li;
+        if (lockedDraft()) { message(state.opening ? '前の物品の情報を取得中です。表示されてから選び直してください。' : '前の物品を保存しています。終わってから選び直してください。', true); return; }
+        if (state.draft && draftHasContent()) { message(`${itemLabel(state.draft.item)} の入力が残っています。貸出・返却の画面で登録するか「この物品を閉じる」を押してから選んでください。`, true); return; }
         message(`${itemLabel(item)} を読み込み中…`);
         if (await openItem(item.code)) {
           state.feedbackAnchor = null; showView('work');
@@ -518,10 +550,16 @@ function renderOverview() {
       const body = document.createElement('div'); const title = document.createElement('div'); title.className = 'item-name'; title.textContent = item.name; const scope = document.createElement('div'); scope.className = 'small'; scope.textContent = [item.item_scope || '区分未確認', item.item_owner].filter(Boolean).join(' ／ '); const detail = document.createElement('div'); detail.className = 'details'; detail.textContent = itemDetail(item); body.append(title, scope, detail);
       const badge = document.createElement('span'); badge.className = `chip ${item.phase}`; badge.textContent = PHASE_LABELS[item.phase] || item.phase;
       li.append(open, body, badge);
+      const actions = document.createElement('div'); actions.className = 'item-row-actions';
       if (state.canEditItems && item.card_kind !== 'irregular' && !item.code.startsWith('IY-IR-')) {
         const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'quiet item-edit-button'; edit.textContent = '編集';
-        edit.setAttribute('aria-label', item.code + ' ' + item.name + ' の物品情報を編集'); edit.onclick = () => void openItemEditor(item.code); li.append(edit);
+        edit.setAttribute('aria-label', item.code + ' ' + item.name + ' の物品情報を編集'); edit.onclick = () => void openItemEditor(item.code); actions.append(edit);
       }
+      if (state.canRemoveItems) {
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'quiet item-remove-button'; remove.textContent = '削除';
+        remove.setAttribute('aria-label', item.code + ' ' + item.name + ' を削除'); remove.onclick = () => void openItemRemoval(item.code); actions.append(remove);
+      }
+      if (actions.children.length) li.append(actions);
       list.append(li);
     }
     details.append(summary, list);
@@ -531,9 +569,7 @@ function renderOverview() {
     nodes.push(details);
   }
   if (!nodes.length) { const p = document.createElement('p'); p.className = 'info-empty'; p.textContent = o ? '該当する物品はありません。' : ''; nodes.push(p); }
-  // The shared message box must survive the rebuild when it sits beside a row of the list.
-  const box = $('message'); if (box && $('info-groups').contains(box)) $('info-view').insertBefore(box, $('info-groups'));
-  $('info-groups').replaceChildren(...nodes);
+  rebuildList($('info-groups'), nodes);
 }
 function csvCell(value) { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`; return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; }
 function downloadOverviewCSV() {
@@ -546,11 +582,12 @@ function downloadOverviewCSV() {
 }
 
 async function loadQR() { if (window.jsQR) return; if (!state.qrLoad) state.qrLoad = new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = '/rental/vendor/jsQR.js'; script.onload = resolve; script.onerror = () => { state.qrLoad = null; reject(new Error('QR読取を準備できません。コード入力を使ってください。')); }; document.head.append(script); }); await state.qrLoad; }
-async function startCamera(mode) {
+async function startCamera(mode, again = false) {
   if (mode === 'photo' && !registrationMode()) return;
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { message('この画面ではカメラを使えません。コード入力を使ってください。', true); return; }
   if (mode === 'photo' && !state.draft) { message('物品を読み取ってから撮影してください。', true); return; }
   stopNFC();
+  if (!again) state.scanDone = null;
   try {
     if (!state.stream) { state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); $('camera').srcObject = state.stream; await $('camera').play(); }
     state.cameraMode = mode;
@@ -561,14 +598,17 @@ async function startCamera(mode) {
 }
 function stopCamera() { clearTimeout(state.scanTimer); state.stream?.getTracks().forEach((t) => t.stop()); state.stream = null; state.cameraMode = null; $('camera').srcObject = null; setCameraDisplay(); }
 function setCameraDisplay() {
-  const checking = state.config.mode === 'check'; const readOnly = !registrationMode(); const open = !!state.stream; const photo = !readOnly && state.cameraMode === 'photo'; $('camera-panel').hidden = !open; $('stop-camera').hidden = !open; $('capture-actions').hidden = readOnly || !open || !photo || !state.draft; $('scan-frame').hidden = photo || (!checking && !!state.draft);
+  const checking = state.config.mode === 'check'; const readOnly = !registrationMode(); const open = !!state.stream; const photo = !readOnly && state.cameraMode === 'photo'; $('camera-panel').hidden = !open; $('stop-camera').hidden = !open; $('capture-actions').hidden = readOnly || !open || !photo || !state.draft; $('scan-frame').hidden = photo || (!checking && !!state.draft); $('completion-next').hidden = open;
   $('capture-photo').disabled = lockedDraft() || (state.draft?.photos.length || 0) >= 5; $('capture-and-next').disabled = lockedDraft() || (state.config.mode === 'borrow' && !state.config.photoSkip && !state.draft?.photos.length); $('capture-and-next').textContent = (state.draft?.photos.length || 0) >= 5 ? '登録・次へ' : state.config.mode === 'borrow' ? '撮って登録・次へ' : '撮って返却・次へ';
-  $('camera-label').textContent = photo ? '全体・付属品・傷を写してください' : checking ? '別のQRを写すと、その物品のチェックに切り替わります' : state.draft ? 'この物品を登録すると、次のQRを読み取れます' : '次のQRを写してください';
+  $('camera-label').textContent = photo ? '全体・付属品・傷を写してください' : checking ? '別のQRを写すと、その物品のチェックに切り替わります' : state.draft ? 'この物品を登録すると、次のQRを読み取れます' : `${state.scanDone?.text || ''}次のQRを写してください`;
 }
 async function scanLoop() {
   if (!state.stream) return; try { const video = $('camera'); if (state.cameraMode === 'scan' && (!state.draft || state.config.mode === 'check') && !lockedDraft() && video.readyState >= 2 && !document.hidden) {
     let raw; if (state.detector) { const codes = await state.detector.detect(video); raw = codes[0]?.rawValue; } else { const canvas = document.createElement('canvas'); const scale = Math.min(1, 640 / video.videoWidth); canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale); const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(video, 0, 0, canvas.width, canvas.height); const image = ctx.getImageData(0, 0, canvas.width, canvas.height); raw = window.jsQR?.(image.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' })?.data; }
-    if (raw && codeFromInput(raw)) await openItem(raw);
+    // The label just finished is often still in front of the camera: it is read again only after another one, or after the
+    // button. One that could not be opened is tried again after a while, so its message can be read.
+    const code = raw && codeFromInput(raw);
+    if (code && (code !== state.scanDone?.code || Date.now() > state.scanDone.until)) { if (await openItem(code)) { state.scanDone = null; state.scanAgain = true; } else state.scanDone = { code, until: Date.now() + 4000 }; }
   } } catch {} state.scanTimer = setTimeout(scanLoop, 240);
 }
 function stopNFC() { state.nfcAbort?.abort(); state.nfcAbort = null; $('scan-nfc').textContent = 'NFCを連続で読む'; }
@@ -661,6 +701,8 @@ async function closeDraft() {
 const FLOW_STAGES = ['condition', 'photos', 'note', 'review'];
 const FLOW_TITLES = { details: '今回貸す物品を入力', condition: '破損の有無を確認', photos: '現状の写真を追加', note: 'メモを入力', review: '内容を確認して登録' };
 function flowStages(d) { return state.config.mode === 'borrow' && d.item.card_kind === 'irregular' ? ['details', ...FLOW_STAGES] : FLOW_STAGES; }
+/** Photos and a memo are optional and nothing is entered: the confirmation can follow the condition at once. */
+function canSkipToReview(d, stage) { return stage === 'condition' && d.item.photo_required === false && !d.photos.length && !d.note?.trim() && !(d.damageSelected && d.condition !== 'normal'); }
 function displayItem(d) {
   const info = state.config.mode === 'borrow' ? d.irregular : d.item.current_loan?.irregular;
   return d.item.card_kind === 'irregular' && info?.name ? `${info.name}（${info.quantity || '?'}${info.unit || ''}）` : d.item.name;
@@ -762,6 +804,7 @@ function renderWorkflow() {
   for (const b of document.querySelectorAll('[data-damage]')) { const selected = d.damageSelected && b.dataset.damage === d.condition; b.setAttribute('aria-pressed', String(selected)); b.classList.toggle('selected', selected); b.disabled = lockedDraft(); }
   $('workflow-back').hidden = step === 0; $('workflow-back').disabled = lockedDraft(); $('workflow-next').disabled = lockedDraft();
   $('workflow-next').textContent = stage === 'review' ? `${action}を登録する` : stage === 'photos' && !d.item.photo_required ? '次へ（写真は任意）' : stage === 'note' && d.condition !== 'damage' ? '確認画面へ（メモは任意）' : '次へ';
+  $('workflow-skip').hidden = !canSkipToReview(d, stage); $('workflow-skip').disabled = lockedDraft();
   $('borrower-row').hidden = state.config.mode !== 'borrow' || stage !== 'review';
   valuesList($('workflow-review-values'), [['物品', `${displayItem(d)} ／ ${d.item.code}`], ...(d.item.card_kind === 'irregular' ? [['区分・借用元', [state.config.mode === 'borrow' ? d.irregular?.item_scope : d.item.item_scope, state.config.mode === 'borrow' ? d.irregular?.item_owner : d.item.item_owner].filter(Boolean).join(' ／ ')]] : []), ['処理', action], ['破損', d.condition === 'damage' ? 'あり' : 'なし'], ['写真', `${d.photos.length}枚`], ['メモ', d.note || 'なし']]);
 }
@@ -776,7 +819,13 @@ async function flowMove(direction) {
     if (stage === 'note' && d.condition === 'damage' && !$('note').value.trim()) { message('破損の場所と内容をメモに書いてください。', true, $('workflow-navigation')); $('note').focus(); return; }
     if (stage === 'review') { await commitItem(); return; }
   }
-  const next = { ...d, stage: stages[Math.max(0, stages.indexOf(stage) + direction)], note: $('note').value };
+  await saveStep({ ...d, stage: stages[Math.max(0, stages.indexOf(stage) + direction)], note: $('note').value });
+}
+async function flowSkip() {
+  const d = state.draft; if (!d || lockedDraft() || !canSkipToReview(d, d.stage || flowStages(d)[0])) return;
+  await saveStep({ ...d, condition: 'normal', damageSelected: true, stage: 'review' });
+}
+async function saveStep(next) {
   state.opening = true; renderWorkflow();
   try { await dbPut('settings', next, staffKey('draft')); state.draft = next; message(''); if (state.stream) stopCamera(); }
   catch (error) { state.localDraftUnsaved = true; message(localSaveMessage(error), true, $('workflow-navigation')); }
@@ -799,9 +848,9 @@ function installWorkflow() {
   $('workflow-photos').append($('photo-block'));
   $('workflow-note').append(document.querySelector('.note-label'), $('note'));
   $('workflow-review').append($('borrower-row'));
-  for (const selector of ['.identify', '.batch', '.queue-panel', '#info-view', '.label-panel', '#camera-panel', '#operation-choice', '#inspection-panel']) document.querySelector(selector).setAttribute('data-feedback', '');
-  document.addEventListener('click', (event) => { const button = event.target.closest('button'); if (button) { state.feedbackAnchor = button.closest('[data-feedback]') || button.parentElement; message(''); } }, true);
-  $('workflow-next').onclick = () => flowMove(1); $('workflow-back').onclick = () => flowMove(-1);
+  for (const selector of ['.identify', '.batch', '.queue-head', '#info-view', '.label-panel', '#camera-panel', '#operation-choice', '#inspection-panel']) document.querySelector(selector).setAttribute('data-feedback', '');
+  document.addEventListener('click', (event) => { const button = event.target.closest('button'); if (button) { state.feedbackAnchor = button.closest('[data-feedback]') || button.parentElement; state.removedItem = null; message(''); } }, true);
+  $('workflow-next').onclick = () => flowMove(1); $('workflow-back').onclick = () => flowMove(-1); $('workflow-skip').onclick = flowSkip;
   document.querySelectorAll('[data-damage]').forEach((b) => b.onclick = async () => {
     if (!state.draft || lockedDraft()) return;
     const prior = state.draft, next = { ...prior, condition: b.dataset.damage, damageSelected: true };
@@ -840,10 +889,10 @@ async function init() {
   let filterTimer; $('info-filter').oninput = () => { clearTimeout(filterTimer); filterTimer = setTimeout(renderOverview, 150); };
   $('new-batch').onclick = async () => { if (draftHasContent() || lockedDraft()) { message('入力中の物品を登録または閉じてから、団体を切り替えてください。', true); return; } if (state.draft) await closeDraft(); state.config.borrower = ''; state.config.borrowerSource = ''; state.config.plannedFor = ''; $('borrower').value = ''; await saveConfig(); renderBatch(); $('borrower').focus(); };
   $('edit-batch').onclick = () => { compactBatch(false); document.querySelector('.batch').scrollIntoView({ block: 'start' }); };
-  $('skip-item').onclick = closeDraft; $('queue-item').onclick = () => commitItem(); $('return-normal').onclick = () => commitItem('normal');
+  $('skip-item').onclick = async () => { const item = state.draft?.item; await closeDraft(); if (item && !state.draft && state.scanAgain) readNext(item, '閉じました'); }; $('queue-item').onclick = () => commitItem(); $('return-normal').onclick = () => commitItem('normal');
   $('check-next').onclick = closeDraft; $('check-refresh').onclick = () => { if (state.config.mode === 'check' && state.draft) void openItem(state.draft.item.code, true); };
   $('file-photo').onclick = () => { if (!lockedDraft()) { stopCamera(); $('photo-input').click(); } }; $('photo-input').onchange = async (e) => { await addPhotos([...e.target.files]); e.target.value = ''; };
-  $('open-photo-camera').onclick = () => startCamera('photo'); $('scan-qr').onclick = () => startCamera('scan'); $('stop-camera').onclick = stopCamera; $('capture-photo').onclick = () => takePhoto(); $('capture-and-next').onclick = () => takePhoto(true);
+  $('open-photo-camera').onclick = () => startCamera('photo'); $('scan-qr').onclick = () => startCamera('scan'); $('stop-camera').onclick = () => { state.scanAgain = false; stopCamera(); }; $('capture-photo').onclick = () => takePhoto(); $('capture-and-next').onclick = () => takePhoto(true);
   $('scan-nfc').hidden = !('NDEFReader' in window); $('scan-nfc').onclick = startNFC;
   // PC reader: offered on PCs (mouse or touchpad, no Web NFC). 物品読取 opens this screen with ?reader=1, which is removed from the address.
   const params = new URLSearchParams(location.search);
@@ -865,8 +914,8 @@ async function init() {
   $('resend').onclick = async () => {
     let count = 0;
     try { for (const op of state.queue) if (!op.acknowledged && op.status === 'error') { const next = {...op, status:'pending', error:''}; await dbPut('operations', next); Object.assign(op,next); count++; }
-      renderQueue(); state.pollDelay = 5000; message(count ? `再送を開始しました（${count}件）。` : '再送する未送信の登録はありません。', false, document.querySelector('.queue-panel')); void processQueue(); void pollReceipts();
-    } catch { message('端末への保存に失敗しました。未送信処理を保持しています。', true, document.querySelector('.queue-panel')); }
+      renderQueue(); state.pollDelay = 5000; message(count ? `再送を開始しました（${count}件）。` : '再送する未送信の登録はありません。', false, document.querySelector('.queue-head')); void processQueue(); void pollReceipts();
+    } catch { message('端末への保存に失敗しました。未送信処理を保持しています。', true, document.querySelector('.queue-head')); }
   };
   window.addEventListener('online', async () => { connection(); if (!state.staff) return; for (const op of state.queue) if (!op.acknowledged && op.status === 'error') { op.status = 'pending'; op.error = ''; await dbPut('operations', op); } void processQueue(); schedulePoll(); }); window.addEventListener('offline', connection);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { void refreshUntouchedItem(); void processQueue(); schedulePoll(); } else { clearTimeout(state.pollTimer); stopNFC(); stopCamera(); if (state.reader) state.reader.readGeneration = (state.reader.readGeneration || 0) + 1; state.reader?.abort?.abort(); } });
@@ -908,12 +957,12 @@ async function openItemEditor(code) {
     if (result.item.card_kind === 'irregular') { message('イレギュラーカードの品名・数量は、貸出時の入力画面で設定してください。', true); return; }
     const item = result.item;
     const original = {name:item.name, item_scope:item.item_scope || null, item_owner:item.item_owner || ''};
-    state.itemEdit = {item, generation:result.ledger_generation, original, pending:null};
+    state.itemEdit = {item, generation:result.ledger_generation, original, pending:null, anchor:state.feedbackAnchor};
     $('edit-item-name').value = original.name; $('edit-item-scope').value = original.item_scope || ''; $('edit-item-owner').value = original.item_owner;
     $('item-edit-code').textContent = item.code;
     $('item-edit-current').hidden = true; $('item-edit-compare').hidden = true;
     renderItemEditHistory(result.history); itemEditorStatus('');
-    $('item-edit-save').disabled = false;
+    $('item-edit-save').disabled = false; $('item-edit-remove').hidden = !state.canRemoveItems;
     stopCamera(); stopNFC(); $('item-editor').showModal(); $('edit-item-name').focus();
   } catch (error) { message(error.message, true); }
   finally { state.itemEditLoading = false; }
@@ -976,10 +1025,111 @@ function initItemEditor() {
   $('item-editor').addEventListener('cancel', event => { event.preventDefault(); closeItemEditor(); });
   $('item-edit-compare').onclick = () => void compareItemEditor();
   $('edit-current-item').onclick = () => { if (state.draft) void openItemEditor(state.draft.item.code); };
+  $('item-edit-remove').onclick = () => {
+    const edit = state.itemEdit; if (!edit) return;
+    closeItemEditor(); if (state.itemEdit) return;
+    state.feedbackAnchor = edit.anchor; void openItemRemoval(edit.item.code);
+  };
   window.addEventListener('beforeunload', event => { if (itemEditorDirty() || state.itemEditBusy) { event.preventDefault(); event.returnValue = ''; } });
 }
 
 initItemEditor();
+
+// ---- removing one item from the ledger (server: item-removal.ts). Its records stay, and it can be put back here.
+function removalStatus(text, error = false) {
+  $('removal-status').textContent = text;
+  $('removal-status').classList.toggle('error', error);
+  $('removal-status').setAttribute('role', error ? 'alert' : 'status');
+}
+function renderRemoval() {
+  const r = state.removal; if (!r) return;
+  const { item } = r; const out = loaned(item) || !!item.current_loan;
+  $('removal-item').textContent = `${shortNumber(item.code) ? `No.${shortNumber(item.code)}　` : ''}${item.code}　${item.name}`;
+  valuesList($('removal-values'), [['現在の状態', STATUS_LABELS[item.status] || item.status], ...(item.current_loan?.borrower ? [['借用団体', item.current_loan.borrower]] : []), ...(item.planned_state === 'pending' && item.planned_borrower_name ? [['予定貸出先', item.planned_borrower_name]] : [])]);
+  // The server refuses these too; saying so before the press saves one.
+  r.refused = out ? '貸出中の物品は削除できません。返却を登録してから削除してください。' : item.status === 'review' ? '要確認の物品は削除できません。「登録を訂正・取消」で要確認を解除してから削除してください。' : '';
+  $('removal-submit').hidden = !!r.refused || r.blocked; $('removal-reload').hidden = !r.blocked;
+  for (const id of ['removal-submit', 'removal-reload', 'removal-cancel']) $(id).disabled = !!state.removalBusy;
+}
+async function openItemRemoval(code) {
+  if (!state.canRemoveItems || state.removalBusy) return;
+  if (state.queue.some((op) => op.meta.item_code === code && !op.acknowledged && op.status !== 'archived_conflict')) { message('この物品に未送信の登録があります。「今回の処理」で受付が済んでから削除してください。', true); return; }
+  if (state.draft?.item.code === code && (lockedDraft() || draftHasContent())) { message('この物品の貸出・返却を入力中です。登録するか「この物品を閉じる」を押してから削除してください。', true); return; }
+  state.removalBusy = true;
+  try {
+    const result = await request(`/api/items/${encodeURIComponent(code)}/metadata`);
+    state.removal = { item: result.item, generation: result.ledger_generation, blocked: false, body: null, anchor: state.feedbackAnchor };
+    state.removalBusy = false; stopCamera(); stopNFC(); renderRemoval(); removalStatus(state.removal.refused, !!state.removal.refused);
+    $('item-removal').showModal(); $('removal-cancel').focus();
+  } catch (error) { message(error.message, true); }
+  finally { state.removalBusy = false; renderRemoval(); }
+}
+async function reloadRemoval() {
+  const r = state.removal; if (!r || state.removalBusy) return;
+  state.removalBusy = true; renderRemoval();
+  try {
+    const result = await request(`/api/items/${encodeURIComponent(r.item.code)}/metadata`);
+    Object.assign(r, { item: result.item, generation: result.ledger_generation, blocked: false, body: null });
+    renderRemoval(); removalStatus(r.refused || '最新の情報を再読み込みしました。', !!r.refused);
+  } catch (error) { removalStatus(error.message, true); }
+  finally { state.removalBusy = false; renderRemoval(); }
+}
+const sendItemChange = (code, change, body) => request(`/api/items/${encodeURIComponent(code)}/${change}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function submitRemoval() {
+  const r = state.removal; if (!r || state.removalBusy || r.blocked || r.refused) return;
+  // The same request goes again after a lost answer, so one press never becomes two changes.
+  r.body ||= { operation_id: uuid(), expected_version: r.item.version, ledger_generation: r.generation };
+  state.removalBusy = true; renderRemoval(); removalStatus('削除中…');
+  let result;
+  try { result = await sendItemChange(r.item.code, 'removal', r.body); }
+  catch (error) { removalStatus(error.message, true); if (error.status === 409) r.blocked = true; return; }
+  finally { state.removalBusy = false; renderRemoval(); }
+  $('item-removal').close(); state.removal = null;
+  if (state.draft?.item.code === r.item.code) { state.draft = null; try { await dbPut('settings', null, staffKey('draft')); } catch { /* the server refuses the item from now on */ } renderDraft(); }
+  const row = state.overview?.items?.find((i) => i.code === r.item.code); state.removedItem = row ? { ...row, removed: true } : null;
+  await refreshItems();
+  message(`${itemLabel(r.item)} ${r.item.name} を削除しました。`, false, r.anchor, { label: '元に戻す', run: () => void restoreItem(result.item, result.ledger_generation) });
+  $('message').tabIndex = -1; $('message').focus({ preventScroll: true });
+}
+/** Every list that shows items, after one was removed or put back here. */
+async function refreshItems() {
+  if (state.view === 'info' || state.overview) await loadOverview(true);
+  if ($('removed-items').open) await loadRemovedItems();
+}
+async function restoreItem(item, generation, body = { operation_id: uuid(), expected_version: item.version, ledger_generation: generation }) {
+  if (state.removalBusy) return;
+  const anchor = state.feedbackAnchor; state.removalBusy = true;
+  message('元に戻しています…', false, anchor);
+  try {
+    await sendItemChange(item.code, 'restore', body);
+    await refreshItems();
+    message(`${itemLabel(item)} ${item.name} を元に戻しました。`, false, anchor);
+  } catch (error) { message(error.message, true, anchor, error.status ? null : { label: '元に戻す', run: () => void restoreItem(item, generation, body) }); }
+  finally { state.removalBusy = false; }
+}
+async function loadRemovedItems() {
+  if (!state.canRemoveItems) return;
+  try {
+    const result = await request('/api/removed-items');
+    $('removed-list').replaceChildren(...result.items.map((item) => {
+      const li = document.createElement('li'), body = document.createElement('div'), title = document.createElement('div'), detail = document.createElement('div'), button = document.createElement('button');
+      title.className = 'item-name'; title.textContent = `${shortNumber(item.code) ? `No.${shortNumber(item.code)}　` : ''}${item.name}`;
+      detail.className = 'details'; detail.textContent = [item.code, item.item_scope, item.item_owner, `削除 ${formatTime(item.removed_at)} ${item.removed_by}`].filter(Boolean).join(' ／ ');
+      button.type = 'button'; button.textContent = '元に戻す'; button.setAttribute('aria-label', `${item.code} ${item.name} を元に戻す`); button.onclick = () => void restoreItem(item, result.ledger_generation);
+      body.append(title, detail); li.append(body, button); return li;
+    }));
+    if (!result.items.length) $('removed-list').textContent = '削除した物品はありません。';
+  } catch (error) { message(error.message, true, $('removed-items')); }
+}
+function initItemRemoval() {
+  const close = () => { if (state.removalBusy) return; $('item-removal').close(); state.removal = null; };
+  $('removal-cancel').onclick = close;
+  $('item-removal').addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  $('removal-submit').onclick = () => void submitRemoval(); $('removal-reload').onclick = () => void reloadRemoval();
+  $('removed-items').addEventListener('toggle', () => { if ($('removed-items').open) void loadRemovedItems(); });
+}
+
+initItemRemoval();
 
 // ---- corrections of registrations made by mistake (server: corrections.ts). Nothing is deleted:
 // a cancelled registration stays in the history with a mark, and every correction names who made it.
@@ -997,10 +1147,14 @@ function correctionItemState(item) {
   const borrower = loaned(item) ? item.current_loan?.borrower : '';
   return `現在：${STATUS_LABELS[item.status] || item.status}${borrower ? ` ／ ${borrower}` : ''}`;
 }
-function correctionStatus(text, error = false) {
+/** `kind` puts the text (and the reload button) under the pressed button of that block; without it, at the top. */
+function correctionStatus(text, error = false, kind = '') {
+  const box = $('correction-feedback');
+  if (kind) $(`correction-${kind}`).append(box); else $('correction-note').after(box);
   $('correction-status').textContent = text;
   $('correction-status').classList.toggle('error', error);
   $('correction-status').setAttribute('role', error ? 'alert' : 'status');
+  if (text) box.scrollIntoView({ block: 'nearest' });
 }
 function correctionUnsent(code) { return state.queue.some((op) => op.meta.item_code === code && !op.acknowledged && op.status !== 'archived_conflict'); }
 function renderCorrection() {
@@ -1062,7 +1216,7 @@ async function reloadCorrection() {
   try {
     c.data = await request(`/api/items/${encodeURIComponent(c.code)}/corrections`); c.blocked = false; c.pending = null;
     $('correction-reload').hidden = true; correctionStatus('最新の情報を再読み込みしました。');
-  } catch (error) { correctionStatus(error.message, true); }
+  } catch (error) { correctionStatus(error.message, true, c.failedKind); }
   finally { state.correctionBusy = false; renderCorrection(); }
 }
 async function submitCorrection(kind) {
@@ -1070,17 +1224,17 @@ async function submitCorrection(kind) {
   const allowed = c.data.allowed;
   const target = kind === 'void' ? allowed.void : kind === 'borrower' ? allowed.borrower : null;
   if ((kind === 'release' && !allowed.release) || (kind !== 'release' && !target)) return;
-  if (!navigator.onLine) { correctionStatus('通信がないため訂正できません。接続後にもう一度押してください。', true); return; }
-  if (correctionUnsent(c.code)) { correctionStatus('この物品に未送信の登録があります。「今回の処理」で受付が済んでから訂正してください。', true); return; }
+  if (!navigator.onLine) { correctionStatus('通信がないため訂正できません。接続後にもう一度押してください。', true, kind); return; }
+  if (correctionUnsent(c.code)) { correctionStatus('この物品に未送信の登録があります。「今回の処理」で受付が済んでから訂正してください。', true, kind); return; }
   const reasonInput = $(kind === 'void' ? 'correction-void-reason' : kind === 'borrower' ? 'correction-borrower-reason' : 'correction-release-reason');
   const reason = reasonInput.value.trim();
-  if (kind !== 'borrower' && !reason) { correctionStatus(kind === 'void' ? '取り消す理由を入力してください。' : '確認した内容を入力してください。', true); reasonInput.focus(); return; }
+  if (kind !== 'borrower' && !reason) { correctionStatus(kind === 'void' ? '取り消す理由を入力してください。' : '確認した内容を入力してください。', true, kind); reasonInput.focus(); return; }
   const body = { kind, reason, expected_version: c.data.item.version, ledger_generation: c.data.ledger_generation };
   if (target) body.target_operation_id = target.operation_id;
   if (kind === 'borrower') {
     const name = $('correction-borrower-name').value.trim();
-    if (!name || !state.borrowers.includes(name)) { correctionStatus(name ? '登録済みの貸出先から選んでください。候補が出ないときは通信を確認してください。' : '正しい貸出先を選んでください。', true); $('correction-borrower-name').focus(); return; }
-    if (name === target.borrower) { correctionStatus('今の貸出先と同じです。正しい貸出先を選んでください。', true); return; }
+    if (!name || !state.borrowers.includes(name)) { correctionStatus(name ? '登録済みの貸出先から選んでください。候補が出ないときは通信を確認してください。' : '正しい貸出先を選んでください。', true, kind); $('correction-borrower-name').focus(); return; }
+    if (name === target.borrower) { correctionStatus('今の貸出先と同じです。正しい貸出先を選んでください。', true, kind); return; }
     body.borrower = name;
   }
   const question = kind === 'void' ? `${correctionOperationText(target)}\n\nこの登録を取り消しますか？` : kind === 'borrower' ? `貸出先を「${target.borrower || '団体未記録'}」から「${body.borrower}」に訂正しますか？` : 'この物品を「貸出可能」に戻しますか？';
@@ -1088,7 +1242,7 @@ async function submitCorrection(kind) {
   // A lost answer is resent with the same correction number; changing any input makes a new one.
   const signature = JSON.stringify(body);
   if (c.pending?.signature !== signature) c.pending = { signature, body: { ...body, correction_id: uuid() } };
-  state.correctionBusy = true; correctionStatus('保存中…'); renderCorrection();
+  state.correctionBusy = true; correctionStatus('保存中…', false, kind); renderCorrection();
   try {
     const result = await request(`/api/items/${encodeURIComponent(c.code)}/corrections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c.pending.body) });
     c.data = result; c.pending = null; c.changed = true;
@@ -1097,7 +1251,7 @@ async function submitCorrection(kind) {
     correctionStatus(result.changed || result.replayed ? `${CORRECTION_KIND_TEXT[kind]}を保存しました。${correctionItemState(result.item)}` : '変更はありません。');
     if (state.overview) void loadOverview();
   } catch (error) {
-    correctionStatus(error.message, true);
+    correctionStatus(error.message, true, kind); c.failedKind = kind;
     if (error.status === 409) { c.blocked = true; $('correction-reload').hidden = false; }
   } finally { state.correctionBusy = false; renderCorrection(); }
 }

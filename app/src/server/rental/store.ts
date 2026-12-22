@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkPhoto, type CheckedPhoto } from './image-probe.js';
 import { BORROWER_ID_RE, borrowerName, canonical, itemCode, MAX_PHOTOS, MIN_BORROW_PHOTOS, operationUuid, RentalError, textField, utcNow, validateMetadata, type IrregularDetails } from './validate.js';
+import { removals } from './item-removal.js';
 import { openWal } from '../sqlite-wal.js';
 
 // The rental ledger. A TypeScript port of reference/rental-python/server/store.py that opens the same
@@ -358,13 +359,20 @@ export class RentalStore {
       c,
     );
     if (!row) throw new RentalError(404, 'この個体コードは未登録です。', 'not_found');
-    if (row.archived_at != null) throw new RentalError(410, 'この物品はリセット前の台帳に保管されています。現在のラベルを確認してください。', 'archived_item');
+    if (row.archived_at != null) throw this.outOfLedger(c);
     const current = row.current_loan ? (JSON.parse(String(row.current_loan)) as Row) : null;
     const details = row.card_kind === 'irregular' ? (current?.irregular as IrregularDetails | undefined) : undefined;
     const publicRow: Row = { ...row, ...(details ? { name: details.name, item_scope: details.item_scope, item_owner: details.item_owner, photo_required: details.item_scope === '学外' ? 1 : 0 } : {}) };
     delete publicRow.archived_at;
     if (row.card_kind !== 'irregular') delete publicRow.card_kind;
     return { ...publicRow, photo_required: publicRow.photo_required == null ? null : publicRow.photo_required === 1, current_loan: row.current_loan ? JSON.parse(String(row.current_loan)) : null };
+  }
+
+  /** An archived item was removed on its own (item-removal.ts) or put away by a reset of the whole ledger. */
+  private outOfLedger(code: string): RentalError {
+    return removals(this).has(code)
+      ? new RentalError(410, 'この物品は削除されています。使うときは、物品を登録する権限のある人が「情報」の「削除した物品」から元に戻してください。', 'archived_item')
+      : new RentalError(410, 'この物品はリセット前の台帳に保管されています。現在のラベルを確認してください。', 'archived_item');
   }
 
   /** Read-only snapshot for a venue check. Plans and past loans never count as current loans. */
@@ -463,7 +471,7 @@ export class RentalStore {
 
   issuance(code: unknown): { code: string; name: string; url: string } {
     const c = itemCode(code);
-    if (this.get('SELECT archived_at FROM items WHERE code=?', c)?.archived_at != null) throw new RentalError(410, 'このNo.はリセット前の台帳に保管されています。', 'archived_item');
+    if (this.get('SELECT archived_at FROM items WHERE code=?', c)?.archived_at != null) throw this.outOfLedger(c);
     const row = this.get('SELECT code,name,url FROM issuance WHERE code=?', c);
     if (!row) throw new RentalError(404, 'この個体コードのラベル URL は未発行です。', 'not_found');
     return { code: String(row.code), name: String(row.name), url: String(row.url) };
@@ -605,7 +613,7 @@ export class RentalStore {
       }
       const row = this.get('SELECT * FROM items WHERE code=?', meta.item_code);
       if (meta.condition === 'damage' && !meta.note) throw new RentalError(400, '破損がある場合は、場所と内容をメモに書いてください。', 'note_required');
-      if (row?.archived_at != null) throw new RentalError(410, 'この物品はリセット前の台帳に保管されています。', 'archived_item');
+      if (row?.archived_at != null) throw this.outOfLedger(meta.item_code);
       if (!row) throw new RentalError(404, 'この個体コードは未登録です。', 'not_found');
       // An irregular card lends whatever is entered at the loan; the return and checks follow that loan.
       const isIrregular = row.card_kind === 'irregular';

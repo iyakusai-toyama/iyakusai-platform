@@ -7,7 +7,7 @@ const TABLES=['items','issuance','borrowers','preassignment_events','item_metada
 // go with the cards: they are archived with the ledger and removed here. Counted supplies are not touched.
 const CARD_SUPPLY_TABLES=[['supply_attachments_card','supply_attachments'],['supply_attachment_checks_card','supply_attachment_checks']] as const;
 type Row=Record<string,unknown>;
-const hasTable=(store:RentalStore,name:string)=>!!store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
+export const hasTable=(store:RentalStore,name:string)=>!!store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
 export function numberingState(store:RentalStore) {
   const tables:Record<string,Row[]>={};
   for(const name of TABLES) if(hasTable(store,name))

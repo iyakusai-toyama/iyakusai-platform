@@ -18,6 +18,9 @@
 .notice.error { border-left-color: var(--red); background: #fdecee; }
 .notice.warn { border-left-color: var(--amber); background: #fff0cf; color: var(--ink); }
 .notice[hidden] { display: none; }
+/* Beside a pressed button it stands in a row, a card or a form: always on a line of its own. */
+.supplies .notice { flex: 1 1 100%; min-width: 0; scroll-margin-block: 16px; }
+.supplies .notice > button { display: block; margin-top: 10px; }
 
 .login-panel { background: #fff; border: 1px solid var(--line); padding: 20px; margin-top: 16px; }
 .button-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--navy); font-weight: 700; text-decoration: none; }
@@ -37,6 +40,8 @@
 .supplies button.primary { background: var(--navy); color: #fff; }
 .supplies button.secondary { background: #edf2f7; border-color: #7a8d9f; color: var(--ink); }
 .supplies button.quiet { border-color: #7a8d9f; color: var(--ink); }
+.supplies button.remove-button { color: var(--red); }
+.supplies button.danger { background: var(--red); border-color: var(--red); color: #fff; }
 .supplies button.small-button { min-height: 44px; padding: 8px 12px; font-size: 14px; }
 .supplies button.full { width: 100%; }
 .supplies button[aria-expanded=true] { background: #e7f0fc; }
@@ -75,6 +80,7 @@
 
 .item-list { display: grid; gap: 12px; }
 .item-card { background: #fff; border: 1px solid var(--line); padding: 14px; border-radius: 8px; }
+.removed-slot:not(:has(> .notice:not([hidden]))) { display: none; }
 .item-head h3, .item-head h4 { margin: 0; }
 .item-head p { margin: 2px 0 0; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 10px 0 0; }
