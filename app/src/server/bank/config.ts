@@ -15,8 +15,9 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 //     "scopes": ["private:account", "private:virtual-account"], "tokenKeyFile": "<file holding a random key>" }
 //
 // - The bank's addresses are fixed here per environment, never read from the file: editing the file cannot send the
-//   client secret or a token anywhere else. Only "sunabar" (the bank's test site, imaginary money) is accepted for now;
-//   the production API has another path and is not tried yet.
+//   client secret or a token anywhere else. "sunabar" (the public test site) and "development" (the bank's 開発環境
+//   for contracted clients, where the 接続試験 is done) are accepted, both with imaginary money. "production" is refused
+//   until the 接続試験 has passed.
 // - Only read scopes are accepted (BANK_SCOPES). A transfer scope in the file is refused, not ignored.
 // - The client secret and the token key are files readable by their owner only (600), never logged or copied. The
 //   tokens themselves are written encrypted with the token key in the data folder (vault.ts), which the backup leaves out.
@@ -44,12 +45,21 @@ export interface BankEndpoints {
 
 /** The environments bank.json may name (the demo's mock bank has its own addresses, demo-extras/bank.ts). */
 type OperatedEnvironment = Exclude<BankEnvironment, 'demo'>;
-const HOSTS: Record<OperatedEnvironment, string> = { sunabar: 'https://api.sunabar.gmo-aozora.com' };
+/** Host and the prefix of the read APIs (オープンAPI仕様書 法人口座編 1.21.0; sunabar has no prefix). */
+const SITES: Record<OperatedEnvironment, { host: string; apiPrefix: string }> = {
+  sunabar: { host: 'https://api.sunabar.gmo-aozora.com', apiPrefix: '' },
+  development: { host: 'https://stg-api.gmo-aozora.com', apiPrefix: '/ganb/api' },
+};
+/**
+ * The least time between two requests. The bank allows a client id 1 request a second in its 開発環境, the token
+ * endpoint and every API counted together (the bank's notice, 2026-12-22); the margin covers the network's jitter.
+ */
+const REQUEST_GAP_MS: Record<OperatedEnvironment, number> = { sunabar: 0, development: 1_200 };
 
 /** The bank's addresses for an environment (fixed in code; see the note at the top). */
 export function bankEndpoints(environment: OperatedEnvironment, accountType: BankAccountType): BankEndpoints {
-  const host = HOSTS[environment];
-  return { authorize: `${host}/ganb/api/auth/v1/authorization`, token: `${host}/ganb/api/auth/v1/token`, api: `${host}/${accountType}/v1` };
+  const { host, apiPrefix } = SITES[environment];
+  return { authorize: `${host}/ganb/api/auth/v1/authorization`, token: `${host}/ganb/api/auth/v1/token`, api: `${host}${apiPrefix}/${accountType}/v1` };
 }
 
 export interface BankConfig {
@@ -65,6 +75,8 @@ export interface BankConfig {
   tokenFile: string;
   auditFile: string;
   endpoints: BankEndpoints;
+  /** Requests to the bank go one at a time with at least this gap; 0 = no pacing. */
+  requestGapMs: number;
 }
 
 function readSecretFile(file: unknown): string {
@@ -135,15 +147,15 @@ export function validateBankConfig(raw: unknown, dataDir: string, clientSecret: 
   const unknown = Object.keys(o).filter((k) => !KNOWN.has(k));
   if (unknown.length > 0) throw new ConfigError(`${BANK_CONFIG_FILE} に不明な項目があります: ${listedKeys(unknown)}`);
   if (o.version !== 1) throw new ConfigError(`${BANK_CONFIG_FILE} の version は 1 にしてください。`);
-  if (o.environment === 'production') throw new ConfigError('environment の production（本番の銀行）はまだ使えません。sunabar で確かめてから、本番の接続を別に作ります。');
-  if (o.environment !== 'sunabar') throw new ConfigError('environment は "sunabar" にしてください。');
+  if (o.environment === 'production') throw new ConfigError('environment の production（本番の銀行）はまだ使えません。銀行の開発環境（development）での接続試験に合格してから有効にします。');
+  if (o.environment !== 'sunabar' && o.environment !== 'development') throw new ConfigError('environment は "sunabar"（公開の試験用の銀行）か "development"（銀行の開発環境）にしてください。');
   const accountType = o.accountType ?? 'corporation';
   if (accountType !== 'corporation' && accountType !== 'personal') throw new ConfigError('accountType は "corporation"（法人）か "personal"（個人）にしてください。');
   if (typeof o.clientId !== 'string' || o.clientId.length < 4 || o.clientId.length > 200 || !PRINTABLE.test(o.clientId)) throw new ConfigError('clientId には銀行の画面に出たクライアントID をそのまま書いてください。');
   const clientAuth = o.clientAuth ?? 'basic';
   if (clientAuth !== 'basic' && clientAuth !== 'post') throw new ConfigError('clientAuth は "basic"（ベーシック認証）か "post"（クライアントシークレット認証）にしてください。');
   if (clientSecret.includes(':') && clientAuth === 'basic') throw new ConfigError('クライアントシークレットに「:」が含まれるときは clientAuth を "post" にしてください。');
-  const environment: OperatedEnvironment = 'sunabar';
+  const environment: OperatedEnvironment = o.environment;
   const dir = resolve(dataDir);
   return {
     environment,
@@ -157,6 +169,7 @@ export function validateBankConfig(raw: unknown, dataDir: string, clientSecret: 
     tokenFile: join(dir, BANK_TOKEN_FILE),
     auditFile: join(dir, BANK_AUDIT_FILE),
     endpoints: bankEndpoints(environment, accountType),
+    requestGapMs: REQUEST_GAP_MS[environment],
   };
 }
 

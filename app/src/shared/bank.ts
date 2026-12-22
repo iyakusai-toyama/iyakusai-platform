@@ -10,11 +10,16 @@ export type BankScope = (typeof BANK_SCOPES)[number];
 export const BANK_CALLBACK_PATH = '/bank/callback';
 
 /**
- * sunabar: the bank's test site (bank.json). demo: the mock bank of the demo with its full data (2026-12-16,
+ * sunabar: the bank's public test site (bank.json). development: the bank's 開発環境 for contracted clients, where the
+ * 接続試験 is done (bank.json, 2026-12-22). demo: the mock bank of the demo with its full data (2026-12-16,
  * server/demo-extras/bank.ts), never reached over the network and never chosen by bank.json.
  */
-export type BankEnvironment = 'sunabar' | 'demo';
-export const BANK_ENVIRONMENT_LABELS: Record<BankEnvironment, string> = { sunabar: 'sunabar（試験用の銀行・架空のお金）', demo: 'デモ（模擬の銀行。実際の銀行には接続しません）' };
+export type BankEnvironment = 'sunabar' | 'development' | 'demo';
+export const BANK_ENVIRONMENT_LABELS: Record<BankEnvironment, string> = {
+  sunabar: 'sunabar（試験用の銀行・架空のお金）',
+  development: 'GMOあおぞらネット銀行の開発環境（接続試験用・架空のお金）',
+  demo: 'デモ（模擬の銀行。実際の銀行には接続しません）',
+};
 
 /**
  * disconnected: no token held. connected: a token that can be used now. expired: the token passed its time and
