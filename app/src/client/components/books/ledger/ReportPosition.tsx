@@ -12,6 +12,7 @@ import { money, Num, ReportDayField } from './ReportParts';
 // The day starts at today within the year shown (or the year's last day for a year that is over).
 // 会計の確定 settles or withdraws an item of 移行・弥生 on its line (清算済にする・取り消す, P1-9, 2026-12-07); an item of
 // another feature says where it is settled. A line shows what became of its item since the day (清算済, 今の残り).
+// Since 2026-12-21 that is on 未収・未払 only (OpenItemsSection); 分析・レポート shows the same list read only.
 // Under 未収, 請求管理's invoices not paid yet (2026-12-20, 記帳テスト K7), apart from 未収 and 貸借対照表.
 
 /** The words of the balance sheet's lines, said where the figures are (no 借方・貸方). */
@@ -221,7 +222,26 @@ function OpenInvoicesTable({ invoices, onOpen }: { invoices: OpenInvoices; onOpe
   );
 }
 
-export function ReportOpenItems({ year, canEdit = false, onChanged, onOpenInvoice }: { year: number; canEdit?: boolean; onChanged?: () => void; onOpenInvoice?: (invoiceId: string) => void }) {
+/**
+ * The list of 未収・未払 on a day. 未収・未払 (OpenItemsSection, 2026-12-21) shows it with 清算済にする・取り消す on each
+ * line for 会計の確定 (`canEdit`), 未払 first; 分析・レポート shows it read only (the chair: a screen of figures changes no
+ * record), with one line to 未収・未払 instead (`toSettle`: a link for 会計の確定, where it is done for the others).
+ */
+export function ReportOpenItems({
+  year,
+  canEdit = false,
+  onChanged,
+  onOpenInvoice,
+  payableFirst = false,
+  toSettle,
+}: {
+  year: number;
+  canEdit?: boolean;
+  onChanged?: () => void;
+  onOpenInvoice?: (invoiceId: string) => void;
+  payableFirst?: boolean;
+  toSettle?: { canEdit: boolean; onOpen?: () => void };
+}) {
   const [date, setDate] = useState<string | null>(null);
   const [acting, setActing] = useState<Acting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -286,12 +306,14 @@ export function ReportOpenItems({ year, canEdit = false, onChanged, onOpenInvoic
           {notice}
         </p>
       )}
+      {o && toSettle && <ToSettleLine {...toSettle} />}
       {o && (
         <>
-          <Words kinds={['receivable', 'payable']} />
+          <Words kinds={payableFirst ? ['payable', 'receivable'] : ['receivable', 'payable']} />
+          {payableFirst && <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} actions={actions} />}
           <OpenTable kind="receivable" rows={o.receivable} totalYen={o.receivableYen} date={o.date} actions={actions} />
           {o.invoices && <OpenInvoicesTable invoices={o.invoices} onOpen={onOpenInvoice} />}
-          <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} actions={actions} />
+          {!payableFirst && <OpenTable kind="payable" rows={o.payable} totalYen={o.payableYen} date={o.date} actions={actions} />}
           {o.prepaid.length > 0 && (
             <section className="books-report" aria-labelledby="rep-prepaid-head">
               <h3 id="rep-prepaid-head">{`前払・前受（${o.prepaid.length} 件）`}</h3>
@@ -332,6 +354,24 @@ export function ReportOpenItems({ year, canEdit = false, onChanged, onOpenInvoic
         </>
       )}
     </div>
+  );
+}
+
+/** 分析・レポート's line to 未収・未払 (2026-12-21): 会計の確定 opens it; the others read who does it there. */
+function ToSettleLine({ canEdit, onOpen }: { canEdit: boolean; onOpen?: () => void }) {
+  if (canEdit && onOpen) {
+    return (
+      <p className="ledger-rep-note">
+        <button type="button" className="link-button pay-link" onClick={onOpen} data-testid="ledger-rep-to-open-items">
+          払った・受け取ったら「未収・未払」で清算済にします<span aria-hidden="true"> ›</span>
+        </button>
+      </p>
+    );
+  }
+  return (
+    <p className="ledger-rep-note" data-testid="ledger-rep-to-open-items-note">
+      清算済にする・取り消すは、会計の確定の権限がある人が「未収・未払」の画面でします。
+    </p>
   );
 }
 

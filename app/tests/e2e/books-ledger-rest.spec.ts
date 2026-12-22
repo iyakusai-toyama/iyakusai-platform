@@ -113,7 +113,8 @@ test('C-5: 予算と実績 shows the year\'s 収支 of each 部局, and a 部局
 
     // 広報課 opens 帳簿 narrowed to it: the condition shown, the count the server's.
     await table.getByRole('button', { name: '広報課の取引を帳簿で見る' }).click();
-    await expect(page.getByTestId('books-section-ledger')).toHaveAttribute('aria-current', 'page');
+    // 閲覧's 帳簿（取引一覧） (2026-12-21): a name of 分析・レポート opens the list to read.
+    await expect(page.getByTestId('books-section-ledger-view')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('ledger-tx-department')).toHaveValue('広報課');
     await expect(page.getByTestId('ledger-tx-more')).toHaveText('ほかの条件をしまう');
     const pr = (await (await page.request.get(`/api/books/ledger/tx?fiscalYear=${year}&department=${encodeURIComponent('広報課')}`)).json()) as { total: number };
@@ -188,7 +189,7 @@ test('B-3: 返金待ち says first how many members\' claims one may mark paid b
   expect(approved.ok()).toBe(true);
   await member.dispose();
 
-  await openSection(page, 'claims');
+  await openSection(page, 'claims-review');
   await page.getByRole('button', { name: /^返金待ち/ }).click();
   const year = await page.getByTestId('books-claims').getByTestId('books-year').inputValue();
   // Counted as the list keeps the checkboxes: one's own claims, and those of a member whose 返金先 one saved, are not.
@@ -219,9 +220,9 @@ test('B-4: 現金（金庫） sends a receipt paid back on the spot to 代わり
   await withCash(editor, async () => {
     await openSection(page, 'cash');
     const hint = page.getByTestId('cash-claim-hint');
-    await expect(hint).toHaveText('立替のレシートを受け取ってその場で現金で返したときは、立替精算の［代わりに登録］から記録します（領収書と返した記録が残ります）›');
+    await expect(hint).toHaveText('立替のレシートを受け取ってその場で現金で返したときは、立替の確認・返金の［代わりに登録］から記録します（領収書と返した記録が残ります）›');
     await hint.click();
-    await expect(page.getByTestId('books-section-claims')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('books-section-claims-review')).toHaveAttribute('aria-current', 'page');
     const form = page.getByTestId('claim-onbehalf-form');
     await expect(form).toBeVisible();
     await expect(form.getByTestId('claim-onbehalf-spot-check')).toBeChecked();
@@ -253,7 +254,7 @@ test.describe('on a phone', () => {
       await expect(page.getByTestId('cash-claim-hint')).toBeVisible();
       expect(await sideways()).toBeLessThanOrEqual(0);
       expect((await page.getByTestId('cash-claim-hint').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await openBooksSection(page, 'claims');
+      await openBooksSection(page, 'claims-review');
       const open = page.getByTestId('claim-onbehalf');
       await expect(open).toBeVisible();
       expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);

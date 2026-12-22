@@ -177,6 +177,8 @@
 .books-budget-group legend { font-size: 15px; font-weight: 700; padding: 0; margin-bottom: 4px; }
 .pay-form .books-budget-line { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: 8px; align-items: center; font-weight: 400; }
 .books-budget-line input { text-align: right; font-variant-numeric: tabular-nums; }
+/* 会計設定 › 予算 (2026-12-21): the list and the form keep a 科目 near its amount, as they did in 分析・レポート. */
+.books-budget-settings .books-table, .books-budget-settings .pay-form { max-width: 560px; }
 
 .books-import { max-width: 720px; }
 .books-preview { display: grid; gap: 8px; }

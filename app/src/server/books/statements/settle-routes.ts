@@ -46,12 +46,12 @@ import { StatementsStore } from './store.js';
 //   立替精算's own payment (ClaimsStore.payClaimsInLedger) on the line's day and account, its 支出 tied to the line in
 //   the same write. One's own claim is refused (not-self.ts), as on 立替精算's screen.
 // - まとめて照合 (match-bulk): lines each tied to the transactions their candidate names, all or nothing.
-// - 未払・未収への照合 (match-item, K1 2026-12-19): a line becomes the payment of a 未払 (money out) or the receipt of a
+// - 未収・未払への照合 (match-item, K1 2026-12-19): a line becomes the payment of a 未払 (money out) or the receipt of a
 //   未収 (money in) of 移行・弥生 whose remaining amount is the line's — 清算済 on the line's day and account by the
 //   book's own settlement (settleItems: the item's 科目・発生日・相手先・部局), its transaction tied to the line in the
 //   same write. The transaction is the line's ('statement', the line as its record), as a registration is: 結び付けを解除
 //   withdraws it and the item is owed again (the way back). A part payment, or an item of another feature, is settled
-//   where it is kept (レポート › 未収・未払, 立替精算, 入金確認).
+//   where it is kept (未収・未払, 立替精算, 入金確認).
 // - 支払予定への照合 (match-planned, K1): a line becomes a 支出・収入 the books planned on another day (発生日 apart: 記帳's
 //   「まだ払っていない」, its day the planned one). Its day is moved to the line's (updateTx, with the reason in its
 //   record: what the bank says is the day the money moved), then it is tied, in one write. Its 発生日, amount, 科目 stay.
@@ -242,7 +242,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
     return { paid: paid.claims.map((c) => claimNumber(c.fiscal_year, c.seq)), txs: paid.txs.map((t) => ({ id: t.id, number: t.number })) };
   });
 
-  // ---- 未払・未収への照合 (K1)
+  // ---- 未収・未払への照合 (K1)
 
   app.post('/api/books/ledger/statements/match-item', async (request) => {
     const { user, ledger } = openStatements(ctx, request, 'editor');
@@ -262,7 +262,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
         if (way === null) throw new DomainError('validation', `${label}は、明細の行から清算済にできません。`, { field: 'itemId' });
         if (way !== row.direction) throw new DomainError('validation', way === 'out' ? '未払と結び付けられるのは、出金の行だけです。' : '未収と結び付けられるのは、入金の行だけです。', { field: 'itemId' });
         if (item.openYen !== row.amountYen) {
-          throw new DomainError('validation', `この行の金額（${yen(row.amountYen)}）が、${label}の残り（${yen(item.openYen)}）と違います。一部だけの支払い・受け取りは「分析・レポート › 未収・未払」で清算済にしてから、この行をその取引と結び付けてください。`, { field: 'itemId' });
+          throw new DomainError('validation', `この行の金額（${yen(row.amountYen)}）が、${label}の残り（${yen(item.openYen)}）と違います。一部だけの支払い・受け取りは「未収・未払」で清算済にしてから、この行をその取引と結び付けてください。`, { field: 'itemId' });
         }
         const [tx] = settleItems(ledger, [{ itemId: item.id, expectedVersion: body.itemVersion, sourceRef: row.id }], { date: row.date, accountId: row.accountId, line: statementLineRef(row) }, { actor: user.id, now, by: 'statement' });
         statements.touch(row.id);

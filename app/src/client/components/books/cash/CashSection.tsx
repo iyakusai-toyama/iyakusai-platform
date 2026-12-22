@@ -17,6 +17,8 @@ import './cash.css';
 // - 「現金の設定」は「会計設定 › 記帳・照合ルール」へ移管したため、画面内は 2 タブ（出し入れ / 金種実査）。
 // - 2026-12-20（記帳テスト B-4）：出し入れのフォームに、手渡しのレシートをその場で現金で返したときは立替精算の［代わりに登録］
 //   から記録する案内（押すと、その場で返金した を選んだ形で開く）。
+// - 2026-12-21（区分の再編）：witness＝申請の「現金の立ち会い確認」。会計を見るだけの人が、立ち会った人として選ばれた出し入れを
+//   確認・差し戻す（記録・実査・設定・残高は出さない）。会計課は今までどおり編集・記帳の 現金（金庫） で確認する。
 
 const VIEWS = [
   { key: 'entries', label: '出し入れ' },
@@ -34,13 +36,30 @@ const remembered = (): View => {
   }
 };
 
+const WITNESS_HELP = [
+  '金庫の現金の出し入れのうち、基準金額以上のものは、立ち会った人が確認するまで「確認待ち」です。',
+  'あなたが立ち会った人として選ばれた出し入れだけが出ます。金額と中身が合っていれば［確認する］、違っていれば理由を書いて差し戻します。',
+];
+
 const HELP = [
   '金庫の現金の出し入れを記録し、基準金額以上の記録は別の会計課員が確認します。',
   '月末は「金種実査」タブで金種ごとの枚数を入力し、帳簿残高との差額がないか確かめます。',
   '現金確認の基準金額や対象口座は「会計設定 › 記帳のルール」で変更できます。',
 ];
 
-export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year: number; onChanged: () => void; onSection?: (s: BooksSection) => void }) {
+export function CashSection({
+  year,
+  onChanged,
+  onSection,
+  witness = false,
+}: {
+  me: BooksMe;
+  year: number;
+  onChanged: () => void;
+  onSection?: (s: BooksSection) => void;
+  /** 申請's 現金の立ち会い確認: only the movements this person watched (to check or send back), nothing else of 現金. */
+  witness?: boolean;
+}) {
   const [view, setView] = useState<View>(remembered);
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
@@ -68,6 +87,16 @@ export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year:
   const totalCash = screen ? screen.cashAccounts.reduce((s, a) => s + a.balanceYen, 0) : 0;
   const firstCashId = screen?.cashAccounts[0]?.accountId ?? null;
 
+  if (witness) {
+    return (
+      <section className="pay-view cash" data-testid="cash-witness-view">
+        <BooksPageHeader title="現金の立ち会い確認" purpose="立ち会った人として選ばれた現金の出し入れを確かめ、確認するか差し戻します" help={WITNESS_HELP} />
+        <LoadStatus loader={loader} what="現金" />
+        {screen && <CashEntries key={`${year}-${screen.settings.version}`} screen={screen} onChanged={changed} witnessOnly />}
+      </section>
+    );
+  }
+
   return (
     <section className="pay-view cash" data-testid="cash-view">
       <BooksPageHeader title="現金（金庫）" purpose="金庫の現金の出し入れを記録し、実査で残高を合わせます" help={HELP} />
@@ -91,7 +120,7 @@ export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year:
               data-testid="cash-open-cashbook"
               onClick={() => {
                 openLedgerWith({ accountId: firstCashId });
-                onSection('ledger');
+                onSection('ledger-view');
               }}
             >
               現金出納帳を見る ›
@@ -127,7 +156,7 @@ export function CashSection({ year, onChanged, onSection }: { me: BooksMe; year:
             onSection
               ? () => {
                   openClaimsWith({ onBehalf: true, spot: true });
-                  onSection('claims');
+                  onSection('claims-review');
                 }
               : undefined
           }

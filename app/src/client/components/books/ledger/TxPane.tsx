@@ -28,7 +28,7 @@ const CHANGED_ON: Partial<Record<TxSource, { key: BooksSection; label: string }[
     { key: 'deposits', label: '未記帳の入金（移行回収）を開く' },
     { key: 'payments', label: '請求管理を開く' },
   ],
-  claim: [{ key: 'claims', label: '立替精算を開く' }],
+  claim: [{ key: 'claims-review', label: '立替の確認・返金を開く' }],
   cash: [{ key: 'cash', label: '現金（金庫）を開く' }],
 };
 
@@ -47,6 +47,7 @@ export function TxPane({
   onDuplicate,
   sections,
   onSection,
+  onEditThere,
 }: {
   id: string;
   accounts: AccountView[];
@@ -58,6 +59,8 @@ export function TxPane({
   /** The 会計 screens this person has, and the way to one (the links of a transaction of another screen). */
   sections?: readonly { key: BooksSection }[];
   onSection?: (section: BooksSection) => void;
+  /** 閲覧's 帳簿（取引一覧） for 会計課 (2026-12-21): this transaction, opened in 取引の記帳・修正 to change it. */
+  onEditThere?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), [id]);
   const loader = useLoader(load);
@@ -303,6 +306,13 @@ export function TxPane({
         </p>
       )}
       {/* The actions at the head: the facts and the revisions run longer than a phone's screen. */}
+      {!canEdit && onEditThere && (
+        <section className="pay-section books-pane-actions" aria-label="取引の操作">
+          <button type="button" className="secondary" onClick={onEditThere} data-testid="tx-edit-there">
+            この取引を「取引の記帳・修正」で開く
+          </button>
+        </section>
+      )}
       {canEdit && (
         <section className="pay-section books-pane-actions" aria-label="取引の操作">
           {blockedNote && (
@@ -338,7 +348,7 @@ export function TxPane({
         items={[
           ['番号', t.number],
           ['区分', t.kindLabel],
-          // 未払・未収 (2026-12-20, B-6): the server says whether its money moves after today.
+          // 未収・未払 (2026-12-20, B-6): the server says whether its money moves after today.
           ['日付', t.upcoming ? <span>{t.date} <UpcomingBadge t={t} /></span> : t.date],
           ['発生日', t.accrualDate !== t.date ? `${t.accrualDate}（${t.fiscalYear}年度）` : null],
           ['金額', <span className="pay-amount">{txAmount(t)}</span>],

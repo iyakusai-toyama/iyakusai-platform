@@ -185,7 +185,12 @@ test('on a PC the list scrolls on its own: a row far down opens with its pane in
 });
 
 test('a reader sees the list and an opened transaction, without the buttons that write', async ({ page }) => {
-  await openLedger(page, 'u-viewer-b');
+  // 会計を見る reads 閲覧 › 帳簿（取引一覧） (2026-12-21); 取引の記帳・修正 is not offered.
+  await loginAs(page, 'u-viewer-b');
+  await openTab(page, 'books');
+  await expect(page.getByTestId('books-section-ledger')).toHaveCount(0);
+  await openBooksSection(page, 'ledger-view');
+  await expect(page.getByTestId('ledger-tx')).toBeVisible();
   await expect(page.getByTestId('ledger-tx-new')).toHaveCount(0);
   await page.getByTestId('ledger-tx-row').filter({ hasText: 'ポスター印刷' }).click();
   await expect(page.getByTestId('tx-pane')).toContainText('広告宣伝費');
@@ -215,7 +220,7 @@ test('a transaction the claims made: changed on their screen (the buttons say wh
   await expect(row).toContainText('立替精算');
   await row.click();
   const pane = page.getByTestId('tx-pane');
-  await expect(pane.locator('#tx-blocked')).toContainText('立替精算の画面');
+  await expect(pane.locator('#tx-blocked')).toContainText('「立替の確認・返金」の画面');
   await expect(pane.getByTestId('tx-edit')).toBeDisabled();
   await expect(pane.getByTestId('tx-void')).toBeDisabled();
   await expect(pane.getByTestId('tx-item')).toContainText('立替精算の未払を払ったもの');

@@ -218,9 +218,12 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await page.emulateMedia({ media: 'screen' });
     await expect(page.getByTestId('books-close-print')).toBeHidden();
 
-    // 会計を見る: the block and the sheet, not the buttons.
+    // 会計を見る: 閲覧 › 月次の報告 (2026-12-21), the block and the sheet, not the buttons; no 月次締め of 編集・記帳.
     await openTodo(page, 'u-viewer-b');
-    await openBooksSection(page, 'month-close');
+    await expect(page.getByTestId('books-section-month-close')).toHaveCount(0);
+    await expect(page.getByTestId('books-home-open-month-close')).toHaveText('月次の報告を開く ›');
+    await openBooksSection(page, 'month-report');
+    await expect(page.getByTestId('books-month-report-page')).toBeVisible();
     await expect(page.getByTestId('books-close')).toBeVisible();
     await expect(page.getByTestId('books-close-submit')).toHaveCount(0);
     await expect(page.getByTestId('books-close')).toContainText('締めるのは「会計の確定」の権限がある人です。');
@@ -228,8 +231,14 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await page.getByTestId('books-close-sheet-open').click();
     await expect(page.getByTestId('books-close-sheet')).toBeVisible();
 
-    // Taken back with a reason: the 締めの日 where the close found it (none).
+    // 会計の確定 in 閲覧 › 月次の報告: the same, read only (its buttons are on 月次締め).
     await openTodo(page, 'u-editor-c');
+    await openBooksSection(page, 'month-report');
+    await expect(page.getByTestId('books-close')).toBeVisible();
+    await expect(page.getByTestId('books-close-submit')).toHaveCount(0);
+    await expect(page.getByTestId('books-close-reopen')).toHaveCount(0);
+
+    // Taken back with a reason: the 締めの日 where the close found it (none).
     await openBooksSection(page, 'month-close');
     await page.getByTestId('books-close-reopen').click();
     await expect(page.getByTestId('books-close-reopen-hint')).toContainText(start === null ? '解除すると、締めていない状態に戻ります。' : `解除すると、締めの日は ${start} に戻ります。`);

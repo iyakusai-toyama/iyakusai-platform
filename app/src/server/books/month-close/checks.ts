@@ -48,7 +48,7 @@ interface Month {
 const SECTIONS: Record<CloseCheckKey, string | null> = {
   statements: 'accounts',
   filebox: 'filebox',
-  claims: 'claims',
+  claims: 'claims-review',
   balances: 'reports',
   cash: 'accounts',
   yayoi: 'yayoi',

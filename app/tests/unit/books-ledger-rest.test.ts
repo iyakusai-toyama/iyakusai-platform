@@ -7,7 +7,7 @@ import type { RefundSummary } from '../../src/shared/books-claims.js';
 // 返金待ち of whose claims the person may mark paid back (B-3). Pure functions of the screens.
 
 describe('the badge of 帳簿 for money that moves after today', () => {
-  it('says 未払・未収 for those 未収・未払 counts today, the planned day alone for the rest', () => {
+  it('says 未収・未払 for those 未収・未払 counts today, the planned day alone for the rest', () => {
     // The day without its year, as the task asked (「未払・1/15 に払う予定」 on 12/20): the whole day is beside it.
     expect(upcomingText({ kind: 'expense', date: '2027-01-15', upcoming: 'open' })).toBe('未払・1/15 に払う予定');
     expect(upcomingText({ kind: 'expense', date: '2026-12-25', upcoming: 'open' })).toBe('未払・12/25 に払う予定');

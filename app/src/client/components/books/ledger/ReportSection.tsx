@@ -4,6 +4,7 @@ import { DOUBLE_ENTRY_FEATURE } from '../../../../shared/books-double-entry';
 import { FINANCIAL_REPORT_FEATURE } from '../../../../shared/books-financial-report';
 import { openInvoiceLater } from '../../payments/invoiceHandoff';
 import type { BooksSection } from '../BooksView';
+import { openSettingsAt } from '../settingsHandoff';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashbookPane } from './CashbookPane';
 import { FinancialReportPane } from './FinancialReportPane';
@@ -16,6 +17,9 @@ import './report-screens.css';
 // 分析・レポート (v2 再構成 2026-12-18):
 // 7 つの小タブ並列を解体し、日常の確認 2 タブ（予算と実績 / 未収・未払）＋ 提出・監査向け書類ハブ 1 タブ
 // （カードから財務レポート・貸借対照表・仕訳帳・総勘定元帳・出納帳を開く）の 3 タブ構成へ整理。
+// 見るだけ (2026-12-21, the chair): no button or field here changes a record. 清算済にする・取り消す are on 未収・未払
+// (OpenItemsSection), the budget on 会計設定 › 予算, 期首 and 締めの日 on 会計設定 › 期首残高と締め; each tab says where
+// in one line (a link for 会計の確定). The fields left are the days and accounts the figures are read for.
 
 type TopTab = 'balances' | 'open' | 'docs';
 type DocKey = 'financial' | 'sheet' | 'journal' | 'general' | 'cashbook';
@@ -31,12 +35,13 @@ const DOC_CARDS: readonly { key: DocKey; group: 'exec' | 'audit'; label: string;
   { key: 'sheet', group: 'exec', label: '貸借対照表（BS）', desc: '指定日の終わりに持っている資産（口座・未収）と負債（未払・預り金）、正味財産を並べます。' },
   { key: 'journal', group: 'audit', label: '仕訳帳（借方・貸方）', desc: '監査・決算に出す帳簿です。取引を借方・貸方の形にして日付順に並べます。', feature: DOUBLE_ENTRY_FEATURE },
   { key: 'general', group: 'audit', label: '総勘定元帳（試算表入口）', desc: '科目ごとの借方・貸方合計（試算表）から、各科目の元帳へドリルダウンします。', feature: DOUBLE_ENTRY_FEATURE },
-  { key: 'cashbook', group: 'audit', label: '出納帳（提出・印刷用）', desc: '1 つの口座の出入りを通帳形式で印刷・CSV 出力します（日常確認は「帳簿」でも可）。' },
+  { key: 'cashbook', group: 'audit', label: '出納帳（提出・印刷用）', desc: '1 つの口座の出入りを通帳形式で印刷・CSV 出力します（日常確認は「帳簿（取引一覧）」でも可）。' },
 ];
 
 const REPORT_HELP = [
   '日常の残高・予算チェックは「予算と実績」（月ごと・部局ごとの収支もここ）、未回収・未払の確認は「未収・未払」で行います。',
-  '科目名・口座名・部局名を押すと、その条件で絞り込んだ「帳簿」へ直接移れます。',
+  'この画面は見るだけです。清算済にする・取り消すは「未収・未払」、予算の入力は「会計設定 › 予算」、期首残高と締めの日は「会計設定 › 期首残高と締め」で行います。',
+  '科目名・口座名・部局名を押すと、その条件で絞り込んだ「帳簿（取引一覧）」へ直接移れます。',
   '役員会や監査に出す印刷物・CSV は「書類・帳票出力」から用途別に選んで開きます。',
 ];
 
@@ -56,14 +61,11 @@ function initialReportView(): { tab: TopTab; doc: DocKey | null } {
 export function LedgerReportSection({
   me,
   year,
-  onChanged,
   onSection,
   sections,
 }: {
   me: BooksMe;
   year: number;
-  onYear: (year: number) => void;
-  onChanged: () => void;
   onSection: (section: BooksSection) => void;
   /** The 会計 screens this person has (未収・未払's invoices open in 請求管理 only when it is one of them). */
   sections?: readonly { key: BooksSection }[];
@@ -79,6 +81,14 @@ export function LedgerReportSection({
     ? (invoiceId: string) => {
         openInvoiceLater(invoiceId);
         onSection('payments');
+      }
+    : undefined;
+  const has = (key: BooksSection) => sections?.some((s) => s.key === key) === true;
+  const toOpenItems = has('open-items') ? () => onSection('open-items') : undefined;
+  const toBudget = has('settings')
+    ? () => {
+        openSettingsAt('budget');
+        onSection('settings');
       }
     : undefined;
 
@@ -106,8 +116,8 @@ export function LedgerReportSection({
         ))}
       </nav>
 
-      {tab === 'balances' && <ReportBalances key={year} me={me} year={year} onChanged={onChanged} onSection={onSection} />}
-      {tab === 'open' && <ReportOpenItems key={year} year={year} canEdit={me.canEdit} onChanged={onChanged} onOpenInvoice={openInvoice} />}
+      {tab === 'balances' && <ReportBalances key={year} me={me} year={year} onSection={onSection} onBudget={toBudget} />}
+      {tab === 'open' && <ReportOpenItems key={year} year={year} onOpenInvoice={openInvoice} toSettle={{ canEdit: me.canEdit, onOpen: toOpenItems }} />}
       {tab === 'docs' && !doc && (
         <div data-testid="ledger-rep-doc-hub">
           {execDocs.length > 0 && (

@@ -66,8 +66,11 @@ export interface BooksRouteContext {
   requireFeature(key: string): void;
   /** The words for this part's history entries; null for an action that is not its own. */
   addHistoryText(text: (h: HistoryRow) => string | null): void;
-  /** A count on this section's switch (BooksSummary.sectionCounts[key]), for the members who see the summary. */
-  addSummaryCount(key: string, count: (fiscalYear: number) => number): void;
+  /**
+   * A count on this section's switch (BooksSummary.sectionCounts[key]), for the members who see the summary. It gets the
+   * member who asks too (2026-12-21: 現金の立ち会い確認 counts what waits for this member's own check).
+   */
+  addSummaryCount(key: string, count: (fiscalYear: number, member: User) => number): void;
   /**
    * A part's own check of a month for 月の締め (month-close/, 2026-12-12), in place of the default one: e.g. 残高の一致
    * (`balances`), which says "まだ確かめられない" until 担当 A's 残高照合 adds its check here. It gets the month's first

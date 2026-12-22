@@ -8,6 +8,8 @@ import { expect, loginAs, openBooksSection, openTab, resetSample, test } from '.
 // 取り消す is opened and refused without a reason only (it cannot be undone here: books-p1-settle-items.test.ts).
 // On a phone (375px, touch) the forms fit the width and every control is 44px high. SMM_E2E_LEDGER_URL points the spec
 // at another server of the same demo (another run's server).
+// Since 2026-12-21 this is the screen 未収・未払 (日々の処理): the chair made 分析・レポート read only, and its list of
+// 未収・未払 has no buttons now (books-report-readonly.spec.ts).
 
 test.use(process.env.SMM_E2E_LEDGER_URL ? { server: null, baseURL: process.env.SMM_E2E_LEDGER_URL } : { server: 'ledger' });
 
@@ -41,9 +43,8 @@ async function settleable(api: APIRequestContext): Promise<{ line: Line; kind: '
 async function openList(page: Page, persona = 'u-editor-c') {
   await loginAs(page, persona);
   await openTab(page, 'books');
-  await openBooksSection(page, 'reports');
-  await expect(page.getByTestId('ledger-reports')).toBeVisible();
-  await page.getByTestId('ledger-rep-view-open').click();
+  await openBooksSection(page, 'open-items');
+  await expect(page.getByTestId('books-open-items')).toBeVisible();
   await expect(page.getByTestId('ledger-rep-open-date')).toBeVisible();
 }
 
@@ -56,7 +57,7 @@ async function noSideScroll(page: Page, where: string) {
 
 /** The visible controls of the section lower than 44px (none expected). */
 async function smallControls(page: Page): Promise<string[]> {
-  return page.getByTestId('ledger-reports').evaluate((root) =>
+  return page.getByTestId('books-open-items').evaluate((root) =>
     [...root.querySelectorAll('button, select, input:not([type="checkbox"]):not([type="radio"]), summary')]
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -156,11 +157,15 @@ test('取り消す asks for a reason before anything is sent; 会計を見る se
   expect(after.line).toMatchObject({ id: line.id, now: { version: line.now!.version } });
   await editor.dispose();
 
-  await openList(page, 'u-viewer-b');
+  // 会計を見る (2026-12-21): 未収・未払 is a screen of 編集・記帳, not offered; the list is read in 分析・レポート's 未収・未払.
+  await loginAs(page, 'u-viewer-b');
+  await openTab(page, 'books');
+  await expect(page.getByTestId('books-section-open-items')).toHaveCount(0);
+  await openBooksSection(page, 'reports');
+  await page.getByTestId('ledger-rep-view-open').click();
   await expect(page.getByTestId('ledger-rep-open-payable').or(page.getByTestId('ledger-rep-open-receivable')).first()).toBeVisible();
   await expect(page.getByTestId('ledger-rep-settle')).toHaveCount(0);
   await expect(page.getByTestId('ledger-rep-void')).toHaveCount(0);
-  await expect(page.getByRole('columnheader', { name: '片付け' })).toHaveCount(0);
 });
 
 test.describe('on a phone (375px, touch)', () => {

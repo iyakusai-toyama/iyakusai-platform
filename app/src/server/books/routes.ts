@@ -254,7 +254,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
   /** The parts' words for their own history entries (ctx.addHistoryText). */
   const historyTexts: ((h: HistoryRow) => string | null)[] = [];
   /** The parts' counts on their sections' switches (ctx.addSummaryCount). */
-  const summaryCounts = new Map<string, (fiscalYear: number) => number>();
+  const summaryCounts = new Map<string, (fiscalYear: number, member: User) => number>();
   /** The parts' own checks of a month for 月の締め (ctx.addCloseCheck). */
   const closeChecks = new Map<CloseCheckKey, (month: { from: string; to: string }) => CloseCheckResult | null>();
 
@@ -472,7 +472,6 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const { from, to } = fiscalRange(fiscalYear, startMonth());
     const claims = claimsStore(store);
     const owed = claims.owedClaims().reduce((s, c) => s + c.amount_yen, 0);
-    void user;
     return {
       fiscalYear,
       from,
@@ -484,7 +483,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       yayoi: { unexported: store.unexported(fiscalYear, null).length, changedAfterExport: store.changedAfterExport().length, lastExportAt: store.lastExportAt() },
       sheets: sheetsStatus(),
       today: today(),
-      sectionCounts: Object.fromEntries([...summaryCounts].map(([key, count]) => [key, count(fiscalYear)])),
+      sectionCounts: Object.fromEntries([...summaryCounts].map(([key, count]) => [key, count(fiscalYear, user)])),
     };
   });
 

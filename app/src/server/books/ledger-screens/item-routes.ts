@@ -7,7 +7,8 @@ import { DomainError, notFound } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { bookMode, closeItemRemainder, LEDGER_REFUSALS, LedgerRefused, LedgerStore, settleItems, voidItem, type LedgerRefusal } from '../ledger/index.js';
 
-// 未収・未払の項目を片付ける, after the switch (版 '2', P1-9, 2026-12-07): on the list of 未収・未払 (残高と予算), 会計の確定
+// 未収・未払の項目を片付ける, after the switch (版 '2', P1-9, 2026-12-07): on the screen 未収・未払 (分析・レポート's list until
+// 2026-12-21, when the chair made that screen read only), 会計の確定
 // marks an item 清算済 (the money was paid or received: settleItems makes the transaction, 支出 for 未払 and 収入 for
 // 未収, with the item's 科目・発生日・相手先 and the day and account chosen) or withdraws it (取り消す: not owed after all,
 // with a reason; what was already paid on it stays and only the rest is withdrawn). The chair's word on the screens is
@@ -23,7 +24,7 @@ import { bookMode, closeItemRemainder, LEDGER_REFUSALS, LedgerRefused, LedgerSto
 const ELSEWHERE: Record<ItemOwner, { settle: string; void: string } | null> = {
   migration: null,
   yayoi: null,
-  claim: { settle: '立替精算の画面で返金してください。', void: '立替精算の画面で承認を取り消してください。' },
+  claim: { settle: '「立替の確認・返金」の画面で返金してください。', void: '「立替の確認・返金」の画面で承認を取り消してください。' },
   payments: { settle: '入金確認で入金を確認し、「入金から記帳」で帳簿に登録してください。', void: '入金確認の画面で請求を取り消してください。' },
   bill: { settle: '届いた請求書の機能で払ってください。', void: '届いた請求書の機能で取り消してください。' },
   cash: { settle: '現金の画面で片付けてください。', void: '現金の画面で片付けてください。' },

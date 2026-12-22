@@ -52,7 +52,7 @@ test('checking claims: the days from the day paid and the committee’s rule, an
 
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
-  await openBooksSection(page, 'claims');
+  await openBooksSection(page, 'claims-review');
   const lateRow = page.locator('.pay-list li', { hasText: late });
   await expect(lateRow.getByTestId('claim-row-late')).toHaveText('払った日から 45 日');
   await expect(page.locator('.pay-list li', { hasText: recent }).getByTestId('claim-row-late')).toHaveCount(0);
@@ -94,14 +94,17 @@ test('会計設定: 立替の確認の決まり changes the claim form’s line 
   await expect(rules.getByTestId('claim-rules-days')).toHaveText('払った日から 10 日以内');
   await expect(rules.getByTestId('claim-rules-receipt')).toHaveText('差し戻す');
 
-  await openBooksSection(page, 'claims');
+  await openBooksSection(page, 'claims-review');
   await page.locator('.pay-list li', { hasText: bare }).getByRole('button').click();
   await expect(page.getByTestId('claim-pane').getByTestId('claim-no-receipt')).toHaveText('領収書が付いていません。委員会の決まりでは、領収書の無い申請は差し戻します。');
+  // 申請する is on 立替の申請 (申請), not on 会計課's screen (2026-12-21).
+  await expect(page.getByTestId('claim-new')).toHaveCount(0);
+  await openBooksSection(page, 'claims');
   await page.getByTestId('claim-new').click();
   await expect(page.getByTestId('claim-rule')).toContainText('払った日から 10 日以内に申請してください。');
 });
 
-test('the 立替精算 switch counts 確認待ち and the claims paid back on the spot that wait for 承認, as やること says', async ({ page, playwright, baseURL }) => {
+test('the 立替の確認・返金 switch counts 確認待ち and the claims paid back on the spot that wait for 承認, as やること says', async ({ page, playwright, baseURL }) => {
   const editor = await as(playwright, baseURL!, 'u-editor-c');
   const year = (await (await editor.get('/api/books/me')).json()).fiscalYear as number;
   const summary = await (await editor.get(`/api/books/summary?fiscalYear=${year}`)).json();
@@ -111,6 +114,8 @@ test('the 立替精算 switch counts 確認待ち and the claims paid back on th
   await loginAs(page, 'u-editor-c');
   await openTab(page, 'books');
   // The switch shows the number; its words are read out (and said in やること).
-  await expect(page.getByTestId('books-section-claims')).toContainText(`（確認待ちの立替精算（その場で返金した未承認を含む） ${n} 件）`);
-  await expect(page.getByTestId('books-todo-claims')).toContainText('確認待ちの立替精算（その場で返金した未承認を含む）');
+  await expect(page.getByTestId('books-section-claims-review')).toContainText(`（確認待ちの立替精算（その場で返金した未承認を含む） ${n} 件）`);
+  await expect(page.getByTestId('books-todo-claims-review')).toContainText('確認待ちの立替精算（その場で返金した未承認を含む）');
+  // 立替の申請 (one's own claims) carries no count.
+  await expect(page.getByTestId('books-section-claims')).toHaveText('立替の申請');
 });

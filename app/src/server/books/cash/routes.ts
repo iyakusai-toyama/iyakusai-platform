@@ -61,6 +61,16 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
   const { deps } = ctx;
   const cash = new CashStore(ctx.store);
 
+  // 現金の立ち会い確認 (申請, 2026-12-21, the chair): what waits for the asking member's own check, so a member who only
+  // reads 会計 sees it on ホーム and on the switch (the count above is everyone's).
+  ctx.addSummaryCount('cashWitness', (_year, member) => {
+    try {
+      return ctx.featureOn(FEATURE) && bookMode(ctx.store) === 'ledger' ? cash.waitingFor(member.id) : 0;
+    } catch {
+      return 0;
+    }
+  });
+
   ctx.addSummaryCount('cash', () => {
     // Counted for the switch of the section: 0 while the part is off or before the switch (never an error).
     try {

@@ -196,6 +196,9 @@ describe('the second person’s check', () => {
     expect(balance()).toBe(start + 100_000);
     const summary = await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026');
     expect(summary.json.sectionCounts.cash).toBe(1);
+    // 現金の立ち会い確認 (2026-12-21): the count of what waits for the asking member's own check; not for the one who put it in.
+    expect(summary.json.sectionCounts.cashWitness).toBe(1);
+    expect((await call(EDITOR, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts.cashWitness).toBe(0);
     const seen = await call(VIEWER, 'GET', '/api/books/ledger/cash');
     expect(seen.json.pending).toEqual([expect.objectContaining({ id: e.id, canConfirm: true, canVoid: false })]);
 
@@ -209,7 +212,7 @@ describe('the second person’s check', () => {
     expect(ok.status).toBe(200);
     expect(ok.json.entry).toMatchObject({ state: 'confirmed', checkedByName: '閲覧担当B', canConfirm: false });
     expect((await call(VIEWER, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: ok.json.entry.version })).status).toBe(409);
-    expect((await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts.cash).toBe(0);
+    expect((await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts).toMatchObject({ cash: 0, cashWitness: 0 });
     // The check wrote nothing in the book; the history says who did what.
     expect(ledger.tx(e.txId)!.version).toBe(1);
     const actions = (books.db.prepare("SELECT action, actor_id FROM history WHERE subject='cash' AND subject_id=? ORDER BY id").all(e.id) as { action: string; actor_id: string }[]).map((h) => `${h.action}:${h.actor_id}`);
@@ -250,6 +253,7 @@ describe('the second person’s check', () => {
     expect(back.json.entry).toMatchObject({ state: 'returned', voidReason: '金額が違う（合成）', voidedByName: '閲覧担当B' });
     expect(ledger.tx(e.txId)).toMatchObject({ voided: true, voidReason: '金額が違う（合成）', voidedBy: VIEWER });
     expect(balance()).toBe(start);
+    expect((await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts.cashWitness).toBe(0);
     expect((await call(VIEWER, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: back.json.entry.version })).status).toBe(409);
   });
 

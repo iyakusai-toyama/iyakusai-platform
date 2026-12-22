@@ -317,7 +317,7 @@ export const STATEMENT_CANDIDATE_LIMITS = {
   /** 請求の入金・立替の返金 offered a line (A-2b). */
   invoices: 3,
   claims: 3,
-  /** 未払・未収 of 移行・弥生 offered a line (K1). */
+  /** 未収・未払 of 移行・弥生 offered a line (K1). */
   items: 3,
   /**
    * A payment the books planned on another day (発生日 apart from the day, not tied to a line: 「まだ払っていない」 of

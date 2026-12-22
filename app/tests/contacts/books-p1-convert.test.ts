@@ -265,7 +265,7 @@ describe('期首残高', () => {
   };
   const settle = [J('J-000200', '2026-01-10', [d('pay', 200_000), c('bank', 200_000)]), J('J-000201', '2026-02-04', [d('bank', 10_000), c('recv', 10_000)])];
 
-  it('keeps the money accounts as starting balances and asks a person for the category of an opening 未払・未収', () => {
+  it('keeps the money accounts as starting balances and asks a person for the category of an opening 未収・未払', () => {
     const inp = input(settle, { openings });
     const plan = planConversion(inp);
     expect(plan.openings).toEqual([

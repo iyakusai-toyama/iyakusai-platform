@@ -15,9 +15,10 @@ import { BooksPageHeader } from './ui/BooksPageHeader';
 // - 版 '1'（旧仕訳帳）: 従来の「やること」画面を互換維持。
 
 const GROUP_HEADS: Record<Exclude<BooksGroup, 'home'>, string> = {
-  work: '届いたものを処理する',
-  books: '帳簿とレポート',
-  admin: '設定と弥生',
+  edit: '記録する・処理する（編集・記帳）',
+  view: '見る（閲覧）',
+  apply: '会計課に出す（申請）',
+  settings: '設定と弥生',
 };
 
 const HOME_HELP = [
@@ -25,7 +26,7 @@ const HOME_HELP = [
   '口座名を押すと、その口座の出納帳（残高列つきの帳簿）が開きます。',
 ];
 
-function MonthCloseSummaryBar({ onOpen }: { onOpen: () => void }) {
+function MonthCloseSummaryBar({ onOpen, label }: { onOpen: () => void; label: string }) {
   const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', '/api/books/ledger/month-close', undefined, signal), []);
   const loader = useLoader(load);
   const v = loader.data;
@@ -46,7 +47,7 @@ function MonthCloseSummaryBar({ onOpen }: { onOpen: () => void }) {
         </span>
       </div>
       <button type="button" className="secondary" onClick={onOpen} data-testid="books-home-open-month-close">
-        月次締めを開く ›
+        {label}を開く ›
       </button>
     </div>
   );
@@ -88,16 +89,17 @@ export function TodoSection({
       openLedgerWith({ openNew: true });
       onSection('ledger');
     };
+    // The 出納帳 is read in 閲覧's 帳簿（取引一覧） (2026-12-21): nothing there changes a record.
     const openCashbook = (accountId: string) => {
       openLedgerWith({ accountId });
-      onSection('ledger');
+      onSection(has('ledger-view') ? 'ledger-view' : 'ledger');
     };
 
     return (
       <div className="pay-view" data-testid="books-todo">
         <BooksPageHeader
           title="ホーム"
-          purpose={`${data ? `${data.fiscalYear}年度（${data.from}〜${data.to}）` : `${year}年度`}の要対応と財政状況をひと目で確認します`}
+          purpose={`${data ? `${data.fiscalYear}年度（${data.from}〜${data.to}）` : `${year}年度`}の${me.canEdit ? '要対応と' : ''}財政状況をひと目で確認します`}
           primary={
             me.canEdit && has('ledger') ? (
               <button type="button" onClick={openNewTx} data-testid="books-home-new-tx">
@@ -105,37 +107,42 @@ export function TodoSection({
               </button>
             ) : undefined
           }
-          help={HOME_HELP}
+          help={me.canEdit ? HOME_HELP : HOME_HELP.slice(1)}
         />
 
-        <section className="books-v2-surface" aria-labelledby="todo-waiting">
-          <h3 id="todo-waiting" style={{ margin: '0 0 10px' }}>
-            いま対応が必要なもの
-          </h3>
-          {(summary.loading || summary.error || summary.cancelled) && <LoadStatus loader={summary} what="件数" />}
-          {data && !summary.error && waiting.length === 0 && (
-            <p className="books-todo-none" data-testid="books-todo-none">
-              いま対応が必要なものはありません。
-            </p>
-          )}
-          {waiting.length > 0 && (
-            <ul className="books-todo-list">
-              {waiting.map(({ s, count }) => (
-                <li key={s.key}>
-                  <a href={`#/books/${s.key}`} onClick={go(s.key)} data-testid={`books-todo-${s.key}`}>
-                    <span className="books-todo-what">{s.countMeaning ?? s.label}</span>
-                    <span className="books-todo-count">{count} 件</span>
-                    <span className="books-todo-go">
-                      {s.label}を開く<span aria-hidden="true"> ›</span>
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        {/* 会計課's work (2026-12-21); a member who only reads sees it only when something waits for them (現金の立ち会い確認). */}
+        {(me.canEdit || waiting.length > 0) && (
+          <section className="books-v2-surface" aria-labelledby="todo-waiting">
+            <h3 id="todo-waiting" style={{ margin: '0 0 10px' }}>
+              いま対応が必要なもの
+            </h3>
+            {(summary.loading || summary.error || summary.cancelled) && <LoadStatus loader={summary} what="件数" />}
+            {data && !summary.error && waiting.length === 0 && (
+              <p className="books-todo-none" data-testid="books-todo-none">
+                いま対応が必要なものはありません。
+              </p>
+            )}
+            {waiting.length > 0 && (
+              <ul className="books-todo-list">
+                {waiting.map(({ s, count }) => (
+                  <li key={s.key}>
+                    <a href={`#/books/${s.key}`} onClick={go(s.key)} data-testid={`books-todo-${s.key}`}>
+                      <span className="books-todo-what">{s.countMeaning ?? s.label}</span>
+                      <span className="books-todo-count">{count} 件</span>
+                      <span className="books-todo-go">
+                        {s.label}を開く<span aria-hidden="true"> ›</span>
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
-        {monthClose && <MonthCloseSummaryBar onOpen={() => onSection('month-close')} />}
+        {monthClose && (has('month-close') || has('month-report')) && (
+          <MonthCloseSummaryBar label={has('month-close') ? '月次締め' : '月次の報告'} onOpen={() => onSection(has('month-close') ? 'month-close' : 'month-report')} />
+        )}
 
         {data && (
           <div className="books-v2-grid-2">
