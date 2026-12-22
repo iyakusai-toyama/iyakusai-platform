@@ -33,6 +33,8 @@
     cardCode: '',
     cardPanel: null,
     view: 'lend',
+    // The item just removed: its place in the list stays until the next press, for the message and its 元に戻す.
+    removed: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -82,12 +84,32 @@
     return result;
   }
 
-  function say(text, tone = 'info') {
-    const box = $('message');
-    box.textContent = text || '';
-    box.className = `notice ${tone}`;
-    box.hidden = !text;
-    if (text && tone === 'error') box.scrollIntoView({ block: 'nearest' });
+  // The message sits beside what was pressed. The lists are built again after every write, so the place is kept as the
+  // names (data-feedback) around the pressed button, the nearest first, and looked up in the new list. Without one it
+  // goes to the top of the page.
+  const notice = $('message');
+  let pressed = [];
+  function remember(node) {
+    pressed = [];
+    for (let at = node; at; at = at.parentElement) if (at.dataset.feedback) pressed.push(at.dataset.feedback);
+  }
+  function placeNotice() {
+    const near = pressed.map((name) => document.querySelector(`[data-feedback="${CSS.escape(name)}"]`)).find((at) => at && !at.closest('[hidden], details:not([open])'));
+    if (near) near.append(notice);
+    else document.querySelector('main').prepend(notice);
+  }
+  function keepNotice() {
+    if (!notice.isConnected) placeNotice();
+  }
+
+  // `action` is one button after the text, such as putting back what was just removed.
+  function say(text, tone = 'info', action = null) {
+    placeNotice();
+    notice.replaceChildren(text || '', ...(text && action ? [el('button', { type: 'button', onclick: action.run }, action.label)] : []));
+    notice.className = `notice ${tone}`;
+    notice.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    notice.hidden = !text;
+    if (text && (tone === 'error' || action)) notice.scrollIntoView({ block: 'nearest' });
   }
 
   function showLogin() {
@@ -231,6 +253,7 @@
       say(error.message, 'error');
       $('lend-items').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確認して、再読み込みしてください。'));
       $('stock-list').replaceChildren(loadFailed(loadAll, '物品の数を読み込めませんでした。通信を確認して、再読み込みしてください。'));
+      keepNotice();
     }
   }
 
@@ -245,6 +268,7 @@
       say(error.message, 'error');
       $('collect-groups').replaceChildren(loadFailed(loadCollect, '団体の一覧を読み込めませんでした。'));
       $('shortage-list').replaceChildren(loadFailed(loadCollect, '欠品の一覧を読み込めませんでした。'));
+      keepNotice();
     }
   }
 
@@ -281,6 +305,7 @@
     renderStock();
     renderCollect();
     renderBoard();
+    keepNotice();
   }
 
   // ---- tabs
@@ -372,7 +397,10 @@
     const picking = state.picking;
     const item = picking ? findItem(picking.id) : null;
     box.hidden = !item;
-    if (!item) return box.replaceChildren();
+    if (!item) {
+      box.replaceChildren();
+      return keepNotice();
+    }
     const picked = state.basket.get(item.id) || 0;
     const room = Math.max(0, item.on_hand - picked);
     const qty = el('input', {
@@ -391,6 +419,7 @@
       el('button', { type: 'button', class: 'quiet', 'aria-label': '1つ増やす', onclick: () => step(1) }, '＋1'),
       el('button', { type: 'submit', class: 'primary' }, '今回に入れる'),
       el('button', { type: 'button', class: 'quiet', onclick: () => { state.picking = null; renderLend(); } }, 'キャンセル'))));
+    keepNotice();
   }
 
   function addToBasket(id, n) {
@@ -512,7 +541,22 @@
   function renderStock() {
     if (!state.snap) return;
     const items = state.snap.items;
-    $('stock-list').replaceChildren(...(items.length ? items.map(stockCard) : [el('p', { class: 'small' }, '数で管理する物品はまだありません。')]));
+    const cards = items.length ? items.map(stockCard) : [el('p', { class: 'small' }, '数で管理する物品はまだありません。')];
+    if (state.removed && !findItem(state.removed.id)) cards.splice(state.removed.index, 0, el('div', { class: 'removed-slot', 'data-feedback': `item:${state.removed.id}` }));
+    $('stock-list').replaceChildren(...cards);
+    renderRemoved();
+    keepNotice();
+  }
+
+  // 削除した物品: out of every list, with their records kept. Putting one back brings it back as it was.
+  function renderRemoved() {
+    const removed = state.snap.archived_items || [];
+    $('stock-removed').hidden = !can(ISSUE) || !removed.length;
+    $('stock-removed-list').replaceChildren(...removed.map((item) => el('li', { 'data-feedback': `removed:${item.id}` },
+      el('div', {},
+        el('span', { text: item.name }),
+        el('p', { class: 'small', text: `${KIND_LABEL[item.kind]}・削除 ${fmt(item.archived_at)} ${item.archived_by}` })),
+      el('button', { type: 'button', class: 'quiet small-button', 'aria-label': `${item.name}を元に戻す`, onclick: (event) => restoreItem(item, event.currentTarget) }, '元に戻す'))));
   }
 
   function stockCard(item) {
@@ -525,9 +569,10 @@
     const buttons = [];
     if (item.kind === 'consumable' && can(LOAN)) buttons.push(action('使った', 'consume'));
     if (item.kind === 'lend' && can(LOAN) && item.lent > 0) buttons.push(action('返却を記録する', 'return'));
-    if (can(ISSUE)) buttons.push(action('在庫を補正', 'stock'), action('付属品', 'attachments'));
+    if (can(ISSUE)) buttons.push(action('在庫を補正', 'stock'), action('付属品', 'attachments'), action('編集', 'edit', { 'aria-label': `${item.name}を編集` }));
     buttons.push(action('履歴', 'history'));
-    return el('article', { class: 'item-card' },
+    if (can(ISSUE)) buttons.push(action('削除', 'remove', { class: 'quiet small-button remove-button', 'aria-label': `${item.name}を削除` }));
+    return el('article', { class: 'item-card', 'data-feedback': `item:${item.id}` },
       el('div', { class: 'item-head' },
         el('h3', { text: item.name }),
         el('p', { class: 'small', text: `${KIND_LABEL[item.kind]}・単位 ${item.unit}${item.note ? `・${item.note}` : ''}` })),
@@ -551,7 +596,9 @@
   function openPanel(item, open) {
     if (open.mode === 'consume') return consumeForm(item);
     if (open.mode === 'return') return returnForm(item);
-    if (open.mode === 'stock') return stockForm(item);
+    if (open.mode === 'stock') return stockForm(item, open);
+    if (open.mode === 'edit') return editForm(item, open);
+    if (open.mode === 'remove') return removeForm(item);
     if (open.mode === 'attachments') return attachmentPanel(item, open);
     if (open.mode === 'history') return historyPanel(item, open);
     return null;
@@ -621,21 +668,26 @@
         say(`${item.name}を ${okN + lostN} ${item.unit} 返してもらいました。${missing ? `付属品の欠品 ${missing} 個があります。` : ''}`, missing ? 'warn' : 'ok');
       } catch (error) {
         await keyedFailure(error);
+        // What was typed stays for the next press, unless the numbers it was typed against have changed.
+        if (error.code !== 'version_conflict' && error.code !== 'attachments_changed') return;
       }
       await loadAll();
       if (state.boardGroup) await loadBoard(state.boardGroup);
     });
   }
 
-  function stockForm(item) {
-    const delta = el('input', { type: 'number', step: 1, inputmode: 'numeric', value: 1, 'aria-label': '増減数（マイナスで減らす）' });
-    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': 'メモ' });
+  function stockForm(item, open) {
+    const delta = el('input', { type: 'number', step: 1, inputmode: 'numeric', value: open.empty ? -item.on_hand : 1, 'aria-label': '増減数（マイナスで減らす）' });
+    const memo = el('input', { maxlength: 200, autocomplete: 'off', 'aria-label': 'メモ', value: open.empty ? '台帳から削除するため' : '' });
     return el('form', { class: 'sub-form', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
         const n = Number(delta.value);
-        await act(() => request(`${API}/items/${encodeURIComponent(item.id)}/stock`, { method: 'POST', body: { delta: n, note: memo.value, expected_version: item.version } }),
+        const done = await act(() => request(`${API}/items/${encodeURIComponent(item.id)}/stock`, { method: 'POST', body: { delta: n, note: memo.value, expected_version: item.version } }),
           () => `${item.name}の在庫を ${n > 0 ? '+' : ''}${n} しました。`);
+        if (!done) return;
+        // The stock was emptied to remove the item: go on to the removal.
+        if (open.empty && state.open === open) state.open = { id: item.id, mode: 'remove' };
         await loadAll();
       });
     } },
@@ -643,6 +695,83 @@
     el('p', { class: 'small', text: '補充は＋、数え直して減るときは－。' }),
     el('label', {}, 'メモ（減らすときは必須）', memo),
     el('button', { type: 'submit', class: 'primary full' }, '在庫を補正する'));
+  }
+
+  // Only the fields changed here are sent, so a name someone else corrected meanwhile is not put back. What is typed is
+  // kept in state.open: the card is built again after a refused write.
+  function editForm(item, open) {
+    open.base ||= { name: item.name, unit: item.unit, low_threshold: String(item.low_threshold), note: item.note };
+    open.typed ||= { ...open.base };
+    const field = (key, props) => el('input', { autocomplete: 'off', value: open.typed[key], oninput: (event) => { open.typed[key] = event.target.value; }, ...props });
+    return el('form', { class: 'sub-form', onsubmit: (event) => {
+      event.preventDefault();
+      busy(event.currentTarget, async () => {
+        const body = { expected_version: item.version };
+        for (const key of Object.keys(open.base)) if (open.typed[key] !== open.base[key]) body[key] = key === 'low_threshold' ? parseCount(open.typed[key]) : open.typed[key];
+        if (body.low_threshold === null) return say('しきい値は 0 以上の整数で入力してください。', 'error');
+        if (Object.keys(body).length === 1) return say('変更はありません。');
+        const done = await act(() => request(`${API}/items/${encodeURIComponent(item.id)}`, { method: 'PATCH', body }), (r) => `${r.name}の変更を保存しました。`);
+        if (!done) return;
+        if (state.open === open) state.open = null;
+        await loadAll();
+      });
+    } },
+    el('label', {}, '物品名', field('name', { maxlength: 60, required: true })),
+    el('label', {}, '単位', field('unit', { maxlength: 10, required: true })),
+    el('label', {}, '在庫が残りわずかになる数（この数以下で表示）', field('low_threshold', { type: 'number', min: 0, max: 9999, step: 1, inputmode: 'numeric' })),
+    el('label', {}, 'メモ（任意）', field('note', { maxlength: 200 })),
+    el('p', { class: 'small', text: '種類（貸し出す物品・消耗品）は登録後に変えられません。' }),
+    el('button', { type: 'submit', class: 'primary full' }, '変更を保存する'));
+  }
+
+  // Only an item with nothing in stock or lent out can be removed: the counts would otherwise vanish with it.
+  function removeForm(item) {
+    const close = () => { state.open = null; renderStock(); };
+    if (item.on_hand > 0 || item.lent > 0) {
+      const left = [item.on_hand > 0 ? `在庫 ${item.on_hand} ${item.unit}` : '', item.lent > 0 ? `貸出中 ${item.lent} ${item.unit}` : ''].filter(Boolean).join('・');
+      return el('div', { class: 'sub-form' },
+        el('p', { text: `${left} が残っているため、まだ削除できません。${item.lent > 0 ? '先に返却を記録してください。' : '在庫を 0 にすると削除できます。'}` }),
+        el('div', { class: 'action-row' },
+          item.lent > 0 ? null : el('button', { type: 'button', class: 'secondary', onclick: () => { state.open = { id: item.id, mode: 'stock', empty: true }; renderStock(); } }, '在庫を 0 に補正する'),
+          el('button', { type: 'button', class: 'quiet', onclick: close }, 'キャンセル')));
+    }
+    return el('form', { class: 'sub-form', onsubmit: (event) => {
+      event.preventDefault();
+      busy(event.currentTarget, () => removeItem(item));
+    } },
+    el('p', { text: `${item.name}を削除しますか？ 一覧から外れ、貸出・在庫の記録ができなくなります。` }),
+    el('p', { class: 'small', text: 'これまでの記録は残ります。下の「削除した物品」から元に戻せます。' }),
+    el('div', { class: 'action-row' },
+      el('button', { type: 'button', class: 'quiet', onclick: close }, 'キャンセル'),
+      el('button', { type: 'submit', class: 'danger' }, '削除する')));
+  }
+
+  const archiveItem = (item, archived) => request(`${API}/items/${encodeURIComponent(item.id)}`, { method: 'PATCH', body: { archived, expected_version: item.version } });
+
+  async function removeItem(item) {
+    const index = state.snap.items.findIndex((i) => i.id === item.id);
+    const result = await act(() => archiveItem(item, true));
+    if (!result) return;
+    state.open = null;
+    state.removed = { id: item.id, index };
+    await loadAll();
+    say(`${item.name}を削除しました。`, 'ok', { label: '元に戻す', run: (event) => restoreItem(result, event.currentTarget) });
+  }
+
+  async function restoreItem(item, button) {
+    button.disabled = true;
+    try {
+      await archiveItem(item, false);
+      await loadAll();
+      // The list of removed items closes with its last one: then the message goes to the item itself.
+      pressed.push(`item:${item.id}`);
+      say(`${item.name}を元に戻しました。`, 'ok');
+      notice.scrollIntoView({ block: 'nearest' });
+    } catch (error) {
+      button.disabled = false;
+      if (error.code === 'duplicate_name') say(`${error.message} 今ある物品の名前を「編集」で変えてから、もう一度押してください。`, 'error');
+      else await failWrite(error);
+    }
   }
 
   async function loadItemAttachments(itemId) {
@@ -689,18 +818,18 @@
     const list = open.data.attachments;
     const archived = open.data.archived || [];
     const rows = list.length
-      ? list.map((a) => el('li', {}, el('span', { text: `${a.name}：1 ${item.unit}につき ${a.expected_per_unit} 個` }), can(ISSUE)
-        ? el('button', { type: 'button', class: 'quiet small-button', onclick: () => archiveAttachment(a, item) }, 'しまう') : null))
+      ? list.map((a) => el('li', { 'data-feedback': `attachment:${a.id}` }, el('span', { text: `${a.name}：1 ${item.unit}につき ${a.expected_per_unit} 個` }), can(ISSUE)
+        ? el('button', { type: 'button', class: 'quiet small-button remove-button', 'aria-label': `付属品 ${a.name} を削除`, onclick: () => archiveAttachment(a, item) }, '削除') : null))
       : [el('li', { class: 'small', text: 'まだ付属品はありません。' })];
     const putAway = archived.length ? el('div', { class: 'stack' },
-      el('h4', { text: 'しまった付属品' }),
-      el('p', { class: 'small', text: '点検の記録は残っています。戻すと、次の貸出・返却から数えます。' }),
-      el('ul', { class: 'plain-list' }, archived.map((a) => el('li', {},
+      el('h4', { text: '削除した付属品' }),
+      el('p', { class: 'small', text: '点検の記録は残っています。元に戻すと、次の貸出・返却から数えます。' }),
+      el('ul', { class: 'plain-list' }, archived.map((a) => el('li', { 'data-feedback': `attachment:${a.id}` },
         el('span', { text: `${a.name}：1 ${item.unit}につき ${a.expected_per_unit} 個` }),
-        can(ISSUE) ? el('button', { type: 'button', class: 'quiet small-button', onclick: () => restoreAttachment(a, item) }, '戻す') : null)))) : null;
+        can(ISSUE) ? el('button', { type: 'button', class: 'quiet small-button', 'aria-label': `付属品 ${a.name} を元に戻す`, onclick: () => restoreAttachment(a, item) }, '元に戻す') : null)))) : null;
     const name = el('input', { maxlength: 40, autocomplete: 'off', 'aria-label': '付属品の名前' });
     const count = el('input', { type: 'number', min: 1, max: 99, step: 1, inputmode: 'numeric', value: 1, 'aria-label': '1 個につき何個' });
-    return el('div', { class: 'sub-form' },
+    return el('div', { class: 'sub-form', 'data-feedback': 'attachments' },
       el('h4', { text: '付属品（1 個につき）' }),
       el('ul', { class: 'plain-list' }, rows),
       putAway,
@@ -719,13 +848,13 @@
 
   async function archiveAttachment(att, item) {
     const done = await act(() => request(`${API}/attachments/${encodeURIComponent(att.id)}`, { method: 'PATCH', body: { archived: true, expected_version: att.version ?? 0 } }),
-      () => `${att.name} をしまいました。`);
+      () => `${att.name} を削除しました。「削除した付属品」から元に戻せます。`);
     if (done) await loadItemAttachments(item.id);
   }
 
   async function restoreAttachment(att, item) {
     const done = await act(() => request(`${API}/attachments/${encodeURIComponent(att.id)}`, { method: 'PATCH', body: { archived: false, expected_version: att.version ?? 0 } }),
-      () => `${att.name} を付属品に戻しました。`);
+      () => `${att.name} を元に戻しました。`);
     if (done) await loadItemAttachments(item.id);
   }
 
@@ -739,7 +868,7 @@
       if (m.delta_lent) parts.push(`貸出 ${sign(m.delta_lent)}`);
       if (m.lost) parts.push(`紛失・破損 ${m.lost}`);
       const undoPermission = m.kind === 'stock' ? ISSUE : LOAN;
-      return el('li', {},
+      return el('li', { 'data-feedback': `movement:${m.id}` },
         el('p', { class: 'history-head' },
           el('strong', { text: MOVE_LABEL[m.kind] || m.kind }),
           el('span', { class: 'small', text: ` ${fmt(m.server_at)}・${m.actor_name}` }),
@@ -796,11 +925,12 @@
     if (!state.collect) return;
     // The groups that still have something out come first; within each part the order is by name.
     const groups = [...state.collect.groups].sort((a, b) => Number(a.collected) - Number(b.collected));
-    $('collect-groups').replaceChildren(...(groups.length ? groups.map((g) => el('div', { class: 'group-row' },
+    $('collect-groups').replaceChildren(...(groups.length ? groups.map((g) => el('div', { class: 'group-row', 'data-feedback': `group:${g.name}` },
       el('div', {},
         el('strong', { text: g.name }),
         el('p', { class: `small${g.collected ? '' : ' flag-text'}`, text: g.collected ? '回収済み' : `未回収：個体 ${g.cards_out} 件・数の物品 ${g.units_out} 個` })),
       el('button', { type: 'button', class: 'quiet small-button', 'aria-label': `${g.name}の回収表を開く`, onclick: () => openBoard(g.name) }, '回収表を開く'))) : [el('p', { class: 'small', text: 'まだ貸し出した団体はありません。' })]));
+    keepNotice();
   }
 
   async function openBoard(group) {
@@ -838,6 +968,7 @@
     $('board-status').className = `board-status ${board.collected ? 'done' : 'open'}`;
     $('board-cards').replaceChildren(...(board.cards.length ? board.cards.map(cardRow) : [el('p', { class: 'small', text: 'この団体が借りている個体はありません。' })]));
     $('board-supplies').replaceChildren(...(board.supplies.length ? board.supplies.map(supplyRow) : [el('p', { class: 'small', text: 'この団体が借りている数の物品はありません。' })]));
+    keepNotice();
   }
 
   // The status of one attachment in this loan. A check of another group is shown as the previous check, not as a shortage.
@@ -851,7 +982,7 @@
 
   function cardRow(card) {
     const attachments = card.attachments;
-    return el('article', { class: 'item-card' },
+    return el('article', { class: 'item-card', 'data-feedback': `card:${card.code}` },
       el('div', { class: 'item-head' },
         el('h4', { text: `${card.name}` }),
         el('p', { class: 'small', text: `個体 ${card.code}${card.irregular ? `・${card.quantity} ${card.unit}` : ''}${card.lent_at ? `・貸出 ${fmt(card.lent_at)}` : ''}` })),
@@ -871,7 +1002,7 @@
     ok.addEventListener('input', () => {
       for (const { a, input } of counts.inputs) input.value = String(a.expected_per_unit * Math.max(0, Number(ok.value) || 0));
     });
-    return el('article', { class: 'item-card' },
+    return el('article', { class: 'item-card', 'data-feedback': `line:${line.item_id}` },
       el('div', { class: 'item-head' }, el('h4', { text: line.name }), el('p', { class: 'small', text: `貸出中 ${line.lent} ${line.unit}・在庫 ${line.on_hand} ${line.unit}` })),
       perUnit.length ? el('p', { class: 'small', text: `付属品：${perUnit.join('、')}` }) : null,
       can(LOAN) ? el('form', { class: 'stack', onsubmit: (event) => {
@@ -905,7 +1036,7 @@
       found: el('input', { type: 'number', min: 0, max: a.expected, step: 1, inputmode: 'numeric', value: a.expected, 'aria-label': `${a.name}の在った数` }),
       note: el('input', { maxlength: 200, autocomplete: 'off', placeholder: '例：1 本見当たらない', 'aria-label': `${a.name}のメモ` }),
     }));
-    return el('form', { class: 'stack', onsubmit: (event) => {
+    return el('form', { class: 'stack', 'data-feedback': 'card-check', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
         const found = inputs.map((x) => ({ attachment_id: x.a.id, found: parseCount(x.found.value), note: x.note.value }));
@@ -968,9 +1099,10 @@
   function renderPending() {
     const box = $('pending-checks');
     box.hidden = state.pending.length === 0;
-    box.replaceChildren(...state.pending.map((p, i) => el('div', { class: 'pending-row' },
+    box.replaceChildren(...state.pending.map((p, i) => el('div', { class: 'pending-row', 'data-feedback': `pending:${p.body.id}` },
       el('p', { class: 'small', text: `未保存：${p.label}（${p.message}）` }),
       el('button', { type: 'button', class: 'secondary small-button', onclick: () => resendPending(i) }, '再送する'))));
+    keepNotice();
   }
 
   async function renderCardPanelFresh() {
@@ -988,11 +1120,13 @@
   function renderCardPanel() {
     const panel = state.cardPanel;
     const box = $('code-panel');
-    if (!panel) return box.replaceChildren();
-    if (!panel.attachments) return box.replaceChildren(el('p', { class: 'small', text: '付属品を読み込み中…' }));
+    if (!panel || !panel.attachments) {
+      box.replaceChildren(...(panel ? [el('p', { class: 'small', text: '付属品を読み込み中…' })] : []));
+      return keepNotice();
+    }
     const data = { attachments: panel.attachments, owner_key: panel.code };
     const rows = panel.attachments.length ? panel.attachments.map((a) => el('li', { class: a.missing > 0 ? 'short' : '', text: attachmentStatus(a) })) : [el('li', { class: 'small', text: '付属品は登録されていません。' })];
-    const addForm = can(ISSUE) ? el('form', { class: 'stack', onsubmit: (event) => {
+    const addForm = can(ISSUE) ? el('form', { class: 'stack', 'data-feedback': 'card-attachment-new', onsubmit: (event) => {
       event.preventDefault();
       busy(event.currentTarget, async () => {
         const name = panel.addName.value;
@@ -1006,8 +1140,8 @@
     box.replaceChildren(
       el('h4', { text: `個体 ${panel.code} の付属品` }),
       el('ul', { class: 'plain-list' }, rows),
-      panel.attachments.length && can(LOAN) ? cardCheckForm(data, panel.group) : null,
-      addForm);
+      ...[panel.attachments.length && can(LOAN) ? cardCheckForm(data, panel.group) : null, addForm].filter(Boolean));
+    keepNotice();
   }
 
   async function openCode(event) {
@@ -1067,6 +1201,15 @@
   // ---- wiring
 
   function wire() {
+    // Before any handler runs: where the press was, and the end of the message of the press before.
+    $('workspace').addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      remember(button);
+      state.removed = null;
+      say('');
+    }, true);
+    $('workspace').addEventListener('submit', (event) => remember(event.target), true);
     $('tab-lend').addEventListener('click', () => { showView('lend'); renderLend(); });
     $('tab-stock').addEventListener('click', () => { showView('stock'); renderStock(); });
     $('tab-collect').addEventListener('click', () => { showView('collect'); renderCollect(); });

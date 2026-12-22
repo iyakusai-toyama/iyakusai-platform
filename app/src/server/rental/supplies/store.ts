@@ -66,6 +66,17 @@ export interface SupplyView {
   attachments: SupplyAttachmentRef[];
 }
 
+/** A removed item: out of every list, with its records kept. It can be put back. */
+export interface ArchivedSupply {
+  id: string;
+  name: string;
+  unit: string;
+  kind: SupplyKind;
+  version: number;
+  archived_at: string;
+  archived_by: string;
+}
+
 export interface AttachmentView {
   id: string;
   owner_kind: OwnerKind;
@@ -104,8 +115,8 @@ export class SupplyStore {
 
   // ---- reads
 
-  /** Items with their counts, the groups that have something out, and the groups used most recently. */
-  snapshot(): { generated_at: string; items: SupplyView[]; groups: string[]; recent_groups: string[] } {
+  /** Items with their counts, the groups that have something out, the groups used most recently, and the removed items. */
+  snapshot(): { generated_at: string; items: SupplyView[]; groups: string[]; recent_groups: string[]; archived_items: ArchivedSupply[] } {
     const rows = this.rental.all(
       `SELECT i.*, COALESCE(SUM(m.d_on_hand),0) AS on_hand, COALESCE(SUM(m.d_lent),0) AS lent, COALESCE(SUM(m.d_consumed),0) AS consumed
        FROM supply_items i LEFT JOIN supply_movements m ON m.item_id=i.id
@@ -125,11 +136,15 @@ export class SupplyStore {
     }
     const items = rows.map((r) => this.view(r, lentByGroup.get(String(r.id)) ?? [], attachmentsByItem.get(String(r.id)) ?? []));
     const recent = this.rental.all('SELECT group_name, MAX(id) AS last FROM supply_movements WHERE group_name IS NOT NULL GROUP BY group_name ORDER BY last DESC LIMIT 8').map((r) => String(r.group_name));
+    // Nothing writes a removed item but putting it back, so updated_by is the person who removed it.
+    const archived = this.rental.all('SELECT id,name,unit,kind,version,archived_at,updated_by FROM supply_items WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id')
+      .map((r) => ({ id: String(r.id), name: String(r.name), unit: String(r.unit), kind: r.kind as SupplyKind, version: Number(r.version), archived_at: String(r.archived_at), archived_by: String(r.updated_by) }));
     return {
       generated_at: utcNow(),
       items,
       groups: this.rental.borrowers(),
       recent_groups: recent,
+      archived_items: archived,
     };
   }
 
@@ -255,12 +270,15 @@ export class SupplyStore {
     return { owner_kind: k, owner_key: owner, attachments: this.attachmentsWithStatus(k, owner, 1), archived, last_checks: this.checkHistory(k, owner) };
   }
 
-  /** Items whose latest check still has a missing attachment. */
+  /** Items whose latest check still has a missing attachment. Removed items are left out. */
   shortages() {
     const rows = this.rental.all(
       `SELECT c.* FROM supply_attachment_checks c
        JOIN (SELECT owner_kind, owner_key, MAX(rowid) AS rid FROM supply_attachment_checks GROUP BY owner_kind, owner_key) l ON l.rid=c.rowid
-       WHERE c.missing_total>0 ORDER BY c.server_at DESC, c.rowid DESC`,
+       WHERE c.missing_total>0
+         AND CASE c.owner_kind WHEN 'card' THEN EXISTS(SELECT 1 FROM items WHERE code=c.owner_key AND archived_at IS NULL)
+             ELSE EXISTS(SELECT 1 FROM supply_items WHERE id=c.owner_key AND archived_at IS NULL) END
+       ORDER BY c.server_at DESC, c.rowid DESC`,
     );
     return rows.map((r) => {
       const kind = oneOf(r.owner_kind, OWNER_KINDS, '対象の種類');
@@ -300,7 +318,10 @@ export class SupplyStore {
     });
   }
 
-  /** Name, unit, threshold, note, and archiving (only when nothing is left in stock or lent out). The kind is fixed. */
+  /**
+   * Name, unit, threshold, note, and removal: `archived: true` removes the item (only when nothing is left in stock
+   * or lent out) and keeps its records, and `archived: false` puts a removed item back. The kind is fixed.
+   */
   updateItem(id: unknown, raw: unknown, actor: Actor): SupplyView {
     const itemId = supplyId(id);
     const body = obj(raw);
@@ -311,19 +332,21 @@ export class SupplyStore {
       if (current && String(current.kind) !== kind) throw new RentalError(400, '物品の種類は登録後に変えられません。', 'invalid_kind');
     }
     return this.rental.transaction(() => {
-      const row = this.activeItem(itemId);
+      const restore = body.archived === false;
+      const row = restore ? this.rental.get('SELECT * FROM supply_items WHERE id=?', itemId) : this.activeItem(itemId);
+      if (!row) throw new RentalError(404, 'この物品は登録されていません。', 'not_found');
       this.checkVersion(row, expected);
       const name = body.name === undefined ? String(row.name) : line(body.name, '物品名', 60);
       const unit = body.unit === undefined ? String(row.unit) : line(body.unit, '単位', 10);
       const low = body.low_threshold === undefined ? Number(row.low_threshold) : integer(body.low_threshold, '在庫のしきい値', 0, MAX_QTY);
       const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', 200);
-      if (name !== row.name && this.rental.get('SELECT id FROM supply_items WHERE name=? AND archived_at IS NULL AND id<>?', name, itemId)) {
+      if ((name !== row.name || row.archived_at !== null) && this.rental.get('SELECT id FROM supply_items WHERE name=? AND archived_at IS NULL AND id<>?', name, itemId)) {
         throw new RentalError(409, '同じ名前の物品が登録されています。', 'duplicate_name');
       }
       const archive = body.archived === undefined ? false : body.archived === true;
       if (body.archived !== undefined && typeof body.archived !== 'boolean') throw new RentalError(400, 'archived は true か false で指定してください。');
       if (archive && (this.onHand(itemId) !== 0 || this.lentTotal(itemId) !== 0)) {
-        throw new RentalError(409, '在庫または貸出中の数が残っているため、しまえません。数を 0 にしてから操作してください。', 'not_empty');
+        throw new RentalError(409, '在庫または貸出中の数が残っているため、削除できません。返却を記録し、「在庫を補正」で在庫を 0 にしてから削除してください。', 'not_empty');
       }
       const now = utcNow();
       this.rental.run(

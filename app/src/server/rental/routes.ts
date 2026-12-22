@@ -12,6 +12,7 @@ import { RentalAccess } from './access.js';
 import { RentalSwitch } from './switch.js';
 import { IrregularCards } from './irregular-cards.js';
 import { ItemEditor } from './item-editor.js';
+import { ItemRemoval } from './item-removal.js';
 import { OperationCorrections } from './corrections.js';
 import { registerSupplyRoutes } from './supplies/routes.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
@@ -119,6 +120,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
   const rental = ctx.rental;
   const screenCsp = ctx.tagManager ? withTagManager(RENTAL_CSP) : RENTAL_CSP;
   const itemEditor = rental ? new ItemEditor(rental.store) : null;
+  const itemRemoval = rental ? new ItemRemoval(rental.store) : null;
   const corrections = rental ? new OperationCorrections(rental.store) : null;
   const cards = rental ? new CardHistory(rental.store) : null;
   const issuer = rental ? new IssuerManagement(rental.store, rental.itemOrigin) : null;
@@ -149,7 +151,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
   app.get(`${PREFIX}/me`, async (request, reply) =>
     respond(reply, () => {
       const { actor, permissions, user } = access(request, null, true);
-      return [200, { staff: actor, permissions, enabled: rentalSwitch!.enabled(), temporary_staff: isTemporaryStaffLoginId(user.id), mode: rental!.store.mode, ledger_generation:rental!.store.ledgerGeneration(), item_origin: rental!.itemOrigin, trial_short_codes: false, can_edit_items: READ.some((p) => permissions.includes(p)), can_correct: READ.some((p) => permissions.includes(p)), capabilities: ['operation_corrections_v1', 'item_edit_v1', 'irregular_cards_v1', 'item_metadata_v1', 'issuer_management_v1', 'issuer_force_reset_v1', 'issuer_numbering_reset_v1','issuer_reset_code_v1','card_history_v1'], issuer_reset_allowed: canAdministerRental(user), can_manage_permissions: user.canManageAccess }];
+      return [200, { staff: actor, permissions, enabled: rentalSwitch!.enabled(), temporary_staff: isTemporaryStaffLoginId(user.id), mode: rental!.store.mode, ledger_generation:rental!.store.ledgerGeneration(), item_origin: rental!.itemOrigin, trial_short_codes: false, can_edit_items: READ.some((p) => permissions.includes(p)), can_correct: READ.some((p) => permissions.includes(p)), can_remove_items: permissions.includes('rental.issue'), capabilities: ['operation_corrections_v1', 'item_edit_v1', 'item_removal_v1', 'irregular_cards_v1', 'item_metadata_v1', 'issuer_management_v1', 'issuer_force_reset_v1', 'issuer_numbering_reset_v1','issuer_reset_code_v1','card_history_v1'], issuer_reset_allowed: canAdministerRental(user), can_manage_permissions: user.canManageAccess }];
     }),
   );
 
@@ -221,6 +223,21 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
   app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/corrections`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
     const { actor } = access(request, READ);
     return [200, corrections!.apply(request.params.code, jsonObject(request.body), actor)];
+  }));
+
+  // Taking one item out of the ledger, and putting it back, needs the permission that registers items. Temporary
+  // staff do not have it, and these paths are not on their list (discord-auth/temporary-staff.ts).
+  app.get(`${PREFIX}/removed-items`, async (request, reply) => respond(reply, () => {
+    access(request, ['rental.issue']);
+    return [200, itemRemoval!.list()];
+  }));
+  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/removal`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+    const { actor } = access(request, ['rental.issue']);
+    return [200, itemRemoval!.remove(request.params.code, jsonObject(request.body), actor)];
+  }));
+  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/restore`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+    const { actor } = access(request, ['rental.issue']);
+    return [200, itemRemoval!.restore(request.params.code, jsonObject(request.body), actor)];
   }));
 
   app.get<{ Params: { id: string } }>(`${PREFIX}/operations/:id`, async (request, reply) =>

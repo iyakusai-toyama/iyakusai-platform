@@ -57,6 +57,7 @@
       <!-- 1. その場で貸す: group, then the items (one tap each), then one button. -->
       <section id="view-lend" class="panel" role="tabpanel" aria-labelledby="tab-lend">
         <h2>団体に物品を貸す</h2>
+        <div data-feedback="lend-group">
         <div class="field">
           <label for="lend-group">団体名 <span class="small">（登録済みの貸出先）</span></label>
           <input id="lend-group" list="group-options" autocomplete="off" maxlength="120" placeholder="団体名を選ぶか入力">
@@ -65,10 +66,11 @@
         <div id="lend-recent" class="chips" aria-label="最近の団体"></div>
         <p id="lend-register-note" class="small" hidden></p>
         <button id="lend-register" type="button" class="secondary full" hidden>団体を登録する</button>
+        </div>
         <h3>貸す物品を押す</h3>
         <div id="lend-items" class="pick-grid" aria-live="polite"><p class="small">読み込み中…</p></div>
-        <div id="lend-pick" class="pick-panel" hidden></div>
-        <div class="basket" aria-labelledby="basket-title">
+        <div id="lend-pick" class="pick-panel" data-feedback="lend-pick" hidden></div>
+        <div class="basket" aria-labelledby="basket-title" data-feedback="basket">
           <h3 id="basket-title">今回貸すもの</h3>
           <ul id="basket-list" class="basket-list"></ul>
           <div id="basket-checks" class="stack"></div>
@@ -81,10 +83,10 @@
 
       <!-- 2. 数の物品: 在庫・使った・返してもらう・在庫の補正・付属品・履歴 -->
       <section id="view-stock" class="panel" role="tabpanel" aria-labelledby="tab-stock" hidden>
-        <div class="section-line"><h2>数で管理する物品</h2><button id="stock-refresh" type="button" class="quiet">最新の数に更新</button></div>
+        <div class="section-line" data-feedback="stock-refresh"><h2>数で管理する物品</h2><button id="stock-refresh" type="button" class="quiet">最新の数に更新</button></div>
         <details id="item-new" class="new-item" hidden>
           <summary>物品を追加する</summary>
-          <form id="item-form" class="stack">
+          <form id="item-form" class="stack" data-feedback="item-form">
             <label>物品名<input name="name" required maxlength="60" autocomplete="off"></label>
             <label>単位<input name="unit" required maxlength="10" autocomplete="off" placeholder="脚・本・枚"></label>
             <label>種類
@@ -96,12 +98,17 @@
             <button type="submit" class="primary full">物品を登録する</button>
           </form>
         </details>
-        <div id="stock-list" class="item-list" aria-live="polite"><p class="small">読み込み中…</p></div>
+        <div id="stock-list" class="item-list" aria-live="polite" data-feedback="stock-list"><p class="small">読み込み中…</p></div>
+        <details id="stock-removed" class="shortage" data-feedback="stock-removed" hidden>
+          <summary>削除した物品</summary>
+          <p class="small">一覧と貸出の対象から外れています。元に戻すと、記録もそのまま使えます。</p>
+          <ul id="stock-removed-list" class="plain-list"></ul>
+        </details>
       </section>
 
       <!-- 3. 団体の回収: 団体一覧 → 回収表（その場でチェック・印刷）、個体の付属品の点検 -->
       <section id="view-collect" class="panel" role="tabpanel" aria-labelledby="tab-collect" hidden>
-        <div class="section-line"><h2>団体ごとの回収</h2><button id="collect-refresh" type="button" class="quiet">一覧を更新</button></div>
+        <div class="section-line" data-feedback="collect-refresh"><h2>団体ごとの回収</h2><button id="collect-refresh" type="button" class="quiet">一覧を更新</button></div>
         <p class="small">全部戻ると「回収済み」になります。</p>
         <div id="collect-groups" class="group-list" aria-live="polite"><p class="small">読み込み中…</p></div>
         <details id="shortage-box" class="shortage">
@@ -110,19 +117,19 @@
         </details>
 
         <section id="board" class="board" aria-labelledby="board-title" hidden>
-          <div class="section-line"><h3 id="board-title"></h3><div class="board-actions"><button id="board-print" type="button">印刷（A4 縦）</button><button id="board-refresh" type="button" class="quiet">更新</button></div></div>
+          <div class="section-line" data-feedback="board-head"><h3 id="board-title"></h3><div class="board-actions"><button id="board-print" type="button">印刷（A4 縦）</button><button id="board-refresh" type="button" class="quiet">更新</button></div></div>
           <p id="board-status" class="board-status" role="status"></p>
-          <div id="pending-checks" class="pending" hidden></div>
+          <div id="pending-checks" class="pending" data-feedback="pending" hidden></div>
           <h4>個体（カード）</h4>
           <p class="small">個体の返却は個体の画面で行います。</p>
-          <div id="board-cards" class="item-list"></div>
+          <div id="board-cards" class="item-list" data-feedback="board-cards"></div>
           <h4>数の物品</h4>
-          <div id="board-supplies" class="item-list"></div>
+          <div id="board-supplies" class="item-list" data-feedback="board-supplies"></div>
         </section>
 
-        <section class="code-check" aria-labelledby="code-title">
+        <section class="code-check" aria-labelledby="code-title" data-feedback="code-check">
           <h3 id="code-title">個体の付属品を点検する</h3>
-          <form id="code-form" class="inline-form">
+          <form id="code-form" class="inline-form" data-feedback="code-form">
             <label class="grow">個体コード<input id="code-input" autocomplete="off" placeholder="IY-000123" maxlength="40"></label>
             <button type="submit">開く</button>
           </form>

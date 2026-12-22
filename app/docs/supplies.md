@@ -17,7 +17,9 @@
 - 付属品がある物品を貸す・返すときは、在った数（既定値は貸す数・返す数 × 1 個あたりの数）を入れてから記録する。在った数を入れないと記録されない。
 - 紛失・破損の数は、返す数の既定値（返った数 × 1 個あたり）に含めない。紛失した分の付属品は既定で欠品として残る。
 - 個体カード（IY- の番号）の貸出・返却は、従来どおり個体の画面で行う。その後、付属品の点検を「団体の回収」の回収表（その団体の個体の行）か、「個体の付属品を点検する」（個体コードを入力）で記録する。個体コードが登録されていないときは「この個体は登録されていません」と出る。
-- 付属品の「しまう」は一覧から外すだけで、点検の記録は残る。「しまった付属品」の「戻す」で元に戻せる。
+- 物品の「編集」で名前・単位・しきい値・メモを変える（種類は変えられない）。「削除」は一覧から外すだけで、記録は残る。在庫か貸出中の数が残っている物品は削除できない（在庫は、その場の「在庫を 0 に補正する」で 0 にしてから削除できる）。直後の「元に戻す」か、「削除した物品」の「元に戻す」で戻せる。同じ名前の物品が登録されているときは、先にその名前を変えてから戻す。
+- 付属品の「削除」も一覧から外すだけで、点検の記録は残る。「削除した付属品」の「元に戻す」で戻せる。
+- 結果とエラーは、押したボタンのある行・カード・欄の中に出る。断られたときは、入力した内容を残す（ほかの端末が先に数を変えていたときは、最新の数に読み直す）。
 
 ## データの置き場所
 
@@ -37,7 +39,7 @@
 |---|---|
 | 見る（物品の数・団体の回収表・点検の記録） | `rental.loan` または `rental.issue` |
 | 貸す・返す・使った・付属品の点検・貸出・返却の取り消し | `rental.loan` |
-| 物品の追加・名前・しきい値・アーカイブ、在庫の補正、付属品の定義・しまう・戻す | `rental.issue` |
+| 物品の追加・名前・しきい値・削除・元に戻す、在庫の補正、付属品の定義・削除・元に戻す | `rental.issue` |
 | 在庫の補正の取り消し | `rental.issue` |
 
 権限はサーバーで確かめる（画面で隠すだけにしない）。権限のない人の入口は画面に出さない。臨時スタッフ（`rental.loan` のみ）は、見る・貸す・返す・使う・点検と、貸出・返却・使ったの取り消しまで（表のとおり）。品目・在庫・付属品の定義はできない。Discord ログインでは、臨時スタッフが呼べる API を許可の一覧（`src/server/discord-auth/temporary-staff.ts`）で絞っている。この画面の経路のうち `rental.loan` で足りるもの（`GET /`・`/movements`・`/board`・`/collection`・`/shortages`・`/attachments`、`POST /lend`・`/return`・`/consume`・`/attachment-checks`・`/movements/:id/reverse`）だけを入れている（2026-11-04。それまでは一つも入っておらず、臨時スタッフはこの画面を使えなかった）。在庫の補正の取り消しは、経路を通っても `rental.issue` が無いので 403 になる。
@@ -63,21 +65,21 @@
 
 | メソッド・パス | 用途 | 権限 |
 |---|---|---|
-| `GET /` | 品目の数（付属品を含む）・登録済みの団体・最近の団体 | 見る |
+| `GET /` | 品目の数（付属品を含む）・削除した品目（`archived_items`）・登録済みの団体・最近の団体 | 見る |
 | `GET /movements?item_id=&limit=` | 数の記録（新しい順） | 見る |
 | `GET /board?group=` | 団体の回収表（この団体の貸出のあとの点検で付属品の欠品を数える） | 見る |
 | `GET /collection` | 団体の一覧（回収済みか） | 見る |
-| `GET /shortages` | 最新の点検で欠品が残っている個体・品目 | 見る |
-| `GET /attachments?owner_kind=&owner_key=` | 付属品と最新の点検、点検の履歴、しまった付属品。個体・品目が無いときは 404 | 見る |
+| `GET /shortages` | 最新の点検で欠品が残っている個体・品目（削除したものは除く） | 見る |
+| `GET /attachments?owner_kind=&owner_key=` | 付属品と最新の点検、点検の履歴、削除した付属品。個体・品目が無いときは 404 | 見る |
 | `POST /items` | 品目を追加 | `rental.issue` |
-| `PATCH /items/:id` | 名前・単位・しきい値・メモ・アーカイブ（`expected_version` 必須） | `rental.issue` |
+| `PATCH /items/:id` | 名前・単位・しきい値・メモ・削除（`archived: true`。`false` で元に戻す）（`expected_version` 必須） | `rental.issue` |
 | `POST /items/:id/stock` | 在庫の補正（`delta`・`expected_version`） | `rental.issue` |
 | `POST /lend` | 団体に貸す（複数品目を一度に。`id` 必須。付属品のある品目は `attachments` の在った数が必須） | `rental.loan` |
 | `POST /return` | 団体から返してもらう（返った数・紛失・破損。`id` 必須。付属品のある品目は `attachments` が必須） | `rental.loan` |
 | `POST /consume` | 消耗品を使った（`id` 必須） | `rental.loan` |
 | `POST /movements/:id/reverse` | 記録を取り消す（`reason`・`expected_version` 必須） | 貸出・返却は `rental.loan`、在庫の補正は `rental.issue` |
 | `POST /attachments` | 付属品を追加 | `rental.issue` |
-| `PATCH /attachments/:id` | 付属品の名前・数・メモ・しまう（`archived: false` で戻す） | `rental.issue` |
+| `PATCH /attachments/:id` | 付属品の名前・数・メモ・削除（`archived: true`。`false` で元に戻す） | `rental.issue` |
 | `POST /attachment-checks` | 随時の点検を記録（`id` は UUID v4。個体は貸出・返却の区分も可。数の物品は `phase: check` だけで、`units` は在庫と貸出中の合計以下） | `rental.loan` |
 
 貸す・返すの応答は `{ group, lines, checks }`。`checks` は点検の記録（欠品の数を含む）。

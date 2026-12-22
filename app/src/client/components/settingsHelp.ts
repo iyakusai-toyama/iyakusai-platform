@@ -86,7 +86,7 @@ export const ACCOUNTING_TERM_TEXT: Partial<Record<AccountingPermission, string>>
 export const RENTAL_ROLE_TEXT: Partial<Record<'none' | 'loan' | 'issue' | 'operator' | 'admin', string>> = {
   none: '物品の画面を使いません（タブも出ません）。',
   loan: '団体への物品の貸出と返却、消耗品の貸出と回収をします。',
-  issue: '発行の画面で物品を台帳に登録してラベル（QR・カード）を作成することと、貸出予定（どの物品をどの団体に貸すか）の登録をします。',
+  issue: '発行の画面で物品を台帳に登録してラベル（QR・カード）を作成することと、貸出予定（どの物品をどの団体に貸すか）の登録、物品の削除（元に戻せます）をします。',
   operator: '上の 2 つの両方です。',
   admin: '上の 2 つに加えて、物品台帳のリセットと、途中で止まった発行の引継ぎができます。',
 };
