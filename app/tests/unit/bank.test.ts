@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigError } from '../../src/server/auth.js';
-import { authorizeUrl, requestToken } from '../../src/server/bank/client.js';
+import { authorizeUrl, pacedFetch, requestToken } from '../../src/server/bank/client.js';
 import { loadBankConfig, validateBankConfig, type BankConfig } from '../../src/server/bank/config.js';
 import { BankFlowError, BankService } from '../../src/server/bank/service.js';
 import { BankVault, VaultUnreadable } from '../../src/server/bank/vault.js';
@@ -69,6 +69,18 @@ describe('bank.json', () => {
     expect(c.scopes).toEqual(['private:account', 'private:virtual-account']);
     expect(c.clientAuth).toBe('basic');
     expect(c.tokenFile).toBe(path.join(dir, 'bank-tokens.json'));
+  });
+
+  it('reaches the development bank at its own host and path, one request at a time', () => {
+    const c = config({ environment: 'development' });
+    expect(c.endpoints).toEqual({
+      authorize: 'https://stg-api.gmo-aozora.com/ganb/api/auth/v1/authorization',
+      token: 'https://stg-api.gmo-aozora.com/ganb/api/auth/v1/token',
+      api: 'https://stg-api.gmo-aozora.com/ganb/api/corporation/v1',
+    });
+    expect(c.requestGapMs).toBeGreaterThan(1_000);
+    expect(config().requestGapMs).toBe(0);
+    expect(() => config({ environment: 'demo' })).toThrow(/development/);
   });
 
   it('refuses transfer scopes, the production bank, addresses in the file, and a redirect that is not /bank/callback', () => {
@@ -162,6 +174,70 @@ describe('the bank calls', () => {
     const refused = requestToken(config(), bank.fetchImpl, { grant_type: 'authorization_code', code: 'c', redirect_uri: REDIRECT }, ['private:account']);
     await expect(refused).rejects.toMatchObject({ kind: 'invalid_grant' });
     await expect(refused).rejects.not.toThrow(/synthetic-detail/);
+  });
+});
+
+describe('the request limit of the bank', () => {
+  it('sends one request at a time with the gap between them, in order, also after a failure', async () => {
+    const clock = { now: T0 };
+    const log: string[] = [];
+    let running = 0;
+    const slow = (async (input: string | URL | Request) => {
+      running += 1;
+      expect(running).toBe(1);
+      log.push(`${String(input)}@${clock.now - T0}`);
+      await Promise.resolve();
+      clock.now += 300;
+      running -= 1;
+      if (String(input) === 'b') throw new TypeError('network');
+      return new Response('{}');
+    }) as typeof fetch;
+    const paced = pacedFetch(slow, 1_200, () => clock.now, async (ms) => {
+      clock.now += ms;
+    });
+    const [a, b, c] = await Promise.allSettled([paced('a'), paced('b'), paced('c')]);
+    expect([a.status, b.status, c.status]).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(log).toEqual(['a@0', 'b@1500', 'c@3000']);
+    // Nothing to wait for once the gap has passed by itself; never more than one gap when the clock was set back.
+    clock.now += 5_000;
+    await paced('d');
+    expect(log.at(-1)).toBe('d@8300');
+    clock.now -= 60_000;
+    const before = clock.now;
+    await paced('e');
+    expect(clock.now - before).toBe(1_200 + 300);
+  });
+
+  it('paces the token request and the read APIs together', async () => {
+    const clock = { now: T0 };
+    const waits: number[] = [];
+    const bank = fakeBank([grant(1)]);
+    const s = new BankService(config({ environment: 'development' }), {
+      fetch: bank.fetchImpl,
+      now: () => clock.now,
+      clock: () => new Date(clock.now).toISOString(),
+      sleep: async (ms) => {
+        waits.push(ms);
+        clock.now += ms;
+      },
+    });
+    await s.complete('chair', { state: stateOf(s.start('chair')), code: 'code-1' });
+    await s.check('accountant');
+    expect(bank.calls.map((call) => new URL(call.url).pathname)).toEqual(['/ganb/api/auth/v1/token', '/ganb/api/corporation/v1/accounts', '/ganb/api/corporation/v1/accounts/balances']);
+    expect(waits).toEqual([1_200, 1_200]);
+  });
+
+  it('says to wait when the bank answers 429, keeps the tokens, and does not try again by itself', async () => {
+    const clock = { now: T0 };
+    const bank = fakeBank([grant(1), { status: 429, body: { errorCode: 'WG_ERR_154', errorMessage: 'synthetic-detail' } }]);
+    const s = service(config(), bank, clock);
+    await s.complete('chair', { state: stateOf(s.start('chair')), code: 'code-1' });
+    clock.now += 40 * 60_000;
+    const refused = s.accessToken();
+    await expect(refused).rejects.toMatchObject({ kind: 'rate_limited' });
+    await expect(refused).rejects.not.toThrow(/synthetic-detail/);
+    expect(bank.calls).toHaveLength(2);
+    expect(s.status().state).toBe('connected');
   });
 });
 

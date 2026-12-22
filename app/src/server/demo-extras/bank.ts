@@ -133,6 +133,7 @@ function demoBankConfig(dir: string): BankConfig {
     tokenFile: join(dir, BANK_TOKEN_FILE),
     auditFile: join(dir, BANK_AUDIT_FILE),
     endpoints: { authorize: DEMO_BANK_AUTHORIZE_PATH, token: `${HOST}/oauth/token`, api: `${HOST}/api/v1` },
+    requestGapMs: 0,
   };
 }
 

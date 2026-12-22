@@ -181,7 +181,15 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
           )}
           {!demo && s.canConnect && s.redirectUri && (
             <p className="hint">
-              銀行の画面（sunabar ポータルのアカウント設定）の Redirect_uri には <code>{s.redirectUri}</code> を登録してください。スコープは private:account と private:virtual-account だけを ON にします（振込の権限は使いません）。
+              {s.environment === 'sunabar' ? (
+                <>
+                  銀行の画面（sunabar ポータルのアカウント設定）の Redirect_uri には <code>{s.redirectUri}</code> を登録してください。スコープは private:account と private:virtual-account だけを ON にします（振込の権限は使いません）。
+                </>
+              ) : (
+                <>
+                  銀行に届け出たリダイレクト URL が <code>{s.redirectUri}</code> と同じか確認してください。違うと接続できません（変更は銀行への届け出が必要です）。
+                </>
+              )}
             </p>
           )}
           {!demo && <p className="hint">サーバーを復元したときは、再接続してください。</p>}

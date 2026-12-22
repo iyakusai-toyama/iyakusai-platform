@@ -206,7 +206,7 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 2. 鉛筆アイコンで出るクライアントシークレットを、画面に出さずに `config/bank-client-secret` へ 1 行で保存し、権限を 600 にする。トークン用の鍵は `openssl rand -hex 32 > config/bank-token.key` で作り、同じく 600 にする（ほかの鍵と別の値）。
 3. `bank.json` を置いてアプリを再起動する（例は [`app/deploy/unified/bank.example.json`](../app/deploy/unified/bank.example.json)）。設定 →「銀行の連携」で権限管理者が「銀行と接続する」を押す。
 
-- 銀行の URL は設定に書かない（コードで固定。設定を書き換えてもシークレットやトークンをほかへ送れない）。`environment` はいまは `sunabar` だけを受け付ける。
+- 銀行の URL は設定に書かない（コードで固定。設定を書き換えてもシークレットやトークンをほかへ送れない）。`environment` は `sunabar`（公開の試験用）と `development`（銀行の開発環境。接続試験用）を受け付ける。`production` はまだ使えない。
 - 振込のスコープを書くと、銀行の連携だけを無効にして起動する（ほかは動く）。理由は起動のログに出る（シークレットは出さない）。
 - トークンは `SMM_MAIL_DIR/bank-tokens.json` に暗号化して置く。バックアップには入れない（復元したら設定の画面からつなぎ直す）。
 

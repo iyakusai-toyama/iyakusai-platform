@@ -18,6 +18,8 @@ export type BankErrorKind =
   | 'scope'
   /** The access token was refused by a read API. */
   | 'unauthorized'
+  /** The bank's request limit for the client id was passed (HTTP 429). */
+  | 'rate_limited'
   /** The bank could not be reached or answered 5xx. */
   | 'unavailable'
   /** Any other refusal or an answer that could not be read. */
@@ -79,12 +81,41 @@ async function readAnswer(res: Response): Promise<unknown> {
   }
 }
 
+/**
+ * The bank's fetch with its request limit kept: one request at a time, each starting at least `gapMs` after the one
+ * before it ended. The limit counts the token endpoint and every API together, so one paced fetch serves them all.
+ */
+export function pacedFetch(fetchImpl: BankFetch, gapMs: number, now: () => number, sleep: (ms: number) => Promise<void>): BankFetch {
+  if (gapMs <= 0) return fetchImpl;
+  let tail: Promise<unknown> = Promise.resolve();
+  let lastEnd = Number.NEGATIVE_INFINITY;
+  return (input, init) => {
+    const turn = tail.then(async () => {
+      // Never longer than one gap, even when the clock was set back.
+      const wait = Math.min(gapMs, lastEnd + gapMs - now());
+      if (wait > 0) await sleep(wait);
+      try {
+        // The time limit starts now, not while waiting in line.
+        return await fetchImpl(input, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      } finally {
+        lastEnd = now();
+      }
+    });
+    tail = turn.catch(() => undefined);
+    return turn;
+  };
+}
+
 async function send(fetchImpl: BankFetch, url: string, init: RequestInit): Promise<Response> {
+  let res: Response;
   try {
-    return await fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch {
     throw new BankApiError('unavailable', '銀行に接続できませんでした。時間をおいてもう一度試してください。');
   }
+  // Not repeated here: the bank asks for a pause before the next try (仕様書「APIのリクエスト制限」).
+  if (res.status === 429) throw new BankApiError('rate_limited', '銀行への問い合わせが続いたため、銀行が一時的に受け付けていません。1 分ほど待ってからもう一度試してください。');
+  return res;
 }
 
 /** Token endpoint: grant_type=authorization_code or refresh_token, with the configured client authentication. */
