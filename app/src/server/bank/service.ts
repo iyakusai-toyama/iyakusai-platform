@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { BankCheckResponse, BankConnectionState } from '../../shared/bank.js';
 import { writeFileDurable } from '../durable-file.js';
-import { authorizeUrl, BankApiError, listAccounts, listBalances, listTransactions, requestToken, type BankFetch, type BankTransaction, type TokenGrant } from './client.js';
+import { authorizeUrl, BankApiError, listAccounts, listBalances, listTransactions, pacedFetch, requestToken, type BankFetch, type BankTransaction, type TokenGrant } from './client.js';
 import type { BankConfig } from './config.js';
 import { BankVault, VaultUnreadable, type BankTokens } from './vault.js';
 
@@ -57,6 +57,8 @@ export interface BankServiceDeps {
   fetch: BankFetch;
   now: () => number;
   clock: () => string;
+  /** Waits between requests (tests give their own). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface BankStatusCore {
@@ -75,6 +77,7 @@ const stateKey = (state: string) => createHash('sha256').update(state, 'utf8').d
 export class BankService {
   readonly config: BankConfig;
   readonly #deps: BankServiceDeps;
+  readonly #fetch: BankFetch;
   readonly #vault: BankVault;
   readonly #metaFile: string;
   readonly #pending = new Map<string, { userId: string; createdAt: number }>();
@@ -85,6 +88,7 @@ export class BankService {
   constructor(config: BankConfig, deps: BankServiceDeps) {
     this.config = config;
     this.#deps = deps;
+    this.#fetch = pacedFetch(deps.fetch, config.requestGapMs, deps.now, deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))));
     this.#vault = new BankVault(config.tokenFile, config.tokenKey, { environment: config.environment, clientId: config.clientId });
     this.#metaFile = join(dirname(config.tokenFile), BANK_STATE_FILE);
     this.#meta = this.#readMeta();
@@ -119,7 +123,7 @@ export class BankService {
     }
     let grant: TokenGrant;
     try {
-      grant = await requestToken(this.config, this.#deps.fetch, { grant_type: 'authorization_code', code: input.code, redirect_uri: this.config.redirectUri }, this.config.scopes);
+      grant = await requestToken(this.config, this.#fetch, { grant_type: 'authorization_code', code: input.code, redirect_uri: this.config.redirectUri }, this.config.scopes);
     } catch (err) {
       if (err instanceof BankApiError) {
         this.#audit('connect_failed', userId, err.kind);
@@ -161,8 +165,8 @@ export class BankService {
     this.#checking = true;
     try {
       const rows = await this.#withToken(async (token) => {
-        const accounts = await listAccounts(this.config, this.#deps.fetch, token);
-        const balances = await listBalances(this.config, this.#deps.fetch, token);
+        const accounts = await listAccounts(this.config, this.#fetch, token);
+        const balances = await listBalances(this.config, this.#fetch, token);
         return { accounts, balances };
       });
       this.#audit('checked', userId, 'ok');
@@ -195,10 +199,10 @@ export class BankService {
   async statement(userId: string, dateFrom: string, dateTo: string, limit: number): Promise<{ account: { branchName: string | null; accountTypeName: string | null; accountNumberLast4: string | null }; transactions: BankTransaction[] }> {
     try {
       const result = await this.#withToken(async (token) => {
-        const accounts = await listAccounts(this.config, this.#deps.fetch, token);
+        const accounts = await listAccounts(this.config, this.#fetch, token);
         const account = accounts.find((a) => a.accountTypeCode === '01' || a.accountTypeCode === '02') ?? accounts[0];
         if (!account) throw new BankApiError('unexpected', '銀行に口座が見つかりませんでした。');
-        const transactions = await listTransactions(this.config, this.#deps.fetch, token, { accountId: account.accountId, dateFrom, dateTo }, limit);
+        const transactions = await listTransactions(this.config, this.#fetch, token, { accountId: account.accountId, dateFrom, dateTo }, limit);
         return { account, transactions };
       });
       this.#audit('statement_read', userId, 'ok');
@@ -321,7 +325,7 @@ export class BankService {
       if (!latest.refreshToken) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と再接続」からつなぎ直してください。');
       let grant: TokenGrant;
       try {
-        grant = await requestToken(this.config, this.#deps.fetch, { grant_type: 'refresh_token', refresh_token: latest.refreshToken }, latest.scopes);
+        grant = await requestToken(this.config, this.#fetch, { grant_type: 'refresh_token', refresh_token: latest.refreshToken }, latest.scopes);
       } catch (err) {
         if (err instanceof BankApiError && (err.kind === 'invalid_grant' || err.kind === 'scope')) {
           this.#vault.clear();
