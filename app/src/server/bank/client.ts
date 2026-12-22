@@ -4,7 +4,8 @@ import type { BankConfig } from './config.js';
 
 // The calls to the bank (GMO あおぞらネット銀行 API, as in its OAuth2.0 specification and the sunabar Postman set):
 // the authorization address, the token endpoint (code and refresh), and two read APIs. There is no general
-// "call any path" function and no transfer call: what the app can ask the bank is exactly what is written here.
+// "call any path" function and no transfer call: what the app can ask the bank is exactly what is written here and, in
+// the bank's 開発環境 only, the calls of its 接続試験 (connection-test.ts).
 // Errors carry a kind and words for the screen, never the bank's raw answer, a token or the code.
 
 export type BankFetch = typeof fetch;
@@ -29,11 +30,16 @@ export class BankApiError extends Error {
   constructor(
     readonly kind: BankErrorKind,
     message: string,
+    /** The bank's errorCode when its answer had one (never its errorMessage). */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = 'BankApiError';
   }
 }
+
+/** Not repeated by the app: the bank asks for a pause before the next try (仕様書「APIのリクエスト制限」). */
+export const rateLimited = () => new BankApiError('rate_limited', '銀行への問い合わせが続いたため、銀行が一時的に受け付けていません。1 分ほど待ってからもう一度試してください。');
 
 const TIMEOUT_MS = 15_000;
 const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
@@ -71,7 +77,7 @@ export function authorizeUrl(config: BankConfig, state: string): string {
   return `${config.endpoints.authorize}?${params.join('&')}`;
 }
 
-async function readAnswer(res: Response): Promise<unknown> {
+export async function readAnswer(res: Response): Promise<unknown> {
   const text = await res.text();
   if (text.length > MAX_ANSWER_BYTES) throw new BankApiError('unexpected', '銀行の応答が大きすぎます。');
   try {
@@ -79,6 +85,12 @@ async function readAnswer(res: Response): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+/** The errorCode of a refusal, only when it looks like a code (it starts with a letter, so never an account number). */
+export function bankErrorCode(answer: unknown): string | null {
+  const code = answer && typeof answer === 'object' ? (answer as Record<string, unknown>).errorCode : undefined;
+  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(code) ? code : null;
 }
 
 /**
@@ -113,8 +125,7 @@ async function send(fetchImpl: BankFetch, url: string, init: RequestInit): Promi
   } catch {
     throw new BankApiError('unavailable', '銀行に接続できませんでした。時間をおいてもう一度試してください。');
   }
-  // Not repeated here: the bank asks for a pause before the next try (仕様書「APIのリクエスト制限」).
-  if (res.status === 429) throw new BankApiError('rate_limited', '銀行への問い合わせが続いたため、銀行が一時的に受け付けていません。1 分ほど待ってからもう一度試してください。');
+  if (res.status === 429) throw rateLimited();
   return res;
 }
 
@@ -152,9 +163,10 @@ async function readApi(config: BankConfig, fetchImpl: BankFetch, accessToken: st
   const qs = query ? `?${new URLSearchParams(query).toString()}` : '';
   const res = await send(fetchImpl, `${config.endpoints.api}${path}${qs}`, { method: 'GET', headers: { Accept: 'application/json;charset=UTF-8', 'x-access-token': accessToken } });
   const answer = await readAnswer(res);
-  if (res.status === 401) throw new BankApiError('unauthorized', '銀行がトークンを受け付けませんでした。');
-  if (res.status >= 500) throw new BankApiError('unavailable', '銀行が一時的に応答できませんでした。時間をおいてもう一度試してください。');
-  if (!res.ok) throw new BankApiError('unexpected', `銀行が照会を受け付けませんでした（HTTP ${res.status}）。`);
+  const code = bankErrorCode(answer);
+  if (res.status === 401) throw new BankApiError('unauthorized', '銀行がトークンを受け付けませんでした。', code);
+  if (res.status >= 500) throw new BankApiError('unavailable', '銀行が一時的に応答できませんでした。時間をおいてもう一度試してください。', code);
+  if (!res.ok) throw new BankApiError('unexpected', `銀行が照会を受け付けませんでした（HTTP ${res.status}）。`, code);
   if (answer === null) throw new BankApiError('unexpected', '銀行の照会の応答を読めませんでした。');
   return answer;
 }

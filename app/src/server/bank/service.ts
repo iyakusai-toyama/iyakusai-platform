@@ -2,10 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import type { BankCheckResponse, BankConnectionState } from '../../shared/bank.js';
+import type { BankCheckResponse, BankConnectionState, BankTestId } from '../../shared/bank.js';
 import { writeFileDurable } from '../durable-file.js';
 import { authorizeUrl, BankApiError, listAccounts, listBalances, listTransactions, pacedFetch, requestToken, type BankFetch, type BankTransaction, type TokenGrant } from './client.js';
-import type { BankConfig } from './config.js';
+import { BANK_TEST_LOG_FILE, type BankConfig } from './config.js';
+import { BankTestLog, type BankTestOutcome } from './connection-log.js';
+import { BankConnectionTest } from './connection-test.js';
 import { BankVault, VaultUnreadable, type BankTokens } from './vault.js';
 
 // The bank connection's lifecycle (2026-11-06):
@@ -18,7 +20,8 @@ import { BankVault, VaultUnreadable, type BankTokens } from './vault.js';
 //   disconnect -> the vault is cleared (the bank has no revoke API; its permission stays until it expires)
 //   sweep    -> every few minutes (2026-11-07): an access token past its expiry is renewed, or deleted when it cannot
 //               be, so no expired token stays on disk (the bank's API checklist, Sec-37)
-// The audit file records who did what and the outcome, never a token, a code or the bank's answer.
+// The audit file records who did what and the outcome, never a token, a code or the bank's answer. In the bank's
+// 開発環境 every use of an API is also recorded for the 接続試験 (connection-log.ts).
 
 const STATE_TTL_MS = 10 * 60_000;
 const MAX_PENDING = 20;
@@ -76,10 +79,13 @@ const stateKey = (state: string) => createHash('sha256').update(state, 'utf8').d
 
 export class BankService {
   readonly config: BankConfig;
+  /** 接続試験: only with the bank's 開発環境, null everywhere else. */
+  readonly connectionTest: BankConnectionTest | null;
   readonly #deps: BankServiceDeps;
   readonly #fetch: BankFetch;
   readonly #vault: BankVault;
   readonly #metaFile: string;
+  readonly #testLog: BankTestLog | null;
   readonly #pending = new Map<string, { userId: string; createdAt: number }>();
   #meta: Meta;
   #renewing: Promise<BankTokens> | null = null;
@@ -92,6 +98,17 @@ export class BankService {
     this.#vault = new BankVault(config.tokenFile, config.tokenKey, { environment: config.environment, clientId: config.clientId });
     this.#metaFile = join(dirname(config.tokenFile), BANK_STATE_FILE);
     this.#meta = this.#readMeta();
+    this.#testLog = config.environment === 'development' ? new BankTestLog(join(dirname(config.auditFile), BANK_TEST_LOG_FILE), deps.clock) : null;
+    this.connectionTest = this.#testLog && new BankConnectionTest(config, {
+      fetch: this.#fetch,
+      log: this.#testLog,
+      withToken: (use, repeat) => this.#withToken(use, repeat),
+      renew: async (userId) => {
+        const tokens = this.#tokens();
+        if (!tokens.refreshToken) throw new BankFlowError('not_connected', '銀行からリフレッシュトークンを受け取っていないため、トークンを更新できません。');
+        await this.#renew(tokens, true, userId);
+      },
+    });
   }
 
   // ---- connect
@@ -115,15 +132,20 @@ export class BankService {
     }
     if (input.code === undefined) {
       this.#audit('connect_failed', userId, input.error === 'access_denied' ? 'denied' : 'bank_error');
-      throw new BankFlowError('bank', input.error === 'access_denied' ? '銀行の画面で接続が許可されませんでした。' : '銀行の画面で接続できませんでした。もう一度試してください。');
+      const message = input.error === 'access_denied' ? '銀行の画面で接続が許可されませんでした。' : '銀行の画面で接続できませんでした。もう一度試してください。';
+      this.#testLog?.add(5, userId, null, { ok: false, note: message });
+      throw new BankFlowError('bank', message);
     }
     if (!CODE_PATTERN.test(input.code)) {
       this.#audit('connect_failed', userId, 'code');
+      this.#testLog?.add(5, userId, null, { ok: false, note: '銀行から戻った値の形が正しくありませんでした。' });
       throw new BankFlowError('bank', '銀行から戻った値の形が正しくありません。もう一度試してください。');
     }
+    this.#testLog?.add(5, userId, null, { note: '銀行の画面で許可され、認可コードを受け取りました。' });
+    const params = { grant_type: 'authorization_code', code: input.code, redirect_uri: this.config.redirectUri };
     let grant: TokenGrant;
     try {
-      grant = await requestToken(this.config, this.#fetch, { grant_type: 'authorization_code', code: input.code, redirect_uri: this.config.redirectUri }, this.config.scopes);
+      grant = await this.#recorded(6, userId, (f) => requestToken(this.config, f, params, this.config.scopes));
     } catch (err) {
       if (err instanceof BankApiError) {
         this.#audit('connect_failed', userId, err.kind);
@@ -165,8 +187,8 @@ export class BankService {
     this.#checking = true;
     try {
       const rows = await this.#withToken(async (token) => {
-        const accounts = await listAccounts(this.config, this.#fetch, token);
-        const balances = await listBalances(this.config, this.#fetch, token);
+        const accounts = await this.#recorded(13, userId, (f) => listAccounts(this.config, f, token), (list) => ({ count: list.length }));
+        const balances = await this.#recorded(14, userId, (f) => listBalances(this.config, f, token), (list) => ({ count: list.size }));
         return { accounts, balances };
       });
       this.#audit('checked', userId, 'ok');
@@ -199,10 +221,10 @@ export class BankService {
   async statement(userId: string, dateFrom: string, dateTo: string, limit: number): Promise<{ account: { branchName: string | null; accountTypeName: string | null; accountNumberLast4: string | null }; transactions: BankTransaction[] }> {
     try {
       const result = await this.#withToken(async (token) => {
-        const accounts = await listAccounts(this.config, this.#fetch, token);
+        const accounts = await this.#recorded(13, userId, (f) => listAccounts(this.config, f, token), (list) => ({ count: list.length }));
         const account = accounts.find((a) => a.accountTypeCode === '01' || a.accountTypeCode === '02') ?? accounts[0];
         if (!account) throw new BankApiError('unexpected', '銀行に口座が見つかりませんでした。');
-        const transactions = await listTransactions(this.config, this.#fetch, token, { accountId: account.accountId, dateFrom, dateTo }, limit);
+        const transactions = await this.#recorded(15, userId, (f) => listTransactions(this.config, f, token, { accountId: account.accountId, dateFrom, dateTo }, limit), (list) => ({ count: list.length }));
         return { account, transactions };
       });
       this.#audit('statement_read', userId, 'ok');
@@ -278,7 +300,13 @@ export class BankService {
 
   // ---- internals
 
-  async #withToken<T>(use: (token: string) => Promise<T>): Promise<T> {
+  /** One use of an API, recorded for the 接続試験 in the bank's 開発環境 (elsewhere just made). */
+  #recorded<T>(test: BankTestId, actor: string | null, use: (fetch: BankFetch) => Promise<T>, outcome: (value: T) => BankTestOutcome = () => ({})): Promise<T> {
+    return this.#testLog ? this.#testLog.observe(this.#fetch, test, actor, use, outcome) : use(this.#fetch);
+  }
+
+  /** `repeat` false: a request that changes something at the bank. The token is still renewed, for the next press. */
+  async #withToken<T>(use: (token: string) => Promise<T>, repeat = true): Promise<T> {
     const token = await this.accessToken();
     try {
       return await use(token);
@@ -291,7 +319,9 @@ export class BankService {
         this.#vault.clear();
         throw new BankFlowError('reconnect', '銀行がトークンを受け付けなくなりました。権限管理者が「銀行と再接続」からつなぎ直してください。');
       }
-      return use((await this.#renew(tokens, true)).accessToken);
+      const renewed = await this.#renew(tokens, true);
+      if (!repeat) throw err;
+      return use(renewed.accessToken);
     }
   }
 
@@ -316,26 +346,27 @@ export class BankService {
   }
 
   /** One renewal at a time; everyone waiting gets the same new tokens. */
-  #renew(current: BankTokens, force = false): Promise<BankTokens> {
+  #renew(current: BankTokens, force = false, actor: string | null = null): Promise<BankTokens> {
     if (this.#renewing) return this.#renewing;
     const run = (async () => {
       // Another caller may have renewed while this one waited for the file.
       const latest = this.#tokens();
       if (!force && latest.accessToken !== current.accessToken && !this.#dueForRenewal(latest)) return latest;
       if (!latest.refreshToken) throw new BankFlowError('expired', 'トークンの期限が切れました。権限管理者が「銀行と再接続」からつなぎ直してください。');
+      const params = { grant_type: 'refresh_token', refresh_token: latest.refreshToken };
       let grant: TokenGrant;
       try {
-        grant = await requestToken(this.config, this.#fetch, { grant_type: 'refresh_token', refresh_token: latest.refreshToken }, latest.scopes);
+        grant = await this.#recorded(7, actor, (f) => requestToken(this.config, f, params, latest.scopes));
       } catch (err) {
         if (err instanceof BankApiError && (err.kind === 'invalid_grant' || err.kind === 'scope')) {
           this.#vault.clear();
           this.#writeMeta({ version: 1, reconnectRequired: true, lastError: { at: this.#deps.clock(), message: err.kind === 'scope' ? err.message : '銀行がトークンの更新を断りました。つなぎ直してください。' } });
-          this.#audit('refresh_rejected', null, err.kind);
+          this.#audit('refresh_rejected', actor, err.kind);
           throw new BankFlowError('reconnect', '銀行がトークンの更新を断りました。権限管理者が「銀行と再接続」からつなぎ直してください。', err.kind);
         }
         if (err instanceof BankApiError) {
           this.#setError(`トークンを更新できませんでした: ${err.message}`);
-          this.#audit('refresh_failed', null, err.kind);
+          this.#audit('refresh_failed', actor, err.kind);
         }
         throw err;
       }
@@ -350,7 +381,7 @@ export class BankService {
       };
       // Saved before anyone uses it: a crash after this point loses nothing.
       this.#vault.write(renewed);
-      this.#audit('refreshed', null, 'ok');
+      this.#audit('refreshed', actor, 'ok');
       return renewed;
     })();
     this.#renewing = run;
