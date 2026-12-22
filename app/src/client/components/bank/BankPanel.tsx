@@ -4,13 +4,14 @@ import { api, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { Facts } from '../books/common';
 import { LoadStatus } from '../LoadStatus';
+import { BankConnectionTest } from './BankConnectionTest';
 import { takeBankReturnResult } from './return-flow';
 import '../payments/payments.css';
 import './bank.css';
 
 const STATE_LABEL: Record<BankConnectionState, string> = { disconnected: '未接続', connected: '接続済み', expired: '期限切れ', reconnect_required: '要再接続' };
 const STATE_TONE: Record<BankConnectionState, string> = { disconnected: '', connected: 'paid', expired: 'partial', reconnect_required: 'short' };
-const SCOPE_LABEL: Record<string, string> = { 'private:account': '口座の照会（残高・入出金明細）', 'private:virtual-account': '振込入金口座の照会' };
+const SCOPE_LABEL: Record<string, string> = { 'private:account': '口座の照会（残高・入出金明細）', 'private:virtual-account': '振込入金口座の照会・発行・変更' };
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 
 type Busy = 'connect' | 'check' | 'disconnect' | null;
@@ -201,6 +202,7 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
               <p className="hint">再接続するには、銀行の画面でもう一度許可が必要です。</p>
             </div>
           )}
+          {s.environment === 'development' && s.canConnect && (s.canCheck ? <BankConnectionTest connected={connected} refresh={refresh} onRan={() => setRefresh((n) => n + 1)} /> : <p className="hint">銀行の接続試験を行うには、「会計を見る」の権限も必要です。</p>)}
         </>
       )}
     </section>

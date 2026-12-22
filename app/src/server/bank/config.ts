@@ -25,6 +25,8 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 export const BANK_CONFIG_FILE = 'bank.json';
 export const BANK_TOKEN_FILE = 'bank-tokens.json';
 export const BANK_AUDIT_FILE = 'bank-audit.jsonl';
+/** The requests of the 接続試験 (connection-log.ts), written in the bank's 開発環境 only. */
+export const BANK_TEST_LOG_FILE = 'bank-connection-test.jsonl';
 
 const KNOWN = new Set(['version', 'environment', 'accountType', 'clientId', 'clientSecretFile', 'clientAuth', 'redirectUri', 'scopes', 'tokenKeyFile']);
 // eslint-disable-next-line no-control-regex

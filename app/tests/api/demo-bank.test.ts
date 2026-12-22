@@ -204,6 +204,18 @@ describe('the mock bank itself', () => {
   });
 });
 
+describe('接続試験 in the demo', () => {
+  it('is not there: only the bank\'s 開発環境 has it', async () => {
+    const runtime = await start('full');
+    try {
+      expect((await call(runtime, FULL_USER_ID, 'GET', '/api/bank/connection-test')).status).toBe(404);
+      expect((await call(runtime, FULL_USER_ID, 'POST', '/api/bank/connection-test/run', { id: 64 })).status).toBe(404);
+    } finally {
+      await runtime.app.close();
+    }
+  }, 30_000);
+});
+
 describe('銀行の連携 in the basic demo', () => {
   it('does not exist: the routes answer 404 (the settings part hides itself) and 入金確認 offers the CSV only', async () => {
     const runtime = await start('basic');

@@ -247,7 +247,7 @@ export function openDemoBank(dataDir: string, now: string, clock: DemoBankClock 
   return new DemoBank(dir, anchorDay(dir, now), clock);
 }
 
-const SCOPE_LABELS: Record<string, string> = { 'private:account': '口座の照会（残高・入出金明細）', 'private:virtual-account': '振込入金口座の照会' };
+const SCOPE_LABELS: Record<string, string> = { 'private:account': '口座の照会（残高・入出金明細）', 'private:virtual-account': '振込入金口座の照会・発行・変更' };
 
 const PAGE_STYLE = [
   ':root{color-scheme:light dark;font-family:system-ui,-apple-system,"Segoe UI","Hiragino Sans","Yu Gothic UI",sans-serif;line-height:1.6}',
