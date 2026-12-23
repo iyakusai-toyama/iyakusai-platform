@@ -1,0 +1,377 @@
+"""合成のバックアップを材料に、毎日の更新を通しで動かす試験。名前はすべて架空。"""
+from __future__ import annotations
+
+import contextlib
+import csv
+import datetime as dt
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import catalog_update
+import drive_listing
+from drive_listing import FOLDER, GOOGLE, SHORTCUT
+from text_step import COLUMNS
+
+HERE = Path(__file__).resolve().parent
+PDF = "application/pdf"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+OLD = "2026-08-01T00:00:00.000Z"
+NEW = "2026-12-01T00:00:00.000Z"
+
+
+class Drive:
+    """共有ドライブとその別拠点バックアップの代わり。"""
+
+    def __init__(self, base: Path) -> None:
+        self.backup, self.catalog = base / "backup", base / "catalog"
+        (self.backup / "state").mkdir(parents=True)
+        self.catalog.mkdir()
+        self.items: dict[str, dict] = {}
+        self.contents: dict[str, bytes] = {}
+        self.updated = dt.datetime.now(dt.timezone.utc)
+        self.file("INDEX.md", "目録", folder="_catalog")
+
+    def folder(self, path: str) -> str:
+        parent = "root"
+        for index, name in enumerate(part for part in path.split("/") if part):
+            ident = "d:" + "/".join(path.split("/")[: index + 1])
+            self.items.setdefault(ident, self._item(ident, name, FOLDER, parent, OLD))
+            parent = ident
+        return parent
+
+    @staticmethod
+    def _item(ident, name, mime, parent, modified, **extra) -> dict:
+        return {"id": ident, "name": name, "mimeType": mime, "parents": [parent], "modifiedTime": modified,
+                "createdTime": OLD, **extra}
+
+    def file(self, name, text="", folder="2026/資料", ident=None, mime="text/plain", modified=OLD, saved=True, **extra):
+        data = text if isinstance(text, bytes) else text.encode("utf-8")
+        ident = ident or f"f:{folder}/{name}"
+        self.items[ident] = self._item(ident, name, mime, self.folder(folder), modified, size=str(len(data)),
+                                       md5Checksum=hashlib.md5(data).hexdigest(), **extra)
+        if saved:
+            self.contents[ident] = data
+        if folder.startswith("_catalog"):
+            place = self.catalog / folder.removeprefix("_catalog").lstrip("/") / name
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_bytes(data)
+        return ident
+
+    def index(self, relative: str, text: str, modified=OLD) -> None:
+        folder, _, name = ("_catalog/" + relative).rpartition("/")
+        self.file(name, text, folder=folder, modified=modified)
+
+    def manifest(self, *rows: dict) -> None:
+        base = dict.fromkeys(COLUMNS, "")
+        self.index("fulltext/manifest.tsv", table(COLUMNS, [{**base, "needs_ocr": "0", "status": "ok", **row} for row in rows]))
+
+    def save(self) -> None:
+        (self.backup / "settings.json").write_text(json.dumps({"drive_id": "root"}), encoding="utf-8")
+        (self.backup / "state" / "status.json").write_text(json.dumps(
+            {"updated": self.updated.isoformat(), "supported_content_complete": True}), encoding="utf-8")
+        database = self.backup / "state" / "catalog.sqlite"
+        database.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE items(id TEXT PRIMARY KEY, meta TEXT, active INTEGER)")
+            connection.execute("CREATE TABLE versions(id TEXT, fingerprint TEXT, record TEXT, created TEXT, bytes INTEGER)")
+            for number, (ident, item) in enumerate(self.items.items()):
+                connection.execute("INSERT INTO items VALUES(?,?,1)", (ident, json.dumps(item, ensure_ascii=False)))
+                if ident in self.contents:
+                    data = self.contents[ident]
+                    path = self.backup / "objects" / str(number) / "content"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                    record = {"object": f"objects/{number}/content", "md5": hashlib.md5(data).hexdigest()}
+                    connection.execute("INSERT INTO versions VALUES(?,?,?,?,?)", (ident, "v", json.dumps(record), OLD, len(data)))
+
+
+def table(columns: list[str], rows: list[dict]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, columns, delimiter="\t")
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue()
+
+
+class ListingNames(unittest.TestCase):
+    def paths(self, *items: dict) -> list[str]:
+        full = [{"id": str(n), "parents": ["root"], "mimeType": "image/jpeg", "createdTime": f"2026-01-0{n + 1}",
+                 "modifiedTime": OLD, "size": "1", **item} for n, item in enumerate(items)]
+        return [entry.path for entry in drive_listing.build_entries(full, "root", set())]
+
+    def test_forbidden_characters_and_decomposed_kana(self):
+        self.assertEqual(self.paths({"name": "10/13 か\u3099: \"案\".pdf "}), ["10 13 が   案 .pdf"])
+
+    def test_extension_is_supplied_only_where_the_desktop_app_does(self):
+        self.assertEqual(sorted(self.paths(
+            {"name": "お願い", "mimeType": DOCX}, {"name": "写真"}, {"name": "控え.pdf のコピー", "mimeType": PDF},
+            {"name": "控え.docx のコピー", "mimeType": DOCX}, {"name": "議事録", "mimeType": GOOGLE + "document"})),
+            sorted(["お願い.docx", "写真", "控え.pdf のコピー.pdf", "控え.docx のコピー", "議事録.gdoc"]))
+
+    def test_same_names_are_numbered_in_creation_order(self):
+        self.assertEqual(self.paths({"name": "a.MP.jpg"}, {"name": "a.MP.jpg"}, {"name": "b.docx のコピー"}, {"name": "b.docx のコピー"}),
+                         ["a (1).MP.jpg", "a.MP.jpg", "b.docx のコピー", "b.docx のコピー (1)"])
+
+    def test_same_folder_names_do_not_mix_their_files(self):
+        self.assertEqual(self.paths(
+            {"id": "x", "name": "写真", "mimeType": FOLDER}, {"id": "y", "name": "写真", "mimeType": FOLDER},
+            {"name": "1.jpg", "parents": ["x"]}, {"name": "1.jpg", "parents": ["y"]}), ["写真 (1)/1.jpg", "写真/1.jpg"])
+
+    def test_broken_parents_stop_the_listing(self):
+        with self.assertRaises(drive_listing.ListingError):
+            self.paths(*[{"name": f"{n}.jpg", "parents": ["missing"], "createdTime": OLD} for n in range(30)])
+
+
+class DailyUpdate(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.drive = Drive(self.base)
+        self.google()
+        self.config = {
+            "backup_dir": str(self.drive.backup), "catalog_dir": str(self.drive.catalog), "catalog_folder": "_catalog",
+            "state_dir": str(self.base / "state"),
+            "text": {"hold_prefixes": ["_work/"], "hold_words": ["【AI】"], "max_removed": 3,
+                     "extract_command": [sys.executable, str(HERE / "extract_worker.py")]},
+            "google": {"held_ids": ["g-secret"], "max_removed": 3},
+        }
+        # 錠は Linux の仕組み。ほかの試験は Windows でも動くようにしておく。
+        if importlib.util.find_spec("fcntl") is None:
+            patcher = mock.patch.object(catalog_update, "single_run", lambda _: contextlib.nullcontext())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_update(self, trial: Path | None = None) -> tuple[int, dict]:
+        self.drive.save()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = catalog_update.run(self.config, trial)
+        report = self.base / "state" / ("trial" if trial else "live") / "last-run.json"
+        return code, json.loads(report.read_text(encoding="utf-8")) if report.exists() else {}
+
+    def read(self, relative: str) -> str:
+        return (self.drive.catalog / relative).read_text(encoding="utf-8")
+
+    def exists(self, relative: str) -> bool:
+        return (self.drive.catalog / relative).exists()
+
+    def rows(self, relative="fulltext/manifest.tsv") -> dict[str, dict]:
+        return {row["rel_path"]: row for row in csv.DictReader(io.StringIO(self.read(relative)), delimiter="\t")}
+
+    def scanned(self, name="見本不動産.PDF") -> str:
+        """文字起こし済みのスキャンが、本文と要約つきで台帳に載っている状態。"""
+        path = f"2026/資料/{name}"
+        self.drive.index(f"fulltext/text/{path}.txt", f"# SOURCE: {path}\n\n文字起こしした本文")
+        self.drive.index(f"fulltext/summaries/perdoc/{path}.md", f"# {path}\n\n【種別】申請書\n【キーワード】見本不動産、広告\n", NEW)
+        self.drive.manifest({"rel_path": path, "ext": "pdf", "size": "4", "mtime": "1", "chars": "900", "status": "ocr_ok"})
+        return path
+
+    def test_new_document_is_extracted_and_waits_for_a_summary(self):
+        self.drive.manifest()
+        self.drive.file("お知らせ.txt", "集合は九時です。" * 10)
+        self.drive.file("【AI】案.txt", "未確認")
+        self.drive.file("【AI】図.png", "画像", mime="image/png")
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["文書の本文"]["extracted"]), (0, 1))
+        self.assertIn("集合は九時です。", self.read("fulltext/text/2026/資料/お知らせ.txt.txt"))
+        self.assertEqual(list(self.rows()), ["2026/資料/お知らせ.txt"])
+        self.assertIn("- 2026/資料/お知らせ.txt", self.read("raw/目録の更新状況.md"))
+        self.assertIn("2026/資料/【AI】案.txt\t", self.read("raw/全ファイル一覧.tsv"))
+        self.assertEqual(report["steps"]["文書の本文"]["undecided"], 1)
+
+    def test_second_run_changes_nothing(self):
+        self.drive.manifest()
+        self.drive.file("お知らせ.txt", "本文")
+        self.run_update()
+        before = self.read("fulltext/manifest.tsv")
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["文書の本文"]["unchanged"], 1)
+        self.assertEqual(self.read("fulltext/manifest.tsv"), before)
+
+    def test_letter_case_of_a_supplied_extension_keeps_the_transcription(self):
+        path = self.scanned()
+        self.drive.file("見本不動産", b"scan", mime=PDF)
+        _, report = self.run_update()
+        self.assertEqual(self.rows()[path]["status"], "ocr_ok")
+        self.assertIn("文字起こしした本文", self.read(f"fulltext/text/{path}.txt"))
+        self.assertTrue(self.exists(f"fulltext/summaries/perdoc/{path}.md"))
+        self.assertNotIn("removed", report["steps"]["文書の本文"])
+
+    def test_moved_document_keeps_its_transcription_and_summary(self):
+        old = self.scanned("申込書.pdf")
+        ident = self.drive.file("申込書.pdf", b"scan", mime=PDF, ident="scan")
+        self.run_update()
+        self.drive.file("申込書.pdf", b"scan", mime=PDF, ident=ident, folder="2026/保管")
+        code, report = self.run_update()
+        new = "2026/保管/申込書.pdf"
+        self.assertEqual((code, report["steps"]["文書の本文"]["moved"], self.rows()[new]["status"]), (0, 1, "ocr_ok"))
+        self.assertIn("文字起こしした本文", self.read(f"fulltext/text/{new}.txt"))
+        self.assertTrue(self.read(f"fulltext/summaries/perdoc/{new}.md").startswith(f"# {new}\n"))
+        self.assertFalse(self.exists(f"fulltext/text/{old}.txt"))
+        self.assertIn(f"見本不動産\t申請書\t{new}", self.read("fulltext/summaries/keyword_index.tsv"))
+
+    def test_shortcut_to_another_drive_keeps_what_is_known(self):
+        path = self.scanned("請求書.docx")
+        self.drive.items["s"] = Drive._item("s", "請求書.docx", SHORTCUT, self.drive.folder("2026/資料"), OLD,
+                                            shortcutDetails={"targetId": "elsewhere", "targetMimeType": DOCX})
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["文書の本文"]["outside_drive"], 1)
+        self.assertIn(path, self.rows())
+
+    def test_deleted_document_leaves_the_search(self):
+        path = self.scanned()
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["文書の本文"]["removed"], self.rows()), (0, 1, {}))
+        self.assertFalse(self.exists(f"fulltext/text/{path}.txt"))
+        self.assertFalse(self.exists(f"fulltext/summaries/perdoc/{path}.md"))
+
+    def test_many_missing_documents_are_not_removed_at_once(self):
+        self.drive.manifest(*[{"rel_path": f"2026/{n}.txt", "ext": "txt", "size": "1", "chars": "9"} for n in range(5)])
+        code, report = self.run_update()
+        self.assertEqual((code, len(self.rows())), (1, 5))
+        self.assertIn("外さずに残した", report["problems"][0])
+
+    def test_unreadable_document_is_reported_and_others_continue(self):
+        self.drive.manifest()
+        self.drive.file("壊れた.xlsx", b"not a workbook")
+        self.drive.file("お知らせ.txt", "本文")
+        code, _ = self.run_update()
+        rows = self.rows()
+        self.assertEqual((code, rows["2026/資料/お知らせ.txt"]["status"]), (1, "ok"))
+        self.assertTrue(rows["2026/資料/壊れた.xlsx"]["status"].startswith("error:"))
+        self.assertEqual(self.run_update()[0], 0)
+
+    def test_empty_document_is_not_a_problem(self):
+        self.drive.manifest()
+        self.drive.file("空.pdf", b"", mime=PDF)
+        code, _ = self.run_update()
+        self.assertEqual((code, self.rows()["2026/資料/空.pdf"]["status"]), (0, "empty"))
+
+    def test_trial_leaves_the_catalog_untouched(self):
+        self.scanned()
+        self.drive.file("お知らせ.txt", "本文")
+        before = {p: p.read_bytes() for p in self.drive.catalog.rglob("*") if p.is_file()}
+        self.run_update(self.base / "trial")
+        self.assertEqual({p: p.read_bytes() for p in self.drive.catalog.rglob("*") if p.is_file()}, before)
+        self.assertTrue((self.base / "trial/fulltext/text/2026/資料/お知らせ.txt.txt").exists())
+
+    def test_stale_backup_or_missing_mount_writes_nothing(self):
+        self.drive.manifest()
+        self.drive.file("お知らせ.txt", "本文")
+        self.drive.updated -= dt.timedelta(hours=9)
+        self.assertEqual(self.run_update()[0], 2)
+        self.assertFalse(self.exists("raw/全ファイル一覧.tsv"))
+        (self.drive.catalog / "INDEX.md").unlink()
+        self.assertEqual(self.run_update()[0], 2)
+
+    def test_file_changed_by_someone_else_is_not_overwritten(self):
+        self.drive.manifest()
+        self.drive.file("お知らせ.txt", "本文")
+        extractor = catalog_update.update_text
+
+        def meddle(source, outputs, state, config):
+            original = outputs.write
+
+            def write(relative, text):
+                if relative == "fulltext/manifest.tsv":
+                    (self.drive.catalog / relative).write_text("ほかの人の版\n", encoding="utf-8")
+                original(relative, text)
+
+            with mock.patch.object(outputs, "write", write):
+                return extractor(source, outputs, state, config)
+
+        with mock.patch.object(catalog_update, "update_text", meddle):
+            code, _ = self.run_update()
+        self.assertEqual((code, self.read("fulltext/manifest.tsv")), (1, "ほかの人の版\n"))
+
+    def google(self, *rows: tuple[str, str, str]) -> None:
+        columns = ["file_id", "rel_path", "type", "modified", "chars", "tabs", "status", "exported_at", "version"]
+        self.drive.index("gdocs/raw/_manifest.tsv", table(columns, [
+            {"file_id": i, "rel_path": p, "type": "gdoc", "modified": NEW, "tabs": "2", "status": "ok"} for i, p, _ in rows]))
+        for ident, _, body in rows:
+            if body:
+                self.drive.index(f"gdocs/raw/{ident}.txt", f"# SOURCE: x\n\n{body}")
+
+    TABS = "===== タブ: 一回目 =====\n会場を決めた\n===== タブ: 二回目 =====\n予算を決めた"
+
+    def test_google_document_is_split_by_tab_and_sensitive_ones_are_left_out(self):
+        self.google(("g1", "2026/議事録", self.TABS), ("g-secret", "2026/調査", "非公開"), ("g2", "2026/設定", "パスワード: abc"))
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["Google 文書"]["held"]), (0, 2))
+        self.assertEqual(list(self.rows("gdocs/manifest_fulltext.tsv")), ["2026/議事録.gdoc__01_一回目", "2026/議事録.gdoc__02_二回目"])
+        self.assertIn("予算を決めた", self.read("fulltext/text/2026/議事録.gdoc__02_二回目.txt"))
+        self.assertFalse(self.exists("fulltext/text/2026/設定.gdoc.txt"))
+
+    def test_renamed_google_document_keeps_its_summary(self):
+        self.google(("g1", "2026/会議", self.TABS))
+        self.drive.index("gdocs/_synced.tsv", "".join(f"2026/議事録.gdoc{s}\tg1\n" for s in ("", "__01_一回目", "__02_二回目")))
+        self.drive.index("fulltext/text/2026/議事録.gdoc__01_一回目.txt", "前の本文")
+        self.drive.index("fulltext/summaries/perdoc/2026/議事録.gdoc__01_一回目.md", "# 2026/議事録.gdoc__01_一回目\n\n要約")
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["Google 文書"]["moved"], 3)
+        self.assertEqual(self.read("fulltext/summaries/perdoc/2026/会議.gdoc__01_一回目.md"), "# 2026/会議.gdoc__01_一回目\n\n要約")
+        self.assertFalse(self.exists("fulltext/text/2026/議事録.gdoc__01_一回目.txt"))
+
+    def test_export_that_is_not_backed_up_yet_keeps_the_old_text(self):
+        self.google(("g1", "2026/会議", ""))
+        self.drive.index("gdocs/_synced.tsv", "2026/会議.gdoc\tg1\n")
+        self.drive.index("gdocs/manifest_fulltext.tsv", table(COLUMNS, [{**dict.fromkeys(COLUMNS, "1"), "rel_path": "2026/会議.gdoc", "status": "ok"}]))
+        self.drive.index("fulltext/text/2026/会議.gdoc.txt", "前の本文")
+        self.run_update()
+        self.assertEqual(self.read("fulltext/text/2026/会議.gdoc.txt"), "前の本文")
+        self.assertEqual(list(self.rows("gdocs/manifest_fulltext.tsv")), ["2026/会議.gdoc"])
+
+    def test_index_that_would_shrink_is_kept(self):
+        self.drive.index("fulltext/summaries/keyword_index.tsv", "keyword\t種別\t元パス\r\n" + "語\t他\tx\r\n" * 20)
+        code, report = self.run_update()
+        self.assertEqual((code, self.read("fulltext/summaries/keyword_index.tsv").count("語")), (1, 20))
+        self.assertIn("2 割以上減る", report["problems"][0])
+
+
+@unittest.skipIf(importlib.util.find_spec("fitz") is None or importlib.util.find_spec("docx") is None, "取り出しの部品が無い")
+class Extraction(unittest.TestCase):
+    def extract(self, data: bytes, extension: str) -> dict:
+        import extract_worker
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = Path(folder) / "content"
+            path.write_bytes(data)
+            return extract_worker.extract(str(path), extension)
+
+    def test_pdf_with_text_and_without(self):
+        import fitz
+
+        with fitz.open() as document:
+            document.new_page().insert_text((50, 50), "This page has a text layer that is long enough.")
+            written = self.extract(document.tobytes(), "pdf")
+        with fitz.open() as document:
+            document.new_page()
+            blank = self.extract(document.tobytes(), "pdf")
+        self.assertEqual((written["pages"], written["needs_ocr"], blank["needs_ocr"]), (1, False, True))
+        self.assertIn("text layer", written["text"])
+
+    def test_docx_paragraphs_and_tables(self):
+        import docx
+
+        document = docx.Document()
+        document.add_paragraph("本文です")
+        cells = document.add_table(rows=1, cols=2).rows[0].cells
+        cells[0].text, cells[1].text = "品名", "机"
+        buffer = io.BytesIO()
+        document.save(buffer)
+        self.assertEqual(self.extract(buffer.getvalue(), "docx")["text"], "本文です\n品名\t机")
+
+    def test_cp932_text(self):
+        self.assertEqual(self.extract("会計".encode("cp932"), "csv")["text"], "会計")
+
+
+if __name__ == "__main__":
+    unittest.main()

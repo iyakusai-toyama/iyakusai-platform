@@ -1,0 +1,16 @@
+# 目録の毎日の更新（catalog_update.py）。iyakusai-catalog.timer が起こす。手で流すときも同じ：
+#   systemctl --user start iyakusai-catalog.service
+# @TOOL_DIR@（道具の置き場）と @CONFIG@（設定ファイル）は置くときに埋める（場所はリポジトリに書かない）。
+[Unit]
+Description=Update the catalog of the shared drive from the off-site backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/catalog_update.py --config @CONFIG@
+TimeoutStartSec=2h
+# Bot とアプリの邪魔をしない。文書を開くコンテナの上限は、設定の extract_command が別に付ける
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=1500M
