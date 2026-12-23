@@ -5,7 +5,7 @@
 
 順番：全ファイルの一覧 → 文書の本文 → Google 文書の合流 → キーワード索引 → 更新の状況。
 段ごとに独立していて、1 つが失敗しても残りは進む。失敗した段は前の内容のまま残る。
-終了コード：0＝すべて済んだ、1＝見てほしいことがある、2＝材料が使えず何もしていない。
+終了コード：0＝すべて済んだ、1＝前の内容のまま残した段がある、2＝材料が使えず何もしていない。
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def status_page(report: dict, now: dt.datetime) -> str:
     lines = [
         "# 目録の更新状況（自動）", "",
         f"- 最後の更新：{now:%Y-%m-%d %H:%M}（毎日の機械の更新。AI は使っていない）",
-        f"- 見てほしいこと：{len(report['problems'])} 件", "",
+        f"- 見送ったこと：{len(report['problems'])} 件", "",
         "| 段 | 結果 |", "|---|---|",
     ]
     lines += [f"| {name} | {_describe(counts)} |" for name, counts in report["steps"].items()]
@@ -94,8 +94,9 @@ def status_page(report: dict, now: dt.datetime) -> str:
     lines += [f"- {path}" for path in report["waiting"][:200]]
     if len(report["waiting"]) > 200:
         lines.append(f"- ほか {len(report['waiting']) - 200} 件")
-    if report["problems"]:
-        lines += ["", "## 見てほしいこと", ""] + [f"- {problem}" for problem in report["problems"]]
+    for title, found in (("見送ったこと（人が見るまで直らない）", report["problems"]), ("今回開けなかった文書", report["unreadable"])):
+        if found:
+            lines += ["", f"## {title}", ""] + [f"- {line}" for line in found]
     return "\n".join(lines) + "\n"
 
 
@@ -138,7 +139,7 @@ def _run_steps(config: dict, zone: dt.tzinfo, outputs: Outputs, state_dir: Path)
 
 
 def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.tzinfo, state: dict, state_dir: Path) -> int:
-    report: dict = {"steps": {}, "problems": [], "waiting": []}
+    report: dict = {"steps": {}, "problems": [], "unreadable": [], "waiting": []}
     moved: dict[str, str] = {}
     removed: list[str] = []
 
@@ -156,6 +157,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
             moved.update(result.moved)
             removed.extend(result.removed)
             report["problems"].extend(result.problems)
+            report["unreadable"].extend(result.unreadable)
             return dict(result.counts)
         return action
 
@@ -181,7 +183,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
 
     summary = {
         "finished_at": now.isoformat(timespec="seconds"), "trial": outputs.trial, "steps": report["steps"],
-        "problems": report["problems"], "waiting_for_summary": len(report["waiting"]),
+        "problems": report["problems"], "unreadable": report["unreadable"], "waiting_for_summary": len(report["waiting"]),
         "written": len(outputs.written), "removed": len(outputs.removed), "moved": len(moved),
     }
     (state_dir / "state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
