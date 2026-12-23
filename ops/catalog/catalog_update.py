@@ -34,6 +34,8 @@ from text_step import (
 STATUS_PAGE = "raw/目録の更新状況.md"
 # これより短い本文は要約の対象にしない（要約の道具と同じ）。
 MIN_SUMMARY_CHARS = 30
+# フォルダの移動に合わせて本文と要約を続けて移すと、本文の時刻が少し後になることがある。古い要約とはみなさない。
+WRITTEN_TOGETHER = dt.timedelta(minutes=5)
 
 
 @contextlib.contextmanager
@@ -78,7 +80,7 @@ def waiting_for_summary(source: BackupSource, outputs: Outputs, moved: dict[str,
             path = came_from.get(row["rel_path"], row["rel_path"])
             summary, text = source.catalog.get(summary_path(path)), source.catalog.get(text_path(path))
             rewritten = text_path(row["rel_path"]) in outputs.written and row["rel_path"] not in came_from
-            if summary is None or rewritten or (text and text.modified > summary.modified):
+            if summary is None or rewritten or (text and text.modified - summary.modified > WRITTEN_TOGETHER):
                 waiting.append(row["rel_path"])
     return waiting
 

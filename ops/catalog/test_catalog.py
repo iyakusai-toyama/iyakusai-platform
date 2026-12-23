@@ -233,6 +233,14 @@ class DailyUpdate(unittest.TestCase):
         self.assertFalse(self.exists(f"fulltext/text/{old}.txt"))
         self.assertIn(f"見本不動産\t申請書\t{new}", self.read("fulltext/summaries/keyword_index.tsv"))
 
+    def test_summary_older_than_the_text_waits_to_be_rewritten(self):
+        path = self.scanned("申込書.pdf")
+        self.drive.file("申込書.pdf", b"scan", mime=PDF)
+        for modified, waiting in (("2026-12-01T00:00:40.000Z", 0), ("2026-12-02T00:00:00.000Z", 1)):
+            self.drive.index(f"fulltext/text/{path}.txt", f"# SOURCE: {path}\n\n文字起こしした本文", modified=modified)
+            _, report = self.run_update()
+            self.assertEqual(report["waiting_for_summary"], waiting)
+
     def waiting_scans(self, **pages: int) -> None:
         """画像だけの PDF が、文字起こしを待っている状態。pages は 名前＝ページ数。"""
         for name in pages:
