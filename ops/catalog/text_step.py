@@ -164,8 +164,12 @@ def move_summary(source: BackupSource, outputs: Outputs, old: str, new: str) -> 
 
 
 def _extract(source, outputs, rows, known, queue, rules, result) -> None:
-    jobs, waiting = [], {}
+    jobs, waiting, answers = [], {}, {}
     for key, (path, entry, checksum) in enumerate(queue):
+        if entry.size == 0:
+            # 大きさ 0 のファイルは開けないが、直しようもない。本文なしとして扱い、毎回は知らせない。
+            answers[key], waiting[key] = {"text": "", "pages": None, "needs_ocr": False}, (path, entry, checksum)
+            continue
         content = source.object_path(entry)
         if content is None:
             result.counts["not_backed_up_yet"] += 1
@@ -174,7 +178,7 @@ def _extract(source, outputs, rows, known, queue, rules, result) -> None:
             if rules.get("objects_mount") else str(content)
         jobs.append({"key": key, "path": inside, "ext": document_ext(path)})
         waiting[key] = (path, entry, checksum)
-    answers = run_extractor(rules["extract_command"], jobs, rules.get("timeout_seconds", 3600))
+    answers |= run_extractor(rules["extract_command"], jobs, rules.get("timeout_seconds", 3600))
     for key, (path, entry, checksum) in waiting.items():
         answer = answers.get(key)
         if answer is None:

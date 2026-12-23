@@ -249,6 +249,12 @@ class DailyUpdate(unittest.TestCase):
         self.assertTrue(rows["2026/資料/壊れた.xlsx"]["status"].startswith("error:"))
         self.assertEqual(self.run_update()[0], 0)
 
+    def test_empty_document_is_not_a_problem(self):
+        self.drive.manifest()
+        self.drive.file("空.pdf", b"", mime=PDF)
+        code, _ = self.run_update()
+        self.assertEqual((code, self.rows()["2026/資料/空.pdf"]["status"]), (0, "empty"))
+
     def test_trial_leaves_the_catalog_untouched(self):
         self.scanned()
         self.drive.file("お知らせ.txt", "本文")
