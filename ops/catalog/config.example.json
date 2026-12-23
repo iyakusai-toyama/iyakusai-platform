@@ -14,9 +14,20 @@
     "timeout_seconds": 3600,
     "objects_mount": "/objects",
     "extract_command": [
-      "docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
+      "docker", "run", "--rm", "--init", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges", "--memory", "1500m", "--memory-swap", "1500m", "--pids-limit", "64",
       "--cpus", "2", "--user", "1000:1000",
+      "-v", "/path/to/drive-backup/objects:/objects:ro", "catalog-extract:1"
+    ]
+  },
+  "ocr": {
+    "max_pages": 300,
+    "timeout_seconds": 5400,
+    "objects_mount": "/objects",
+    "extract_command": [
+      "docker", "run", "--rm", "--init", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
+      "--security-opt", "no-new-privileges", "--memory", "2500m", "--memory-swap", "2500m", "--pids-limit", "128",
+      "--cpus", "3", "--user", "1000:1000",
       "-v", "/path/to/drive-backup/objects:/objects:ro", "catalog-extract:1"
     ]
   },

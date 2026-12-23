@@ -6,6 +6,7 @@ import csv
 from dataclasses import dataclass, field
 import io
 import json
+from pathlib import Path
 import subprocess
 
 from backup_source import BackupSource
@@ -81,14 +82,30 @@ def adopt_known_names(entries: dict[str, Entry], known: set[str]) -> dict[str, E
     return adopted
 
 
+def container_path(source: BackupSource, content: Path, rules: dict) -> str:
+    """バックアップの中身のファイルが、取り出し係から見えるパス。"""
+    if not rules.get("objects_mount"):
+        return str(content)
+    return rules["objects_mount"] + "/" + content.relative_to((source.base / "objects").resolve()).as_posix()
+
+
 def run_extractor(command: list[str], jobs: list[dict], timeout: float) -> dict[int, dict]:
     if not jobs:
         return {}
     lines = "".join(json.dumps(job, ensure_ascii=False) + "\n" for job in jobs)
-    completed = subprocess.run(command, input=lines.encode("utf-8"), stdout=subprocess.PIPE, timeout=timeout, check=False)
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        output, _ = process.communicate(lines.encode("utf-8"), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # 強制終了だと docker の側のコンテナが残るので、止める合図を送る。そこまでに済んだ結果は使う。
+        process.terminate()
+        output, _ = process.communicate()
     results = {}
-    for line in completed.stdout.splitlines():
-        result = json.loads(line)
+    for line in output.splitlines():
+        try:
+            result = json.loads(line)
+        except ValueError:
+            continue  # 止めたときに途中で切れた行
         results[result["key"]] = result
     return results
 
@@ -176,9 +193,7 @@ def _extract(source, outputs, rows, known, queue, rules, result) -> None:
         if content is None:
             result.counts["not_backed_up_yet"] += 1
             continue
-        inside = rules["objects_mount"] + "/" + content.relative_to((source.base / "objects").resolve()).as_posix() \
-            if rules.get("objects_mount") else str(content)
-        jobs.append({"key": key, "path": inside, "ext": document_ext(path)})
+        jobs.append({"key": key, "path": container_path(source, content, rules), "ext": document_ext(path)})
         waiting[key] = (path, entry, checksum)
     answers |= run_extractor(rules["extract_command"], jobs, rules.get("timeout_seconds", 3600))
     for key, (path, entry, checksum) in waiting.items():
