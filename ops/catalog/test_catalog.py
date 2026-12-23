@@ -245,7 +245,8 @@ class DailyUpdate(unittest.TestCase):
         self.drive.file("お知らせ.txt", "本文")
         code, _ = self.run_update()
         rows = self.rows()
-        self.assertEqual((code, rows["2026/資料/お知らせ.txt"]["status"]), (1, "ok"))
+        self.assertEqual((code, rows["2026/資料/お知らせ.txt"]["status"]), (0, "ok"))
+        self.assertIn("- 2026/資料/壊れた.xlsx（error:", self.read("raw/目録の更新状況.md"))
         self.assertTrue(rows["2026/資料/壊れた.xlsx"]["status"].startswith("error:"))
         self.assertEqual(self.run_update()[0], 0)
 

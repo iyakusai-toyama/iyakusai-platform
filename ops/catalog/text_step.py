@@ -46,7 +46,9 @@ class TextResult:
     # 元のパス → 新しいパス（キーワード索引の付け替えに使う）
     moved: dict[str, str] = field(default_factory=dict)
     removed: list[str] = field(default_factory=list)
+    # 途中で見送ったこと（人が見るまで直らない）と、開けなかった文書（その文書だけの話）は分けて知らせる
     problems: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
 
 
 def is_target(path: str, rules: dict) -> bool:
@@ -190,7 +192,7 @@ def _extract(source, outputs, rows, known, queue, rules, result) -> None:
         status = rows[path]["status"]
         result.counts["extracted" if status == "ok" else status.split(":")[0]] += 1
         if status.startswith("error"):
-            result.problems.append(f"{path}（{status}）")
+            result.unreadable.append(f"{path}（{status}）")
 
 
 def _store(outputs: Outputs, path: str, entry: Entry, answer: dict, previous: dict | None) -> dict:
