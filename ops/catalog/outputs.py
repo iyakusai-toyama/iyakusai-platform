@@ -1,0 +1,63 @@
+"""目録のフォルダへの書き込み口。試しの場所に書くか、本物に書くかをここだけで切り替える。"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+
+class ChangedByOthers(RuntimeError):
+    """読んでから書くまでの間に、ほかの人や道具が書き換えた。"""
+
+
+class Outputs:
+    """root に今の目録、target に書き先。同じなら本物の更新、違えば試し。
+
+    試しのときは root を読むだけで、削除は記録するだけにする。2 回目からは、前の回の試しの結果に続ける。
+    """
+
+    def __init__(self, root: Path, target: Path) -> None:
+        self.root = root
+        self.target = target
+        self.trial = root != target
+        self.written: list[str] = []
+        self.removed: list[str] = []
+        self._seen: dict[str, tuple[int, int] | None] = {}
+
+    def _current(self, relative: str) -> Path:
+        tried = self.target / relative
+        return tried if self.trial and tried.exists() else self.root / relative
+
+    def _stamp(self, relative: str) -> tuple[int, int] | None:
+        try:
+            stat = self._current(relative).stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
+    def read_shared(self, relative: str) -> str:
+        """人やほかの道具も書くファイルを読む。書く前に、変わっていないかをもう一度見る。"""
+        self._seen[relative] = self._stamp(relative)
+        path = self._current(relative)
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def write(self, relative: str, text: str) -> None:
+        if relative in self._seen and self._stamp(relative) != self._seen[relative]:
+            raise ChangedByOthers(relative)
+        path = self.target / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # 一時ファイルからの置き換えにしない。rclone のマウントでは閉じたときに 1 回で送られるので途中の版は
+        # 見えず、上書きなら Drive のファイル ID と版の履歴が残る。
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        if relative in self._seen:
+            self._seen[relative] = self._stamp(relative)
+        self.written.append(relative)
+
+    def remove(self, relative: str) -> None:
+        if not self.trial:
+            (self.root / relative).unlink(missing_ok=True)
+        self.removed.append(relative)
+
+
+def md5_of(text: str) -> str:
+    return hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()

@@ -1,0 +1,158 @@
+"""文書から本文を取り出す係。ネットワークの無いコンテナの中で動く。
+
+標準入力に 1 行 1 件の依頼（JSON）を受け、標準出力に 1 行 1 件の結果（JSON）を返す。
+ドライブには委員会の外の人が作ったファイルもあるため、鍵やネットワークに触れられる側では開かない。
+1 件ごとに子プロセスへ分け、固まる・メモリを使い切るファイルがあっても残りを続ける。
+"""
+from __future__ import annotations
+
+import io
+import json
+import multiprocessing
+from pathlib import Path
+import sys
+
+# 1 ページの平均がこれより少ない PDF は、画像だけのスキャンとみなす。
+PDF_TEXT_MIN_CHARS_PER_PAGE = 30
+MAX_CHARS = 800_000
+TIMEOUT_SECONDS = 120
+MEMORY_BYTES = 1_200 * 1024 * 1024
+TRUNCATED = "[...truncated...]"
+
+
+def extract_pdf(data: bytes):
+    import fitz
+
+    parts, total = [], 0
+    with fitz.open(stream=data, filetype="pdf") as document:
+        pages = document.page_count
+        for page in document:
+            text = page.get_text()
+            parts.append(text)
+            total += len(text.strip())
+            if total > MAX_CHARS:
+                parts.append("\n" + TRUNCATED)
+                break
+    scanned = (total / pages if pages else 0) < PDF_TEXT_MIN_CHARS_PER_PAGE
+    return "\n".join(parts), pages, scanned
+
+
+def _table_lines(table):
+    for row in table.rows:
+        line = "\t".join(cell.text.strip() for cell in row.cells).strip()
+        if line:
+            yield line
+
+
+def extract_docx(data: bytes):
+    import docx
+
+    document = docx.Document(io.BytesIO(data))
+    parts = [paragraph.text for paragraph in document.paragraphs if paragraph.text.strip()]
+    for table in document.tables:
+        parts.extend(_table_lines(table))
+    return "\n".join(parts), None, False
+
+
+def extract_xlsx(data: bytes):
+    import openpyxl
+
+    workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    parts, total = [], 0
+    for sheet in workbook.worksheets:
+        parts.append(f"# シート: {sheet.title}")
+        for row in sheet.iter_rows(values_only=True):
+            values = [str(value) for value in row if value is not None and str(value).strip()]
+            if not values:
+                continue
+            parts.append("\t".join(values))
+            total += len(parts[-1])
+            if total > MAX_CHARS:
+                parts.append(TRUNCATED)
+                return "\n".join(parts), None, False
+    return "\n".join(parts), None, False
+
+
+def extract_pptx(data: bytes):
+    from pptx import Presentation
+
+    slides = Presentation(io.BytesIO(data)).slides
+    parts = []
+    for index, slide in enumerate(slides, 1):
+        parts.append(f"# スライド {index}")
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                lines = ("".join(run.text for run in p.runs) for p in shape.text_frame.paragraphs)
+                parts.extend(line for line in lines if line.strip())
+            if shape.has_table:
+                parts.extend(_table_lines(shape.table))
+        if slide.has_notes_slide:
+            notes = slide.notes_slide.notes_text_frame.text
+            if notes.strip():
+                parts.append("[ノート] " + notes)
+    return "\n".join(parts), len(slides), False
+
+
+def extract_plain(data: bytes):
+    for encoding in ("utf-8-sig", "cp932"):
+        try:
+            return data.decode(encoding), None, False
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1"), None, False
+
+
+EXTRACTORS = {
+    "pdf": extract_pdf,
+    "docx": extract_docx,
+    "xlsx": extract_xlsx,
+    "pptx": extract_pptx,
+    "txt": extract_plain,
+    "csv": extract_plain,
+}
+
+
+def _child(path: str, extension: str, channel) -> None:
+    try:
+        try:
+            import resource
+
+            resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+        except ImportError:
+            pass  # Windows での試験だけ。本番のコンテナは Linux。
+        text, pages, needs_ocr = EXTRACTORS[extension](Path(path).read_bytes())
+        channel.send({"text": text, "pages": pages, "needs_ocr": needs_ocr})
+    except BaseException as error:  # noqa: BLE001 ライブラリの落ち方はさまざま。1 件の失敗として返す
+        channel.send({"error": f"{type(error).__name__}: {error}"[:80]})
+
+
+def extract(path: str, extension: str) -> dict:
+    if extension not in EXTRACTORS:
+        return {"error": "unsupported"}
+    receiver, sender = multiprocessing.Pipe(duplex=False)
+    process = multiprocessing.Process(target=_child, args=(path, extension, sender))
+    process.start()
+    sender.close()
+    try:
+        if not receiver.poll(TIMEOUT_SECONDS):
+            return {"error": "timeout"}
+        return receiver.recv()
+    except EOFError:
+        return {"error": "crashed"}
+    finally:
+        process.kill()
+        process.join()
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    for line in sys.stdin.buffer:
+        job = json.loads(line)
+        result = {"key": job["key"], **extract(job["path"], job["ext"])}
+        # 壊れた PDF から来る片割れのサロゲートは UTF-8 で書けないので置き換える。
+        print(json.dumps(result, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8"), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -186,3 +186,9 @@ jobs:
       - name: システムの更新の記録を置く道具
         working-directory: ops/update-log
         run: python -B -m unittest test_update_log -v
+      # 目録の毎日の更新（ops/catalog/README.md）。同じ理由でこのジョブで流す（文書のライブラリは本物、コンテナには入れない）
+      - name: 目録の毎日の更新
+        working-directory: ops/catalog
+        run: |
+          python -m pip install --quiet -r requirements.txt
+          python -B -m unittest test_catalog -v

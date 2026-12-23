@@ -1,0 +1,11 @@
+# 毎日 02:10 に目録を更新する。毎時 50 分に始まる別拠点バックアップの後で、委員がほとんど使わない時間。
+[Unit]
+Description=Update the catalog of the shared drive every night
+
+[Timer]
+OnCalendar=*-*-* 02:10:00 Asia/Tokyo
+Persistent=true
+Unit=iyakusai-catalog.service
+
+[Install]
+WantedBy=timers.target

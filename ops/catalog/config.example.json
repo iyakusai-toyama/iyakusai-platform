@@ -1,0 +1,27 @@
+{
+  "backup_dir": "/path/to/drive-backup",
+  "catalog_dir": "/path/to/mounted/catalog",
+  "catalog_folder": "_catalog",
+  "marker": "INDEX.md",
+  "state_dir": "/path/to/state",
+  "utc_offset_hours": 9,
+  "max_backup_age_hours": 3,
+  "text": {
+    "hold_prefixes": ["_work/"],
+    "hold_words": ["【AI】"],
+    "max_documents": 300,
+    "max_removed": 100,
+    "timeout_seconds": 3600,
+    "objects_mount": "/objects",
+    "extract_command": [
+      "docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
+      "--security-opt", "no-new-privileges", "--memory", "1500m", "--memory-swap", "1500m", "--pids-limit", "64",
+      "--cpus", "2", "--user", "1000:1000",
+      "-v", "/path/to/drive-backup/objects:/objects:ro", "catalog-extract:1"
+    ]
+  },
+  "google": {
+    "held_ids": [],
+    "max_removed": 200
+  }
+}
