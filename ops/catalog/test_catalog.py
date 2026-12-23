@@ -422,6 +422,10 @@ class Extraction(unittest.TestCase):
     def test_cp932_text(self):
         self.assertEqual(self.extract("会計".encode("cp932"), "csv")["text"], "会計")
 
+    def test_utf16_text(self):
+        # Meta の画面から書き出した CSV がこの形
+        self.assertEqual(self.extract("日付,リーチ".encode("utf-16"), "csv")["text"], "日付,リーチ")
+
 
 if __name__ == "__main__":
     unittest.main()

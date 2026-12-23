@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import codecs
 import io
 import json
 import multiprocessing
@@ -24,6 +25,8 @@ OCR_PAGE_TEXT_MIN = 20
 OCR_DPI = 300
 OCR_MAX_PIXELS = 4000
 OCR_MEMORY_BYTES = 6 * 1024 * 1024 * 1024
+# コンテナに渡す CPU の数（設定の --cpus）に合わせる。既定ではホストの全部の数だけ立ち、枠の取り合いで待たされる。
+OCR_THREADS = 3
 
 
 def extract_pdf(data: bytes):
@@ -44,11 +47,18 @@ def extract_pdf(data: bytes):
 
 
 def ocr_pdf(data: bytes):
+    import cv2
     import fitz
     import numpy
     from rapidocr import LangRec, RapidOCR
 
-    engine = RapidOCR(params={"Rec.lang_type": LangRec.JAPAN, "Global.log_level": "warning"})
+    cv2.setNumThreads(OCR_THREADS)
+    engine = RapidOCR(params={
+        "Rec.lang_type": LangRec.JAPAN,
+        "Global.log_level": "error",
+        "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+    })
     parts = []
     with fitz.open(stream=data, filetype="pdf") as document:
         for number, page in enumerate(document, 1):
@@ -122,6 +132,8 @@ def extract_pptx(data: bytes):
 
 
 def extract_plain(data: bytes):
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", "replace"), None, False
     for encoding in ("utf-8-sig", "cp932"):
         try:
             return data.decode(encoding), None, False
