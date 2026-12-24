@@ -147,6 +147,27 @@ export class VaultStore {
     }
   }
 
+  // ---- the setting (2026-12-24): one row of meta, absent until it is first changed (an older version ignores it)
+
+  /** Each opening of the book needs the second factor, with the last change; null when it was never changed (off). */
+  secondFactorSetting(): { required: boolean; changedAt: string; changedBy: string } | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key='second_factor'").get() as { value: string } | undefined;
+    if (!row) return null;
+    const v = JSON.parse(row.value) as { required: boolean; changedAt: string; changedBy: string };
+    return { required: v.required, changedAt: v.changedAt, changedBy: v.changedBy };
+  }
+
+  /** Changes the setting and records it (no section); the same value again changes nothing. */
+  setSecondFactorRequired(required: boolean, actor: string, now: string): void {
+    this.tx(() => {
+      if ((this.secondFactorSetting()?.required ?? false) === required) return;
+      this.db
+        .prepare("INSERT INTO meta(key,value) VALUES('second_factor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(JSON.stringify({ required, changedAt: now, changedBy: actor }));
+      this.event(now, actor, null, null, required ? 'second_factor_on' : 'second_factor_off', {});
+    });
+  }
+
   // ---- sections
 
   private static section(raw: Record<string, unknown>): SectionRow {

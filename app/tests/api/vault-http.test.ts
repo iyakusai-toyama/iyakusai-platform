@@ -94,6 +94,14 @@ describe('access', () => {
     expect((await call(ADMIN, 'GET', '/api/vault/meta')).json).toMatchObject({ enabled: true, canOpen: true, canAdminister: true, revealMinutes: 10 });
   });
 
+  it('the demo has no second factor: the setting is not offered and cannot be turned on', async () => {
+    await build();
+    expect((await call(ADMIN, 'GET', '/api/vault/meta')).json.secondFactor).toEqual({ available: false, required: false });
+    expect((await call(ADMIN, 'PUT', '/api/vault/settings', { secondFactorRequired: true })).status).toBe(409);
+    expect((await call(ADMIN, 'GET', '/api/vault/settings')).json).toMatchObject({ secondFactorRequired: false, notEnrolled: [] });
+    expect((await call(SOMU, 'GET', '/api/vault/settings')).status).toBe(403);
+  });
+
   it('without the password book only the meta route exists, and it says it is off', async () => {
     await build({ off: true });
     expect((await call(ADMIN, 'GET', '/api/vault/meta')).json).toMatchObject({ enabled: false });

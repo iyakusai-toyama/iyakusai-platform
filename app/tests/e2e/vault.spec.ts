@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import type { VaultEntriesResponse, VaultMembersResponse, VaultMetaResponse, VaultSectionSummary, VaultSectionsResponse } from '../../src/shared/vault.js';
+import type { MfaStatusResponse } from '../../src/shared/mfa.js';
+import type { VaultEntriesResponse, VaultMembersResponse, VaultMetaResponse, VaultOpenResponse, VaultSectionSummary, VaultSectionsResponse, VaultSettingsResponse } from '../../src/shared/vault.js';
 import { expect, openTab, test } from './fixtures.js';
 
 // 設定 › パスワード帳 (2026-11-23). The server is a stand-in (page.route): the Discord login's answers, a password book
@@ -27,11 +28,21 @@ type Options = {
   canAdminister?: boolean;
   /** The typed password runs out just before the first registration is saved. */
   expireOnSave?: boolean;
+  /** 開くたびに2段階認証: on, for a person with (or without) a second factor. `off`: this sign-in has one, the setting is off. */
+  factor?: 'on' | 'not-enrolled' | 'off';
+  /** The opening of the book runs out just before the first registration is saved. */
+  closeOnSave?: boolean;
 };
+const TOTP = '123456';
 
 async function open(page: Page, o: Options = {}) {
   let fresh = o.fresh ?? true;
   let expired = false;
+  // The server's side of 開くたびに2段階認証: a pass is exchanged once for a mark, and every request must carry a live one.
+  let required = o.factor === 'on' || o.factor === 'not-enrolled';
+  let passed = false;
+  let marks = 0;
+  const live = new Set<string>();
   const calls: string[] = [];
   const posted: unknown[] = [];
   const section = { ...SECTION, myRole: o.role ?? SECTION.myRole };
@@ -43,6 +54,9 @@ async function open(page: Page, o: Options = {}) {
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
     calls.push(`${request.method()} ${path}`);
     const reauth = () => respond({ error: 'vault_reauth_required', message: 'パスワード帳を使うには、パスワードをもう一度入力してください。' }, 401);
+    const unopened = () => respond({ error: 'mfa_required', message: 'パスワード帳は、開くたびに2段階認証が必要です。' }, 403);
+    const mark = request.headers()['x-vault-opening'] ?? '';
+    const shut = required && !live.has(mark);
     const members = /^\/api\/vault\/sections\/(vs_[0-9a-f]{16})\/members$/.exec(path);
     if (request.method() === 'GET' && members && members[1] !== SECTION.id) {
       const made = sections.find((s) => s.id === members[1])!;
@@ -60,7 +74,32 @@ async function open(page: Page, o: Options = {}) {
           sessionDays: 14,
         });
       case 'GET /api/vault/meta':
-        return respond({ enabled: true, canOpen: o.canOpen ?? true, canAdminister: o.canAdminister ?? false, revealMinutes: 10, freshUntil: fresh ? '2026-11-23T01:10:00.000Z' : null } satisfies VaultMetaResponse);
+        return respond({ enabled: true, canOpen: o.canOpen ?? true, canAdminister: o.canAdminister ?? false, revealMinutes: 10, freshUntil: fresh ? '2026-11-23T01:10:00.000Z' : null, ...(o.factor ? { secondFactor: { available: true, required } } : {}) } satisfies VaultMetaResponse);
+      case 'POST /api/vault/open': {
+        if (!fresh) return respond({ opened: false, needs: 'password' } satisfies VaultOpenResponse);
+        if (o.factor === 'not-enrolled') return respond({ opened: false, needs: 'enroll' } satisfies VaultOpenResponse);
+        if (!passed) return respond({ opened: false, needs: 'second_factor' } satisfies VaultOpenResponse);
+        passed = false;
+        const opening = `mark-${++marks}`;
+        live.add(opening);
+        return respond({ opened: true, opening, until: '2026-11-23T01:08:00.000Z' } satisfies VaultOpenResponse);
+      }
+      case 'POST /api/vault/close':
+        live.delete(mark);
+        return respond({ closed: true });
+      case 'GET /api/auth/mfa':
+        return respond({ enrolled: true, totp: { createdAt: '2026-12-13T00:00:00.000Z' }, passkeys: [], backupCodesLeft: 0, backupCodesAt: null, enrolledAt: '2026-12-13T00:00:00.000Z', rememberedDevices: 1, thisDeviceRemembered: true, canEnroll: true, loginEmail: 'member@example.invalid', rememberDays: 30, emailFactor: true } satisfies MfaStatusResponse);
+      case 'POST /api/auth/mfa/verify':
+        if ((request.postDataJSON() as { factor: { code: string } }).factor.code !== TOTP) return respond({ error: 'unauthenticated', message: '2段目が正しくありません。もう一度やり直してください。' }, 401);
+        passed = true;
+        return respond({ ok: true });
+      case 'GET /api/vault/settings':
+      case 'PUT /api/vault/settings':
+        if (request.method() === 'PUT') {
+          if (shut) return unopened();
+          required = (request.postDataJSON() as { secondFactorRequired: boolean }).secondFactorRequired;
+        }
+        return respond({ secondFactorRequired: required, viewerEnrolled: true, changedAt: null, changedByName: null, openers: 6, notEnrolled: ['合成 花子', '合成 次郎'] } satisfies VaultSettingsResponse);
       case 'GET /api/vault/sections':
         return respond({ sections, canAdminister: o.canAdminister ?? false } satisfies VaultSectionsResponse);
       case 'POST /api/vault/sections': {
@@ -71,9 +110,9 @@ async function open(page: Page, o: Options = {}) {
         return respond({ section: made }, 201);
       }
       case 'GET /api/vault/entries':
-        return fresh ? respond({ entries, unreadable: 0 } satisfies VaultEntriesResponse) : reauth();
+        return !fresh ? reauth() : shut ? unopened() : respond({ entries, unreadable: 0 } satisfies VaultEntriesResponse);
       case `POST /api/vault/entries/${ENTRY.id}/reveal`:
-        return fresh ? respond({ field: 'password', value: PASSWORD }) : reauth();
+        return !fresh ? reauth() : shut ? unopened() : respond({ field: 'password', value: PASSWORD });
       case `GET /api/vault/sections/${SECTION.id}/members`:
         return respond({
           section,
@@ -91,6 +130,12 @@ async function open(page: Page, o: Options = {}) {
           fresh = false;
         }
         if (!fresh) return reauth();
+        if (o.closeOnSave && !expired) {
+          expired = true;
+          live.clear();
+          return unopened();
+        }
+        if (shut) return unopened();
         return respond({ entry: { ...ENTRY, id: 've_0000000000000002', ...(request.postDataJSON() as object), hasPassword: true, hasNotes: false, version: 1 } }, 201);
       case 'POST /api/auth/reauth':
         fresh = true;
@@ -297,6 +342,139 @@ test('when the typed password runs out during a registration, the form asks for 
   await page.getByTestId('vault-reprint').click();
   await expect(page.getByTestId('vault-print-confirm')).toBeVisible();
   await expect(page.getByTestId('vault-print-confirm')).toContainText('1 件を印刷します');
+});
+
+/** Types the authenticator app's code where the book asks for it. */
+async function passFactor(page: Page, code = TOTP) {
+  await page.getByTestId('vault-second-factor-code').fill(code);
+  await page.getByTestId('vault-second-factor').getByRole('button', { name: '確かめる', exact: true }).click();
+}
+
+test('with 開くたびに2段階認証 the password and the second factor open the book, and each opening asks again', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { calls } = await open(page, { fresh: false, factor: 'on' });
+  await expect(page.getByTestId('vault-reauth')).toContainText('続けて2段階認証を行います');
+  await page.getByLabel('パスワード', { exact: true }).fill('synthetic password 0000');
+  await page.getByRole('button', { name: '次へ', exact: true }).click();
+  const factor = page.getByTestId('vault-second-factor');
+  await expect(factor).toContainText('開くたびに本人確認が必要です');
+  // Nothing of the book is asked for before the factor; a wrong code stays here.
+  expect(calls).not.toContain('GET /api/vault/entries');
+  await passFactor(page, '000000');
+  await expect(factor.getByRole('alert')).toContainText('2段目が正しくありません');
+  await passFactor(page);
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  // The earlier of the two ends.
+  await expect(page.getByTestId('vault-fresh')).toContainText('10:08 まで開いています');
+  await page.getByTestId('vault-copy').click();
+  await expect(page.getByRole('status').filter({ hasText: 'コピーしました' })).toBeVisible();
+
+  // Another browser tab to paste it, and back: the same opening.
+  await setHidden(page, true);
+  await setHidden(page, false);
+  await expect(page.getByTestId('vault-locked')).toContainText('画面を離れたため');
+  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  expect(calls.filter((c) => c === 'POST /api/auth/mfa/verify')).toHaveLength(2);
+
+  // 閉じる, another tab of the app, and a reload each end it.
+  await page.getByTestId('vault-lock').click();
+  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(factor).toBeVisible();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+  await passFactor(page);
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await page.getByTestId('nav-settings').click();
+  await openTab(page, 'vault');
+  await expect(factor).toBeVisible();
+  await passFactor(page);
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await page.reload();
+  await expect(factor).toBeVisible();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+  expect(calls.filter((c) => c === 'POST /api/vault/close')).toHaveLength(2);
+});
+
+test('away in another browser tab for longer than 5 minutes, the second factor is asked again', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
+  await open(page, { factor: 'on' });
+  await passFactor(page);
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await setHidden(page, true);
+  await page.clock.runFor(4 * 60_000);
+  await setHidden(page, false);
+  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await setHidden(page, true);
+  await page.clock.runFor(5 * 60_000 + 1000);
+  await setHidden(page, false);
+  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(page.getByTestId('vault-second-factor')).toBeVisible();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+});
+
+test('a member without a second factor is led to register one', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page, { factor: 'not-enrolled' });
+  const enroll = page.getByTestId('vault-enroll');
+  await expect(enroll).toContainText('2段階認証の登録が必要です');
+  await expect(enroll.getByRole('link', { name: '2段階認証を登録' })).toHaveAttribute('href', '#/settings/mfa');
+  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('when the opening runs out during a registration, the second factor is asked beside the form and what was typed is registered', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { posted } = await open(page, { role: 'edit', factor: 'on', closeOnSave: true });
+  await passFactor(page);
+  await page.getByTestId('vault-add').click();
+  await page.getByTestId('vault-form-name').fill('合成の請求サービス');
+  await page.getByTestId('vault-form-password').fill('Synthetic-Billing-0001');
+  await page.getByTestId('vault-form-save').click();
+  await expect(page.getByTestId('vault-second-factor')).toContainText('本人確認をすると登録します');
+  // It comes under a long form: brought into view, with the keyboard on it.
+  await expect(page.getByTestId('vault-second-factor-code')).toBeInViewport();
+  await expect(page.getByTestId('vault-second-factor-code')).toBeFocused();
+  await expect(page.getByTestId('vault-form-name')).toHaveValue('合成の請求サービス');
+  await expect(page.getByTestId('vault-form-save')).toBeDisabled();
+  await passFactor(page);
+  await expect(page.getByRole('status').filter({ hasText: '登録しました' })).toContainText('「合成の請求サービス」を登録しました');
+  expect(posted).toHaveLength(2);
+  const [a, b] = posted as { clientToken: string }[];
+  expect(a!.clientToken).toBe(b!.clientToken);
+});
+
+test('an administrator turns the setting on, seeing who would be shut out, and off again', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { canAdminister: true, factor: 'off' });
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await page.getByTestId('vault-settings-open').click();
+  await expect(page.getByTestId('vault-settings-state')).toHaveText('求めない');
+  await expect(page.getByTestId('vault-settings-missing')).toContainText('6 人のうち、2 人が2段階認証を登録していません：合成 花子、合成 次郎');
+  await page.getByTestId('vault-settings-on').click();
+  // On at once: this page opens the book again, too.
+  await expect(page.getByTestId('vault-second-factor')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '必要になりました' })).toBeVisible();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+  await passFactor(page);
+  await expect(page.getByTestId('vault-settings-state')).toHaveText('必須');
+  await page.getByTestId('vault-settings-off').click();
+  await page.getByTestId('vault-settings-off-go').click();
+  await expect(page.getByTestId('vault-settings-state')).toHaveText('求めない');
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  // Off: 閉じる and back needs nothing more.
+  await page.getByTestId('vault-lock').click();
+  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+});
+
+test('without a second factor at this sign-in (the demo) there is no setting', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, { canAdminister: true });
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await expect(page.getByTestId('vault-settings-open')).toHaveCount(0);
 });
 
 for (const width of [375, 320]) {

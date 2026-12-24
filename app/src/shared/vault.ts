@@ -51,6 +51,14 @@ export const VAULT_REAUTH_REQUIRED = 'vault_reauth_required';
 export const VAULT_REVEAL_MINUTES_DEFAULT = 10;
 
 /**
+ * 開くたびに2段階認証 (2026-12-24): the header that carries this page's opening of the book. The mark comes from
+ * POST /api/vault/open and is kept in the page's memory only. Without a good one a request answers 403 `mfa_required`.
+ */
+export const VAULT_OPENING_HEADER = 'x-vault-opening';
+/** Back from another browser tab within this long (to paste what was copied), the same opening goes on. */
+export const VAULT_AWAY_MINUTES = 5;
+
+/**
  * The fields of an entry the server keeps encrypted (all of them). 用途 and 登録メールアドレス came on 2026-11-23 (the
  * chair's list: サイト名・用途・URL・ユーザー名・登録メールアドレス・パスワード); entries saved before open with them empty.
  */
@@ -84,6 +92,30 @@ export interface VaultMetaResponse {
   revealMinutes: number;
   /** Until when this device may open entries (UTC), or null when the password is needed first. */
   freshUntil: string | null;
+  /**
+   * 開くたびに2段階認証 (2026-12-24): whether this sign-in has a second factor at all (the demo's has none), and whether
+   * each opening of the book needs it (the setting). Absent from older servers: it does not.
+   */
+  secondFactor?: { available: boolean; required: boolean };
+}
+
+/**
+ * POST /api/vault/open: this page's opening (null when the setting is off: none is needed), or what is needed first
+ * (`enroll`: the person has no second factor yet).
+ */
+export type VaultOpenResponse = { opened: true; opening: string | null; until: string } | { opened: false; needs: 'password' | 'second_factor' | 'enroll' };
+
+/** GET / PUT /api/vault/settings (access administrators). */
+export interface VaultSettingsResponse {
+  secondFactorRequired: boolean;
+  /** The viewer has one; turning the setting on without one would shut the viewer out. */
+  viewerEnrolled: boolean;
+  /** The last change of the setting, or null when it never changed. */
+  changedAt: string | null;
+  changedByName: string | null;
+  /** How many people can open the book now, and the names of those without a second factor. */
+  openers: number;
+  notEnrolled: string[];
 }
 
 export interface VaultSectionSummary {
@@ -184,7 +216,9 @@ export type VaultAction =
   | 'entry_deleted'
   | 'revealed'
   | 'copied'
-  | 'printed';
+  | 'printed'
+  | 'second_factor_on'
+  | 'second_factor_off';
 
 export const VAULT_ACTION_LABELS: Record<VaultAction, string> = {
   section_created: 'グループを作った',
@@ -198,6 +232,8 @@ export const VAULT_ACTION_LABELS: Record<VaultAction, string> = {
   revealed: '値を表示した',
   copied: '値をコピーした',
   printed: '印刷した',
+  second_factor_on: '開くたびに2段階認証を必須にした',
+  second_factor_off: '開くたびの2段階認証をやめた',
 };
 
 export interface VaultEventItem {

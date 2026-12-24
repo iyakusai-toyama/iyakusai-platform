@@ -889,15 +889,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (discordApi) {
         const session = discordApi.currentSession(request);
         if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
-        return { user, departments, passwordAt: session.passwordAt };
+        return { user, departments, passwordAt: session.passwordAt, secondFactor: { enrolled: session.mfaEnrolled, passedAt: session.mfaAt } };
       }
       if (!demo) return null;
-      return { user, departments, passwordAt: vault?.demoPasswordAt?.(user.id) ?? Date.parse(clock()) };
+      return { user, departments, passwordAt: vault?.demoPasswordAt?.(user.id) ?? Date.parse(clock()), secondFactor: null };
     },
     members: () =>
       (discordApi ? discordApi.listUsers() : store.current.users)
         .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
         .map((u) => ({ id: u.id, name: u.displayName, departments: departmentsOfLabel(u.roleLabel) })),
+    secondFactors: () => ({
+      enrolled: discordApi ? discordApi.secondFactorAccounts() : new Set(),
+      administrators: new Set((discordApi ? discordApi.listUsers() : store.current.users).filter((u) => u.canManageAccess).map((u) => u.id)),
+    }),
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,

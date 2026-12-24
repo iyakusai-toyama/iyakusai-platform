@@ -3,11 +3,19 @@
 /* Its own tab (2026-11-23): the page of the other single-column tabs (the Bot's width). */
 .main.vault-main { width: 100%; max-width: 1020px; margin: 0 auto; }
 .vault-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.vault-head h3 { margin: 0; }
+.vault-head h3 { margin: 0; white-space: nowrap; }
 .vault-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .vault-fresh { margin: 0; }
 .vault-intro { margin: 0; }
 .vault-reauth { margin-top: 4px; }
+/* The second factor at an opening (2026-12-24): SecondFactorForm has its own form inside. */
+.vault-reauth .second-factor h2 { font-size: 16px; }
+.vault-reauth .second-factor p { margin: 0; }
+.vault-form-factor { margin-top: 8px; }
+.vault-settings { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.vault-settings p { margin: 0; }
+.vault-settings-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vault-settings-head h4, .vault-settings-head .status { margin: 0; }
 .vault-sections { margin-top: 4px; display: grid; gap: 4px; }
 .vault-sections .filter-chips { align-items: center; }
 .vault-legend { margin: 0; display: flex; align-items: center; gap: 2px; }
@@ -86,6 +94,7 @@ button.vault-mini { min-height: 30px; padding: 2px 10px; font-size: 13px; font-w
   button.vault-mini { min-height: 44px; padding: 4px 14px; }
 }
 @media (max-width: 600px) {
+  .vault-head { flex-wrap: wrap; }
   /* A phone: the actions go under the values, within the thumb's reach, the copy button wide. */
   .vault-item-head { display: contents; }
   .vault-item-actions { order: 9; width: 100%; }

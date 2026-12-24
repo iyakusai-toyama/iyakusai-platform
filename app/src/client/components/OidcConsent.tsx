@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, SessionResponse } from '../../shared/api';
-import type { MfaEmailCodeSent, MfaFactorKind, MfaStatusResponse, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
+import { factorKinds, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
 import { SITE_ROLE_LABELS, type OidcRedirect, type OidcRequestView } from '../../shared/oidc';
 import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -41,7 +41,7 @@ export function OidcConsent() {
       if (view.needsMfa && !view.refused) {
         const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa', undefined, signal);
         // The code to the login e-mail (2026-12-17) only when the server says this session may use it.
-        methods = [...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.emailFactor ? ['email' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])];
+        methods = factorKinds(mfa);
       }
       return { session: s, view, methods };
     },
