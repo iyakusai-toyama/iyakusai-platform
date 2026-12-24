@@ -410,7 +410,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     // The address as the request will carry it (light-my-request reads it with the URL parser too).
     const parsed = new URL(url, 'http://in-process.invalid');
     const ticket = randomBytes(32).toString('base64url');
-    const identity: SessionIdentity = { ...who.identity, sessionKey: `standing:${ticket.slice(0, 16)}`, passwordAt: 0, signIn: { previousLoginAt: null, failedSince: 0 }, via: null, loginEmail: null, mfaAt: null, mfaMethod: null, mfaDeviceAt: null, mfaDeviceMethod: null };
+    const identity: SessionIdentity = { ...who.identity, sessionKey: `standing:${ticket.slice(0, 16)}`, passwordAt: 0, confirmedAt: 0, hasPasskey: false, signIn: { previousLoginAt: null, failedSince: 0 }, via: null, loginEmail: null, mfaAt: null, mfaMethod: null, mfaDeviceAt: null, mfaDeviceMethod: null };
     tickets.set(ticket, { user: who.user, identity, method, url: parsed.pathname + parsed.search });
     try {
       const res = await app.inject({
@@ -925,6 +925,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     clientKey,
     /** This request's sign-in (session key, password time, Discord ID); server-side only. */
     currentSession: (request: FastifyRequest): SessionIdentity | null => users.get(request)?.identity ?? null,
+    /** This process's own request as a member (readAs, writeAs): no device behind it. */
+    inProcess: (request: FastifyRequest): boolean => ticketed.has(request),
     /**
      * This browser's sign-in for a route outside the request hooks (the provider's authorization, 2026-12-13): null
      * without a session cookie, for an ended session, or while the Bot host cannot be reached. Never answers by itself.

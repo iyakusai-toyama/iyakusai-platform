@@ -85,6 +85,8 @@
 送信の画面は、送れる受信箱が無い人、またはメールを読めない人には出しません（`GET /api/organizations/meta` が `mail.enabled` と `mail.readable` と `mail.from` を返す。送信の記録先のアドレスは返さない）。
 メールの権限を確かめるときは、利用時刻を記録しない（`mailPeek`）。一覧を開くだけでメールの再入力の時間が延びることはない。
 
+台帳と連絡先は、最後の本人確認（パスワードかパスキー）から 12 時間を過ぎると、確認するまで開けない（2026-12-25、[confirm.md](confirm.md)）。公式LINE のラベルの候補に使う団体の名前（`GET /api/organizations/names`）だけは、メールの画面が開いていれば読める。
+
 ## 6. 有効にする方法
 
 - `SMM_AUTH_MODE=discord` で動かし、委員会の受信箱（`SMM_MAIL_DIR`・`SMM_MAIL_CONFIG`）を設定すると、連絡先と同じように団体も使えます。

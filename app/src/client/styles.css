@@ -494,6 +494,16 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .mock-outbox { margin-top: 16px; border: 2px dashed var(--warn-line); border-radius: 6px; padding: 8px 12px; background: var(--amber-bg); }
 .mock-outbox h2 { font-size: 15px; margin: 0 0 4px; }
 .settings section { margin-bottom: 16px; }
+/* 本人確認 of 会計・連絡先 (2026-12-25, components/ConfirmGate.tsx): the screen itself has no box of its own, and is hidden
+   (kept) while locked, with what it had ready to print. */
+.confirm-content { display: contents; }
+.confirm-content[hidden] { display: none; }
+.confirm-form { margin-top: 12px; }
+.confirm-form p { margin: 0; }
+.confirm-form > button, .confirm-form input { min-height: 44px; }
+.confirm-form > button { align-self: flex-start; min-width: 12em; }
+.confirm-form .confirm-or { color: var(--muted); font-size: 14px; }
+@media print { body:has(.confirm-gate) > [class*="-print"] { display: none !important; } }
 /* 設定 (2026-11-06): the list of parts beside the one part shown; on a phone the list, then the part alone
    (../docs/ui-guidelines.md §6). The current part: bold, a bar on its left and a ground (not by colour alone). */
 .main.settings { width: 100%; max-width: 1200px; margin: 0 auto; }

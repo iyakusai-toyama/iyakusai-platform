@@ -221,6 +221,76 @@ class DailyUpdate(unittest.TestCase):
         self.assertIn("2026/資料/【AI】案.txt\t", self.read("raw/全ファイル一覧.tsv"))
         self.assertEqual(report["steps"]["文書の本文"]["undecided"], 1)
 
+    def test_kind_known_to_drive_is_used_when_the_name_does_not_tell(self):
+        """名前の末尾が崩れていても文書は載せる。中身が PDF 形式のデザインの原稿と一時ファイルは載せない。"""
+        self.drive.manifest()
+        csv_kind = "text/csv"
+        documents = ["名簿.csv のコピー", "名簿.csv のコピー (1)", "企画書.　火・（油）csv のコピー", "申請 10.13", "案.csv　改"]
+        for name in documents:
+            self.drive.file(name, f"{name}の中身", mime=csv_kind)
+        for name in ("ポスター.ai", "~下書き.tmp", "途中.csv.partial"):
+            self.drive.file(name, "原稿", mime=csv_kind)
+        self.drive.file("写真.　改", "画像", mime="image/jpeg")
+        _, report = self.run_update()
+        rows = self.rows()
+        self.assertEqual(sorted(rows), sorted(f"2026/資料/{name}" for name in documents))
+        self.assertEqual({row["ext"] for row in rows.values()}, {"csv"})
+        self.assertIn("（油）csv のコピーの中身", self.read("fulltext/text/2026/資料/企画書.　火・（油）csv のコピー.txt"))
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["文書の本文"]["unchanged"], len(documents))
+
+    def places(self) -> dict[str, list[str]]:
+        lines = self.read("raw/ファイルの場所.tsv").splitlines()
+        self.assertEqual(lines[0], "場所\t更新日\tリンク")
+        return {line.split("\t")[0]: line.split("\t")[1:] for line in lines[1:]}
+
+    def test_places_list_files_whose_contents_cannot_be_read(self):
+        self.drive.manifest()
+        self.drive.file("ポスター.ai", "原稿", ident="poster", mime=PDF)
+        self.drive.file("体育館 1.jpg", "写真", mime="image/jpeg")
+        for name in ("IMG_0001.jpg", "PXL_20261017_052517173 (1).jpg", "0002.MOV"):
+            self.drive.file(name, "写真", folder="2026/写真", mime="image/jpeg", modified=NEW)
+        self.run_update()
+        self.assertEqual(self.places(), {
+            "2026/資料/ポスター.ai": ["2026-08-01", "https://drive.google.com/open?id=poster"],
+            "2026/資料/体育館 1.jpg": ["2026-08-01", "https://drive.google.com/open?id=f:2026/資料/体育館 1.jpg"],
+            "2026/写真/（連番の写真・動画・録音 3 件）": ["2026-12-01", "https://drive.google.com/drive/folders/d:2026/写真"]})
+
+    def test_places_leave_out_what_the_search_does_not_show(self):
+        self.drive.manifest()
+        self.drive.file("サーバーのパスワード.xlsx", "x")
+        self.drive.file("【AI】案.txt", "未確認")
+        self.drive.file("下書き.txt", "x", folder="_work")
+        self.drive.file("設定.json", "{}")
+        self.drive.file("メモ.txt", "x", folder=".tool")
+        self.drive.file("LICENSE", "x", folder="2026/計算/vendor/lib")
+        self.drive.file("調査", mime=GOOGLE + "document", ident="g-secret")
+        self.drive.file("設定", mime=GOOGLE + "document", ident="g2")
+        self.google(("g2", "2026/資料/設定", "パスワード: abc"))
+        self.drive.file("設定.csv", "パスワード,abc")
+        self.drive.file("青木 090-1234-5678 a@example.com.pdf", "x", mime=PDF)
+        self.drive.file("見本銀行1234567.pdf", "x", mime=PDF)
+        self.drive.file("提出 1234567.pdf", "x", mime=PDF)
+        self.run_update()
+        self.assertEqual(list(self.places()), [
+            "2026/資料/提出 1234567.pdf", "2026/資料/見本銀行【番号】.pdf", "2026/資料/青木 【電話番号マスク】 【メールマスク】"])
+
+    def test_places_wait_until_google_documents_can_be_judged(self):
+        self.drive.manifest()
+        self.drive.file("新しい文書", mime=GOOGLE + "document", ident="g3")
+        self.google(("g3", "2026/資料/新しい文書", ""))
+        self.run_update()
+        self.assertEqual(self.places(), {})
+
+    def test_places_are_kept_when_they_would_shrink(self):
+        self.drive.manifest()
+        self.drive.file("ポスター.ai", "原稿")
+        before = "場所\t更新日\tリンク\n" + "".join(f"2026/{n}.ai\t2026-01-01\tx\n" for n in range(10))
+        self.drive.index("raw/ファイルの場所.tsv", before)
+        code, report = self.run_update()
+        self.assertEqual((code, self.read("raw/ファイルの場所.tsv")), (1, before))
+        self.assertIn("ファイルの場所の一覧が 2 割以上減る", report["problems"][0])
+
     def test_second_run_changes_nothing(self):
         self.drive.manifest()
         self.drive.file("お知らせ.txt", "本文")

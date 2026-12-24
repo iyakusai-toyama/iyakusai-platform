@@ -99,7 +99,8 @@ export interface MailboxRuntime {
 /** The sign-in of one request, as the Discord login resolved it (server-side only). */
 export interface MailSession {
   sessionKey: string;
-  passwordAt: number;
+  /** The password typed on this device, or a passkey used in its place (SessionIdentity.confirmedAt). */
+  confirmedAt: number;
   discordUserId: string;
 }
 
@@ -570,7 +571,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     return { user, session };
   }
 
-  const idle = (session: MailSession, at: number) => at - Math.max(session.passwordAt, rt.store.lastUse(session.sessionKey) ?? 0) > idleMs;
+  const idle = (session: MailSession, at: number) => at - Math.max(session.confirmedAt, rt.store.lastUse(session.sessionKey) ?? 0) > idleMs;
 
   /** The mail reader of this request. `use` marks mail as used on this device (lists, mail, edits). */
   function reader(request: FastifyRequest, use: boolean): User {
@@ -578,7 +579,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     if (!opens(session.discordUserId)) throw notFound();
     const at = now();
     if (idle(session, at)) {
-      throw new HttpError(401, { error: REAUTH_REQUIRED, message: `メールを開くには、パスワードをもう一度入力してください（この端末で ${rt.config.idleHours} 時間メールを使っていなかったため）。` });
+      throw new HttpError(401, { error: REAUTH_REQUIRED, message: `メールを開くには、もう一度本人確認をしてください（この端末で ${rt.config.idleHours} 時間メールを使っていなかったため）。` });
     }
     if (use && at - (rt.store.lastUse(session.sessionKey) ?? 0) > USE_RECORD_INTERVAL_MS) rt.store.recordUse(session.sessionKey, at, at - FORGET_USE_AFTER_MS);
     return user;

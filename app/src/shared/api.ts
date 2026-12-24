@@ -2,6 +2,7 @@
 // Only authorized, display-ready data appears here. Hidden delivery metadata
 // (connector keys, provider IDs, raw headers) is deliberately absent.
 
+import type { SessionConfirm } from './confirm.js';
 import type { MessageDueView, ThreadDueView } from './mailDue.js';
 
 export const HANDLING_STATUSES = ['unhandled', 'in_progress', 'on_hold', 'done', 'not_needed'] as const;
@@ -117,6 +118,8 @@ export interface SessionStartup {
   tasks: { enabled: boolean; bound: boolean };
   /** The committee mailbox as /api/mail/status judges it, without the counts; null where this server has none. */
   mail: { enabled: true; canOpen: boolean; reauthRequired: boolean } | null;
+  /** How long this sign-in still opens 会計 and 連絡先 without a new confirmation (2026-12-25). Absent from older servers. */
+  confirm?: SessionConfirm;
 }
 
 /** POST /api/auth/email/code: the same answer whether or not the address is registered. */

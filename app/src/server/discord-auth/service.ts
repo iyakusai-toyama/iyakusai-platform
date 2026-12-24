@@ -560,6 +560,14 @@ export interface SessionIdentity extends AccountIdentity {
   sessionKey: string;
   /** When the password was last typed on this session (sign-in, registration, password change or re-entry). */
   passwordAt: number;
+  /**
+   * When the person was last confirmed on this session (2026-12-25): the password typed, or a passkey that checked the
+   * person used in its place (confirmWithPasskey). For the screens' own locks (会計・連絡先, mail, パスワード帳); what
+   * changes the sign-in or the system asks for `passwordAt`.
+   */
+  confirmedAt: number;
+  /** The account has a passkey now. */
+  hasPasskey: boolean;
   /** Shown to the person: the sign-in before this session's and the wrong passwords since then. */
   signIn: SignInRecord;
   /** How this session started when by e-mail, else null. */
@@ -1359,14 +1367,15 @@ export class DiscordAccountService {
     });
     if (!session) reject();
     this.recordAccess(a.discordUserId);
-    const { studentId, loginEmail, mfaEnrolled, deviceAlive } = this.o.store.read((s) => {
+    const { studentId, loginEmail, mfaEnrolled, hasPasskey, deviceAlive } = this.o.store.read((s) => {
       const current = s.accounts[a.discordUserId]!;
       // The remembered browser's pass (2026-12-17) counts only while its record is still there and valid (review).
       const now = this.now();
       const hash = session!.mfaDeviceAt !== undefined ? session!.mfaDeviceHash : undefined;
       const alive = !!hash && !!current.mfa && current.mfa.devices.some((d) => d.version === current.version && d.expiresAt > now && same(d.hash, hash));
-      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa, deviceAlive: alive };
+      return { studentId: this.studentIdOf(s, current), loginEmail: current.loginEmail ?? null, mfaEnrolled: !!current.mfa, hasPasskey: !!current.mfa?.passkeys.length, deviceAlive: alive };
     });
+    const passwordAt = session!.passwordAt ?? session!.createdAt;
     return {
       initialLoginId: a.initialLoginId,
       discordUserId: a.discordUserId,
@@ -1376,7 +1385,9 @@ export class DiscordAccountService {
       admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId)),
       degraded,
       sessionKey: sessionHash,
-      passwordAt: session!.passwordAt ?? session!.createdAt,
+      passwordAt,
+      confirmedAt: Math.max(passwordAt, hasPasskey ? (session!.passkeyAt ?? 0) : 0),
+      hasPasskey,
       signIn: { previousLoginAt: session!.previousLoginAt ?? null, failedSince: session!.failedBefore ?? 0 },
       via: session!.via ?? null,
       loginEmail,
@@ -2068,12 +2079,12 @@ export class DiscordAccountService {
     return a.mfa.devices.find((d) => d.version === a.version && d.expiresAt > now && same(d.hash, hash)) ?? null;
   }
 
-  private passkeyRequest(mfa: AccountMfa, rp: RelyingParty, challenge: string): PasskeyRequestOptions {
+  private passkeyRequest(mfa: AccountMfa, rp: RelyingParty, challenge: string, userVerification: PasskeyRequestOptions['userVerification'] = 'preferred'): PasskeyRequestOptions {
     return {
       challenge,
       rpId: rp.id,
       allowCredentials: mfa.passkeys.map((p) => ({ id: p.id, type: 'public-key' as const, ...(p.transports.length ? { transports: p.transports } : {}) })),
-      userVerification: 'preferred',
+      userVerification,
       timeout: PASSKEY_TIMEOUT_MS,
     };
   }
@@ -2155,10 +2166,10 @@ export class DiscordAccountService {
   /**
    * Checks one second factor of `uid` inside a write: a code of the authenticator app (a step after the last one used),
    * the code sent to the login e-mail for this step (used up now), an unused backup code (used up now), or a passkey's
-   * signature over `passkeyChallenge`. Returns how it was passed, or null when it is wrong. What it uses up is written
-   * with the rest of the write.
+   * signature over `passkeyChallenge` (with `personChecked`, only one made after the device checked the person). Returns
+   * how it was passed, or null when it is wrong. What it uses up is written with the rest of the write.
    */
-  private checkFactor(s: AccountState, uid: string, factor: SecondFactor, passkeyChallenge: string | null, rp: RelyingParty | null, email: EmailFactorCheck | null = null): MfaMethod | null {
+  private checkFactor(s: AccountState, uid: string, factor: SecondFactor, passkeyChallenge: string | null, rp: RelyingParty | null, email: EmailFactorCheck | null = null, personChecked = false): MfaMethod | null {
     const a = s.accounts[uid];
     const mfa = a?.mfa;
     if (!a || !mfa) return null;
@@ -2200,6 +2211,7 @@ export class DiscordAccountService {
     try {
       const verified = verifyAssertion(factor.credential, { challenge: passkeyChallenge, origin: rp.origin, rpId: rp.id, userHandle: mfa.userHandle }, { credentialId: passkey.id, publicKey: passkey.publicKey, alg: passkey.alg, signCount: passkey.signCount });
       passkey.signCount = verified.signCount;
+      if (personChecked && !verified.userVerified) return null;
       passkey.lastUsedAt = this.now();
       // RFC 8176: a key that may be copied to the person's other devices is software-held.
       return passkey.backupEligible || verified.backupEligible ? 'swk' : 'hwk';
@@ -2362,19 +2374,29 @@ export class DiscordAccountService {
 
   /**
    * A passkey challenge for passing the second factor again on a signed-in session (a screen that needs it fresh, such as
-   * signing in to another site through this app). Null when the account has no passkey.
+   * signing in to another site through this app). Null when the account has no passkey. `inPlaceOfPassword`: for
+   * confirmWithPasskey, so the device must check the person; an account without a second factor gets null too.
    */
-  async stepUpPasskeyOptions(sessionToken: string, rp: RelyingParty): Promise<PasskeyRequestOptions | null> {
+  async stepUpPasskeyOptions(sessionToken: string, rp: RelyingParty, inPlaceOfPassword = false): Promise<PasskeyRequestOptions | null> {
     const identity = await this.authenticate(sessionToken);
     const mfa = this.o.store.read((s) => s.accounts[identity.discordUserId]?.mfa ?? null);
-    if (!mfa) throw new MfaError('not_enrolled');
-    if (!mfa.passkeys.length) return null;
+    if (!mfa && !inPlaceOfPassword) throw new MfaError('not_enrolled');
+    if (!mfa?.passkeys.length) return null;
     const now = this.now();
     for (const [key, c] of this.stepUps) if (c.expiresAt <= now) this.stepUps.delete(key);
     if (this.stepUps.size >= MFA_PENDING_MAX) throw new AccountError('RATE_LIMITED');
     const challenge = randomBytes(32).toString('base64url');
     this.stepUps.set(identity.sessionKey, { challenge, rp, expiresAt: now + MFA_LOGIN_MS });
-    return this.passkeyRequest(mfa, rp, challenge);
+    return this.passkeyRequest(mfa, rp, challenge, inPlaceOfPassword ? 'required' : 'preferred');
+  }
+
+  /**
+   * A passkey in place of typing the password again on a signed-in device (2026-12-25, 委員長「全部パスキーでも可」), for the
+   * screens' own locks. One made without checking the person (face, fingerprint, PIN) is refused: the device in someone
+   * else's hand would be enough. It is the account's second factor too, so the session remembers it as passed.
+   */
+  async confirmWithPasskey(input: { sessionToken: string; credential: AssertionResponse; client?: string | null }): Promise<{ sessionToken: string }> {
+    return this.passFactor({ sessionToken: input.sessionToken, factor: { method: 'passkey', credential: input.credential }, client: input.client ?? null }, true);
   }
 
   /**
@@ -2382,6 +2404,11 @@ export class DiscordAccountService {
    * as after the password typed again) that remembers when and how.
    */
   async verifySecondFactor(input: { sessionToken: string; factor: SecondFactor; client?: string | null }): Promise<{ sessionToken: string }> {
+    return this.passFactor(input, false);
+  }
+
+  /** verifySecondFactor and confirmWithPasskey (`inPlaceOfPassword`): the same limits, counts and log. */
+  private async passFactor(input: { sessionToken: string; factor: SecondFactor; client?: string | null }, inPlaceOfPassword: boolean): Promise<{ sessionToken: string }> {
     const client = input.client ?? null;
     const identity = await this.authenticate(input.sessionToken);
     if (identity.temporaryStaff || !identity.mfaEnrolled) throw new MfaError('not_enrolled');
@@ -2398,10 +2425,10 @@ export class DiscordAccountService {
     const live = stepUp && stepUp.expiresAt > this.now() ? stepUp : null;
     const emailCode = this.stepUpEmailCodes.get(identity.sessionKey) ?? null;
     const outcome = this.o.store.transact((s) => {
-      const method = this.checkFactor(s, identity.discordUserId, input.factor, live?.challenge ?? null, live?.rp ?? null, { scope: 'step_up', id: identity.sessionKey, code: emailCode, via: identity.via });
+      const method = this.checkFactor(s, identity.discordUserId, input.factor, live?.challenge ?? null, live?.rp ?? null, { scope: 'step_up', id: identity.sessionKey, code: emailCode, via: identity.via }, inPlaceOfPassword);
       if (!method) return null;
       this.factorPassed(s, identity.discordUserId);
-      return { method, sessionToken: this.replaceSession(s, identity.sessionKey, { mfaAt: this.now(), mfaMethod: method }) };
+      return { method, sessionToken: this.replaceSession(s, identity.sessionKey, { mfaAt: this.now(), mfaMethod: method, ...(inPlaceOfPassword ? { passkeyAt: this.now() } : {}) }) };
     });
     if (emailCode && (outcome || emailCode.expiresAt <= this.now() || emailCode.attempts >= EMAIL_CODE_TRIES)) this.stepUpEmailCodes.delete(identity.sessionKey);
     if (!outcome) {
@@ -2704,6 +2731,7 @@ export class DiscordAccountService {
       if (session.discordUserId === uid) {
         delete session.mfaAt;
         delete session.mfaMethod;
+        delete session.passkeyAt;
         delete session.mfaDeviceAt;
         delete session.mfaDeviceMethod;
         delete session.mfaDeviceHash;

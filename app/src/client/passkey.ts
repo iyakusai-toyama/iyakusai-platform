@@ -19,12 +19,12 @@ const toB64url = (buffer: ArrayBuffer | null): string => {
 };
 
 /** What a passkey ceremony ended with, said to the person (a cancel is not an error of theirs). */
-export function passkeyFailureMessage(err: unknown): string {
+export function passkeyFailureMessage(err: unknown, otherWay = '別の方法（認証アプリのコードか、ログイン用メールに届くコード）'): string {
   const name = err instanceof DOMException ? err.name : '';
   if (name === 'NotAllowedError') return 'パスキーの操作が取り消されたか、時間切れになりました。もう一度押してください。';
   if (name === 'InvalidStateError') return 'このパスキーはもう登録されています。';
   if (name === 'SecurityError') return 'このページではパスキーを使えません（アドレスを確かめてください）。';
-  return 'パスキーを使えませんでした。別の方法（認証アプリのコードか、ログイン用メールに届くコード）を使ってください。';
+  return `パスキーを使えませんでした。${otherWay}を使ってください。`;
 }
 
 /** navigator.credentials.get() for a sign-in or for passing the second factor again. */

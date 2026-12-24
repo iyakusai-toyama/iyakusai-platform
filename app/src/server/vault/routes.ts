@@ -43,7 +43,8 @@ import { VaultStore, type EntryRow, type MemberRow, type SectionRow, type VaultR
 // - access administrators make, rename and remove sections and set who opens them, but read no values unless they
 //   are on the section themselves (adding themselves is recorded like any other change);
 // - every route that reads or changes entries, prints, or changes who opens a section needs the password typed on this
-//   device within `revealMinutes` (401 vault_reauth_required; the screen asks for it and calls /api/auth/reauth);
+//   device, or a passkey that checked the person in its place (2026-12-25), within `revealMinutes` (401
+//   vault_reauth_required; the screen asks for it and calls /api/auth/reauth or /api/auth/reauth/passkey);
 // - with 開くたびに2段階認証 on (2026-12-24, an access administrator's setting), the same routes also need this page's
 //   opening of the book (403 mfa_required): the second factor passed on this session, exchanged once at /api/vault/open
 //   for a mark the page sends with each request. A remembered browser does not count as passed;
@@ -61,8 +62,8 @@ export interface VaultViewer {
   user: User;
   /** Department names from the person's roles. */
   departments: string[];
-  /** When the password was last typed on this device (epoch ms; 0 for a card sign-in). */
-  passwordAt: number;
+  /** When the password was last typed on this device, or a passkey used in its place (epoch ms; 0 for a card sign-in). */
+  confirmedAt: number;
   /** The person's second factor and when it was last passed on this session (epoch ms); null: this sign-in has none (demo). */
   secondFactor: { enrolled: boolean; passedAt: number | null } | null;
 }
@@ -154,7 +155,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
     const admin = viewer.user.canManageAccess;
     const grants = runtime.store.allMembers();
     const member = [...grants.values()].some((g) => VaultStore.roleIn(g, viewer.user.id, viewer.departments) !== null);
-    const until = viewer.passwordAt + runtime.revealMinutes * 60_000;
+    const until = viewer.confirmedAt + runtime.revealMinutes * 60_000;
     return { enabled: true, canOpen: admin || member, canAdminister: admin, revealMinutes: runtime.revealMinutes, freshUntil: until > Date.parse(deps.clock()) ? new Date(until).toISOString() : null, secondFactor: { available: viewer.secondFactor !== null, required: runtime.store.secondFactorSetting()?.required ?? false } };
   });
   if (!runtime) return;
@@ -172,7 +173,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
   };
   const isAdmin = (v: VaultViewer) => v.user.canManageAccess;
   const roleOf = (v: VaultViewer, sectionId: string) => VaultStore.roleIn(store.members(sectionId), v.user.id, v.departments);
-  const passwordFresh = (v: Visitor) => Date.parse(deps.clock()) - v.passwordAt <= windowMs;
+  const passwordFresh = (v: Visitor) => Date.parse(deps.clock()) - v.confirmedAt <= windowMs;
   const secondFactorRequired = () => store.secondFactorSetting()?.required ?? false;
   /** The book is open on this page: always when the setting is off. A second factor removed since closes it. */
   const isOpen = (v: Visitor) => !secondFactorRequired() || (v.secondFactor?.enrolled === true && openings.isOpen(v.user.id, v.opening, Date.parse(deps.clock())));
@@ -180,7 +181,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
   /** The password typed on this device recently enough, and the book open on this page; otherwise the screen asks again. */
   const fresh = (v: Visitor) => {
     if (!passwordFresh(v)) {
-      throw new HttpError(401, { error: VAULT_REAUTH_REQUIRED, message: `パスワード帳を使うには、パスワードをもう一度入力してください（入力してから ${runtime.revealMinutes} 分を過ぎたため）。` });
+      throw new HttpError(401, { error: VAULT_REAUTH_REQUIRED, message: `パスワード帳を使うには、もう一度本人確認をしてください（前の確認から ${runtime.revealMinutes} 分を過ぎたため）。` });
     }
     if (!isOpen(v)) {
       throw new HttpError(403, {
@@ -271,7 +272,7 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
     const v = user(request);
     deps.parse(z.strictObject({}), request.body);
     if (!passwordFresh(v)) return { opened: false, needs: 'password' };
-    if (!secondFactorRequired()) return { opened: true, opening: null, until: new Date(v.passwordAt + windowMs).toISOString() };
+    if (!secondFactorRequired()) return { opened: true, opening: null, until: new Date(v.confirmedAt + windowMs).toISOString() };
     if (!v.secondFactor?.enrolled) return { opened: false, needs: 'enroll' };
     const now = Date.parse(deps.clock());
     const opening = openings.open(v.user.id, v.secondFactor.passedAt, now, now + windowMs);
