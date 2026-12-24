@@ -221,6 +221,24 @@ class DailyUpdate(unittest.TestCase):
         self.assertIn("2026/資料/【AI】案.txt\t", self.read("raw/全ファイル一覧.tsv"))
         self.assertEqual(report["steps"]["文書の本文"]["undecided"], 1)
 
+    def test_kind_known_to_drive_is_used_when_the_name_does_not_tell(self):
+        """名前の末尾が崩れていても文書は載せる。中身が PDF 形式のデザインの原稿と一時ファイルは載せない。"""
+        self.drive.manifest()
+        csv_kind = "text/csv"
+        documents = ["名簿.csv のコピー", "名簿.csv のコピー (1)", "企画書.　火・（油）csv のコピー", "申請 10.13", "案.csv　改"]
+        for name in documents:
+            self.drive.file(name, f"{name}の中身", mime=csv_kind)
+        for name in ("ポスター.ai", "~下書き.tmp", "途中.csv.partial"):
+            self.drive.file(name, "原稿", mime=csv_kind)
+        self.drive.file("写真.　改", "画像", mime="image/jpeg")
+        _, report = self.run_update()
+        rows = self.rows()
+        self.assertEqual(sorted(rows), sorted(f"2026/資料/{name}" for name in documents))
+        self.assertEqual({row["ext"] for row in rows.values()}, {"csv"})
+        self.assertIn("（油）csv のコピーの中身", self.read("fulltext/text/2026/資料/企画書.　火・（油）csv のコピー.txt"))
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["文書の本文"]["unchanged"], len(documents))
+
     def test_second_run_changes_nothing(self):
         self.drive.manifest()
         self.drive.file("お知らせ.txt", "本文")
