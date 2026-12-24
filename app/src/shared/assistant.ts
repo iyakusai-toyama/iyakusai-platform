@@ -238,6 +238,7 @@ export interface AssistantMemberListResponse {
 }
 
 export interface AssistantSummary {
+  /** Candidates waiting for approval (posted). Automatically made tasks are listed but not counted (2026-12-24). */
   pendingCandidates: number;
   reminders: { overdue: number; today: number; upcoming7d: number };
 }

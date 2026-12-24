@@ -146,8 +146,8 @@ describe('the Bot tab in the demo with its full data', () => {
     const runtime = await start('full');
     try {
       const summary = (await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/summary')).json();
-      // The open list: 3 waiting for approval and 1 made automatically that can still be returned (contract §3-3).
-      expect(summary.pendingCandidates).toBe(4);
+      // Only the 3 waiting for approval; the open list below also has 1 made automatically (contract §3-3).
+      expect(summary.pendingCandidates).toBe(3);
       expect(summary.reminders.overdue).toBeGreaterThanOrEqual(1);
       expect(summary.reminders.overdue + summary.reminders.today + summary.reminders.upcoming7d).toBe(5);
 
@@ -177,7 +177,7 @@ describe('the Bot tab in the demo with its full data', () => {
       const posted = open.candidates.find((c: { state: string }) => c.state === 'posted');
       const ok = await call(runtime, FULL_USER_ID, 'POST', `/api/assistant/candidates/${posted.id}/ok`, { clientOperationId: op() });
       expect(ok.json().job.result.message).toContain('起票しました');
-      expect((await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/summary')).json().pendingCandidates).toBe(3);
+      expect((await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/summary')).json().pendingCandidates).toBe(2);
       const recent = (await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/candidates?state=recent')).json();
       expect(recent.candidates.some((c: { closedAs?: string }) => c.closedAs === 'done')).toBe(true);
 
@@ -188,7 +188,7 @@ describe('the Bot tab in the demo with its full data', () => {
       const states: string[] = [];
       for (let i = 0; i < 2; i += 1) states.push((await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/candidates?state=open')).json().screening.state);
       expect(states).toEqual(['running', 'idle']);
-      expect((await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/summary')).json().pendingCandidates).toBe(4);
+      expect((await call(runtime, FULL_USER_ID, 'GET', '/api/assistant/summary')).json().pendingCandidates).toBe(3);
 
       expect(network).not.toHaveBeenCalled();
     } finally {
