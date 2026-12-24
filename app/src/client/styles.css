@@ -1658,6 +1658,9 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .task-row.has-buttons { --row-status-h: 44px; }
   .label-toggle, .label-suggest { min-height: 44px; }
   .row-open { min-height: 44px; }
+  /* The chip over a list being read again: its class rule (28px) wins over the plain `button` above. Less padding around it keeps the chip low. */
+  .status-reloading { padding: 2px 4px 2px 12px; }
+  .status-reloading button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 2s; }

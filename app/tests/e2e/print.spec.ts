@@ -51,6 +51,8 @@ test('a long PDF in small jobs: the plan, the next job to print, a saved job and
     if (r.method() !== 'GET' && (r.postDataBuffer()?.length ?? 0) > 10_000) uploads.push(r.url());
   });
   await start(page);
+  // Said here, not 20 seconds later as a job that never prints: an executablePath of the headless shell wins over the channel above.
+  expect(await page.evaluate(() => navigator.pdfViewerEnabled), 'this test needs the full Chromium with its PDF viewer (npx playwright install chromium), not the headless shell').toBe(true);
   await page.goto('/#/home');
   await openTab(page, 'print');
   await expect(page).toHaveURL(/#\/print$/);

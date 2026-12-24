@@ -256,6 +256,33 @@ test.describe('on a phone (375px, touch)', () => {
     expect(small, `${where}: controls under 44px`).toEqual([]);
   }
 
+  // The chip over the list while it is read again (LoadStatus) had a 28px button on a touch screen; the test below met
+  // it only when a second, needless read of the list fell on the moment it measured (2026-12-25).
+  test('the list is read once on opening, and the button of the chip shown while it is read again is 44px high', async ({ page }) => {
+    let reads = 0;
+    let hold: Promise<void> | null = null;
+    await page.route(/\/api\/books\/ledger\/tx\?/, async (route) => {
+      reads += 1;
+      await hold;
+      await route.fallback();
+    });
+    await openLedger(page);
+    await expect(page.getByTestId('ledger-tx-row').first()).toBeVisible();
+    await page.waitForTimeout(600); // past the 250ms wait of the typed conditions
+    expect(reads, 'the list is read once').toBe(1);
+
+    let answer = () => {};
+    hold = new Promise((resolve) => { answer = resolve; });
+    await page.getByTestId('ledger-tx-more').tap();
+    await page.getByTestId('ledger-tx-voided').check();
+    const chip = page.getByTestId('ledger-tx').locator('.status-reloading');
+    await expect(chip.getByRole('button', { name: 'キャンセル' })).toBeVisible();
+    await fits(page, 'the list being read again');
+    answer();
+    await expect(chip).toHaveCount(0);
+    expect(reads, 'read again for the condition').toBe(2);
+  });
+
   test('the list, the form and the opened transaction fit, and an entry is made and withdrawn by tapping', async ({ page }) => {
     await openLedger(page);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a touch screen').toBe(true);
