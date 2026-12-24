@@ -98,6 +98,7 @@ const listQuery = z.strictObject({
   owner: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
   ...pageParams,
 });
+const namesQuery = z.strictObject({ q: z.string().max(ORG_LIMITS.query) });
 const updateBody = z.strictObject({ expectedVersion: z.number().int().min(1), organization: z.unknown() });
 const deleteQuery = z.strictObject({ expectedVersion: z.coerce.number().int().min(1) });
 const revertBody = z.strictObject({ expectedVersion: z.number().int().min(1), historyId: z.number().int().min(1) });
@@ -347,6 +348,13 @@ export function registerOrganizationRoutes(app: FastifyInstance, opened: Organiz
       departments: store.departments(q.fiscalYear),
       kind: q.kind ?? null,
     };
+  });
+
+  // The names alone, for a LINE conversation's label (2026-12-25): the mail screens read it while 連絡先 is locked.
+  app.get('/api/organizations/names', async (request): Promise<string[]> => {
+    member(request);
+    const q = deps.parse(namesQuery, request.query);
+    return [...new Set(store.page({ terms: terms(q.q) }, 20, 0).rows.map((r) => r.data.name))];
   });
 
   app.get('/api/organizations/:orgId', async (request): Promise<OrgDetailResponse> => {

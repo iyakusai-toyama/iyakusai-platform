@@ -22,6 +22,7 @@ import { MailApprovalDetailView, MailApprovalList } from './components/MailAppro
 import { MailSentList } from './components/MailSentList';
 import { ComposeDockRoot, useComposeDock } from './components/ComposeDock';
 import { MailDraftList } from './components/MailDraftList';
+import { ConfirmGate } from './components/ConfirmGate';
 import { MailReauth } from './components/MailReauth';
 import { Login } from './components/Login';
 import { ProxyBar } from './components/ProxyBar';
@@ -928,22 +929,24 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <ScreenSlot key="contacts" screen={contactsScreen}>
-          {(ContactsView) => (
-            <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
-              <ContactsView
-                route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
-                initialQuery={contactQuery}
-                prefill={route.contactNew ? contactPrefill : null}
-                onPrefillUsed={clearContactPrefill}
-                canWriteMail={canSendMail}
-                onWriteMail={(recipient) => openNewMail({ to: recipient })}
-                onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
-                refresh={refresh}
-              />
-            </div>
-          )}
-        </ScreenSlot>
+        <ConfirmGate key="contacts" what="連絡先" onConfirmed={bump} onSignedOut={bump}>
+          <ScreenSlot key="contacts" screen={contactsScreen}>
+            {(ContactsView) => (
+              <div className={`layout contacts-layout ${route.contactId || route.contactNew || route.contactImport ? 'has-detail' : ''}`}>
+                <ContactsView
+                  route={{ contactId: route.contactId, creating: route.contactNew, importing: route.contactImport }}
+                  initialQuery={contactQuery}
+                  prefill={route.contactNew ? contactPrefill : null}
+                  onPrefillUsed={clearContactPrefill}
+                  canWriteMail={canSendMail}
+                  onWriteMail={(recipient) => openNewMail({ to: recipient })}
+                  onNavigate={(r) => navigate({ ...EMPTY_ROUTE, view: 'contacts', contactId: r.contactId, contactNew: r.creating, contactImport: r.importing })}
+                  refresh={refresh}
+                />
+              </div>
+            )}
+          </ScreenSlot>
+        </ConfirmGate>
       </div>
     );
   }
@@ -954,26 +957,28 @@ function AppScreens() {
       <div className="app">
         {bar}
         {topNav}
-        <ScreenSlot key="books" screen={booksScreen}>
-          {(BooksView) => (
-            <div className="layout books-layout">
-              {contactsEnabled || demoMode ? (
-                <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
-              ) : (
-                <main className="main" aria-labelledby="books-unavailable-title">
-                  <h2 id="books-unavailable-title">会計</h2>
-                  {mailStatusSettled ? (
-                    <p className="status error" role="alert">
-                      会計は使えません。
-                    </p>
-                  ) : (
-                    <LoadStatus loader={mailStatus} what="会計" />
-                  )}
-                </main>
-              )}
-            </div>
-          )}
-        </ScreenSlot>
+        <ConfirmGate key="books" what="会計" onConfirmed={bump} onSignedOut={bump}>
+          <ScreenSlot key="books" screen={booksScreen}>
+            {(BooksView) => (
+              <div className="layout books-layout">
+                {contactsEnabled || demoMode ? (
+                  <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
+                ) : (
+                  <main className="main" aria-labelledby="books-unavailable-title">
+                    <h2 id="books-unavailable-title">会計</h2>
+                    {mailStatusSettled ? (
+                      <p className="status error" role="alert">
+                        会計は使えません。
+                      </p>
+                    ) : (
+                      <LoadStatus loader={mailStatus} what="会計" />
+                    )}
+                  </main>
+                )}
+              </div>
+            )}
+          </ScreenSlot>
+        </ConfirmGate>
       </div>
     );
   }

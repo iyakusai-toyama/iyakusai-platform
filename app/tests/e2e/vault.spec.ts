@@ -32,6 +32,8 @@ type Options = {
   factor?: 'on' | 'not-enrolled' | 'off';
   /** The opening of the book runs out just before the first registration is saved. */
   closeOnSave?: boolean;
+  /** The account has a passkey, usable in place of the password (2026-12-25). */
+  passkey?: boolean;
 };
 const TOTP = '123456';
 
@@ -72,7 +74,15 @@ async function open(page: Page, o: Options = {}) {
           degraded: false,
           passwordPolicy: { minLength: 12, maxLength: 128 },
           sessionDays: 14,
+          ...(o.passkey ? { startup: { tasks: { enabled: false, bound: false }, mail: null, confirm: { hours: 12, remainingSeconds: 43_200, passkey: true } } } : {}),
         });
+      case 'POST /api/auth/reauth/passkey/options':
+        return respond({ passkey: { challenge: 'Y2hhbGxlbmdlLWZvci10aGUtdGVzdC0wMDAwMDAwMDAw', rpId: '127.0.0.1', allowCredentials: [], userVerification: 'required', timeout: 120_000 } });
+      case 'POST /api/auth/reauth/passkey':
+        // One step for both: the person confirmed, and the second factor passed.
+        fresh = true;
+        passed = true;
+        return respond({ ok: true });
       case 'GET /api/vault/meta':
         return respond({ enabled: true, canOpen: o.canOpen ?? true, canAdminister: o.canAdminister ?? false, revealMinutes: 10, freshUntil: fresh ? '2026-11-23T01:10:00.000Z' : null, ...(o.factor ? { secondFactor: { available: true, required } } : {}) } satisfies VaultMetaResponse);
       case 'POST /api/vault/open': {
@@ -160,7 +170,7 @@ test('a member opens the tab after typing the password again, copies a password,
   // Past the window: the password first, and no list is asked for until it is typed.
   await expect(page.getByTestId('vault-reauth')).toBeVisible();
   expect(calls).not.toContain('GET /api/vault/entries');
-  await page.getByLabel('パスワード', { exact: true }).fill('synthetic password 0000');
+  await page.getByLabel('ログインのパスワード', { exact: true }).fill('synthetic password 0000');
   await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
   await expect(page.getByTestId('vault-entry')).not.toContainText(PASSWORD);
@@ -344,6 +354,46 @@ test('when the typed password runs out during a registration, the form asks for 
   await expect(page.getByTestId('vault-print-confirm')).toContainText('1 件を印刷します');
 });
 
+/** The browser's passkey answer (bytes chosen by the test). */
+async function withPasskey(page: Page) {
+  await page.addInitScript(() => {
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    Object.defineProperty(window, 'PublicKeyCredential', { value: function PublicKeyCredential() {}, configurable: true });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: async () => ({ id: 'Y3JlZGVudGlhbC0wMDAx', rawId: bytes('credential-0001'), type: 'public-key', response: { clientDataJSON: bytes('{"c":1}'), authenticatorData: bytes('auth-data'), signature: bytes('sig'), userHandle: bytes('handle') } }) },
+    });
+  });
+}
+
+test('a passkey opens the book in one step, also with 開くたびに2段階認証', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await withPasskey(page);
+  const { calls } = await open(page, { fresh: false, factor: 'on', passkey: true });
+  await expect(page.getByTestId('vault-reauth')).toContainText('パスキーなら 1 回で開けます');
+  expect(calls).not.toContain('GET /api/vault/entries');
+  await page.getByTestId('vault-reauth-passkey').click();
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  await expect(page.getByTestId('vault-second-factor')).toHaveCount(0);
+  expect(calls).not.toContain('POST /api/auth/reauth');
+});
+
+test('a registration whose time ran out is saved with the passkey, once, as typed', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await withPasskey(page);
+  const { posted } = await open(page, { role: 'edit', expireOnSave: true, passkey: true });
+  await page.getByTestId('vault-add').click();
+  await page.getByTestId('vault-form-name').fill('合成の請求サービス');
+  await page.getByTestId('vault-form-password').fill('Synthetic-Billing-0001');
+  await page.getByTestId('vault-form-save').click();
+  await expect(page.getByTestId('vault-form-reauth')).toContainText('パスキーを使うか、ログインのパスワードを入力すると登録します');
+  await page.getByTestId('vault-form-reauth-passkey').click();
+  await expect(page.getByRole('status').filter({ hasText: '登録しました' })).toContainText('「合成の請求サービス」を登録しました');
+  const [a, b] = posted as { clientToken: string }[];
+  expect(posted).toHaveLength(2);
+  expect(a!.clientToken).toBe(b!.clientToken);
+});
+
 /** Types the authenticator app's code where the book asks for it. */
 async function passFactor(page: Page, code = TOTP) {
   await page.getByTestId('vault-second-factor-code').fill(code);
@@ -355,7 +405,7 @@ test('with 開くたびに2段階認証 the password and the second factor open 
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false, factor: 'on' });
   await expect(page.getByTestId('vault-reauth')).toContainText('続けて2段階認証を行います');
-  await page.getByLabel('パスワード', { exact: true }).fill('synthetic password 0000');
+  await page.getByLabel('ログインのパスワード', { exact: true }).fill('synthetic password 0000');
   await page.getByRole('button', { name: '次へ', exact: true }).click();
   const factor = page.getByTestId('vault-second-factor');
   await expect(factor).toContainText('開くたびに本人確認が必要です');
