@@ -1,0 +1,16 @@
+# digest の週 1 回の更新（digest_update.py）。iyakusai-catalog-digest.timer が起こす。手で流すときも同じ：
+#   systemctl --user start iyakusai-catalog-digest.service
+# @TOOL_DIR@（道具の置き場）と @CONFIG@（設定ファイル）は置くときに埋める（場所はリポジトリに書かない）。
+[Unit]
+Description=Add the past week to the digests of the shared drive
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/digest_update.py --config @CONFIG@
+# 設定の timeout_seconds に、突き合わせと全体のまとめの分を足した長さより長くする
+TimeoutStartSec=2h30min
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=1500M

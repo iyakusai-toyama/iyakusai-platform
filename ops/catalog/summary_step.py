@@ -99,9 +99,11 @@ def why_not_now(rules: dict) -> str:
     return ""
 
 
-def ask(prompt: str, rules: dict) -> dict:
-    """Claude Code の -p --output-format json の形で答えを受け取る。"""
-    command = [{"{system}": SYSTEM, "{model}": rules["model"]}.get(part, part) for part in rules["command"]]
+def ask(prompt: str, rules: dict, system: str = SYSTEM, schema: str = "") -> dict:
+    """Claude Code の -p --output-format json の形で答えを受け取る。schema は答えの形（JSON Schema）。"""
+    command = [{"{system}": system, "{model}": rules["model"]}.get(part, part) for part in rules["command"]]
+    if schema:
+        command += ["--json-schema", schema]
     # 空のフォルダで動かし、近くにある設定や資料を読ませない。
     with tempfile.TemporaryDirectory(prefix="catalog-summary-") as empty:
         try:

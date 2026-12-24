@@ -1,0 +1,11 @@
+# 毎週月曜 03:20 に digest へ書き足す。毎日の目録の更新（02:10）と、毎時 50 分の別拠点バックアップの後。
+[Unit]
+Description=Add the past week to the digests every Monday
+
+[Timer]
+OnCalendar=Mon *-*-* 03:20:00 Asia/Tokyo
+Persistent=true
+Unit=iyakusai-catalog-digest.service
+
+[Install]
+WantedBy=timers.target

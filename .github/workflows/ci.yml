@@ -191,4 +191,4 @@ jobs:
         working-directory: ops/catalog
         run: |
           python -m pip install --quiet -r requirements.txt
-          python -B -m unittest test_catalog -v
+          python -B -m unittest test_catalog test_digest -v

@@ -40,6 +40,11 @@ class Outputs:
         path = self._current(relative)
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
+    def raw(self, relative: str) -> bytes:
+        """改行の種類も含めた、今の中身。無ければ空。"""
+        path = self._current(relative)
+        return path.read_bytes() if path.exists() else b""
+
     def write(self, relative: str, text: str) -> None:
         if relative in self._seen and self._stamp(relative) != self._seen[relative]:
             raise ChangedByOthers(relative)
