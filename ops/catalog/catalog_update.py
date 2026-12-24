@@ -3,7 +3,7 @@
   python3 catalog_update.py --config catalog.json                 本物の目録を更新する
   python3 catalog_update.py --config catalog.json --trial DIR     DIR に書くだけ（今の目録は読むだけ）
 
-順番：全ファイルの一覧 → 文書の本文 → Google 文書の合流 → キーワード索引 → 更新の状況。
+順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → キーワード索引 → 更新の状況。
 段ごとに独立していて、1 つが失敗しても残りは進む。失敗した段は前の内容のまま残る。
 終了コード：0＝すべて済んだ、1＝前の内容のまま残した段がある、2＝材料が使えず何もしていない。
 """
@@ -25,6 +25,7 @@ from backup_source import BackupSource
 from drive_listing import ListingError
 from google_step import MANIFEST as GOOGLE_MANIFEST, merge_google_documents
 from keyword_step import rebuild_index
+from ocr_step import transcribe
 from outputs import Outputs
 from text_step import (
     DOCUMENT_EXTS, MANIFEST, READABLE, document_ext, is_held, summary_path, text_path, update_text,
@@ -33,6 +34,8 @@ from text_step import (
 STATUS_PAGE = "raw/目録の更新状況.md"
 # これより短い本文は要約の対象にしない（要約の道具と同じ）。
 MIN_SUMMARY_CHARS = 30
+# フォルダの移動に合わせて本文と要約を続けて移すと、本文の時刻が少し後になることがある。古い要約とはみなさない。
+WRITTEN_TOGETHER = dt.timedelta(minutes=5)
 
 
 @contextlib.contextmanager
@@ -77,7 +80,7 @@ def waiting_for_summary(source: BackupSource, outputs: Outputs, moved: dict[str,
             path = came_from.get(row["rel_path"], row["rel_path"])
             summary, text = source.catalog.get(summary_path(path)), source.catalog.get(text_path(path))
             rewritten = text_path(row["rel_path"]) in outputs.written and row["rel_path"] not in came_from
-            if summary is None or rewritten or (text and text.modified > summary.modified):
+            if summary is None or rewritten or (text and text.modified - summary.modified > WRITTEN_TOGETHER):
                 waiting.append(row["rel_path"])
     return waiting
 
@@ -102,7 +105,7 @@ def status_page(report: dict, now: dt.datetime) -> str:
 
 _LABELS = {
     "files": "全ファイル", "before": "前回", "unchanged": "変わりなし", "extracted": "取り出した", "written": "書いた",
-    "moved": "場所の移動", "removed": "外した", "needs_ocr": "文字起こし待ち", "outside_drive": "共有ドライブの外",
+    "moved": "場所の移動", "removed": "外した", "needs_ocr": "画像だけ", "transcribed": "文字起こしした", "outside_drive": "共有ドライブの外",
     "held": "検索に載せない", "undecided": "載せるか未決定", "error": "読めない", "error_kept": "読めないまま", "empty": "本文なし",
     "documents": "要約", "rows": "行", "left_for_next_run": "次の回へ", "not_backed_up_yet": "バックアップ待ち",
     "export_failed": "書き出しの失敗", "removal_stopped": "外すのを見送り", "extractor_stopped": "取り出しの中断",
@@ -163,6 +166,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
 
     step("全ファイルの一覧", lambda: update_listing(source, outputs, zone))
     step("文書の本文", documents(lambda: update_text(source, outputs, state, config)))
+    step("文字起こし", documents(lambda: transcribe(source, outputs, config)))
     step("Google 文書", documents(lambda: merge_google_documents(source, outputs, config)))
     if "文書の本文" in report["steps"]:
         report["steps"]["文書の本文"]["undecided"] = sum(

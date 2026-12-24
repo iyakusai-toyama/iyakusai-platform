@@ -27,6 +27,21 @@ OLD = "2026-08-01T00:00:00.000Z"
 NEW = "2026-12-01T00:00:00.000Z"
 
 
+# 文字起こしの係の代わり。読んだファイルごとに 1 行を返し、「こわれた」を含むものは失敗にする。
+FAKE_OCR = """
+import json, sys, time
+sys.stdout.reconfigure(encoding="utf-8")
+for line in sys.stdin.buffer:
+    job = json.loads(line)
+    data = open(job["path"], encoding="utf-8").read()
+    if "長い" in data:
+        time.sleep(60)
+    broken = "こわれた" in data
+    print(json.dumps({"key": job["key"], **({"error": "crashed"} if broken else
+          {"text": "[p1 OCR]\\n読み取り：" + data * 10, "pages": 1, "needs_ocr": False})}, ensure_ascii=False), flush=True)
+"""
+
+
 class Drive:
     """共有ドライブとその別拠点バックアップの代わり。"""
 
@@ -218,6 +233,48 @@ class DailyUpdate(unittest.TestCase):
         self.assertFalse(self.exists(f"fulltext/text/{old}.txt"))
         self.assertIn(f"見本不動産\t申請書\t{new}", self.read("fulltext/summaries/keyword_index.tsv"))
 
+    def test_summary_older_than_the_text_waits_to_be_rewritten(self):
+        path = self.scanned("申込書.pdf")
+        self.drive.file("申込書.pdf", b"scan", mime=PDF)
+        for modified, waiting in (("2026-12-01T00:00:40.000Z", 0), ("2026-12-02T00:00:00.000Z", 1)):
+            self.drive.index(f"fulltext/text/{path}.txt", f"# SOURCE: {path}\n\n文字起こしした本文", modified=modified)
+            _, report = self.run_update()
+            self.assertEqual(report["waiting_for_summary"], waiting)
+
+    def waiting_scans(self, **pages: int) -> None:
+        """画像だけの PDF が、文字起こしを待っている状態。pages は 名前＝ページ数。"""
+        for name in pages:
+            self.drive.file(f"{name}.pdf", f"{name}の中身", mime=PDF)
+        self.drive.manifest(*[{"rel_path": f"2026/資料/{name}.pdf", "ext": "pdf", "chars": "0", "needs_ocr": "1", "pages": str(count),
+                               "size": str(len(f"{name}の中身".encode())), "status": "needs_ocr"} for name, count in pages.items()])
+        self.config["ocr"] = {"extract_command": [sys.executable, "-c", FAKE_OCR], "max_pages": 10}
+
+    def test_scanned_documents_are_transcribed_within_the_nightly_limit(self):
+        self.waiting_scans(封筒=2, 名簿=7, 冊子=30)
+        code, report = self.run_update()
+        status = {path.rsplit("/", 1)[-1]: row["status"] for path, row in self.rows().items()}
+        self.assertEqual((code, status), (0, {"封筒.pdf": "ocr_ok", "名簿.pdf": "ocr_ok", "冊子.pdf": "needs_ocr"}))
+        self.assertIn("読み取り：封筒の中身", self.read("fulltext/text/2026/資料/封筒.pdf.txt"))
+        self.assertIn("- 2026/資料/封筒.pdf", self.read("raw/目録の更新状況.md"))
+        # 上限より長い文書も、ほかに待ちが無ければ 1 冊で進む。
+        self.run_update()
+        self.assertEqual(self.rows()["2026/資料/冊子.pdf"]["status"], "ocr_ok")
+
+    def test_scan_that_cannot_be_read_is_not_retried_every_night(self):
+        self.waiting_scans(こわれた=1)
+        _, first = self.run_update()
+        self.assertEqual(first["unreadable"], ["2026/資料/こわれた.pdf（ocr_err:crashed）"])
+        code, second = self.run_update()
+        self.assertEqual((code, second["unreadable"]), (0, []))
+
+    def test_running_out_of_time_keeps_what_was_finished(self):
+        self.waiting_scans(封筒=1, 長い=2)
+        self.config["ocr"]["timeout_seconds"] = 2
+        _, report = self.run_update()
+        self.assertEqual(self.rows()["2026/資料/封筒.pdf"]["status"], "ocr_ok")
+        self.assertEqual(self.rows()["2026/資料/長い.pdf"]["status"], "needs_ocr")
+        self.assertEqual(report["steps"]["文字起こし"]["extractor_stopped"], 1)
+
     def test_shortcut_to_another_drive_keeps_what_is_known(self):
         path = self.scanned("請求書.docx")
         self.drive.items["s"] = Drive._item("s", "請求書.docx", SHORTCUT, self.drive.folder("2026/資料"), OLD,
@@ -372,6 +429,10 @@ class Extraction(unittest.TestCase):
 
     def test_cp932_text(self):
         self.assertEqual(self.extract("会計".encode("cp932"), "csv")["text"], "会計")
+
+    def test_utf16_text(self):
+        # Meta の画面から書き出した CSV がこの形
+        self.assertEqual(self.extract("日付,リーチ".encode("utf-16"), "csv")["text"], "日付,リーチ")
 
 
 if __name__ == "__main__":

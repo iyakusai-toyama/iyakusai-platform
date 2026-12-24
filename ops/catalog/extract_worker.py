@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import codecs
 import io
 import json
 import multiprocessing
@@ -18,6 +19,14 @@ MAX_CHARS = 800_000
 TIMEOUT_SECONDS = 120
 MEMORY_BYTES = 1_200 * 1024 * 1024
 TRUNCATED = "[...truncated...]"
+
+# 文字起こしの設定。ページに文字が乗っていれば、そのページは読み取らずにその文字を使う。
+OCR_PAGE_TEXT_MIN = 20
+OCR_DPI = 300
+OCR_MAX_PIXELS = 4000
+OCR_MEMORY_BYTES = 6 * 1024 * 1024 * 1024
+# コンテナに渡す CPU の数（設定の --cpus）に合わせる。既定ではホストの全部の数だけ立ち、枠の取り合いで待たされる。
+OCR_THREADS = 3
 
 
 def extract_pdf(data: bytes):
@@ -35,6 +44,35 @@ def extract_pdf(data: bytes):
                 break
     scanned = (total / pages if pages else 0) < PDF_TEXT_MIN_CHARS_PER_PAGE
     return "\n".join(parts), pages, scanned
+
+
+def ocr_pdf(data: bytes):
+    import cv2
+    import fitz
+    import numpy
+    from rapidocr import LangRec, RapidOCR
+
+    cv2.setNumThreads(OCR_THREADS)
+    engine = RapidOCR(params={
+        "Rec.lang_type": LangRec.JAPAN,
+        "Global.log_level": "error",
+        "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+    })
+    parts = []
+    with fitz.open(stream=data, filetype="pdf") as document:
+        for number, page in enumerate(document, 1):
+            layer = page.get_text()
+            if len(layer.strip()) >= OCR_PAGE_TEXT_MIN:
+                parts.append(f"[p{number}]\n{layer}")
+                continue
+            longest = max(page.rect.width, page.rect.height) * OCR_DPI / 72
+            dpi = OCR_DPI if longest <= OCR_MAX_PIXELS else max(150, OCR_DPI * OCR_MAX_PIXELS / longest)
+            pixels = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72), colorspace=fitz.csRGB, alpha=False)
+            image = numpy.frombuffer(pixels.samples, dtype=numpy.uint8).reshape(pixels.height, pixels.width, 3)
+            lines = [line for line in engine(image).txts or () if line]
+            parts.append(f"[p{number} OCR]\n" + "\n".join(lines))
+        return "\n\n".join(parts), document.page_count, False
 
 
 def _table_lines(table):
@@ -94,6 +132,8 @@ def extract_pptx(data: bytes):
 
 
 def extract_plain(data: bytes):
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", "replace"), None, False
     for encoding in ("utf-8-sig", "cp932"):
         try:
             return data.decode(encoding), None, False
@@ -109,6 +149,7 @@ EXTRACTORS = {
     "pptx": extract_pptx,
     "txt": extract_plain,
     "csv": extract_plain,
+    "pdf-ocr": ocr_pdf,
 }
 
 
@@ -117,7 +158,8 @@ def _child(path: str, extension: str, channel) -> None:
         try:
             import resource
 
-            resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+            limit = OCR_MEMORY_BYTES if extension == "pdf-ocr" else MEMORY_BYTES
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         except ImportError:
             pass  # Windows での試験だけ。本番のコンテナは Linux。
         text, pages, needs_ocr = EXTRACTORS[extension](Path(path).read_bytes())
@@ -126,7 +168,7 @@ def _child(path: str, extension: str, channel) -> None:
         channel.send({"error": f"{type(error).__name__}: {error}"[:80]})
 
 
-def extract(path: str, extension: str) -> dict:
+def extract(path: str, extension: str, timeout: float = TIMEOUT_SECONDS) -> dict:
     if extension not in EXTRACTORS:
         return {"error": "unsupported"}
     receiver, sender = multiprocessing.Pipe(duplex=False)
@@ -134,7 +176,7 @@ def extract(path: str, extension: str) -> dict:
     process.start()
     sender.close()
     try:
-        if not receiver.poll(TIMEOUT_SECONDS):
+        if not receiver.poll(timeout):
             return {"error": "timeout"}
         return receiver.recv()
     except EOFError:
@@ -148,7 +190,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     for line in sys.stdin.buffer:
         job = json.loads(line)
-        result = {"key": job["key"], **extract(job["path"], job["ext"])}
+        result = {"key": job["key"], **extract(job["path"], job["ext"], job.get("timeout", TIMEOUT_SECONDS))}
         # 壊れた PDF から来る片割れのサロゲートは UTF-8 で書けないので置き換える。
         print(json.dumps(result, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8"), flush=True)
     return 0
