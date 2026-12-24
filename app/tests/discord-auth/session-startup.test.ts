@@ -93,8 +93,9 @@ describe('the session startup', () => {
     const other = await signIn(OTHER, '21000003');
     bound.add(member.id);
     const session = await get('/api/session', member.cookie);
-    expect(session.json.startup).toEqual({ tasks: { enabled: true, bound: true }, mail: { enabled: true, canOpen: true, reauthRequired: false } });
-    expect((await get('/api/session', other.cookie)).json.startup).toEqual({ tasks: { enabled: true, bound: false }, mail: { enabled: true, canOpen: true, reauthRequired: false } });
+    const confirm = { hours: 12, remainingSeconds: 12 * 3600, passkey: false };
+    expect(session.json.startup).toEqual({ tasks: { enabled: true, bound: true }, mail: { enabled: true, canOpen: true, reauthRequired: false }, confirm });
+    expect((await get('/api/session', other.cookie)).json.startup).toEqual({ tasks: { enabled: true, bound: false }, mail: { enabled: true, canOpen: true, reauthRequired: false }, confirm });
     expect(taskCalls).toBe(0);
     const status = (await get('/api/mail/status', member.cookie)).json;
     expect({ canOpen: status.canOpen, reauthRequired: status.reauthRequired }).toEqual({ canOpen: true, reauthRequired: false });
@@ -122,7 +123,7 @@ describe('the session startup', () => {
   it('says there is no committee mailbox and no tasks where the server has none', async () => {
     await build({ mailbox: false, tasks: false });
     const member = await signIn(MEMBER, '21000002');
-    expect((await get('/api/session', member.cookie)).json.startup).toEqual({ tasks: { enabled: false, bound: false }, mail: null });
+    expect((await get('/api/session', member.cookie)).json.startup).toEqual({ tasks: { enabled: false, bound: false }, mail: null, confirm: { hours: 12, remainingSeconds: 12 * 3600, passkey: false } });
     expect((await get('/api/mail/status', member.cookie)).status).toBe(404);
   });
 

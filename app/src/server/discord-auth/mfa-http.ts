@@ -4,6 +4,7 @@ import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, 
 import type { NameRoster } from './names.js';
 import { AccountError, MfaError, type DiscordAccountService, type RelyingParty, type SecondFactor, type SessionIdentity } from './service.js';
 import type { AttemptLimiter, FailureLimiter } from './http.js';
+import type { AssertionResponse } from './mfa/webauthn.js';
 
 // Browser routes of the second factor (2026-12-12): the second step of a password sign-in, passing it again on a
 // signed-in session, the member's own settings, and access administrators removing a lost one. A code to the login
@@ -60,6 +61,7 @@ const factor = z.discriminatedUnion('method', [
 ]);
 const loginBody = z.strictObject({ challengeId: z.string().max(64), factor });
 const verifyBody = z.strictObject({ factor });
+const reauthPasskeyBody = z.strictObject({ credential: assertion });
 const setupBody = z.strictObject({ password: z.string().min(1).max(1024) });
 const proveBody = z.strictObject({ setupId: z.string().max(64), code: z.string().max(16).optional(), factor: factor.optional() });
 const setupIdBody = z.strictObject({ setupId: z.string().max(64) });
@@ -205,6 +207,38 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
       if (err instanceof AccountError && err.code === 'REJECTED') {
         d.loginFailures.fail(client);
         return reply.code(401).send(fail('unauthenticated', '2段目が正しくありません。もう一度やり直してください。'));
+      }
+      return mfaError(reply, err);
+    }
+  });
+
+  // A passkey in place of typing the password again (POST /api/auth/reauth), for the screens' own locks (2026-12-25).
+  // `passkey: null`: the account has none.
+  app.post('/api/auth/reauth/passkey/options', async (request, reply) => {
+    const token = member(request, reply);
+    if (!token) return reply;
+    try {
+      return { passkey: await d.service.stepUpPasskeyOptions(token, d.relyingParty(request), true) };
+    } catch (err) {
+      return mfaError(reply, err);
+    }
+  });
+
+  app.post('/api/auth/reauth/passkey', async (request, reply) => {
+    const body = reauthPasskeyBody.safeParse(request.body ?? {});
+    if (!body.success) return invalid(reply);
+    const token = member(request, reply);
+    if (!token) return reply;
+    const client = d.clientKey(request);
+    if (!d.limiter.allow(client) || d.loginFailures.blocked(client)) return tooMany(reply);
+    try {
+      const { sessionToken } = await d.service.confirmWithPasskey({ sessionToken: token, credential: body.data.credential as AssertionResponse, client });
+      d.setSession(reply, sessionToken);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof AccountError && err.code === 'REJECTED') {
+        d.loginFailures.fail(client);
+        return reply.code(401).send(fail('unauthenticated', 'パスキーを確認できませんでした。もう一度試すか、パスワードを使ってください。'));
       }
       return mfaError(reply, err);
     }

@@ -521,7 +521,7 @@ export interface DemoMinutesDeps {
 }
 
 /** 議事録の道に渡すログインの代わり（委員であることは isMember で確かめる。臨時スタッフの印は付けない）。 */
-const DEMO_SESSION: MailSession = { sessionKey: 'demo', passwordAt: 0, discordUserId: 'demo' };
+const DEMO_SESSION: MailSession = { sessionKey: 'demo', confirmedAt: 0, discordUserId: 'demo' };
 
 /**
  * デモの議事録の道: 本番と同じ registerMinutesRoutes（処理役の道なし・meta に mock の印）。合成の現役委員でない人には、

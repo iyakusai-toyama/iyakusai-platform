@@ -17,7 +17,8 @@ export interface PasskeyRequestOptions {
   challenge: string;
   rpId: string;
   allowCredentials: { id: string; type: 'public-key'; transports?: string[] }[];
-  userVerification: 'preferred';
+  /** 'required': the passkey stands in for the password (2026-12-25), so the device must check the person (face, PIN …). */
+  userVerification: 'preferred' | 'required';
   timeout: number;
 }
 

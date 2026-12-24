@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { LIMITS, type LabelFacet, type TriageView } from '../../shared/api';
 import { labelSuggestions, normalizeLabelInput } from '../../shared/lineLabels';
-import type { OrgListResponse } from '../../shared/organizations';
 import { api, toFailure } from '../api';
 
 /**
@@ -46,9 +45,9 @@ export function LineLabelEditor(props: {
   useEffect(() => {
     if (!query) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ q: query.slice(0, 100), pageSize: '20' });
-    api<OrgListResponse>('GET', `/api/organizations?${params.toString()}`, undefined, controller.signal)
-      .then((res) => setFound({ query, names: res.items.map((o) => o.name) }))
+    const params = new URLSearchParams({ q: query.slice(0, 100) });
+    api<string[]>('GET', `/api/organizations/names?${params.toString()}`, undefined, controller.signal)
+      .then((names) => setFound({ query, names }))
       .catch(() => {
         if (!controller.signal.aborted) setFound({ query, names: [] });
       });

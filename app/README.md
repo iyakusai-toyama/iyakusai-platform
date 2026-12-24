@@ -99,6 +99,7 @@ npm run test:e2e    # ブラウザの試験（Playwright の Chromium。ビル�
 - 当日の画面：[docs/dayof.md](docs/dayof.md)（当日の欄の期間・本部からの連絡・その場で決めたこと・臨時スタッフに見せる範囲）
 - 掲示板：[docs/bulletin.md](docs/bulletin.md)（委員へのお知らせ・表示対象の部局・掲載期間・ホームの新着）
 - パスワード帳：[docs/vault.md](docs/vault.md)（委員会のアカウントの ID とパスワード。区分ごとに部局と人で見られる人を決める・パスワードの入れ直し・記録・紙の控え）
+- 会計・連絡先を開くときの本人確認：[docs/confirm.md](docs/confirm.md)（12 時間ごとにパスワードかパスキー。メールの画面とパスワード帳もパスキーで開ける）
 - 印刷：[docs/print.md](docs/print.md)（長いPDFを小分けに印刷・大判ポスターの分割（GATCHAN を `/gatchan/`）・封筒の宛名印刷（封筒印刷ツールを `/envelope/`）。どちらもログインした委員に配る。PDF と宛名はブラウザの中だけで扱う）
 - ロールと部署：[docs/department-roles.md](docs/department-roles.md)（Discord のロールをどの部署として扱うか。マスター管理者が画面で決める・保存前に部署が変わる委員を出す・前の版に戻すときの注意）。部署の割り振り（アプリの中の名簿）は [docs/assignments.md](docs/assignments.md)
 - 委員の氏名：[docs/member-names.md](docs/member-names.md)（アプリと Bot に出す委員の氏名。マスター管理者が画面で入れる・名前のない委員から入れる・前の版に戻すときの注意）
