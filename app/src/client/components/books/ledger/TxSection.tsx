@@ -148,10 +148,12 @@ export function TxSection({
     const t = setTimeout(() => setQ(typed.trim()), 250);
     return () => clearTimeout(t);
   }, [typed]);
-  // The smallest amount: digits (commas and 円 left out), applied as the words are.
+  // The smallest amount: digits (commas and 円 left out), applied as the words are. The same filters when it did not
+  // change: new ones would read the list again (it was read twice each time the screen opened, 2026-12-25).
   useEffect(() => {
     const digits = minTyped.normalize('NFKC').replace(/[,円\s]/g, '');
-    const t = setTimeout(() => setFilters((f) => ({ ...f, minYen: /^\d{1,9}$/.test(digits) ? String(Number(digits)) : '' })), 250);
+    const minYen = /^\d{1,9}$/.test(digits) ? String(Number(digits)) : '';
+    const t = setTimeout(() => setFilters((f) => (f.minYen === minYen ? f : { ...f, minYen })), 250);
     return () => clearTimeout(t);
   }, [minTyped]);
   const load = useCallback(
