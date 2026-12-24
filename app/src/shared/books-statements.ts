@@ -3,6 +3,7 @@
 // Synthetic data only in tests; no personal data in this file.
 // The design: _目録/設計/会計の使いやすさ見直し_20261211/見直し_v1.md §5.3 (a) (the committee's drive).
 
+import type { BankStatementAvailability, BankStatementImportResponse } from './bank.js';
 import { yen } from './books.js';
 import { isSuspenseAccount } from './books-ledger.js';
 import { PAYMENT_LIMITS, parseStatementAmount, readStatementRow, type StatementRowInput } from './payments.js';
@@ -85,6 +86,11 @@ export interface StatementPlanLine {
   booked: boolean;
   /** new: the same line is in another account's statement (the wrong account chosen?): that account's name. */
   otherAccount: string | null;
+  /**
+   * duplicate: the account has this line with another 摘要 (the same day, way, amount and balance; the CSV and the bank's
+   * API may word it differently): that 摘要. null for a line that is there word for word.
+   */
+  sameAs: string | null;
 }
 
 export interface StatementImportCounts {
@@ -96,6 +102,8 @@ export interface StatementImportCounts {
   newOut: number;
   booked: number;
   otherAccount: number;
+  /** Of the duplicates: those in the account with another 摘要. */
+  sameAs: number;
 }
 
 /** POST /api/books/ledger/statements/import: the preview (dryRun) and the import of the same rows with its token. */
@@ -108,6 +116,23 @@ export interface StatementImportResponse {
   planToken: string;
   /** The import made (null for a preview, or when nothing was new). */
   importId: string | null;
+}
+
+/** GET /api/books/ledger/statements/bank?accountId=…: whether this account can be read from the bank now (it is not asked). */
+export interface StatementBankAvailability extends BankStatementAvailability {
+  /** The period to offer: from the account's last day (30 days ago without one) to today, a year at most. */
+  dateFrom: string;
+  dateTo: string;
+  /** Today in Japan: the latest day a period may have. */
+  today: string;
+}
+
+/** POST /api/books/ledger/statements/bank: the same preview and import, the rows read from the bank. */
+export interface StatementBankImportResponse extends StatementImportResponse {
+  /** The bank's account they were read from. */
+  bankAccount: BankStatementImportResponse['account'];
+  dateFrom: string;
+  dateTo: string;
 }
 
 export interface StatementLineView {

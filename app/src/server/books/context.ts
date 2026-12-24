@@ -3,6 +3,7 @@ import type { FileboxIngestConfig } from './filebox/ingest-config.js';
 import type { AccountView, BooksHistoryView } from '../../shared/books.js';
 import type { CloseCheckKey, CloseCheckResult } from '../../shared/books-month-close.js';
 import type { AccountingPermission } from '../../shared/payments.js';
+import type { BankService } from '../bank/service.js';
 import type { ContactRouteDeps } from '../contacts/routes.js';
 import type { User } from '../domain/types.js';
 import type { OrganizationsStore } from '../organizations/store.js';
@@ -29,6 +30,8 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   refundKey?: Buffer | null;
   /** The keys of the 証憑 intake (books-filebox-ingest.json, 2026-12-04); absent or null: its routes do not exist. */
   fileboxIngest?: FileboxIngestConfig | null;
+  /** The bank connection (bank.json), when there is one: 口座 can then read an account's statement from the bank (2026-12-24). */
+  bank?: BankService | null;
   /** The request came through the trusted reverse proxy (from the internet): the internal routes answer 404. */
   fromTrustedProxy?: (request: FastifyRequest) => boolean;
 }

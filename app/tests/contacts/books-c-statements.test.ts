@@ -155,7 +155,7 @@ describe('口座：明細の取り込み（A-1）', () => {
 
     // The account's statement brings the same four lines: all new, two of them already in the books.
     const { preview, done } = await importInto(bank, cells);
-    expect(preview.counts).toEqual({ new: 4, duplicate: 0, unreadable: 0, newIn: 3, newOut: 1, booked: 2, otherAccount: 0 });
+    expect(preview.counts).toEqual({ new: 4, duplicate: 0, unreadable: 0, newIn: 3, newOut: 1, booked: 2, otherAccount: 0, sameAs: 0 });
     expect(preview.rows.map((r: { line: number; booked: boolean }) => [r.line, r.booked])).toEqual([
       [2, true],
       [3, false],
@@ -273,12 +273,12 @@ describe('口座：明細の取り込み（A-1）', () => {
     ];
     const rows = rowsOf(cells);
     const preview = (await call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: true, rows })).json;
-    expect(preview.counts).toEqual({ new: 4, duplicate: 0, unreadable: 5, newIn: 2, newOut: 2, booked: 0, otherAccount: 0 });
+    expect(preview.counts).toEqual({ new: 4, duplicate: 0, unreadable: 5, newIn: 2, newOut: 2, booked: 0, otherAccount: 0, sameAs: 0 });
     expect(preview.rows.slice(0, 4)).toEqual([
-      { line: 2, action: 'new', direction: 'in', date: '2026-09-01', description: 'フリコミ ゴウセイショウジ', amountYen: 30_000, balanceYen: 830_000, reason: '', booked: false, otherAccount: null },
-      { line: 3, action: 'new', direction: 'out', date: '2026-09-02', description: 'テスウリョウ', amountYen: 440, balanceYen: 829_560, reason: '', booked: false, otherAccount: null },
-      { line: 4, action: 'new', direction: 'out', date: '2026-09-03', description: 'カ) ゴウセイインサツ', amountYen: 55_000, balanceYen: 774_560, reason: '', booked: false, otherAccount: null },
-      { line: 5, action: 'new', direction: 'in', date: '2026-09-04', description: 'リソク', amountYen: 12, balanceYen: 774_572, reason: '', booked: false, otherAccount: null },
+      { line: 2, action: 'new', direction: 'in', date: '2026-09-01', description: 'フリコミ ゴウセイショウジ', amountYen: 30_000, balanceYen: 830_000, reason: '', booked: false, otherAccount: null, sameAs: null },
+      { line: 3, action: 'new', direction: 'out', date: '2026-09-02', description: 'テスウリョウ', amountYen: 440, balanceYen: 829_560, reason: '', booked: false, otherAccount: null, sameAs: null },
+      { line: 4, action: 'new', direction: 'out', date: '2026-09-03', description: 'カ) ゴウセイインサツ', amountYen: 55_000, balanceYen: 774_560, reason: '', booked: false, otherAccount: null, sameAs: null },
+      { line: 5, action: 'new', direction: 'in', date: '2026-09-04', description: 'リソク', amountYen: 12, balanceYen: 774_572, reason: '', booked: false, otherAccount: null, sameAs: null },
     ]);
     expect(preview.rows.slice(4).map((r: { action: string; reason: string }) => [r.action, r.reason])).toEqual([
       ['unreadable', '入金額と出金額の両方に金額があります'],
@@ -429,7 +429,7 @@ describe('口座：明細の取り込み（A-1）', () => {
       .filter((r) => `${r.date}${r.description}${r.deposit}${r.withdrawal}${r.balance}`.trim() !== '');
     expect(sent).toHaveLength(4);
     const preview = await call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: true, label: 'gmo-synthetic.csv', rows: sent });
-    expect(preview.json.counts).toEqual({ new: 4, duplicate: 0, unreadable: 0, newIn: 2, newOut: 2, booked: 0, otherAccount: 0 });
+    expect(preview.json.counts).toEqual({ new: 4, duplicate: 0, unreadable: 0, newIn: 2, newOut: 2, booked: 0, otherAccount: 0, sameAs: 0 });
     expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/import', { accountId: bank, dryRun: false, label: 'gmo-synthetic.csv', rows: sent, planToken: preview.json.planToken })).status).toBe(200);
     expect((await linesOf(bank)).lines.map((l: { date: string; direction: string; description: string; amountYen: number; balanceYen: number }) => [l.date, l.direction, l.description, l.amountYen, l.balanceYen])).toEqual([
       ['2026-09-01', 'in', 'フリコミ ゴウセイショウジ(カ', 30_000, 830_000],

@@ -385,7 +385,7 @@ export function StatementsPanel({
         )}
         {me.canEdit && (
           <button type="button" className="stmt-pc-only" onClick={() => setPane({ kind: 'import' })} data-testid="stmt-import-open">
-            ＋ CSV を取り込む
+            ＋ 明細を取り込む
           </button>
         )}
       </div>
@@ -445,7 +445,7 @@ export function StatementsPanel({
           )}
           {data && lines.length === 0 && (
             <p className="hint" data-testid="stmt-empty">
-              {me.canEdit ? 'まだ明細がありません。ネットバンキングで入出金明細を CSV で保存して、「＋ CSV を取り込む」から取り込んでください。' : 'まだ明細がありません。'}
+              {me.canEdit ? 'まだ明細がありません。「＋ 明細を取り込む」から、銀行の連携（API）か、ネットバンキングで保存した CSV で取り込んでください。' : 'まだ明細がありません。'}
             </p>
           )}
           {data && lines.length > 0 && tab === 'open' && !onlyMissing && counts.open === 0 && (
@@ -639,6 +639,7 @@ export function StatementsPanel({
           <div className="pay-detail" ref={detailRef} aria-label={pane.kind === 'import' ? '明細の取り込み' : '明細の行'}>
             {pane.kind === 'import' && (
               <StatementsImport
+                key={account.accountId}
                 accountId={account.accountId}
                 accountName={account.name}
                 imports={imports}

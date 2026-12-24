@@ -75,7 +75,7 @@ export function StatementsReconcile({
   let summary: { cls: string; text: string; next?: string } | null = null;
   if (!data.from) {
     if (data.beforeBook > 0) summary = { cls: 'info', text: '明細の日付が帳簿の始まり（期首の前の日）より前なので、帳簿の残高と照らせません。' };
-  } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。', next: '残高の列がある CSV を取り込むと、日ごとに比べられます。' };
+  } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。', next: '残高のある明細を取り込むと、日ごとに比べられます。' };
   else if (c.unexplained > 0)
     summary = {
       cls: 'warning',

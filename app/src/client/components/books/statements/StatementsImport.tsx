@@ -1,19 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CsvError, decodeCsvBytes, parseCsvRecords } from '../../../../shared/organizations';
-import { guessHeaderRow, guessStatementMapping, PAYMENT_LIMITS, STATEMENT_FIELD_LABELS, STATEMENT_FIELDS, yen, type StatementField, type StatementMapping } from '../../../../shared/payments';
-import { STATEMENT_LIMITS, type StatementImportResponse, type StatementImportView, type StatementPlanLine } from '../../../../shared/books-statements';
+import { guessHeaderRow, guessStatementMapping, PAYMENT_LIMITS, STATEMENT_FIELD_LABELS, STATEMENT_FIELDS, type StatementField, type StatementMapping } from '../../../../shared/payments';
+import { STATEMENT_LIMITS, type StatementBankAvailability, type StatementImportResponse, type StatementImportView } from '../../../../shared/books-statements';
 import { api } from '../../../api';
 import { failureOf } from '../common';
 import { inJapan } from './statementActions';
+import { StatementsBankImport } from './StatementsBankImport';
+import { StatementsPlan } from './StatementsPlan';
 
 // 明細を取り込む for one account (口座, A-3): the bank's 入出金明細 as CSV, read as 入金確認 reads it (the same header
 // guess and columns; only the chosen columns leave the browser), money in and out. The preview sorts every row into a
 // new line, one the account has already, and one that cannot be read, and marks the new lines already in the books
 // (入金確認) or in another account's statement; nothing is written until 取り込む, with that preview's token. Below it,
 // the account's imports, each taken back while nothing was done with it.
+// From the bank (2026-12-24): where the bank connection is set up, 銀行から（API） comes first and is chosen when this
+// account can be read; when it cannot, the reason is said and the CSV is as before.
 // The import made, and the one taken back, are named to the list (2026-12-20): it shows the last import's lines only.
 
-const ACTION_LABEL: Record<StatementPlanLine['action'], string> = { new: '新しい行', duplicate: '取り込み済み', unreadable: '読めない行' };
 const FIELD_LABEL: Record<StatementField, string> = { ...STATEMENT_FIELD_LABELS, deposit: '入金額（入金と出金が 1 列なら、その列）', withdrawal: '出金額' };
 
 interface Sheet {
@@ -22,22 +25,8 @@ interface Sheet {
   records: { line: number; cells: string[] }[];
 }
 
-export function StatementsImport({
-  accountId,
-  accountName,
-  imports,
-  onDone,
-  onCancel,
-  onRemoved,
-}: {
-  accountId: string;
-  accountName: string;
-  imports: StatementImportView[];
-  /** Imported: what to say, and the import made (null when nothing was new). */
-  onDone: (text: string, importId: string | null) => void;
-  onCancel: () => void;
-  onRemoved: (text: string, importId: string) => void;
-}) {
+/** The bank's CSV: the file, its header row and columns, the preview, 取り込む. */
+function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string; onBusy: (busy: boolean) => void; onDone: (answer: StatementImportResponse) => void; onCancel: () => void }) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [headerRow, setHeaderRow] = useState(0);
   const [mapping, setMapping] = useState<StatementMapping>({});
@@ -86,38 +75,24 @@ export function StatementsImport({
       return;
     }
     setBusy(true);
+    onBusy(true);
     setError(null);
     try {
       const answer = await api<StatementImportResponse>('POST', '/api/books/ledger/statements/import', { accountId, dryRun, label: sheet.fileName, rows, ...(dryRun ? {} : { planToken: plan?.planToken }) });
       if (dryRun) setPlan(answer);
-      else onDone(`${accountName}に明細を ${answer.counts.new} 行取り込みました（入金 ${answer.counts.newIn}・出金 ${answer.counts.newOut}）。`, answer.importId);
+      else onDone(answer);
     } catch (err) {
       // Refused: the account's statement or the books changed since the preview. It is made again.
       if (!dryRun) setPlan(null);
       setError(failureOf(err).message);
     } finally {
       setBusy(false);
+      onBusy(false);
     }
   };
 
-  const remove = async (i: StatementImportView) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api('POST', `/api/books/ledger/statements/imports/${encodeURIComponent(i.id)}/remove`);
-      onRemoved(`取り込み「${i.label}」（${i.added} 行）を取り消しました。`, i.id);
-    } catch (err) {
-      setError(failureOf(err).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const mine = imports.filter((i) => i.accountId === accountId);
   return (
-    <section className="stmt-import" aria-labelledby="stmt-import-head" data-testid="stmt-import">
-      <h3 id="stmt-import-head">{accountName}の明細を取り込む</h3>
+    <div className="stmt-import" data-testid="stmt-csv">
       <p className="hint">ネットバンキングの入出金明細を CSV で保存して選んでください。入金も出金も取り込みます。同じ行は 2 回取り込まれません。</p>
       {error && (
         <p className="status error" role="alert">
@@ -203,7 +178,99 @@ export function StatementsImport({
           </button>
         </div>
       )}
-      {plan && <Plan plan={plan} busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} />}
+      {plan && <StatementsPlan plan={plan} unit="行目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="列の対応を修正" />}
+    </div>
+  );
+}
+
+/** Rendered with the account as its key: another account starts afresh (its own bank question, no file or preview left). */
+export function StatementsImport({
+  accountId,
+  accountName,
+  imports,
+  onDone,
+  onCancel,
+  onRemoved,
+}: {
+  accountId: string;
+  accountName: string;
+  imports: StatementImportView[];
+  /** Imported: what to say, and the import made (null when nothing was new). */
+  onDone: (text: string, importId: string | null) => void;
+  onCancel: () => void;
+  onRemoved: (text: string, importId: string) => void;
+}) {
+  // undefined: not answered yet (nothing is chosen, so the form does not change under the person's hands).
+  const [bank, setBank] = useState<StatementBankAvailability | null | undefined>(undefined);
+  const [picked, setPicked] = useState<'bank' | 'csv' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** A preview or an import on its way: the source stays, or its answer (a refusal too) would have no place to show. */
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api<StatementBankAvailability>('GET', `/api/books/ledger/statements/bank?accountId=${encodeURIComponent(accountId)}`).then(
+      (b) => live && setBank(b),
+      // The CSV needs no bank: a failed question leaves it as the only way.
+      () => live && setBank(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [accountId]);
+
+  const remove = async (i: StatementImportView) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', `/api/books/ledger/statements/imports/${encodeURIComponent(i.id)}/remove`);
+      onRemoved(`取り込み「${i.label}」（${i.added} 行）を取り消しました。`, i.id);
+    } catch (err) {
+      setError(failureOf(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const done = (answer: StatementImportResponse) => onDone(`${accountName}に明細を ${answer.counts.new} 行取り込みました（入金 ${answer.counts.newIn}・出金 ${answer.counts.newOut}）。`, answer.importId);
+  const source = bank?.available ? (picked ?? 'bank') : 'csv';
+  const mine = imports.filter((i) => i.accountId === accountId);
+  return (
+    <section className="stmt-import" aria-labelledby="stmt-import-head" data-testid="stmt-import">
+      <h3 id="stmt-import-head">{accountName}の明細を取り込む</h3>
+      {error && (
+        <p className="status error" role="alert">
+          {error}
+        </p>
+      )}
+      {bank === undefined && (
+        <p className="hint" role="status">
+          銀行から読めるかを確認中…
+        </p>
+      )}
+      {/* No bank connection set up (environmentLabel null): the CSV is the only way, as before. */}
+      {bank?.environmentLabel && (
+        <>
+          <fieldset className="theme-choice">
+            <legend className="sr-only">取り込み元</legend>
+            <label className="status-option">
+              <input type="radio" name="stmt-source" value="bank" checked={source === 'bank'} disabled={!bank.available || sending} onChange={() => setPicked('bank')} data-testid="stmt-source-bank" />
+              銀行から（API）
+            </label>
+            <label className="status-option">
+              <input type="radio" name="stmt-source" value="csv" checked={source === 'csv'} disabled={sending} onChange={() => setPicked('csv')} data-testid="stmt-source-csv" />
+              CSV ファイルから
+            </label>
+          </fieldset>
+          {!bank.available && bank.message && (
+            <p className="hint" data-testid="stmt-bank-refusal">
+              銀行から：{bank.message}
+            </p>
+          )}
+        </>
+      )}
+      {bank !== undefined && (source === 'bank' && bank ? <StatementsBankImport accountId={accountId} bank={bank} onBusy={setSending} onDone={done} onCancel={onCancel} /> : <CsvImport accountId={accountId} onBusy={setSending} onDone={done} onCancel={onCancel} />)}
 
       {mine.length > 0 && (
         <details className="stmt-imports" data-testid="stmt-imports">
@@ -229,70 +296,6 @@ export function StatementsImport({
           </ul>
         </details>
       )}
-    </section>
-  );
-}
-
-function Plan({ plan, busy, onCommit, onBack }: { plan: StatementImportResponse; busy: boolean; onCommit: () => void; onBack: () => void }) {
-  const c = plan.counts;
-  const listed = plan.rows.filter((r) => r.action !== 'duplicate');
-  const folded = plan.rows.filter((r) => r.action === 'duplicate');
-  return (
-    <section className="pay-section" aria-labelledby="stmt-plan-title" data-testid="stmt-plan">
-      <h3 id="stmt-plan-title">プレビューの結果</h3>
-      <p className="status info" role="status" data-testid="stmt-plan-counts">
-        新しい行 {c.new} 件（入金 {c.newIn}・出金 {c.newOut}）· 取り込み済み {c.duplicate} 件 · 読めない行 {c.unreadable} 件
-      </p>
-      {c.booked > 0 && <p className="hint">新しい行のうち {c.booked} 件は、入金確認の「入金から記帳」でもう帳簿に入っています。登録済みとして入ります。</p>}
-      {c.otherAccount > 0 && (
-        <p className="status error" role="alert" data-testid="stmt-plan-other">
-          新しい行のうち {c.otherAccount} 件は、ほかの口座の明細にも同じ行があります。取り込む口座を間違えていないか確かめてください。
-        </p>
-      )}
-      {listed.length > 0 && (
-        <ul className="pay-plan" aria-label="新しい行と読めない行">
-          {listed.map((r) => (
-            <li key={r.line}>
-              <span className="pay-plan-head">
-                <span>{r.line} 行目</span>
-                <span className={`pay-badge ${r.action === 'unreadable' ? 'short' : ''}`}>{ACTION_LABEL[r.action]}</span>
-                {r.date && <span>{r.date}</span>}
-                {r.amountYen !== null && <span className="pay-amount">{`${r.direction === 'out' ? '出金' : '入金'} ${yen(r.amountYen)}`}</span>}
-                {r.booked && <span className="pay-badge paid">帳簿に記帳済み</span>}
-                {r.otherAccount && <span className="pay-badge partial">{`${r.otherAccount}にもある`}</span>}
-              </span>
-              {r.description && <span className="pay-desc">{r.description}</span>}
-              {r.reason && <span className="hint">{r.reason}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {folded.length > 0 && (
-        <details>
-          <summary>取り込み済みの行（{folded.length} 件）</summary>
-          <ul className="pay-plan">
-            {folded.map((r) => (
-              <li key={r.line}>
-                <span className="pay-plan-head">
-                  <span>{r.line} 行目</span>
-                  {r.date && <span>{r.date}</span>}
-                  {r.amountYen !== null && <span className="pay-amount">{yen(r.amountYen)}</span>}
-                </span>
-                {r.description && <span className="pay-desc">{r.description}</span>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <div className="actions">
-        <button type="button" disabled={busy || c.new === 0} onClick={onCommit} data-testid="stmt-import-commit">
-          {busy ? '取り込み中…' : `新しい行 ${c.new} 件を取り込む`}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onBack}>
-          列の対応を修正
-        </button>
-      </div>
-      {c.new === 0 && <p className="hint">新しい行がないため、取り込むものがありません。</p>}
     </section>
   );
 }

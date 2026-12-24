@@ -328,7 +328,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   const paymentsVisible = (user: User) => paymentsStore !== null && accountingPermissionsOf(paymentsStore, user).includes('accounting.view');
   registerOrganizationRoutes(app, organizations, { requireUser: deps.requireUser, session: deps.session, people: deps.people, discordUserIdOf: deps.discordUserIdOf, clock: deps.clock, parse: deps.parse, contacts, sender, mailGate: (request) => reader(request, true), mailPeek: (request) => reader(request, false), mail: service, attachmentBytes: sendConfig?.maxAttachmentBytes ?? 0, now: deps.now ?? Date.now, paymentsVisible });
 
-  // The bank connection (bank.json), made here because the payments read the statement from it too.
+  // The bank connection (bank.json), made here because the payments and the books read statements from it too.
   const bank = rt.config.bank ? new BankService(rt.config.bank, { fetch: rt.bankFetch ?? fetch, now, clock: deps.clock }) : null;
   if (bank) rt.features?.started('bank');
   // N11: 入金確認's 「不足の承認を取り消す」 asks the books (opened below) whether they keep the difference as a fee.
@@ -390,6 +390,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     permissionsOf: (user) => (paymentsStore ? accountingPermissionsOf(paymentsStore, user) : []),
     refundKey: rt.config.booksRefund?.key ?? null,
     fileboxIngest: rt.config.booksFileboxIngest ?? null,
+    bank,
     ...(deps.fromTrustedProxy ? { fromTrustedProxy: deps.fromTrustedProxy } : {}),
   });
 

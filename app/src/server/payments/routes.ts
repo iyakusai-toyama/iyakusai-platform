@@ -13,7 +13,6 @@ import {
   PAYMENT_LIMITS,
   rankDepositsFor,
   rankInvoicesFor,
-  parseStatementDate,
   readStatementRow,
   tokyoDate,
   validateInvoice,
@@ -36,8 +35,9 @@ import {
   type StatementImportResponse,
   type StatementPlanRow,
 } from '../../shared/payments.js';
-import { BANK_ENVIRONMENT_LABELS, type BankStatementAvailability, type BankStatementImportResponse } from '../../shared/bank.js';
+import type { BankStatementAvailability, BankStatementImportResponse } from '../../shared/bank.js';
 import { BankFlowError, type BankService } from '../bank/service.js';
+import { bankAvailability, bankFlowAnswer, bankStatementRows, checkBankPeriod, requireBank } from '../bank/statement.js';
 import { committeeMember, type ContactRouteDeps } from '../contacts/routes.js';
 import type { ContactsStore } from '../contacts/store.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
@@ -99,7 +99,6 @@ const bankImportBody = z.strictObject({
   dateTo: isoDay,
   planToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
-const BANK_FLOW_STATUS: Record<BankFlowError['reason'], number> = { state: 400, busy: 409, not_connected: 409, expired: 409, reconnect: 409, bank: 502 };
 const importBody = z.strictObject({
   dryRun: z.boolean(),
   label: z.string().max(200).optional(),
@@ -578,46 +577,24 @@ export function registerPaymentRoutes(app: FastifyInstance, opened: PaymentsStor
   // 会計の確定 only, like the CSV. The bank is read again on 取り込む; a statement that changed since the 下見 (a new
   // deposit arrived) stops it with the plan token, as for a CSV.
 
-  const bankAvailability = (): BankStatementAvailability => {
-    const bank = deps.bank;
-    if (!bank) return { available: false, environmentLabel: null, message: '銀行の連携が設定されていません。' };
-    const label = BANK_ENVIRONMENT_LABELS[bank.config.environment];
-    const state = bank.status().state;
-    if (state === 'connected') return { available: true, environmentLabel: label, message: null };
-    return { available: false, environmentLabel: label, message: state === 'disconnected' ? '銀行とまだ接続していません。権限管理者に依頼してください。' : '銀行との接続が切れています。権限管理者に再接続を依頼してください。' };
-  };
-
   app.get('/api/payments/statements/bank', async (request): Promise<BankStatementAvailability> => {
     confirmer(request);
-    return bankAvailability();
+    return bankAvailability(deps.bank);
   });
 
   app.post('/api/payments/statements/bank', async (request): Promise<BankStatementImportResponse> => {
     const user = confirmer(request);
     const body = deps.parse(bankImportBody, request.body);
-    const bank = deps.bank;
-    const availability = bankAvailability();
-    if (!bank || !availability.available) throw new HttpError(409, { error: 'bank_unavailable', message: availability.message ?? '銀行から読めません。' });
-    const todayIso = today();
-    if (!parseStatementDate(body.dateFrom) || !parseStatementDate(body.dateTo) || body.dateFrom > body.dateTo) throw new DomainError('validation', '期間は「から」が「まで」より前の日付になるように選んでください。');
-    if (body.dateTo > todayIso) throw new DomainError('validation', '「まで」は今日より後にできません。');
-    if (Date.parse(body.dateTo) - Date.parse(body.dateFrom) > 366 * 86_400_000) throw new DomainError('validation', '一度に読める期間は 1 年までです。');
+    const bank = requireBank(deps.bank);
+    checkBankPeriod(body.dateFrom, body.dateTo, today());
     let read: Awaited<ReturnType<BankService['statement']>>;
     try {
       read = await bank.statement(user.id, body.dateFrom, body.dateTo, PAYMENT_LIMITS.statementRows);
     } catch (err) {
-      if (err instanceof BankFlowError) throw new HttpError(BANK_FLOW_STATUS[err.reason], { error: `bank_${err.reason}`, message: err.message });
+      if (err instanceof BankFlowError) throw bankFlowAnswer(err);
       throw err;
     }
-    const rows = read.transactions.map((t, i) => ({
-      line: i + 1,
-      date: t.date,
-      description: t.remarks,
-      deposit: t.type === '1' ? t.amount : '',
-      withdrawal: t.type === '1' ? '' : t.amount,
-      balance: t.balance,
-    }));
-    const plan = planStatement(rows);
+    const plan = planStatement(bankStatementRows(read.transactions));
     const planToken = createHash('sha256').update(JSON.stringify(plan.rows.map((r) => [r.line, r.action, r.reason, r.bookedOn, r.amountYen, r.description]))).digest('hex');
     if (!body.dryRun) {
       if (body.planToken !== planToken) throw new DomainError('conflict', 'プレビューのあとに銀行の明細か取り込みが変わりました。プレビューを作り直してから、もう一度取り込んでください。');

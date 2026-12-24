@@ -176,7 +176,7 @@ export function InvoiceSettleIntegrated({
           <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と結び付ける</h4>
           {deposits.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
-              未処理の銀行入金はありません。「銀行明細」で CSV を取り込むとここに表示されます。
+              未処理の銀行入金はありません。「銀行明細」で明細を取り込むとここに表示されます。
             </p>
           ) : (
             <>

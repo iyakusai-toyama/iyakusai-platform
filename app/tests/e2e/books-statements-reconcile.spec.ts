@@ -108,10 +108,10 @@ async function importLines(editor: APIRequestContext, into?: string) {
  * the lines the other specs of the worker put in 普通預金 (the books are shared: a line of theirs after 12-03, or one
  * without a balance, changed the words; 2026-12-20). Its lines are taken back and the account turned off afterwards.
  */
-async function withOwnAccount(editor: APIRequestContext, run: (a: { id: string; title: string }) => Promise<void>) {
+async function withOwnAccount(editor: APIRequestContext, mark: string, run: (a: { id: string; title: string }) => Promise<void>) {
   const settings = await (await editor.get('/api/books/settings')).json();
   const base = (settings.accounts as { name: string; sub: string; kind: string; group: string; taxClass: string }[]).find((a) => a.name === '普通預金' && a.sub === '')!;
-  const input = { name: '普通預金', sub: `合成銀行${RUN}`, kind: base.kind, group: base.group, money: true, label: '', taxClass: base.taxClass, active: true };
+  const input = { name: '普通預金', sub: `合成銀行${mark}${RUN}`, kind: base.kind, group: base.group, money: true, label: '', taxClass: base.taxClass, active: true };
   const made = await editor.post('/api/books/accounts', { data: { account: input } });
   expect(made.status(), await made.text()).toBe(201);
   const account = (await made.json()).account as { id: string; title: string; version: number };
@@ -182,7 +182,7 @@ test('PC: やること’s 口座ごとに残高が一致 says the difference at
   const editor = await as(playwright, baseURL!, 'u-editor-c');
   // The lines go into an account of this run's own: its part of the check is this run's alone, whatever order the
   // specs of the worker run in (2026-12-20: after books-statements-planned or -fix it failed on main too).
-  await withOwnAccount(editor, async (own) =>
+  await withOwnAccount(editor, 'PC', async (own) =>
     withMonthClose(editor, async () => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await loginAs(page, 'u-editor-c');
@@ -232,15 +232,18 @@ test.describe('on a phone', () => {
 
   test('やること’s 口座ごとに残高が一致 fits the width with its difference in words', async ({ page, playwright, baseURL }) => {
     const editor = await as(playwright, baseURL!, 'u-editor-c');
-    await importLines(editor);
-    await withMonthClose(editor, async () => {
-      await loginAs(page, 'u-editor-c');
-      await openTab(page, 'books');
-      await openBooksSection(page, 'month-close');
-      await expect(page.getByTestId('books-close-balances')).toContainText('説明のつかない差');
-      await noSidewaysScroll(page);
-      await shot(page, 'a4-e2e-phone-3-close');
-    });
+    // An account of its own, as on the PC above: after books-statements-planned in the same worker, 普通預金 ends with
+    // a line without a balance (2026-12-24).
+    await withOwnAccount(editor, '携帯', async (own) =>
+      withMonthClose(editor, async () => {
+        await loginAs(page, 'u-editor-c');
+        await openTab(page, 'books');
+        await openBooksSection(page, 'month-close');
+        await expect(page.getByTestId('books-close-balances').locator('li').filter({ hasText: own.title })).toContainText('説明のつかない差');
+        await noSidewaysScroll(page);
+        await shot(page, 'a4-e2e-phone-3-close');
+      }),
+    );
     await editor.dispose();
   });
 });
