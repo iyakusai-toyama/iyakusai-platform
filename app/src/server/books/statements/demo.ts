@@ -8,6 +8,9 @@ import { StatementsStore, type NewStatementLine } from './store.js';
 // the running balance from the demo's opening (800,000). Every name and amount is synthetic. The part's switch is off by
 // default, so the lines stay out of sight until it is turned on.
 
+/** The label of that import. */
+export const DEMO_STATEMENT_LABEL = 'デモの入出金明細.csv';
+
 export function seedStatementsDemo(store: BooksStore, ctx: BooksDemoContext): void {
   const statements = new StatementsStore(store);
   if (statements.liveLines().length > 0) return;
@@ -30,6 +33,6 @@ export function seedStatementsDemo(store: BooksStore, ctx: BooksDemoContext): vo
       return { line: i + 2, ...fields, dupKey: lineKey(fields), lineKey: lineKey(fields) };
     });
   store.tx(() => {
-    statements.addImport(ctx.id('普通預金'), 'デモの入出金明細.csv', lines, ctx.actor, ctx.now);
+    statements.addImport(ctx.id('普通預金'), DEMO_STATEMENT_LABEL, lines, ctx.actor, ctx.now);
   });
 }

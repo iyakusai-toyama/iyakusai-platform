@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { BankCheckResponse, BankConnectionState, BankTestId } from '../../shared/bank.js';
 import { writeFileDurable } from '../durable-file.js';
-import { authorizeUrl, BankApiError, listAccounts, listBalances, listTransactions, pacedFetch, requestToken, type BankFetch, type BankTransaction, type TokenGrant } from './client.js';
+import { authorizeUrl, BankApiError, listAccounts, listBalances, listTransactions, pacedFetch, requestToken, type BankAccountRow, type BankFetch, type BankTransaction, type TokenGrant } from './client.js';
 import { BANK_TEST_LOG_FILE, type BankConfig } from './config.js';
 import { BankTestLog, type BankTestOutcome } from './connection-log.js';
 import { BankConnectionTest } from './connection-test.js';
@@ -40,7 +40,8 @@ export type BankSweepOutcome = 'none' | 'valid' | 'unreadable' | 'renewed' | 'de
 /** A refusal for the member, with words for the screen (no secret in it). */
 export class BankFlowError extends Error {
   constructor(
-    readonly reason: 'not_connected' | 'expired' | 'reconnect' | 'state' | 'busy' | 'bank',
+    /** account: the bank has no account (or more than one) for the one asked for; the connection itself is fine. */
+    readonly reason: 'not_connected' | 'expired' | 'reconnect' | 'state' | 'busy' | 'account' | 'bank',
     message: string,
     readonly bankKind: BankApiError['kind'] | null = null,
   ) {
@@ -74,6 +75,13 @@ export interface BankStatusCore {
   lastRefreshedAt: string | null;
   lastError: { at: string; message: string } | null;
 }
+
+/** 入金確認's account. */
+const firstOrdinary = (accounts: BankAccountRow[]): BankAccountRow => {
+  const account = accounts.find((a) => a.accountTypeCode === '01' || a.accountTypeCode === '02') ?? accounts[0];
+  if (!account) throw new BankApiError('unexpected', '銀行に口座が見つかりませんでした。');
+  return account;
+};
 
 const stateKey = (state: string) => createHash('sha256').update(state, 'utf8').digest('hex');
 
@@ -215,15 +223,15 @@ export class BankService {
   }
 
   /**
-   * 入出金明細 of one period for the payments' import: the first ordinary deposit account (科目 01・02, else the
-   * first account). The account number is cut to its last four digits.
+   * 入出金明細 of one period, for an import: the account `pick` chooses among the bank's (会計 › 口座: the one with the
+   * account's 口座番号), else 入金確認's: the first ordinary deposit account (科目 01・02, else the first account). The
+   * account number is cut to its last four digits.
    */
-  async statement(userId: string, dateFrom: string, dateTo: string, limit: number): Promise<{ account: { branchName: string | null; accountTypeName: string | null; accountNumberLast4: string | null }; transactions: BankTransaction[] }> {
+  async statement(userId: string, dateFrom: string, dateTo: string, limit: number, pick: (accounts: BankAccountRow[]) => BankAccountRow = firstOrdinary): Promise<{ account: { branchName: string | null; accountTypeName: string | null; accountNumberLast4: string | null }; transactions: BankTransaction[] }> {
     try {
       const result = await this.#withToken(async (token) => {
         const accounts = await this.#recorded(13, userId, (f) => listAccounts(this.config, f, token), (list) => ({ count: list.length }));
-        const account = accounts.find((a) => a.accountTypeCode === '01' || a.accountTypeCode === '02') ?? accounts[0];
-        if (!account) throw new BankApiError('unexpected', '銀行に口座が見つかりませんでした。');
+        const account = pick(accounts);
         const transactions = await this.#recorded(15, userId, (f) => listTransactions(this.config, f, token, { accountId: account.accountId, dateFrom, dateTo }, limit), (list) => ({ count: list.length }));
         return { account, transactions };
       });

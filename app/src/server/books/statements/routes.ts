@@ -1,33 +1,36 @@
-import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ACCOUNT_ID, accountTitle, oneLine } from '../../../shared/books.js';
 import {
-  readStatementLine,
   STATEMENT_IMPORT_ID,
   STATEMENT_LIMITS,
   STATEMENT_LINE_ID,
   STATEMENT_LINE_STATES,
   type StatementAccountView,
-  type StatementImportCounts,
+  type StatementBankAvailability,
+  type StatementBankImportResponse,
   type StatementImportResponse,
   type StatementImportView,
   type StatementLineState,
   type StatementLineView,
   type StatementLinesResponse,
-  type StatementPlanLine,
   type StatementsOverview,
 } from '../../../shared/books-statements.js';
 import { PAYMENT_LIMITS } from '../../../shared/payments.js';
+import { BankFlowError, type BankService } from '../../bank/service.js';
+import { BANK_PERIOD_DAYS, bankAccountOf, bankAvailability, bankFlowAnswer, bankStatementRows, checkBankPeriod, requireBank } from '../../bank/statement.js';
 import { DomainError, notFound } from '../../domain/types.js';
+import { HttpError } from '../../http/http-error.js';
+import { accountNumbers } from '../accounts/numbers.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { CashStore } from '../cash/store.js';
-import { bookMode, lineKey, lineLinks, LedgerStore } from '../ledger/index.js';
+import { addDays, bookMode, LedgerStore } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
 import { openStatements, STATEMENTS_FEATURE } from './access.js';
+import { statementImporter } from './import.js';
 import { bookStarts, linesByAccount, reconcileAccount } from './reconcile.js';
 import { lineStatuses, type LineStatus } from './state.js';
-import { StatementsStore, type NewStatementLine, type StatementLineRow } from './store.js';
+import { StatementsStore, type StatementLineRow } from './store.js';
 
 // 口座：明細から記帳 (第 2 弾 A-1, 2026-12-12, 要件 C), after the switch to the single-entry book (版 '2'). The routes
 // are under /api/books/ledger/statements and check, in this order: the part's switch (404 while 'statements' is off),
@@ -36,6 +39,7 @@ import { StatementsStore, type NewStatementLine, type StatementLineRow } from '.
 // - A statement (a CSV mapped on the screen, the same cells as 入金確認's import) comes in per money account, money in
 //   and money out. The preview and the import send the same rows; the import is written only when its plan is the one
 //   previewed (planToken), in one SQLite transaction. A line already in the account (the same key) is not added again.
+//   (import.ts.) The rows of the bank's API (2026-12-24) come in the same way, for an account with its 口座番号.
 // - Each line has the key the book ties bank lines by (ledger/line-key.ts), the one 入金確認's deposits have: a line is
 //   登録済み when the book has a live link of its key from the line itself or from 入金確認's deposit of the same bank
 //   line (入金から記帳, its mark). So the same bank line imported by 入金確認 and here is counted and tied once. A key
@@ -60,6 +64,10 @@ const importBody = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
 });
+const bankQuery = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID) });
+const bankImportBody = z.strictObject({ accountId: importBody.shape.accountId, dryRun: z.boolean(), dateFrom: day, dateTo: day, planToken: importBody.shape.planToken });
+/** The days before today a first reading starts from (AI の案). */
+const BANK_FIRST_DAYS = 30;
 const linesQuery = z.strictObject({
   accountId: z.string().regex(ACCOUNT_ID),
   state: z.enum([...STATEMENT_LINE_STATES, 'all']).default('all'),
@@ -129,6 +137,8 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     return a ? accountTitle(a) : '（不明な口座）';
   };
 
+  const importRows = statementImporter(ctx, statements, nameOfAccount);
+
   const lineView = (ledger: LedgerStore, l: StatementLineRow, status: LineStatus): StatementLineView => ({
     id: l.id,
     accountId: l.accountId,
@@ -154,73 +164,6 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
       : null,
     conflict: status.conflict ? { ...status.conflict, accountName: status.conflict.accountId ? nameOfAccount(status.conflict.accountId) : '（不明な口座）' } : null,
   });
-
-  /** Each row: a new line (with its key), one the account has already, or unreadable. Read only. */
-  const plan = (ledger: LedgerStore, accountId: string, rows: z.infer<typeof importBody>['rows']): { rows: StatementPlanLine[]; lines: NewStatementLine[] } => {
-    const read = rows.map((r) => ({ line: r.line, result: readStatementLine(r) }));
-    const dupKeys = read.flatMap((r) => (r.result.kind === 'line' ? [lineKey(r.result)] : []));
-    const stored = statements.liveKeys(accountId, dupKeys);
-    // Equal rows in one file (a statement without a balance column) are separate lines: the n-th is a duplicate only
-    // when the account has n already (入金確認's rule). A new one takes the first number free among the account's
-    // lines and this plan's: n itself, unless an import taken back left a gap (then the keys stay 1…m, as 入金確認's).
-    const seen = new Map<string, number>();
-    const used = new Map<string, Set<string>>();
-    const out: StatementPlanLine[] = [];
-    const lines: NewStatementLine[] = [];
-    for (const { line, result } of read) {
-      if (result.kind === 'unreadable') {
-        out.push({ line, action: 'unreadable', direction: null, date: null, description: '', amountYen: null, balanceYen: null, reason: result.reason, booked: false, otherAccount: null });
-        continue;
-      }
-      const base = { line, direction: result.direction, date: result.date, description: result.description, amountYen: result.amountYen, balanceYen: result.balanceYen };
-      const dupKey = lineKey(result);
-      const n = (seen.get(dupKey) ?? 0) + 1;
-      seen.set(dupKey, n);
-      if ((stored.get(dupKey)?.size ?? 0) >= n) {
-        out.push({ ...base, action: 'duplicate', reason: 'この口座に取り込み済みの行です', booked: false, otherAccount: null });
-        continue;
-      }
-      const taken = used.get(dupKey) ?? new Set(stored.get(dupKey));
-      let occurrence = 1;
-      while (taken.has(lineKey(result, occurrence))) occurrence += 1;
-      taken.add(lineKey(result, occurrence));
-      used.set(dupKey, taken);
-      out.push({ ...base, action: 'new', reason: '', booked: false, otherAccount: null });
-      lines.push({ line, direction: result.direction, date: result.date, description: result.description, amountYen: result.amountYen, balanceYen: result.balanceYen, dupKey, lineKey: lineKey(result, occurrence) });
-    }
-    const keys = lines.map((l) => l.lineKey);
-    const links = lineLinks(ledger, keys);
-    const others = statements.otherAccounts(accountId, keys);
-    const byLine = new Map(lines.map((l) => [l.line, l]));
-    for (const row of out) {
-      const l = row.action === 'new' ? byLine.get(row.line) : undefined;
-      if (!l) continue;
-      // In the books already through 入金確認 (入金から記帳 or its mark). A key tied by another account's line shows as
-      // otherAccount instead (state.ts: the line comes in 未処理 with a conflict).
-      row.booked = links.get(l.lineKey)?.lineKind === 'payments_deposit';
-      const other = others.get(l.lineKey);
-      row.otherAccount = other ? nameOfAccount(other) : null;
-    }
-    return { rows: out, lines };
-  };
-
-  const tokenOf = (accountId: string, rows: StatementPlanLine[]) =>
-    createHash('sha256')
-      .update(JSON.stringify([accountId, rows.map((r) => [r.line, r.action, r.direction, r.date, r.amountYen, r.balanceYen, r.description, r.reason, r.booked, r.otherAccount])]))
-      .digest('hex');
-
-  const countsOf = (rows: StatementPlanLine[]): StatementImportCounts => {
-    const c: StatementImportCounts = { new: 0, duplicate: 0, unreadable: 0, newIn: 0, newOut: 0, booked: 0, otherAccount: 0 };
-    for (const r of rows) {
-      c[r.action] += 1;
-      if (r.action !== 'new') continue;
-      if (r.direction === 'in') c.newIn += 1;
-      else c.newOut += 1;
-      if (r.booked) c.booked += 1;
-      if (r.otherAccount) c.otherAccount += 1;
-    }
-    return c;
-  };
 
   // ---- the overview and the lines
 
@@ -302,30 +245,49 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
     const body = deps.parse(importBody, request.body);
     const account = moneyAccount(body.accountId, true);
     const label = (body.label ?? '').replace(LABEL_CONTROL, '').trim().slice(0, STATEMENT_LIMITS.label) || '入出金明細';
-    const run = () => {
-      const p = plan(ledger, account.id, body.rows);
-      const planToken = tokenOf(account.id, p.rows);
-      let importId: string | null = null;
-      if (!body.dryRun) {
-        // Only the plan the person checked is written: a statement imported since, or a line booked since, stops it.
-        if (body.planToken !== planToken) throw new DomainError('conflict', 'プレビューのあとに、この口座の明細か帳簿が変わりました。プレビューを作り直してから、もう一度取り込んでください。');
-        if (p.lines.length > 0) {
-          const now = deps.clock();
-          importId = statements.addImport(account.id, label, p.lines, user.id, now);
-          const dates = p.lines.map((l) => l.date).sort();
-          ctx.store.addHistory('stmt_import', importId, user.id, now, 'statement_imported', {
-            accountId: account.id,
-            accountName: accountTitle(account),
-            inCount: p.lines.filter((l) => l.direction === 'in').length,
-            outCount: p.lines.filter((l) => l.direction === 'out').length,
-            firstDate: dates[0] ?? '',
-            lastDate: dates[dates.length - 1] ?? '',
-          });
-        }
-      }
-      return { dryRun: body.dryRun, accountId: account.id, counts: countsOf(p.rows), rows: p.rows, planToken, importId };
-    };
-    return body.dryRun ? run() : ctx.store.tx(run);
+    return importRows({ user, ledger, account, rows: body.rows, label, dryRun: body.dryRun, planToken: body.planToken });
+  });
+
+  // ---- the same import with the rows read from the bank (2026-12-24, 要件 v5「GMO の API（照会）で全口座の入出金明細」):
+  // one account at a time, the bank's account being the one with this account's 口座番号. The bank is read again on
+  // 取り込む, so a line that came in after the preview stops it (planToken), as in 入金確認.
+
+  /** Why this account cannot be read from the bank now; null when it can. */
+  const bankRefusal = (accountId: string): string | null => {
+    if (!accountNumbers(ctx.store).has(accountId)) return 'この口座の口座番号が未入力のため、銀行のどの口座か分かりません。会計設定の「科目」で口座番号を入力すると、銀行から読めるようになります。';
+    return bankAvailability(deps.bank).message;
+  };
+
+  app.get('/api/books/ledger/statements/bank', async (request): Promise<StatementBankAvailability> => {
+    open(request, 'editor');
+    const q = deps.parse(bankQuery, request.query);
+    const account = moneyAccount(q.accountId, true);
+    const message = bankRefusal(account.id);
+    // From the account's last day (it may have been imported before the day was over: its lines are not added twice).
+    const today = ctx.today();
+    const last = statements.linesOf(account.id).reduce((d, l) => (l.date > d ? l.date : d), '');
+    const from = last && last <= today ? last : addDays(today, -BANK_FIRST_DAYS);
+    const end = addDays(from, BANK_PERIOD_DAYS);
+    return { available: message === null, environmentLabel: bankAvailability(deps.bank).environmentLabel, message, dateFrom: from, dateTo: end < today ? end : today, today };
+  });
+
+  app.post('/api/books/ledger/statements/bank', async (request): Promise<StatementBankImportResponse> => {
+    const { user, ledger } = open(request, 'editor');
+    const body = deps.parse(bankImportBody, request.body);
+    const account = moneyAccount(body.accountId, true);
+    const refusal = bankRefusal(account.id);
+    if (refusal !== null) throw new HttpError(409, { error: 'bank_unavailable', message: refusal });
+    checkBankPeriod(body.dateFrom, body.dateTo, ctx.today());
+    const number = accountNumbers(ctx.store).get(account.id)!;
+    let read: Awaited<ReturnType<BankService['statement']>>;
+    try {
+      read = await requireBank(deps.bank).statement(user.id, body.dateFrom, body.dateTo, STATEMENT_LIMITS.rows, (accounts) => bankAccountOf(accounts, number));
+    } catch (err) {
+      if (err instanceof BankFlowError) throw bankFlowAnswer(err);
+      throw err;
+    }
+    const done = importRows({ user, ledger, account, rows: bankStatementRows(read.transactions), label: `銀行 API ${body.dateFrom}〜${body.dateTo}`, dryRun: body.dryRun, planToken: body.planToken });
+    return { ...done, bankAccount: read.account, dateFrom: body.dateFrom, dateTo: body.dateTo };
   });
 
   app.post('/api/books/ledger/statements/imports/:importId/remove', async (request): Promise<{ removed: true }> => {

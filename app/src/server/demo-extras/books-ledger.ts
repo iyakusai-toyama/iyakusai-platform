@@ -8,10 +8,13 @@ import { lineKey } from '../books/ledger/line-key.js';
 import { bookMode } from '../books/ledger/mode.js';
 import { LedgerStore } from '../books/ledger/store.js';
 import { createTx, openItem } from '../books/ledger/write.js';
+import { accountNumbers, setAccountNumber } from '../books/accounts/numbers.js';
+import { DEMO_STATEMENT_LABEL } from '../books/statements/demo.js';
 import { StatementsStore, type NewStatementLine } from '../books/statements/store.js';
 import type { BooksStore } from '../books/store.js';
 import { entryJournal } from '../books/views.js';
 import type { User } from '../domain/types.js';
+import type { DemoStatementRow } from './bank.js';
 import type { DemoExtrasContext } from './context.js';
 
 // 会計の帳簿に足す合成データ（デモの追加層、2026-12-16）: 取引 16 件と後払い 1 件（版 '1' は仕訳、版 '2' は単式の帳簿の
@@ -380,4 +383,36 @@ function addStatementLines(b: Book): void {
   b.store.tx(() => {
     statements.addImport(accountId, STATEMENT_LABEL, lines, b.person('u-editor-c').id, at);
   });
+}
+
+/** デモの帳簿の普通預金の口座番号（架空）。模擬の銀行の 2 つ目の口座も、この番号。 */
+export const DEMO_BOOK_ACCOUNT_NUMBER = '0000002';
+
+/** 模擬の銀行だけにある普通預金の行（帳簿にはまだ取り込んでいない）。日付は、模擬の銀行を最初に開いた日。 */
+const BANK_ONLY: readonly { remarks: string; signedYen: number }[] = [
+  { remarks: 'ﾌﾘｺﾐ ｺﾞｳｾｲｼﾔｼﾝﾌﾞ', signedYen: 6_000 },
+  { remarks: 'ｺﾞｳｾｲｳﾝｿｳ', signedYen: -2_750 },
+  { remarks: 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', signedYen: -440 },
+];
+
+/**
+ * 模擬の銀行（bank.ts）の 2 つ目の口座の明細（2026-12-24）: デモで取り込み済みの普通預金の明細と、その続き。「銀行から
+ * （API）」で取り込むと、取り込み済みの行は除かれ、続きの行だけが入る。普通預金には、その口座と同じ架空の口座番号を入れる
+ * （すでに番号があれば変えない）。普通預金の明細が無ければ空（この口座は無い）。
+ * 摘要の書き方が CSV と API で違う例として、最後の取り込み済みの行だけ、銀行の側の摘要を変えてある。
+ */
+export function demoBankLines(store: BooksStore, anchor: string, now: string): DemoStatementRow[] {
+  const statements = new StatementsStore(store);
+  const seeded = new Set(statements.imports(10_000).filter((i) => i.label === STATEMENT_LABEL || i.label === DEMO_STATEMENT_LABEL).map((i) => i.id));
+  const lines = statements.liveLines().filter((l) => seeded.has(l.importId) && l.balanceYen !== null);
+  const last = lines.at(-1);
+  if (!last) return [];
+  if (!accountNumbers(store).has(last.accountId)) store.tx(() => setAccountNumber(store, last.accountId, DEMO_BOOK_ACCOUNT_NUMBER, 'u-editor-c', now));
+  const rows = lines.map((l): DemoStatementRow => ({ date: l.date, type: l.direction === 'in' ? '1' : '2', remarks: l === last ? `${l.description} ｺﾞｳｾｲｼﾃﾝ` : l.description, amountYen: l.amountYen, balanceYen: l.balanceYen! }));
+  let balance = last.balanceYen!;
+  for (const r of BANK_ONLY) {
+    balance += r.signedYen;
+    rows.push({ date: anchor > last.date ? anchor : last.date, type: r.signedYen > 0 ? '1' : '2', remarks: r.remarks, amountYen: Math.abs(r.signedYen), balanceYen: balance });
+  }
+  return rows;
 }

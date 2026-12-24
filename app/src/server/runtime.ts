@@ -31,6 +31,7 @@ import { seedDecisionsDemoExtras } from './demo-extras/decisions.js';
 import { seedTaskDemoExtras } from './demo-extras/tasks.js';
 import { addAssignmentsDemoExtras } from './demo-extras/assignments.js';
 import { openDemoBank } from './demo-extras/bank.js';
+import { demoBankLines } from './demo-extras/books-ledger.js';
 import { addBooksDemoExtras } from './demo-extras/books.js';
 import { demoFeatureSettings } from './demo-extras/feature-settings.js';
 import { DEMO_MAIL_DIR, openDemoMailSend, type DemoMailSend } from './demo-extras/mail-send.js';
@@ -637,7 +638,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   // The demo's extra layer: u-full's accounting permissions, contacts, organisations, invoices, the books and claims.
   if (demoBooks && fullDemo) await tryDemoExtra('会計', () => addBooksDemoExtras(demoBooks, extrasContext));
   // The demo's extra layer: 銀行の連携 with a mock bank in this process (demo-extras/bank.ts), its files in demo-bank/.
-  if (demoBooks && fullDemo) await tryDemoExtra('銀行の連携', () => (demoBooks.bank = openDemoBank(path.dirname(config.dataFile), now)));
+  if (demoBooks && fullDemo) await tryDemoExtra('銀行の連携', () => (demoBooks.bank = openDemoBank(path.dirname(config.dataFile), now, undefined, (anchor) => demoBankLines(demoBooks.ledger, anchor, now))));
   // The demo's sending (2026-12-16, its full data only, demo-extras/mail-send.ts): demo-mail/ beside the demo data file.
   // Nothing goes out (模擬送信): a sent mail is only recorded in the demo's 送信箱. Not opened: the demo without it.
   let demoMail = null as DemoMailSend | null;

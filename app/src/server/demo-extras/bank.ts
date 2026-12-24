@@ -9,18 +9,20 @@ import type { BankFetch } from '../bank/client.js';
 import { BANK_AUDIT_FILE, BANK_TOKEN_FILE, type BankConfig } from '../bank/config.js';
 import { BankService } from '../bank/service.js';
 import { writeFileDurable } from '../durable-file.js';
-import { shiftDay } from './books-ledger.js';
+import { DEMO_BOOK_ACCOUNT_NUMBER, shiftDay } from './books-ledger.js';
 
 // 銀行の連携のデモ（デモの追加層、2026-12-16）: 本物の BankService（接続・トークンの保管・明細の読み込み）を、模擬の銀行に
 // つなぐ。銀行の側は、このプロセスの中の偽物だけが答える。
 // - 認可の画面: DEMO_BANK_AUTHORIZE_PATH。「デモ（模擬の銀行）」と書いた短い画面で、「許可する」で /bank/callback に戻す。
 // - トークンと照会の API: `fetch` が答える（グローバルの fetch は呼ばない）。宛先は予約ドメイン（.invalid）だけなので、
 //   取り違えても外へは届かない。トークンは形だけを見るので、再起動のあとも接続済みのまま使える。
-// - 入出金明細: 普通預金 1 口座の合成の入出金。日付は最初に起動した日（demo-statement.json に残す）からの相対なので、
+// - 口座は 2 つ。1 つ目の入出金明細（入金確認が読む）: 合成の入出金。日付は最初に起動した日（demo-statement.json に残す）からの相対なので、
 //   データを残して別の日に起動しても、同じ入金がもう一度「新しい入金」になることはない。会計の追加データ（books.ts）の
 //   未入金の請求（合成薬局・合成出版・合成ドラッグストアの残り）に当たる入金を入れてある。
+// - 2 つ目（2026-12-24、会計 › 銀行明細が読む）: デモの帳簿の普通預金と同じ口座番号の口座。明細は帳簿の側が渡す
+//   （books-ledger.ts の demoBankLines: 取り込み済みの明細と、まだ取り込んでいない行）。帳簿が無ければ、この口座も無い。
 // 保存先はデモのデータの横の demo-bank/（トークンは公開のデモ鍵で暗号化。秘密の値は無い）。最初は未接続で始まる。
-// 人・団体・支店はすべて架空。口座番号は持たない（画面には「—」と出る）。
+// 人・団体・支店・口座番号はすべて架空。1 つ目の口座は口座番号を持たない（画面には「—」と出る）。
 
 export const DEMO_BANK_AUTHORIZE_PATH = '/bank/demo-authorize';
 export const DEMO_BANK_DIR = 'demo-bank';
@@ -35,6 +37,8 @@ export const DEMO_BANK_TOKEN_KEY = Buffer.from('iyakusai-demo-bank-token-key/not
 
 const ACCOUNT_ID = 'demo-account-01';
 const BRANCH_NAME = '模擬支店（デモ）';
+const BOOK_ACCOUNT_ID = 'demo-account-02';
+const BOOK_BRANCH_NAME = '模擬第二支店（デモ）';
 /** 最初の行の前の残高。 */
 const OPENING_BALANCE = 1_180_000;
 const CODE_TTL_MS = 10 * 60_000;
@@ -86,7 +90,8 @@ export const DEMO_BANK_TRANSACTIONS: readonly DemoTransaction[] = [
   { daysAgo: 0, type: '2', remarks: 'ﾌﾘｺﾐﾃｽｳﾘﾖｳ', amountYen: 145 },
 ];
 
-interface StatementRow {
+/** 明細の 1 行（日付の古い順。残高はその行のあと）。 */
+export interface DemoStatementRow {
   date: string;
   type: '1' | '2';
   remarks: string;
@@ -95,7 +100,7 @@ interface StatementRow {
 }
 
 /** 明細の行（日付・残高つき）。最初に起動した日 `anchor` からの相対。 */
-export function demoBankStatement(anchor: string): StatementRow[] {
+export function demoBankStatement(anchor: string): DemoStatementRow[] {
   let balance = OPENING_BALANCE;
   return DEMO_BANK_TRANSACTIONS.map((t) => {
     balance += t.type === '1' ? t.amountYen : -t.amountYen;
@@ -145,17 +150,28 @@ export interface DemoBankClock {
   clock: () => string;
 }
 
+interface DemoAccount {
+  accountId: string;
+  branchCode: string;
+  branchName: string;
+  accountNumber: string | null;
+  rows: DemoStatementRow[];
+}
+
 /** 模擬の銀行と、それにつないだ BankService。 */
 export class DemoBank {
   readonly service: BankService;
   /** 模擬の銀行の API（トークンと照会）。グローバルの fetch は使わない。 */
   readonly fetch: BankFetch;
-  readonly #rows: StatementRow[];
+  readonly #accounts: DemoAccount[];
   readonly #codes = new Map<string, number>();
   readonly #now: () => number;
 
-  constructor(dir: string, anchor: string, clock: DemoBankClock) {
-    this.#rows = demoBankStatement(anchor);
+  constructor(dir: string, anchor: string, clock: DemoBankClock, bookRows: DemoStatementRow[]) {
+    this.#accounts = [
+      { accountId: ACCOUNT_ID, branchCode: '001', branchName: BRANCH_NAME, accountNumber: null, rows: demoBankStatement(anchor) },
+      ...(bookRows.length > 0 ? [{ accountId: BOOK_ACCOUNT_ID, branchCode: '002', branchName: BOOK_BRANCH_NAME, accountNumber: DEMO_BOOK_ACCOUNT_NUMBER, rows: bookRows }] : []),
+    ];
     this.#now = clock.now;
     this.fetch = ((input: string | URL | Request, init?: RequestInit) => Promise.resolve(this.#answer(input, init))) as BankFetch;
     this.service = new BankService(demoBankConfig(dir), { fetch: this.fetch, now: clock.now, clock: clock.clock });
@@ -192,11 +208,10 @@ export class DemoBank {
     if (method !== 'GET') return json(405, {});
     if (!ACCESS_TOKEN.test(headers.get('x-access-token') ?? '')) return json(401, { errorCode: 'unauthorized' });
     if (url.pathname === '/api/v1/accounts') {
-      return json(200, { accounts: [{ accountId: ACCOUNT_ID, branchName: BRANCH_NAME, accountTypeCode: '01', accountTypeName: '普通預金', accountNumber: null }] });
+      return json(200, { accounts: this.#accounts.map(({ rows: _, ...a }) => ({ ...a, accountTypeCode: '01', accountTypeName: '普通預金' })) });
     }
     if (url.pathname === '/api/v1/accounts/balances') {
-      const last = this.#rows.at(-1);
-      return json(200, { balances: [{ accountId: ACCOUNT_ID, balance: String(last ? last.balanceYen : OPENING_BALANCE) }] });
+      return json(200, { balances: this.#accounts.map((a) => ({ accountId: a.accountId, balance: String(a.rows.at(-1)?.balanceYen ?? OPENING_BALANCE) })) });
     }
     if (url.pathname === '/api/v1/accounts/transactions') return this.#transactions(url.searchParams);
     return json(404, {});
@@ -224,13 +239,14 @@ export class DemoBank {
     const from = q.get('dateFrom') ?? '';
     const to = q.get('dateTo') ?? '';
     const next = q.get('nextItemKey');
-    if (q.get('accountId') !== ACCOUNT_ID || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || (next !== null && !/^\d{1,4}$/.test(next))) return json(400, {});
-    const rows = this.#rows.filter((r) => r.date >= from && r.date <= to);
+    const account = this.#accounts.find((a) => a.accountId === q.get('accountId'));
+    if (!account || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || (next !== null && !/^\d{1,4}$/.test(next))) return json(400, {});
+    const rows = account.rows.filter((r) => r.date >= from && r.date <= to);
     const start = next === null ? 0 : Number(next);
     const page = rows.slice(start, start + PAGE_SIZE);
     const more = start + PAGE_SIZE < rows.length;
     return json(200, {
-      accountId: ACCOUNT_ID,
+      accountId: account.accountId,
       currencyCode: 'JPY',
       dateFrom: from,
       dateTo: to,
@@ -241,10 +257,14 @@ export class DemoBank {
   }
 }
 
-/** デモのデータのフォルダ `dataDir` の横に demo-bank/ を作り（あれば使い）、模擬の銀行を開く。最初は未接続。 */
-export function openDemoBank(dataDir: string, now: string, clock: DemoBankClock = { now: () => Date.now(), clock: () => new Date().toISOString() }): DemoBank {
+/**
+ * デモのデータのフォルダ `dataDir` の横に demo-bank/ を作り（あれば使い）、模擬の銀行を開く。最初は未接続。
+ * `bookRows`: 帳簿の普通預金の明細（基準の日を受け取る。books-ledger.ts の demoBankLines）。
+ */
+export function openDemoBank(dataDir: string, now: string, clock: DemoBankClock = { now: () => Date.now(), clock: () => new Date().toISOString() }, bookRows: (anchor: string) => DemoStatementRow[] = () => []): DemoBank {
   const dir = join(dataDir, DEMO_BANK_DIR);
-  return new DemoBank(dir, anchorDay(dir, now), clock);
+  const anchor = anchorDay(dir, now);
+  return new DemoBank(dir, anchor, clock, bookRows(anchor));
 }
 
 const SCOPE_LABELS: Record<string, string> = { 'private:account': '口座の照会（残高・入出金明細）', 'private:virtual-account': '振込入金口座の照会・発行・変更' };

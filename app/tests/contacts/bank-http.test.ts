@@ -5,12 +5,15 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateBankConfig } from '../../src/server/bank/config.js';
+import { setAccountNumber } from '../../src/server/books/accounts/numbers.js';
+import type { BooksStore } from '../../src/server/books/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailboxConfig } from '../../src/server/mailbox/config.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
+import { openDemoBooks } from '../../src/server/payments/demo.js';
 import { CHAIR, MEMBER, PASSWORD, register, ROLE_GENERAL_AFFAIRS, setup, testConfig } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { testMailboxConfig } from '../mailbox/helpers.js';
@@ -54,7 +57,7 @@ const bankFetch = (async (input: string | URL | Request, init?: RequestInit) => 
   return new Response('{}', { status: 404 });
 }) as typeof fetch;
 
-async function build(withBank = true) {
+async function build(withBank = true, books?: BooksStore) {
   const mailDir = path.join(dir, 'mail');
   let config: MailboxConfig = testMailboxConfig(mailDir, {}, randomBytes(32));
   if (withBank) config = { ...config, bank: validateBankConfig({ version: 1, environment: 'sunabar', clientId: 'synthetic-client-0001', redirectUri: REDIRECT }, mailDir, 'synthetic-secret-0001', randomBytes(32)) };
@@ -67,7 +70,7 @@ async function build(withBank = true) {
     clock: () => new Date(ctx.clock.now).toISOString(),
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), publicOrigin: null, publicHost: null, trustedProxies: new Set() },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), bankFetch },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), bankFetch, ...(books ? { books } : {}) },
   });
 }
 
@@ -274,5 +277,40 @@ describe('bank: the statement into 入金確認', () => {
     const { accountant } = await connected();
     expect((await call('POST', '/api/payments/statements/bank', { cookie: accountant.cookie, body: { dryRun: true, dateFrom: '2026-11-01', dateTo: '2026-11-05' } })).json).toMatchObject({ error: 'bank_unavailable' });
     expect((await call('POST', '/api/payments/statements/bank', { cookie: accountant.cookie, body: { dryRun: true, dateFrom: '2026-11-05', dateTo: '2026-11-01' } })).status).toBe(409);
+  });
+});
+
+describe('bank: the statement into 会計 › 口座', () => {
+  it('reads the account of its 口座番号 with the connection of 設定 › 銀行の連携', async () => {
+    // The books after the switch to 版 '2' (the demo's, synthetic), given to the mail part as production opens its own.
+    const demo = openDemoBooks(path.join(dir, 'books'), (await seedState()).users, new Date(ctx.clock.now).toISOString(), { bookVersion: '2' })!;
+    try {
+      const books = demo.ledger;
+      const account = books.accounts().find((a) => a.name === '普通預金' && a.sub === '')!.id;
+      books.tx(() => setAccountNumber(books, account, '7654321', 'test', new Date(ctx.clock.now).toISOString()));
+      await build(true, books);
+      const chair = await signIn(CHAIR, '21000001');
+      const accountant = await signIn(ACCOUNTANT, '21000004');
+      const { revision } = (await call('GET', '/api/payments/admin/access', { cookie: chair.cookie })).json as { revision: number };
+      expect((await call('PUT', '/api/payments/admin/access', { cookie: chair.cookie, body: { expectedRevision: revision, userId: accountant.id, permission: 'accounting.confirm', on: true } })).status).toBe(200);
+      const features = (await call('GET', '/api/books/features', { cookie: accountant.cookie })).json as { version: number };
+      expect((await call('PUT', '/api/books/features', { cookie: accountant.cookie, body: { expectedVersion: features.version, key: 'statements', enabled: true } })).status).toBe(200);
+      const started = await call('POST', '/api/bank/oauth/start', { cookie: chair.cookie, body: {} });
+      const state = new URL(started.json.authorizeUrl as string).searchParams.get('state')!;
+      expect((await call('POST', '/api/bank/oauth/complete', { cookie: chair.cookie, body: { state, code: 'synthetic-code' } })).status).toBe(200);
+
+      const url = '/api/books/ledger/statements/bank';
+      expect((await call('GET', `${url}?accountId=${account}`, { cookie: accountant.cookie })).json).toMatchObject({ available: true, message: null });
+      const today = new Date(ctx.clock.now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+      const preview = await call('POST', url, { cookie: accountant.cookie, body: { accountId: account, dryRun: true, dateFrom: today, dateTo: today } });
+      expect(preview.status, preview.body).toBe(200);
+      expect(preview.json.counts).toMatchObject({ new: 3, newIn: 2, newOut: 1 });
+      expect(preview.json.bankAccount).toEqual({ branchName: '合成支店', accountTypeName: '普通預金', accountNumberLast4: '4321' });
+      expect(preview.body).not.toContain('7654321');
+      expect(preview.body).not.toContain('synthetic-access');
+    } finally {
+      await app.close();
+      for (const store of [demo.ledger, demo.payments, demo.organizations, demo.contacts]) store.close();
+    }
   });
 });

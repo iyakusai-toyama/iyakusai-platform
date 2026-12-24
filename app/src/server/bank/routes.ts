@@ -9,6 +9,7 @@ import { BankApiError } from './client.js';
 import type { BankTestEntry } from './connection-log.js';
 import type { BankConnectionTest } from './connection-test.js';
 import { BankFlowError, type BankService } from './service.js';
+import { bankFlowAnswer } from './statement.js';
 
 // The bank connection over HTTP (2026-11-06). Committee members only (temporary staff never), and then:
 // - 権限管理者 connect and disconnect: it lets the app read the committee's bank account;
@@ -40,8 +41,6 @@ const testBody: z.ZodType<BankTestInput> = z.discriminatedUnion('id', [
   z.strictObject({ id: z.literal(62), target: ref, change: z.enum(['1', '2', '3']) }),
   z.strictObject({ id: z.literal(63), target: ref, change: z.enum(['1', '2']), ...nameFields }),
 ]);
-
-const FLOW_STATUS: Record<BankFlowError['reason'], number> = { state: 400, busy: 409, not_connected: 409, expired: 409, reconnect: 409, bank: 502 };
 
 export function registerBankRoutes(app: FastifyInstance, service: BankService | null, deps: BankRouteDeps): void {
   const nameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
@@ -77,9 +76,9 @@ export function registerBankRoutes(app: FastifyInstance, service: BankService | 
     try {
       return await run();
     } catch (err) {
-      if (err instanceof BankFlowError) throw new HttpError(FLOW_STATUS[err.reason], { error: `bank_${err.reason}`, message: err.message });
+      if (err instanceof BankFlowError) throw bankFlowAnswer(err);
       // The token could not be renewed before the call.
-      if (err instanceof BankApiError) throw new HttpError(FLOW_STATUS.bank, { error: 'bank_bank', message: err.message });
+      if (err instanceof BankApiError) throw new HttpError(502, { error: 'bank_bank', message: err.message });
       throw err;
     }
   };

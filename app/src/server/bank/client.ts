@@ -173,7 +173,7 @@ async function readApi(config: BankConfig, fetchImpl: BankFetch, accessToken: st
 
 const text = z.string().max(200).optional().nullable();
 const accountsAnswer = z.object({
-  accounts: z.array(z.object({ accountId: z.string().max(40), branchName: text, accountTypeCode: text, accountTypeName: text, accountNumber: text }).passthrough()).max(200),
+  accounts: z.array(z.object({ accountId: z.string().max(40), branchCode: text, branchName: text, accountTypeCode: text, accountTypeName: text, accountNumber: text }).passthrough()).max(200),
 }).passthrough();
 const balancesAnswer = z.object({
   balances: z.array(z.object({ accountId: z.string().max(40), balance: z.union([z.string().max(30), z.number()]).optional().nullable() }).passthrough()).max(200),
@@ -181,6 +181,7 @@ const balancesAnswer = z.object({
 
 export interface BankAccountRow {
   accountId: string;
+  branchCode: string | null;
   branchName: string | null;
   /** 01=普通預金（有利息）、02=普通預金（決済用）など。入出金明細は 01・02 だけ。 */
   accountTypeCode: string | null;
@@ -192,7 +193,7 @@ export interface BankAccountRow {
 export async function listAccounts(config: BankConfig, fetchImpl: BankFetch, accessToken: string): Promise<BankAccountRow[]> {
   const parsed = accountsAnswer.safeParse(await readApi(config, fetchImpl, accessToken, '/accounts'));
   if (!parsed.success) throw new BankApiError('unexpected', '銀行の口座一覧の応答を読めませんでした。');
-  return parsed.data.accounts.map((a) => ({ accountId: a.accountId, branchName: a.branchName ?? null, accountTypeCode: a.accountTypeCode ?? null, accountTypeName: a.accountTypeName ?? null, accountNumber: a.accountNumber ?? null }));
+  return parsed.data.accounts.map((a) => ({ accountId: a.accountId, branchCode: a.branchCode ?? null, branchName: a.branchName ?? null, accountTypeCode: a.accountTypeCode ?? null, accountTypeName: a.accountTypeName ?? null, accountNumber: a.accountNumber ?? null }));
 }
 
 /** 残高照会 (private:account): balance in yen per account id, null when the bank gave none. */

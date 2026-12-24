@@ -115,7 +115,7 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
   };
   const bank = books.bank ?? null;
   registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now, ...(bank ? { bank: bank.service } : {}), feeHeld: (invoiceId) => heldDepositFees(books.ledger, books.payments, invoiceId) });
-  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, refundKey: DEMO_REFUND_KEY, permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, refundKey: DEMO_REFUND_KEY, ...(bank ? { bank: bank.service } : {}), permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
   // The mock bank: the same routes and permissions as with bank.json (権限管理者 connect, 会計を見る see and check), and
   // its authorization page. Only when there is one, so the basic demo answers 404 and the settings part hides itself.
   if (bank) {

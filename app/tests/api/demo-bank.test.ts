@@ -101,7 +101,11 @@ describe('銀行の連携 in the demo with its full data', () => {
 
       const checked = await call(runtime, FULL_USER_ID, 'POST', '/api/bank/check');
       expect(checked.status, checked.body).toBe(200);
-      expect(checked.json.accounts).toEqual([{ branchName: '模擬支店（デモ）', accountTypeName: '普通預金', accountNumberLast4: null, balanceYen: expect.any(Number) }]);
+      expect(checked.json.accounts).toEqual([
+        { branchName: '模擬支店（デモ）', accountTypeName: '普通預金', accountNumberLast4: null, balanceYen: expect.any(Number) },
+        // The books' 普通預金 (2026-12-24): 会計 › 銀行明細 reads this one, by its made-up 口座番号.
+        { branchName: '模擬第二支店（デモ）', accountTypeName: '普通預金', accountNumberLast4: '0002', balanceYen: expect.any(Number) },
+      ]);
 
       expect((await call(runtime, FULL_USER_ID, 'GET', '/api/payments/statements/bank')).json).toMatchObject({ available: true, environmentLabel: 'デモ（模擬の銀行。実際の銀行には接続しません）' });
       // The screen's default period: the last 30 days.
@@ -139,6 +143,45 @@ describe('銀行の連携 in the demo with its full data', () => {
       expect(globalFetch).not.toHaveBeenCalled();
     } finally {
       await runtime.app.close();
+    }
+  }, 60_000);
+
+  it('reads the statement of the books’ 普通預金 into 会計 › 銀行明細: only the lines after those imported', async () => {
+    const version = process.env.SMM_DEMO_BOOKS_VERSION;
+    process.env.SMM_DEMO_BOOKS_VERSION = '2';
+    let runtime: ServerRuntime | null = null;
+    try {
+      runtime = await start('full');
+      const get = async (url: string) => (await call(runtime!, FULL_USER_ID, 'GET', url)).json;
+      const features = await get('/api/books/features');
+      const on = await runtime.app.inject({
+        method: 'PUT',
+        url: '/api/books/features',
+        headers: { host: TEST_HOST, cookie: `${SESSION_COOKIE}=${FULL_USER_ID}`, origin: `http://${TEST_HOST}`, 'x-smm-csrf': '1', 'content-type': 'application/json' },
+        payload: JSON.stringify({ expectedVersion: features.version, key: 'statements', enabled: true }),
+      });
+      expect(on.statusCode, on.body).toBe(200);
+      const account = (await get('/api/books/ledger/statements')).accounts.find((a: { name: string }) => a.name === '普通預金') as { accountId: string; lastDate: string; counts: { open: number } };
+      const API = '/api/books/ledger/statements/bank';
+      expect(await get(`${API}?accountId=${account.accountId}`)).toMatchObject({ available: false, message: expect.stringContaining('まだ接続していません') });
+      expect((await connect(runtime, FULL_USER_ID)).json).toMatchObject({ state: 'connected' });
+      const offered = await get(`${API}?accountId=${account.accountId}`);
+      expect(offered).toMatchObject({ available: true, dateFrom: account.lastDate, dateTo: tokyoDate() });
+      const period = { accountId: account.accountId, dateFrom: offered.dateFrom, dateTo: offered.dateTo };
+      const preview = (await call(runtime, FULL_USER_ID, 'POST', API, { dryRun: true, ...period })).json;
+      expect(preview.counts).toMatchObject({ new: 3, newIn: 1, newOut: 2, unreadable: 0, sameAs: 1 });
+      expect(preview.bankAccount).toMatchObject({ branchName: '模擬第二支店（デモ）', accountNumberLast4: '0002' });
+      // From the first line on, nothing of the demo's own statement comes in twice.
+      const whole = (await call(runtime, FULL_USER_ID, 'POST', API, { dryRun: true, ...period, dateFrom: tokyoDate(Date.now() - 360 * 86_400_000) })).json;
+      expect(whole.counts).toMatchObject({ new: 3, sameAs: 1 });
+      expect((await call(runtime, FULL_USER_ID, 'POST', API, { dryRun: false, ...period, planToken: preview.planToken })).status).toBe(200);
+      const after = (await get('/api/books/ledger/statements')).accounts.find((a: { name: string }) => a.name === '普通預金') as typeof account;
+      expect(after.counts.open).toBe(account.counts.open + 3);
+      expect(globalFetch).not.toHaveBeenCalled();
+    } finally {
+      await runtime?.app.close();
+      if (version === undefined) delete process.env.SMM_DEMO_BOOKS_VERSION;
+      else process.env.SMM_DEMO_BOOKS_VERSION = version;
     }
   }, 60_000);
 
