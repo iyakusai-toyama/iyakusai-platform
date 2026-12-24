@@ -55,6 +55,7 @@ class Entry:
     mime: str
     # ショートカットは、指す先の ID（中身はそちらにある）。ふつうのファイルは自分の ID。
     content_id: str
+    folder_id: str
 
 
 def windows_name(name: str) -> str:
@@ -139,6 +140,7 @@ def build_entries(items: list[dict], root_id: str, exclude_top: set[str]) -> lis
                 file_id=item["id"],
                 mime=target["mimeType"],
                 content_id=target.get("id", item["id"]),
+                folder_id=item["parents"][0],
             ))
     entries.sort(key=lambda entry: entry.path)
     return entries
