@@ -1,9 +1,9 @@
-"""目録の毎日の更新。AI は使わない。
+"""目録の毎日の更新。AI を使うのは要約の段だけ（設定に summaries があるとき）。
 
   python3 catalog_update.py --config catalog.json                 本物の目録を更新する
   python3 catalog_update.py --config catalog.json --trial DIR     DIR に書くだけ（今の目録は読むだけ）
 
-順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → キーワード索引 → 更新の状況。
+順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → 要約 → キーワード索引 → 更新の状況。
 段ごとに独立していて、1 つが失敗しても残りは進む。失敗した段は前の内容のまま残る。
 終了コード：0＝すべて済んだ、1＝前の内容のまま残した段がある、2＝材料が使えず何もしていない。
 """
@@ -12,9 +12,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import contextlib
-import csv
 import datetime as dt
-import io
 import json
 from pathlib import Path
 import sys
@@ -23,19 +21,14 @@ import traceback
 import drive_listing
 from backup_source import BackupSource
 from drive_listing import ListingError
-from google_step import MANIFEST as GOOGLE_MANIFEST, merge_google_documents
+from google_step import merge_google_documents
 from keyword_step import rebuild_index
 from ocr_step import transcribe
 from outputs import Outputs
-from text_step import (
-    DOCUMENT_EXTS, MANIFEST, READABLE, document_ext, is_held, summary_path, text_path, update_text,
-)
+from summary_step import summarize, waiting_for_summary
+from text_step import DOCUMENT_EXTS, document_ext, is_held, update_text
 
 STATUS_PAGE = "raw/目録の更新状況.md"
-# これより短い本文は要約の対象にしない（要約の道具と同じ）。
-MIN_SUMMARY_CHARS = 30
-# フォルダの移動に合わせて本文と要約を続けて移すと、本文の時刻が少し後になることがある。古い要約とはみなさない。
-WRITTEN_TOGETHER = dt.timedelta(minutes=5)
 
 
 @contextlib.contextmanager
@@ -68,27 +61,10 @@ def update_listing(source: BackupSource, outputs: Outputs, zone: dt.tzinfo) -> d
     return {"files": len(rows), "before": previous}
 
 
-def waiting_for_summary(source: BackupSource, outputs: Outputs, moved: dict[str, str]) -> list[str]:
-    """本文はあるのに、要約が無いか本文より古い文書。"""
-    came_from = {new: old for old, new in moved.items()}
-    waiting = []
-    for manifest in (MANIFEST, GOOGLE_MANIFEST):
-        table = csv.DictReader(io.StringIO(outputs.read_shared(manifest), newline=""), delimiter="\t")
-        for row in table:
-            if row["status"] not in READABLE or int(row["chars"] or 0) < MIN_SUMMARY_CHARS:
-                continue
-            path = came_from.get(row["rel_path"], row["rel_path"])
-            summary, text = source.catalog.get(summary_path(path)), source.catalog.get(text_path(path))
-            rewritten = text_path(row["rel_path"]) in outputs.written and row["rel_path"] not in came_from
-            if summary is None or rewritten or (text and text.modified - summary.modified > WRITTEN_TOGETHER):
-                waiting.append(row["rel_path"])
-    return waiting
-
-
 def status_page(report: dict, now: dt.datetime) -> str:
     lines = [
         "# 目録の更新状況（自動）", "",
-        f"- 最後の更新：{now:%Y-%m-%d %H:%M}（毎日の機械の更新。AI は使っていない）",
+        f"- 最後の更新：{now:%Y-%m-%d %H:%M}（毎日の自動の更新）",
         f"- 見送ったこと：{len(report['problems'])} 件", "",
         "| 段 | 結果 |", "|---|---|",
     ]
@@ -97,7 +73,7 @@ def status_page(report: dict, now: dt.datetime) -> str:
     lines += [f"- {path}" for path in report["waiting"][:200]]
     if len(report["waiting"]) > 200:
         lines.append(f"- ほか {len(report['waiting']) - 200} 件")
-    for title, found in (("見送ったこと（人が見るまで直らない）", report["problems"]), ("今回開けなかった文書", report["unreadable"])):
+    for title, found in (("見送ったこと（人が見るまで直らない）", report["problems"]), ("今回うまくいかなかった文書", report["unreadable"])):
         if found:
             lines += ["", f"## {title}", ""] + [f"- {line}" for line in found]
     return "\n".join(lines) + "\n"
@@ -108,7 +84,8 @@ _LABELS = {
     "moved": "場所の移動", "removed": "外した", "needs_ocr": "画像だけ", "transcribed": "文字起こしした", "outside_drive": "共有ドライブの外",
     "held": "検索に載せない", "undecided": "載せるか未決定", "error": "読めない", "error_kept": "読めないまま", "empty": "本文なし",
     "documents": "要約", "rows": "行", "left_for_next_run": "次の回へ", "not_backed_up_yet": "バックアップ待ち",
-    "export_failed": "書き出しの失敗", "removal_stopped": "外すのを見送り", "extractor_stopped": "取り出しの中断",
+    "export_failed": "書き出しの失敗", "summarized": "作った", "asked_again": "書き直させた", "flagged": "要確認を付けた",
+    "no_answer": "答えなし", "put_off": "見合わせ", "tokens": "トークン", "removal_stopped": "外すのを見送り", "extractor_stopped": "取り出しの中断",
 }
 
 
@@ -145,6 +122,8 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
     report: dict = {"steps": {}, "problems": [], "unreadable": [], "waiting": []}
     moved: dict[str, str] = {}
     removed: list[str] = []
+    summaries: dict[str, str] = {}
+    now = dt.datetime.now(zone)
 
     def step(name: str, action: Callable[[], dict]) -> None:
         try:
@@ -172,16 +151,24 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
         report["steps"]["文書の本文"]["undecided"] = sum(
             document_ext(entry.path) in DOCUMENT_EXTS and is_held(entry.path, config["text"]) for entry in source.documents)
 
+    def summary_step():
+        waiting = waiting_for_summary(source, outputs, moved, config.get("summaries", {}))
+        report["waiting"] = waiting
+        result, written = summarize(outputs, state, config, waiting, now)
+        summaries.update(written)
+        report["waiting"] = [document for document in waiting if document not in written]
+        return result
+
+    step("要約", documents(summary_step))
+
     def keyword_step() -> dict:
-        counts = rebuild_index(source, outputs, moved, removed)
+        counts = rebuild_index(source, outputs, moved, removed, summaries)
         problem = counts.pop("problem", None)
         if problem:
             report["problems"].append(problem)
         return counts
 
     step("キーワード索引", keyword_step)
-    step("要約待ち", lambda: report["waiting"].extend(waiting_for_summary(source, outputs, moved)) or {})
-    del report["steps"]["要約待ち"]
     now = dt.datetime.now(zone)
     step("更新の状況", lambda: outputs.write(STATUS_PAGE, status_page(report, now)) or {})
 
@@ -199,7 +186,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="目録の毎日の更新（AI は使わない）")
+    parser = argparse.ArgumentParser(description="目録の毎日の更新")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--trial", type=Path, help="ここに書くだけにする。今の目録は読むだけ")
     args = parser.parse_args(argv)

@@ -10,16 +10,14 @@ import unicodedata
 
 from backup_source import BackupSource
 from outputs import Outputs
+from summary_format import KIND, WORDS, sections, without_bullet
 from text_step import write_table
 
 INDEX = "fulltext/summaries/keyword_index.tsv"
 FOLDER = "fulltext/summaries/perdoc/"
-_SPLIT = re.compile(r"[,、，\s/・|｜]+")
+# 「1,200円」の桁区切りでは分けない
+_SPLIT = re.compile(r"(?:[、\s/・|｜]|[,，](?!\d{3}(?!\d))|(?<!\d)[,，])+")
 _NOISE = {"要確認", "該当なし", "明示なし", "不明", "なし", "記載なし"}
-
-
-def _clean(line: str) -> str:
-    return line.replace("【種別】", "").replace("【キーワード】", "").strip(" 　:：")
 
 
 def _meaningful(word: str) -> bool:
@@ -32,18 +30,16 @@ def _meaningful(word: str) -> bool:
 def keywords(summary: str, fallback: str) -> list[tuple[str, str, str]]:
     lines = summary.splitlines()
     document = lines[0][2:].strip() if lines and lines[0].startswith("# ") else fallback
-    kind = words = ""
-    for line in lines:
-        if "【種別】" in line:
-            kind = _clean(line)
-        if "【キーワード】" in line:
-            words = _clean(line)
+    parts = sections(summary)
+    kind = (parts.get(KIND) or [""])[0].strip(" 　")
+    words = "、".join(without_bullet(line) for line in parts.get(WORDS, []))
     found = dict.fromkeys(
         unicodedata.normalize("NFKC", word).strip(" 　.。,、") for word in _SPLIT.split(words))
     return [(word, kind, document) for word in found if len(word) >= 2 and _meaningful(word)]
 
 
-def rebuild_index(source: BackupSource, outputs: Outputs, moved: dict[str, str], removed: list[str]) -> dict:
+def rebuild_index(source: BackupSource, outputs: Outputs, moved: dict[str, str], removed: list[str], fresh: dict[str, str]) -> dict:
+    """fresh はこの回に書いた要約（文書 → 中身）。"""
     gone = set(removed)
     rows, documents = [], 0
     for relative in source.catalog:
@@ -54,8 +50,11 @@ def rebuild_index(source: BackupSource, outputs: Outputs, moved: dict[str, str],
             continue
         documents += 1
         for word, kind, document in keywords(summary, relative[len(FOLDER):-3]):
-            if document not in gone:
-                rows.append((word, kind, moved.get(document, document)))
+            document = "" if document in gone else moved.get(document, document)
+            if document and document not in fresh:
+                rows.append((word, kind, document))
+    for document, summary in fresh.items():
+        rows += keywords(summary, document)
     rows.sort(key=lambda row: (row[0], row[2]))
     text = write_table(["keyword", "種別", "元パス"], [list(row) for row in rows])
     # 要約が読めなかった回に、索引を空に近いもので上書きしない。
