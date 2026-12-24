@@ -43,6 +43,7 @@ class FilePlacesTests(unittest.TestCase):
         self.assertIn("`raw/ファイルの場所.tsv`", guide)
         self.assertIn(r"`\.ai\t`", guide)
         self.assertIn("`2026医薬祭/` のような現行年度の場所", guide)
+        self.assertIn("道順は共有ドライブの直下から", guide)
         self.assertNotIn("{現行年度}", guide)
 
 
