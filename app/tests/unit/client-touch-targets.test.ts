@@ -2,10 +2,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// Buttons on a touch screen are 44px high (../docs/ui-guidelines.md §5). The touch rule for every button in styles.css,
-// `button { min-height: 44px }`, names the element only: any rule with a class in it wins over it, and 36 such rules
-// kept their buttons at 24–40px until 2026-12-25. This reads the stylesheets in the order of the build and asks, for every
-// rule that makes a button lower than 44px, for a touch rule that wins over it. The heights as drawn are in
+// Buttons and selects on a touch screen are 44px high (../docs/ui-guidelines.md §5). The touch rule for all of them in
+// styles.css, `button, select { min-height: 44px }`, names the element only: any rule with a class in it wins over it, and
+// 41 such rules (36 of buttons, 5 of selects) kept theirs at 24–40px until 2026-12-25. This reads the stylesheets in the
+// order of the build and asks, for every rule that makes one lower than 44px, for a touch rule that wins over it. The heights as drawn are in
 // tests/e2e/touch-targets.spec.ts (the browser tests are not part of CI; this one is).
 const CLIENT = path.resolve(__dirname, '../../src/client');
 const TOUCH_PX = 44;
@@ -69,7 +69,7 @@ function weight(selector: string): number {
   return (names.length - elements + (selector.match(/(?<!:):(?!:)[\w-]+/g)?.length ?? 0)) * 100 + elements;
 }
 
-/** Whether every element `low` names is also one that `answer` names: its button, and what is around it, in order. */
+/** Whether every element `low` names is also one that `answer` names: its button or select, and what is around it, in order. */
 function covers(answer: string, low: string): boolean {
   const a = partsOf(answer);
   const l = partsOf(low);
@@ -83,14 +83,14 @@ function covers(answer: string, low: string): boolean {
   });
 }
 
-/** The classes the screens give to a <button> (or to the links and labels drawn as one, .button). */
-function buttonClasses(dir: string, found = new Set(['button'])): Set<string> {
+/** The classes the screens give to a <button> or a <select> (or to the links and labels drawn as a button, .button). */
+function controlClasses(dir: string, found = new Set(['button'])): Set<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) buttonClasses(full, found);
+    if (entry.isDirectory()) controlClasses(full, found);
     else if (entry.name.endsWith('.tsx')) {
       const text = readFileSync(full, 'utf8');
-      for (let i = text.indexOf('<button'); i >= 0; i = text.indexOf('<button', i + 1)) {
+      for (const { index: i } of text.matchAll(/<(?:button|select)\b/g)) {
         // To the end of the tag: the first > outside the braces of its attributes.
         let depth = 0;
         let end = i;
@@ -119,15 +119,15 @@ function buttonClasses(dir: string, found = new Set(['button'])): Set<string> {
 const px = (value: string) => (value.endsWith('px') || value === '0' ? parseFloat(value) : NaN);
 const isTouch = (r: Rule) => r.media.length > 0 && r.media.every((m) => m.split(',').some((q) => q.trim() === '(pointer: coarse)'));
 
-/** The rules that leave a button lower than 44px on a touch screen, as `file selector (px)`. */
-function lowButtons(rules: Rule[], classes: ReadonlySet<string>): string[] {
+/** The rules that leave a button or a select lower than 44px on a touch screen, as `file selector (px)`. */
+function lowControls(rules: Rule[], classes: ReadonlySet<string>): string[] {
   const answers = rules.filter((r) => isTouch(r) && px(r.minHeight) >= TOUCH_PX);
   return rules
     .filter((r) => !r.media.some((m) => /\bprint\b|pointer: fine/.test(m)) && !/::/.test(r.selector) && !(px(r.minHeight) >= TOUCH_PX))
     .filter((r) => {
       const last = [...partsOf(r.selector).at(-1)!];
       const element = last.find((n) => /^[a-z]/.test(n));
-      return element ? element === 'button' : last.some((n) => n.startsWith('.') && classes.has(n.slice(1)));
+      return element ? element === 'button' || element === 'select' : last.some((n) => n.startsWith('.') && classes.has(n.slice(1)));
     })
     .filter((r) => {
       // In a stylesheet of one place, `.cal-day` is a button inside `.cal`.
@@ -144,13 +144,13 @@ function clientRules(): Rule[] {
   return rules;
 }
 
-describe('buttons on a touch screen', () => {
+describe('buttons and selects on a touch screen', () => {
   const rules = clientRules();
-  const classes = buttonClasses(CLIENT);
+  const classes = controlClasses(CLIENT);
 
-  it('answers every rule that makes a button lower than 44px with a touch rule that wins over it', () => {
+  it('answers every rule that makes a button or a select lower than 44px with a touch rule that wins over it', () => {
     const known = [...Object.keys(LOW_ON_PURPOSE), ...SIZED_ELSEWHERE];
-    const low = lowButtons(rules, classes);
+    const low = lowControls(rules, classes);
     // One that is no longer low leaves the lists above.
     expect(known.filter((s) => !low.some((l) => l.includes(` ${s} (`))), 'no longer low').toEqual([]);
     expect(
@@ -167,9 +167,9 @@ describe('buttons on a touch screen', () => {
     }
   });
 
-  it('sees the shapes the low buttons had', () => {
-    const touch = '@media (pointer: coarse) { button { min-height: 44px; } }';
-    const check = (css: string) => lowButtons(rulesOf('x.css', css, 0), new Set(['button', 'more']));
+  it('sees the shapes the low ones had', () => {
+    const touch = '@media (pointer: coarse) { button, select { min-height: 44px; } }';
+    const check = (css: string) => lowControls(rulesOf('x.css', css, 0), new Set(['button', 'more']));
     // A class wins over the element, wherever the touch rule stands.
     expect(check(`${touch} .bar button { min-height: 36px; }`)).toEqual(['x.css .bar button (36px)']);
     expect(check(`.more { min-height: 2rem; } ${touch}`)).toEqual(['x.css .more (2rem)']);
@@ -178,7 +178,9 @@ describe('buttons on a touch screen', () => {
     expect(check(`@media (pointer: coarse) { .bar button { min-height: 44px; } } .bar button { min-height: 36px; }`)).toHaveLength(1);
     expect(check(`.bar button { min-height: 36px; } @media (max-width: 900px) { .bar button { min-height: 44px; } }`)).toHaveLength(1);
     expect(check(`.menu .more { min-height: 40px; } @media (max-width: 900px), (pointer: coarse) { .more { min-height: 44px; } }`)).toHaveLength(1);
-    // Not a button, or not on a screen.
+    // A select is held the same way; the rule for every select, before the touch rule, is answered by it.
+    expect(check(`select { min-height: 40px; } ${touch} .sort select { min-height: 32px; }`)).toEqual(['x.css .sort select (32px)']);
+    // Neither of the two, or not on a screen.
     expect(check('.row { min-height: 30px; } .bar button > span { min-height: 10px; } @media print { .more { min-height: 0; } }')).toEqual([]);
   });
 });

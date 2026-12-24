@@ -537,8 +537,10 @@
   cursor: pointer;
 }
 
-/* The touch rule at the end of the file names the button alone; the 40px above names its menu too, and won. */
+/* The touch rule at the end of the file names the button alone; the 40px above names its menu too, and won. The choice
+   of the books on top of the column (36px) is not in that rule. */
 @media (pointer: coarse) {
+  .books-v2-nav-top select,
   .books-v2-settings-menu .books-v2-settings-btn {
     min-height: 44px;
   }

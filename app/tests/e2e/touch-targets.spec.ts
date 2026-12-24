@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
 import { expect, loginAs, openBooksSection, resetSample, test } from './fixtures.js';
 
-// The buttons as drawn on a touch screen: 44px high (docs/ui-guidelines.md §5), on a phone and on a wide touch screen
-// (a tablet held sideways, where the rules for narrow screens do not help). Until 2026-12-25, 36 rules with a class kept
+// The buttons and selects as drawn on a touch screen: 44px high (docs/ui-guidelines.md §5), on a phone and on a wide touch screen
+// (a tablet held sideways, where the rules for narrow screens do not help). Until 2026-12-25, 41 rules with a class kept
 // theirs at 24–40px. That no new rule does so is held by tests/unit/client-touch-targets.test.ts, which CI runs;
 // this opens the screens where they were. The demo with its full data, as the persona with every permission.
 
@@ -11,18 +11,18 @@ test.use({ server: 'bank' });
 /** The × inside a chip stays 32px (24px at least, WCAG 2.5.8). */
 const CHIP_X = '.chip-remove, .helper-remove';
 
-/** Every button on the screen now, links and labels drawn as one included, at least 44px high; `has` must be among them. */
+/** Every button (links and labels drawn as one included) and select on the screen now, at least 44px high; `has` must be among them. */
 async function fingers(page: Page, where: string, has: string[]) {
   for (const selector of has) await expect(page.locator(selector).filter({ visible: true }).first(), `${where}: ${selector}`).toBeVisible();
   const small = await page.evaluate(
     (x) =>
-      [...document.querySelectorAll<HTMLElement>('button, a.button, label.button')]
+      [...document.querySelectorAll<HTMLElement>('button, a.button, label.button, select')]
         .filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.offsetHeight > 0 && !el.closest('.sr-only'))
-        .map((el) => ({ what: `${el.className || el.tagName}: ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 20)}`, h: el.offsetHeight, least: el.matches(x) ? 24 : 44 }))
+        .map((el) => ({ what: `${el.className || el.tagName}: ${(el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent ?? '').trim().slice(0, 20)}`, h: el.offsetHeight, least: el.matches(x) ? 24 : 44 }))
         .filter((b) => b.h < b.least),
     CHIP_X,
   );
-  expect.soft(small, `${where}: buttons too low for a finger`).toEqual([]);
+  expect.soft(small, `${where}: too low for a finger`).toEqual([]);
   const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, viewport: innerWidth }));
   expect.soft(size.content, `${where}: no sideways scroll`).toBeLessThanOrEqual(size.viewport);
 }
@@ -50,7 +50,7 @@ for (const [name, viewport] of [
     test('mail and the official LINE: the list, what is opened and the window to write', async ({ page }) => {
       await open(page, '#/all');
       await expect(page.locator('button.thread').first()).toBeVisible();
-      await fingers(page, 'the list', ['.search-row button', ...(wide ? ['.sidebar .nav-item'] : [])]);
+      await fingers(page, 'the list', ['.search-row button', '.filter-row select', '.page-size select', ...(wide ? ['.sidebar .nav-item'] : [])]);
       await page.locator('button.thread').first().tap();
       await expect(page.locator('.thread-title')).toBeVisible();
       await fingers(page, 'an opened mail', ['.label-input-row button']);
@@ -69,7 +69,8 @@ for (const [name, viewport] of [
     test('tasks: the list, an opened task and the notice with its way back', async ({ page }) => {
       await open(page, '#/tasks');
       await expect(page.locator('[data-task-id]').first()).toBeVisible();
-      await fingers(page, 'the list', ['.list-bar .quiet']);
+      if (!wide) await page.locator('.filters-toggle').tap(); // the conditions are folded on a phone
+      await fingers(page, 'the list', ['.list-bar .quiet', '.sort-field select']);
       await page.locator('[data-task-id]').first().tap();
       await fingers(page, 'an opened task', ['.detail-section .status-button']);
       await open(page, '#/tasks');
@@ -103,7 +104,7 @@ for (const [name, viewport] of [
     test('books: the settings’ menu and 請求管理', async ({ page }) => {
       await open(page, '#/books');
       await openBooksSection(page, 'settings');
-      await fingers(page, 'the settings of the books', ['.books-v2-settings-btn']);
+      await fingers(page, 'the settings of the books', ['.books-v2-settings-btn', ...(wide ? ['.books-v2-nav-top select'] : [])]);
       await openBooksSection(page, 'payments');
       await expect(page.getByTestId('accounting-new-invoice')).toBeVisible();
       await fingers(page, '請求管理', []);
