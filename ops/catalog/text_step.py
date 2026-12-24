@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 from backup_source import BackupSource
-from drive_listing import Entry
+from drive_listing import MIME_EXT, Entry
 from outputs import Outputs
 
 MANIFEST = "fulltext/manifest.tsv"
@@ -28,9 +28,16 @@ def summary_path(document: str) -> str:
     return f"fulltext/summaries/perdoc/{document}.md"
 
 
-def document_ext(path: str) -> str:
-    name = path.rsplit("/", 1)[-1].lower().removesuffix(" のコピー")
-    return name.rsplit(".", 1)[-1] if "." in name else ""
+def document_ext(entry: Entry) -> str:
+    """文書の種類。名前の末尾が拡張子の形でないとき（「名簿.xlsx のコピー (1)」「案.　改docx」）は、Drive が持つ種類で決める。
+
+    拡張子の形をしていれば名前に従う。デザインの原稿（.ai）や一時ファイル（.tmp）も、Drive は PDF や Word とみなすため。
+    """
+    name = entry.path.rsplit("/", 1)[-1].lower().removesuffix(" のコピー")
+    extension = name.rsplit(".", 1)[-1] if "." in name else ""
+    if extension.isascii() and extension.isalnum() and not extension.isdigit():
+        return extension
+    return MIME_EXT.get(entry.mime, "").removeprefix(".")
 
 
 def write_table(columns: list[str], rows: list[list]) -> str:
@@ -52,12 +59,12 @@ class TextResult:
     unreadable: list[str] = field(default_factory=list)
 
 
-def is_target(path: str, rules: dict) -> bool:
-    if path.startswith(".") or path.rsplit("/", 1)[-1].startswith("._"):
+def is_target(entry: Entry, rules: dict) -> bool:
+    if entry.path.startswith(".") or entry.path.rsplit("/", 1)[-1].startswith("._"):
         return False
-    if document_ext(path) not in DOCUMENT_EXTS:
+    if document_ext(entry) not in DOCUMENT_EXTS:
         return False
-    return not is_held(path, rules)
+    return not is_held(entry.path, rules)
 
 
 def is_held(path: str, rules: dict) -> bool:
@@ -116,7 +123,7 @@ def update_text(source: BackupSource, outputs: Outputs, state: dict, config: dic
     raw = outputs.read_shared(MANIFEST)
     rows = {row["rel_path"]: row for row in csv.DictReader(io.StringIO(raw, newline=""), delimiter="\t")}
     before = json.dumps(rows, ensure_ascii=False)
-    entries = {entry.path: entry for entry in source.documents if is_target(entry.path, rules)}
+    entries = {entry.path: entry for entry in source.documents if is_target(entry, rules)}
     entries = adopt_known_names(entries, set(rows))
     known: dict[str, dict] = state.setdefault(STATE, {})
 
@@ -160,7 +167,7 @@ def _follow_moves(source, outputs, rows, entries, known, result) -> None:
         new = new_place.get(seen["id"])
         if new is None or old in entries or old not in rows:
             continue
-        if source.md5(entries[new]) != seen["md5"] or document_ext(old) != document_ext(new):
+        if source.md5(entries[new]) != seen["md5"] or rows[old]["ext"] != document_ext(entries[new]):
             continue
         text = source.catalog_text(text_path(old))
         if text is None:
@@ -193,7 +200,7 @@ def _extract(source, outputs, rows, known, queue, rules, result) -> None:
         if content is None:
             result.counts["not_backed_up_yet"] += 1
             continue
-        jobs.append({"key": key, "path": container_path(source, content, rules), "ext": document_ext(path)})
+        jobs.append({"key": key, "path": container_path(source, content, rules), "ext": document_ext(entry)})
         waiting[key] = (path, entry, checksum)
     answers |= run_extractor(rules["extract_command"], jobs, rules.get("timeout_seconds", 3600))
     for key, (path, entry, checksum) in waiting.items():
@@ -211,7 +218,7 @@ def _extract(source, outputs, rows, known, queue, rules, result) -> None:
 
 
 def _store(outputs: Outputs, path: str, entry: Entry, answer: dict, previous: dict | None) -> dict:
-    extension = document_ext(path)
+    extension = document_ext(entry)
     row = {"rel_path": path, "ext": extension, "size": str(entry.size), "mtime": str(int(entry.modified.timestamp())),
            "method": extension, "pages": "", "chars": "", "needs_ocr": "0"}
     if "error" in answer:

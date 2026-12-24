@@ -149,7 +149,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
     step("Google 文書", documents(lambda: merge_google_documents(source, outputs, config)))
     if "文書の本文" in report["steps"]:
         report["steps"]["文書の本文"]["undecided"] = sum(
-            document_ext(entry.path) in DOCUMENT_EXTS and is_held(entry.path, config["text"]) for entry in source.documents)
+            document_ext(entry) in DOCUMENT_EXTS and is_held(entry.path, config["text"]) for entry in source.documents)
 
     def summary_step():
         waiting = waiting_for_summary(source, outputs, moved, config.get("summaries", {}))
