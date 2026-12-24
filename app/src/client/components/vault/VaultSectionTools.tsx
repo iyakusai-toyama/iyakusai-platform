@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, fmtDate } from '../../api';
+import { fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import {
@@ -14,6 +14,7 @@ import {
   type VaultRole,
   type VaultSectionSummary,
 } from '../../../shared/vault';
+import { vaultApi } from './vaultApi';
 
 // The selected group (a section in the code): the state of its paper copy and its print, then (on a button) who may
 // see it and its record. Renaming and removing a group are an access administrator's, kept under その他 apart from the
@@ -126,7 +127,7 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
     e.preventDefault();
     setBusy(true);
     try {
-      await api('PUT', `/api/vault/sections/${section.id}`, { name, note, expectedVersion: section.version });
+      await vaultApi('PUT', `/api/vault/sections/${section.id}`, { name, note, expectedVersion: section.version });
       onChanged();
     } catch (err) {
       onFail(err);
@@ -137,7 +138,7 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
   const remove = async () => {
     setBusy(true);
     try {
-      await api('DELETE', `/api/vault/sections/${section.id}?expectedVersion=${section.version}`);
+      await vaultApi('DELETE', `/api/vault/sections/${section.id}?expectedVersion=${section.version}`);
       onRemoved();
     } catch (err) {
       onFail(err);
@@ -188,7 +189,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<VaultMembersResponse>('GET', `/api/vault/sections/${section.id}/members`, undefined, signal);
+      return vaultApi<VaultMembersResponse>('GET', `/api/vault/sections/${section.id}/members`, undefined, signal);
     },
     [section.id, refresh],
   );
@@ -204,7 +205,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
     if (!data) return;
     setBusy(true);
     try {
-      await api('PUT', `/api/vault/sections/${section.id}/members`, { kind: k, target: t, role: r, expectedVersion: data.section.version });
+      await vaultApi('PUT', `/api/vault/sections/${section.id}/members`, { kind: k, target: t, role: r, expectedVersion: data.section.version });
       setTarget('');
       setRefresh((n) => n + 1);
       onChanged();
@@ -335,7 +336,7 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
 }
 
 function Events({ section }: { section: VaultSectionSummary }) {
-  const load = useCallback((signal: AbortSignal) => api<VaultEventsResponse>('GET', `/api/vault/sections/${section.id}/events?limit=100`, undefined, signal), [section.id]);
+  const load = useCallback((signal: AbortSignal) => vaultApi<VaultEventsResponse>('GET', `/api/vault/sections/${section.id}/events?limit=100`, undefined, signal), [section.id]);
   const events = useLoader(load);
   return (
     <div className="vault-events" data-testid="vault-events-panel">

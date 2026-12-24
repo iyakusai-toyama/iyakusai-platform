@@ -2,11 +2,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { compareDepartments } from '../../shared/departments.js';
+import { MFA_REQUIRED } from '../../shared/mfa.js';
 import {
   VAULT_EMAIL,
   VAULT_ENTRY_ID,
   VAULT_FIELD_LABELS,
   VAULT_LIMITS,
+  VAULT_OPENING_HEADER,
   VAULT_REAUTH_REQUIRED,
   VAULT_ROLES,
   VAULT_SECRET_KEYS,
@@ -20,16 +22,19 @@ import {
   type VaultEventsResponse,
   type VaultMembersResponse,
   type VaultMetaResponse,
+  type VaultOpenResponse,
   type VaultPrintResponse,
   type VaultRevealResponse,
   type VaultRole,
   type VaultSecret,
   type VaultSectionSummary,
   type VaultSectionsResponse,
+  type VaultSettingsResponse,
 } from '../../shared/vault.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import { VaultUnreadable, type VaultCipher } from './cipher.js';
+import { VaultOpenings } from './openings.js';
 import { VaultStore, type EntryRow, type MemberRow, type SectionRow, type VaultRefusal } from './store.js';
 
 // パスワード帳 over HTTP (2026-11-23). Committee members only (temporary staff never; their allowed routes are a list
@@ -39,6 +44,9 @@ import { VaultStore, type EntryRow, type MemberRow, type SectionRow, type VaultR
 //   are on the section themselves (adding themselves is recorded like any other change);
 // - every route that reads or changes entries, prints, or changes who opens a section needs the password typed on this
 //   device within `revealMinutes` (401 vault_reauth_required; the screen asks for it and calls /api/auth/reauth);
+// - with 開くたびに2段階認証 on (2026-12-24, an access administrator's setting), the same routes also need this page's
+//   opening of the book (403 mfa_required): the second factor passed on this session, exchanged once at /api/vault/open
+//   for a mark the page sends with each request. A remembered browser does not count as passed;
 // - lists carry names, addresses and IDs only. A password or a note leaves the server one at a time (reveal) or in a
 //   section's print, and is recorded before it does. No value is logged; the answers are no-store (http/app.ts).
 // A section or an entry the person may not open answers 404, as if it did not exist.
@@ -55,13 +63,20 @@ export interface VaultViewer {
   departments: string[];
   /** When the password was last typed on this device (epoch ms; 0 for a card sign-in). */
   passwordAt: number;
+  /** The person's second factor and when it was last passed on this session (epoch ms); null: this sign-in has none (demo). */
+  secondFactor: { enrolled: boolean; passedAt: number | null } | null;
 }
+
+/** The viewer with the opening of the book this request carries. */
+type Visitor = VaultViewer & { opening: string | null };
 
 export interface VaultRouteDeps {
   /** The signed-in committee member, or null for a person who may not use the password book. Throws when nobody is signed in. */
   viewer: (request: FastifyRequest) => VaultViewer | null;
   /** The committee members who could be named on a section (no temporary staff, no disabled accounts). */
   members: () => { id: string; name: string; departments: string[] }[];
+  /** Who of them has a second factor, and who is an access administrator (for the setting's screen only). */
+  secondFactors: () => { enrolled: Set<string>; administrators: Set<string> };
   /** The roster name of an account, or a placeholder (never an ID). */
   nameOf: (userId: string) => string;
   clock: () => string;
@@ -102,6 +117,7 @@ const createBody = z.strictObject({ ...plainShape, password: line(VAULT_LIMITS.p
 const updateBody = z.strictObject({ ...plainShape, password: line(VAULT_LIMITS.password).nullable(), notes: body(VAULT_LIMITS.notes).nullable(), expectedVersion: z.number().int().min(1) });
 const entriesQuery = z.strictObject({ sectionId: z.string().regex(VAULT_SECTION_ID).optional() });
 const revealBody = z.strictObject({ field: z.enum(['password', 'notes']), purpose: z.enum(['show', 'copy', 'edit']) });
+const settingsBody = z.strictObject({ secondFactorRequired: z.boolean() });
 const eventsQuery = z.strictObject({ limit: z.coerce.number().int().min(1).max(VAULT_LIMITS.events).default(50) });
 
 const REFUSED: Record<VaultRefusal, string> = {
@@ -139,37 +155,50 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
     const grants = runtime.store.allMembers();
     const member = [...grants.values()].some((g) => VaultStore.roleIn(g, viewer.user.id, viewer.departments) !== null);
     const until = viewer.passwordAt + runtime.revealMinutes * 60_000;
-    return { enabled: true, canOpen: admin || member, canAdminister: admin, revealMinutes: runtime.revealMinutes, freshUntil: until > Date.parse(deps.clock()) ? new Date(until).toISOString() : null };
+    return { enabled: true, canOpen: admin || member, canAdminister: admin, revealMinutes: runtime.revealMinutes, freshUntil: until > Date.parse(deps.clock()) ? new Date(until).toISOString() : null, secondFactor: { available: viewer.secondFactor !== null, required: runtime.store.secondFactorSetting()?.required ?? false } };
   });
   if (!runtime) return;
   const { store, cipher } = runtime;
+  const openings = new VaultOpenings();
+  const windowMs = runtime.revealMinutes * 60_000;
 
   // ---- who the person is, and what they may do
 
-  const member = (request: FastifyRequest): VaultViewer => {
+  const member = (request: FastifyRequest): Visitor => {
     const viewer = deps.viewer(request);
     if (!viewer) throw new DomainError('forbidden', 'パスワード帳は委員だけが使えます。');
-    return viewer;
+    const opening = request.headers[VAULT_OPENING_HEADER];
+    return { ...viewer, opening: typeof opening === 'string' ? opening : null };
   };
   const isAdmin = (v: VaultViewer) => v.user.canManageAccess;
   const roleOf = (v: VaultViewer, sectionId: string) => VaultStore.roleIn(store.members(sectionId), v.user.id, v.departments);
-  const isFresh = (v: VaultViewer) => Date.parse(deps.clock()) - v.passwordAt <= runtime.revealMinutes * 60_000;
-  /** The password typed on this device recently enough; otherwise the screen asks for it again. */
-  const fresh = (v: VaultViewer) => {
-    if (!isFresh(v)) {
+  const passwordFresh = (v: Visitor) => Date.parse(deps.clock()) - v.passwordAt <= windowMs;
+  const secondFactorRequired = () => store.secondFactorSetting()?.required ?? false;
+  /** The book is open on this page: always when the setting is off. A second factor removed since closes it. */
+  const isOpen = (v: Visitor) => !secondFactorRequired() || (v.secondFactor?.enrolled === true && openings.isOpen(v.user.id, v.opening, Date.parse(deps.clock())));
+  const isFresh = (v: Visitor) => passwordFresh(v) && isOpen(v);
+  /** The password typed on this device recently enough, and the book open on this page; otherwise the screen asks again. */
+  const fresh = (v: Visitor) => {
+    if (!passwordFresh(v)) {
       throw new HttpError(401, { error: VAULT_REAUTH_REQUIRED, message: `パスワード帳を使うには、パスワードをもう一度入力してください（入力してから ${runtime.revealMinutes} 分を過ぎたため）。` });
     }
+    if (!isOpen(v)) {
+      throw new HttpError(403, {
+        error: MFA_REQUIRED,
+        message: v.secondFactor?.enrolled ? 'パスワード帳は、開くたびに2段階認証が必要です。画面を読み込み直して、もう一度開いてください。' : 'パスワード帳を開くには、2段階認証の登録が必要です（設定 › 2段階認証）。',
+      });
+    }
   };
-  const user = (request: FastifyRequest): VaultViewer => {
+  const user = (request: FastifyRequest): Visitor => {
     const v = member(request);
     if (!isAdmin(v) && ![...store.allMembers().values()].some((g) => VaultStore.roleIn(g, v.user.id, v.departments) !== null)) {
       throw new DomainError('forbidden', 'パスワード帳のグループの閲覧できる人に入っていません。グループを管理する人か権限管理者に依頼してください。');
     }
     return v;
   };
-  const administrator = (request: FastifyRequest): VaultViewer => {
+  const administrator = (request: FastifyRequest, refused = 'グループを作る・名前を変える・消すことができるのは権限管理者だけです。'): Visitor => {
     const v = member(request);
-    if (!isAdmin(v)) throw new DomainError('forbidden', 'グループを作る・名前を変える・消すことができるのは権限管理者だけです。');
+    if (!isAdmin(v)) throw new DomainError('forbidden', refused);
     return v;
   };
   /** The section, for a person who is on it with at least `need`, or an administrator when `admins` is set; else 404. */
@@ -234,6 +263,57 @@ export function registerVaultRoutes(app: FastifyInstance, runtime: VaultRuntime 
     if (!name) invalid('サイト名を入力してください。', 'name');
     return { name, purpose: raw.purpose.trim(), url: raw.url.trim(), username: raw.username.trim(), email: raw.email.trim(), password, notes: notes.replace(/\r\n/g, '\n').trimEnd() };
   };
+
+  // ---- opening the book, and whether each opening needs the second factor (2026-12-24)
+
+  // What is still needed is an answer, not an error: the screen asks for it and comes back here.
+  app.post('/api/vault/open', async (request): Promise<VaultOpenResponse> => {
+    const v = user(request);
+    deps.parse(z.strictObject({}), request.body);
+    if (!passwordFresh(v)) return { opened: false, needs: 'password' };
+    if (!secondFactorRequired()) return { opened: true, opening: null, until: new Date(v.passwordAt + windowMs).toISOString() };
+    if (!v.secondFactor?.enrolled) return { opened: false, needs: 'enroll' };
+    const now = Date.parse(deps.clock());
+    const opening = openings.open(v.user.id, v.secondFactor.passedAt, now, now + windowMs);
+    return opening ? { opened: true, opening, until: new Date(now + windowMs).toISOString() } : { opened: false, needs: 'second_factor' };
+  });
+
+  app.post('/api/vault/close', async (request) => {
+    const v = member(request);
+    deps.parse(z.strictObject({}), request.body);
+    openings.close(v.user.id, v.opening);
+    return { closed: true };
+  });
+
+  const settings = (v: Visitor): VaultSettingsResponse => {
+    const setting = store.secondFactorSetting();
+    const { enrolled, administrators } = deps.secondFactors();
+    const grants = [...store.allMembers().values()];
+    const openers = deps.members().filter((p) => administrators.has(p.id) || grants.some((g) => VaultStore.roleIn(g, p.id, p.departments) !== null));
+    return {
+      secondFactorRequired: setting?.required ?? false,
+      viewerEnrolled: v.secondFactor?.enrolled ?? false,
+      changedAt: setting?.changedAt ?? null,
+      changedByName: setting ? deps.nameOf(setting.changedBy) : null,
+      openers: openers.length,
+      notEnrolled: v.secondFactor === null ? [] : openers.filter((p) => !enrolled.has(p.id)).map((p) => p.name).sort((a, b) => a.localeCompare(b, 'ja')),
+    };
+  };
+  const SETTINGS_REFUSED = 'パスワード帳の設定を変えることができるのは権限管理者だけです。';
+
+  app.get('/api/vault/settings', async (request) => settings(administrator(request, SETTINGS_REFUSED)));
+
+  // Turning it off needs an open book, so the second factor (fresh); turning it on, a second factor of one's own.
+  app.put('/api/vault/settings', async (request) => {
+    const v = administrator(request, SETTINGS_REFUSED);
+    const b = deps.parse(settingsBody, request.body);
+    fresh(v);
+    if (b.secondFactorRequired && !v.secondFactor?.enrolled) {
+      throw new DomainError('conflict', v.secondFactor === null ? 'このサーバーのログインには2段階認証がないため、必須にできません。' : '先に自分の2段階認証を登録してください（設定 › 2段階認証）。登録しないで必須にすると、自分もパスワード帳を開けなくなります。');
+    }
+    store.setSecondFactorRequired(b.secondFactorRequired, v.user.id, deps.clock());
+    return settings(v);
+  });
 
   // ---- sections
 

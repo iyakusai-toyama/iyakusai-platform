@@ -974,6 +974,8 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     },
     /** Accounts that can sign in now, for choosing people (grants); never for authorization. */
     listUsers: (): User[] => rt.service.listActiveIdentities().map(toUser),
+    /** The accounts (login IDs, as `listUsers`) with a second factor, for telling an administrator who has none yet. */
+    secondFactorAccounts: (): Set<string> => rt.service.accountsWithSecondFactor(),
     /** For showing who acted (rental permissions screen); never for authorization. */
     lookupUser: (initialLoginId: string): User | undefined => {
       const identity = rt.service.identityByLoginId(initialLoginId);

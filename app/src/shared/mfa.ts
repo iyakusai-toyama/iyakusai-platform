@@ -89,6 +89,14 @@ export interface MfaStatusResponse {
   emailFactor?: boolean;
 }
 
+/** The ways this session can pass the second factor again, the passkey first (SecondFactorForm's `methods`). */
+export const factorKinds = (mfa: MfaStatusResponse): MfaFactorKind[] => [
+  ...(mfa.passkeys.length ? ['passkey' as const] : []),
+  ...(mfa.totp ? ['totp' as const] : []),
+  ...(mfa.emailFactor ? ['email' as const] : []),
+  ...(mfa.backupCodesLeft ? ['backup' as const] : []),
+];
+
 /** POST /api/auth/mfa/setup: the proof asked before the second factor can be changed. */
 export interface MfaSetupResponse {
   setupId: string;

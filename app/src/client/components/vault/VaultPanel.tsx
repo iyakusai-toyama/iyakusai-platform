@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { ApiFailure, api, fmtDate, fmtListDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import { MFA_REQUIRED } from '../../../shared/mfa';
 import {
+  VAULT_AWAY_MINUTES,
   VAULT_EMAIL,
   VAULT_LIMITS,
   VAULT_REAUTH_REQUIRED,
@@ -21,6 +23,9 @@ import {
 } from '../../../shared/vault';
 import { VaultSectionTools } from './VaultSectionTools';
 import { VaultPrintSheet } from './VaultPrintSheet';
+import { VaultSecondFactor } from './VaultSecondFactor';
+import { VaultSettings } from './VaultSettings';
+import { closeVault, hasOpening, vaultApi } from './vaultApi';
 import './vault.css';
 
 // パスワード帳 (2026-11-23, its own tab). One screen: the groups as filters, a search, and the passwords with their copy
@@ -29,6 +34,10 @@ import './vault.css';
 // locks: after as long without use as a typed password is good for (the server's revealMinutes: 60 minutes on the
 // committee's server since 2026-11-23, the chair's choice), when the tab is hidden, and when the screen is left.
 // A copied value is cleared from the clipboard 30 seconds later.
+//
+// With 開くたびに2段階認証 on (2026-12-24, an administrator's setting), each opening asks for the second factor as well:
+// coming to this tab, after 閉じる, after the time without use, a reload. Going to another browser tab (to paste what was
+// copied) closes the screen as before, but back within VAULT_AWAY_MINUTES the same opening goes on.
 //
 // Words (2026-11-24, the chair's choice): a section is a グループ on the screen, an entry a パスワード, and the people
 // who may open a group are always 見られる人. The API and the code keep section/entry.
@@ -78,6 +87,8 @@ function scheduleClipboardClear(): void {
 }
 
 const isReauth = (err: unknown) => err instanceof ApiFailure && err.status === 401 && err.body?.error === VAULT_REAUTH_REQUIRED;
+/** The server says the book is not open on this page (開くたびに2段階認証). */
+const isUnopened = (err: unknown) => err instanceof ApiFailure && err.status === 403 && err.body?.error === MFA_REQUIRED;
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 const newToken = () => {
   const bytes = new Uint8Array(16);
@@ -121,7 +132,7 @@ export function VaultPanel({ active, onAvailable }: { active: boolean; onAvailab
   return <VaultBook meta={m} onMetaChanged={metaChanged} />;
 }
 
-type Phase = 'password' | 'open' | 'closed';
+type Phase = 'password' | 'factor' | 'open' | 'closed';
 
 function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaChanged: () => void }) {
   const [sectionsRefresh, setSectionsRefresh] = useState(0);
@@ -138,7 +149,8 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
   // No group yet (an administrator's first visit): the two first steps instead of an empty list.
   const firstRun = sections.data !== null && list.length === 0;
 
-  const [phase, setPhase] = useState<Phase>(meta.freshUntil === null ? 'password' : 'open');
+  const required = meta.secondFactor?.required ?? false;
+  const [phase, setPhase] = useState<Phase>(meta.freshUntil === null ? 'password' : required ? 'factor' : 'open');
   const [closedWhy, setClosedWhy] = useState('');
   // A new key opens the list afresh: its values start empty every time.
   const [openKey, setOpenKey] = useState(0);
@@ -155,6 +167,25 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     setSeenFresh(meta.freshUntil);
     setFreshUntil(meta.freshUntil);
   }
+  /** Until when this opening is good (開くたびに2段階認証), else null. */
+  const [openUntil, setOpenUntil] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  // Left for another browser tab: when the opening ends if the person does not come back.
+  const awayUntil = useRef<number | null>(null);
+  const awayTimer = useRef<number | null>(null);
+  const endAway = useCallback(() => {
+    awayUntil.current = null;
+    if (awayTimer.current !== null) window.clearTimeout(awayTimer.current);
+    awayTimer.current = null;
+  }, []);
+  // Leaving the password book (another tab of the app, signing out) ends its opening.
+  useEffect(
+    () => () => {
+      endAway();
+      closeVault();
+    },
+    [endAway],
+  );
 
   const byId = useMemo(() => new Map(list.map((s) => [s.id, s])), [list]);
   // A group that went away (removed, or the person was taken off it) falls back to all.
@@ -169,24 +200,50 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     setMessage(null);
     setNotice(null);
   }, []);
+  const askFactor = useCallback(() => {
+    closeVault();
+    setOpenUntil(null);
+    setPhase('factor');
+    setPrinting(null);
+    setPrintAsk(null);
+    setMessage(null);
+  }, []);
   const fail = useCallback(
     (err: unknown) => {
       if (isReauth(err)) askPassword();
+      else if (isUnopened(err)) askFactor();
       else setMessage(toFailure(err).message);
     },
-    [askPassword],
+    [askPassword, askFactor],
   );
-  const close = useCallback((why: string) => {
-    setPhase('closed');
-    setClosedWhy(why);
-    setPrinting(null);
-    setPrintAsk(null);
-    setTool((t) => (t === 'events' ? null : t));
-  }, []);
-  const reopen = () => {
+  const close = useCallback(
+    (why: string, away = false) => {
+      endAway();
+      if (away) {
+        awayUntil.current = Date.now() + VAULT_AWAY_MINUTES * 60_000;
+        awayTimer.current = window.setTimeout(closeVault, VAULT_AWAY_MINUTES * 60_000);
+      } else closeVault();
+      setPhase('closed');
+      setClosedWhy(why);
+      setShowSettings(false);
+      setPrinting(null);
+      setPrintAsk(null);
+      setTool((t) => (t === 'events' ? null : t));
+    },
+    [endAway],
+  );
+  const showList = () => {
     setPhase('open');
     setOpenKey((n) => n + 1);
     setMessage(null);
+  };
+  /** The password is good: the list, or the second factor first when this opening needs one. */
+  const reopen = () => {
+    // The timer alone would not do: a page the browser had put to sleep wakes with its timers late.
+    if (awayUntil.current !== null && Date.now() > awayUntil.current) closeVault();
+    endAway();
+    if (required && !hasOpening()) askFactor();
+    else showList();
   };
   /** The password was typed (on the lock screen, or inside a form whose window had run out). */
   const reauthed = useCallback(() => {
@@ -197,7 +254,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
   const print = async (s: VaultSectionSummary) => {
     setMessage(null);
     try {
-      setPrinting(await api<VaultPrintResponse>('POST', `/api/vault/sections/${s.id}/print`, {}));
+      setPrinting(await vaultApi<VaultPrintResponse>('POST', `/api/vault/sections/${s.id}/print`, {}));
       reloadSections();
     } catch (err) {
       fail(err);
@@ -220,7 +277,9 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
     setNotice(null);
   }, [reloadSections]);
 
-  const freshLabel = freshUntil ? new Date(freshUntil).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' }) : null;
+  // Both are UTC strings of one form: the earlier one is the smaller.
+  const until = freshUntil && openUntil && openUntil < freshUntil ? openUntil : freshUntil;
+  const freshLabel = until ? new Date(until).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' }) : null;
 
   return (
     <section className="vault-panel" aria-labelledby="vault-title" data-testid="vault-panel">
@@ -233,6 +292,11 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
                 {freshLabel} まで開いています
               </span>
             )}
+            {meta.canAdminister && meta.secondFactor?.available && (
+              <button type="button" className="quiet" aria-expanded={showSettings} onClick={() => setShowSettings((v) => !v)} data-testid="vault-settings-open">
+                設定
+              </button>
+            )}
             <button type="button" className="secondary" onClick={() => close('閉じました。')} data-testid="vault-lock">
               閉じる
             </button>
@@ -244,13 +308,44 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
       {phase === 'password' ? (
         <VaultReauth
           minutes={meta.revealMinutes}
+          factorNext={required}
           onDone={() => {
             reauthed();
             reopen();
           }}
         />
+      ) : phase === 'factor' ? (
+        <>
+          {notice && (
+            <p className="status ok" role="status">
+              {notice}
+            </p>
+          )}
+          <VaultSecondFactor
+            intro="パスワード帳は、開くたびに本人確認が必要です。"
+            onOpened={(openedUntil) => {
+              setOpenUntil(openedUntil);
+              showList();
+            }}
+            onPassword={askPassword}
+          />
+        </>
       ) : (
         <>
+          {phase === 'open' && showSettings && (
+            <VaultSettings
+              onChanged={(on) => {
+                onMetaChanged();
+                setNotice(on ? 'パスワード帳は、開くたびに2段階認証が必要になりました。' : '開くたびの2段階認証をやめました。');
+                if (on) askFactor();
+                else {
+                  closeVault();
+                  setOpenUntil(null);
+                }
+              }}
+              onFail={fail}
+            />
+          )}
           {firstRun ? (
             phase === 'open' &&
             (sections.data?.canAdminister ? (
@@ -326,6 +421,7 @@ function VaultBook({ meta, onMetaChanged }: { meta: VaultMetaResponse; onMetaCha
                 onChanged={entriesChanged}
                 onAskPrint={askPrint}
                 onReauthed={reauthed}
+                onReopened={setOpenUntil}
               />
             )
           )}
@@ -348,6 +444,7 @@ function OpenBook({
   onChanged,
   onAskPrint,
   onReauthed,
+  onReopened,
 }: {
   idleMinutes: number;
   selected: string;
@@ -355,22 +452,25 @@ function OpenBook({
   byId: Map<string, VaultSectionSummary>;
   onClearFilter: () => void;
   onFail: (err: unknown) => void;
-  onClose: (why: string) => void;
+  /** `away`: only another browser tab was brought to the front. */
+  onClose: (why: string, away?: boolean) => void;
   onChanged: () => void;
   onAskPrint: (sectionId: string) => void;
   onReauthed: () => void;
+  /** The second factor was passed inside a form: this opening is good until then. */
+  onReopened: (until: string) => void;
 }) {
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => {
       void refresh;
-      return api<VaultEntriesResponse>('GET', '/api/vault/entries', undefined, signal);
+      return vaultApi<VaultEntriesResponse>('GET', '/api/vault/entries', undefined, signal);
     },
     [refresh],
   );
   const loader = useLoader(load);
   const entries = loader.data;
-  const reauthNeeded = isReauth(loader.error);
+  const reauthNeeded = isReauth(loader.error) || isUnopened(loader.error);
   useEffect(() => {
     if (reauthNeeded) onFail(loader.error);
   }, [reauthNeeded, loader.error, onFail]);
@@ -403,7 +503,7 @@ function OpenBook({
         setMaskTick((n) => n + 1);
         return;
       }
-      onClose('画面を離れたため、非表示にしました。');
+      onClose('画面を離れたため、非表示にしました。', true);
     };
     const root = rootRef.current;
     root?.addEventListener('pointerdown', touch);
@@ -422,7 +522,7 @@ function OpenBook({
   }, [onClose, idleMinutes]);
 
   const failHere = (err: unknown) => {
-    if (isReauth(err)) onFail(err);
+    if (isReauth(err) || isUnopened(err)) onFail(err);
     else setMessage({ text: toFailure(err).message, error: true });
   };
   const copyText = async (text: string, what: string, clearLater: boolean) => {
@@ -442,7 +542,7 @@ function OpenBook({
   const reveal = async (entry: VaultEntryItem, field: VaultRevealField, purpose: 'show' | 'copy' | 'edit'): Promise<string | null> => {
     setMessage(null);
     try {
-      return (await api<VaultRevealResponse>('POST', `/api/vault/entries/${entry.id}/reveal`, { field, purpose })).value;
+      return (await vaultApi<VaultRevealResponse>('POST', `/api/vault/entries/${entry.id}/reveal`, { field, purpose })).value;
     } catch (err) {
       failHere(err);
       return null;
@@ -527,6 +627,7 @@ function OpenBook({
           onCancel={() => setEditing(null)}
           onFail={failHere}
           onReauthed={onReauthed}
+          onReopened={onReopened}
         />
       )}
       {!reauthNeeded && <LoadStatus loader={loader} what="パスワード" compact />}
@@ -553,7 +654,8 @@ function OpenBook({
   );
 }
 
-function VaultReauth({ minutes, onDone }: { minutes: number; onDone: () => void }) {
+/** `factorNext`: the second factor is asked after the password (開くたびに2段階認証). */
+function VaultReauth({ minutes, factorNext, onDone }: { minutes: number; factorNext: boolean; onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -573,13 +675,13 @@ function VaultReauth({ minutes, onDone }: { minutes: number; onDone: () => void 
   }
   return (
     <form className="account-form vault-reauth" onSubmit={submit} data-testid="vault-reauth">
-      <p>ログインのパスワードを入力してください（{minutes} 分間開きます）。</p>
+      <p>{factorNext ? 'ログインのパスワードを入力してください。続けて2段階認証を行います。' : `ログインのパスワードを入力してください（${minutes} 分間開きます）。`}</p>
       <label>
         パスワード
         <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
       </label>
       <button type="submit" disabled={busy || password.length === 0}>
-        {busy ? '確認中…' : 'パスワード帳を開く'}
+        {busy ? '確認中…' : factorNext ? '次へ' : 'パスワード帳を開く'}
       </button>
       {error && (
         <p className="status error" role="alert">
@@ -656,7 +758,7 @@ function NewSection({ startOpen = false, onCreated, onFail }: { startOpen?: bool
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await api<{ section: VaultSectionSummary }>('POST', '/api/vault/sections', { name, note });
+      const res = await vaultApi<{ section: VaultSectionSummary }>('POST', '/api/vault/sections', { name, note });
       setOpen(startOpen);
       setName('');
       setNote('');
@@ -854,6 +956,7 @@ function EntryForm({
   onCancel,
   onFail,
   onReauthed,
+  onReopened,
 }: {
   editing: NonNullable<Editing>;
   sections: VaultSectionSummary[];
@@ -867,6 +970,7 @@ function EntryForm({
   onCancel: () => void;
   onFail: (err: unknown) => void;
   onReauthed: () => void;
+  onReopened: (until: string) => void;
 }) {
   const entry = editing.mode === 'edit' ? editing.entry : null;
   const [sectionId, setSectionId] = useState(entry?.sectionId ?? defaultSection);
@@ -893,6 +997,8 @@ function EntryForm({
   const [reauth, setReauth] = useState(false);
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthError, setReauthError] = useState<string | null>(null);
+  // The same for this opening of the book (開くたびに2段階認証): the second factor is asked for under the form.
+  const [reopening, setReopening] = useState(false);
   const token = useRef(newToken());
   // The form opens above the list: bring it into view (an 編集 pressed far down the list would leave it off screen).
   const formRef = useRef<HTMLFormElement>(null);
@@ -901,8 +1007,7 @@ function EntryForm({
     formRef.current?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
   }, []);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
     setBusy(true);
     try {
       if (reauth) {
@@ -918,26 +1023,31 @@ function EntryForm({
         onReauthed();
       }
       if (entry) {
-        await api<VaultEntryResponse>('PUT', `/api/vault/entries/${entry.id}`, { sectionId, name, purpose, url, username, email, password: changePassword ? password : null, notes, expectedVersion: entry.version });
+        await vaultApi<VaultEntryResponse>('PUT', `/api/vault/entries/${entry.id}`, { sectionId, name, purpose, url, username, email, password: changePassword ? password : null, notes, expectedVersion: entry.version });
         onDone(`「${name.trim()}」を保存しました。紙の控えを再印刷してください。`, sectionId);
       } else {
-        await api<VaultEntryResponse>('POST', '/api/vault/entries', { sectionId, name, purpose, url, username, email, password, notes: notes ?? '', clientToken: token.current });
+        await vaultApi<VaultEntryResponse>('POST', '/api/vault/entries', { sectionId, name, purpose, url, username, email, password, notes: notes ?? '', clientToken: token.current });
         onDone(`「${name.trim()}」を登録しました。紙の控えを再印刷してください。`, sectionId);
       }
     } catch (err) {
       if (isReauth(err)) {
         setReauth(true);
         setReauthError(null);
-      } else onFail(err);
+      } else if (isUnopened(err)) setReopening(true);
+      else onFail(err);
     } finally {
       setBusy(false);
     }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void save();
   };
   const remove = async () => {
     if (!entry) return;
     setBusy(true);
     try {
-      await api('DELETE', `/api/vault/entries/${entry.id}?expectedVersion=${entry.version}`);
+      await vaultApi('DELETE', `/api/vault/entries/${entry.id}?expectedVersion=${entry.version}`);
       onDone(`「${entry.name}」を削除しました。紙の控えを再印刷してください。`, entry.sectionId);
     } catch (err) {
       onFail(err);
@@ -953,7 +1063,7 @@ function EntryForm({
   const oneGroup = sections.length === 1 && sections[0]!.id === sectionId;
   const saveLabel = entry ? '保存' : '登録';
 
-  return (
+  const form = (
     <form ref={formRef} className="account-form vault-form" onSubmit={submit} aria-label={entry ? `「${entry.name}」を編集` : 'パスワードを登録'} data-testid="vault-form">
       <h4>{entry ? `「${entry.name}」を編集` : 'パスワードを登録'}</h4>
       <label>
@@ -1103,7 +1213,7 @@ function EntryForm({
         </div>
       )}
       <div className="admin-actions">
-        <button type="submit" disabled={busy || name.trim() === '' || sectionId === '' || emailWrong || (reauth && reauthPassword === '')} data-testid="vault-form-save">
+        <button type="submit" disabled={busy || reopening || name.trim() === '' || sectionId === '' || emailWrong || (reauth && reauthPassword === '')} data-testid="vault-form-save">
           {busy ? (entry ? '保存中…' : '登録中…') : saveLabel}
         </button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
@@ -1131,5 +1241,28 @@ function EntryForm({
         </div>
       )}
     </form>
+  );
+  return (
+    <>
+      {form}
+      {reopening && (
+        // Beside the form, not in it: the second factor has a form of its own.
+        <div className="vault-form vault-form-factor">
+          <VaultSecondFactor
+            intro={`開いてから ${minutes} 分が過ぎました。本人確認をすると${saveLabel}します（入力内容は消えません）。`}
+            onOpened={(until) => {
+              setReopening(false);
+              onReopened(until);
+              void save();
+            }}
+            onPassword={() => {
+              setReopening(false);
+              setReauth(true);
+              setReauthError(null);
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 }

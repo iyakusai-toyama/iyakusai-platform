@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, OwnEmailCodeResponse } from '../../shared/api';
-import { MFA_REQUIRED, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
+import { factorKinds, MFA_REQUIRED, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
 import { api, toFailure } from '../api';
 import { SecondFactorForm } from './SecondFactorForm';
 import './mfa.css';
@@ -134,7 +134,7 @@ function OwnLoginEmail({ current, onChanged }: { current: string | null; onChang
         setCode('');
         try {
           const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa');
-          setStepUp([...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.emailFactor ? ['email' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])]);
+          setStepUp(factorKinds(mfa));
         } catch (loadErr) {
           setMessage({ text: toFailure(loadErr).message, error: true });
         }

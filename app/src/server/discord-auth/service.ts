@@ -1475,6 +1475,11 @@ export class DiscordAccountService {
     );
   }
 
+  /** Login IDs of the active accounts with a second factor (for showing who has none yet, never for authorization). */
+  accountsWithSecondFactor(): Set<string> {
+    return this.o.store.read((s) => new Set(Object.values(s.accounts).filter((a) => a.status === 'active' && !!a.mfa).map((a) => a.initialLoginId)));
+  }
+
   /** Stored identity without any check (for showing who acted, never for authorization). */
   identityByLoginId(initialLoginId: string): Omit<AccountIdentity, 'degraded'> | null {
     const a = this.o.store.read((s) => Object.values(s.accounts).find((x) => x.initialLoginId === initialLoginId) ?? null);

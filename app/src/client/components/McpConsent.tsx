@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, SessionResponse } from '../../shared/api';
 import { MCP_SCOPE_LABELS, OPT_IN_MCP_SCOPES, type McpRedirect, type McpRequestView, type McpScope } from '../../shared/mcp';
-import type { MfaEmailCodeSent, MfaFactorKind, MfaStatusResponse, PasskeyRequestOptions, SecondFactorInput } from '../../shared/mfa';
+import { factorKinds, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
 import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { DiscordLogin } from './DiscordLogin';
@@ -52,7 +52,7 @@ export function McpConsent() {
       let methods: MfaFactorKind[] = [];
       if (view.needsMfa && !view.refused) {
         const mfa = await api<MfaStatusResponse>('GET', '/api/auth/mfa', undefined, signal);
-        methods = [...(mfa.passkeys.length ? ['passkey' as const] : []), ...(mfa.totp ? ['totp' as const] : []), ...(mfa.emailFactor ? ['email' as const] : []), ...(mfa.backupCodesLeft ? ['backup' as const] : [])];
+        methods = factorKinds(mfa);
       }
       return { session: s, view, methods };
     },
