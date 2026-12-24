@@ -34,5 +34,22 @@
   "google": {
     "held_ids": [],
     "max_removed": 200
+  },
+  "summaries": {
+    "model": "claude-haiku-5-5",
+    "command": [
+      "/path/to/claude", "-p", "--model", "{model}", "--output-format", "json", "--system-prompt", "{system}",
+      "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"
+    ],
+    "environment": {"CLAUDE_CONFIG_DIR": "/path/to/claude-config"},
+    "health_file": "/path/to/ai-health.json",
+    "min_available_mb": 1000,
+    "max_documents": 40,
+    "max_chars": 40000,
+    "answer_seconds": 180,
+    "timeout_seconds": 1800,
+    "skip_words": [],
+    "keep_mail_domains": ["example.org"],
+    "masks": [["(?<!\\d)99\\d{6}(?!\\d)", "【学籍番号マスク】"]]
   }
 }

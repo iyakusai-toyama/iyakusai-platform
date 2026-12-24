@@ -18,6 +18,8 @@ from unittest import mock
 import catalog_update
 import drive_listing
 from drive_listing import FOLDER, GOOGLE, SHORTCUT
+from keyword_step import keywords
+from summary_format import Source, flag, unsupported
 from text_step import COLUMNS
 
 HERE = Path(__file__).resolve().parent
@@ -39,6 +41,23 @@ for line in sys.stdin.buffer:
     broken = "こわれた" in data
     print(json.dumps({"key": job["key"], **({"error": "crashed"} if broken else
           {"text": "[p1 OCR]\\n読み取り：" + data * 10, "pages": 1, "needs_ocr": False})}, ensure_ascii=False), flush=True)
+"""
+
+
+# 要約の AI の代わり。本文の言葉で、答え方の崩れ方を変える。
+FAKE_AI = """
+import json, sys
+sys.stdout.reconfigure(encoding="utf-8")
+prompt = sys.stdin.buffer.read().decode("utf-8")
+body = prompt.split("ここから ---")[1].split("--- ここまで")[0]
+again = "前の答えの直し" in prompt
+if "無言" in body:
+    print(json.dumps({"is_error": True, "api_error_status": 401, "result": "not logged in"}))
+    sys.exit(1)
+amount = "9,999円" if "がんこ" in body or ("うっかり" in body and not again) else "1,200円"
+answer = f"**【種別】**\\n会計（見積書）\\n\\n【要約】\\n机を借りる。費用は{amount}。\\n連絡先は 090-1234-5678 と a@example.com、office@example.org。\\n" \
+         f"【キーワード】\\n- 青木\\n- 机\\n- {amount}\\n【一覧】\\n机: {amount}\\n机: {amount}"
+print(json.dumps({"result": "要約できません" if "だんまり" in body else answer, "usage": {"input_tokens": 100, "output_tokens": 20}}))
 """
 
 
@@ -275,6 +294,65 @@ class DailyUpdate(unittest.TestCase):
         self.assertEqual(self.rows()["2026/資料/長い.pdf"]["status"], "needs_ocr")
         self.assertEqual(report["steps"]["文字起こし"]["extractor_stopped"], 1)
 
+    def to_summarize(self, **bodies: str) -> None:
+        """要約の無い新しい文書がある状態。bodies は 名前＝本文に足す言葉。"""
+        self.drive.manifest()
+        for name, words in bodies.items():
+            self.drive.file(f"{name}.txt", f"机を 1200 円で借りる。担当は青木。集合は 11/3 の九時に会議室。{words}")
+        self.config["summaries"] = {"command": [sys.executable, "-c", FAKE_AI, "{system}", "{model}"], "model": "fake-1",
+                                    "keep_mail_domains": ["example.org"], "skip_words": ["自動の一覧"]}
+
+    def summary(self, name: str) -> str:
+        return self.read(f"fulltext/summaries/perdoc/2026/資料/{name}.txt.md")
+
+    def test_new_document_is_summarized_masked_and_searchable_the_same_night(self):
+        self.to_summarize(見積="", 自動の一覧="")
+        code, report = self.run_update()
+        self.assertEqual((code, report["waiting_for_summary"], report["steps"]["要約"]), (0, 0, {"tokens": 120, "summarized": 1}))
+        self.assertEqual(self.summary("見積"), "# 2026/資料/見積.txt\n\n【種別】会計\n【要約】\n机を借りる。費用は1,200円。\n"
+                         "連絡先は 【電話番号マスク】 と 【メールマスク】、office@example.org。\n【キーワード】青木、机、1,200円\n【一覧】\n机: 1,200円\n")
+        index = self.read("fulltext/summaries/keyword_index.tsv")
+        self.assertIn("青木\t会計\t2026/資料/見積.txt", index)
+        self.assertIn("\n1,200円\t", index)
+        self.assertEqual(self.rows("fulltext/summaries/perdoc_由来.tsv")["2026/資料/見積.txt"]["model"], "fake-1")
+        self.assertFalse(self.exists("fulltext/summaries/perdoc/2026/資料/自動の一覧.txt.md"))
+
+    def test_amount_that_is_not_in_the_document_is_corrected_or_flagged(self):
+        self.to_summarize(一度目="うっかり", 二度目も="がんこ")
+        _, report = self.run_update()
+        self.assertEqual((report["steps"]["要約"]["asked_again"], report["steps"]["要約"]["flagged"]), (2, 1))
+        self.assertIn("費用は1,200円。", self.summary("一度目"))
+        self.assertIn("費用は9,999円（要確認）。", self.summary("二度目も"))
+        self.assertNotIn("9,999円", self.read("fulltext/summaries/keyword_index.tsv"))
+
+    def test_answer_without_the_agreed_shape_is_not_written_or_repeated(self):
+        self.to_summarize(白紙="だんまり")
+        code, first = self.run_update()
+        self.assertEqual((code, first["waiting_for_summary"], len(first["unreadable"])), (0, 1, 1))
+        self.assertFalse(self.exists("fulltext/summaries/perdoc/2026/資料/白紙.txt.md"))
+        self.assertNotIn("tokens", self.run_update()[1]["steps"]["要約"])
+        self.drive.file("白紙.txt", "机を 1200 円で借りる。担当は青木。集合は九時に会議室。書き直した。")
+        self.assertEqual(self.run_update()[1]["steps"]["要約"]["summarized"], 1)
+
+    def test_silent_ai_stops_the_night_and_does_not_block_the_next(self):
+        self.to_summarize(あ="無言", い="無言", う="")
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["要約"]["no_answer"], report["waiting_for_summary"]), (1, 2, 3))
+        self.assertIn("401", report["problems"][0])
+        _, report = self.run_update()
+        self.assertEqual(report["steps"]["要約"]["summarized"], 1)
+
+    def test_nightly_limit_and_a_failing_ai_put_summaries_off(self):
+        self.to_summarize(あ="", い="")
+        health = self.base / "ai-health.json"
+        health.write_text(json.dumps({"failingSince": NEW}), encoding="utf-8")
+        self.config["summaries"].update(health_file=str(health), max_documents=1)
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["要約"]), (1, {"put_off": 2}))
+        health.write_text(json.dumps({"failingSince": None}), encoding="utf-8")
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["要約"]["summarized"], report["steps"]["要約"]["left_for_next_run"]), (0, 1, 1))
+
     def test_shortcut_to_another_drive_keeps_what_is_known(self):
         path = self.scanned("請求書.docx")
         self.drive.items["s"] = Drive._item("s", "請求書.docx", SHORTCUT, self.drive.folder("2026/資料"), OLD,
@@ -392,6 +470,24 @@ class DailyUpdate(unittest.TestCase):
         code, report = self.run_update()
         self.assertEqual((code, self.read("fulltext/summaries/keyword_index.tsv").count("語")), (1, 20))
         self.assertIn("2 割以上減る", report["problems"][0])
+
+
+class KeywordsOfASummary(unittest.TestCase):
+    def test_ways_of_writing_the_heading(self):
+        for text in ("【キーワード】長机、1,200円", "【キーワード】\n- 長机\n- 1,200円\n【一覧】\nなし", "【要約】借りる。【キーワード】長机,1,200円"):
+            self.assertEqual([word for word, *_ in keywords(f"# a.txt\n\n【種別】会計\n{text}", "")], ["長机", "1,200円"], text)
+
+
+class AmountsAndDates(unittest.TestCase):
+    def test_other_ways_of_writing_the_same_value_are_accepted(self):
+        source = Source("合計 84,000\t2026-08-05\n9/1 締切、10月3・4日に開催、参加費は1万2000円")
+        for text in ("84000円", "8.4万円", "８４，０００円", "8月5日", "9月1日", "10月4日", "1万2000円", "¥84,000", "2026/8/5"):
+            self.assertEqual(unsupported(f"費用は{text}。", source), [], text)
+        for text in ("8,400円", "84万円", "¥4,000", "8月6日", "1月9日", "2026/08/06"):
+            self.assertEqual(unsupported(f"費用は{text}。", source), [text])
+
+    def test_a_value_already_marked_is_not_marked_twice(self):
+        self.assertEqual(flag("500円(要確認)と600円", Source("")), "500円(要確認)と600円（要確認）")
 
 
 @unittest.skipIf(importlib.util.find_spec("fitz") is None or importlib.util.find_spec("docx") is None, "取り出しの部品が無い")

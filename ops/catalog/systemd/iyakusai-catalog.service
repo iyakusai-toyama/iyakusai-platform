@@ -9,7 +9,8 @@ After=network-online.target
 Type=oneshot
 Environment=PYTHONIOENCODING=utf-8
 ExecStart=/usr/bin/python3 -B @TOOL_DIR@/catalog_update.py --config @CONFIG@
-TimeoutStartSec=2h
+# 本文・文字起こし・要約の時間の上限（設定の timeout_seconds）を足した長さより長くする
+TimeoutStartSec=3h30min
 # Bot とアプリの邪魔をしない。文書を開くコンテナの上限は、設定の extract_command が別に付ける
 Nice=15
 IOSchedulingClass=idle
