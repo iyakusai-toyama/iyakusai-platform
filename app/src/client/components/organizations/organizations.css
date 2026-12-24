@@ -6,6 +6,9 @@
 .contacts-switch { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 20px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
 .contacts-switch button { min-height: 40px; padding: 4px 16px; border-radius: 20px; border: 1px solid var(--field); background: var(--surface); color: var(--ink); font-weight: 400; }
 .contacts-switch button[aria-pressed='true'] { background: var(--navy-fill); border-color: var(--navy-fill); color: #fff; font-weight: 700; }
+@media (pointer: coarse) {
+  .contacts-switch button { min-height: 44px; }
+}
 
 .orgs-panel { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .orgs-body { display: grid; grid-template-columns: minmax(380px, 0.9fr) minmax(0, 1fr); min-width: 0; }

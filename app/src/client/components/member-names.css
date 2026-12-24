@@ -16,6 +16,9 @@
 .member-name-edit .field-failed { margin: 0; font-size: 14px; }
 .member-name-done { margin: 0; font-size: 14px; color: var(--green); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .member-name-done button.quiet { padding: 4px; min-height: 24px; }
+@media (pointer: coarse) {
+  .member-name-done button.quiet { min-height: 44px; }
+}
 .member-names-reload { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 14px 0 0; }
 .member-names-reload .hint { margin: 0; }
 
