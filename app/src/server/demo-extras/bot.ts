@@ -297,7 +297,8 @@ export class DemoBotHost {
       else if (r.dueMs < end) counts.today += 1;
       else if (r.dueMs <= now + 7 * DAY) counts.upcoming7d += 1;
     }
-    return { pendingCandidates: this.listCandidates('open', now).length, reminders: counts };
+    // 承認待ちだけを数える（自動で起票したものは一覧には出るが、件数には入れない・2026-12-24。連携口と同じ）。
+    return { pendingCandidates: this.listCandidates('open', now).filter((c) => c.state === 'posted').length, reminders: counts };
   }
 
   // ---- 依頼（ジョブ）

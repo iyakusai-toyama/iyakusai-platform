@@ -1084,8 +1084,6 @@ button.quiet.department-only { flex: 0 0 auto; min-height: 36px; padding: 4px 6p
 .sort-field select, .page-size select { min-height: 32px; padding: 2px 6px; font-size: 14px; }
 .list-empty { padding: 16px 4px; }
 .list-empty p { margin: 0 0 8px; }
-.task-list-notice { margin: 0 0 8px; }
-.task-list-notice .quiet { padding: 4px 6px; color: inherit; min-height: 32px; }
 
 /* Rows: one line to scan (status, title, the deciding fact on the right), one line of facts, then the
    row's own status buttons. With room, the buttons sit at the right of the facts line. */
@@ -1231,7 +1229,8 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
    first screen of 1440×900 again. The details are one line high whatever their length or the fonts: 担当 comes
    first, the other departments last, shortened with … to the room left; an item that does not fit on the line
    wraps below it and is not shown (the detail has everything). Nothing is cut under the buttons. With a coarse
-   pointer the buttons are 44px (§5) and the details line is as tall, so they stay clear of the title line too. */
+   pointer the buttons are 44px (§5) and the details line is as tall, so they stay clear of the title line too.
+   2026-12-24: a done row's 再開する sits there too, so completing a task leaves the row's height and the rows below it. */
 @container (min-width: 600px) {
   .task-row.has-buttons { --row-status-h: 28px; }
   .task-row.has-buttons > .row-open { padding-block: 7px 5px; gap: 2px; }
@@ -1241,17 +1240,15 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .task-row.has-buttons > .row-open > .row-meta > .row-departments { order: 1; flex: 1 1 0; min-width: 3em; max-width: max-content; }
   .task-row.has-buttons > .status-buttons { position: absolute; right: 12px; bottom: 5px; padding: 0; flex-wrap: nowrap; }
   .task-row.has-buttons > .status-buttons > .status-button { min-height: var(--row-status-h); }
-  .task-row.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
-  .task-row.has-buttons:has(.task-reopen) > .row-open,
+  .task-row.has-buttons > .status-buttons:has(.task-done-confirm, .status) { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
   .task-row.has-buttons:has(> .task-row-error) > .row-open { padding-block: 10px; gap: 3px; }
-  .task-row.has-buttons:has(.task-reopen) > .row-open > :not(.row-line),
   .task-row.has-buttons:has(> .task-row-error) > .row-open > :not(.row-line) { margin-right: 0; height: auto; line-height: inherit; overflow: visible; }
   .task-row.has-buttons:has(> .task-row-error) > .status-buttons { position: static; flex-wrap: wrap; padding: 0 12px 10px; }
   /* While a status saves, the pressed button shows it at once and the buttons are disabled; 保存中… is read
      out but takes no room on the line (squeezed in, it wrapped the buttons over the title). */
-  .task-row.has-buttons:not(:has(> .task-row-error)) > .status-buttons:not(:has(.task-done-confirm, .status, .task-reopen)) > .hint { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .task-row.has-buttons:not(:has(> .task-row-error)) > .status-buttons:not(:has(.task-done-confirm, .status)) > .hint { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .row.task-child.has-buttons > .status-buttons { padding-left: 0; }
-  .row.task-child.has-buttons > .status-buttons:has(.task-done-confirm, .status, .task-reopen) { padding-left: 36px; }
+  .row.task-child.has-buttons > .status-buttons:has(.task-done-confirm, .status) { padding-left: 36px; }
   .row.task-child.has-buttons:has(> .task-row-error) > .status-buttons { padding-left: 36px; }
 }
 .task-row-error { margin: 0 12px 10px; font-size: 14px; }

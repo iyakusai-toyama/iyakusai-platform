@@ -415,15 +415,15 @@ for (const width of [375, 1440]) {
     const fetched = lists.length;
     // One click saves.
     await rowButtons(page, 'UX-002').getByRole('button', { name: '進行中', exact: true }).click();
-    await expect(pane.getByRole('status').filter({ hasText: '「掲示物の最終版を確認する」を進行中にしました。' })).toBeVisible();
+    await expect(page.getByTestId('task-notice').filter({ hasText: '「掲示物の最終版を確認する」を進行中にしました。' })).toBeVisible();
     await expect(rowButtons(page, 'UX-002').getByRole('button', { name: '進行中', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(taskRow(page, 'UX-002').locator('.row-line')).toContainText('進行中');
     // Since 2026-11-03 a member may reopen too, so completing asks nothing and the notice offers undo.
     const buttons = rowButtons(page, 'UX-003');
     await buttons.getByRole('button', { name: '完了', exact: true }).click();
-    await expect(pane.getByRole('status').filter({ hasText: '「受付で使う予備資材をまとめる」を完了にしました。' })).toBeVisible();
+    await expect(page.getByTestId('task-notice').filter({ hasText: '「受付で使う予備資材をまとめる」を完了にしました。' })).toBeVisible();
     await expect(pane.getByRole('button', { name: '完了にする', exact: true })).toHaveCount(0);
-    await expect(pane.getByRole('button', { name: '元に戻す', exact: true })).toBeVisible();
+    await expect(page.getByTestId('task-notice').getByRole('button', { name: '元に戻す', exact: true })).toBeVisible();
     await settleAndCheck(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     mkdirSync('.tmp', { recursive: true });
@@ -435,7 +435,7 @@ for (const width of [375, 1440]) {
     await pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' }).click();
     await expect(pane.locator('[data-task-id]')).toHaveCount(4);
     await rowButtons(page, 'UX-004').getByRole('button', { name: '再開する（未着手に戻す）' }).click();
-    await expect(pane.getByRole('status').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
+    await expect(page.getByTestId('task-notice').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
     expect(lists).toHaveLength(fetched);
     expect(state.taskWrites).toEqual(['patch UX-002 {"status":"in_progress"}', 'patch UX-003 {"status":"done"}', 'reopen UX-004 {}']);
     await settleAndCheck(page);
@@ -454,21 +454,21 @@ test('an officer completes without a prompt, undoes to the previous status, and 
   const fetched = lists.length;
   await rowButtons(page, FIRST_TASK).getByRole('button', { name: '完了', exact: true }).click();
   // Officers can reopen, so there is no question; the notice offers undo instead.
-  await expect(pane.getByRole('status').filter({ hasText: '「備品搬入の受付手順を確認する」を完了にしました。' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: '「備品搬入の受付手順を確認する」を完了にしました。' })).toBeVisible();
   await expect(pane.getByRole('button', { name: '完了にする', exact: true })).toHaveCount(0);
   // The open detail follows the list.
   await expect(detail.getByTestId('task-version')).toHaveText('2');
   // A done row offers officers only reopening.
   await expect(rowButtons(page, FIRST_TASK).getByRole('button')).toHaveText(['再開する（未着手に戻す）']);
   // Undo goes back to in progress, not just to to-do.
-  await pane.getByRole('button', { name: '元に戻す', exact: true }).click();
-  await expect(pane.getByRole('status').filter({ hasText: '「備品搬入の受付手順を確認する」を進行中に戻しました。' })).toBeVisible();
+  await page.getByTestId('task-notice').getByRole('button', { name: '元に戻す', exact: true }).click();
+  await expect(page.getByTestId('task-notice').filter({ hasText: '「備品搬入の受付手順を確認する」を進行中に戻しました。' })).toBeVisible();
   await expect(rowButtons(page, FIRST_TASK).getByRole('button', { name: '進行中', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(detail.getByTestId('task-version')).toHaveText('4');
   // A task that was already done reopens to to-do; done tasks are shown first (left out at first since 2026-12-01).
   await pane.locator('.task-list-summary').getByRole('button', { name: '完了 1 件も表示' }).click();
   await rowButtons(page, 'UX-004').getByRole('button', { name: '再開する（未着手に戻す）' }).click();
-  await expect(pane.getByRole('status').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: '「委員向け案内文を共有する」を再開しました（未着手）。' })).toBeVisible();
   await expect(rowButtons(page, 'UX-004').getByRole('button', { name: '未着手', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(state.taskWrites).toEqual(['patch UX-001 {"status":"done"}', 'reopen UX-001 {}', 'patch UX-001 {"status":"in_progress"}', 'reopen UX-004 {}']);
   expect(lists).toHaveLength(fetched);
@@ -500,7 +500,7 @@ test('a conflicting status change is reported and the list is fetched once to sh
   await expect(rowButtons(page, 'UX-002').getByRole('button', { name: '未着手', exact: true })).toHaveAttribute('aria-pressed', 'true');
   // With the newer version the same click saves.
   await rowButtons(page, 'UX-002').getByRole('button', { name: '保留', exact: true }).click();
-  await expect(pane.getByRole('status').filter({ hasText: '「掲示物の最終版を確認する」を保留にしました。' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: '「掲示物の最終版を確認する」を保留にしました。' })).toBeVisible();
   expect(state.taskPatches.map(p => p.expectedVersion)).toEqual([1, 2]);
   expect(state.unexpected).toEqual([]);
 });
@@ -598,7 +598,7 @@ test('a slow status save waits only on its row, shows the pressed button at once
   // The other rows are not stopped.
   await expect(rowButtons(page, 'UX-003').getByRole('button', { name: '未着手', exact: true })).toBeEnabled();
   await rowButtons(page, 'UX-003').getByRole('button', { name: '未着手', exact: true }).click();
-  await expect(pane.getByRole('status').filter({ hasText: '「掲示物の最終版を確認する」を進行中にしました。' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: '「掲示物の最終版を確認する」を進行中にしました。' })).toBeVisible();
   // The refusal shows on its own row, and the button goes back.
   await expect(taskRow(page, 'UX-003').getByRole('alert')).toContainText('変更できませんでした: 他の委員が更新しました。');
   await expect(rowButtons(page, 'UX-003').getByRole('button', { name: '保留', exact: true })).toHaveAttribute('aria-pressed', 'true');
