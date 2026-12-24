@@ -2317,3 +2317,22 @@ button.quiet.signature-preset-delete { color: var(--red); }
   .dock-notice { left: 8px; right: 8px; bottom: 72px; max-width: none; }
 }
 .draft-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+
+/* Touch: the buttons that a rule of their own made lower than 44px (2026-12-25). The touch rule above for every button
+   (`button { min-height: 44px }`) names the element only, so any rule with a class in it wins: each of those is
+   answered here by the same selector, last in the file (the other stylesheets answer theirs beside the rule). The × of
+   a chip (.chip-remove, .helper-remove) stays 32px (docs/ui-guidelines.md §5). tests/unit/client-touch-targets.test.ts
+   fails for a low button without its answer. */
+@media (pointer: coarse) {
+  button.small, .button.small,
+  .nav-item, .mail-ui > .sidebar .nav-item, .department-filter-toggle, .list-bar .quiet, .mail-list .search-row button, .bulletin-tools .view-switch button,
+  .thread-status .status-button, .detail-section .status-buttons .status-button, .field-actions .quiet,
+  .mail-images button, .approval-thread-link, .compose-form .compose-more-toggle, .label-pick-bulk button,
+  .compose-dock-title, .dock-notice .dock-notice-action,
+  .contact-value-actions button, .contact-multi-row .quiet, .contact-multi > .quiet,
+  .bot-ai-switch .link-button, .bot-ai-result .link-button,
+  button.minutes-play, button.minutes-at, button.quiet.minutes-quote, button.quiet.minutes-fix { min-height: 44px; }
+  .compose-dock-icon, .dock-notice .dock-notice-close { width: 44px; height: 44px; min-height: 44px; }
+  /* 修正 stands at the end of a sentence of the transcript: its 44px take no more of the line than its 28px did. */
+  button.quiet.minutes-fix { margin-block: -8px; }
+}

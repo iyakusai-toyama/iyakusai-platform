@@ -13,6 +13,9 @@
 .help-toggle:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
 .help-toggle[aria-expanded='true'] { color: var(--blue); }
 .help-toggle[aria-expanded='true'] > span[aria-hidden] { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; }
+@media (pointer: coarse) {
+  .help-toggle { min-width: 44px; min-height: 44px; }
+}
 
 /* The text it opens: under the name, in the size of the supplementary text but the colour of the body (§4, §5). */
 .help-text { font-size: 14px; line-height: 1.6; color: var(--ink); background: var(--surface-sunken); border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; padding: 8px 12px; }

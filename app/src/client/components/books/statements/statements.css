@@ -172,6 +172,9 @@
 /* N2: 残高照合's difference said by its cause, with the press that shows those lines. */
 .stmt-rec-cause { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 4px; }
 .stmt-rec-cause button { min-height: 36px; }
+@media (pointer: coarse) {
+  .stmt-row-act button, .stmt-pane-close, .stmt-rec-cause button { min-height: 44px; }
+}
 /* N11: a check with its explanation under it (支払手数料として記帳する). */
 .stmt-check-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; font-weight: 700; }
 .stmt-check-line input { width: 20px; height: 20px; margin: 2px 0 0; }

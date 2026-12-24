@@ -537,6 +537,13 @@
   cursor: pointer;
 }
 
+/* The touch rule at the end of the file names the button alone; the 40px above names its menu too, and won. */
+@media (pointer: coarse) {
+  .books-v2-settings-menu .books-v2-settings-btn {
+    min-height: 44px;
+  }
+}
+
 .books-v2-settings-btn:hover {
   background: var(--hover);
 }
