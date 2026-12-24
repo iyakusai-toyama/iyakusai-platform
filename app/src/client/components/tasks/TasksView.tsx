@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import {
   DEPARTMENT_WORKSPACE_PREFIX,
   departmentKey,
@@ -20,6 +20,7 @@ import { addDays } from '../../../task-service/shared/dates';
 import { api, ApiFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
+import { MailIcon } from '../MailIcons';
 import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentsOf, failureText, HelperPicker, newOperationId, sinceText, StatusChip, tasksToday, useMembers, without } from './common';
 import { coveredKeys, coversTask, DepartmentFilter, parseSelection, selectionLabel, selectionParam, storedSelection, storeSelection, topLevelKeys } from './DepartmentFilter';
 import { TaskBowtie } from './TaskBowtie';
@@ -89,6 +90,13 @@ function matchesAssignee(t: TaskView, f: AssigneeFilter, me: string | null): boo
 
 /** The filter values that are not a person (the select of people shows none of them). */
 const NOT_A_PERSON = new Set(['', 'me', 'none', ME_ACCOUNTABLE, ME_CONSULTED_INFORMED]);
+
+/** What a saved change is told with, at the bottom left of the screen (like the mail window's); it goes by itself. */
+interface TaskNotice {
+  text: string;
+  undo?: { task: TaskView; previous: TaskStatus };
+}
+const NOTICE_MS = 12_000;
 
 /** Open tasks first, by deadline (none last); done tasks at the end, newest change first. */
 function byDeadline(a: TaskView, b: TaskView): number {
@@ -188,9 +196,24 @@ export function TasksView({
   // the failure was at the top of a long list).
   const [saving, setSaving] = useState<Record<string, TaskStatus | 'reopen'>>({});
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string; undo?: { task: TaskView; previous: TaskStatus } } | null>(null);
+  // It floats over the screen (2026-12-24): above the list it pushed every row down, and was out of sight once the
+  // list was scrolled.
+  const [notice, setNotice] = useState<TaskNotice | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [notice]);
   // One operation ID per pending change of each task; a retry after a failure reuses it.
   const pendingOps = useRef<Record<string, { key: string; id: string }>>({});
+  // A changed task keeps its place in the list (2026-12-24). The order looks at the last change and at done, so a
+  // pressed status took the row to the top of its deadline (or the end) and the browser scrolled along with it. The
+  // row is ordered by what it had when it was first changed, until the person changes what the list shows or
+  // its order, or reloads; a changed deadline still moves it.
+  const shownAs = JSON.stringify([refresh, listKey, selection, statuses, assignee, deadline, search, sort]);
+  const [held, setHeld] = useState<{ shownAs: string; places: Record<string, Pick<TaskView, 'status' | 'updatedAt'>> }>({ shownAs, places: {} });
+  const holdPlace = ({ id, status, updatedAt }: TaskView) =>
+    setHeld((prev) => ({ shownAs, places: { [id]: { status, updatedAt }, ...(prev.shownAs === shownAs ? prev.places : {}) } }));
   const [detailRefresh, setDetailRefresh] = useState(0);
   const [confirmDone, setConfirmDone] = useState<string | null>(null);
   // Parent tasks (2026-10-25): projects whose children are folded away, and the parent a new task is
@@ -227,6 +250,7 @@ export function TasksView({
       ? await api<TaskMutationResponse>('POST', `${path}/reopen`, { expectedVersion: task.version, operationId })
       : await api<TaskMutationResponse>('PATCH', path, { expectedVersion: task.version, operationId, changes: { status } });
     delete pendingOps.current[task.id];
+    holdPlace(task);
     setSaved((prev) => ({ ...prev, [res.task.id]: res.task }));
     if (route.taskId === res.task.id) setDetailRefresh((n) => n + 1);
     return res.task;
@@ -262,7 +286,7 @@ export function TasksView({
         if (status === 'done') keepDone(task.id);
         // Completing a project leaves its open children as they are; say so (an officer was not asked first).
         const children = status === 'done' && openChildren > 0 ? openChildrenText(openChildren) : '';
-        setNotice({ kind: 'ok', text: `「${task.title}」を${TASK_STATUS_LABELS[status]}にしました。${children}`, ...(status === 'done' && canReopen ? { undo: { task: updated, previous: task.status } } : {}) });
+        setNotice({ text: `「${task.title}」を${TASK_STATUS_LABELS[status]}にしました。${children}`, ...(status === 'done' && canReopen ? { undo: { task: updated, previous: task.status } } : {}) });
       } catch (err) {
         failed(task, err, '変更できませんでした: ');
       }
@@ -272,7 +296,7 @@ export function TasksView({
     void run(task, 'reopen', async () => {
       try {
         await write(task, 'reopen');
-        setNotice({ kind: 'ok', text: `「${task.title}」を再開しました（未着手）。` });
+        setNotice({ text: `「${task.title}」を再開しました（未着手）。` });
       } catch (err) {
         failed(task, err, '再開できませんでした: ');
       }
@@ -288,12 +312,12 @@ export function TasksView({
         return;
       }
       if (u.previous === 'todo') {
-        setNotice({ kind: 'ok', text: `「${u.task.title}」を未着手に戻しました。` });
+        setNotice({ text: `「${u.task.title}」を未着手に戻しました。` });
         return;
       }
       try {
         await write(reopened, 'status', u.previous);
-        setNotice({ kind: 'ok', text: `「${u.task.title}」を${TASK_STATUS_LABELS[u.previous]}に戻しました。` });
+        setNotice({ text: `「${u.task.title}」を${TASK_STATUS_LABELS[u.previous]}に戻しました。` });
       } catch (err) {
         failed(u.task, err, `再開して未着手にしましたが、${TASK_STATUS_LABELS[u.previous]}には戻せませんでした: `);
       }
@@ -313,7 +337,7 @@ export function TasksView({
       setSaved((prev) => ({ ...prev, [res.task.id]: res.task }));
       if (route.taskId === res.task.id) setDetailRefresh((n) => n + 1);
       const who = (members.data ?? []).find((m) => m.userId === assigneeId)?.displayName ?? '選んだ人';
-      setNotice({ kind: 'ok', text: `「${task.title}」の担当を${who}にしました。` });
+      setNotice({ text: `「${task.title}」の担当を${who}にしました。` });
     } catch (err) {
       if (err instanceof ApiFailure && err.status === 409) setLocalRefresh((n) => n + 1);
       throw err;
@@ -392,8 +416,10 @@ export function TasksView({
   const list = forStatus.filter(statusShown);
   // Done tasks the other filters would show but the status boxes leave out.
   const hiddenDone = loaded && !statuses.includes('done') ? forStatus.filter((t) => t.status === 'done' && !keptDone.has(t.id)).length : 0;
-  if (sort === 'deadline') list.sort(byDeadline);
-  else if (sort === 'updated') list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const places = held.shownAs === shownAs ? held.places : {};
+  const placeOf = (t: TaskView): TaskView => (places[t.id] ? { ...t, ...places[t.id] } : t);
+  if (sort === 'deadline') list.sort((a, b) => byDeadline(placeOf(a), placeOf(b)));
+  else if (sort === 'updated') list.sort((a, b) => placeOf(b).updatedAt.localeCompare(placeOf(a).updatedAt));
   // Each child right under its parent; a parent outside the filters is shown (dimmed) for its children.
   const groups = groupRows(list, byId);
   const listed = new Set(list.map((t) => t.id));
@@ -771,16 +797,6 @@ export function TasksView({
             </label>
           )}
         </div>
-        {notice && (
-          <div className={`status ${notice.kind} task-list-notice`} role={notice.kind === 'ok' ? 'status' : 'alert'}>
-            <span>{notice.text}</span>
-            {notice.undo && (
-              <button type="button" className="quiet" disabled={!!saving[notice.undo.task.id]} onClick={() => undo(notice.undo!)}>
-                元に戻す
-              </button>
-            )}
-          </div>
-        )}
         <LoadStatus loader={{ ...tasks, data: loaded }} what="タスク一覧" />
         {loaded && (peopleMode ? noneChosen : list.length === 0) && (
           <div className="empty list-empty">
@@ -865,6 +881,20 @@ export function TasksView({
           </ul>
         )}
       </section>
+      {/* Outside the list's column: a phone hides that column while a task is open. */}
+      {notice && (
+        <div className="dock-notice" role="status" data-testid="task-notice">
+          <span>{notice.text}</span>
+          {notice.undo && (
+            <button type="button" className="dock-notice-action" disabled={!!saving[notice.undo.task.id]} onClick={() => undo(notice.undo!)}>
+              元に戻す
+            </button>
+          )}
+          <button type="button" className="dock-notice-close" aria-label="この知らせを閉じる" onClick={() => setNotice(null)}>
+            <MailIcon name="close" size={18} />
+          </button>
+        </div>
+      )}
       <section className="detail-pane task-detail-pane" aria-label="タスク詳細">
         {(route.taskId || route.creating) && (
           <button type="button" className="back-link" onClick={() => onNavigate({ workspaceId: wsParam, taskId: null, creating: false })}>
@@ -917,6 +947,8 @@ export function TasksView({
             onChanged={(task, listChanged) => {
               // A saved task replaces its row at once; the list is fetched again only after a reload or a change
               // of departments or parent (the task may leave this department's list or move under a project).
+              const before = task ? byId.get(task.id) : undefined;
+              if (before) holdPlace(before);
               if (task) setSaved((prev) => ({ ...prev, [task.id]: task }));
               if (task && task.status === 'done' && byId.get(task.id)?.status !== 'done') keepDone(task.id);
               if (!task || listChanged) setLocalRefresh((n) => n + 1);
