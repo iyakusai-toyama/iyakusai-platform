@@ -11,6 +11,7 @@ import io
 import re
 
 from backup_source import BackupSource
+from drive_listing import ListingError
 from outputs import Outputs, md5_of
 from text_step import COLUMNS, TextResult, move_summary, summary_path, text_path, write_table
 
@@ -103,16 +104,39 @@ def document_files(row: dict, name: str, body: str, duplicated: bool) -> tuple[d
     return files, table
 
 
-def merge_google_documents(source: BackupSource, outputs: Outputs, config: dict) -> TextResult:
-    result = TextResult()
-    exported = source.catalog_text(RAW + "_manifest.tsv")
-    if not exported:
-        result.problems.append("Google 文書の書き出しの台帳が無い")
-        return result
-    rows = list(csv.DictReader(io.StringIO(exported, newline=""), delimiter="\t"))
-    previous = dict(line.split("\t")[:2] for line in outputs.read_shared(SYNCED).splitlines() if "\t" in line)
+def _exported(source: BackupSource) -> tuple[list[dict], set[str]] | None:
+    """書き出しの台帳の行と、判定に関わらず載せてよいと決めた文書の ID。台帳が無ければ None。"""
+    manifest = source.catalog_text(RAW + "_manifest.tsv")
+    if not manifest:
+        return None
     allowed = {line.split("\t")[0] for line in (source.catalog_text(ALLOW) or "").splitlines()
                if line.strip() and not line.startswith("#")}
+    return list(csv.DictReader(io.StringIO(manifest, newline=""), delimiter="\t")), allowed
+
+
+def unsearchable_ids(source: BackupSource, config: dict) -> set[str]:
+    """検索に載せない Google 文書と、本文がまだバックアップに無くて判定できない文書の ID。"""
+    listed = set(config["google"].get("held_ids", []))
+    exported = _exported(source)
+    if exported is None:
+        raise ListingError("google_manifest_missing")
+    found = set(listed)
+    for row in exported[0]:
+        if row["status"] in ("ok", "truncated"):
+            raw = source.catalog_text(f"{RAW}{row['file_id']}.txt")
+            if raw is None or hold_reason(row, body_of(raw), exported[1], listed):
+                found.add(row["file_id"])
+    return found
+
+
+def merge_google_documents(source: BackupSource, outputs: Outputs, config: dict) -> TextResult:
+    result = TextResult()
+    exported = _exported(source)
+    if exported is None:
+        result.problems.append("Google 文書の書き出しの台帳が無い")
+        return result
+    rows, allowed = exported
+    previous = dict(line.split("\t")[:2] for line in outputs.read_shared(SYNCED).splitlines() if "\t" in line)
     names = output_names(rows)
     placed: dict[str, str] = {}
     files: dict[str, str] = {}

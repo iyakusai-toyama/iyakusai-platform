@@ -25,6 +25,7 @@ from google_step import merge_google_documents
 from keyword_step import rebuild_index
 from ocr_step import transcribe
 from outputs import Outputs
+from places_step import update_places
 from summary_step import summarize, waiting_for_summary
 from text_step import DOCUMENT_EXTS, document_ext, is_held, update_text
 
@@ -143,7 +144,17 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
             return dict(result.counts)
         return action
 
+    def noting(update: Callable[[], dict]) -> Callable[[], dict]:
+        def action() -> dict:
+            counts = update()
+            problem = counts.pop("problem", None)
+            if problem:
+                report["problems"].append(problem)
+            return counts
+        return action
+
     step("全ファイルの一覧", lambda: update_listing(source, outputs, zone))
+    step("ファイルの場所", noting(lambda: update_places(source, outputs, zone, config)))
     step("文書の本文", documents(lambda: update_text(source, outputs, state, config)))
     step("文字起こし", documents(lambda: transcribe(source, outputs, config)))
     step("Google 文書", documents(lambda: merge_google_documents(source, outputs, config)))
@@ -161,14 +172,7 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
 
     step("要約", documents(summary_step))
 
-    def keyword_step() -> dict:
-        counts = rebuild_index(source, outputs, moved, removed, summaries)
-        problem = counts.pop("problem", None)
-        if problem:
-            report["problems"].append(problem)
-        return counts
-
-    step("キーワード索引", keyword_step)
+    step("キーワード索引", noting(lambda: rebuild_index(source, outputs, moved, removed, summaries)))
     now = dt.datetime.now(zone)
     step("更新の状況", lambda: outputs.write(STATUS_PAGE, status_page(report, now)) or {})
 
