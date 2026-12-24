@@ -8,7 +8,7 @@ import { StatementsPlan } from './StatementsPlan';
 // the account's last day to today, so the usual import is プレビュー, then 取り込む. Which of the bank's accounts is read is
 // not chosen here: it is the one with this account's 口座番号, and the preview says which it was.
 
-export function StatementsBankImport({ accountId, bank, onDone, onCancel }: { accountId: string; bank: StatementBankAvailability; onDone: (answer: StatementBankImportResponse) => void; onCancel: () => void }) {
+export function StatementsBankImport({ accountId, bank, onBusy, onDone, onCancel }: { accountId: string; bank: StatementBankAvailability; onBusy: (busy: boolean) => void; onDone: (answer: StatementBankImportResponse) => void; onCancel: () => void }) {
   const [dateFrom, setDateFrom] = useState(bank.dateFrom);
   const [dateTo, setDateTo] = useState(bank.dateTo);
   const [plan, setPlan] = useState<StatementBankImportResponse | null>(null);
@@ -22,6 +22,7 @@ export function StatementsBankImport({ accountId, bank, onDone, onCancel }: { ac
       return;
     }
     setBusy(true);
+    onBusy(true);
     setError(null);
     try {
       const answer = await api<StatementBankImportResponse>('POST', '/api/books/ledger/statements/bank', { accountId, dryRun, dateFrom, dateTo, ...(dryRun ? {} : { planToken: plan?.planToken }) });
@@ -33,6 +34,7 @@ export function StatementsBankImport({ accountId, bank, onDone, onCancel }: { ac
       setError(failureOf(err).message);
     } finally {
       setBusy(false);
+      onBusy(false);
     }
   };
   const change = (set: (v: string) => void) => (e: { target: { value: string } }) => {

@@ -58,15 +58,24 @@ export function bankStatementRows(transactions: readonly BankTransaction[]): Sta
 
 const lastDigits = (number: string) => number.replace(/\D/g, '').slice(-4);
 
-/** 口座番号 of 7 digits, and the branch's 3 when the number was written with it (`101-1234567`, `1011234567`). */
+/** 口座番号 of 7 digits, and the branch's 3 when the number was written with it (`101-1234567`, `1011234567`); null for any other length. */
 function readNumber(number: string): { account: string; branch: string } | null {
   const parts = number.normalize('NFKC').replace(/\s/g, '').split('-');
   const joined = parts.length === 1 ? parts[0]! : '';
+  if (joined.length > 7 && joined.length !== 10) return null;
   const account = parts.length === 1 ? joined.slice(-7) : parts[parts.length - 1]!;
   const branch = parts.length === 1 ? joined.slice(-10, -7) : parts[parts.length - 2]!;
   if (!/^\d{1,7}$/.test(account)) return null;
   return { account: account.padStart(7, '0'), branch: /^\d{3}$/.test(branch) ? branch : '' };
 }
+
+/** Whether two numbers of 設定 › 科目 are one account of the bank (the branch counts when both have it). */
+export function sameAccountNumber(a: string, b: string): boolean {
+  const [x, y] = [readNumber(a), readNumber(b)];
+  return x !== null && y !== null && x.account === y.account && (!x.branch || !y.branch || x.branch === y.branch);
+}
+
+const isOrdinary = (a: BankAccountRow) => a.accountTypeCode === null || a.accountTypeCode === '01' || a.accountTypeCode === '02';
 
 /**
  * The bank's account with this 口座番号 (設定 › 科目). The person never picks one from the bank's list: the number ties
@@ -80,9 +89,11 @@ export function bankAccountOf(accounts: readonly BankAccountRow[], number: strin
         return own !== null && own.account === wanted.account && (!wanted.branch || !a.branchCode || a.branchCode === wanted.branch);
       })
     : [];
-  const [account] = found;
+  // Among those with the number, one with a statement to read (a time deposit may have the same number).
+  const ordinary = found.filter(isOrdinary);
+  const account = ordinary[0] ?? found[0];
   if (!account) throw new BankFlowError('account', `接続している銀行に、口座番号の末尾が ${lastDigits(number)} の口座がありません。会計設定の「科目」で口座番号を確かめてください（ほかの銀行の口座は CSV で取り込みます）。`);
-  if (found.length > 1) throw new BankFlowError('account', `口座番号の末尾が ${lastDigits(number)} の口座が、銀行に ${found.length} 件あります。会計設定の「科目」で、口座番号を「支店番号-口座番号」の形で入力してください。`);
-  if (account.accountTypeCode !== null && account.accountTypeCode !== '01' && account.accountTypeCode !== '02') throw new BankFlowError('account', `この口座（${account.accountTypeName ?? '普通預金以外'}）の入出金明細は、銀行から読めません。CSV で取り込んでください。`);
+  if (ordinary.length > 1) throw new BankFlowError('account', `口座番号の末尾が ${lastDigits(number)} の口座が、銀行に ${ordinary.length} 件あります。会計設定の「科目」で、口座番号を「支店番号-口座番号」の形で入力してください。`);
+  if (!isOrdinary(account)) throw new BankFlowError('account', `この口座（${account.accountTypeName ?? '普通預金以外'}）の入出金明細は、銀行から読めません。CSV で取り込んでください。`);
   return account;
 }

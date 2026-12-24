@@ -6,7 +6,7 @@ import { DomainError, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { lineKey, lineLinks, type LedgerStore } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
-import type { NewStatementLine, StatementsStore } from './store.js';
+import type { NewStatementLine, StatementLineRow, StatementsStore } from './store.js';
 
 // 明細の取り込み (要件 C): the plan of a statement's rows and its import, the same for a CSV and for the bank's API
 // (2026-12-24, bank-routes.ts). The rows are only the cells; where they came from is the label.
@@ -14,10 +14,21 @@ import type { NewStatementLine, StatementsStore } from './store.js';
 //   (planToken), in one SQLite transaction.
 // - A line the account has already (the same key) is not added again. The CSV and the API may write a 摘要 differently
 //   (not compared with real ones yet, 2026-12-24), so a line with the same day, way, amount and balance after it as one
-//   in the account is that line too (sameAs), unless that one is itself in this statement.
+//   in the account is that line too (sameAs), unless that one is itself in this statement. Where one of the two has no
+//   balance (a CSV read without that column), the same day, way, amount and 摘要 is the same line.
 
-/** The money of a line without its 摘要; null without a balance (two equal amounts of a day may then be two lines). */
-const moneyKey = (l: { direction: 'in' | 'out'; date: string; amountYen: number; balanceYen: number | null }) => (l.balanceYen === null ? null : `${l.direction} ${l.date} ${l.amountYen} ${l.balanceYen}`);
+/** The day and the money of a line. */
+const moneyKey = (l: { direction: 'in' | 'out'; date: string; amountYen: number }) => `${l.direction} ${l.date} ${l.amountYen}`;
+/** 摘要 to compare: full or half width and the spaces are only the way it is written. */
+const plain = (description: string) => description.normalize('NFKC').replace(/\s/g, '').toUpperCase();
+
+/** The line of the account a row is, although their keys differ. */
+interface KnownAs {
+  description: string;
+  /** balance: the day, the money and the balance are the same; text: one has no balance, and the 摘要 is the same. */
+  by: 'balance' | 'text';
+}
+type ReadLine = Extract<ReturnType<typeof readStatementLine>, { kind: 'line' }>;
 
 export interface StatementImportRequest {
   user: User;
@@ -31,21 +42,35 @@ export interface StatementImportRequest {
 
 export function statementImporter(ctx: BooksRouteContext, statements: StatementsStore, nameOfAccount: (id: string) => string): (request: StatementImportRequest) => StatementImportResponse {
   /**
-   * The lines of the account that a new row may be, by their money: those in the days of the statement, without the ones
-   * the statement repeats word for word (`repeated`: how many times each key).
+   * The rows without a line of the same key that are a line of the account all the same, by their place in the
+   * statement. Each line of the account is taken once, and not at all when the statement repeats it word for word
+   * (`repeated`: how many times each key): two real lines of a day never fall into one. The surest pairs go first, so
+   * of two rows with the same balance the one with the line's own 摘要 is that line.
    */
-  const sameMoney = (accountId: string, days: string[], repeated: Map<string, number>): Map<string, string[]> => {
-    const out = new Map<string, string[]>();
-    if (days.length === 0) return out;
-    const sorted = [...days].sort();
-    const left = new Map(repeated);
-    for (const l of statements.linesOf(accountId, { from: sorted[0]!, to: sorted[sorted.length - 1]! })) {
-      const key = moneyKey(l);
-      if (key === null) continue;
-      const n = left.get(l.dupKey) ?? 0;
-      if (n > 0) left.set(l.dupKey, n - 1);
-      else out.set(key, [...(out.get(key) ?? []), l.description]);
+  const knownAs = (accountId: string, rows: { at: number; line: ReadLine }[], repeated: Map<string, number>): Map<number, KnownAs> => {
+    const out = new Map<number, KnownAs>();
+    if (rows.length === 0) return out;
+    const days = rows.map((r) => r.line.date).sort();
+    const skip = new Map(repeated);
+    const left = new Map<string, StatementLineRow[]>();
+    for (const l of statements.linesOf(accountId, { from: days[0]!, to: days[days.length - 1]! })) {
+      const n = skip.get(l.dupKey) ?? 0;
+      if (n > 0) skip.set(l.dupKey, n - 1);
+      else left.set(moneyKey(l), [...(left.get(moneyKey(l)) ?? []), l]);
     }
+    const pair = (by: KnownAs['by'], same: (row: ReadLine, l: StatementLineRow) => boolean) => {
+      for (const { at, line } of rows) {
+        const among = left.get(moneyKey(line));
+        if (!among || out.has(at)) continue;
+        const i = among.findIndex((l) => same(line, l));
+        if (i >= 0) out.set(at, { description: among.splice(i, 1)[0]!.description, by });
+      }
+    };
+    const sameBalance = (row: ReadLine, l: StatementLineRow) => row.balanceYen !== null && row.balanceYen === l.balanceYen;
+    const sameText = (row: ReadLine, l: StatementLineRow) => plain(row.description) === plain(l.description);
+    pair('balance', (row, l) => sameBalance(row, l) && sameText(row, l));
+    pair('balance', sameBalance);
+    pair('text', (row, l) => (row.balanceYen === null) !== (l.balanceYen === null) && sameText(row, l));
     return out;
   };
 
@@ -68,7 +93,7 @@ export function statementImporter(ctx: BooksRouteContext, statements: Statements
       repeated.set(dupKey, n);
       return true;
     });
-    const same = sameMoney(accountId, read.flatMap(({ result }, i) => (result.kind === 'line' && !known[i] ? [result.date] : [])), repeated);
+    const others = knownAs(accountId, read.flatMap(({ result }, at) => (result.kind === 'line' && !known[at] ? [{ at, line: result }] : [])), repeated);
     const used = new Map<string, Set<string>>();
     const out: StatementPlanLine[] = [];
     const lines: NewStatementLine[] = [];
@@ -82,9 +107,13 @@ export function statementImporter(ctx: BooksRouteContext, statements: Statements
         out.push({ ...base, action: 'duplicate', reason: 'この口座に取り込み済みの行です', booked: false, otherAccount: null, sameAs: null });
         return;
       }
-      const sameAs = same.get(moneyKey(result) ?? '')?.shift() ?? null;
-      if (sameAs !== null) {
-        out.push({ ...base, action: 'duplicate', reason: `取り込み済みの行「${sameAs}」と日付・金額・残高が同じです（摘要だけが違います）`, booked: false, otherAccount: null, sameAs });
+      const as = others.get(i);
+      if (as?.by === 'balance') {
+        out.push({ ...base, action: 'duplicate', reason: `取り込み済みの行「${as.description}」と日付・金額・残高が同じです（摘要だけが違います）`, booked: false, otherAccount: null, sameAs: as.description });
+        return;
+      }
+      if (as) {
+        out.push({ ...base, action: 'duplicate', reason: 'この口座に取り込み済みの行です（日付・金額・摘要が同じで、どちらかに残高がありません）', booked: false, otherAccount: null, sameAs: null });
         return;
       }
       const dupKey = lineKey(result);
@@ -98,7 +127,7 @@ export function statementImporter(ctx: BooksRouteContext, statements: Statements
     });
     const keys = lines.map((l) => l.lineKey);
     const links = lineLinks(ledger, keys);
-    const others = statements.otherAccounts(accountId, keys);
+    const elsewhere = statements.otherAccounts(accountId, keys);
     const byLine = new Map(lines.map((l) => [l.line, l]));
     for (const row of out) {
       const l = row.action === 'new' ? byLine.get(row.line) : undefined;
@@ -106,7 +135,7 @@ export function statementImporter(ctx: BooksRouteContext, statements: Statements
       // In the books already through 入金確認 (入金から記帳 or its mark). A key tied by another account's line shows as
       // otherAccount instead (state.ts: the line comes in 未処理 with a conflict).
       row.booked = links.get(l.lineKey)?.lineKind === 'payments_deposit';
-      const other = others.get(l.lineKey);
+      const other = elsewhere.get(l.lineKey);
       row.otherAccount = other ? nameOfAccount(other) : null;
     }
     return { rows: out, lines };

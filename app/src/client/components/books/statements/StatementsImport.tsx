@@ -26,7 +26,7 @@ interface Sheet {
 }
 
 /** The bank's CSV: the file, its header row and columns, the preview, 取り込む. */
-function CsvImport({ accountId, onDone, onCancel }: { accountId: string; onDone: (answer: StatementImportResponse) => void; onCancel: () => void }) {
+function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string; onBusy: (busy: boolean) => void; onDone: (answer: StatementImportResponse) => void; onCancel: () => void }) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [headerRow, setHeaderRow] = useState(0);
   const [mapping, setMapping] = useState<StatementMapping>({});
@@ -75,6 +75,7 @@ function CsvImport({ accountId, onDone, onCancel }: { accountId: string; onDone:
       return;
     }
     setBusy(true);
+    onBusy(true);
     setError(null);
     try {
       const answer = await api<StatementImportResponse>('POST', '/api/books/ledger/statements/import', { accountId, dryRun, label: sheet.fileName, rows, ...(dryRun ? {} : { planToken: plan?.planToken }) });
@@ -86,6 +87,7 @@ function CsvImport({ accountId, onDone, onCancel }: { accountId: string; onDone:
       setError(failureOf(err).message);
     } finally {
       setBusy(false);
+      onBusy(false);
     }
   };
 
@@ -203,6 +205,8 @@ export function StatementsImport({
   const [picked, setPicked] = useState<'bank' | 'csv' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** A preview or an import on its way: the source stays, or its answer (a refusal too) would have no place to show. */
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     let live = true;
     api<StatementBankAvailability>('GET', `/api/books/ledger/statements/bank?accountId=${encodeURIComponent(accountId)}`).then(
@@ -251,11 +255,11 @@ export function StatementsImport({
           <fieldset className="theme-choice">
             <legend className="sr-only">取り込み元</legend>
             <label className="status-option">
-              <input type="radio" name="stmt-source" value="bank" checked={source === 'bank'} disabled={!bank.available} onChange={() => setPicked('bank')} data-testid="stmt-source-bank" />
+              <input type="radio" name="stmt-source" value="bank" checked={source === 'bank'} disabled={!bank.available || sending} onChange={() => setPicked('bank')} data-testid="stmt-source-bank" />
               銀行から（API）
             </label>
             <label className="status-option">
-              <input type="radio" name="stmt-source" value="csv" checked={source === 'csv'} onChange={() => setPicked('csv')} data-testid="stmt-source-csv" />
+              <input type="radio" name="stmt-source" value="csv" checked={source === 'csv'} disabled={sending} onChange={() => setPicked('csv')} data-testid="stmt-source-csv" />
               CSV ファイルから
             </label>
           </fieldset>
@@ -266,7 +270,7 @@ export function StatementsImport({
           )}
         </>
       )}
-      {bank !== undefined && (source === 'bank' && bank ? <StatementsBankImport accountId={accountId} bank={bank} onDone={done} onCancel={onCancel} /> : <CsvImport accountId={accountId} onDone={done} onCancel={onCancel} />)}
+      {bank !== undefined && (source === 'bank' && bank ? <StatementsBankImport accountId={accountId} bank={bank} onBusy={setSending} onDone={done} onCancel={onCancel} /> : <CsvImport accountId={accountId} onBusy={setSending} onDone={done} onCancel={onCancel} />)}
 
       {mine.length > 0 && (
         <details className="stmt-imports" data-testid="stmt-imports">

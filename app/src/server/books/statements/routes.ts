@@ -18,7 +18,7 @@ import {
 } from '../../../shared/books-statements.js';
 import { PAYMENT_LIMITS } from '../../../shared/payments.js';
 import { BankFlowError, type BankService } from '../../bank/service.js';
-import { BANK_PERIOD_DAYS, bankAccountOf, bankAvailability, bankFlowAnswer, bankStatementRows, checkBankPeriod, requireBank } from '../../bank/statement.js';
+import { BANK_PERIOD_DAYS, bankAccountOf, bankAvailability, bankFlowAnswer, bankStatementRows, checkBankPeriod, requireBank, sameAccountNumber } from '../../bank/statement.js';
 import { DomainError, notFound } from '../../domain/types.js';
 import { HttpError } from '../../http/http-error.js';
 import { accountNumbers } from '../accounts/numbers.js';
@@ -254,7 +254,12 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
 
   /** Why this account cannot be read from the bank now; null when it can. */
   const bankRefusal = (accountId: string): string | null => {
-    if (!accountNumbers(ctx.store).has(accountId)) return 'この口座の口座番号が未入力のため、銀行のどの口座か分かりません。会計設定の「科目」で口座番号を入力すると、銀行から読めるようになります。';
+    const numbers = accountNumbers(ctx.store);
+    const number = numbers.get(accountId);
+    if (number === undefined) return 'この口座の口座番号が未入力のため、銀行のどの口座か分かりません。会計設定の「科目」で口座番号を入力すると、銀行から読めるようになります。';
+    // The same number on two accounts would bring one statement into both.
+    const twin = [...numbers].find(([id, n]) => id !== accountId && ctx.store.account(id)?.active === 1 && sameAccountNumber(n, number));
+    if (twin) return `「${nameOfAccount(twin[0])}」にも同じ口座番号が入力されているため、どちらの口座の明細か分かりません。会計設定の「科目」で口座番号を確かめてください。`;
     return bankAvailability(deps.bank).message;
   };
 
@@ -272,20 +277,24 @@ export function registerStatementRoutes(app: FastifyInstance, ctx: BooksRouteCon
   });
 
   app.post('/api/books/ledger/statements/bank', async (request): Promise<StatementBankImportResponse> => {
-    const { user, ledger } = open(request, 'editor');
+    const reader = open(request, 'editor').user;
     const body = deps.parse(bankImportBody, request.body);
-    const account = moneyAccount(body.accountId, true);
-    const refusal = bankRefusal(account.id);
+    const accountId = moneyAccount(body.accountId, true).id;
+    const refusal = bankRefusal(accountId);
     if (refusal !== null) throw new HttpError(409, { error: 'bank_unavailable', message: refusal });
     checkBankPeriod(body.dateFrom, body.dateTo, ctx.today());
-    const number = accountNumbers(ctx.store).get(account.id)!;
+    const number = accountNumbers(ctx.store).get(accountId)!;
     let read: Awaited<ReturnType<BankService['statement']>>;
     try {
-      read = await requireBank(deps.bank).statement(user.id, body.dateFrom, body.dateTo, STATEMENT_LIMITS.rows, (accounts) => bankAccountOf(accounts, number));
+      read = await requireBank(deps.bank).statement(reader.id, body.dateFrom, body.dateTo, STATEMENT_LIMITS.rows, (accounts) => bankAccountOf(accounts, number));
     } catch (err) {
       if (err instanceof BankFlowError) throw bankFlowAnswer(err);
       throw err;
     }
+    // The bank takes seconds to answer: the right, the part, the book and the account are looked at again before writing.
+    const { user, ledger } = open(request, 'editor');
+    const account = moneyAccount(accountId, true);
+    if (accountNumbers(ctx.store).get(account.id) !== number) throw new DomainError('conflict', '銀行から読み込んでいる間に、この口座の口座番号が変わりました。もう一度プレビューを表示してください。');
     const done = importRows({ user, ledger, account, rows: bankStatementRows(read.transactions), label: `銀行 API ${body.dateFrom}〜${body.dateTo}`, dryRun: body.dryRun, planToken: body.planToken });
     return { ...done, bankAccount: read.account, dateFrom: body.dateFrom, dateTo: body.dateTo };
   });

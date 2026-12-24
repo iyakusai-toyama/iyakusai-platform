@@ -63,6 +63,9 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** Done once, while the bank is answering. */
+let whileAsked: (() => void) | null = null;
+
 const fakeBank = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -71,6 +74,8 @@ const fakeBank = (async (input: string | URL | Request) => {
   if (url.pathname.endsWith('/accounts/transactions')) {
     const [id, from, to] = ['accountId', 'dateFrom', 'dateTo'].map((k) => url.searchParams.get(k)!) as [string, string, string];
     asked.push(`${id} ${from}〜${to}`);
+    whileAsked?.();
+    whileAsked = null;
     return answer({ hasNext: false, transactions: (rowsOf[id] ?? []).filter((r) => r.transactionDate >= from && r.transactionDate <= to) });
   }
   return answer({}, 404);
@@ -259,6 +264,59 @@ describe('口座: the statement read from the bank', () => {
     expect(statements.linesOf(bankAccount)).toHaveLength(7);
   });
 
+  it('knows a line of a CSV read without its balance column, one for one, and takes the row with the same 摘要 first', async () => {
+    const { call, connect, bankAccount, statements, read } = await start();
+    await connect();
+    const csv = async (list: { line: number; date: string; description: string; deposit: string; withdrawal: string; balance: string }[]) => {
+      const preview = (await call(EDITOR, 'POST', CSV, { accountId: bankAccount, dryRun: true, rows: list })).json;
+      expect((await call(EDITOR, 'POST', CSV, { accountId: bankAccount, dryRun: false, rows: list, planToken: preview.planToken })).status).toBe(200);
+      return preview;
+    };
+    const line = (n: number, description: string, balance = '') => ({ line: n, date: '2026/06/03', description, deposit: '500', withdrawal: '', balance });
+    // Two of a day were in the file; the bank has a third of the same payer, and one of another.
+    await csv([line(2, 'ﾌﾘｺﾐ ｺﾞｳｾｲ'), line(3, 'ﾌﾘｺﾐ ｺﾞｳｾｲ')]);
+    rowsOf.a2 = [bankRow('2026-06-03', '1', 500, 'フリコミ　ゴウセイ', 1_500), bankRow('2026-06-03', '1', 500, 'ﾌﾘｺﾐ ｺﾞｳｾｲ', 2_000), bankRow('2026-06-03', '1', 500, 'ﾌﾘｺﾐ ｺﾞｳｾｲ', 2_500), bankRow('2026-06-03', '1', 500, 'ﾌﾘｺﾐ ﾍﾞﾂ', 3_000)];
+    const { preview } = await read();
+    expect(preview.rows.map((r: { action: string }) => r.action)).toEqual(['duplicate', 'duplicate', 'new', 'new']);
+    expect(preview.rows[0]).toMatchObject({ sameAs: null, reason: 'この口座に取り込み済みの行です（日付・金額・摘要が同じで、どちらかに残高がありません）' });
+    expect((await read()).preview.counts).toMatchObject({ new: 0, duplicate: 4 });
+    // The other way round: the file without balances after the bank.
+    expect((await csv([line(2, 'ﾌﾘｺﾐ ﾍﾞﾂ')])).counts).toMatchObject({ new: 0, duplicate: 1 });
+    expect(statements.linesOf(bankAccount)).toHaveLength(4);
+
+    // Part of a day was in: of two rows with the same balance, the one with the line's own 摘要 is the line in the account.
+    await csv([{ ...line(2, 'ﾌﾘｺﾐ ｴｰ', '4000'), date: '2026/06/04' }]);
+    rowsOf.a2 = [bankRow('2026-06-04', '1', 500, 'ﾌﾘｺﾐ ﾋﾞｰ', 4_000), bankRow('2026-06-04', '2', 500, 'ｼｭｯｷﾝ', 3_500), bankRow('2026-06-04', '1', 500, 'ﾌﾘｺﾐｴｰ', 4_000)];
+    const part = await read({ dateFrom: '2026-06-04', dateTo: '2026-06-04' });
+    expect(part.preview.rows.map((r: { action: string }) => r.action)).toEqual(['new', 'new', 'duplicate']);
+  });
+
+  it('reads nothing while two accounts of the books have the number, and nothing when the number changes while the bank answers', async () => {
+    const { books, call, connect, bankAccount, cash, number, statements } = await start();
+    await connect();
+    const ask = () => call(EDITOR, 'POST', API, { accountId: bankAccount, dryRun: true, dateFrom: '2026-06-01', dateTo: '2026-06-05' });
+    number(cash, '102-1000002');
+    const state = await call(EDITOR, 'GET', `${API}?accountId=${bankAccount}`);
+    expect(state.json).toMatchObject({ available: false });
+    expect(state.json.message).toContain('同じ口座番号が入力されている');
+    expect(state.body).not.toContain('1000002');
+    expect((await ask()).status).toBe(409);
+    expect(asked).toEqual([]);
+    // Another branch's account with the same seven digits is another account.
+    number(bankAccount, '101-1000002');
+    expect((await call(EDITOR, 'GET', `${API}?accountId=${bankAccount}`)).json.available).toBe(true);
+    number(cash, '');
+    number(bankAccount, '1000002');
+
+    whileAsked = () => number(bankAccount, '1000001');
+    const moved = await ask();
+    expect([moved.status, moved.json.message]).toEqual([409, expect.stringContaining('口座番号が変わりました')]);
+    whileAsked = () => void books.db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(bankAccount);
+    number(bankAccount, '1000002');
+    expect((await ask()).json.message).toContain('無効の口座には取り込めません');
+    expect(statements.linesOf(bankAccount)).toHaveLength(0);
+  });
+
   it('leaves out a row that is neither 入金 nor 出金, with the reason', async () => {
     const { connect, read } = await start();
     await connect();
@@ -282,6 +340,10 @@ describe('the account of a 口座番号', () => {
     // The end of a longer number is not enough (ゆうちょ's 記号と番号).
     expect(() => bankAccountOf(list, '12345-17654321')).toThrow(/口座がありません/);
     expect(() => bankAccountOf([], '1234567')).toThrow(/口座がありません/);
+    // Eight digits are no number of this bank: its end is not read as one.
+    expect(() => bankAccountOf(list, '17654321')).toThrow(/口座がありません/);
+    // A time deposit with the same number is not the one with the statement.
+    expect(bankAccountOf([{ ...row('7654321'), accountTypeCode: '11', accountTypeName: '定期預金' }, row('7654321')], '7654321').accountTypeCode).toBe('01');
     // A bank that names no branch: the number alone.
     expect(bankAccountOf([row('7654321', null)], '102-7654321').accountNumber).toBe('7654321');
   });
