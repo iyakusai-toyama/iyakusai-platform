@@ -18,6 +18,7 @@ from unittest import mock
 import catalog_update
 import drive_listing
 from drive_listing import FOLDER, GOOGLE, SHORTCUT
+from keyword_step import keywords
 from summary_format import Source, flag, unsupported
 from text_step import COLUMNS
 
@@ -469,6 +470,12 @@ class DailyUpdate(unittest.TestCase):
         code, report = self.run_update()
         self.assertEqual((code, self.read("fulltext/summaries/keyword_index.tsv").count("語")), (1, 20))
         self.assertIn("2 割以上減る", report["problems"][0])
+
+
+class KeywordsOfASummary(unittest.TestCase):
+    def test_ways_of_writing_the_heading(self):
+        for text in ("【キーワード】長机、1,200円", "【キーワード】\n- 長机\n- 1,200円\n【一覧】\nなし", "【要約】借りる。【キーワード】長机,1,200円"):
+            self.assertEqual([word for word, *_ in keywords(f"# a.txt\n\n【種別】会計\n{text}", "")], ["長机", "1,200円"], text)
 
 
 class AmountsAndDates(unittest.TestCase):

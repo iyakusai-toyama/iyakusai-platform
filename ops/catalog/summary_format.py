@@ -23,6 +23,8 @@ def sections(text: str) -> dict[str, list[str]]:
     """見出しごとの行。中身は見出しと同じ行にあっても、次の行からでもよい。"""
     found: dict[str, list[str]] = {}
     current = None
+    # 文のすぐ後ろに次の見出しが続く書き方もある
+    text = re.sub(rf"(?<=。)(?=【(?:{'|'.join(HEADS)})】)", "\n", text)
     for line in text.splitlines():
         # 「**【要約】**」のような飾りは落とす
         head = re.match(r"[#*\s]*【(" + "|".join(HEADS) + r")】[*:：\s]*", line)
