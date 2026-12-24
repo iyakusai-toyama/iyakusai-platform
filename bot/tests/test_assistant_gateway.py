@@ -1008,15 +1008,22 @@ class SnapshotTests(Harness):
         body = self.request("GET", self.jobs_path("summary")).json()
         self.assertEqual(body, {"pendingCandidates": 0, "reminders": {"overdue": 1, "today": 1, "upcoming7d": 1}})
 
-    def test_summary_counts_open_candidates(self):
+    def test_summary_counts_only_candidates_waiting_for_approval(self):
+        """自動で起票したものは一覧(open)には出るが、件数には入れない(2026-12-24)。"""
         ledger = self.make_ledger()
         self.write_snapshot([])
         run = ledger.start_run()
-        cid = ledger.add(run, candidate_row("fp-open", "auto", "開く候補"))
+        auto = ledger.add(run, candidate_row("fp-auto", "auto", "自動で起票した候補"))
+        waiting = ledger.add(run, candidate_row("fp-open", "review", "承認待ちの候補"))
         ledger.claim_new(10)
-        ledger.transition(cid, "publishing", "created", message_id=MESSAGE_A)
+        ledger.transition(auto, "publishing", "created", message_id=MESSAGE_A)
+        body = self.request("GET", self.jobs_path("summary")).json()
+        self.assertEqual(body["pendingCandidates"], 0)
+        ledger.transition(waiting, "publishing", "posted")
         body = self.request("GET", self.jobs_path("summary")).json()
         self.assertEqual(body["pendingCandidates"], 1)
+        listed = self.request("GET", self.jobs_path("candidates")).json()["candidates"]
+        self.assertEqual({c["id"] for c in listed}, {auto, waiting})
 
 
 def candidate_row(fingerprint: str, decision: str, title: str) -> dict:
@@ -1297,7 +1304,7 @@ class CandidateRaciTests(Harness):
 
 
 class FinishedAutoCandidateTests(Harness):
-    """open の一覧(と件数)は、タスクがもう完了した自動起票の候補を出さない(2026-12-12)。"""
+    """open の一覧は、タスクがもう完了した自動起票の候補を出さない(2026-12-12)。"""
 
     def setUp(self):
         super().setUp()
@@ -1335,8 +1342,8 @@ class FinishedAutoCandidateTests(Harness):
     def test_open_leaves_out_auto_created_candidates_whose_task_is_done(self):
         expected = {self.ids[k] for k in ("posted", "auto-todo", "auto-progress", "auto-missing")}
         self.assertEqual(self.listed(), expected)
-        # 件数(ホームの Bot のカード)も同じ一覧を数える
-        self.assertEqual(self.request("GET", self.jobs_path("summary")).json()["pendingCandidates"], len(expected))
+        # 件数(ホームの Bot のカード・タスク › 候補)は承認待ちだけ。残っている自動起票は数えない(2026-12-24)
+        self.assertEqual(self.request("GET", self.jobs_path("summary")).json()["pendingCandidates"], 1)
 
     def test_recent_still_lists_every_state(self):
         self.assertEqual(self.listed("recent"), set(self.ids.values()))

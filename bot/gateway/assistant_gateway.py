@@ -749,7 +749,9 @@ class AssistantGateway:
         if loaded is None:
             raise AssistantError(503, "LOAD_FAILED", "リマインドの情報をまだ取得できていません。")
         _, rows = loaded
-        pending = len(self._ledger_rows("open"))
+        # 人の判断を待っているもの(承認待ち)だけを数える(2026-12-24)。自動で起票したものはもうタスクになっていて、
+        # 差し戻す・誤起票として閉じるはできるが、しなくてよい。数えるとタスクが完了するまで件数が残り続ける
+        pending = sum(1 for row in self._ledger_rows("open") if row.state == "posted")
         now = self._now()
         day_start, day_end = self.logic.jst_day_bounds(now)
         horizon = now + timedelta(days=7)

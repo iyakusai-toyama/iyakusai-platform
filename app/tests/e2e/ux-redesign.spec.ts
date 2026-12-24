@@ -185,18 +185,19 @@ test('a row status change saves in place: the list is not fetched again and the 
   const fetched = lists.length;
   expect(fetched).toBeGreaterThan(0);
   const id = await rows.nth(1).locator('[data-task-id]').getAttribute('data-task-id');
-  // Follow the task, not the position: a saved task is the newest change among those due the same day.
+  // The press moves nothing (2026-12-24): not its row, though it is now the newest change of its day, nor the others.
   const row = pane.locator('li.task-row', { has: page.locator(`[data-task-id="${id}"]`) });
+  const before = await rows.nth(3).boundingBox();
   await row.getByRole('button', { name: '保留', exact: true }).click();
   await expect(row.getByRole('button', { name: '保留', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(pane.getByRole('status').filter({ hasText: 'を保留にしました。' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: 'を保留にしました。' })).toBeVisible();
   expect(world.tasks.find((t) => t.id === id)!.status).toBe('blocked');
   expect(lists).toHaveLength(fetched);
-  // The notice above the list moved the rows once; nothing moves them again while other parts reload.
-  const settled = await rows.nth(3).boundingBox();
+  await expect(rows.nth(1).locator('[data-task-id]')).toHaveAttribute('data-task-id', id!);
+  // Nor does anything move them while other parts reload.
   await page.waitForTimeout(800);
   const later = await rows.nth(3).boundingBox();
-  expect(later!.y).toBe(settled!.y);
+  expect(later!.y).toBe(before!.y);
 });
 
 test('task detail: the status saves on one press; a field shows its save button only once it changed', async ({ page }) => {
@@ -554,7 +555,7 @@ test('completing a project with open children says they stay open', async ({ pag
   // Since 2026-11-03 a member may reopen, so there is no question first; the notice says the children stay open.
   await row.getByRole('button', { name: '完了', exact: true }).click();
   await expect(row.locator('.task-done-confirm')).toHaveCount(0);
-  await expect(taskList(page).getByRole('status').filter({ hasText: 'を完了にしました。未完了の子タスクが 2 件あります' })).toBeVisible();
+  await expect(page.getByTestId('task-notice').filter({ hasText: 'を完了にしました。未完了の子タスクが 2 件あります' })).toBeVisible();
   expect(world.tasks.find((t) => t.id === 'T-101')!.status).toBe('done');
   expect(world.tasks.find((t) => t.id === 'T-108')!.status).toBe('in_progress');
 });
