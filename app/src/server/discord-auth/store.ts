@@ -140,6 +140,11 @@ export interface Session {
   mfaAt?: number;
   mfaMethod?: MfaMethod;
   /**
+   * When a passkey that checked the person was used here in place of typing the password again (2026-12-25). Kept apart
+   * from `passwordAt`: what asks for the password itself is not satisfied by it. Older versions keep it as it is.
+   */
+  passkeyAt?: number;
+  /**
    * 委員長 2026-12-17「通したものとみなしましょう」: a password sign-in on a remembered browser counts as the second factor
    * passed, at the sign-in's time, for signing in to other sites (oidc/provider.ts) only. Kept apart from `mfaAt` so a
    * screen that asks for the factor again (the login e-mail change) is not satisfied by it. The method is the one the
@@ -261,6 +266,7 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (session.failedBefore !== undefined && (!Number.isSafeInteger(session.failedBefore) || session.failedBefore < 0)) fail();
     if (session.mfaAt !== undefined && (!Number.isSafeInteger(session.mfaAt) || session.mfaAt <= 0 || !['hwk', 'swk', 'otp'].includes(session.mfaMethod ?? ''))) fail();
     if (session.mfaAt === undefined && session.mfaMethod !== undefined) fail();
+    if (session.passkeyAt !== undefined && (!Number.isSafeInteger(session.passkeyAt) || session.passkeyAt <= 0)) fail();
     if (session.mfaDeviceAt !== undefined && (!Number.isSafeInteger(session.mfaDeviceAt) || session.mfaDeviceAt <= 0 || !DIGEST.test(session.mfaDeviceHash ?? ''))) fail();
     if (session.mfaDeviceAt === undefined && session.mfaDeviceHash !== undefined) fail();
     if (session.mfaDeviceMethod !== undefined && (session.mfaDeviceAt === undefined || !['hwk', 'swk', 'otp'].includes(session.mfaDeviceMethod))) fail();

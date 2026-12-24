@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiFailure, api, fmtDate, fmtListDate, toFailure } from '../../api';
+import { useConfirm } from '../../confirm';
+import { passkeysSupported } from '../../passkey';
+import { reauthFailureMessage, reauthWithPasskey, reauthWithPassword } from '../../reauth';
 import { useLoader } from '../../useLoader';
+import { ConfirmForm } from '../ConfirmForm';
 import { LoadStatus } from '../LoadStatus';
 import { MFA_REQUIRED } from '../../../shared/mfa';
 import {
@@ -654,41 +658,25 @@ function OpenBook({
   );
 }
 
-/** `factorNext`: the second factor is asked after the password (開くたびに2段階認証). */
+/** `factorNext`: the second factor is asked after the password (開くたびに2段階認証); a passkey here is both at once. */
 function VaultReauth({ minutes, factorNext, onDone }: { minutes: number; factorNext: boolean; onDone: () => void }) {
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api('POST', '/api/auth/reauth', { password });
-      setPassword('');
-      onDone();
-    } catch (err) {
-      setError(toFailure(err).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const passkey = !!useConfirm()?.passkey && passkeysSupported();
   return (
-    <form className="account-form vault-reauth" onSubmit={submit} data-testid="vault-reauth">
-      <p>{factorNext ? 'ログインのパスワードを入力してください。続けて2段階認証を行います。' : `ログインのパスワードを入力してください（${minutes} 分間開きます）。`}</p>
-      <label>
-        パスワード
-        <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
-      </label>
-      <button type="submit" disabled={busy || password.length === 0}>
-        {busy ? '確認中…' : factorNext ? '次へ' : 'パスワード帳を開く'}
-      </button>
-      {error && (
-        <p className="status error" role="alert">
-          {error}
+    <ConfirmForm
+      className="vault-reauth"
+      testId="vault-reauth"
+      submitLabel={factorNext ? '次へ' : 'パスワード帳を開く'}
+      intro={
+        <p>
+          {factorNext
+            ? passkey
+              ? 'パスキーなら 1 回で開けます。パスワードを入力したときは、続けて2段階認証を行います。'
+              : 'ログインのパスワードを入力してください。続けて2段階認証を行います。'
+            : `本人確認をすると、${minutes} 分間開きます。`}
         </p>
-      )}
-    </form>
+      }
+      onDone={onDone}
+    />
   );
 }
 
@@ -997,6 +985,7 @@ function EntryForm({
   const [reauth, setReauth] = useState(false);
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthError, setReauthError] = useState<string | null>(null);
+  const reauthPasskey = !!useConfirm()?.passkey && passkeysSupported();
   // The same for this opening of the book (開くたびに2段階認証): the second factor is asked for under the form.
   const [reopening, setReopening] = useState(false);
   const token = useRef(newToken());
@@ -1007,14 +996,14 @@ function EntryForm({
     formRef.current?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
   }, []);
 
-  const save = async () => {
+  const save = async (withPasskey = false) => {
     setBusy(true);
     try {
       if (reauth) {
         try {
-          await api('POST', '/api/auth/reauth', { password: reauthPassword });
+          await (withPasskey ? reauthWithPasskey() : reauthWithPassword(reauthPassword));
         } catch (err) {
-          setReauthError(toFailure(err).message);
+          setReauthError(reauthFailureMessage(err));
           return;
         }
         setReauth(false);
@@ -1180,10 +1169,16 @@ function EntryForm({
         {sectionId && <SectionOpeners key={sectionId} sectionId={sectionId} />}
       </div>
       {reauth && (
-        <div className="status warning vault-form-reauth" role="group" aria-label="ログインのパスワード" data-testid="vault-form-reauth">
+        <div className="status warning vault-form-reauth" role="group" aria-label="本人確認" data-testid="vault-form-reauth">
           <p>
-            {minutes} 分が過ぎました。ログインのパスワードを入力すると{saveLabel}します（入力内容は消えません）。
+            {minutes} 分が過ぎました。{reauthPasskey ? 'パスキーを使うか、ログインのパスワードを入力すると' : 'ログインのパスワードを入力すると'}
+            {saveLabel}します（入力内容は消えません）。
           </p>
+          {reauthPasskey && (
+            <button type="button" className="secondary" onClick={() => void save(true)} disabled={busy} data-testid="vault-form-reauth-passkey">
+              パスキーで確認して{saveLabel}
+            </button>
+          )}
           <label>
             ログインのパスワード
             {/* Dots without type=password, as above: this form also holds a committee account's user name. */}

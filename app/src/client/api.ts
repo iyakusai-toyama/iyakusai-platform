@@ -1,6 +1,8 @@
 // With the extension, so that the unit tests (Node's module resolution) can import the modules that use this file.
 import type { ApiError } from '../shared/api.js';
+import { CONFIRM_REQUIRED } from '../shared/confirm.js';
 import { setDepartmentOrder } from '../shared/departments.js';
+import { confirmEnded, confirmedNow, takeConfirm } from './confirm.js';
 
 export class ApiFailure extends Error {
   readonly status: number;
@@ -40,10 +42,11 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
     json = null;
   }
   if (!res.ok) {
-    const apiError = json as ApiError | null;
-    throw new ApiFailure(res.status, apiError, apiError?.message ?? `サーバーがエラーを返しました（${res.status}）。`);
+    throw refused(res.status, json);
   }
+  if (url === '/api/auth/reauth' || url === '/api/auth/reauth/passkey') confirmedNow();
   if (url === '/api/session') {
+    takeConfirm(json);
     takeDepartmentOrder(json);
     sendTemporaryStaffToRental(json);
   }
@@ -66,10 +69,16 @@ export async function apiForm<T>(url: string, form: FormData, method: 'POST' | '
     json = null;
   }
   if (!res.ok) {
-    const apiError = json as ApiError | null;
-    throw new ApiFailure(res.status, apiError, apiError?.message ?? `サーバーがエラーを返しました（${res.status}）。`);
+    throw refused(res.status, json);
   }
   return json as T;
+}
+
+/** An error answer as the failure the screens show. 会計・連絡先 asking for a confirmation locks them (ConfirmGate). */
+function refused(status: number, json: unknown): ApiFailure {
+  const apiError = json as ApiError | null;
+  if (apiError?.error === CONFIRM_REQUIRED) confirmEnded();
+  return new ApiFailure(status, apiError, apiError?.message ?? `サーバーがエラーを返しました（${status}）。`);
 }
 
 // Temporary staff (accounts made for the festival days, 2026-10-17) use only the rental screen. Until

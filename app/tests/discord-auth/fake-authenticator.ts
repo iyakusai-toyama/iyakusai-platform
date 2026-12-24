@@ -82,11 +82,11 @@ export class FakeAuthenticator {
   }
 
   /** navigator.credentials.get() for these options; `bend` changes what goes into the response. */
-  assert(options: PasskeyRequestOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string; counter?: number; badSignature?: boolean; userHandle?: string | null } = {}): AssertionResponse {
+  assert(options: PasskeyRequestOptions, origin: string, bend: { origin?: string; rpId?: string; challenge?: string; type?: string; counter?: number; badSignature?: boolean; userHandle?: string | null; personUnchecked?: boolean } = {}): AssertionResponse {
     this.counter += 1;
     if (bend.counter !== undefined) this.counter = bend.counter;
     const clientDataJSON = Buffer.from(JSON.stringify({ type: bend.type ?? 'webauthn.get', challenge: bend.challenge ?? options.challenge, origin: bend.origin ?? origin, crossOrigin: false }));
-    const authData = Buffer.concat([sha256(bend.rpId ?? options.rpId), Buffer.from([this.flags(false)]), this.counterBytes()]);
+    const authData = Buffer.concat([sha256(bend.rpId ?? options.rpId), Buffer.from([this.flags(false) & (bend.personUnchecked ? ~0x04 : 0xff)]), this.counterBytes()]);
     const signed = Buffer.concat([authData, sha256(clientDataJSON)]);
     let signature = this.options.kind === 'ed25519' ? sign(null, signed, this.keys.privateKey) : sign('sha256', signed, this.keys.privateKey);
     if (bend.badSignature) signature = Buffer.from(signature.map((b, i) => (i === signature.length - 1 ? b ^ 1 : b)));

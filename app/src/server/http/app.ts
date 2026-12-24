@@ -87,6 +87,7 @@ import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
 import { APP_CSP } from './csp.js';
+import { confirmLeft, installConfirmGate } from './confirm-gate.js';
 import type { TagManagerConfig } from '../tag-manager/config.js';
 import { registerTagManagerRoute, withTagManager } from '../tag-manager/routes.js';
 
@@ -536,7 +537,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const tasks = options.tasks ?? null;
       const access = committeeMail ? committeeMail.access(request) : null;
       if (committeeMail && !access) return null;
-      return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null };
+      const session = discordApi?.currentSession(request);
+      return { tasks: { enabled: !!tasks, bound: !!tasks && tasks.bridge.taskUserFor(user.id) !== null }, mail: access ? { enabled: true, ...access } : null, ...(session ? { confirm: confirmLeft(session, Date.parse(clock())) } : {}) };
     };
     // 「すべての端末からログアウト」 ends the member's AI connections too (2026-12-18), and the codes given to an assistant
     // and not exchanged yet. Each connection ended is noted in the sign-in log, only once it is ended. It never throws:
@@ -572,6 +574,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       }
     };
     discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp?.config.scopes.includes('books:write') ? MCP_WRITE_ROUTES : [], onSignOutEverywhere });
+    const signIn = discordApi;
+    installConfirmGate(app, {
+      session: (request) => (signIn.inProcess(request) ? null : signIn.currentSession(request)),
+      mailOpen: (request) => {
+        const access = committeeMail?.access(request);
+        return !!access?.canOpen && !access.reauthRequired;
+      },
+      now: () => Date.parse(clock()),
+    });
     const oidc = options.discord!.oidc;
     if (oidc) {
       const api = discordApi;
@@ -889,10 +900,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (discordApi) {
         const session = discordApi.currentSession(request);
         if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
-        return { user, departments, passwordAt: session.passwordAt, secondFactor: { enrolled: session.mfaEnrolled, passedAt: session.mfaAt } };
+        return { user, departments, confirmedAt: session.confirmedAt, secondFactor: { enrolled: session.mfaEnrolled, passedAt: session.mfaAt } };
       }
       if (!demo) return null;
-      return { user, departments, passwordAt: vault?.demoPasswordAt?.(user.id) ?? Date.parse(clock()), secondFactor: null };
+      return { user, departments, confirmedAt: vault?.demoPasswordAt?.(user.id) ?? Date.parse(clock()), secondFactor: null };
     },
     members: () =>
       (discordApi ? discordApi.listUsers() : store.current.users)

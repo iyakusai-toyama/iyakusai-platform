@@ -77,7 +77,7 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
     // The demo has no sign-in session: the persona on the demo bar stands for one.
     session: (request) => {
       const user = deps.requireUser(request);
-      return { sessionKey: `demo:${user.id}`, passwordAt: now(), discordUserId: `demo:${user.id}` };
+      return { sessionKey: `demo:${user.id}`, confirmedAt: now(), discordUserId: `demo:${user.id}` };
     },
     people: { lookup: deps.lookupUser, list: deps.listUsers },
     discordUserIdOf: (userId) => `demo:${userId}`,

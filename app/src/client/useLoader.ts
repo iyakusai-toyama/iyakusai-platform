@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { CONFIRM_REQUIRED } from '../shared/confirm';
 import { toFailure, type ApiFailure } from './api';
+import { onReconfirmed } from './confirm';
 
 type Fetcher<T> = (signal: AbortSignal) => Promise<T>;
 
@@ -40,6 +42,9 @@ export function useLoader<T>(fetcher: Fetcher<T>) {
   }, [fetcher, attempt]);
 
   const current = settled && settled.fetcher === fetcher && settled.attempt === attempt ? settled : null;
+  // Refused because 会計・連絡先 had locked (2026-12-25): loaded again by itself once the person is confirmed.
+  const locked = current?.error?.body?.error === CONFIRM_REQUIRED;
+  useEffect(() => (locked ? onReconfirmed(() => setAttempt((a) => a + 1)) : undefined), [locked]);
   return {
     data: data?.value ?? null,
     dataIsCurrent: data?.fetcher === fetcher,
