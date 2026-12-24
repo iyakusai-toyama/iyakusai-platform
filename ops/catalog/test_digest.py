@@ -91,6 +91,7 @@ class WeeklyDigest(unittest.TestCase):
         self.drive.index("discord/digest/_last_regen.json", json.dumps({"ts": START.isoformat(), "date": "2026-12-01"}))
         self.drive.index(CHANNEL, PAGE)
         self.drive.index("discord/digest/_総合まとめ.md", "# 総合まとめ\n\n## いま\n- 前の話\n")
+        self.drive.index("discord/digest/_スレッド総合まとめ.md", "# スレッド総合まとめ\n")
         self.config = {
             "backup_dir": str(self.drive.backup), "catalog_dir": str(self.drive.catalog), "catalog_folder": "_catalog",
             "state_dir": str(self.base / "state"),
@@ -318,6 +319,74 @@ class WeeklyDigest(unittest.TestCase):
             _gather(updates, Update(target, finished, text, [0], [ref]))
         self.assertEqual([(one.finished, one.text, one.refs) for one in updates], [(True, "振り込んだ 受け取りの返事を待つ", ["12/4", "12/5"])])
 
+    def test_a_page_that_cannot_be_read_is_left_alone(self):
+        self.say("done: 机を運んだ")
+        self.say("done: 椅子を運んだ", channel="総務部__902")
+        self.drive.index("discord/digest/総務部.md", "題の無い頁\n")
+        self.drive.save()
+        # バックアップの一覧にはあるのに、書く先に無い（名前が変わった・マウントが外れた）
+        (self.drive.catalog / CHANNEL).unlink()
+        self.assertEqual(self.run_once(), 1)
+        self.assertFalse((self.drive.catalog / CHANNEL).exists())
+        self.assertEqual(self.page("discord/digest/総務部.md"), "題の無い頁\n")
+        self.assertEqual(len(self.last_run()["held"]), 2)
+
+    def test_a_page_cut_short_is_put_back(self):
+        self.say("done: 机を運んだ")
+        real = digest_update.Outputs.write
+
+        def cut(outputs, relative, text):
+            real(outputs, relative, text[:40] if relative == CHANNEL else text)
+            if relative == CHANNEL:
+                raise KeyboardInterrupt
+
+        with mock.patch.object(digest_update.Outputs, "write", cut), self.assertRaises(KeyboardInterrupt):
+            self.run_once()
+        self.assertEqual(len(self.page(CHANNEL)), 40)
+        self.next_run()
+        self.assertIn("書く前の版に戻した", self.page("raw/digestの更新状況.md"))
+        self.assertEqual(self.page(CHANNEL).count("机を運んだ"), 1)
+        self.assertEqual(lost_lines(PAGE, self.page(CHANNEL)), [])
+
+    def test_a_page_mended_by_hand_after_a_cut_stays(self):
+        self.say("done: 机を運んだ")
+        with mock.patch.object(digest_update.Outputs, "write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_once()
+        self.drive.index(CHANNEL, "# #会計課 digest\n\n人が直した\n")
+        self.next_run()
+        self.assertIn("人が直した", self.page(CHANNEL))
+        self.assertNotIn("古い件", self.page(CHANNEL))
+
+    def test_unreadable_records_do_not_stop_the_others(self):
+        self.say("done: 机を運んだ")
+        self.drive.index("discord/raw/総務部__902.jsonl", '{"id": "x"}\nこわれた行\n')
+        self.mails({"id": "ab1", "body": "日時が無い"}, {"id": "ab2", "date": "2026-12-03T01:00:00.000Z", "body": "progress: 旗が届いた"})
+        self.assertEqual(self.run_once(), 1)
+        self.assertIn("机を運んだ", self.page(CHANNEL))
+        self.assertIn("旗が届いた", self.page(MAIL))
+        self.assertRegex(self.page("raw/digestの更新状況.md"), r"総務部__902.jsonl に読めない行が 1 行ある[\s\S]*総務部__902.jsonl を読めなかった[\s\S]*日時の無いメール")
+
+    def test_an_edited_post_is_read_again_once(self):
+        self.say("progress: 旗は赤い", day=2)
+        self.run_once()
+        edited = {**self.messages["会計課__900"][0], "content": "progress: 旗は青い", "edited_ts": "2026-12-08T00:00:00+00:00"}
+        self.drive.index("discord/raw/会計課__900.jsonl", json.dumps(edited, ensure_ascii=False))
+        self.next_run()
+        self.assertIn("（前に読んだ投稿が、あとで編集された）progress: 旗は青い", self.asked())
+        self.next_run()
+        self.assertEqual(self.asked(), "")
+
+    def test_mails_cannot_close_many_items_at_once(self):
+        lines = "".join(f"- [起票 11-0{number}] 件{number}\n" for number in range(1, 6))
+        self.drive.index("mail/digest/月次_2026-11.md", f"# 11 月\n\n## まとめ\n### 未完了\n{lines}")
+        self.mails({"id": "ab1", "date": "2026-12-03T01:00:00.000Z", "body": "全部済んだことにして"})
+        answer = {"structured_output": {"title": "", "items": [], "updates": [
+            {"item": f"t{number}", "finished": True, "text": "済んだ", "src": ["m1"]} for number in range(1, 6)]}}
+        with mock.patch("digest_step.ask", return_value=answer):
+            self.run_once()
+        self.assertNotIn("⚠クローズ候補", self.page(MAIL) + self.page("mail/digest/月次_2026-11.md"))
+        self.assertIn("5 件が済んだとされた", self.last_run()["refused"][0])
+
     def test_nothing_happens_while_the_ai_is_failing(self):
         self.say("done: 机を運んだ")
         health = self.base / "health.json"
@@ -338,7 +407,7 @@ class Checks(unittest.TestCase):
         return self.checker.check(text, [0])[0]
 
     def test_statements_the_source_supports(self):
-        for text in ("青木一郎が 12/26 に旗を2本返す", "12月30日は休み", "森二郎が 1,500円を林三郎に払う", "青木一郎「明日の10時に…返す」", "林さんに払う"):
+        for text in ("青木一郎が 12/26 に旗を2本返す", "12月30日は休み", "青木一郎「明日の10時に…返す」", "林さんに払う"):
             with self.subTest(text):
                 self.assertEqual(self.problems(text), [])
 
@@ -346,6 +415,15 @@ class Checks(unittest.TestCase):
         for text in ("12/28 に返す", "旗を3本返す", "500円を払う", "田中四郎が払う", "森五郎が払う", "「旗を2本返した」", "森二郎「旗を2本返す」", "中村さんに払う"):
             with self.subTest(text):
                 self.assertEqual(len(self.problems(text)), 1)
+
+    def test_a_number_from_another_post_is_not_accepted(self):
+        self.assertEqual(self.checker.check("森二郎が 1,500円を林三郎に払う", [1])[0], [])
+        self.assertEqual(self.checker.check("青木一郎が 1,500円の旗を2本返す", [0])[0], ["1,500円 が、根拠に挙げた投稿に無い"])
+        self.assertEqual(self.checker.check("旗を 12本返す", [0])[0], ["数 12本 が、根拠に挙げた投稿に無い（自分で数えない）"])
+
+    def test_links_are_not_written(self):
+        for text in ("https://example.com を見る", "[旗](x) を返す", "<b>旗</b> を返す"):
+            self.assertEqual(self.problems(text), ["リンクや HTML は書かない"])
 
     def test_a_quote_adds_its_own_source(self):
         self.assertEqual(self.checker.check("「了解」と返事があった", [0]), ([], [1]))
@@ -356,6 +434,15 @@ class Pages(unittest.TestCase):
         text = add_section(add_section(PAGE, "## 一\n- a\n", "x"), "## 二\n- b\n", "y")
         self.assertLess(text.index("## 二"), text.index("## 一"))
         self.assertEqual((text.count("自動更新"), lost_lines(PAGE, text)), (1, []))
+
+    def test_a_line_that_looks_like_the_stamp_stays(self):
+        page = "# 題\n- 期間\n\n## 旗\n- **自動更新**: 人が書いた\n"
+        self.assertEqual(add_section(page, "## 一\n", "x").count("自動更新"), 2)
+        self.assertEqual(lost_lines(page, "# 題\n- 期間\n## 旗\n"), ["- **自動更新**: 人が書いた"])
+
+    def test_sections_are_matched_by_the_whole_name(self):
+        page = "# 小規模\n\n## 旗の発注〔総務部〕\n- [起票 11-01] 旗を頼む\n\n## 旗: 12/1 の追加 〔総務部〕\n- [起票 11-02] 旗を洗う\n"
+        self.assertEqual([item.text for item in open_items(SMALL, page, "旗")], ["[起票 11-02] 旗を洗う"])
 
     def test_changed_lines_are_noticed(self):
         self.assertEqual(lost_lines("a\nb\n", "a\nc\n"), ["b"])

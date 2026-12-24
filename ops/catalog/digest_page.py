@@ -30,7 +30,7 @@ def open_items(page: str, text: str, only: str = "", limit: int = 40) -> list[Op
     """
     found: list[OpenItem] = []
     for heading, lines in _sections(text):
-        if only and only not in heading:
+        if only and not re.search(rf"(?<!\w){re.escape(only)}(?!\w)", heading):
             continue
         sub, here, seen = heading, [], False
         for line in lines:
@@ -57,16 +57,26 @@ def _sections(text: str) -> list[tuple[str, list[str]]]:
 
 
 def add_section(text: str, section: str, stamp: str) -> str:
-    """見出しのすぐ下の「自動更新」の行を今回のものにし、最初の節の前に新しい節を置く。"""
-    lines = [line for line in text.rstrip("\n").split("\n") if not line.startswith(_STAMP)]
-    title = next((index for index, line in enumerate(lines) if line.startswith("# ")), -1)
-    after_title = title + 1
-    while after_title < len(lines) and not lines[after_title].strip():
-        after_title += 1
-    lines.insert(after_title, _STAMP + stamp)
+    """題のすぐ下の「自動更新」の行を今回のものにし、最初の節の前に新しい節を置く。"""
+    lines = text.rstrip("\n").split("\n")
+    place = _below_title(lines)
+    if place is None:
+        raise ValueError("頁の題（# で始まる 1 行目）が見つからない")
+    if lines[place:] and lines[place].startswith(_STAMP):
+        del lines[place]
+    lines.insert(place, _STAMP + stamp)
     first = next((index for index, line in enumerate(lines) if line.startswith("## ")), len(lines))
     before = "\n".join(lines[:first]).rstrip("\n")
     return "\n".join([before, "", section.rstrip("\n"), "", *lines[first:]]).rstrip("\n") + "\n"
+
+
+def _below_title(lines: list[str]) -> int | None:
+    """題の次の、空でない行の番号。頁が題で始まっていなければ None。"""
+    filled = (index for index, line in enumerate(lines) if line.strip())
+    title = next(filled, None)
+    if title is None or not lines[title].startswith("# "):
+        return None
+    return next(filled, len(lines))
 
 
 def note_on(text: str, item: OpenItem, note: str) -> str:
@@ -79,11 +89,11 @@ def note_on(text: str, item: OpenItem, note: str) -> str:
 
 
 def lost_lines(before: str, after: str) -> list[str]:
-    """前の版にあって、新しい版に無い行。末尾に書き足した行は残っているとみなす。"""
-    kept = after.split("\n")
-    exact = set(kept)
-    return [line for line in before.rstrip("\n").split("\n")
-            if line.strip() and line not in exact and not line.startswith(_STAMP)
+    """前の版にあって、新しい版に無い行。末尾に書き足した行と、題の下の「自動更新」の行は残っているとみなす。"""
+    lines, kept = before.rstrip("\n").split("\n"), after.split("\n")
+    exact, place = set(kept), _below_title(lines)
+    return [line for index, line in enumerate(lines)
+            if line.strip() and line not in exact and not (index == place and line.startswith(_STAMP))
             and not any(other.startswith(line) for other in kept)]
 
 

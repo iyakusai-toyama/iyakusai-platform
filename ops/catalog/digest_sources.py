@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
+import contextlib
 import dataclasses
 import datetime as dt
 import json
@@ -14,7 +15,7 @@ from summary_format import mask
 DISCORD, LINE, MAIL = "discord", "line", "mail"
 SMALL_THREADS, SMALL_CHANNELS = "discord/digest/スレッド_小規模まとめ.md", "discord/digest/小規模チャンネル.md"
 _THREAD = "__スレッド_"
-_ARCHIVED = re.compile(r"\([^()]*archive[^()]*\)$")
+_ARCHIVED = re.compile(r"[(（][^()（）]*archive[^()（）]*[)）]$")
 _DISCORD_EPOCH_MS = 1_420_070_400_000
 # 流れをつかむために付ける、前の回までに読んだ投稿の数と古さ。
 _CONTEXT_POSTS, _CONTEXT_AGE = 12, dt.timedelta(days=4)
@@ -34,6 +35,8 @@ class Post:
     who: str
     text: str
     ref: str
+    # 委員会の外の人が書いたもの（メール）
+    outside: bool = False
 
 
 @dataclasses.dataclass
@@ -68,9 +71,16 @@ class Unit:
         return max(post.when for post in self.posts)
 
 
-def json_lines(text: str | None) -> list[dict]:
-    """1 行 1 件の JSON。本文に行の区切りに見える文字が混じるので、splitlines は使わない。"""
-    return [json.loads(line) for line in (text or "").split("\n") if line.strip()]
+def json_lines(text: str | None) -> tuple[list[dict], int]:
+    """1 行 1 件の JSON と、読めなかった行の数。本文に行の区切りに見える文字が混じるので、splitlines は使わない。"""
+    rows, broken = [], 0
+    for line in (text or "").split("\n"):
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                broken += 1
+    return rows, broken
 
 
 def snowflake(when: dt.datetime) -> int:
@@ -127,12 +137,28 @@ class Collector:
 
     def __init__(self, source: BackupSource, names: Names, rules: dict, zone: dt.tzinfo) -> None:
         self._source, self._names, self._rules, self._zone = source, names, rules, zone
+        # 読めなかった材料。そこだけ飛ばして、ほかは進める
+        self.problems: list[str] = []
+
+    @contextlib.contextmanager
+    def _skipping(self, path: str):
+        try:
+            yield
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            self.problems.append(f"{path} を読めなかった（{type(error).__name__}: {error}）")
+
+    def _rows(self, path: str) -> list[dict]:
+        rows, broken = json_lines(self._source.catalog_text(path))
+        if broken:
+            self.problems.append(f"{path} に読めない行が {broken} 行ある")
+        return rows
 
     def _post(self, key: int, when: dt.datetime, who: str, text: str, tail: str = "") -> Post:
         local = when.astimezone(self._zone)
         return Post(key, local, who, mask(shorten_links(text), self._rules).strip(), f"{local.month}/{local.day} {local:%H:%M} {who}{tail}")
 
-    def discord(self, mark_of: Callable[[str], int], last_run: dt.datetime) -> list[Unit]:
+    def discord(self, mark_of: Callable[[str], int], read_at: Callable[[str], dt.datetime]) -> list[Unit]:
+        """mark_of は単位ごとの読み終えた所、read_at は単位ごとの前に読んだ時刻（そのあとの編集を拾う）。"""
         paths = {path: path.removeprefix("discord/raw/")[:-6].rpartition("__")
                  for path in self._source.catalog if path.startswith("discord/raw/") and path.endswith(".jsonl") and "__" in path}
         channels = {channel_id: stem.split(_THREAD)[-1] for stem, _, channel_id in paths.values()}
@@ -140,10 +166,11 @@ class Collector:
         for path, (stem, _, _) in sorted(paths.items()):
             if stem.startswith(tuple(self._rules.get("skip_channels", ["bottest"]))):
                 continue
-            messages = [message for message in json_lines(self._source.catalog_text(path)) if not message.get("bot")]
-            unit = self._discord_unit(stem, messages, mark_of(f"{DISCORD}:{stem}"), last_run, channels)
-            if unit:
-                units.append(unit)
+            with self._skipping(path):
+                messages = [message for message in self._rows(path) if not message.get("bot")]
+                unit = self._discord_unit(stem, messages, mark_of(f"{DISCORD}:{stem}"), read_at(f"{DISCORD}:{stem}"), channels)
+                if unit:
+                    units.append(unit)
         return units
 
     def _discord_unit(self, stem: str, messages: list[dict], mark: int, last_run: dt.datetime, channels: dict[str, str]) -> Unit | None:
@@ -151,6 +178,12 @@ class Collector:
         written = {message["id"]: message for message in messages}
         posts = [self._discord_post(message, written, channels) for message in messages]
         fresh = [post for post in posts if post.key > mark and post.text]
+        edited = [self._discord_post(message, written, channels, "（前に読んだ投稿が、あとで編集された）") for message in messages
+                  if int(message["id"]) <= mark and message.get("edited_ts") and parse_time(message["edited_ts"]) > last_run
+                  and last_run - parse_time(message["ts"]) < _EDIT_AGE][-_EDITS:]
+        if not fresh:
+            # 新しい投稿が無くても、書き直された投稿があれば読む
+            fresh, edited = [post for post in edited if post.text], []
         if not fresh:
             return None
         name = _ARCHIVED.sub("", thread or parent)
@@ -165,9 +198,7 @@ class Collector:
                         SMALL_THREADS if thread else SMALL_CHANNELS, fresh, shares_page=True)
         earlier = [post for post in posts if post.key <= mark and post.text]
         unit.context = [post for post in earlier[-_CONTEXT_POSTS:] if fresh[0].when - post.when <= _CONTEXT_AGE]
-        unit.edited = [self._discord_post(message, written, channels, "（前に読んだ投稿が、あとで編集された）") for message in messages
-                       if int(message["id"]) <= mark and message.get("edited_ts") and parse_time(message["edited_ts"]) > last_run
-                       and last_run - parse_time(message["ts"]) < _EDIT_AGE][-_EDITS:]
+        unit.edited = edited
         unit.open_pages = [unit.page]
         return unit
 
@@ -191,15 +222,17 @@ class Collector:
     def line(self, mark_of: Callable[[str], int], start: dt.datetime) -> list[Unit]:
         units = []
         for group in self._rules.get("line_groups", []):
-            rows = [(int(row["id"].rpartition("#")[2]), row) for row in json_lines(self._source.catalog_text(f"line/raw/{group}.jsonl"))]
-            mark = mark_of(f"{LINE}:{group}") or max((key for key, row in rows if parse_time(row["ts"]) <= start), default=0)
-            posts = [self._post(key, parse_time(row["ts"]), self._names.line(row), row.get("content") or "")
-                     for key, row in rows if row.get("kind") not in ("system", "unparsed")]
-            fresh = [post for post in posts if post.key > mark and post.text]
-            if fresh:
-                page = f"line/digest/{group}.md"
-                units.append(Unit(f"{LINE}:{group}", LINE, f"LINE「{group}」", page, fresh,
-                                  [post for post in posts if post.key <= mark and post.text][-_CONTEXT_POSTS:], open_pages=[page]))
+            path = f"line/raw/{group}.jsonl"
+            with self._skipping(path):
+                rows = [(int(row["id"].rpartition("#")[2]), row) for row in self._rows(path)]
+                mark = mark_of(f"{LINE}:{group}") or max((key for key, row in rows if parse_time(row["ts"]) <= start), default=0)
+                posts = [self._post(key, parse_time(row["ts"]), self._names.line(row), row.get("content") or "")
+                         for key, row in rows if row.get("kind") not in ("system", "unparsed")]
+                fresh = [post for post in posts if post.key > mark and post.text]
+                if fresh:
+                    page = f"line/digest/{group}.md"
+                    units.append(Unit(f"{LINE}:{group}", LINE, f"LINE「{group}」", page, fresh,
+                                      [post for post in posts if post.key <= mark and post.text][-_CONTEXT_POSTS:], open_pages=[page]))
         return units
 
     def mail(self, seen: set[str], start: dt.datetime) -> list[Unit]:
@@ -208,7 +241,11 @@ class Collector:
         for path in sorted(self._source.catalog):
             month = re.fullmatch(r"mail/raw/mail_(20\d\d-\d\d)\.jsonl", path)
             if month and month[1] >= f"{start.astimezone(self._zone) - dt.timedelta(days=3):%Y-%m}":
-                rows.update((row["id"], row) for row in json_lines(self._source.catalog_text(path)))
+                found = self._rows(path)
+                whole = {row["id"]: row for row in found if all(row.get(key) for key in ("id", "date", "from", "threadId"))}
+                if len(whole) < len({row.get("id") for row in found}):
+                    self.problems.append(f"{path} に、差出人か日時の無いメールがある（読んでいない）")
+                rows.update(whole)
         fresh = {key: row for key, row in rows.items() if parse_time(row["date"]) > start and key not in seen}
         threads: dict[str, list[dict]] = defaultdict(list)
         for row in sorted(fresh.values(), key=lambda row: parse_time(row["date"])):
@@ -239,11 +276,14 @@ class Collector:
             for title, body in meetings:
                 # タブの名前は打ち間違いがあるので、だめなら本文の題を見る
                 day = _DAY.search(title) or _DAY.search(body[:200])
-                if day and since <= dt.date(*map(int, day.groups())):
+                if not day:
+                    continue
+                with self._skipping(path):
                     when = dt.datetime(*map(int, day.groups()), tzinfo=self._zone)
-                    ref = f"{when.month}/{when.day} の議事録（{name.split('.')[0]}）"
-                    text = re.sub(r"\n\s*", "\n", mask(shorten_links(body), self._rules)).strip()
-                    found.append(Post(0, when, "議事録", text[:self._rules.get("max_minutes_chars", 20000)], ref))
+                    if when.date() >= since:
+                        ref = f"{when.month}/{when.day} の議事録（{name.split('.')[0]}）"
+                        text = re.sub(r"\n\s*", "\n", mask(shorten_links(body), self._rules)).strip()
+                        found.append(Post(0, when, "議事録", text[:self._rules.get("max_minutes_chars", 20000)], ref))
         return found
 
     def _mail_post(self, row: dict) -> Post:
@@ -257,6 +297,7 @@ class Collector:
         sender = re.sub(r'["\s]*<.*', "", row["from"]).strip('" ') or row["from"]
         to = "、".join(re.sub(r'["\s]*<.*', "", one).strip('" ') for one in (row.get("to") or "").split(",")[:4])
         when = parse_time(row["date"])
-        post = self._post(int(when.timestamp()), when, mask(sender, self._rules), f"件名: {row.get('subject')}\n宛先: {to}\n{body}")
+        post = self._post(int(when.timestamp()), when, mask(sender, self._rules), f"件名: {row.get('subject') or '（無し）'}\n宛先: {to}\n{body}")
         post.ref = f"{post.when.month}/{post.when.day} {post.who}・raw参照: id {row['id']}"
+        post.outside = not ours
         return post

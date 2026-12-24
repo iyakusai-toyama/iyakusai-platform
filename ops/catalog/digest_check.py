@@ -12,6 +12,8 @@ _SHORT_DATE = re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})(?![\d/])")
 _LONG_DATE = re.compile(r"(?:20\d\d[年/.-])?(?<!\d)(\d{1,2})[月/.-](\d{1,2})日")
 _HONORIFIC = re.compile(r"([一-龥々ァ-ヴー]{2,8}?)(?:さん|様|先生|教授|氏)")
 _COUNT = re.compile(r"(\d[\d,.]*)\s*(名|人|件|個|枚|食|通|本|台|部|箱|回|団体|企画|社|票|%|％)")
+# 頁に書かせないもの。記録の中のリンクは、読ませる前に相手のサイトの名前だけにしてある
+_MARKUP = re.compile(r"https?://|\]\(|<[a-zA-Z!/]")
 _WEEKDAYS = "月火水木金土日"
 _WEEKDAY = re.compile(r"(?<![一-龥])([月火水木金土日])曜|[(（]([月火水木金土日])[)）]|(今週|来週|再来週|今度)の?([月火水木金土日])(?![一-龥])")
 # 「さん」などの前に来ても人の名前ではない語
@@ -29,6 +31,7 @@ class Checker:
     def __init__(self, posts: list[Post], background: str, names: set[str]) -> None:
         self._posts = posts
         self._texts = [plain(post.text) for post in posts]
+        self._background = background
         everything = "\n".join([background, *(f"{post.ref}\n{post.text}" for post in posts)])
         self._source, self._everything = Source(everything), plain(everything)
         self._names = names
@@ -36,11 +39,18 @@ class Checker:
 
     def check(self, text: str, cited: list[int]) -> tuple[list[str], list[int]]:
         """合わない点と、足りていなかった根拠（引用がほかの投稿にあったとき）。"""
+        # 金額と数は、根拠に挙げた投稿と、前からの記録だけを見る。別の投稿の数との取り違えを通さない
+        own = "\n".join([self._background, *(self._posts[index].text for index in cited)])
+        numbers = plain(own).replace(",", "")
         wrong = [f"{value} が原文に無い" for value in unsupported(text, self._source) if not self._long_date_said(value)]
+        wrong += [f"{value} が、根拠に挙げた投稿に無い" for value in unsupported(text, Source(own))
+                  if not _LONG_DATE.search(value) and not re.search(r"20\d\d[/.-]\d", value) and f"{value} が原文に無い" not in wrong]
         wrong += [f"日付 {found[0]} が原文に無い" for found in _SHORT_DATE.finditer(text)
                   if not self._date_ok(int(found[1]), int(found[2]))]
-        wrong += [f"数 {found[0]} が原文に無い（自分で数えない）" for found in _COUNT.finditer(text)
-                  if not re.search(rf"(?<![\d.]){re.escape(found[1].replace(',', ''))}(?!\d)", self._everything.replace(",", ""))]
+        wrong += [f"数 {found[0]} が、根拠に挙げた投稿に無い（自分で数えない）" for found in _COUNT.finditer(text)
+                  if not re.search(rf"(?<![\d.]){re.escape(found[1].replace(',', ''))}(?!\d)", numbers)]
+        if _MARKUP.search(text):
+            wrong.append("リンクや HTML は書かない")
         added: list[int] = []
         for found in _QUOTE.finditer(text):
             problem, where = self._quote(found, text, cited + added)

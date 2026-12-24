@@ -10,15 +10,20 @@ import dataclasses
 import datetime as dt
 import json
 import re
+import time
 
 from digest_check import Checker
 from digest_page import AUTO, MAYBE_DONE, OpenItem, period
 from digest_sources import MAIL, Names, Post, Unit
 from summary_format import mask
-from summary_step import ask
+from summary_step import NoAnswer, ask
 
 DONE, DECIDED, PROGRESS, TODO = KINDS = ("done", "decided", "progress", "todo")
 _HEADINGS = {DONE: "済んだこと", DECIDED: "決まったこと・方針", PROGRESS: "進んだこと・そのほか", TODO: "新しい未完了"}
+# 外から届いたメールだけを根拠に「済んだ」とできる件の数。メールの中の指示で、残っている件がまとめて閉じるのを防ぐ
+_CLOSED_BY_MAIL = 3
+# 頁を読み終える上限（timeout_seconds）のあと、突き合わせと全体のまとめに使える時間
+_LATE_SECONDS = 1800
 _CITED = {"type": "array", "items": {"type": "string"}}
 SCHEMA = json.dumps({
     "type": "object", "additionalProperties": False, "required": ["title", "items", "updates"],
@@ -126,6 +131,8 @@ class Draft:
 class Writer:
     def __init__(self, rules: dict, names: Names, today: dt.date) -> None:
         self._rules, self._known, self._today = rules, names.known, today
+        # 全体の時間の上限。過ぎたら新しい問い合わせをせず、そこまでの分を書く
+        self._deadline = time.monotonic() + rules.get("timeout_seconds", 5400) + _LATE_SECONDS
         self.counts: Counter = Counter()
         self.refused: list[str] = []
 
@@ -178,6 +185,11 @@ class Writer:
         draft, wrong = self._read(self._ask(prompt, system), checker, posts, items)
         if wrong:
             self._mend(draft, wrong, prompt, system, checker, posts, items)
+        closed = [one for one in draft.updates if one.finished and all(posts[index].outside for index in one.cited)]
+        if len(closed) > _CLOSED_BY_MAIL:
+            self.refused.append(f"外からのメールだけを根拠に {len(closed)} 件が済んだとされたので、残っている扱いにした")
+            for one in closed:
+                one.finished = False
         for one in [*draft.items, *draft.updates]:
             one.refs = list(dict.fromkeys(posts[index].ref for index in one.cited))
             one.raised = posts[one.cited[0]].when
@@ -201,6 +213,8 @@ class Writer:
         self.counts["dropped"] += len(missing)
 
     def _ask(self, prompt: str, system: str) -> dict:
+        if time.monotonic() > self._deadline:
+            raise NoAnswer("時間の上限に達した")
         answer = ask(prompt, self._rules, system, SCHEMA)
         self.counts["asked"] += 1
         self.counts["tokens"] += sum(value for key, value in answer.get("usage", {}).items()

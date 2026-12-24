@@ -58,6 +58,10 @@ class Outputs:
             self._seen[relative] = self._stamp(relative)
         self.written.append(relative)
 
+    def restore(self, relative: str, data: bytes) -> None:
+        """書いている途中で止まった頁を、書く前の中身に戻す。"""
+        (self.target / relative).write_bytes(data)
+
     def remove(self, relative: str) -> None:
         if not self.trial:
             (self.root / relative).unlink(missing_ok=True)
