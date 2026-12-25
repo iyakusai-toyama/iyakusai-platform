@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { fiscalRange, tokyoDate } from '../../../shared/books.js';
-import { MASTER_FEATURE, MASTER_STALE_HOURS, spreadsheetUrl, type MasterKind } from '../../../shared/books-master.js';
+import { fiscalRange, fiscalYearOf, tokyoDate } from '../../../shared/books.js';
+import { MASTER_ASK_DAYS, MASTER_FEATURE, MASTER_FIRST_YEAR, MASTER_KINDS, MASTER_STALE_HOURS, spreadsheetUrl, type MasterKind, type MissingMasterFile } from '../../../shared/books-master.js';
 import { fmtDate } from '../../../shared/fmtDate.js';
 import { backupResults } from '../backup-import/store.js';
 import { featureOn } from '../features.js';
@@ -85,6 +85,20 @@ export function staleMasterFiles(store: BooksStore, now: number): number {
     const since = s.lastOkAt ?? (Date.parse(f.setAt) > Date.parse(begins) ? f.setAt : begins);
     return writtenDaily(store, f.fiscalYear, now) && hours(since) >= 2 * MASTER_STALE_HOURS;
   }).length;
+}
+
+/** The files nobody has chosen of this fiscal year and, from MASTER_ASK_DAYS before it begins, of the next. */
+export function missingMasterFiles(store: BooksStore, now: number): MissingMasterFile[] {
+  if (!masterOn(store)) return [];
+  const startMonth = store.fiscalStartMonth();
+  const today = tokyoDate(now);
+  const { files } = masterFiles(store);
+  const thisYear = fiscalYearOf(today, startMonth);
+  return [thisYear, thisYear + 1].flatMap((fiscalYear) => {
+    const startsOn = fiscalRange(fiscalYear, startMonth).from;
+    if (fiscalYear < MASTER_FIRST_YEAR || today < addDays(startsOn, -MASTER_ASK_DAYS)) return [];
+    return MASTER_KINDS.filter((kind) => !files.some((f) => f.kind === kind && f.fiscalYear === fiscalYear)).map((kind) => ({ kind, fiscalYear, startsOn, begun: startsOn <= today }));
+  });
 }
 
 export interface MasterSyncDeps {

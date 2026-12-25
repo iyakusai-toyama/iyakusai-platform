@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { MASTER_KIND_LABELS, MASTER_KINDS, type MasterFilesView, type MasterFileState, type MasterFileView, type MasterKind } from '../../../shared/books-master';
+import { MASTER_KIND_LABELS, MASTER_KINDS, type MasterFilesView, type MasterFileState, type MasterFileView, type MasterKind, type MissingMasterFile } from '../../../shared/books-master';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -74,7 +74,7 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
         )}
       </div>
       <p className="hint">
-        年度ごとの帳簿（収支計算書・貸借対照表・出納帳・仕訳帳など）を、共有ドライブのスプレッドシート 2 つに書き込みます。帳簿を変更すると数分以内に、変更が無い日も 1 日 1 回書き込みます。
+        年度ごとの帳簿（収支計算書・貸借対照表・出納帳・仕訳帳など）を、共有ドライブのスプレッドシート 2 つに書き込みます。帳簿を変更すると数分以内に、変更が無い日も 1 日 1 回書き込みます。次の年度のファイルが未指定のときは、年度が始まる 1 か月前から、アプリのホームと会計のホームでお知らせします。
       </p>
       <dl className="books-master-kinds">
         <div>
@@ -104,12 +104,14 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
           {[...v.years].reverse().map((year) => (
             <li key={year} data-testid={`master-year-${year}`}>
               <h4>{year}年度</h4>
+              <MissingNotice missing={v.missing.filter((m) => m.fiscalYear === year)} />
               {MASTER_KINDS.map((kind) => (
                 <FileRow
                   key={kind}
                   kind={kind}
                   year={year}
                   file={v.files.find((f) => f.fiscalYear === year && f.kind === kind) ?? null}
+                  missing={v.missing.find((m) => m.fiscalYear === year && m.kind === kind) ?? null}
                   view={v}
                   canEdit={canEdit && v.configured}
                   editing={editing === lineOf(kind, year)}
@@ -136,10 +138,25 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
   );
 }
 
+/** What is still to be chosen for a year, said above its lines. */
+function MissingNotice({ missing }: { missing: MissingMasterFile[] }) {
+  const first = missing[0];
+  if (!first) return null;
+  const kinds = missing.map((m) => MASTER_KIND_LABELS[m.kind]).join('と');
+  return (
+    <p className={`status ${first.begun ? 'error' : 'warning'}`} data-testid={`master-missing-${first.fiscalYear}`}>
+      {first.begun
+        ? `${first.fiscalYear}年度の${kinds}のファイルが未指定のため、書き込めていません。指定すると、年度の初めの分からまとめて書き込みます。`
+        : `${first.startsOn.replaceAll('-', '/')} から書き込みます。それまでに、${first.fiscalYear}年度の${kinds}のファイルを指定してください。`}
+    </p>
+  );
+}
+
 interface RowProps {
   kind: MasterKind;
   year: number;
   file: MasterFileView | null;
+  missing: MissingMasterFile | null;
   view: MasterFilesView;
   canEdit: boolean;
   editing: boolean;
@@ -149,9 +166,9 @@ interface RowProps {
   onConflict: () => void;
 }
 
-function FileRow({ kind, year, file, view, canEdit, editing, onEdit, onCancel, onSaved, onConflict }: RowProps) {
+function FileRow({ kind, year, file, missing, view, canEdit, editing, onEdit, onCancel, onSaved, onConflict }: RowProps) {
   const label = MASTER_KIND_LABELS[kind];
-  const badge = file ? STATE_BADGE[file.state] : { label: 'ファイル未指定', tone: '' };
+  const badge = file ? STATE_BADGE[file.state] : { label: 'ファイル未指定', tone: missing ? (missing.begun ? 'short' : 'partial') : '' };
   return (
     <div className="books-master-file" data-testid={`master-${kind}-${year}`}>
       <div className="books-master-row">
@@ -184,7 +201,7 @@ function FileRow({ kind, year, file, view, canEdit, editing, onEdit, onCancel, o
   );
 }
 
-function FileForm({ kind, year, file, view, onCancel, onSaved, onConflict }: Omit<RowProps, 'canEdit' | 'editing' | 'onEdit'>) {
+function FileForm({ kind, year, file, view, onCancel, onSaved, onConflict }: Omit<RowProps, 'missing' | 'canEdit' | 'editing' | 'onEdit'>) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);

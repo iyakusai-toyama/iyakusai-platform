@@ -17,6 +17,9 @@ export const MASTER_FIRST_YEAR = 2026;
 /** Failing for this long, it is said in 「いま対応が必要なもの」. */
 export const MASTER_STALE_HOURS = 24;
 
+/** A year's files are asked for from this many days before its first day (from 1 December for a year from 1 January). */
+export const MASTER_ASK_DAYS = 31;
+
 const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
 
 /** The id in a spreadsheet's address (https://docs.google.com/spreadsheets/d/<id>/edit…), or the id itself; else null. */
@@ -51,6 +54,24 @@ export interface MasterFileView {
   setByName: string;
 }
 
+/** A file nobody has chosen, of this fiscal year or of one that begins within MASTER_ASK_DAYS. */
+export interface MissingMasterFile {
+  kind: MasterKind;
+  fiscalYear: number;
+  /** The fiscal year's first day. */
+  startsOn: string;
+  /** The year has begun: its book is written nowhere. */
+  begun: boolean;
+}
+
+/**
+ * GET /api/home/master-files: the files to choose, for the home of a member with 会計の確定 (none for the others). It is
+ * outside the confirmation of the 会計 tab (http/confirm-gate.ts), so it says years and kinds only.
+ */
+export interface MissingMasterFiles {
+  missing: MissingMasterFile[];
+}
+
 /** GET /api/books/master-files, and the answer of PUT and of the sync. */
 export interface MasterFilesView {
   /** The server has the key (books-sheets.json, version 2). */
@@ -62,6 +83,8 @@ export interface MasterFilesView {
   /** The fiscal years a file can be chosen for, oldest first. */
   years: number[];
   files: MasterFileView[];
+  /** The files to choose by now (none while the server has no key). */
+  missing: MissingMasterFile[];
   /** 409 for an older screen. */
   version: number;
 }

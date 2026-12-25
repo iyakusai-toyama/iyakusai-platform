@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
-import type { MasterFilesView, MasterFileView, MasterKind } from '../../src/shared/books-master.js';
+import type { MasterFilesView, MasterFileView, MasterKind, MissingMasterFile } from '../../src/shared/books-master.js';
 import { expect, loginAs, openBooksSection, openTab, test } from './fixtures.js';
 
 // 会計帳簿（原本・控え） in 会計設定 › 外部連携 (2026-12-25) on the demo after the switch to the single-entry book (版 '2'). The demo
@@ -43,7 +43,7 @@ const file = (fiscalYear: number, more: Partial<MasterFileView> = {}): MasterFil
 
 /** The answers of the files' routes from here on; `sent` is what the screen sent. */
 async function answer(page: Page, start: Partial<MasterFilesView>, put?: (body: { kind: MasterKind; fiscalYear: number; file: string | null }) => { status: number; json: unknown } | null) {
-  const view: MasterFilesView = { configured: true, ready: true, account: ACCOUNT, years: [2026, 2027], files: [], version: 1, ...start };
+  const view: MasterFilesView = { configured: true, ready: true, account: ACCOUNT, years: [2026, 2027], files: [], missing: [], version: 1, ...start };
   const sent: unknown[] = [];
   await page.route('**/api/books/master-files**', async (route) => {
     const request = route.request();
@@ -159,6 +159,51 @@ test('the backup is a line of its own under the year: another file, and who else
   await shot(page, 'both');
 });
 
+const toChoose = (fiscalYear: number, kinds: MasterKind[], begun: boolean): MissingMasterFile[] => kinds.map((kind) => ({ kind, fiscalYear, startsOn: `${fiscalYear}-01-01`, begun }));
+
+test('files nobody has chosen are said on the home and on the 会計 home, and both lead to where they are chosen', async ({ page }) => {
+  const missing = toChoose(2027, ['original', 'backup'], false);
+  const { view } = await answer(page, { files: [file(2026), file(2026, { kind: 'backup' })], missing });
+  await page.route('**/api/home/master-files', (route) => route.fulfill({ json: { missing: view.missing } }));
+  await page.route('**/api/books/summary**', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    return route.fulfill({ response, json: { ...json, sectionCounts: { ...json.sectionCounts, settings: view.missing.length } } });
+  });
+  await loginAs(page, EDITOR);
+  await openTab(page, 'home');
+  const item = page.getByTestId('attention-book-files');
+  await expect(item).toContainText('2027年度の会計帳簿のファイルが未指定');
+  await expect(item.locator('strong')).toHaveText('2');
+  mkdirSync(SHOTS, { recursive: true });
+  await page.getByTestId('home-attention').screenshot({ path: `${SHOTS}/home.png` });
+  await item.click();
+  await expect(page.getByTestId('master-missing-2027')).toHaveText('2027/01/01 から書き込みます。それまでに、2027年度の原本と控えのファイルを指定してください。');
+  await expect(page.getByTestId('master-missing-2026')).toHaveCount(0);
+  await shot(page, 'missing-ahead');
+
+  await openBooksSection(page, 'todo');
+  await expect(page.getByTestId('books-todo-settings')).toContainText('ファイルが未指定か、1 日以上書き込めていない会計帳簿（原本・控え）');
+  await expect(page.getByTestId('books-todo-settings')).toContainText('2 件');
+  await page.getByTestId('books-todo-settings').click();
+  await expect(page.getByTestId('master-files')).toBeVisible();
+
+  // The year has begun, and one of the two is chosen: said more strongly, for the other alone.
+  view.missing = toChoose(2027, ['backup'], true);
+  await openTab(page, 'home');
+  await expect(item.locator('strong')).toHaveText('1');
+  await expect(item).toHaveClass(/tone-error/);
+  await item.click();
+  await expect(page.getByTestId('master-missing-2027')).toContainText('2027年度の控えのファイルが未指定のため、書き込めていません');
+  await shot(page, 'missing-begun');
+
+  view.missing = [];
+  await openTab(page, 'home');
+  await expect(page.getByTestId('home-attention')).toBeVisible();
+  await expect(page.getByTestId('home-attention')).not.toContainText('件数を確認しています');
+  await expect(item).toHaveCount(0);
+});
+
 for (const [name, width, height, touch] of [
   ['phone', 375, 812, true],
   ['zoomed', 640, 480, false],
@@ -168,7 +213,7 @@ for (const [name, width, height, touch] of [
     test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
 
     test('the form fits: nothing scrolls sideways, and a finger can press every control', async ({ page }) => {
-      await answer(page, { files: [file(2026, { state: 'failed', lastError: '書き込む権限がありません（合成）', failingSince: '2026-12-24T01:00:00.000Z' })] });
+      await answer(page, { files: [file(2026, { state: 'failed', lastError: '書き込む権限がありません（合成）', failingSince: '2026-12-24T01:00:00.000Z' })], missing: [...toChoose(2026, ['backup'], true), ...toChoose(2027, ['original', 'backup'], false)] });
       await openExternal(page);
       await page.getByTestId('master-edit-original-2026').click();
       await expect(page.getByTestId('master-file-form')).toBeVisible();

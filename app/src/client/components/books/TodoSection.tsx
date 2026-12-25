@@ -78,7 +78,7 @@ export function TodoSection({
   const go = (key: BooksSection) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    // What waits in 会計設定 is a spreadsheet that could not be written (会計帳簿（原本）): in its 外部連携.
+    // What waits in 会計設定 is a file of 会計帳簿（原本・控え） to choose, or one that could not be written: in its 外部連携.
     if (key === 'settings' && (data?.sectionCounts.settings ?? 0) > 0) openSettingsAt('external');
     onSection(key);
   };

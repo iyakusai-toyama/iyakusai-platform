@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { fiscalRange } from '../../../shared/books.js';
-import { MASTER_FEATURE, MASTER_FIRST_YEAR, MASTER_KIND_LABELS, MASTER_KINDS, spreadsheetIdOf, spreadsheetUrl, type MasterFilesView, type MasterFileView } from '../../../shared/books-master.js';
+import { MASTER_FEATURE, MASTER_FIRST_YEAR, MASTER_KIND_LABELS, MASTER_KINDS, spreadsheetIdOf, spreadsheetUrl, type MasterFilesView, type MasterFileView, type MissingMasterFiles } from '../../../shared/books-master.js';
 import { DomainError, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import { SHEETS_FAILURE_LABELS, SheetsError } from '../sheets.js';
 import { masterFiles, saveMasterFiles, type MasterFile } from './files.js';
-import { fileMark, masterState, staleMasterFiles, TITLES } from './sync.js';
+import { fileMark, masterState, missingMasterFiles, staleMasterFiles, TITLES } from './sync.js';
 
 // 会計帳簿（原本・控え） on the screen (会計設定 › 外部連携, 2026-12-25): which spreadsheets a fiscal year's book is written
 // to, and how the last writes went. 会計を見る reads, 会計の確定 chooses a file and writes now. The checks, in this order:
@@ -30,7 +30,9 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
   const { store, deps } = ctx;
   const master = deps.master ?? null;
 
-  ctx.addSummaryCount('settings', () => staleMasterFiles(store, deps.now()));
+  /** Asked of nobody while the server has no key: no file could be chosen. */
+  const missing = () => (master ? missingMasterFiles(store, deps.now()) : []);
+  ctx.addSummaryCount('settings', (_year, member) => staleMasterFiles(store, deps.now()) + (ctx.can(member, 'accounting.confirm') ? missing().length : 0));
   ctx.addHistoryText((h) => {
     const { d, n } = historyDetail(h);
     if (h.action !== 'master_file_set') return null;
@@ -63,6 +65,7 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
           setByName: ctx.nameOf(f.setBy),
         };
       }),
+      missing: missing(),
       version,
     };
   };
@@ -72,6 +75,10 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
     if (bookMode(store) !== 'ledger') throw new DomainError('conflict', '単式の帳簿に切り替えたあとに使えます。');
     return master;
   };
+
+  // The app's home (2026-12-26). Not under /api/books: the home is open without the confirmation of the 会計 tab, and the
+  // answer holds nothing of the books. No 404 while the switch is off: every member's home asks.
+  app.get('/api/home/master-files', async (request): Promise<MissingMasterFiles> => ({ missing: ctx.can(ctx.member(request), 'accounting.confirm') ? missing() : [] }));
 
   app.get('/api/books/master-files', async (request): Promise<MasterFilesView> => {
     ctx.requireFeature(MASTER_FEATURE);
