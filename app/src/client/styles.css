@@ -418,6 +418,10 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 .status.conflict, .status.warning { background: var(--amber-bg); color: var(--amber); }
 .status.cancelled, .status.info { background: var(--neutral-bg); }
 .status.ok { background: var(--green-bg); color: var(--green); }
+/* 書きかけ (2026-12-26, HeldForms.tsx): the words take the room, the buttons stay together at the end. */
+.held-line > span:first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.held-line > button, .held-buttons { flex: none; }
+.held-buttons { display: flex; gap: 8px; }
 .spinner { width: 12px; height: 12px; border: 2px solid var(--blue-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

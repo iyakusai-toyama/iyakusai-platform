@@ -14,6 +14,7 @@ import { buildNav } from './navLayout';
 import { DemoBar } from './components/DemoBar';
 import { DiscordBar } from './components/DiscordBar';
 import { DiscordLogin } from './components/DiscordLogin';
+import { HeldUndo } from './components/HeldForms';
 import { HomeView } from './components/HomeView';
 import { LoadStatus } from './components/LoadStatus';
 import { LineBroadcast } from './components/LineBroadcast';
@@ -342,6 +343,7 @@ export function App() {
   return (
     <ComposeDockRoot>
       <AppScreens />
+      <HeldUndo />
     </ComposeDockRoot>
   );
 }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksMe, type ClaimsOverview, type ClaimView } from '../../../shared/books';
 import { api, apiForm, fmtDate } from '../../api';
+import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
+import { HeldLine, HeldList } from '../HeldForms';
 import { LoadStatus } from '../LoadStatus';
 import { CLAIMS_REFUND_FEATURE, type ClaimRules, type ClaimsRefundExtra, type ClaimsRulesExtra } from '../../../shared/books-claims';
 import { FILEBOX_FEATURE } from '../../../shared/books-filebox';
@@ -63,6 +65,8 @@ export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: Books
   const [pane, setPane] = useState<Pane>(() => (handed.onBehalf && me.canEdit && view !== 'apply' ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
   // [返金先] pressed while a claim is being written (2026-12-12): the form's own 返金先 opens, so what was typed stays.
   const [refundAsk, setRefundAsk] = useState(0);
+  // The form opened anew (破棄 of what was left, 元に戻す): its key changes.
+  const [formTurn, setFormTurn] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   // After a claim of 確認待ち is approved or sent back, the next one opens in its place (2026-12-03): what was decided,
   // how many are left, and the way back to the one decided, shown above the opened claim (on a phone the list's head
@@ -286,7 +290,12 @@ export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: Books
             showRefund={refundOn}
             refundAsk={refundAsk}
             rule={claimRuleText(me.fiscalYear, me.fiscalStartMonth, data.rules.deadlineDays)}
-            key={pane.kind === 'edit' ? pane.claim.id : 'new'}
+            key={`${pane.kind === 'edit' ? pane.claim.id : 'new'}#${formTurn}`}
+            hold={{
+              key: pane.kind === 'edit' ? `${HELD_PREFIX}edit:${pane.claim.id}:${pane.claim.version}` : `${HELD_PREFIX}new`,
+              context: pane,
+              onReset: () => setFormTurn((n) => n + 1),
+            }}
             editing={pane.kind === 'edit' ? pane.claim : null}
             accounts={data.accounts}
             departments={data.departments}
@@ -375,6 +384,7 @@ export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: Books
         </div>
       </div>
       {pane.kind !== 'claim' && noticeLine}
+      {view !== 'review' && pane.kind !== 'new' && pane.kind !== 'edit' && <HeldList prefix={HELD_PREFIX} onResume={(e) => open(e.context as Pane)} />}
       {tabs.length > 1 && (
         <div className="pay-tabs filter-chips" role="group" aria-label="申請の切り替え">
           {tabs.map((t) => (
@@ -420,6 +430,20 @@ export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: Books
 /** The names of the claim form's fields, for the line by the button when one is refused. */
 const CLAIM_FIELD_LABELS: Record<string, string> = { amountYen: '金額', spentOn: '払った日', payee: '払った先', purpose: '何を、何のために', preapproval: '事前の承認' };
 
+/** 書きかけ of 立替の申請 (heldForms.ts): the start of their keys, and what is kept of the form. 返金先 is not: it is saved by itself. */
+const HELD_PREFIX = 'books-claim:';
+interface ClaimHeld {
+  spentOn: string;
+  amount: string;
+  payee: string;
+  purpose: string;
+  department: string;
+  accountId: string;
+  preapproval: string;
+  files: File[];
+  token: string;
+}
+
 function ClaimForm({
   showRefund,
   refundAsk,
@@ -428,6 +452,7 @@ function ClaimForm({
   accounts,
   departments,
   preapprovalAboveYen,
+  hold,
   onSaved,
   onCancel,
 }: {
@@ -441,26 +466,35 @@ function ClaimForm({
   accounts: AccountView[];
   departments: string[];
   preapprovalAboveYen: number;
+  /** 書きかけを残す (2026-12-26): its key, what opens the form again, and how the form opens anew. */
+  hold: { key: string; context: unknown; onReset: () => void };
   onSaved: (claim: ClaimView, uploadError: string | null) => void;
   onCancel: () => void;
 }) {
-  const [spentOn, setSpentOn] = useState(editing?.spentOn ?? todayInJapan());
-  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : '');
-  const [payee, setPayee] = useState(editing?.payee ?? '');
-  const [purpose, setPurpose] = useState(editing?.purpose ?? '');
-  const [department, setDepartment] = useState(editing?.department ?? defaultDepartment(departments));
-  const [accountId, setAccountId] = useState(editing?.accountId ?? '');
-  const [preapproval, setPreapproval] = useState(editing?.preapproval ?? '');
-  const [files, setFiles] = useState<File[]>([]);
+  const [left] = useState(() => heldValues<ClaimHeld>(hold.key));
+  const [spentOn, setSpentOn] = useState(left?.spentOn ?? editing?.spentOn ?? todayInJapan());
+  const [amount, setAmount] = useState(left?.amount ?? (editing ? String(editing.amountYen) : ''));
+  const [payee, setPayee] = useState(left?.payee ?? editing?.payee ?? '');
+  const [purpose, setPurpose] = useState(left?.purpose ?? editing?.purpose ?? '');
+  const [department, setDepartment] = useState(left?.department ?? editing?.department ?? defaultDepartment(departments));
+  const [accountId, setAccountId] = useState(left?.accountId ?? editing?.accountId ?? '');
+  const [preapproval, setPreapproval] = useState(left?.preapproval ?? editing?.preapproval ?? '');
+  const [files, setFiles] = useState<File[]>(left?.files ?? []);
   const [busy, setBusy] = useState(false);
   // refund: the line about 返金先 not saved (taken away when its fields are closed).
   const [error, setError] = useState<{ message: string; field: string | null; refund?: boolean } | null>(null);
   // Counts the refusals of a field of this form: each brings that field into view with the keyboard on it.
   const [refused, setRefused] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
-  const [token] = useState(newClientToken);
+  const [token] = useState(() => left?.token ?? newClientToken());
   const refundStep = useRef<(() => Promise<boolean>) | null>(null);
   const amountYen = parseYen(amount);
+  const heldNow: ClaimHeld = { spentOn, amount, payee, purpose, department, accountId, preapproval, files, token };
+  const held = useHeldForm(hold.key, heldNow, {
+    what: '立替の申請',
+    label: [editing ? `${editing.number} の修正` : '', payee.trim() || purpose.trim(), amountYen === null ? '' : yen(amountYen)].filter(Boolean).join('・'),
+    context: hold.context,
+  });
   const needsPreapproval = amountYen !== null && amountYen > preapprovalAboveYen;
   // Accounts in 弥生 are grouped (事務費用 › 消耗品費…): the list shows the name and the 補助科目.
   const choices = useMemo(() => accounts.filter((a) => a.active).sort((a, b) => a.title.localeCompare(b.title, 'ja')), [accounts]);
@@ -507,6 +541,8 @@ function ClaimForm({
       setBusy(false);
       return;
     }
+    // Sent: left from here on (the files are still being sent), it is not offered to be written again.
+    held.finish();
     let uploadError: string | null = null;
     for (const file of files) {
       try {
@@ -532,6 +568,7 @@ function ClaimForm({
   return (
     <form className="pay-form" ref={formRef} onSubmit={(e) => void submit(e)} noValidate data-testid="claim-form">
       <h2>{editing ? `${editing.number} を修正して再提出` : '立替精算を申請する'}</h2>
+      <HeldLine form={held} disabled={busy} onReset={hold.onReset} />
       <p className="status info claim-rule" data-testid="claim-rule">
         {rule}
       </p>
@@ -621,7 +658,15 @@ function ClaimForm({
         <button type="submit" disabled={busy} data-testid="claim-submit">
           {busy ? '送信中…' : editing ? '修正して再提出' : '申請する'}
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            held.discard();
+            onCancel();
+          }}
+        >
           キャンセル
         </button>
       </div>

@@ -18,7 +18,9 @@ import {
 } from '../../../shared/tasks';
 import { addDays } from '../../../task-service/shared/dates';
 import { api, ApiFailure } from '../../api';
+import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
+import { HeldLine, HeldList } from '../HeldForms';
 import { LoadStatus } from '../LoadStatus';
 import { MailIcon } from '../MailIcons';
 import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentsOf, failureText, HelperPicker, newOperationId, sinceText, StatusChip, tasksToday, useMembers, without } from './common';
@@ -238,6 +240,8 @@ export function TasksView({
     setCreateMode(mode);
     storeCreateMode(mode);
   };
+  // The form for a new task opened anew (破棄 of what was left of it, 元に戻す): its key changes.
+  const [formTurn, setFormTurn] = useState(0);
   const draftListChanged = useCallback(() => setLocalRefresh((n) => n + 1), []);
 
   async function write(task: TaskView, kind: 'status' | 'reopen', status?: TaskStatus): Promise<TaskView> {
@@ -463,6 +467,13 @@ export function TasksView({
     setCreateParent(parentId);
     onNavigate({ workspaceId: wsParam, taskId: null, creating: true });
   };
+  // 書きかけを残す (2026-12-26, heldForms.ts): a form left for another task or tab is kept, by the list it was opened from
+  // and its parent; the list says there is one.
+  const heldPrefix = `task-form:${multi ? 'departments' : (workspaceId ?? '')}:`;
+  const resumeCreate = (place: HeldPlace) => {
+    if (drafting.available) chooseCreateMode(place.mode);
+    startCreate(place.parentId);
+  };
   const toggleFold = (id: string) =>
     setFolded((prev) => {
       const next = new Set(prev);
@@ -677,6 +688,7 @@ export function TasksView({
             </button>
           )}
         </header>
+        {canCreate && !route.creating && <HeldList prefix={heldPrefix} onResume={(e) => resumeCreate(e.context as HeldPlace)} />}
         {/* The view switch keeps one place in every view: above the search and filters, which some views leave out.
             人ごと is offered in every committee; the department views need several departments (tags). */}
         <div className="view-switch-row">
@@ -904,7 +916,7 @@ export function TasksView({
         {route.creating && canCreate && drafting.available && <CreateModeSwitch value={createMode} onChange={chooseCreateMode} />}
         {route.creating && canCreate && drafting.available && createMode === 'draft' ? (
           <TaskDraftPanel
-            key={`draft:${multi ? 'departments' : (workspaceId ?? '')}:${parentOfNew?.id ?? ''}`}
+            key={`draft:${multi ? 'departments' : (workspaceId ?? '')}:${parentOfNew?.id ?? ''}#${formTurn}`}
             workspaceId={workspaceId}
             departments={departments}
             initialTags={createTags}
@@ -914,12 +926,14 @@ export function TasksView({
             members={people}
             botAlive={drafting.botAlive}
             mock={drafting.mock}
+            hold={{ key: `${heldPrefix}draft:${parentOfNew?.id ?? ''}`, context: { parentId: parentOfNew?.id ?? null, mode: 'draft' } satisfies HeldPlace, onReset: () => setFormTurn((n) => n + 1) }}
             onOpenTask={(id) => onNavigate({ workspaceId: wsParam, taskId: id, creating: false })}
             onListChanged={draftListChanged}
           />
         ) : route.creating && canCreate ? (
           <CreateTaskForm
-            key={`${multi ? 'departments' : (workspaceId ?? '')}:${parentOfNew?.id ?? ''}`}
+            key={`${multi ? 'departments' : (workspaceId ?? '')}:${parentOfNew?.id ?? ''}#${formTurn}`}
+            hold={{ key: `${heldPrefix}new:${parentOfNew?.id ?? ''}`, context: { parentId: parentOfNew?.id ?? null, mode: 'manual' } satisfies HeldPlace, onReset: () => setFormTurn((n) => n + 1) }}
             workspaceId={workspaceId}
             initialTags={createTags}
             parentChoices={nesting ? parentChoices(current, null) : null}
@@ -1104,7 +1118,24 @@ function DepartmentOverview({
   );
 }
 
+/** Which of the two forms, under which parent (書きかけ). */
+interface HeldPlace {
+  parentId: string | null;
+  mode: CreateMode;
+}
+interface TaskHeld {
+  title: string;
+  assignee: string | null;
+  helpers: string[];
+  deadline: string;
+  reqs: Requirements;
+  tags: string[];
+  parent: string | null;
+  token: string;
+}
+
 function CreateTaskForm({
+  hold,
   workspaceId,
   initialTags,
   parentChoices: choices,
@@ -1116,6 +1147,8 @@ function CreateTaskForm({
   onCancel,
   onCreated,
 }: {
+  /** 書きかけを残す (2026-12-26): the form's key, what opens it again, and how it opens anew. */
+  hold: { key: string; context: unknown; onReset: () => void };
   /** The Task service has helpers (副担当; known from the tasks it lists). */
   helping?: boolean;
   /** Where to file the task; null with several departments shown: then under its first department. */
@@ -1130,20 +1163,23 @@ function CreateTaskForm({
   onCancel: () => void;
   onCreated: (task: TaskView) => void;
 }) {
-  const [title, setTitle] = useState('');
-  const [assignee, setAssignee] = useState<string | null>(null);
-  const [helpers, setHelpers] = useState<string[]>([]);
+  const [left] = useState(() => heldValues<TaskHeld>(hold.key));
+  const [title, setTitle] = useState(left?.title ?? '');
+  const [assignee, setAssignee] = useState<string | null>(left?.assignee ?? null);
+  const [helpers, setHelpers] = useState<string[]>(left?.helpers ?? []);
   // A helper chosen as the assignee leaves the helpers; no assignee, no helpers.
   const chooseAssignee = (value: string | null) => {
     setAssignee(value);
     setHelpers((h) => (value === null ? [] : h.filter((v) => v !== value)));
   };
-  const [deadline, setDeadline] = useState('');
-  const [reqs, setReqs] = useState<Requirements>(EMPTY_REQS);
+  const [deadline, setDeadline] = useState(left?.deadline ?? '');
+  const [reqs, setReqs] = useState<Requirements>(left?.reqs ?? EMPTY_REQS);
   // Starts with the departments being viewed; they can be changed.
-  const [tags, setTags] = useState<string[]>(initialTags);
-  const [parent, setParent] = useState<string | null>(initialParent);
-  const [operationId] = useState(newOperationId);
+  const [tags, setTags] = useState<string[]>(left?.tags ?? initialTags);
+  const [parent, setParent] = useState<string | null>(left ? left.parent : initialParent);
+  const [operationId] = useState(() => left?.token ?? newOperationId());
+  const heldNow: TaskHeld = { title, assignee, helpers, deadline, reqs, tags, parent, token: operationId };
+  const held = useHeldForm(hold.key, heldNow, { what: 'タスク', label: title.trim().slice(0, 40), context: hold.context });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const tagging = departments.length > 0;
@@ -1173,6 +1209,7 @@ function CreateTaskForm({
         ...(parent ? { parentId: parent } : {}),
         ...(helpers.length ? { helperIds: helpers } : {}),
       });
+      held.finish();
       onCreated(res.task);
     } catch (err) {
       setError(failureText(err));
@@ -1187,6 +1224,7 @@ function CreateTaskForm({
         <h2 className="thread-title">新しいタスク</h2>
         <p className="hint">{departmentName ? `${departmentName}に登録します。` : ''}タイトルだけでも登録できます。</p>
       </header>
+      <HeldLine form={held} disabled={busy} onReset={hold.onReset} />
       <div className="form-grid">
         <label className="field-wide">
           タイトル（必須・{TASK_LIMITS.titleMax} 文字以内）
@@ -1256,7 +1294,15 @@ function CreateTaskForm({
         <button type="submit" disabled={busy}>
           {busy ? '作成中…' : error ? '再試行' : '作成する'}
         </button>
-        <button type="button" className="secondary" onClick={onCancel} disabled={busy}>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            held.discard();
+            onCancel();
+          }}
+        >
           キャンセル
         </button>
       </div>

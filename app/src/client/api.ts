@@ -3,6 +3,7 @@ import type { ApiError } from '../shared/api.js';
 import { CONFIRM_REQUIRED } from '../shared/confirm.js';
 import { setDepartmentOrder } from '../shared/departments.js';
 import { confirmEnded, confirmedNow, takeConfirm } from './confirm.js';
+import { takeHeldOwner } from './heldForms.js';
 
 export class ApiFailure extends Error {
   readonly status: number;
@@ -47,6 +48,7 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   if (url === '/api/auth/reauth' || url === '/api/auth/reauth/passkey') confirmedNow();
   if (url === '/api/session') {
     takeConfirm(json);
+    takeHeldOwner((json as { user?: { id?: string } | null } | null)?.user?.id ?? null);
     takeDepartmentOrder(json);
     sendTemporaryStaffToRental(json);
   }

@@ -4,11 +4,21 @@ import { composeLineReviewRequest } from '../../shared/lineReview';
 import { screenLine } from '../../shared/lineScreen';
 import { lineOwnText } from '../../shared/signature';
 import { api, fmtDate, toFailure } from '../api';
+import { heldValues, useHeldForm } from '../heldForms';
 import { BotReview } from './BotReview';
+import { HeldLine } from './HeldForms';
 import { LineAttachPicker, PreviewAttachments, type PickedFile } from './LineAttachPicker';
 import type { PickedImage } from './LineImagePicker';
 import { LineScreenChecks } from './LineScreenChecks';
 import { useLineSignature } from './useLineSignature';
+
+/** The server's draft is what is on the form (its body, images and files). */
+function sameAsDraft(saved: LineDraftView | null, body: string, images: PickedImage[], files: PickedFile[]): boolean {
+  if (!saved) return false;
+  const savedImages = saved.images?.map((i) => i.id) ?? (saved.imageId ? [saved.imageId] : []);
+  const savedFiles = saved.files?.map((f) => f.id) ?? [];
+  return saved.body === body.trim() && savedImages.join() === images.map((i) => i.id).join() && savedFiles.join() === files.map((f) => f.id).join();
+}
 
 /**
  * Manual reply, shaped like the mail reply (2026-11-09): write → check what will be sent (the draft is saved, the
@@ -17,8 +27,26 @@ import { useLineSignature } from './useLineSignature';
  * disabled while a request is in flight. The Bot can proofread it below.
  */
 export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDetail; onSent: () => void }) {
+  const [turn, setTurn] = useState(0);
+  return <ReplyForm key={turn} detail={detail} onSent={onSent} onReset={() => setTurn((n) => n + 1)} />;
+}
+
+/**
+ * What is kept of a reply left before 送信内容を確認 (2026-12-26, heldForms.ts): from there on the server has the draft, and
+ * nothing more is kept here.
+ */
+interface ReplyHeld {
+  body: string;
+  images: PickedImage[];
+  files: PickedFile[];
+  publicDays: LinePublicDays;
+}
+
+function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail; onSent: () => void; onReset: () => void }) {
+  const holdKey = detail.reply.available ? `line-reply:${detail.conversationId}` : null;
+  const [left] = useState(() => heldValues<ReplyHeld>(holdKey));
   const [saved, setSaved] = useState<LineDraftView | null>(detail.reply.draft);
-  const [body, setBody] = useState(detail.reply.draft?.body ?? '');
+  const [body, setBody] = useState(left?.body ?? detail.reply.draft?.body ?? '');
   const draft0 = detail.reply.draft;
   // A draft saved before 2026-11-10 names one image (imageId); newer ones list them.
   const initialImages: PickedImage[] = draft0?.images
@@ -26,9 +54,9 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
     : draft0?.imageId && draft0.imagePreviewUrl
       ? [{ id: draft0.imageId, previewUrl: draft0.imagePreviewUrl, expiresAt: '' }]
       : [];
-  const [images, setImages] = useState<PickedImage[]>(initialImages);
-  const [files, setFiles] = useState<PickedFile[]>(draft0?.files ?? []);
-  const [publicDays, setPublicDays] = useState<LinePublicDays>(LINE_ATTACH_LIMITS.defaultPublicDays);
+  const [images, setImages] = useState<PickedImage[]>(left?.images ?? initialImages);
+  const [files, setFiles] = useState<PickedFile[]>(left?.files ?? draft0?.files ?? []);
+  const [publicDays, setPublicDays] = useState<LinePublicDays>(left?.publicDays ?? LINE_ATTACH_LIMITS.defaultPublicDays);
   const [preview, setPreview] = useState<LinePreviewResponse | null>(null);
   const [operationId, setOperationId] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -41,12 +69,17 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
   // The committee's short signature at the end (2026-11-10): put in once it is known, unless a saved draft or typing
   // came first. A body with the signature alone counts as empty.
   const signature = useLineSignature();
-  const [signed, setSigned] = useState(!!detail.reply.draft);
+  const [signed, setSigned] = useState(!!detail.reply.draft || left !== null);
   if (signature && !signed) {
     setSigned(true);
     if (body === '') setBody(`\n\n${signature}`);
   }
   const fresh = () => (signature ? `\n\n${signature}` : '');
+  const same = sameAsDraft(saved, body, images, files);
+  // Nothing to keep: the signature alone, or what the server's draft has already.
+  const written = !same && (saved !== null || images.length > 0 || files.length > 0 || lineOwnText(body, signature).length > 0);
+  const heldNow: ReplyHeld = { body, images, files, publicDays };
+  const held = useHeldForm(holdKey, heldNow, { what: '返信', label: detail.title, written });
 
   if (!detail.reply.available) {
     return (
@@ -76,9 +109,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
       let draft = saved;
       const imageIds = images.map((i) => i.id);
       const fileIds = files.map((f) => f.id);
-      const savedImages = saved?.images?.map((i) => i.id) ?? (saved?.imageId ? [saved.imageId] : []);
-      const savedFiles = saved?.files?.map((f) => f.id) ?? [];
-      if (!draft || draft.body !== body.trim() || savedImages.join() !== imageIds.join() || savedFiles.join() !== fileIds.join()) {
+      if (!draft || !same) {
         draft = await api<LineDraftView>('PUT', `/api/line/conversations/${detail.conversationId}/reply/draft`, {
           body,
           expectedVersion: saved?.version ?? null,
@@ -147,6 +178,7 @@ export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDet
           <p className="hint compose-sub">この会話の相手に、公式アカウントから送信します。</p>
         </div>
       </div>
+      {!preview && <HeldLine form={held} disabled={busy} onReset={onReset} />}
       {!preview ? (
         <form
           className="compose-form"

@@ -13,10 +13,12 @@ import {
   type TaskView,
 } from '../../../shared/tasks';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
+import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
 import { isActive, newOperationId, StateTag } from '../bot/common';
 import { useJobPoll } from '../bot/useJobPoll';
 import { AvailabilityHint } from '../availability/AvailabilityHint';
+import { HeldLine } from '../HeldForms';
 import { AssigneeSelect, DepartmentPicker, failureText, HelperPicker, shortDate } from './common';
 
 // Task drafting (2026-11-09, contract docs/contracts/bot-front.md §9): the person writes an outline, the Bot proposes
@@ -100,6 +102,14 @@ function rowFrom(key: string, item: TaskDraftItem, ctx: { members: Set<string>; 
   };
 }
 
+/** What is kept of the outline when the screen is left before it is sent to the Bot (heldForms.ts). */
+interface OutlineHeld {
+  overview: string;
+  deadline: string;
+  tags: string[];
+  useSources: boolean;
+}
+
 export function TaskDraftPanel({
   workspaceId,
   departments,
@@ -110,6 +120,7 @@ export function TaskDraftPanel({
   members,
   botAlive,
   mock = false,
+  hold,
   onOpenTask,
   onListChanged,
 }: {
@@ -126,15 +137,21 @@ export function TaskDraftPanel({
   botAlive: boolean;
   /** The demo's simulated Bot (2026-12-16): the tasks are made here only, never seen from Discord. */
   mock?: boolean;
+  /** 書きかけを残す (2026-12-26): the outline's key, what opens it again, and how it opens anew. */
+  hold: { key: string; context: unknown; onReset: () => void };
   onOpenTask: (taskId: string) => void;
   onListChanged: () => void;
 }) {
   const tagging = departments.length > 0;
-  const [overview, setOverview] = useState('');
-  const [deadline, setDeadline] = useState('');
-  const [tags, setTags] = useState<string[]>(initialTags);
-  const [useSources, setUseSources] = useState(true);
+  const [left] = useState(() => heldValues<OutlineHeld>(hold.key));
+  const [overview, setOverview] = useState(left?.overview ?? '');
+  const [deadline, setDeadline] = useState(left?.deadline ?? '');
+  const [tags, setTags] = useState<string[]>(left?.tags ?? initialTags);
+  const [useSources, setUseSources] = useState(left?.useSources ?? true);
   const [jobId, setJobId] = useState<string | null>(null);
+  // Sent to the Bot, the outline is the request's (the draft is found under 前回の下書き); kept again when it is corrected.
+  const outline: OutlineHeld = { overview, deadline, tags, useSources };
+  const held = useHeldForm(hold.key, outline, { what: 'タスク', label: `Bot の下書き・${overview.trim().split('\n')[0]!.slice(0, 40)}`, context: hold.context, written: jobId === null && overview.trim() !== '' });
   const [sending, setSending] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const poll = useJobPoll(jobId);
@@ -166,6 +183,8 @@ export function TaskDraftPanel({
         ...(parent ? { parentId: parent.id } : {}),
         useSources,
       });
+      held.finish();
+      held.again();
       setJobId(answer.job.id);
     } catch (err) {
       setFormError(failureText(err));
@@ -292,6 +311,7 @@ export function TaskDraftPanel({
           {taskNumber(parent.id)}「{parent.title}」の子タスクとして下書きします。
         </p>
       )}
+      <HeldLine form={held} disabled={sending} onReset={hold.onReset} />
       <div className="form-grid">
         <label className="field-wide" htmlFor="draft-overview">
           概略（必須・{TASK_DRAFT_LIMITS.overviewMax} 文字以内）
