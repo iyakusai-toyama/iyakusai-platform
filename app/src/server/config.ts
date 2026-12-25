@@ -7,6 +7,7 @@ import { parseDiscordAuthConfig, type DiscordAuthConfig } from './discord-auth/c
 import { parseKeyMaterial } from './tasks/signing.js';
 import { parseMailboxConfig, type MailboxConfig } from './mailbox/config.js';
 import { parseCalendarConfig, type CalendarConfig } from './calendar/config.js';
+import { PRINT_FORMS_DIR } from './print-forms/store.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -95,6 +96,8 @@ export interface ServerConfig {
   gatchanDir: string;
   /** The envelope tool's files (SMM_ENVELOPE_DIR, default dist/envelope). */
   envelopeDir: string;
+  /** The blank forms of 印刷 (SMM_PRINT_FORMS_DIR, default print-forms/ next to SMM_MAIL_CONFIG); null when neither is set. */
+  printFormsDir: string | null;
   auth: AuthConfig;
   line: LineConfig;
   tasks: TaskGatewayConfig;
@@ -465,6 +468,7 @@ function loadBaseConfig(env: NodeJS.ProcessEnv, defaults: ConfigDefaults): Omit<
     staticDir: resolve(env.SMM_STATIC_DIR ?? 'dist/client'),
     gatchanDir: resolve(env.SMM_GATCHAN_DIR ?? 'dist/gatchan'),
     envelopeDir: resolve(env.SMM_ENVELOPE_DIR ?? 'dist/envelope'),
+    printFormsDir: env.SMM_PRINT_FORMS_DIR ? resolve(env.SMM_PRINT_FORMS_DIR) : env.SMM_MAIL_CONFIG ? join(dirname(resolve(env.SMM_MAIL_CONFIG)), PRINT_FORMS_DIR) : null,
   };
   if (mode !== 'discord' && env.SMM_DISCORD_AUTH_CONFIG !== undefined) throw new ConfigError('SMM_DISCORD_AUTH_CONFIG は SMM_AUTH_MODE=discord でのみ指定できます。');
   if (mode !== 'discord' && env.SMM_BOT_DATASOURCE_KEY_FILE !== undefined) throw new ConfigError('SMM_BOT_DATASOURCE_KEY_FILE は SMM_AUTH_MODE=discord でのみ指定できます。');

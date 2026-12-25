@@ -85,6 +85,7 @@ import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
+import { registerPrintFormRoutes } from '../print-forms/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
 import { APP_CSP } from './csp.js';
 import { confirmLeft, installConfirmGate } from './confirm-gate.js';
@@ -101,6 +102,8 @@ export interface AppOptions {
   gatchanDir?: string | null;
   /** The envelope tool (印刷 tab, 2026-11-30): its files. Absent or missing: /envelope/ explains it is not here. */
   envelopeDir?: string | null;
+  /** The blank forms of 印刷 › 申請用紙 (2026-12-25): their folder. Absent or missing: the screen shows nothing about them. */
+  printFormsDir?: string | null;
   /** Port the server listens on; the Host header must name a loopback host with exactly this port. */
   listenPort: number;
   /** Test seam: replaces the explicit mock connector (e.g. with a delayed one). */
@@ -1373,6 +1376,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   };
   registerGatchanRoutes(app, { dir: options.gatchanDir ?? null, access: memberToolAccess });
   registerEnvelopeRoutes(app, { dir: options.envelopeDir ?? null, access: memberToolAccess });
+  registerPrintFormRoutes(app, { dir: options.printFormsDir ?? null, access: memberToolAccess });
 
   if (options.staticDir && existsSync(options.staticDir)) {
     const staticDir = options.staticDir;
