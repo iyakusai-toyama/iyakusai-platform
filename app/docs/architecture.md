@@ -125,6 +125,7 @@ Vitest 5、Playwright 1.64、ESLint 10。すべて無償の OSS で、ローカ�
 | GET | `/api/threads?mailboxId&q&status&label&assignee&page&pageSize` | 閲覧 |
 | GET | `/api/threads/:threadId`、`/api/receipts/:receiptId` | 閲覧 |
 | GET | `/api/receipts/:receiptId/attachments/:attachmentId` | 閲覧 |
+| GET・POST | `/api/receipts/:receiptId/filebox` | 閲覧。POST（添付を証憑に入れる）は「証憑を入れる」も要る（[books-filebox.md](books-filebox.md) §3-5） |
 | GET | `/api/receipts/:receiptId/assignees` | 編集 |
 | PATCH | `/api/receipts/:receiptId/triage` | 編集（版番号必須） |
 | POST | `/api/receipts/:receiptId/notes` | 編集 |

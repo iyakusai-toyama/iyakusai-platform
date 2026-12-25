@@ -26,6 +26,7 @@ import { bookMode } from '../ledger/mode.js';
 import { LedgerStore } from '../ledger/store.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
 import { journalViews } from '../views.js';
+import { registerFileboxFromMailRoutes } from './from-mail.js';
 import { registerFileboxIngestRoutes } from './ingest-routes.js';
 import { fileboxPdfPages, FileboxPdfError, openFileboxPdf } from './pdf.js';
 import { fileboxStore, FileboxManyRefused, FileboxRefused, type FileboxRefusal, type FileboxRow } from './store.js';
@@ -602,6 +603,7 @@ export function registerFileboxRoutes(app: FastifyInstance, ctx: BooksRouteConte
     return { item: view(saved, user) };
   });
 
+  registerFileboxFromMailRoutes(app, ctx, { files, refusing });
   registerFileboxIngestRoutes(app, ctx, { files, itemFields, view, mayEdit, candidatesFor, refusing });
 }
 

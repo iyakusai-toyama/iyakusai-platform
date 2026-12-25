@@ -1,4 +1,5 @@
 import { STATUS_LABELS, type HandlingStatus } from '../../shared/api.js';
+import { demoInvoicePdf } from '../books/filebox/demo.js';
 import { SYNTHETIC_NOTICE } from '../connector/fixtures.js';
 import type { RawAddress, RawInboundMessage } from '../connector/types.js';
 import { SYSTEM_ACTOR } from '../domain/seed.js';
@@ -182,6 +183,10 @@ const EXTRA_MAILS: ExtraMail[] = [
     attachments: [{
       filename: 'seikyu-insatsu.csv', contentType: 'text/csv',
       content: '品目,数量,単価,金額\nパンフレット（A5・16 ページ）,3000,45,135000\n増刷分,500,45,22500\n合計,,,157500\n備考,合成データ（実在の取引ではありません）\n',
+    }, {
+      // 会計に渡せる添付（2026-12-26）。中身は ASCII だけの PDF なので、文字列のまま持てる
+      filename: 'seikyusho-insatsu.pdf', contentType: 'application/pdf',
+      content: demoInvoicePdf(['INVOICE', 'Insatsu Gaisha Sample', 'Pamphlets A5 x 3,500', 'Total 157,500 JPY']).toString('latin1'),
     }],
   },
   {

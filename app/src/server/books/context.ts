@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { MailFiles } from './filebox/from-mail.js';
 import type { FileboxIngestConfig } from './filebox/ingest-config.js';
 import type { AccountView, BooksHistoryView } from '../../shared/books.js';
 import type { CloseCheckKey, CloseCheckResult } from '../../shared/books-month-close.js';
@@ -34,6 +35,8 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   refundKey?: Buffer | null;
   /** The keys of the 証憑 intake (books-filebox-ingest.json, 2026-12-04); absent or null: its routes do not exist. */
   fileboxIngest?: FileboxIngestConfig | null;
+  /** The mail of this server, for 会計に渡す on its attachments (filebox/from-mail.ts); absent: no mail here. */
+  mailFiles?: MailFiles | null;
   /** The bank connection (bank.json), when there is one: 口座 can then read an account's statement from the bank (2026-12-24). */
   bank?: BankService | null;
   /** Tells a member that their 立替 was sent back or paid back (push notifications, 2026-12-26); absent: the screens only. */

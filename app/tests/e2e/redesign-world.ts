@@ -361,6 +361,8 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
     if (path === '/api/vault/meta') return respond({ enabled: false, canOpen: false, canAdminister: false, revealMinutes: 10, freshUntil: null });
     // So does the Web site's tab (#84; from 2026-12-16 the sites to open with the app's sign-in): no role here.
     if (path === '/api/oidc/launchers') return respond({ launchers: [], role: null, mfaEnrolled: false, manageRoles: false, registerSites: false });
+    // 会計に渡す on a mail's attachment (2026-12-26): no 証憑 on this world, as a server without the books answers.
+    if (/^\/api\/receipts\/[^/]+\/filebox$/.test(path)) return respond({ error: 'not_found', message: 'not on this world' }, 404);
     calls.push(`UNHANDLED ${method} ${path}`);
     return respond({ error: 'not_found', message: 'preview: not handled' }, 404);
   };
