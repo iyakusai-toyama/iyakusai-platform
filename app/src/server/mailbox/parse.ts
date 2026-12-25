@@ -89,7 +89,7 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
   const from = flatten(email.from)[0] ?? flatten(email.sender)[0] ?? { name: '（差出人の記載なし）', address: '' };
   let html = email.html ?? null;
   if (html !== null && html.length > MAX_HTML) html = null;
-  let text = email.text ?? (email.html ? htmlToText(email.html) : '');
+  let text = email.text ?? (email.html ? htmlToText(email.html.slice(0, MAX_HTML)) : '');
   if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n…（長すぎるため以降を省略）`;
   const date = email.date && !Number.isNaN(Date.parse(email.date)) ? new Date(email.date).toISOString() : null;
   if (email.attachments.length > MAX_ATTACHMENTS) throw new MailParseError('attachments');
