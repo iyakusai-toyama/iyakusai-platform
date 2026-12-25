@@ -215,7 +215,7 @@ export function YearSelect({ year, onChange }: { year: number; onChange: (year: 
   const current = useContext(CurrentYearContext) ?? year;
   return (
     <label className="pay-year">
-      年度
+      <span className="pay-year-label">年度</span>
       <select value={year} onChange={(e) => onChange(Number(e.target.value))} data-testid="books-year">
         {yearChoices(year, current).map((y) => (
           <option key={y} value={y}>

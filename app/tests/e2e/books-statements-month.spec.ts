@@ -223,14 +223,15 @@ test('PC: 月と最後に取り込んだ分で絞る・タブの件数・解除�
   await page.getByTestId('stmt-filter-clear').click();
   await expect(filter).toHaveValue('all');
 
-  // The difference with the books as the subject, the same in the account's bar and in 残高照合's summary.
+  // The difference with the books as the subject, the same in the account's bar and in 残高照合's 説明を見る.
   const now = await (await editor.get('/api/books/ledger/statements')).json();
   const last = (now.accounts as { accountId: string; statementBalance: { diffYen: number; date: string } | null }[]).find((a) => a.accountId === bank)!.statementBalance;
   if (last && last.diffYen !== 0) {
     const amount = yenOf(Math.abs(last.diffYen));
     const words = last.diffYen > 0 ? `帳簿が銀行より ${amount} 少ない（銀行の明細が ${amount} 多い）` : `帳簿が銀行より ${amount} 多い（銀行の明細が ${amount} 少ない）`;
     await expect(page.getByTestId('money-accounts-diff')).toContainText(words);
-    await expect(page.getByTestId('stmt-rec-summary')).toContainText(words);
+    await page.getByTestId('stmt-rec-more-toggle').click();
+    await expect(page.getByTestId('stmt-rec-more')).toContainText(words);
     // The bar with the longer words, at both laptop sizes: how tall it is (its height is logged, not bound).
     for (const [w, h] of [
       [1280, 800],

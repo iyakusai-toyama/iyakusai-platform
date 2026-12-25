@@ -585,6 +585,71 @@ function BooksNavGroups({
   );
 }
 
+/** The foot of the menu covers this much of it (.books-v2-nav-more). */
+const MORE_HEIGHT = 28;
+/** A line of the menu whose last few pixels (its padding) are covered is still read. */
+const LINE_PADDING = 6;
+
+/**
+ * The menu at the left (2026-12-26, 会計とUIの見直し §5: nine of its fifteen screens were seen on a laptop). Where the
+ * window is too short for the list, its foot says how many screens are below, and a press goes to them; the screen that is
+ * open is always in sight (the menu scrolls to it, not the page).
+ */
+function BooksSideNav({ current, children }: { current: BooksSection; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [below, setBelow] = useState(0);
+  useEffect(() => {
+    const nav = ref.current;
+    if (!nav) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const end = Math.min(nav.getBoundingClientRect().bottom, document.documentElement.clientHeight);
+      const ends = [...nav.querySelectorAll('.books-v2-nav-link')].map((a) => a.getBoundingClientRect().bottom);
+      const hidden = (at: number) => ends.filter((y) => y > at + LINE_PADDING).length;
+      setBelow(hidden(end) > 0 ? hidden(end - MORE_HEIGHT) : 0);
+    };
+    const later = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    later();
+    const sizes = new ResizeObserver(later);
+    sizes.observe(nav);
+    for (const child of nav.children) sizes.observe(child);
+    nav.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('resize', later);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      sizes.disconnect();
+      nav.removeEventListener('scroll', later);
+      window.removeEventListener('scroll', later);
+      window.removeEventListener('resize', later);
+    };
+  }, []);
+  useEffect(() => {
+    const nav = ref.current;
+    const link = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !link) return;
+    const { top, bottom } = link.getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    const end = Math.min(box.bottom, document.documentElement.clientHeight) - MORE_HEIGHT;
+    if (bottom > end) nav.scrollTop += bottom - end;
+    else if (top < box.top) nav.scrollTop -= box.top - top;
+  }, [current]);
+  return (
+    <aside className="books-v2-sidenav" ref={ref} data-testid="books-sidenav">
+      {children}
+      {below > 0 && (
+        // The links themselves are in the page for a keyboard and a screen reader: this is for the eye and the mouse.
+        <button type="button" className="books-v2-nav-more" tabIndex={-1} aria-hidden="true" onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight })} data-testid="books-sidenav-more">
+          {`ほか ${below} 画面 ▼`}
+        </button>
+      )}
+    </aside>
+  );
+}
+
 function useNarrowBooks(): boolean {
   const [narrow, setNarrow] = useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 900px)').matches : false));
   useEffect(() => {
@@ -685,7 +750,7 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
         {useSideNav ? (
           <div className={`books-v2-shell ${collapsed ? 'is-collapsed' : ''}`} data-testid="books-v2-shell">
             {showSideNav && (
-              <aside className="books-v2-sidenav" data-testid="books-sidenav">
+              <BooksSideNav current={tabOf(available, current)}>
                 <div className="books-v2-nav-top">
                   <YearSelect year={shownYear} onChange={setYear} />
                   <button
@@ -702,7 +767,7 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
                 <nav aria-label="会計の画面">
                   <BooksNavGroups sections={available} current={current} summary={summary} onSelect={onSection} />
                 </nav>
-              </aside>
+              </BooksSideNav>
             )}
 
             <div className="books-v2-content">

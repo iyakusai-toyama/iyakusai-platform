@@ -12,15 +12,16 @@
 
 .books-v2-sidenav {
   position: sticky;
-  top: 96px;
+  /* Right under the row of tabs, to the end of the window (2026-12-26: 43px were left empty above it). */
+  top: calc(var(--tabs-h, 53px) + 8px);
   width: 224px;
   flex: 0 0 224px;
-  max-height: calc(100vh - 104px);
+  max-height: calc(100vh - var(--tabs-h, 53px) - 16px);
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 12px 10px 20px;
+  padding: 8px 10px;
   margin-right: 18px;
 }
 
@@ -38,9 +39,19 @@
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  padding-bottom: 10px;
-  margin-bottom: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--line-soft);
+}
+
+/* The choice itself says 2026年度: its label is for a screen reader here (2026-12-26). */
+.books-v2-nav-top .pay-year-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .books-v2-nav-top select {
@@ -72,13 +83,18 @@
 }
 
 .books-v2-group {
-  margin-bottom: 12px;
+  margin-bottom: 6px;
+}
+
+.books-v2-group:last-of-type {
+  margin-bottom: 0;
 }
 
 .books-v2-group-label {
-  margin: 0 0 4px;
+  margin: 0;
   padding: 2px 8px;
   font-size: 12px;
+  line-height: 16px;
   font-weight: 700;
   color: var(--muted);
 }
@@ -89,16 +105,17 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
+/* 30px a line on a PC (2026-12-26): the fifteen screens fit a window 768px high. 44px on a touch screen (the end of the file). */
 .books-v2-nav-link {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 38px;
-  padding: 6px 10px;
+  min-height: 30px;
+  padding: 3px 10px;
   border-radius: 6px;
   color: var(--ink);
   font-size: 14px;
@@ -115,6 +132,28 @@
   background: var(--selected);
   color: var(--blue);
   font-weight: 700;
+}
+
+/* The rest of the list, where the window is too short for it: at the foot of what is seen, until the end is scrolled to. */
+.books-v2-nav-more {
+  position: sticky;
+  /* Over the menu's own padding (8px 10px), to its edges: nothing shows under it. */
+  bottom: calc(var(--head-room, 0px) - 8px);
+  z-index: 1;
+  display: block;
+  width: calc(100% + 20px);
+  min-height: 28px;
+  margin: 0 -10px;
+  padding: 2px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
 }
 
 .books-v2-badge {
@@ -591,6 +630,7 @@
   .books-v2-mobile-bar select,
   .books-v2-mobile-head button,
   .books-v2-nav-link,
+  .books-v2-nav-more,
   .books-v2-help-btn,
   .books-v2-utab,
   .books-v2-acc-pill,

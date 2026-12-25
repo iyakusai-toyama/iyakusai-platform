@@ -124,7 +124,10 @@ test('口座: the row’s 照合 says what it did, the next line after the last 
 
   // N2: the difference by its cause — the lines the books lack — and a press that shows only them.
   const show = page.getByTestId('stmt-rec-show-missing');
+  await page.getByTestId('stmt-rec-more-toggle').click();
   await expect(page.getByTestId('stmt-rec-missing')).toContainText('帳簿に入っていない明細の行');
+  await page.getByTestId('stmt-rec-more-toggle').click();
+  await expect(page.getByTestId('stmt-rec-more')).toHaveCount(0);
   const n = Number((await show.textContent())!.match(/その (\d+) 行/)![1]);
   await show.click();
   await expect(page.getByTestId('stmt-missing')).toBeVisible();
