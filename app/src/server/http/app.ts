@@ -89,6 +89,8 @@ import { registerPrintFormRoutes } from '../print-forms/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
 import { APP_CSP } from './csp.js';
 import { confirmLeft, installConfirmGate } from './confirm-gate.js';
+import { registerSiteStatsRoutes } from '../site-stats/routes.js';
+import type { SiteStatsService } from '../site-stats/service.js';
 import type { TagManagerConfig } from '../tag-manager/config.js';
 import { registerTagManagerRoute, withTagManager } from '../tag-manager/routes.js';
 
@@ -149,6 +151,11 @@ export interface AppOptions {
    * does not exist (404).
    */
   updateLog?: UpdateLogService | null;
+  /**
+   * ログ › Webサイトの閲覧数 (2026-12-25, site-stats/): the website's figures from Google Analytics. Absent: its meta says
+   * it is off, and ログ does not offer it.
+   */
+  siteStats?: SiteStatsService | null;
   /**
    * 設定 › Bot の AI（Claude）(2026-12-11, ops/claude-token.ts): the host tool's folder. Used with the Discord login only
    * (the password typed again); absent: its routes do not exist (404) and no notice is given.
@@ -941,17 +948,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   // ログ › システムの更新 (2026-12-12): every committee member reads it (not temporary staff, and with the Discord login a
   // Discord-linked account), as the past chat logs' viewers before their departments are looked at. Read-only.
-  registerUpdateLogRoutes(app, options.updateLog ?? null, {
-    viewer: (request) => {
-      const user = requireUser(request);
-      if (!isBoardMember(user) || user.disabled) return null;
-      if (discordApi) {
-        const session = discordApi.currentSession(request);
-        if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
-      }
-      return user;
-    },
-  });
+  const logViewer = (request: FastifyRequest): User | null => {
+    const user = requireUser(request);
+    if (!isBoardMember(user) || user.disabled) return null;
+    if (discordApi) {
+      const session = discordApi.currentSession(request);
+      if (!session || discordApi.discordUserIdOf(user.id) === null || session.temporaryStaff === true || session.discordUserId.startsWith('staff:')) return null;
+    }
+    return user;
+  };
+  registerUpdateLogRoutes(app, options.updateLog ?? null, { viewer: logViewer });
+  // ログ › Webサイトの閲覧数 (2026-12-25): counts of the public website, for the same people. Read-only.
+  registerSiteStatsRoutes(app, options.siteStats ?? null, { viewer: logViewer, parse });
   // The website editor (2026-11-23): committee members as for the notice board, then by site-editor.json's editors and
   // publishers (see site-editor/routes.ts). Only with the Discord login or the demo.
   const siteEditor = options.siteEditor ?? null;

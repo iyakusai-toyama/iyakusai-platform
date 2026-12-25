@@ -127,6 +127,8 @@ services:
 | `site-editor.key` | 上の編集サーバー（WebGenEngine）と共有する署名の鍵（32 バイト以上の乱数。名前は例。権限 600。ほかの鍵とは別の値） |
 | `tag-manager.json` | アクセス解析（Google タグ マネージャー。`mailbox.json` と同じフォルダ。任意）。あれば画面が GTM のコンテナを読み込み、CSP が Google アナリティクス 4 の送信先を許す。下の「アクセス解析」 |
 | `print-forms/` | 印刷タブの「申請用紙を印刷」に出す用紙の PDF と一覧 `forms.json`（`mailbox.json` と同じフォルダの中。任意）。置く・差し替えるときに再起動は要らない。説明は [print.md](../app/docs/print.md) |
+| `site-stats.json` | Webサイトの閲覧数（Google アナリティクス。`mailbox.json` と同じフォルダ。任意）。あれば「ログ」に「Webサイトの閲覧数」が出る。下の「Webサイトの閲覧数」 |
+| `site-stats-key.json` | 上のサービスアカウントの JSON 鍵（名前は例。空き具合の `availability-key.json` と同じ鍵でもよい。権限 600） |
 | `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計も読ませられる）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |
@@ -256,6 +258,17 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 - アドレスに一時的な資格情報が乗るページ（ログインカードの `/card`、銀行からの戻り `/bank/callback`）と、クエリ（`?…`）の付いたアドレスでは読み込まない。Google に送られるのはページのアドレス（`#` より前だけ）と画面の名前（タブの名前だけ）。委員会のコンテナの今の設定では、`#` より後ろ（画面の道）は送られず、ページビューはアプリを開いたときの 1 回だけ（2026-12-12 に本物のコンテナで確認。[tag-manager.md](../app/docs/tag-manager.md) §5.1）。GTM の設定を変えたら確かめ直す。
 - GTM の管理画面でコンテナを公開できる人は、ログイン中の委員の画面で Google のスクリプトを動かせる。コンテナの権限（特に「公開」）は絞る。
 - 説明は [tag-manager.md](../app/docs/tag-manager.md)。
+
+Webサイトの閲覧数（Google アナリティクス、2026-12-25）を使うとき：
+
+1. Google Cloud のプロジェクトで **Google Analytics Data API** を有効にする（鍵のサービスアカウントが属するプロジェクト）。
+2. Google アナリティクスの「管理」→ Webサイトのプロパティの「プロパティのアクセス管理」で、サービスアカウントのアドレスを **閲覧者** で追加する（アカウント全体ではなく、そのプロパティだけ）。
+3. `site-stats.json` を置いてアプリを再起動する（例は [`app/deploy/unified/site-stats.example.json`](../app/deploy/unified/site-stats.example.json)）。`propertyId` は「管理」→「プロパティの詳細」に出る数字（測定 ID の `G-` ではない）、`siteHost` は公開している Webサイトのホスト名。
+4. 設定 › 期限と見張り の「任意の機能の設定」に「Webサイトの閲覧数（Google アナリティクス）」が「有効」と出る。ここで分かるのは設定ファイルを読めたかまで。Google から読めているかは、ログ › Webサイトの閲覧数 を開いて確かめる。
+
+- アプリのコンテナから `oauth2.googleapis.com` と `analyticsdata.googleapis.com` へ HTTPS で出られること。ブラウザは Google と通信しない（CSP は変わらない）。
+- Webサイトの側に計測のタグ（GA4 のタグを公開したタグ マネージャーのコンテナ）が入っていないと、数字は 0 のまま。
+- 外すときはファイルを消して再起動する。説明は [site-stats.md](../app/docs/site-stats.md)。
 
 鍵の決まり：
 
