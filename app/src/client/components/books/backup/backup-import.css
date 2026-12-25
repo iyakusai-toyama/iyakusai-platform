@@ -1,0 +1,48 @@
+/* 控えの取り込み (2026-12-26). Built on payments.css (.pay-section, .pay-badge, .pay-amount), books.css
+   (.books-inline-field) and styles.css (.status, .hint). Rows are lines, not cards; every control is 44px high; the
+   button that puts the chosen rows in stays at the foot of the window. */
+
+.backup-import button, .backup-import select, .backup-import input[type='text'] { min-height: 44px; }
+/* The bar at the foot does not cover what the Tab key comes to. */
+.backup-import :is(a, button, select, input, summary) { scroll-margin-block: 96px; }
+.backup-file { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin: 0 0 12px; }
+.backup-file > a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+.backup-counts { margin: 0 0 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.backup-ready-head { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between; max-width: 960px; }
+
+.backup-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); max-width: 960px; }
+.backup-row { display: grid; gap: 4px; padding: 12px 8px; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.backup-row p { margin: 0; }
+.backup-row-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.backup-row-words { font-size: 14px; }
+.backup-row-why { font-weight: 700; }
+.backup-row-go a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+.backup-diff, .backup-similar { margin: 0; padding: 0 0 0 20px; font-size: 14px; }
+.backup-similar .hint { display: block; }
+.backup-row-act { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; margin-top: 4px; }
+.backup-row-act select { max-width: 100%; }
+.backup-row-act .field-error { flex-basis: 100%; }
+.backup-import .field-error { color: var(--red); font-weight: 700; }
+.backup-same { flex: 1 1 320px; display: grid; gap: 4px; min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.backup-same legend { padding: 0 4px; font-size: 14px; font-weight: 700; }
+.backup-same-tx { display: flex; gap: 8px; align-items: flex-start; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.backup-same-tx input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.backup-same-tx .hint { display: block; }
+.backup-reason { flex: 1 1 260px; }
+.backup-reason input { width: 100%; }
+.backup-done { max-width: 960px; margin: 0 0 16px; }
+.backup-done > summary { min-height: 44px; padding: 10px 0; font-weight: 700; cursor: pointer; }
+
+.backup-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; max-width: 960px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: 0 -2px 8px var(--shadow-soft); }
+.backup-bar p { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* A row that fits needs no more than a look: what to do with it stands beside it, so that more of them are seen at once. */
+@media (min-width: 1200px) {
+  .backup-row[data-state='ready'] { grid-template-columns: minmax(0, 1fr) 360px; column-gap: 24px; }
+  .backup-row[data-state='ready'] > * { grid-column: 1; }
+  .backup-row[data-state='ready'] > .backup-row-act { grid-column: 2; grid-row: 1 / span 5; margin: 0; }
+}
+
+@media (max-width: 640px) {
+  .backup-row-act > label, .backup-row-act select, .backup-bar button { width: 100%; }
+}

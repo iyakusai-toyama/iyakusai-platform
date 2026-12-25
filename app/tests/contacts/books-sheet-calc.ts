@@ -2,7 +2,7 @@ import type { FakeCell, FakeFile, FakeSheet } from './books-master-google.js';
 
 // The formulas of 会計帳簿（控え）, worked out as a spreadsheet does: only the functions the app writes, and strict where a
 // spreadsheet would be surprising — a pattern in a criterion, row 0 of INDEX, a cell that needs itself — so that a test
-// stops there and does not pass by luck. The real spreadsheet has the last word (docs/books-master.md §8).
+// stops there and does not pass by luck. The real spreadsheet has the last word (docs/books-master.md §10).
 
 type Scalar = number | string | boolean | null;
 class CalcError {

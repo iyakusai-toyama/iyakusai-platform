@@ -136,7 +136,7 @@ export class CashStore {
     return r ? entryOf(r) : null;
   }
 
-  insertEntry(e: { id: string; clientToken: string; txId: string; date: string; enteredBy: string; enteredAt: string; witnessId: string | null; needsCheck: boolean; checkYen: number }): CashEntryRow {
+  insertEntry(e: { id: string; clientToken: string | null; txId: string; date: string; enteredBy: string; enteredAt: string; witnessId: string | null; needsCheck: boolean; checkYen: number }): CashEntryRow {
     this.db
       .prepare('INSERT INTO cash_entries(id,client_token,tx_id,date,entered_by,entered_at,witness_id,needs_check,check_yen,version) VALUES(?,?,?,?,?,?,?,?,?,1)')
       .run(e.id, e.clientToken, e.txId, e.date, e.enteredBy, e.enteredAt, e.witnessId, e.needsCheck ? 1 : 0, e.checkYen);

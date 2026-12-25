@@ -26,6 +26,7 @@ export const BOOKS_FEATURES: readonly BooksFeature[] = [
   { key: 'double-entry', label: '仕訳帳・総勘定元帳（レポートに、借方・貸方の形の帳簿と印刷・CSV。単式の帳簿に切り替えたあとに出る）', owner: 'E' },
   { key: 'financial-report', label: '財務レポート（レポートに、収支計算書・月別の収支・貸借対照表などをまとめた 1 本と印刷・CSV。単式の帳簿に切り替えたあとに出る）', owner: 'F' },
   { key: 'books-master-sheet', label: '会計帳簿（原本・控え）（年度ごとのスプレッドシートに、一般的な帳簿の形で書き込む。控えは、システムが使えないあいだの記帳に使う。単式の帳簿に切り替えたあとに使える）', owner: 'G' },
+  { key: 'books-backup-import', label: '控えの取り込み（システムが使えないあいだに会計帳簿（控え）へ書いた記帳を、確かめてからまとめて帳簿に登録する。会計帳簿（原本・控え）と一緒に使う）', owner: 'G' },
 ];
 
 export const BOOKS_FEATURE_KEY = /^[a-z][a-z0-9-]{0,39}$/;

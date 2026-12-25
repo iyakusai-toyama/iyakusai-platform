@@ -1,4 +1,5 @@
 import { accountTitle, tokyoDate } from '../../../shared/books.js';
+import { BACKUP_IMPORT_FEATURE, BACKUP_IMPORT_SECTION } from '../../../shared/books-backup.js';
 import { FILEBOX_FEATURE } from '../../../shared/books-filebox.js';
 import {
   CLOSE_CHECK_KEYS,
@@ -11,6 +12,8 @@ import {
   type CloseCheckResult,
   type CloseCheckState,
 } from '../../../shared/books-month-close.js';
+import { fmtDate } from '../../../shared/fmtDate.js';
+import { backupFiles, lastRead } from '../backup-import/store.js';
 import { CashStore } from '../cash/store.js';
 import { claimsStore } from '../claims/store.js';
 import { fileboxStore } from '../filebox/store.js';
@@ -49,6 +52,7 @@ const SECTIONS: Record<CloseCheckKey, string | null> = {
   statements: 'accounts',
   filebox: 'filebox',
   claims: 'claims-review',
+  backup: BACKUP_IMPORT_SECTION,
   balances: 'reports',
   cash: 'accounts',
   yayoi: 'yayoi',
@@ -205,10 +209,38 @@ function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   return { state: 'ok', text: `${md(m.to)} までの分で、弥生へ書き出していない仕訳・弥生で手で直すものはありません（弥生の側の残高は、弥生の画面で確かめてください）。` };
 }
 
+// ---- 控えの未処理
+
+/**
+ * What people wrote on 会計帳簿（控え） while the app was down and is not in the book yet, as the last reading of each file
+ * left it (控えの取り込み): the rows dated up to the month's last day, and those with no day to go by. It never stops the
+ * close (the chair, 2026-12-25). The app does not know what was written after it read the file: a reading from before
+ * the month's end is 手で確認 too, for the file of the month's year.
+ */
+function backupCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
+  const year = d.ledger.yearOf(m.to);
+  const files = backupFiles(d.store).filter((f) => f.fiscalYear <= year);
+  if (files.length === 0) return { state: 'off', text: '控えのファイルを指定していません。' };
+  const before = '先に取り込むと、あとで締めを解除する手間がありません。';
+  // The next year's 控え too: days of this one may be written there. A row without a day counts with its own year.
+  const reads = backupFiles(d.store).map((f) => ({ year: f.fiscalYear, read: lastRead(d.store, f) }));
+  const left = reads.flatMap(({ year: y, read }) => {
+    const n = read?.left.filter((day) => (day === null ? y <= year : day <= m.to)).length ?? 0;
+    return read && n > 0 ? [{ name: `${y}年度の控え`, state: 'unknown' as const, text: `${n} 件（${fmtDate(read.at)} に読み込んだとき）` }] : [];
+  });
+  if (left.length > 0) return { state: 'unknown', text: `${md(m.to)} までの日付の行が、まだ取り込まれていません。締めは止めません。${before}`, parts: left };
+  const own = reads.find((r) => r.year === year);
+  if (!own) return { state: 'ok', text: '前に読み込んだときの未処理はありません。' };
+  if (!own.read) return { state: 'unknown', text: `${year}年度の控えは、まだ読み込んでいません。控えに記帳したことがなければ、そのまま締めて構いません。記帳したものがあれば、${before}` };
+  if (tokyoDate(own.read.at) <= m.to) return { state: 'unknown', text: `${fmtDate(own.read.at)} に読み込んだときの未処理はありません。そのあと控えに記帳したものがあれば、${before}` };
+  return { state: 'ok', text: `${fmtDate(own.read.at)} に読み込んだときに、${md(m.to)} までの未処理はありませんでした。` };
+}
+
 const DEFAULTS: Record<CloseCheckKey, (d: CloseCheckDeps, m: Month) => CloseCheckResult> = {
   statements: statementsCheck,
   filebox: fileboxCheck,
   claims: claimsCheck,
+  backup: backupCheck,
   balances: balancesCheck,
   cash: cashCheck,
   yayoi: yayoiCheck,
@@ -216,7 +248,7 @@ const DEFAULTS: Record<CloseCheckKey, (d: CloseCheckDeps, m: Month) => CloseChec
 
 /** The checks of a month, in the screen's order: a part's own check (ctx.addCloseCheck) or the default one. */
 export function monthChecks(d: CloseCheckDeps, m: Month): CloseCheck[] {
-  return CLOSE_CHECK_KEYS.map((key) => {
+  return CLOSE_CHECK_KEYS.filter((key) => key !== 'backup' || d.featureOn(BACKUP_IMPORT_FEATURE)).map((key) => {
     const result = d.own(key)?.({ from: m.from, to: m.to }) ?? DEFAULTS[key](d, m);
     return { key, label: CLOSE_CHECK_LABELS[key], state: result.state, text: result.text, parts: result.parts ?? [], section: result.section !== undefined ? result.section : SECTIONS[key] };
   });

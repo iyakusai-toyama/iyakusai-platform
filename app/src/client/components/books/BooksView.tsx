@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { BooksMe, BooksSummary } from '../../../shared/books';
+import { BACKUP_IMPORT_FEATURE } from '../../../shared/books-backup';
 import { MONTH_CLOSE_FEATURE } from '../../../shared/books-month-close';
 import type { PaymentsMe } from '../../../shared/payments';
 import { api } from '../../api';
@@ -7,6 +8,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
 import { AccountsSection } from './accounts/AccountsSection';
+import { BackupImportSection } from './backup/BackupImportSection';
 import { CashSection } from './cash/CashSection';
 import { ClaimsSection } from './ClaimsSection';
 import { CurrentYearContext, YearSelect } from './common';
@@ -293,6 +295,21 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     description: '取引を手で記帳し、検索して直します。口座を 1 つ選ぶと出納帳モードになります。',
     visible: (me) => me.canEdit,
     render: (p) => <TxSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} sections={p.sections} onSection={p.onSection} />,
+  },
+  // 控えの取り込み (2026-12-26): after the app was down, what was written on 会計帳簿（控え） goes into the book here. Before
+  // 月次締め, as it is done before a close.
+  {
+    key: 'backup-import',
+    label: '控えの取り込み',
+    mode: 'ledger',
+    feature: BACKUP_IMPORT_FEATURE,
+    group: 'edit',
+    description: 'システムが止まっている間に会計帳簿（控え）に書いた記帳を、確認してから帳簿に登録します。',
+    visible: (me) => me.canEdit,
+    count: (s) => s.sectionCounts['backup-import'] ?? 0,
+    countMeaning: '控えの未処理の行（最後に読み込んだとき）',
+    countLabel: '未処理',
+    render: (p) => <BackupImportSection sections={p.sections} onSection={p.onSection} onChanged={p.onChanged} />,
   },
   {
     key: 'month-close',

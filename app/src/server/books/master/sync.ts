@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { fiscalRange, tokyoDate } from '../../../shared/books.js';
 import { MASTER_FEATURE, MASTER_STALE_HOURS, spreadsheetUrl, type MasterKind } from '../../../shared/books-master.js';
 import { fmtDate } from '../../../shared/fmtDate.js';
+import { backupResults } from '../backup-import/store.js';
 import { featureOn } from '../features.js';
 import { bookMode } from '../ledger/mode.js';
 import { addDays } from '../ledger/read.js';
@@ -88,7 +89,7 @@ export function staleMasterFiles(store: BooksStore, now: number): number {
 
 export interface MasterSyncDeps {
   store: BooksStore;
-  writer: Pick<MasterWriter, 'write' | 'check' | 'account'>;
+  writer: Pick<MasterWriter, 'write' | 'check' | 'account' | 'entries'>;
   nameOf: (userId: string) => string;
   /** 入金確認's invoices that wait for their money; none without it. */
   invoices: () => WaitingInvoice[];
@@ -206,14 +207,14 @@ export class MasterSync {
   }
 
   /** A file's sheets as the book is now; null before its year has begun. */
-  private build({ kind, fiscalYear }: FileOf): BookSheet[] | null {
+  private build({ kind, fiscalYear, spreadsheetId }: FileOf): BookSheet[] | null {
     const { store, nameOf, invoices } = this.deps;
     const today = this.today();
     const url = (of: MasterKind) => {
       const other = masterFiles(store).files.find((f) => f.fiscalYear === fiscalYear && f.kind === of);
       return other ? spreadsheetUrl(other.spreadsheetId) : null;
     };
-    return kind === 'original' ? originalSheets(store, { fiscalYear, today, nameOf, backupUrl: url('backup') }) : backupSheets(store, { fiscalYear, today, invoices: invoices(), originalUrl: url('original') });
+    return kind === 'original' ? originalSheets(store, { fiscalYear, today, nameOf, backupUrl: url('backup') }) : backupSheets(store, { fiscalYear, today, invoices: invoices(), originalUrl: url('original'), results: backupResults(store, spreadsheetId) });
   }
 
   private async writeFile(file: FileOf, all: boolean): Promise<SheetsFailure | null> {

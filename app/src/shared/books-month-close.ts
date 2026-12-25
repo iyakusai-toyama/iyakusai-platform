@@ -11,8 +11,8 @@ export const MONTH_CLOSE_FEATURE = 'month-close';
 /** A month: 2026-11. */
 export const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-/** The checks of a month, in the order the screen shows them. */
-export const CLOSE_CHECK_KEYS = ['statements', 'filebox', 'claims', 'balances', 'cash', 'yayoi'] as const;
+/** The checks of a month, in the order the screen shows them. `backup` is there only while 控えの取り込み is on (2026-12-26). */
+export const CLOSE_CHECK_KEYS = ['statements', 'filebox', 'claims', 'backup', 'balances', 'cash', 'yayoi'] as const;
 export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
 
 /**
@@ -21,7 +21,8 @@ export type CloseCheckKey = (typeof CLOSE_CHECK_KEYS)[number];
  * - open: something is left (counted by the app): stops the close;
  * - off: the part is not used (its switch is off, or there is nothing it applies to): does not stop;
  * - unknown: the app cannot check it (残高の一致 without a statement to compare), or what is left does not stop the
- *   close (弥生への未反映: the chair, 2026-12-12; a difference of 残高の一致: the chair, 2026-12-12, A-4a): does not
+ *   close (弥生への未反映: the chair, 2026-12-12; a difference of 残高の一致: the chair, 2026-12-12, A-4a;
+ *   控えの未処理: the chair, 2026-12-25): does not
  *   stop; the screen asks the person to check it by hand, and the close's reason (the record of the 締めの日) names it.
  */
 export type CloseCheckState = 'ok' | 'open' | 'off' | 'unknown';
@@ -32,6 +33,7 @@ export const CLOSE_CHECK_LABELS: Record<CloseCheckKey, string> = {
   statements: '未処理の明細（口座ごと）',
   filebox: '未処理の証憑',
   claims: '確認待ちの立替',
+  backup: '控えの未処理',
   balances: '口座ごとに残高が一致',
   cash: '現金の実査',
   yayoi: '弥生への未反映（並走中）',

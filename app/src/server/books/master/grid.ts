@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { sheetDate, SheetsClient, SheetsError } from '../sheets.js';
-import { entryRequests, entrySize, isEntry, openCells, type EntrySheet } from './entry.js';
+import { ENTRY_FIRST, entryRequests, entrySize, isEntry, openCells, type EntrySheet } from './entry.js';
 import { allowed, blockRange, color, columnWidth, fill, format, gridRange, HAIR, headRow, highlight, INPUT, LINE, LINK, plainCells, TAB, textCell, titleRow, TOTAL, words, type Fill, type Highlight } from './look.js';
 
 // A workbook of 会計帳簿 as the app writes it (2026-12-25): each sheet's rows and how they look, and the requests that
@@ -289,6 +289,20 @@ export class MasterWriter {
       if (typeof value === 'string') out.set(s.title, value);
     }
     return out;
+  }
+
+  /**
+   * What people wrote on an entry sheet: its rows from the first entry on, from 控え番号 to `last`, as the cells' values
+   * (a day as its number, a formula as what it comes to). Null when the app has not written the sheet yet.
+   */
+  async entries(spreadsheetId: string, mark: string, title: string, last: string): Promise<unknown[][] | null> {
+    const found = await this.look(spreadsheetId, mark, [title]);
+    if (!found.marked || !found.sheets.has(title)) return null;
+    const range = `${quoted(title)}!A${ENTRY_FIRST}:${last}`;
+    const answer = (await this.client.api(spreadsheetId, 'GET', `/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`)) as { values?: unknown };
+    const values = answer.values ?? [];
+    if (!Array.isArray(values) || !values.every(Array.isArray)) throw new SheetsError('invalid');
+    return values as unknown[][];
   }
 
   /** The one batchUpdate that makes the file hold these sheets. */
