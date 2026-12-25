@@ -2,13 +2,14 @@
 // The kinds are a list so that more can be added (the committee mail's new messages, the Bot's tasks and reminders);
 // each member turns each kind on or off for all their devices.
 
-export const PUSH_KINDS = ['mail_approval', 'line', 'bulletin'] as const;
+export const PUSH_KINDS = ['mail_approval', 'line', 'bulletin', 'claim'] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
 export const PUSH_KIND_TEXT: Record<PushKind, { label: string; hint: string }> = {
   mail_approval: { label: 'メールの承認依頼・結果', hint: '自分に届いた承認依頼と、自分が出した依頼の承認・差し戻し。' },
   line: { label: '公式LINE の新着', hint: '閲覧できる会話に届いた新しいメッセージ（会話ごとに 1 件にまとめます）。' },
   bulletin: { label: '掲示板の新しいお知らせ', hint: '自分あての新しいお知らせと、知らせ直された訂正。' },
+  claim: { label: '立替の差し戻し・返金', hint: '自分の立替が、会計課から差し戻されたときと、返金済みになったとき。' },
 };
 
 /** One device that receives the notifications (a browser on a PC or phone). */

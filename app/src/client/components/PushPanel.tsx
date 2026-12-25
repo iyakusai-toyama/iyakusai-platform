@@ -36,7 +36,7 @@ export function PushPanel({ onAvailable }: { onAvailable?: (available: boolean) 
   return (
     <section className="admin push-settings" aria-labelledby="push-title" data-testid="push-settings">
       <h3 id="push-title">通知</h3>
-      <p className="hint">メールの承認依頼・公式LINE の新着・掲示板のお知らせを、この端末に通知します。通知には種類と件名だけが表示され、本文は表示されません。</p>
+      <p className="hint">メールの承認依頼・公式LINE の新着・掲示板のお知らせ・自分の立替の差し戻しと返金を、この端末に通知します。通知には種類と件名だけが表示され、本文は表示されません。</p>
       <LoadStatus loader={loader} what="通知の設定" compact />
       {data && data.enabled && (
         <>

@@ -1,5 +1,7 @@
+import { claimHref } from '../../shared/books-claims.js';
 import { boardPostHref } from '../../shared/bulletin.js';
 import type { PushMessage } from '../../shared/push.js';
+import type { ClaimNotice } from '../books/claims/notice.js';
 import type { BulletinRow } from '../bulletin/store.js';
 import type { ApprovalNotice } from '../mailbox/approval-notice.js';
 import type { LineArrival } from '../mailbox/routes.js';
@@ -31,6 +33,23 @@ export function linePush(arrival: Pick<LineArrival, 'accountId' | 'conversationI
     url: `/#/line/${encodeURIComponent(arrival.accountId)}?conv=${encodeURIComponent(arrival.conversationId)}`,
     // One notification per conversation: a newer one replaces the older.
     tag: `line-${arrival.conversationId}`,
+  };
+}
+
+const CLAIM_TITLE: Record<ClaimNotice['kind'], string> = {
+  returned: '立替が差し戻されました',
+  paid: '立替が返金されました',
+};
+
+/** What the money was for, never the amount: a lock screen is read by others. */
+export function claimPush(notice: ClaimNotice): PushMessage {
+  const [first, ...others] = notice.claims as [ClaimNotice['claims'][number], ...ClaimNotice['claims']];
+  return {
+    title: CLAIM_TITLE[notice.kind],
+    body: others.length > 0 ? `${pushSubject(first.purpose, 60)} ほか ${others.length} 件` : pushSubject(first.purpose),
+    url: `/${claimHref(others.length > 0 ? null : first.id)}`,
+    // One claim keeps one notification: 返金 replaces an earlier 差し戻し.
+    tag: `claim-${first.id}`,
   };
 }
 

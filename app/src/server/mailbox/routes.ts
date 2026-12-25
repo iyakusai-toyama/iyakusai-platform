@@ -12,6 +12,7 @@ import { spreadsheetUrl } from '../../shared/books-master.js';
 import { registerBankRoutes } from '../bank/routes.js';
 import { BANK_SWEEP_INTERVAL_MS, BankService } from '../bank/service.js';
 import { heldDepositFees } from '../books/ledger-screens/deposit-routes.js';
+import type { ClaimNotifier } from '../books/claims/notice.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { sheetTabs } from '../books/sheet-tabs.js';
 import { waitingInvoices } from '../books/master/invoices.js';
@@ -127,6 +128,8 @@ export interface MailboxRouteDeps {
   approvalNotifier?: ApprovalNotifier | null;
   /** Tells the readers of an official LINE conversation that messages arrived (push notifications, 2026-12-04). */
   lineNotifier?: LineArrivalNotifier | null;
+  /** Tells a member that their 立替 was sent back or paid back (push notifications, 2026-12-26). */
+  claimNotifier?: ClaimNotifier | null;
 }
 
 /** New received messages of one conversation, and who may read it now. */
@@ -258,7 +261,7 @@ function sendFormError(err: unknown, send: MailSendConfig): never {
 const USE_RECORD_INTERVAL_MS = 60_000;
 const FORGET_USE_AFTER_MS = 15 * 86_400_000;
 
-export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants } {
+export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, deps: MailboxRouteDeps): { service: MailboxService; cases: MailCaseSource; organizations: OrganizationsStore | null; line: CommitteeLine['store'] | null; lineReader: ((user: User) => boolean) | null; booksOpen: boolean; bank: BankService | null; lineFeed: CommitteeLine['feed']['status'] | null; access: (request: FastifyRequest) => MailAccess | null; assistants: MailForAssistants } {
   const service = new MailboxService(rt.store, rt.addresses, deps.people, rt.config.send?.mailboxIds ?? null, deps.clock);
   const sendConfig = rt.config.send;
   // EHLO says the app's public host (2026-11-03, review M6); the SMTP account itself is in the configuration.
@@ -414,6 +417,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     refundKey: rt.config.booksRefund?.key ?? null,
     fileboxIngest: rt.config.booksFileboxIngest ?? null,
     bank,
+    claimNotifier: deps.claimNotifier ?? null,
     ...(deps.fromTrustedProxy ? { fromTrustedProxy: deps.fromTrustedProxy } : {}),
   });
 
@@ -814,7 +818,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const session = deps.session(request);
     return session ? accessOf(session) : null;
   };
-  return { service, cases, organizations, line: line?.store ?? null, lineReader, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts } };
+  return { service, cases, organizations, line: line?.store ?? null, lineReader, booksOpen: books !== null, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts } };
 }
 
 /**

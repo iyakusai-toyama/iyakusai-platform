@@ -12,6 +12,7 @@ import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
 import { stateOf } from '../../src/server/payments/store.js';
 import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
+import { recordedNotices } from '../push-helpers.js';
 
 // 口座：明細から記帳 A-2b: a line matched to an invoice of 入金確認 (its own confirmation, then the 収入 tied to the line;
 // a failure between the two files leaves the deposit confirmed and not booked, booked later from either side), to
@@ -65,7 +66,8 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
   const seeded = new StatementsStore(books);
   for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
-  app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
+  const push = recordedNotices();
+  app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo, push: push.service });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
     const res = await app!.inject({
       method,
@@ -117,7 +119,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: string[] } = {}) {
     expect((await call(approver, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: claim.version, accountId: idOf(books, '消耗品費') })).status).toBe(200);
     return claim.id;
   };
-  return { books, demo, call, statements, ledger, bank, importInto, candidatesOf, stateOfLine, fresh, income, fileClaim };
+  return { books, demo, call, statements, ledger, bank, importInto, candidatesOf, stateOfLine, fresh, income, fileClaim, told: push.told };
 }
 
 describe('請求への照合 (A-2b)', () => {
@@ -244,6 +246,8 @@ describe('立替の返金への照合 (A-2b)', () => {
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
     for (const id of [two, three]) expect((await d.call(EDITOR, 'GET', `/api/books/claims/${id}`)).json.claim).toMatchObject({ state: 'paid' });
     expect(paid.json.txs).toHaveLength(2);
+    // Told as from 立替精算's own 返金済みにする: one notice for the two claims (2026-12-26).
+    expect(d.told.map((t) => [t.userIds, t.kind, t.message.title])).toEqual([[[OTHER], 'claim', '立替が返金されました']]);
     for (const t of paid.json.txs as { id: string }[]) expect(d.ledger.tx(t.id)).toMatchObject({ kind: 'expense', source: 'claim', accountId: d.bank, date: '2026-10-11' });
     expect(await d.stateOfLine(bulk)).toBe('booked');
     const one1 = await d.call(EDITOR, 'POST', `${BASE}/match-claims`, { lineId: single.id, expectedVersion: single.version, claims: [{ id: one, expectedVersion: await versionOf(one) }] });

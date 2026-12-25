@@ -37,6 +37,7 @@ import './components/books/ledger/financial-charts.css';
 import './components/books/ledger/financial-report.css';
 import './components/books/ledger/report-screens.css';
 import './components/books/ledger/yayoi-ledger.css';
+import './components/books/home-books.css';
 import './components/books/month-close.css';
 import './components/books/backup/backup-import.css';
 import './components/books/books.css';

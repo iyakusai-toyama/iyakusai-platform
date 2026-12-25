@@ -117,7 +117,7 @@ describe('what is behind the confirmation', () => {
   it('takes every route of the two tabs by its prefix, and leaves the settings and other screens alone', () => {
     for (const route of ['/api/books/me', '/api/books/ledger/tx/:txId', '/api/books/added-later', '/api/payments/invoices', '/api/contacts', '/api/contacts/:contactId', '/api/organizations/:orgId']) expect(confirmScope(route), route).toBe('locked');
     for (const route of ['/api/contacts/suggest', '/api/contacts/recipients', '/api/contacts/by-address', '/api/organizations/names']) expect(confirmScope(route), route).toBe('locked_or_mail');
-    for (const route of ['/api/payments/admin/access', '/api/bank/status', '/api/home/master-files', '/api/bookshelf', '/api/contacts-other', '/api/tasks', '/api/inbox', '/api/vault/meta', '/api/session', '/*', undefined]) expect(confirmScope(route), route).toBeNull();
+    for (const route of ['/api/payments/admin/access', '/api/bank/status', '/api/home/master-files', '/api/home/books', '/api/bookshelf', '/api/contacts-other', '/api/tasks', '/api/inbox', '/api/vault/meta', '/api/session', '/*', undefined]) expect(confirmScope(route), route).toBeNull();
   });
 
   it('counts from the last confirmation and rounds what is left up', () => {

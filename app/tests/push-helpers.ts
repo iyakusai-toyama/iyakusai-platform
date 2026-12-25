@@ -2,7 +2,7 @@ import { createDecipheriv, createECDH, generateKeyPairSync, hkdfSync } from 'nod
 import { PushService } from '../src/server/push/service.js';
 import type { PushStore } from '../src/server/push/store.js';
 import { pushKeysFromPem } from '../src/server/push/webpush.js';
-import type { PushMessage } from '../src/shared/push.js';
+import type { PushKind, PushMessage } from '../src/shared/push.js';
 
 // Push notifications in tests (2026-12-04): browsers' subscriptions with real keys, and a stand-in for the push
 // services that decrypts what it is given, as the browser would (RFC 8291 from the receiving side).
@@ -58,4 +58,20 @@ export function fakePushService(store: PushStore, devices: Map<string, FakeDevic
     },
   });
   return { service, delivered, answers };
+}
+
+export interface RecordedNotice {
+  userIds: string[];
+  kind: PushKind;
+  message: PushMessage;
+}
+
+/** What the app hands over to be sent, without devices: whom each notice is for and what it says. */
+export function recordedNotices(): { service: PushService; told: RecordedNotice[] } {
+  const told: RecordedNotice[] = [];
+  const notify = (userIds: Iterable<string>, kind: PushKind, message: PushMessage) => {
+    told.push({ userIds: [...userIds], kind, message });
+    return Promise.resolve({ sent: 0, failed: 0 });
+  };
+  return { service: { notify } as unknown as PushService, told };
 }

@@ -53,16 +53,33 @@ const VIEW_HEADS: Record<ClaimsView | 'both', { title: string; sub: string }> = 
   both: { title: '立替精算', sub: '委員が立て替えたお金の返金' },
 };
 
-export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: BooksMe; year: number; onYear: (year: number) => void; onChanged: () => void; view?: ClaimsView }) {
+export function ClaimsSection({
+  me,
+  year,
+  onYear,
+  onChanged,
+  view,
+  claimId = null,
+  onClaimOpened,
+}: {
+  me: BooksMe;
+  year: number;
+  onYear: (year: number) => void;
+  onChanged: () => void;
+  view?: ClaimsView;
+  /** One's own claim to open (a notification's link, 2026-12-26), whatever its fiscal year; onClaimOpened forgets it. */
+  claimId?: string | null;
+  onClaimOpened?: () => void;
+}) {
   /** The claims of the committee (確認待ち and the rest) are listed: 会計課's screen, or 版 '1' for 会計を見る. */
   const checks = view === 'review' || (view === undefined && me.canView);
-  const [tab, setTab] = useState<Tab>(checks ? 'submitted' : 'mine');
+  const [tab, setTab] = useState<Tab>(checks && !claimId ? 'submitted' : 'mine');
   /** 返金先と総合振込 (担当 A): shown only while 会計の設定 switches it on. */
   const refundOn = me.features?.[CLAIMS_REFUND_FEATURE] === true;
   // 現金（金庫） may have asked for 代わりに登録 (read once: cleared after the first paint).
   const [handed] = useState(readClaimsHandoff);
   useEffect(() => clearClaimsHandoff(), []);
-  const [pane, setPane] = useState<Pane>(() => (handed.onBehalf && me.canEdit && view !== 'apply' ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
+  const [pane, setPane] = useState<Pane>(() => (claimId ? { kind: 'claim', id: claimId } : handed.onBehalf && me.canEdit && view !== 'apply' ? { kind: 'onBehalf', spot: handed.spot } : { kind: 'none' }));
   // [返金先] pressed while a claim is being written (2026-12-12): the form's own 返金先 opens, so what was typed stays.
   const [refundAsk, setRefundAsk] = useState(0);
   // The form opened anew (破棄 of what was left, 元に戻す): its key changes.
@@ -91,6 +108,18 @@ export function ClaimsSection({ me, year, onYear, onChanged, view }: { me: Books
     setAdvanced(null);
     setPane(next);
   };
+  // The link pressed while this screen is open.
+  const [linked, setLinked] = useState(claimId);
+  if (claimId !== linked) {
+    setLinked(claimId);
+    if (claimId) {
+      setTab('mine');
+      open({ kind: 'claim', id: claimId });
+    }
+  }
+  useEffect(() => {
+    if (claimId) onClaimOpened?.();
+  }, [claimId, onClaimOpened]);
   const detailRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = detailRef.current;

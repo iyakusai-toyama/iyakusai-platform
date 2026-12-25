@@ -17,6 +17,7 @@ import { depositKey, normalizePayerName, rankDeposit, rankInvoicesFor, TRANSFER_
 import { DomainError, notFound } from '../../domain/types.js';
 import { confirmInvoicePayment, paymentsChecked } from '../../payments/confirm.js';
 import { stateOf } from '../../payments/store.js';
+import { tellClaimants } from '../claims/notice.js';
 import { requireNotRefundProxy } from '../claims/refund-routes.js';
 import { NOT_OWN_PAYMENT } from '../claims/routes.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
@@ -239,6 +240,7 @@ export function registerStatementSettleRoutes(app: FastifyInstance, ctx: BooksRo
       }),
     );
     ctx.changed();
+    tellClaimants(ctx, 'paid', paid.claims, user.id);
     return { paid: paid.claims.map((c) => claimNumber(c.fiscal_year, c.seq)), txs: paid.txs.map((t) => ({ id: t.id, number: t.number })) };
   });
 

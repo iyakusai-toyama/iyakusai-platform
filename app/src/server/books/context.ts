@@ -8,6 +8,7 @@ import type { ContactRouteDeps } from '../contacts/routes.js';
 import type { User } from '../domain/types.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { PaymentsStore } from '../payments/store.js';
+import type { ClaimNotifier } from './claims/notice.js';
 import type { MasterSync } from './master/sync.js';
 import type { SheetsSync } from './sheets.js';
 import type { BooksStore, HistoryRow } from './store.js';
@@ -35,6 +36,8 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   fileboxIngest?: FileboxIngestConfig | null;
   /** The bank connection (bank.json), when there is one: 口座 can then read an account's statement from the bank (2026-12-24). */
   bank?: BankService | null;
+  /** Tells a member that their 立替 was sent back or paid back (push notifications, 2026-12-26); absent: the screens only. */
+  claimNotifier?: ClaimNotifier | null;
   /** The request came through the trusted reverse proxy (from the internet): the internal routes answer 404. */
   fromTrustedProxy?: (request: FastifyRequest) => boolean;
 }
@@ -77,6 +80,8 @@ export interface BooksRouteContext {
    * member who asks too (2026-12-21: 現金の立ち会い確認 counts what waits for this member's own check).
    */
   addSummaryCount(key: string, count: (fiscalYear: number, member: User) => number): void;
+  /** The count a part added for a key (home.ts reads it). */
+  summaryCount(key: string): ((fiscalYear: number, member: User) => number) | undefined;
   /**
    * A part's own check of a month for 月の締め (month-close/, 2026-12-12), in place of the default one: e.g. 残高の一致
    * (`balances`), which says "まだ確かめられない" until 担当 A's 残高照合 adds its check here. It gets the month's first

@@ -9,6 +9,9 @@ import { BooksValidationError, oneLine } from './books.js';
 // taking the money. It never goes to the history, the logs, the spreadsheet, the Bot or a demo.
 // The fields, the half-width name and the file's shape come from PR #111 (taken back by #112), kept as they were.
 
+/** 立替の申請, or one of the reader's own claims opened in it (notifications and the home, 2026-12-26). */
+export const claimHref = (claimId: string | null): string => (claimId ? `#/books/claims?c=${encodeURIComponent(claimId)}` : '#/books/claims');
+
 /** The switch of this part (books-features.ts). Off by default: nothing of it shows, its API answers 404. */
 export const CLAIMS_REFUND_FEATURE = 'claims-refund';
 

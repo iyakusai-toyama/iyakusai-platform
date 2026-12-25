@@ -168,8 +168,26 @@ export class ClaimsStore {
     return this.db.prepare('SELECT * FROM claims WHERE fiscal_year=? ORDER BY seq DESC').all(fiscalYear).map(claimRow);
   }
 
-  claimsOf(claimantId: string, fiscalYear: number): ClaimRow[] {
-    return this.db.prepare('SELECT * FROM claims WHERE claimant_id=? AND fiscal_year=? ORDER BY seq DESC').all(claimantId, fiscalYear).map(claimRow);
+  /**
+   * A member's own list: the claims of the year, and those of other years not finished yet (2026-12-26: one filed in
+   * December and paid back in January was on neither year's list when the year turned).
+   */
+  ownClaims(claimantId: string, fiscalYear: number): ClaimRow[] {
+    return this.db
+      .prepare("SELECT * FROM claims WHERE claimant_id=? AND (fiscal_year=? OR state IN ('submitted','approved','rejected')) ORDER BY fiscal_year DESC, seq DESC")
+      .all(claimantId, fiscalYear)
+      .map(claimRow);
+  }
+
+  /** How many of a member's claims are not finished, by state, any year (the app's home). */
+  openCountsOf(claimantId: string): { submitted: number; approved: number; rejected: number } {
+    const n = (state: ClaimState) => Number((this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE claimant_id=? AND state=?').get(claimantId, state) as { n: number }).n);
+    return { submitted: n('submitted'), approved: n('approved'), rejected: n('rejected') };
+  }
+
+  /** The claims waiting for a check, any year. */
+  waitingCount(): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM claims WHERE state='submitted'").get() as { n: number }).n);
   }
 
   allClaims(): ClaimRow[] {

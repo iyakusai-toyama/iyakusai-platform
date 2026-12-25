@@ -36,6 +36,8 @@ import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { SITE_HREF } from '../shared/site-editor';
+import { CLAIM_ID } from '../shared/books';
+import { claimHref } from '../shared/books-claims';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
@@ -117,6 +119,8 @@ export interface Route {
   boardNew: boolean;
   /** 会計 (2026-11-05): the part of the books shown (`#/books/<section>`). */
   booksSection: BooksSection | null;
+  /** One of the person's own 立替 opened in 立替の申請 (`c=`, from a notification; read once, 2026-12-26). */
+  booksClaimId: string | null;
   /** 設定 (2026-11-06): the part of the settings shown (`#/settings/<section>`); none is the list on a phone. */
   settingsSection: SettingsSection | null;
 }
@@ -153,6 +157,7 @@ const EMPTY_ROUTE: Route = {
   boardPostId: null,
   boardNew: false,
   booksSection: null,
+  booksClaimId: null,
   settingsSection: null,
 };
 
@@ -188,7 +193,11 @@ export function parseHash(hash: string): Route {
     const board = parseBoardQuery(params);
     return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating };
   }
-  if (parts[0] === 'books') return { ...EMPTY_ROUTE, view: 'books', booksSection: parseBooksSection(parts[1]) };
+  if (parts[0] === 'books') {
+    const booksSection = parseBooksSection(parts[1]);
+    const claimId = params.get('c');
+    return { ...EMPTY_ROUTE, view: 'books', booksSection, booksClaimId: booksSection === 'claims' && claimId && CLAIM_ID.test(claimId) ? claimId : null };
+  }
   // タスク候補 was a screen of the Bot tab until 2026-12-19; its address opens the candidates in the tasks tab.
   if ((parts[0] === 'tasks' || parts[0] === 'bot') && parts[1] === 'candidates') return { ...EMPTY_ROUTE, view: 'tasks', taskCandidates: true };
   if (parts[0] === 'bot') return { ...EMPTY_ROUTE, view: 'bot', botSection: parseBotSection(parts[1]), botJobId: params.get('job') };
@@ -238,6 +247,7 @@ export function toHash(route: Route): string {
     return route.decisionId ? decisionHref(route.decisionId) : '#/decisions';
   }
   if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew });
+  if (route.view === 'books' && route.booksClaimId) return claimHref(route.booksClaimId);
   if (route.view === 'books') return route.booksSection ? `#/books/${route.booksSection}` : '#/books';
   if (route.view === 'bot') {
     const base = `#/bot/${route.botSection ?? 'ask'}`;
@@ -757,6 +767,7 @@ function AppScreens() {
           <HomeView
             userName={user.displayName}
             rental={rentalEntry}
+            books={contactsEnabled || demoMode}
             tasks={taskContext.data ?? null}
             taskBound={homeTaskBound}
             mailReadable={mailStartup ? mailStartup.canOpen && !mailStartup.reauthRequired : undefined}
@@ -781,6 +792,7 @@ function AppScreens() {
               openSettingsAt('external');
               navigate({ ...EMPTY_ROUTE, view: 'books', booksSection: 'settings' });
             }}
+            onOpenOwnClaims={() => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection: 'claims' })}
             onOpenContacts={
               contactsEnabled
                 ? (query) => {
@@ -969,7 +981,16 @@ function AppScreens() {
             {(BooksView) => (
               <div className="layout books-layout">
                 {contactsEnabled || demoMode ? (
-                  <BooksView section={route.booksSection} onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })} />
+                  <BooksView
+                    section={route.booksSection}
+                    onSection={(booksSection) => navigate({ ...EMPTY_ROUTE, view: 'books', booksSection })}
+                    claimId={route.booksClaimId}
+                    onClaimOpened={() => {
+                      // Without a new history entry: 戻る goes where the person was, and the same link opens the claim again.
+                      window.history.replaceState(window.history.state, '', claimHref(null));
+                      navigate({ ...EMPTY_ROUTE, view: 'books', booksSection: 'claims' });
+                    }}
+                  />
                 ) : (
                   <main className="main" aria-labelledby="books-unavailable-title">
                     <h2 id="books-unavailable-title">会計</h2>
