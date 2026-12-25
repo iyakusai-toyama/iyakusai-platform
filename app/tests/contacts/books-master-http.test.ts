@@ -238,11 +238,58 @@ describe('会計帳簿（原本） on the production routes', () => {
     await vi.waitFor(() => expect(valuesOf(google.files.get(A)!, '勘定科目表').some((r) => r.includes('消耗品費'))).toBe(true), { timeout: 20_000 });
   });
 
+  it('asks a member with 会計の確定 for the files nobody has chosen: on the home, in 会計設定 and on the screen', async () => {
+    await build();
+    const { member, viewer, editor } = await people();
+    const year = thisYear();
+    const HOME = '/api/home/master-files';
+    const settings = async (cookie: string) => (await call('GET', `/api/books/summary?fiscalYear=${year}`, cookie)).json.sectionCounts.settings;
+    const missing = (kind: MasterKind) => ({ kind, fiscalYear: year, startsOn: `${year}-01-01`, begun: true });
+    expect((await call('GET', HOME, editor)).json).toEqual({ missing: [missing('original'), missing('backup')] });
+    expect(await settings(editor)).toBe(2);
+    // The others are not asked, and learn nothing.
+    for (const cookie of [member, viewer]) expect(await call('GET', HOME, cookie)).toEqual({ status: 200, json: { missing: [] } });
+    expect(await settings(viewer)).toBe(0);
+    expect((await call('GET', HOME, '')).status).toBe(401);
+
+    expect((await put(editor, year, urlOf(A), 1)).json.missing).toEqual([missing('backup')]);
+    expect((await put(editor, year, urlOf(B), 2, 'backup')).json.missing).toEqual([]);
+    expect((await call('GET', HOME, editor)).json).toEqual({ missing: [] });
+    expect(await settings(editor)).toBe(0);
+    // Taken off its year, it is asked for again.
+    await put(editor, year, null, 3, 'backup');
+    expect((await call('GET', HOME, editor)).json).toEqual({ missing: [missing('backup')] });
+  });
+
+  it('shows them on the home without the confirmation of the 会計 tab, which stays closed', async () => {
+    await build();
+    const { editor } = await people();
+    ctx.clock.now += 13 * 3_600_000;
+    expect((await call('GET', FILES, editor)).json.error).toBe('confirm_required');
+    expect((await call('GET', '/api/home/master-files', editor)).json.missing).toHaveLength(2);
+  });
+
+  it('asks for no file where none could be chosen: the switch off, or no key on the server', async () => {
+    await build({ on: false });
+    const { editor } = await people();
+    expect(await call('GET', '/api/home/master-files', editor)).toEqual({ status: 200, json: { missing: [] } });
+    books.setSetting('features', { [MASTER_FEATURE]: true });
+    expect((await call('GET', '/api/home/master-files', editor)).json.missing).toHaveLength(2);
+    await app.close();
+    mail.close();
+    books.close();
+    rmSync(path.join(dir, 'mail'), { recursive: true, force: true });
+    await build({ key: false });
+    const again = await signIn2();
+    expect(await call('GET', '/api/home/master-files', again)).toEqual({ status: 200, json: { missing: [] } });
+  });
+
   it('shows a write that did not go through, and counts it for 会計設定 after a day', async () => {
     await build();
     const { editor } = await people();
     const year = thisYear();
     await put(editor, year, urlOf(A), 1);
+    await put(editor, year, urlOf(B), 2, 'backup');
     google.closed.add(A);
     const failed = await call('POST', `${FILES}/sync`, editor, {});
     expect(failed.json.files[0]).toMatchObject({ state: 'failed', lastOkAt: null, lastError: expect.stringContaining('編集者') });

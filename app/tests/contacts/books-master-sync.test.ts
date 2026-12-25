@@ -6,7 +6,7 @@ import { createTx, LedgerStore } from '../../src/server/books/ledger/index.js';
 import { masterFiles, saveMasterFiles } from '../../src/server/books/master/files.js';
 import type { BookSheet } from '../../src/server/books/master/grid.js';
 import type { WaitingInvoice } from '../../src/server/books/master/invoices.js';
-import { MasterSync, masterState, staleMasterFiles } from '../../src/server/books/master/sync.js';
+import { MasterSync, masterState, missingMasterFiles, staleMasterFiles } from '../../src/server/books/master/sync.js';
 import { SheetsError, type SheetsFailure } from '../../src/server/books/sheets.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
@@ -77,6 +77,53 @@ afterEach(() => {
   sync.close();
   close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+describe('会計帳簿（原本・控え）: the files still to be chosen', () => {
+  const missing = () => missingMasterFiles(books, clock).map((m) => `${m.fiscalYear} ${m.kind}${m.begun ? ' begun' : ''}`);
+  const both = (...years: number[]) => saveMasterFiles(books, years.flatMap((fiscalYear) => (['original', 'backup'] as const).map((kind) => ({ kind, fiscalYear, spreadsheetId: `synthetic_spreadsheet_id_${fiscalYear}_${kind}`, setAt: '2026-12-01T00:00:00.000Z', setBy: 'u-editor-c' }))), 2);
+
+  it('asks for the next year from a month before its first day, in Japan, until both files are chosen', () => {
+    both(2026, 2027);
+    // 23:59 on 30 November 2027 and 0:00 on 1 December in Japan.
+    at('2027-11-30T14:59:00.000Z');
+    expect(missing()).toEqual([]);
+    at('2027-11-30T15:00:00.000Z');
+    expect(missing()).toEqual(['2028 original', '2028 backup']);
+    expect(missingMasterFiles(books, clock)[0]).toEqual({ kind: 'original', fiscalYear: 2028, startsOn: '2028-01-01', begun: false });
+    files([2026, A], [2027, B], [2028, 'synthetic_spreadsheet_id_2028_c00000']);
+    // Originals only: this year's backup is missing too.
+    expect(missing()).toEqual(['2027 backup begun', '2028 backup']);
+    both(2026, 2027, 2028);
+    expect(missing()).toEqual([]);
+  });
+
+  it('goes on asking once the year has begun, year after year without a change of the app, and not for a year that is over', () => {
+    both(2026, 2027);
+    at('2028-02-01T03:00:00.000Z');
+    expect(missing()).toEqual(['2028 original begun', '2028 backup begun']);
+    at('2035-12-15T03:00:00.000Z');
+    expect(missing()).toEqual(['2035 original begun', '2035 backup begun', '2036 original', '2036 backup']);
+  });
+
+  it('follows the first month of the fiscal year, and never asks for a year before the first one', () => {
+    books.setSetting('fiscalStartMonth', 4);
+    expect(books.fiscalStartMonth()).toBe(4);
+    both(2026);
+    at('2027-02-28T03:00:00.000Z');
+    expect(missing()).toEqual([]);
+    at('2027-03-01T03:00:00.000Z');
+    expect(missing()).toEqual(['2027 original', '2027 backup']);
+    // January 2026 is still in the fiscal year 2025, which has no files.
+    saveMasterFiles(books, [], 3);
+    at('2026-01-20T03:00:00.000Z');
+    expect(missing()).toEqual([]);
+  });
+
+  it('asks for nothing while the switch is off', () => {
+    books.setSetting('features', {});
+    expect(missing()).toEqual([]);
+  });
 });
 
 describe('会計帳簿（原本）: when it is written', () => {

@@ -43,6 +43,7 @@ import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
 import { checkThisDevice } from './push';
 import { parseBooksSection, type BooksSection } from './components/books/booksSections';
+import { openSettingsAt } from './components/books/settingsHandoff';
 import { DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/logsRoute';
 import { lazyScreen, ScreenSlot } from './lazyScreen';
 
@@ -776,6 +777,10 @@ function AppScreens() {
             onOpenBot={(section) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section ?? 'ask' })}
             onOpenCandidates={() => navigate({ ...EMPTY_ROUTE, view: 'tasks', taskCandidates: true })}
             onOpenBoard={() => navigate({ ...EMPTY_ROUTE, view: 'board' })}
+            onOpenBookFiles={() => {
+              openSettingsAt('external');
+              navigate({ ...EMPTY_ROUTE, view: 'books', booksSection: 'settings' });
+            }}
             onOpenContacts={
               contactsEnabled
                 ? (query) => {

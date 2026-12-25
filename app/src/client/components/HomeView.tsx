@@ -7,6 +7,7 @@ import type { MailApprovalCounts } from '../../shared/mailbox';
 import type { UpcomingItem } from '../../shared/calendar';
 import type { MailDueResponse } from '../../shared/mailDue';
 import type { AssistantSummary } from '../../shared/assistant';
+import type { MissingMasterFiles } from '../../shared/books-master';
 import type { InboxResponse, LineAccountSummary } from '../../shared/line';
 import type { TaskContextResponse } from '../../shared/tasks';
 import type { TaskSummaryResponse } from '../../shared/task-summary';
@@ -62,6 +63,7 @@ export function HomeView({
   onOpenBot,
   onOpenCandidates,
   onOpenBoard,
+  onOpenBookFiles,
   onOpenContacts,
 }: {
   userName?: string;
@@ -98,6 +100,8 @@ export function HomeView({
   onOpenCandidates: () => void;
   /** The notice board tab. */
   onOpenBoard: () => void;
+  /** 会計設定 › 外部連携, where a fiscal year's 会計帳簿（原本・控え） is chosen. */
+  onOpenBookFiles: () => void;
   /** Committee contacts (a search, or the whole list when empty); absent where there are none. */
   onOpenContacts?: (query: string) => void;
 }) {
@@ -132,6 +136,19 @@ export function HomeView({
     [rental, refresh],
   );
   const rentalSummary = useLoader(loadRental);
+  // The files of 会計帳簿（原本・控え） still to be chosen (2026-12-26): only a member with 会計の確定 gets any.
+  const loadBookFiles = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      return api<MissingMasterFiles>('GET', '/api/home/master-files', undefined, signal).catch((err: unknown): MissingMasterFiles => {
+        // No books on this server (404), or not for this person (403): nothing to say.
+        if (err instanceof ApiFailure && (err.status === 404 || err.status === 403)) return { missing: [] };
+        throw err;
+      });
+    },
+    [refresh],
+  );
+  const bookFiles = useLoader(loadBookFiles);
   const mailOpen = inbox && !inboxLocked;
   const unhandledWanted = mailReadable ?? mailOpen;
   const loadUnhandled = useCallback(
@@ -189,8 +206,13 @@ export function HomeView({
     if (r.loanedByGroup.length > 0) items.push({ key: 'loan', label: '返却待ちの団体', n: r.loanedByGroup.length, tone: 'info', onOpen: scrollTo('home-rental'), testId: 'attention-loans' });
     if (r.counts.review > 0) items.push({ key: 'review', label: '要確認の物品', n: r.counts.review, tone: 'warning', onOpen: scrollTo('home-rental'), testId: 'attention-review' });
   }
-  const settled = !taskSummary.loading && !bot.loading && !rentalSummary.loading && !unhandled.loading && (!mailOpen || mailDue !== undefined) && upcoming !== undefined;
-  const failed = !!(taskSummary.error || bot.error || rentalSummary.error || unhandled.error);
+  const filesMissing = bookFiles.data?.missing ?? [];
+  if (filesMissing.length > 0) {
+    const years = [...new Set(filesMissing.map((m) => `${m.fiscalYear}年度`))].join('・');
+    items.push({ key: 'book-files', label: `${years}の会計帳簿のファイルが未指定`, n: filesMissing.length, tone: filesMissing.some((m) => m.begun) ? 'error' : 'warning', onOpen: onOpenBookFiles, testId: 'attention-book-files' });
+  }
+  const settled = !taskSummary.loading && !bot.loading && !rentalSummary.loading && !unhandled.loading && !bookFiles.loading && (!mailOpen || mailDue !== undefined) && upcoming !== undefined;
+  const failed = !!(taskSummary.error || bot.error || rentalSummary.error || unhandled.error || bookFiles.error);
 
   return (
     <main className="main home" aria-labelledby="home-title">
