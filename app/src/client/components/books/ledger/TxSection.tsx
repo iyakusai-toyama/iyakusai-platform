@@ -5,6 +5,7 @@ import type { TxDetailResponse, TxListResponse, TxView } from '../../../../share
 import { departmentChoices } from '../../../../shared/departments';
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
+import { HeldList } from '../../HeldForms';
 import { LoadStatus } from '../../LoadStatus';
 import { TxForm } from './TxForm';
 import { afterError, savedWords } from '../filebox/FileboxPick';
@@ -32,6 +33,8 @@ import './tx.css';
 // of レポート opens the list narrowed to a 部局 (ledgerHandoff.ts).
 // 2026-12-21 (区分の再編, the chair): two screens of the same list. 閲覧's 帳簿（取引一覧） (readOnly) changes nothing: no 記帳,
 // no 変更・取り消し・複製, no 証憑 to add; 会計課 opens a transaction from there in 取引の記帳・修正 (編集・記帳) to change it.
+// 2026-12-26 (書きかけを残す): the form left for another transaction, section or tab is kept (heldForms.ts); the list says there
+// is one and opens it again. A 複製 and each transaction being changed are kept apart from a new one.
 
 /** `from`: 複製 of an opened transaction (2026-12-11): the new entry starts with its values. */
 type Pane = { kind: 'none' } | { kind: 'tx'; id: string } | { kind: 'new'; from?: TxView } | { kind: 'edit'; detail: TxDetailResponse };
@@ -54,6 +57,9 @@ interface Filters {
 }
 
 const NO_FILTERS: Filters = { kind: '', accountId: '', categoryId: '', department: '', source: '', voided: false, receipts: '', minYen: '', from: '', to: '', upcoming: false };
+
+/** 書きかけ of this section: the start of their keys (heldForms.ts). Each keeps the pane that opens it again. */
+const HELD_PREFIX = 'books-tx:';
 
 /** The 部局 filter's choice of those without a 部局 (no 部局 is named so: the writes trim the spaces around a 部局). */
 const NO_DEPARTMENT = ' 部局なし';
@@ -194,6 +200,8 @@ export function TxSection({
     setNotice(null);
     setPane(next);
   };
+  // The form opened anew (破棄 of what was left, 元に戻す): its key changes.
+  const [formTurn, setFormTurn] = useState(0);
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => setFilters((f) => ({ ...f, [key]: value }));
   /** A day of the period: the other one follows when they would cross (the period stays in order, as 仕訳帳's does). */
   const setDay = (which: 'from' | 'to', value: string) => {
@@ -281,7 +289,12 @@ export function TxSection({
           {back}
           <TxForm
             // A new form stays mounted across 記帳して続ける (the list reloads under it); a 複製 starts a form of its own.
-            key={editing ? `${editing.tx.id}:${editing.tx.version}` : `new:${from?.id ?? ''}`}
+            key={`${editing ? `${editing.tx.id}:${editing.tx.version}` : `new:${from?.id ?? ''}`}#${formTurn}`}
+            hold={{
+              key: editing ? `${HELD_PREFIX}edit:${editing.tx.id}:${editing.tx.version}` : `${HELD_PREFIX}new:${from?.id ?? ''}`,
+              context: pane,
+              onReset: () => setFormTurn((n) => n + 1),
+            }}
             accounts={accounts}
             editing={editing?.tx ?? null}
             locks={editing ? { item: editing.tx.itemId !== null, linked: editing.link !== null } : undefined}
@@ -413,6 +426,7 @@ export function TxSection({
           )}
         </p>
       )}
+      {canEdit && pane.kind !== 'new' && pane.kind !== 'edit' && <HeldList prefix={HELD_PREFIX} onResume={(e) => open(e.context as Pane)} />}
       <div className="list-tools ledger-tx-tools">
         <label htmlFor="ledger-tx-search" className="sr-only">
           帳簿を検索

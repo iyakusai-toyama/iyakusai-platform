@@ -6,6 +6,8 @@ import { counterpartyKey, type TxSuggestion, type TxSuggestionsResponse } from '
 import { departmentChoices } from '../../../../shared/departments';
 import { api, apiForm } from '../../../api';
 import type { FileboxItemView } from '../../../../shared/books-filebox';
+import { heldValues, useHeldForm } from '../../../heldForms';
+import { HeldLine } from '../../HeldForms';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
 import { afterError, attachPicked, fieldsOf, FileboxPick, savedWords, type AfterSave } from '../filebox/FileboxPick';
 import './tx-form.css';
@@ -113,6 +115,30 @@ export interface TxOffer {
   picked?: FileboxItemView | null;
 }
 
+/** What is kept of the form when it is left for another screen (heldForms.ts). */
+interface TxHeld {
+  kind: TxKind;
+  date: string;
+  ownAccrual: boolean;
+  accrualDate: string;
+  later: boolean;
+  amount: string;
+  accountId: string;
+  toAccountId: string;
+  categoryId: string;
+  toCategoryId: string;
+  counterparty: string;
+  memo: string;
+  department: string;
+  reason: string;
+  files: File[];
+  picked: FileboxItemView | null;
+  filled: string[];
+  dateTouched: boolean;
+  touched: ReadonlySet<Fillable>;
+  token: string;
+}
+
 export function TxForm({
   accounts,
   editing,
@@ -131,6 +157,7 @@ export function TxForm({
   send,
   offer,
   fromInvoice = false,
+  hold,
 }: {
   accounts: AccountView[];
   editing: TxView | null;
@@ -166,45 +193,58 @@ export function TxForm({
   offer?: TxOffer | null;
   /** The document is a 請求書 (証憑の種類): an unpaid bill goes under まだ払っていない, which the form says (2026-12-19). */
   fromInvoice?: boolean;
+  /**
+   * 書きかけを残す (2026-12-26): the key what is typed is kept by when the screen is left, what the screen needs to open
+   * the form again, and how it opens the form anew (破棄・元に戻す). Absent: nothing is kept.
+   */
+  hold?: { key: string; context?: unknown; onReset: () => void };
 }) {
+  const [left] = useState(() => heldValues<TxHeld>(hold?.key));
   const lineKind: TxKind | null = line ? (line.direction === 'in' ? 'income' : 'expense') : null;
-  const [kind, setKind] = useState<TxKind>(editing?.kind ?? lineKind ?? initial?.kind ?? 'expense');
-  const [date, setDate] = useState(editing?.date ?? line?.date ?? initial?.date ?? todayInJapan());
-  const [ownAccrual, setOwnAccrual] = useState(editing ? editing.accrualDate !== editing.date : false);
-  const [accrualDate, setAccrualDate] = useState(editing?.accrualDate ?? '');
+  const [kind, setKind] = useState<TxKind>(left?.kind ?? editing?.kind ?? lineKind ?? initial?.kind ?? 'expense');
+  const [date, setDate] = useState(left?.date ?? editing?.date ?? line?.date ?? initial?.date ?? todayInJapan());
+  const [ownAccrual, setOwnAccrual] = useState(left?.ownAccrual ?? (editing ? editing.accrualDate !== editing.date : false));
+  const [accrualDate, setAccrualDate] = useState(left?.accrualDate ?? editing?.accrualDate ?? '');
   /**
    * まだ払っていない・まだ受け取っていない (K1, 2026-12-19): a cost or an income that arose (請求書が届いた) and is paid or
    * received later. Kept as before — the day is the planned one and the 発生日 the day it arose — so the book counts it
    * as 未収・未払 until that day; paid on another day, 銀行明細 offers it on the bank's line and moves its day there.
    */
-  const [later, setLater] = useState(editing ? editing.accrualDate !== editing.date && editing.date > todayInJapan() : false);
-  const [amount, setAmount] = useState(editing ? String(editing.amountYen) : line ? String(line.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : '');
-  const [accountId, setAccountId] = useState(editing?.accountId ?? initial?.accountId ?? '');
-  const [toAccountId, setToAccountId] = useState(editing?.toAccountId ?? initial?.toAccountId ?? '');
-  const [categoryId, setCategoryId] = useState(editing?.categoryId ?? initial?.categoryId ?? '');
-  const [toCategoryId, setToCategoryId] = useState(editing?.toCategoryId ?? initial?.toCategoryId ?? '');
-  const [counterparty, setCounterparty] = useState(editing?.counterparty ?? initial?.counterparty ?? '');
-  const [memo, setMemo] = useState(editing?.memo ?? initial?.memo ?? '');
-  const [department, setDepartment] = useState(editing?.department ?? initial?.department ?? '');
-  const [reason, setReason] = useState('');
+  const [later, setLater] = useState(left?.later ?? (editing ? editing.accrualDate !== editing.date && editing.date > todayInJapan() : false));
+  const [amount, setAmount] = useState(left?.amount ?? (editing ? String(editing.amountYen) : line ? String(line.amountYen) : initial?.amountYen !== undefined ? String(initial.amountYen) : ''));
+  const [accountId, setAccountId] = useState(left?.accountId ?? editing?.accountId ?? initial?.accountId ?? '');
+  const [toAccountId, setToAccountId] = useState(left?.toAccountId ?? editing?.toAccountId ?? initial?.toAccountId ?? '');
+  const [categoryId, setCategoryId] = useState(left?.categoryId ?? editing?.categoryId ?? initial?.categoryId ?? '');
+  const [toCategoryId, setToCategoryId] = useState(left?.toCategoryId ?? editing?.toCategoryId ?? initial?.toCategoryId ?? '');
+  const [counterparty, setCounterparty] = useState(left?.counterparty ?? editing?.counterparty ?? initial?.counterparty ?? '');
+  const [memo, setMemo] = useState(left?.memo ?? editing?.memo ?? initial?.memo ?? '');
+  const [department, setDepartment] = useState(left?.department ?? editing?.department ?? initial?.department ?? '');
+  const [reason, setReason] = useState(left?.reason ?? '');
   const [pending, setPending] = useState<'open' | 'continue' | null>(null);
   const busy = pending !== null;
   const [error, setError] = useState<{ message: string; field: string | null } | null>(null);
-  const [token, setToken] = useState(newClientToken);
-  const [files, setFiles] = useState<File[]>([]);
+  const [token, setToken] = useState(() => left?.token ?? newClientToken());
+  const [files, setFiles] = useState<File[]>(left?.files ?? []);
   const takesFiles = withReceipts && !editing;
   const picks = takesFiles && filebox;
-  const [picked, setPicked] = useState<FileboxItemView | null>(null);
-  const [filled, setFilled] = useState<string[]>([]);
-  const [dateTouched, setDateTouched] = useState(false);
+  const [picked, setPicked] = useState<FileboxItemView | null>(left?.picked ?? null);
+  const [filled, setFilled] = useState<string[]>(left?.filled ?? []);
+  const [dateTouched, setDateTouched] = useState(left?.dateTouched ?? false);
   /** The fields the person chose or cleared: a 相手先 written before no longer fills them. */
-  const [touched, setTouched] = useState<ReadonlySet<Fillable>>(() => new Set());
+  const [touched, setTouched] = useState<ReadonlySet<Fillable>>(() => left?.touched ?? new Set());
   const [suggestions, setSuggestions] = useState<TxSuggestion[]>([]);
   /** What 記帳して続ける saved (said at the head of the form, which stays open). */
   const [continued, setContinued] = useState<{ text: string; error: string | null } | null>(null);
   const [showCopied, setShowCopied] = useState(copiedFrom !== undefined);
   const amountRef = useRef<HTMLInputElement>(null);
   const ids = useId();
+  const heldNow: TxHeld = { kind, date, ownAccrual, accrualDate, later, amount, accountId, toAccountId, categoryId, toCategoryId, counterparty, memo, department, reason, files, picked, filled, dateTouched, touched, token };
+  const heldYen = parseYen(amount);
+  const held = useHeldForm(hold?.key, heldNow, {
+    what: '取引',
+    label: [editing ? `${editing.number} の編集` : KINDS.find((k) => k.key === kind)?.label, counterparty.trim() || memo.trim(), heldYen === null ? '' : yen(heldYen)].filter(Boolean).join('・'),
+    context: hold?.context,
+  });
 
   // The 相手先 written before (read once; the form works without them when they cannot be read).
   useEffect(() => {
@@ -368,6 +408,7 @@ export function TxForm({
     setPicked(null);
     setFilled([]);
     setShowCopied(false);
+    held.again();
     setContinued({ text: `${saved.tx.number} を記帳しました（${yen(saved.tx.amountYen)}）。${savedWords(after)}続けて次の取引を入力できます。`, error: afterError(after, '取引') });
     amountRef.current?.focus();
   };
@@ -413,6 +454,8 @@ export function TxForm({
         : send
           ? await send(tx)
           : await api<TxDetailResponse>('POST', '/api/books/ledger/tx', { clientToken: token, tx, ...(attachFiles && attachFiles.length > 0 ? { filebox: attachFiles } : {}) });
+      // Recorded: left from here on (the files are still being sent), it is not offered to be written again.
+      held.finish();
       setToken(newClientToken());
       let after: AfterSave | undefined;
       if (takesFiles && (files.length > 0 || picked)) {
@@ -518,6 +561,7 @@ export function TxForm({
       data-testid="tx-form"
     >
       <h2>{editing ? `${editing.number} を編集` : (heading ?? '記帳する')}</h2>
+      {hold && <HeldLine form={held} disabled={busy} onReset={hold.onReset} />}
       {continued && (
         <p className="status ok" role="status" data-testid="tx-continued">
           {continued.text}
@@ -795,7 +839,15 @@ export function TxForm({
           </button>
         )}
         {onCancel && (
-          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              held.discard();
+              onCancel();
+            }}
+          >
             キャンセル
           </button>
         )}
