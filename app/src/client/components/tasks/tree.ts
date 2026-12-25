@@ -108,6 +108,20 @@ function store(key: string, value: string): void {
 }
 
 export const storeView = (view: ListView): void => store(VIEW_KEY, view);
+
+// The list opens with the person's own tasks (2026-12-26), until 自分の担当 is taken off in this browser.
+const MINE_KEY = 'iyakusai.tasks.mine';
+export function storedMine(): boolean {
+  try {
+    return localStorage.getItem(MINE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+export const storeMine = (on: boolean): void => store(MINE_KEY, on ? 'on' : 'off');
+
+/** Whether the tasks open with 自分の担当 on by themselves: not from a link (it shows what it says: a department, one task). */
+export const opensMine = (stored: boolean, linked: boolean): boolean => stored && !linked;
 export const storeFolded = (folded: ReadonlySet<string>): void => store(FOLDED_KEY, JSON.stringify([...folded]));
 
 /**

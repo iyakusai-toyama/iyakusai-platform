@@ -8,12 +8,14 @@ import {
   DECISION_SOURCE_LABELS,
   DECISION_STATUS_LABELS,
   DECISION_VENUE_LABELS,
+  decisionTaskId,
   type DecisionDetailResponse,
   type DecisionInput,
   type DecisionView,
 } from '../../../shared/decisions';
+import { TASK_STATUS_LABELS, taskNumber } from '../../../shared/tasks';
 import { DecisionForm, type DecisionFormMode, type DepartmentOption } from './DecisionForm';
-import { decisionApi, forgetDecisionMeta } from './decisionsApi';
+import { decisionApi, forgetDecisionMeta, loadDecisionTasks } from './decisionsApi';
 import { decisionHref, departmentLabel, DECISIONS_LIST_HREF, todayInJapan } from './decisionLinks';
 
 // One decision: its facts, the chain of changes it belongs to, the history of its record, and the actions the
@@ -47,6 +49,24 @@ interface Props {
   departments: DepartmentOption[];
   /** The register changed (revoked, restored, edited, changed): the list is read again. */
   onChanged?: () => void;
+}
+
+/** The tasks a decision is tied to, by number and name (the number alone while the list is read, or without one). */
+function LinkedTasks({ ids }: { ids: string[] }) {
+  const tasks = useLoader(loadDecisionTasks);
+  return (
+    <ul className="rows">
+      {ids.map(decisionTaskId).map((id) => {
+        const task = tasks.data?.find((t) => t.id === id);
+        return (
+          <li key={id} data-testid="decision-linked-task">
+            <a href={`#/tasks?task=${encodeURIComponent(id)}`}>{task ? `${taskNumber(id)} ${task.title}` : taskNumber(id)}</a>
+            {task && <span className="hint">（{TASK_STATUS_LABELS[task.status]}）</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function DecisionDetail({ id, departments, onChanged }: Props) {
@@ -179,13 +199,7 @@ export function DecisionDetail({ id, departments, onChanged }: Props) {
               {d.taskIds.length > 0 && (
                 <section className="decision-section" aria-label="関係するタスク">
                   <h3 className="section-label">関係するタスク</h3>
-                  <ul className="rows">
-                    {d.taskIds.map((t) => (
-                      <li key={t}>
-                        <a href={`#/tasks?task=${encodeURIComponent(t)}`}>{t}</a>
-                      </li>
-                    ))}
-                  </ul>
+                  <LinkedTasks ids={d.taskIds} />
                 </section>
               )}
 

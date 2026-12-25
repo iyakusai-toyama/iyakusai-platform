@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import type { DecisionDetailResponse, DecisionInput, DecisionListResponse, DecisionMetaResponse } from '../../../shared/decisions';
+import type { TaskContextResponse, TaskView } from '../../../shared/tasks';
+import { departmentsOf } from '../tasks/common';
 
 // The register's calls to the server. The meta answer (is the register on, may this person register) is read once
 // per page load and shared; any failure reads as "off", so the entry points stay hidden.
@@ -49,4 +51,17 @@ export function useDecisionMeta(): DecisionMetaResponse | null {
     };
   }, []);
   return meta;
+}
+
+/**
+ * The tasks this person sees (done ones too), to choose from and to name those a decision is tied to; null without the
+ * tasks' permission. As カレンダー reads them: every department in one request, or each of them from an older Task API.
+ */
+export async function loadDecisionTasks(signal: AbortSignal): Promise<TaskView[] | null> {
+  const context = await api<TaskContextResponse>('GET', '/api/tasks/context', undefined, signal);
+  if (!context.enabled || !context.bound) return null;
+  const departments = departmentsOf(context);
+  if (departments.length > 0 && departments.every((d) => d.parent !== undefined)) return api<TaskView[]>('GET', '/api/tasks/all', undefined, signal);
+  const lists = await Promise.all(context.memberships.map((m) => api<TaskView[]>('GET', `/api/tasks/workspaces/${encodeURIComponent(m.workspace.id)}/tasks`, undefined, signal)));
+  return [...new Map(lists.flat().map((t) => [t.id, t])).values()];
 }
