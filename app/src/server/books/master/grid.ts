@@ -1,13 +1,19 @@
 import { randomInt } from 'node:crypto';
 import { sheetDate, SheetsClient, SheetsError } from '../sheets.js';
+import { entryRequests, entrySize, isEntry, openCells, type EntrySheet } from './entry.js';
+import { allowed, blockRange, color, columnWidth, fill, format, gridRange, HAIR, headRow, highlight, INPUT, LINE, LINK, plainCells, TAB, textCell, titleRow, TOTAL, words, type Fill, type Highlight } from './look.js';
 
 // A workbook of 会計帳簿 as the app writes it (2026-12-25): each sheet's rows and how they look, and the requests that
 // put it in a spreadsheet. The whole file goes in one spreadsheets.batchUpdate, which Google applies whole or not at all:
 // a write that stops half way leaves the file as it was, never with an empty sheet.
-// - Values only. A text is sent as `stringValue`, so a 摘要 that starts with = or + stays a text; no formula is made.
-// - Each sheet is protected whole for the service account alone, and carries an invisible mark; a sheet of the same name
-//   without the mark is somebody else's and is never overwritten ('foreign_tab'). The file carries a mark of its own
-//   (whose book it holds): the file of another year is never overwritten ('other_file').
+// - A text is sent as `stringValue`, so a 摘要 that starts with = or + stays a text. Only what the app itself writes as
+//   a formula ({ f } and `fills`, in the backup) is one; the original has none.
+// - Each sheet is protected whole for the service account alone (but for the cells people write or choose in), and
+//   carries an invisible mark; a sheet of the same name without the mark is somebody else's and is never overwritten
+//   ('foreign_tab'). The file carries a mark of its own (whose book it holds): the file of another year, or of the
+//   other kind, is never overwritten ('other_file').
+// - What people wrote is never sent back or cleared: 「記帳」 is put in once (entry.ts), and the cell people choose an
+//   account in keeps its choice.
 // - A protection is changed, not added again: a sheet has one of ours. Protections people made are left alone.
 // - The time zone is set to Japan each time (a file made from an .xlsx came out in the US's).
 
@@ -16,19 +22,23 @@ export const FILE_MARK = 'iyakusai-books-file';
 export const MASTER_PROTECTION_NOTE = '医薬祭の基盤システム（会計）が書き込む帳簿です。修正は基盤の「会計」で行ってください。';
 /** Google works on a request for up to 180 seconds. */
 const WRITE_TIMEOUT_MS = 170_000;
-const FONT = 'BIZ UDPGothic';
 
 /** `written`: the time of the write, put in as it is sent (so it is not part of what is compared between two writes). */
-export type MasterCell = string | number | null | { written: true } | { link: string };
+export type MasterCell = string | number | null | { written: true } | { link: string } | { url: string; text: string } | { f: string } | { pick: true };
 
-/** signed: a difference, −1,234 in ink. open: figures and words together, a long text over the empty cell beside it. */
-export type ColumnKind = 'text' | 'yen' | 'signed' | 'day' | 'center' | 'open';
+/**
+ * signed: a difference, −1,234 in ink. sparse: an amount, nothing for 0. open: figures and words together, a long text
+ * over the empty cell beside it.
+ */
+export type ColumnKind = 'text' | 'yen' | 'sparse' | 'signed' | 'day' | 'center' | 'open';
 
 export interface MasterColumn {
   head: string;
   kind: ColumnKind;
   /** Pixels. */
   width: number;
+  /** A column the formulas work in. */
+  hidden?: boolean;
 }
 
 /** total: a sum. grand: the last sum (double line). section: a heading between rows. */
@@ -46,7 +56,13 @@ export interface MasterSheet {
   /** Small, at the right end of row 1. */
   note: string;
   columns: MasterColumn[];
+  /** Rows between the title and the column heads. */
+  lead?: MasterRow[];
   rows: MasterRow[];
+  /** Rows below `rows` that only `fills` put something in. */
+  more?: number;
+  fills?: Fill[];
+  highlights?: Highlight[];
   /** Row 2 is a row of column heads, frozen with row 1. Default true. */
   heads?: boolean;
   /** A thin line under every row. Default true. */
@@ -54,35 +70,44 @@ export interface MasterSheet {
   /** People can narrow the rows (without `foot`, the sums at the end). */
   filter?: boolean;
   foot?: number;
+  /** The colour of the tab: base (a copy of the books, the default), auto (worked out here), input (people write). */
+  tab?: keyof typeof TAB;
+  hidden?: boolean;
+  /** The one cell ({ pick: true }) people may change: a choice out of `choices`, which are in the cells `from`. */
+  pick?: { row: number; column: number; choices: string[]; from: string };
 }
 
-interface Rgb {
-  red: number;
-  green: number;
-  blue: number;
-}
-const rgb = (hex: string): Rgb => ({ red: parseInt(hex.slice(0, 2), 16) / 255, green: parseInt(hex.slice(2, 4), 16) / 255, blue: parseInt(hex.slice(4, 6), 16) / 255 });
-const color = (hex: string) => ({ rgbColor: rgb(hex) });
-const INK = '1F2328';
-const QUIET = '5A6472';
-const LINE = '8A94A3';
-const HAIR = 'D5DAE1';
-const HEAD = 'DCE3EC';
-const TOTAL = 'F1F3F6';
-const TAB = '7F8791';
-const LINK = '1F5FA8';
+/** A sheet of a workbook: written whole each time, or 「記帳」, whose entries are people's. */
+export type BookSheet = MasterSheet | EntrySheet;
 
-/** Rows above the table: the title, and the column heads. */
-const firstRowOf = (s: MasterSheet) => (s.heads === false ? 1 : 2);
+/** Rows above the table: the title, the rows under it, and the column heads. */
+const firstRowOf = (s: MasterSheet) => 1 + (s.lead?.length ?? 0) + (s.heads === false ? 0 : 1);
 
 export interface PlacedSheet {
   sheet: MasterSheet;
   sheetId: number;
 }
 
-const valueOf = (cell: MasterCell, kind: ColumnKind, writtenAt: string): Record<string, unknown> => {
+/** What is known only as the file is written. */
+export interface WriteContext {
+  writtenAt: string;
+  /** The sheets' ids by their title. */
+  ids: ReadonlyMap<string, number>;
+  /** What the cell people choose in holds, by the sheet's title. */
+  picked: ReadonlyMap<string, string>;
+}
+
+const valueOf = (cell: MasterCell, kind: ColumnKind, sheet: MasterSheet, ctx: WriteContext): Record<string, unknown> => {
   if (cell === null || cell === '') return {};
-  if (typeof cell === 'object') return { userEnteredValue: { stringValue: 'written' in cell ? writtenAt : cell.link } };
+  if (typeof cell === 'object') {
+    if ('f' in cell) return { userEnteredValue: { formulaValue: cell.f } };
+    if ('written' in cell) return textCell(ctx.writtenAt);
+    if ('link' in cell) return textCell(cell.link);
+    if ('url' in cell) return textCell(cell.text);
+    const choices = sheet.pick?.choices ?? [];
+    const has = ctx.picked.get(sheet.title);
+    return textCell(has !== undefined && choices.includes(has) ? has : (choices[0] ?? ''));
+  }
   if (typeof cell === 'number') return { userEnteredValue: { numberValue: cell } };
   const day = kind === 'day' ? sheetDate(cell) : cell;
   return { userEnteredValue: typeof day === 'number' ? { numberValue: day } : { stringValue: cell } };
@@ -95,57 +120,68 @@ const rowOf = (cells: Record<string, unknown>[]) => {
   return n === 0 ? {} : { values: cells.slice(0, n) };
 };
 
-/** The requests of one sheet: its size, its values, its look and its filter. */
-export function sheetRequests(placed: PlacedSheet, index: number, writtenAt: string, ids: ReadonlyMap<string, number>): unknown[] {
-  const { sheet, sheetId } = placed;
+const NUMBER_LOOK: Partial<Record<ColumnKind, [pattern: string, align: string]>> = {
+  yen: ['#,##0;[Red]-#,##0', 'RIGHT'],
+  sparse: ['#,##0;[Red]-#,##0;', 'RIGHT'],
+  signed: ['#,##0;-#,##0', 'RIGHT'],
+};
+
+/** The rows above the table, the last row of it, and the rows of the sheet: at least one that is not frozen, whatever the book holds. */
+const rowsOf = (sheet: MasterSheet) => {
   const first = firstRowOf(sheet);
+  const last = first + sheet.rows.length + (sheet.more ?? 0);
+  return { first, last, height: Math.max(last, first + 1) };
+};
+
+/** Where a sheet is and how large. All of a file's come before the rest: a formula reaches into the other sheets. */
+const sizeRequest = ({ sheet, sheetId }: PlacedSheet, index: number) => {
+  const { first, height } = rowsOf(sheet);
+  return {
+    updateSheetProperties: {
+      properties: { sheetId, index, hidden: sheet.hidden === true, tabColorStyle: color(TAB[sheet.tab ?? 'base']), gridProperties: { rowCount: height, columnCount: sheet.columns.length, frozenRowCount: first, hideGridlines: true } },
+      fields: 'index,hidden,tabColorStyle,gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount,gridProperties.hideGridlines',
+    },
+  };
+};
+
+/** The requests of one sheet: its values, its look and its filter. */
+function sheetRequests({ sheet, sheetId }: PlacedSheet, ctx: WriteContext): unknown[] {
+  const lead = sheet.lead ?? [];
+  const { first, last, height } = rowsOf(sheet);
   const width = sheet.columns.length;
-  const last = first + sheet.rows.length;
-  // At least one row that is not frozen, whatever the book holds.
-  const height = Math.max(last, first + 1);
-  const range = (r0: number, r1: number, c0: number, c1: number) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
-  const format = (r: ReturnType<typeof range>, userEnteredFormat: Record<string, unknown>, fields: string[]) => ({ repeatCell: { range: r, cell: { userEnteredFormat }, fields: fields.map((f) => `userEnteredFormat.${f}`).join(',') } });
-  const text = (cell: string) => ({ userEnteredValue: { stringValue: cell } });
+  const range = (r0: number, r1: number, c0: number, c1: number) => gridRange(sheetId, r0, r1, c0, c1);
+  const cellsOf = (row: MasterRow) => rowOf(sheet.columns.map((c, i) => valueOf(row.cells[i] ?? null, c.kind, sheet, ctx)));
 
   const top: Record<string, unknown>[] = sheet.columns.map(() => ({}));
-  top[0] = text(sheet.heading ?? sheet.title);
-  if (sheet.note) top[width - 1] = text(sheet.note);
-  const values = [rowOf(top)];
-  if (sheet.heads !== false) values.push(rowOf(sheet.columns.map((c) => (c.head ? text(c.head) : {}))));
-  for (const row of sheet.rows) values.push(rowOf(sheet.columns.map((c, i) => valueOf(row.cells[i] ?? null, c.kind, writtenAt))));
+  // The note is at the right end of what people see.
+  const shown = sheet.columns.filter((c) => !c.hidden).length;
+  top[0] = textCell(sheet.heading ?? sheet.title);
+  if (sheet.note) top[shown - 1] = textCell(sheet.note);
+  const values = [rowOf(top), ...lead.map(cellsOf)];
+  if (sheet.heads !== false) values.push(rowOf(sheet.columns.map((c) => (c.head ? textCell(c.head) : {}))));
+  for (const row of sheet.rows) values.push(cellsOf(row));
 
   const out: unknown[] = [
-    {
-      updateSheetProperties: {
-        properties: { sheetId, index, tabColorStyle: color(TAB), gridProperties: { rowCount: height, columnCount: width, frozenRowCount: first, hideGridlines: true } },
-        fields: 'index,tabColorStyle,gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount,gridProperties.hideGridlines',
-      },
-    },
     // Every cell of the sheet: what the rows do not cover is cleared, in the same request.
     { updateCells: { range: range(0, height, 0, width), rows: values, fields: 'userEnteredValue' } },
-    { repeatCell: { range: range(0, height, 0, width), cell: { userEnteredFormat: { textFormat: { fontFamily: FONT, fontSize: 10, foregroundColorStyle: color(INK) }, verticalAlignment: 'MIDDLE', wrapStrategy: 'WRAP' } }, fields: 'userEnteredFormat' } },
-    format(range(0, 1, 0, 1), { textFormat: { fontFamily: FONT, fontSize: 14, bold: true, foregroundColorStyle: color(INK) }, wrapStrategy: 'OVERFLOW_CELL' }, ['textFormat', 'wrapStrategy']),
+    ...(sheet.fills ?? []).map((f) => fill(sheetId, f)),
+    plainCells(range(0, height, 0, width)),
+    ...titleRow(sheetId, shown, sheet.note !== ''),
   ];
-  if (sheet.note && width > 1) {
-    out.push(format(range(0, 1, width - 1, width), { textFormat: { fontFamily: FONT, fontSize: 9, foregroundColorStyle: color(QUIET) }, horizontalAlignment: 'RIGHT', wrapStrategy: 'OVERFLOW_CELL' }, ['textFormat', 'horizontalAlignment', 'wrapStrategy']));
-  }
-  if (sheet.heads !== false) {
-    out.push(
-      format(range(1, 2, 0, width), { textFormat: { fontFamily: FONT, fontSize: 10, bold: true, foregroundColorStyle: color(INK) }, backgroundColorStyle: color(HEAD), horizontalAlignment: 'CENTER' }, ['textFormat', 'backgroundColorStyle', 'horizontalAlignment']),
-      { updateBorders: { range: range(1, 2, 0, width), top: { style: 'SOLID', colorStyle: color(LINE) }, bottom: { style: 'SOLID', colorStyle: color(LINE) } } },
-    );
-  }
   sheet.columns.forEach((c, i) => {
-    out.push({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 }, properties: { pixelSize: c.width }, fields: 'pixelSize' } });
-    if (sheet.rows.length === 0) return;
-    const cells = range(first, last, i, i + 1);
-    if (c.kind === 'yen') out.push(format(cells, { numberFormat: { type: 'NUMBER', pattern: '#,##0;[Red]-#,##0' }, horizontalAlignment: 'RIGHT' }, ['numberFormat', 'horizontalAlignment']));
-    if (c.kind === 'signed') out.push(format(cells, { numberFormat: { type: 'NUMBER', pattern: '#,##0;-#,##0' }, horizontalAlignment: 'RIGHT' }, ['numberFormat', 'horizontalAlignment']));
+    out.push(columnWidth(sheetId, i, c.width, c.hidden));
+    const from = lead.length > 0 ? 1 : first;
+    if (last <= from) return;
+    const cells = range(from, last, i, i + 1);
+    const number = NUMBER_LOOK[c.kind];
+    if (number) out.push(format(cells, { numberFormat: { type: 'NUMBER', pattern: number[0] }, horizontalAlignment: number[1] }, ['numberFormat', 'horizontalAlignment']));
     if (c.kind === 'open') out.push(format(cells, { numberFormat: { type: 'NUMBER', pattern: '#,##0;[Red]-#,##0' }, wrapStrategy: 'OVERFLOW_CELL' }, ['numberFormat', 'wrapStrategy']));
     if (c.kind === 'day') out.push(format(cells, { numberFormat: { type: 'DATE', pattern: 'yyyy/mm/dd' }, horizontalAlignment: 'CENTER' }, ['numberFormat', 'horizontalAlignment']));
     if (c.kind === 'center') out.push(format(cells, { horizontalAlignment: 'CENTER' }, ['horizontalAlignment']));
   });
-  if (sheet.rows.length > 0 && sheet.rules !== false) out.push({ updateBorders: { range: range(first, last, 0, width), innerHorizontal: { style: 'SOLID', colorStyle: color(HAIR) }, bottom: { style: 'SOLID', colorStyle: color(HAIR) } } });
+  if (lead.length > 0) out.push(format(range(1, 1 + lead.length, 0, width), { textFormat: { bold: true }, wrapStrategy: 'OVERFLOW_CELL' }, ['textFormat.bold', 'wrapStrategy']));
+  if (sheet.heads !== false) out.push(...headRow(range(first - 1, first, 0, width)));
+  if (sheet.rows.length > 0 && sheet.rules !== false) out.push({ updateBorders: { range: range(first, first + sheet.rows.length, 0, width), innerHorizontal: { style: 'SOLID', colorStyle: color(HAIR) }, bottom: { style: 'SOLID', colorStyle: color(HAIR) } } });
 
   sheet.rows.forEach((row, i) => {
     const line = range(first + i, first + i + 1, 0, width);
@@ -157,12 +193,21 @@ export function sheetRequests(placed: PlacedSheet, index: number, writtenAt: str
       );
     }
     row.cells.forEach((cell, c) => {
-      if (cell === null || typeof cell !== 'object' || !('link' in cell)) return;
-      const to = ids.get(cell.link);
-      if (to !== undefined) out.push(format(range(first + i, first + i + 1, c, c + 1), { textFormat: { fontFamily: FONT, fontSize: 10, underline: true, foregroundColorStyle: color(LINK), link: { uri: `#gid=${to}` } } }, ['textFormat']));
+      if (cell === null || typeof cell !== 'object') return;
+      const to = 'link' in cell ? ctx.ids.get(cell.link) : undefined;
+      const uri = 'url' in cell ? cell.url : to === undefined ? null : `#gid=${to}`;
+      if (uri) out.push(format(range(first + i, first + i + 1, c, c + 1), { textFormat: words(10, { underline: true, foregroundColorStyle: color(LINK), link: { uri } }) }, ['textFormat']));
     });
   });
-  if (sheet.filter && sheet.heads !== false) out.push({ setBasicFilter: { filter: { range: range(1, Math.max(height - (sheet.foot ?? 0), first), 0, width) } } });
+  if (sheet.pick) {
+    const cell = { row: sheet.pick.row, rows: 1, column: sheet.pick.column, columns: 1 };
+    out.push(
+      format(blockRange(sheetId, cell), { backgroundColorStyle: color(INPUT) }, ['backgroundColorStyle']),
+      allowed(sheetId, { ...cell, type: 'ONE_OF_RANGE', values: [sheet.pick.from], message: '一覧から選んでください' }),
+    );
+  }
+  out.push(...(sheet.highlights ?? []).map((h, i) => highlight(sheetId, h, i)));
+  if (sheet.filter && sheet.heads !== false) out.push({ setBasicFilter: { filter: { range: range(first - 1, Math.max(height - (sheet.foot ?? 0), first), 0, width) } } });
   else out.push({ clearBasicFilter: { sheetId } });
   return out;
 }
@@ -171,20 +216,31 @@ interface FileMeta {
   properties?: { timeZone?: unknown; locale?: unknown };
   developerMetadata?: { metadataKey?: unknown; metadataValue?: unknown }[];
   sheets?: {
-    properties?: { sheetId?: unknown; title?: unknown };
+    properties?: { sheetId?: unknown; title?: unknown; gridProperties?: { rowCount?: unknown } };
+    conditionalFormats?: unknown[];
     protectedRanges?: { protectedRangeId?: unknown; description?: unknown }[];
     developerMetadata?: { metadataKey?: unknown }[];
   }[];
 }
 
-const META_FIELDS = 'properties(timeZone,locale),developerMetadata(metadataKey,metadataValue),sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description),developerMetadata(metadataKey))';
+const META_FIELDS = 'properties(timeZone,locale),developerMetadata(metadataKey,metadataValue),sheets(properties(sheetId,title,gridProperties(rowCount)),conditionalFormats(ranges(sheetId)),protectedRanges(protectedRangeId,description),developerMetadata(metadataKey))';
 
 interface Existing {
   id: number;
   ours: boolean;
+  rows: number;
+  /** Rules that colour cells: taken away before ours are put in again. */
+  highlights: number;
   /** Our protections on it (one, unless something went wrong). */
   protections: number[];
 }
+
+interface Found {
+  marked: boolean;
+  sheets: ReadonlyMap<string, Existing>;
+}
+
+const quoted = (title: string) => `'${title.replaceAll("'", "''")}'`;
 
 /** Writes a workbook to a spreadsheet the service account may edit. */
 export class MasterWriter {
@@ -195,7 +251,7 @@ export class MasterWriter {
   }
 
   /** The file as it is; refused when it holds another book, or a sheet of a name we would write that is not ours. */
-  private async look(spreadsheetId: string, mark: string, titles: readonly string[]): Promise<{ marked: boolean; sheets: Map<string, Existing> }> {
+  private async look(spreadsheetId: string, mark: string, titles: readonly string[]): Promise<Found> {
     const meta = (await this.client.api(spreadsheetId, 'GET', `?fields=${encodeURIComponent(META_FIELDS)}`)) as FileMeta;
     if (!Array.isArray(meta.sheets)) throw new SheetsError('invalid');
     const marks = (meta.developerMetadata ?? []).filter((m) => m.metadataKey === FILE_MARK).map((m) => m.metadataValue);
@@ -208,6 +264,8 @@ export class MasterWriter {
       sheets.set(title, {
         id,
         ours: (s.developerMetadata ?? []).some((m) => m.metadataKey === SHEET_MARK),
+        rows: typeof s.properties?.gridProperties?.rowCount === 'number' ? s.properties.gridProperties.rowCount : 0,
+        highlights: s.conditionalFormats?.length ?? 0,
         protections: (s.protectedRanges ?? []).filter((p) => p.description === MASTER_PROTECTION_NOTE && typeof p.protectedRangeId === 'number').map((p) => p.protectedRangeId as number),
       });
     }
@@ -220,8 +278,21 @@ export class MasterWriter {
     await this.look(spreadsheetId, mark, titles);
   }
 
+  /** What the cell people choose in holds, on the sheets that have one. */
+  private async picked(spreadsheetId: string, found: Found, sheets: readonly BookSheet[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const s of sheets) {
+      if (isEntry(s) || !s.pick || !found.sheets.has(s.title)) continue;
+      const cell = `${quoted(s.title)}!${String.fromCharCode(64 + s.pick.column)}${s.pick.row}`;
+      const answer = (await this.client.api(spreadsheetId, 'GET', `/values/${encodeURIComponent(cell)}`)) as { values?: unknown[][] };
+      const value = answer.values?.[0]?.[0];
+      if (typeof value === 'string') out.set(s.title, value);
+    }
+    return out;
+  }
+
   /** The one batchUpdate that makes the file hold these sheets. */
-  requests(found: { marked: boolean; sheets: ReadonlyMap<string, Existing> }, mark: string, sheets: readonly MasterSheet[], writtenAt: string): unknown[] {
+  requests(found: Found, mark: string, sheets: readonly BookSheet[], writtenAt: string, picked: ReadonlyMap<string, string> = new Map()): unknown[] {
     const used = new Set([...found.sheets.values()].map((s) => s.id));
     const ids = new Map<string, number>();
     const make: unknown[] = [];
@@ -229,6 +300,8 @@ export class MasterWriter {
       const has = found.sheets.get(s.title);
       if (has) {
         ids.set(s.title, has.id);
+        // From the last to the first: each takes the place of the one before it.
+        make.push(...Array.from({ length: has.highlights }, () => ({ deleteConditionalFormatRule: { sheetId: has.id, index: 0 } })));
         continue;
       }
       let id: number;
@@ -241,10 +314,15 @@ export class MasterWriter {
         { createDeveloperMetadata: { developerMetadata: { metadataKey: SHEET_MARK, metadataValue: '1', visibility: 'DOCUMENT', location: { sheetId: id } } } },
       );
     }
+    const ctx: WriteContext = { writtenAt, ids, picked };
+    const existingRows = (s: EntrySheet) => found.sheets.get(s.title)?.rows ?? null;
+    const sizeOf = (sheet: BookSheet, index: number) => (isEntry(sheet) ? entrySize(sheet, ids.get(sheet.title)!, index, existingRows(sheet)) : sizeRequest({ sheet, sheetId: ids.get(sheet.title)! }, index));
+    const bodyOf = (sheet: BookSheet) => (isEntry(sheet) ? entryRequests(sheet, ids.get(sheet.title)!, existingRows(sheet)) : sheetRequests({ sheet, sheetId: ids.get(sheet.title)! }, ctx));
     const protect = sheets.flatMap((s): unknown[] => {
       const sheetId = ids.get(s.title)!;
       const [kept, ...extra] = found.sheets.get(s.title)?.protections ?? [];
-      const range = { range: { sheetId }, description: MASTER_PROTECTION_NOTE, warningOnly: false, editors: { users: [this.account] } };
+      const open = isEntry(s) ? openCells(s) : s.pick ? { row: s.pick.row, rows: 1, column: s.pick.column, columns: 1 } : null;
+      const range = { range: { sheetId }, description: MASTER_PROTECTION_NOTE, warningOnly: false, editors: { users: [this.account] }, ...(open ? { unprotectedRanges: [blockRange(sheetId, open)] } : {}) };
       return [
         ...extra.map((protectedRangeId) => ({ deleteProtectedRange: { protectedRangeId } })),
         kept === undefined ? { addProtectedRange: { protectedRange: range } } : { updateProtectedRange: { protectedRange: { ...range, protectedRangeId: kept }, fields: 'range,description,warningOnly,editors,unprotectedRanges' } },
@@ -254,13 +332,15 @@ export class MasterWriter {
       { updateSpreadsheetProperties: { properties: { timeZone: 'Asia/Tokyo', locale: 'ja_JP' }, fields: 'timeZone,locale' } },
       ...(found.marked ? [] : [{ createDeveloperMetadata: { developerMetadata: { metadataKey: FILE_MARK, metadataValue: mark, visibility: 'DOCUMENT', location: { spreadsheet: true } } } }]),
       ...make,
-      ...sheets.flatMap((sheet, index) => sheetRequests({ sheet, sheetId: ids.get(sheet.title)! }, index, writtenAt, ids)),
+      ...sheets.map(sizeOf),
+      ...sheets.flatMap(bodyOf),
       ...protect,
     ];
   }
 
-  async write(spreadsheetId: string, mark: string, sheets: readonly MasterSheet[], writtenAt: string): Promise<void> {
+  async write(spreadsheetId: string, mark: string, sheets: readonly BookSheet[], writtenAt: string): Promise<void> {
     const found = await this.look(spreadsheetId, mark, sheets.map((s) => s.title));
-    await this.client.api(spreadsheetId, 'POST', ':batchUpdate', { requests: this.requests(found, mark, sheets, writtenAt) }, WRITE_TIMEOUT_MS);
+    const picked = await this.picked(spreadsheetId, found, sheets);
+    await this.client.api(spreadsheetId, 'POST', ':batchUpdate', { requests: this.requests(found, mark, sheets, writtenAt, picked) }, WRITE_TIMEOUT_MS);
   }
 }

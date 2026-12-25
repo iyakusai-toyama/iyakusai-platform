@@ -1,9 +1,15 @@
-// 会計帳簿（原本） (2026-12-25): the book of a fiscal year written to a spreadsheet of its own on the shared drive, in
-// the form of ordinary account books, by the app alone. One file a fiscal year, from 2026 on; which file is chosen on
-// the screen (会計設定 › 外部連携), the key stays on the server (books-sheets.json, version 2). ../../docs/books-master.md.
+// 会計帳簿 (2026-12-25): the book of a fiscal year written to spreadsheets of its own on the shared drive, in the form
+// of ordinary account books: 原本, which only the app writes, and 控え, where people keep the books while the app is
+// down. One file of each a fiscal year, from 2026 on; which files is chosen on the screen (会計設定 › 外部連携), the key
+// stays on the server (books-sheets.json, version 2). ../../docs/books-master.md.
 
 /** The switch (BOOKS_FEATURES). */
 export const MASTER_FEATURE = 'books-master-sheet';
+
+/** The original is read; the backup is written in while the app is down. */
+export const MASTER_KINDS = ['original', 'backup'] as const;
+export type MasterKind = (typeof MASTER_KINDS)[number];
+export const MASTER_KIND_LABELS: Record<MasterKind, string> = { original: '原本', backup: '控え' };
 
 /** The first fiscal year with a file (earlier years are not made). */
 export const MASTER_FIRST_YEAR = 2026;
@@ -30,6 +36,7 @@ export const spreadsheetUrl = (id: string) => `https://docs.google.com/spreadshe
 export type MasterFileState = 'waiting' | 'pending' | 'ok' | 'failed';
 
 export interface MasterFileView {
+  kind: MasterKind;
   fiscalYear: number;
   url: string;
   state: MasterFileState;

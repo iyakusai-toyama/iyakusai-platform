@@ -74,7 +74,9 @@ export {
 } from './read.js';
 // The book as debit and credit (仕訳帳・総勘定元帳, 2026-12-12): made from the book each time, checked against read.ts.
 export {
+  bridgeSide,
   checkPeriod,
+  compareSides,
   doubleEntries,
   generalLedger,
   onOwnSide,

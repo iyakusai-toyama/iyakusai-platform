@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MASTER_FEATURE } from '../../src/shared/books-master.js';
+import { MASTER_FEATURE, type MasterKind } from '../../src/shared/books-master.js';
 import { setBookVersion } from '../../src/server/books/ledger/index.js';
+import { BACKUP_TITLES } from '../../src/server/books/master/backup.js';
 import { ORIGINAL_TITLES } from '../../src/server/books/master/original.js';
 import { BooksStore } from '../../src/server/books/store.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
@@ -116,7 +117,7 @@ async function people() {
   return { member: chair.cookie, viewer: viewer.cookie, editor: accountant.cookie };
 }
 const thisYear = () => new Date(ctx.clock.now + 9 * 3_600_000).getUTCFullYear();
-const put = (cookie: string, fiscalYear: number, file: string | null, expectedVersion: number) => call('PUT', FILES, cookie, { expectedVersion, fiscalYear, file });
+const put = (cookie: string, fiscalYear: number, file: string | null, expectedVersion: number, kind: MasterKind = 'original') => call('PUT', FILES, cookie, { expectedVersion, kind, fiscalYear, file });
 
 describe('会計帳簿（原本） on the production routes', () => {
   it('does not exist while its switch is off, and nothing is sent', async () => {
@@ -190,12 +191,42 @@ describe('会計帳簿（原本） on the production routes', () => {
     expect(await message(urlOf(A), year + 5)).toContain('年度');
     expect((await put(editor, year, urlOf(A), 1)).status).toBe(200);
     await call('POST', `${FILES}/sync`, editor, {});
-    expect(await message(urlOf(A), year + 1, 2)).toContain(`${year}年度の会計帳簿に使っています`);
+    expect(await message(urlOf(A), year + 1, 2)).toContain(`${year}年度の会計帳簿（原本）に使っています`);
     expect((await put(editor, year + 1, urlOf(B), 1)).status).toBe(409);
     // Taken off its year, the file still says whose book it holds.
     expect((await put(editor, year, null, 2)).json).toMatchObject({ files: [], version: 3 });
     expect(await message(urlOf(A), year + 1, 3)).toContain('使えません');
     expect(google.files.get(A)!.sheets.length).toBe(ORIGINAL_TITLES.length + 1);
+  });
+
+  it('writes the backup beside the original, each into a file of its own', async () => {
+    await build();
+    const { editor, viewer } = await people();
+    const year = thisYear();
+    expect((await put(editor, year, urlOf(A), 1)).status).toBe(200);
+    // The original's file is no backup, also before it was written.
+    const same = await put(editor, year, urlOf(A), 2, 'backup');
+    expect(same.status).toBe(422);
+    expect(same.json.message).toContain(`${year}年度の会計帳簿（原本）に使っています`);
+    const saved = await put(editor, year, urlOf(B), 2, 'backup');
+    expect(saved.json).toMatchObject({ version: 3, files: [{ kind: 'original', fiscalYear: year }, { kind: 'backup', fiscalYear: year, state: 'pending' }] });
+    const done = await call('POST', `${FILES}/sync`, editor, {});
+    expect(google.refusals).toEqual([]);
+    expect(done.json.files.map((f: { kind: string; state: string }) => [f.kind, f.state])).toEqual([['original', 'ok'], ['backup', 'ok']]);
+    expect(google.files.get(B)!.sheets.map((s) => s.title)).toEqual([...BACKUP_TITLES, 'シート1']);
+    expect((await call('GET', FILES, viewer)).json.files).toHaveLength(2);
+    // Taken off, the backup's file is not taken for an original: it says itself what it is.
+    expect((await put(editor, year, null, 3, 'backup')).json.files.map((f: { kind: string }) => f.kind)).toEqual(['original']);
+    expect((await put(editor, year + 1, urlOf(B), 4)).json.message).toContain('使えません');
+    const details = books.db.prepare("SELECT detail_json AS detail FROM history WHERE action = 'master_file_set' ORDER BY id").all() as { detail: string }[];
+    expect(details.map((d) => JSON.parse(d.detail).kind)).toEqual(['original', 'backup', 'backup']);
+  });
+
+  it('refuses a kind it does not know', async () => {
+    await build();
+    const { editor } = await people();
+    expect((await put(editor, thisYear(), urlOf(A), 1, 'copy' as MasterKind)).status).toBeGreaterThanOrEqual(400);
+    expect(google.posts).toEqual([]);
   });
 
   it('writes after a change of the books by itself', async () => {

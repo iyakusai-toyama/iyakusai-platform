@@ -1,9 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
-import type { MasterFilesView, MasterFileView } from '../../src/shared/books-master.js';
+import type { MasterFilesView, MasterFileView, MasterKind } from '../../src/shared/books-master.js';
 import { expect, loginAs, openBooksSection, openTab, test } from './fixtures.js';
 
-// 会計帳簿（原本） in 会計設定 › 外部連携 (2026-12-25) on the demo after the switch to the single-entry book (版 '2'). The demo
+// 会計帳簿（原本・控え） in 会計設定 › 外部連携 (2026-12-25) on the demo after the switch to the single-entry book (版 '2'). The demo
 // has no key for spreadsheets, so its own answer is 「サーバーの準備がまだです」; the rest is shown with an answer made here
 // that keeps what the screen sends. The book is not written, and the switch is put back as it was.
 
@@ -28,6 +28,7 @@ test.beforeEach(async ({ playwright, baseURL }) => setSwitch(playwright, baseURL
 test.afterEach(async ({ playwright, baseURL }) => setSwitch(playwright, baseURL!, false));
 
 const file = (fiscalYear: number, more: Partial<MasterFileView> = {}): MasterFileView => ({
+  kind: 'original',
   fiscalYear,
   url: `https://docs.google.com/spreadsheets/d/${ID}/edit`,
   state: 'ok',
@@ -41,20 +42,20 @@ const file = (fiscalYear: number, more: Partial<MasterFileView> = {}): MasterFil
 });
 
 /** The answers of the files' routes from here on; `sent` is what the screen sent. */
-async function answer(page: Page, start: Partial<MasterFilesView>, put?: (body: { fiscalYear: number; file: string | null }) => { status: number; json: unknown } | null) {
+async function answer(page: Page, start: Partial<MasterFilesView>, put?: (body: { kind: MasterKind; fiscalYear: number; file: string | null }) => { status: number; json: unknown } | null) {
   const view: MasterFilesView = { configured: true, ready: true, account: ACCOUNT, years: [2026, 2027], files: [], version: 1, ...start };
   const sent: unknown[] = [];
   await page.route('**/api/books/master-files**', async (route) => {
     const request = route.request();
     if (request.method() === 'GET') return route.fulfill({ json: view });
-    const body = request.postDataJSON() as { expectedVersion: number; fiscalYear: number; file: string | null };
+    const body = request.postDataJSON() as { expectedVersion: number; kind: MasterKind; fiscalYear: number; file: string | null };
     sent.push(body);
     if (request.url().endsWith('/sync')) view.files = view.files.map((f) => ({ ...f, state: 'ok', lastError: null, failingSince: null, lastOkAt: '2026-12-25T06:00:00.000Z' }));
     else {
       const other = put?.(body);
       if (other) return route.fulfill(other);
-      view.files = view.files.filter((f) => f.fiscalYear !== body.fiscalYear);
-      if (body.file) view.files = [...view.files, file(body.fiscalYear, { state: 'pending', lastOkAt: null })];
+      view.files = view.files.filter((f) => f.fiscalYear !== body.fiscalYear || f.kind !== body.kind);
+      if (body.file) view.files = [...view.files, file(body.fiscalYear, { kind: body.kind, state: 'pending', lastOkAt: null })];
       view.version += 1;
     }
     return route.fulfill({ json: view });
@@ -99,7 +100,7 @@ test('a file is chosen for a year: the steps, the address to share with, and wha
   // The newest year first.
   await expect(page.locator('[data-testid^="master-year-"]')).toHaveCount(2);
   await expect(page.locator('[data-testid^="master-year-"]').first()).toContainText('2027年度');
-  await page.getByTestId('master-edit-2026').click();
+  await page.getByTestId('master-edit-original-2026').click();
   await expect(page.getByTestId('master-account')).toHaveText(ACCOUNT);
   await page.getByRole('button', { name: 'アドレスをコピー' }).click();
   await expect(page.getByRole('button', { name: 'コピーしました' })).toBeVisible();
@@ -115,9 +116,10 @@ test('a file is chosen for a year: the steps, the address to share with, and wha
   refuse = false;
   await page.getByTestId('master-file-input').press('Enter');
   await expect(page.getByTestId('master-file-form')).toHaveCount(0);
-  await expect(page.getByTestId('master-year-2026')).toContainText('書き込み待ち');
-  await expect(page.getByTestId('master-files')).toContainText('2026年度のファイルを保存しました');
-  expect(sent.at(-1)).toEqual({ expectedVersion: 1, fiscalYear: 2026, file: `https://docs.google.com/spreadsheets/d/${ID}/edit` });
+  await expect(page.getByTestId('master-original-2026')).toContainText('書き込み待ち');
+  await expect(page.getByTestId('master-backup-2026')).toContainText('ファイル未指定');
+  await expect(page.getByTestId('master-files')).toContainText('2026年度の原本のファイルを保存しました');
+  expect(sent.at(-1)).toEqual({ expectedVersion: 1, kind: 'original', fiscalYear: 2026, file: `https://docs.google.com/spreadsheets/d/${ID}/edit` });
 });
 
 test('shows how each year went, writes now, and takes a file off its year', async ({ page }) => {
@@ -125,16 +127,36 @@ test('shows how each year went, writes now, and takes a file off its year', asyn
   await openExternal(page);
   await expect(page.getByTestId('master-year-2027')).toContainText('2027/01/01 から書き込みます');
   await expect(page.getByTestId('master-year-2026')).toContainText('書き込めませんでした');
-  await expect(page.getByTestId('master-year-2026').getByRole('link', { name: '2026年度の会計帳簿を開く' })).toHaveAttribute('href', new RegExp(ID));
+  await expect(page.getByTestId('master-year-2026').getByRole('link', { name: '2026年度の会計帳簿（原本）を開く' })).toHaveAttribute('href', new RegExp(ID));
   await shot(page, 'failed');
   await page.getByTestId('master-sync').click();
-  await expect(page.getByTestId('master-files')).toContainText('会計帳簿（原本）に書き込みました。');
-  await expect(page.getByTestId('master-year-2026')).toContainText('最新');
+  await expect(page.getByTestId('master-files')).toContainText('会計帳簿に書き込みました。');
+  await expect(page.getByTestId('master-original-2026')).toContainText('最新');
   await shot(page, 'ok');
-  await page.getByTestId('master-edit-2026').click();
+  await page.getByTestId('master-edit-original-2026').click();
   await page.getByTestId('master-file-remove').click();
   await expect(page.getByTestId('master-files')).toContainText('指定を解除しました');
-  await expect(page.getByTestId('master-year-2026')).toContainText('ファイル未指定');
+  await expect(page.getByTestId('master-original-2026')).toContainText('ファイル未指定');
+});
+
+test('the backup is a line of its own under the year: another file, and who else it is shared with', async ({ page }) => {
+  const { sent } = await answer(page, { files: [file(2026)] });
+  await openExternal(page);
+  await expect(page.getByTestId('master-original-2026')).toContainText('最新');
+  await page.getByTestId('master-edit-original-2026').click();
+  await expect(page.getByTestId('master-file-form')).not.toContainText('記帳する会計の担当者');
+  // Another line's form takes the place of the first.
+  await page.getByTestId('master-edit-backup-2026').click();
+  await expect(page.getByTestId('master-file-form')).toHaveCount(1);
+  await expect(page.getByTestId('master-backup-2026').getByTestId('master-file-form')).toContainText('記帳する会計の担当者も「編集者」として追加します');
+  await shot(page, 'backup-form');
+  await page.getByTestId('master-file-input').fill(`https://docs.google.com/spreadsheets/d/${ID}b/edit`);
+  await page.getByTestId('master-file-save').click();
+  await expect(page.getByTestId('master-files')).toContainText('2026年度の控えのファイルを保存しました');
+  expect(sent).toEqual([{ expectedVersion: 1, kind: 'backup', fiscalYear: 2026, file: `https://docs.google.com/spreadsheets/d/${ID}b/edit` }]);
+  await expect(page.getByTestId('master-backup-2026')).toContainText('書き込み待ち');
+  await expect(page.getByTestId('master-original-2026')).toContainText('最新');
+  await shot(page, 'both');
 });
 
 for (const [name, width, height, touch] of [
@@ -148,7 +170,7 @@ for (const [name, width, height, touch] of [
     test('the form fits: nothing scrolls sideways, and a finger can press every control', async ({ page }) => {
       await answer(page, { files: [file(2026, { state: 'failed', lastError: '書き込む権限がありません（合成）', failingSince: '2026-12-24T01:00:00.000Z' })] });
       await openExternal(page);
-      await page.getByTestId('master-edit-2026').click();
+      await page.getByTestId('master-edit-original-2026').click();
       await expect(page.getByTestId('master-file-form')).toBeVisible();
       await shot(page, `form-${name}`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

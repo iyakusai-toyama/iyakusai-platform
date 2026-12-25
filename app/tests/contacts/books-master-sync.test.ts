@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTx, LedgerStore } from '../../src/server/books/ledger/index.js';
-import { saveMasterFiles } from '../../src/server/books/master/files.js';
+import { masterFiles, saveMasterFiles } from '../../src/server/books/master/files.js';
+import type { BookSheet } from '../../src/server/books/master/grid.js';
+import type { WaitingInvoice } from '../../src/server/books/master/invoices.js';
 import { MasterSync, masterState, staleMasterFiles } from '../../src/server/books/master/sync.js';
 import { SheetsError, type SheetsFailure } from '../../src/server/books/sheets.js';
 import type { BooksStore } from '../../src/server/books/store.js';
@@ -12,7 +14,7 @@ import { MASTER_FEATURE } from '../../src/shared/books-master.js';
 import { seedState, T0 } from '../helpers.js';
 import { idOf, W } from './books-ledger-shapes.js';
 
-// When the files of 会計帳簿（原本） are written (2026-12-25). The writer here only notes what it is given. Synthetic data only.
+// When the files of 会計帳簿（原本・控え） are written (2026-12-25). The writer here only notes what it is given. Synthetic data only.
 
 const A = 'synthetic_spreadsheet_id_2026_a00000';
 const B = 'synthetic_spreadsheet_id_2027_b00000';
@@ -23,11 +25,15 @@ let close: () => void;
 let clock: number;
 let writes: { id: string; mark: string; at: string }[];
 let fail: SheetsFailure | null;
+/** Files that cannot be written. */
+let broken: Set<string>;
+let invoices: WaitingInvoice[];
 let held: Promise<void> | null;
+let sent: Map<string, readonly BookSheet[]>;
 let sync: MasterSync;
 
 const at = (iso: string) => (clock = Date.parse(iso));
-const files = (...list: [number, string][]) => saveMasterFiles(books, list.map(([fiscalYear, spreadsheetId]) => ({ fiscalYear, spreadsheetId, setAt: '2026-12-01T00:00:00.000Z', setBy: 'u-editor-c' })), 2);
+const files = (...list: [number, string][]) => saveMasterFiles(books, list.map(([fiscalYear, spreadsheetId]) => ({ kind: 'original' as const, fiscalYear, spreadsheetId, setAt: '2026-12-01T00:00:00.000Z', setBy: 'u-editor-c' })), 2);
 const spend = (date: string, amountYen: number) =>
   createTx(LedgerStore.of(books), { kind: 'expense', date, accrualDate: date, amountYen, accountId: idOf(books, '現金'), toAccountId: null, categoryId: idOf(books, '雑費'), toCategoryId: null, counterparty: '', memo: '合成の支出', department: '', source: 'manual', sourceRef: null }, { ...W, by: 'manual' });
 const make = (opts: { debounceMs?: number; tickMs?: number } = {}) =>
@@ -36,13 +42,16 @@ const make = (opts: { debounceMs?: number; tickMs?: number } = {}) =>
     writer: {
       account: 'books-writer@synthetic-project.iam.gserviceaccount.com',
       check: async () => undefined,
-      write: async (id, mark, _sheets, writtenAt) => {
+      write: async (id, mark, sheets, writtenAt) => {
         await held;
         if (fail) throw new SheetsError(fail);
+        if (broken.has(id)) throw new SheetsError('forbidden');
         writes.push({ id, mark, at: writtenAt });
+        sent.set(id, sheets);
       },
     },
     nameOf: () => '合成',
+    invoices: () => invoices,
     now: () => clock,
     debounceMs: opts.debounceMs ?? 3_600_000,
     tickMs: opts.tickMs,
@@ -57,6 +66,9 @@ beforeEach(async () => {
   at('2026-12-25T03:00:00.000Z');
   writes = [];
   fail = null;
+  broken = new Set();
+  invoices = [];
+  sent = new Map();
   held = null;
   sync = make();
 });
@@ -119,16 +131,16 @@ describe('会計帳簿（原本）: when it is written', () => {
     fail = 'forbidden';
     at('2026-12-26T01:00:00.000Z');
     await sync.run();
-    expect(masterState(books, 2026, A)).toMatchObject({ lastOkAt: '2026-12-25T03:00:00.000Z', lastError: 'forbidden', failingSince: '2026-12-26T01:00:00.000Z' });
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: A })).toMatchObject({ lastOkAt: '2026-12-25T03:00:00.000Z', lastError: 'forbidden', failingSince: '2026-12-26T01:00:00.000Z' });
     expect(sync.pending()).toBe(true);
     at('2026-12-26T20:00:00.000Z');
     await sync.run();
-    expect(masterState(books, 2026, A).failingSince).toBe('2026-12-26T01:00:00.000Z');
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: A }).failingSince).toBe('2026-12-26T01:00:00.000Z');
     expect(staleMasterFiles(books, clock)).toBe(0);
     expect(staleMasterFiles(books, Date.parse('2026-12-27T01:00:00.000Z'))).toBe(1);
     fail = null;
     await sync.run();
-    expect(masterState(books, 2026, A)).toMatchObject({ lastError: null, failingSince: null });
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: A })).toMatchObject({ lastError: null, failingSince: null });
     expect(staleMasterFiles(books, clock)).toBe(0);
   });
 
@@ -165,7 +177,7 @@ describe('会計帳簿（原本）: when it is written', () => {
     files([2026, B]);
     let_go();
     await running;
-    expect(masterState(books, 2026, B)).toMatchObject({ lastOkAt: null, lastError: null });
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: B })).toMatchObject({ lastOkAt: null, lastError: null });
     await sync.run();
     expect(writes.map((w) => w.id)).toEqual([A, B]);
   });
@@ -180,8 +192,8 @@ describe('会計帳簿（原本）: when it is written', () => {
     await broken.run();
     broken.close();
     expect(write).toHaveBeenCalledTimes(2);
-    expect(masterState(books, 2026, A).lastError).toBe('not_found');
-    expect(masterState(books, 2027, B).lastOkAt).not.toBeNull();
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: A }).lastError).toBe('not_found');
+    expect(masterState(books, { kind: 'original', fiscalYear: 2027, spreadsheetId: B }).lastOkAt).not.toBeNull();
   });
 
   it('writes a change at once although the retry of another file is minutes away', async () => {
@@ -220,5 +232,58 @@ describe('会計帳簿（原本）: when it is written', () => {
     at('2026-12-27T03:00:00.000Z');
     await new Promise((r) => setTimeout(r, 80));
     expect(writes).toHaveLength(2);
+  });
+});
+
+describe('会計帳簿（控え）: when it is written', () => {
+  const C = 'synthetic_spreadsheet_id_2026_c00000';
+  const both = () => {
+    const by = { setAt: '2026-12-01T00:00:00.000Z', setBy: 'u-editor-c' };
+    saveMasterFiles(books, [{ kind: 'backup', fiscalYear: 2026, spreadsheetId: C, ...by }, { kind: 'original', fiscalYear: 2026, spreadsheetId: A, ...by }], 2);
+  };
+  const backup = { kind: 'backup' as const, fiscalYear: 2026, spreadsheetId: C };
+  const linksOf = (id: string) => sent.get(id)!.flatMap((s) => ('rows' in s ? s.rows.flatMap((r) => r.cells) : [])).flatMap((c) => (c !== null && typeof c === 'object' && 'url' in c ? [c.url] : []));
+
+  it('comes after the original of its year, each with its own mark, and they lead to each other', async () => {
+    both();
+    expect(masterFiles(books).files.map((f) => f.kind)).toEqual(['original', 'backup']);
+    await sync.run();
+    expect(writes.map((w) => [w.id, w.mark])).toEqual([[A, 'original:2026'], [C, 'backup:2026']]);
+    expect(linksOf(A)).toEqual([expect.stringContaining(C)]);
+    expect(linksOf(C)).toEqual([expect.stringContaining(A)]);
+  });
+
+  it('is written although the original cannot be, and the other way round', async () => {
+    both();
+    broken = new Set([A]);
+    await sync.run();
+    expect(writes.map((w) => w.id)).toEqual([C]);
+    expect(masterState(books, backup).lastError).toBeNull();
+    expect(masterState(books, { kind: 'original', fiscalYear: 2026, spreadsheetId: A }).lastError).toBe('forbidden');
+    broken = new Set([C]);
+    await sync.run(true);
+    expect(writes.map((w) => w.id)).toEqual([C, A]);
+    expect(masterState(books, backup)).toMatchObject({ lastError: 'forbidden', lastOkAt: '2026-12-25T03:00:00.000Z' });
+    // Behind after a day: the backup alone.
+    at('2026-12-26T04:00:00.000Z');
+    expect(staleMasterFiles(books, clock)).toBe(1);
+  });
+
+  it('is written again when an invoice that waits changes, and the original is not', async () => {
+    both();
+    sync.close();
+    sync = make({ debounceMs: 0 });
+    sync.request();
+    await vi.waitFor(() => expect(writes).toHaveLength(2));
+    invoices = [{ id: 'inv-1', number: '2026-SK-001', orgName: '合成物産', memo: '', issuedOn: null, dueOn: null, amountYen: 1_000, paidYen: 0, categoryId: null }];
+    sync.request();
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    expect(writes[2]!.id).toBe(C);
+  });
+
+  it('keeps no other thing of a file than before in the books: an older image still finds its originals', () => {
+    both();
+    expect(books.setting('masterFiles', null)).toEqual([{ fiscalYear: 2026, spreadsheetId: A, setAt: '2026-12-01T00:00:00.000Z', setBy: 'u-editor-c' }]);
+    expect(books.setting('masterFilesVersion', 0)).toBe(2);
   });
 });

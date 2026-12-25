@@ -56,6 +56,9 @@ export interface DoubleEntry {
   item: Item | null;
 }
 
+/** The side of the account between a 発生 and its 決済. */
+export const bridgeSide = (choice: BridgeChoice): EntrySide => ({ key: choice.account ? choice.account.id : `bridge:${choice.role}`, account: choice.account, bridge: choice.role });
+
 const PIECE_ORDER: Record<JournalPiece, number> = { both: 0, whole: 0, accrual: 1, payment: 2, open: 3 };
 
 /**
@@ -69,7 +72,6 @@ export function doubleEntries(ledger: LedgerStore, bridges: BridgeSource): Doubl
     const account = id ? (accounts.get(id) ?? null) : null;
     return { key: account ? account.id : 'unknown', account, bridge: null };
   };
-  const between = (choice: BridgeChoice): EntrySide => ({ key: choice.account ? choice.account.id : `bridge:${choice.role}`, account: choice.account, bridge: choice.role });
   const items = new Map(ledger.items({ includeVoided: true }).map((i) => [i.id, i]));
 
   const out: { entry: DoubleEntry; group: number; ord: number }[] = [];
@@ -79,7 +81,7 @@ export function doubleEntries(ledger: LedgerStore, bridges: BridgeSource): Doubl
       const choice = needsBridge(piece) ? bridges.ofTx(tx, item) : null;
       const e = entryOf(tx, piece, choice?.account?.id ?? null, kindOf);
       if (!e) continue;
-      const side = (which: 'debit' | 'credit', id: string | null) => (choice && e.bridgeSide === which ? between(choice) : plain(id));
+      const side = (which: 'debit' | 'credit', id: string | null) => (choice && e.bridgeSide === which ? bridgeSide(choice) : plain(id));
       out.push({ entry: { key: `${tx.id}:${piece}`, date: e.date, piece, debit: side('debit', e.debitId), credit: side('credit', e.creditId), amountYen: tx.amountYen, tx, item }, group: 0, ord: tx.ord });
     }
   }
@@ -87,7 +89,7 @@ export function doubleEntries(ledger: LedgerStore, bridges: BridgeSource): Doubl
   for (const item of ledger.items()) {
     n += 1;
     if (item.openYen <= 0) continue;
-    const list = between(bridges.ofItem(item));
+    const list = bridgeSide(bridges.ofItem(item));
     const category = plain(item.categoryId);
     const receivable = item.kind === 'receivable';
     out.push({ entry: { key: `${item.id}:open`, date: item.accrualDate, piece: 'open', debit: receivable ? list : category, credit: receivable ? category : list, amountYen: item.openYen, tx: null, item }, group: 1, ord: n });
@@ -170,6 +172,14 @@ export function checkPeriod(ledger: LedgerStore, period: LedgerPeriod): void {
 }
 
 const KIND_ORDER = new Map<AccountKind, number>(ACCOUNT_KINDS.map((k, i) => [k, i]));
+
+/** The order of the ledgers: 資産 (the money accounts first), 負債, 純資産, 収入, 支出, each by its 見出し and name. */
+export const compareSides = (x: SideInfo, y: SideInfo): number =>
+  KIND_ORDER.get(x.kind)! - KIND_ORDER.get(y.kind)! ||
+  (x.role === 'money' ? 0 : 1) - (y.role === 'money' ? 0 : 1) ||
+  x.group.localeCompare(y.group, 'ja') ||
+  x.name.localeCompare(y.name, 'ja') ||
+  x.sub.localeCompare(y.sub, 'ja');
 
 /** On the side the account grows on (`+ 0`: never "minus zero"). */
 export const onOwnSide = (kind: AccountKind, debitPositive: number) => (normalSide(kind) === 'debit' ? debitPositive : -debitPositive) + 0;
@@ -272,15 +282,6 @@ export function generalLedger(ledger: LedgerStore, entries: readonly DoubleEntry
     .reduce((s, o) => s + o.amountYen, 0);
   const net = { startYen: balanceSheet(ledger, before).netYen + openingsAdded, endYen: end.netYen, surplusYen };
 
-  const accounts = [...byKey.values()]
-    .filter((a) => a.opening !== 0 || a.rows.length > 0)
-    .sort(
-      (x, y) =>
-        KIND_ORDER.get(x.info.kind)! - KIND_ORDER.get(y.info.kind)! ||
-        (x.info.role === 'money' ? 0 : 1) - (y.info.role === 'money' ? 0 : 1) ||
-        x.info.group.localeCompare(y.info.group, 'ja') ||
-        x.info.name.localeCompare(y.info.name, 'ja') ||
-        x.info.sub.localeCompare(y.info.sub, 'ja'),
-    );
+  const accounts = [...byKey.values()].filter((a) => a.opening !== 0 || a.rows.length > 0).sort((x, y) => compareSides(x.info, y.info));
   return { accounts, debitYen, creditYen, net, differences };
 }

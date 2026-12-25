@@ -1,17 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { fiscalRange } from '../../../shared/books.js';
-import { MASTER_FEATURE, MASTER_FIRST_YEAR, spreadsheetIdOf, spreadsheetUrl, type MasterFilesView, type MasterFileView } from '../../../shared/books-master.js';
+import { MASTER_FEATURE, MASTER_FIRST_YEAR, MASTER_KIND_LABELS, MASTER_KINDS, spreadsheetIdOf, spreadsheetUrl, type MasterFilesView, type MasterFileView } from '../../../shared/books-master.js';
 import { DomainError, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import { SHEETS_FAILURE_LABELS, SheetsError } from '../sheets.js';
-import { masterFiles, saveMasterFiles } from './files.js';
-import { ORIGINAL_TITLES } from './original.js';
-import { masterState, originalMark, staleMasterFiles } from './sync.js';
+import { masterFiles, saveMasterFiles, type MasterFile } from './files.js';
+import { fileMark, masterState, staleMasterFiles, TITLES } from './sync.js';
 
-// 会計帳簿（原本） on the screen (会計設定 › 外部連携, 2026-12-25): which spreadsheet a fiscal year's book is written to,
-// and how the last writes went. 会計を見る reads, 会計の確定 chooses a file and writes now. The checks, in this order:
+// 会計帳簿（原本・控え） on the screen (会計設定 › 外部連携, 2026-12-25): which spreadsheets a fiscal year's book is written
+// to, and how the last writes went. 会計を見る reads, 会計の確定 chooses a file and writes now. The checks, in this order:
 // the part's switch (404 while it is off), the permission (403). A file is looked at before it is saved, so that one
 // that is not shared with the app, or that holds something else, is said at once.
 
@@ -21,6 +20,7 @@ const WAIT_MS = 25_000;
 
 const body = z.strictObject({
   expectedVersion: z.number().int().min(1),
+  kind: z.enum(MASTER_KINDS),
   fiscalYear: z.number().int(),
   /** The spreadsheet's address or its id; null: no file for this year any more (the file itself is not touched). */
   file: z.string().max(500).nullable(),
@@ -34,7 +34,8 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
   ctx.addHistoryText((h) => {
     const { d, n } = historyDetail(h);
     if (h.action !== 'master_file_set') return null;
-    return d.removed === true ? `${n('fiscalYear')}年度の会計帳簿（原本）のファイルの指定を解除しました` : `${n('fiscalYear')}年度の会計帳簿（原本）のファイルを指定しました`;
+    const book = `${n('fiscalYear')}年度の会計帳簿（${MASTER_KIND_LABELS[d.kind === 'backup' ? 'backup' : 'original']}）`;
+    return d.removed === true ? `${book}のファイルの指定を解除しました` : `${book}のファイルを指定しました`;
   });
 
   const years = () => Array.from({ length: Math.max(ctx.thisYear() + YEARS_AHEAD - MASTER_FIRST_YEAR + 1, 1) }, (_, i) => MASTER_FIRST_YEAR + i);
@@ -47,9 +48,10 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
       account: master && ctx.can(user, 'accounting.confirm') ? master.writer.account : null,
       years: years(),
       files: files.map((f): MasterFileView => {
-        const s = masterState(store, f.fiscalYear, f.spreadsheetId);
+        const s = masterState(store, f);
         const startsOn = fiscalRange(f.fiscalYear, store.fiscalStartMonth()).from;
         return {
+          kind: f.kind,
           fiscalYear: f.fiscalYear,
           url: spreadsheetUrl(f.spreadsheetId),
           state: s.lastError ? 'failed' : ctx.today() < startsOn ? 'waiting' : s.lastOkAt === null || master?.behindAChange() ? 'pending' : 'ok',
@@ -85,19 +87,20 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const spreadsheetId = input.file === null ? null : spreadsheetIdOf(input.file);
     if (input.file !== null && spreadsheetId === null) throw new DomainError('validation', 'Google スプレッドシートの URL（https://docs.google.com/spreadsheets/d/ で始まるもの）を入力してください。', { field: 'file' });
 
-    /** The version and the other years' files: before the file is looked at, and again when it is saved. */
+    const isThis = (f: MasterFile) => f.fiscalYear === input.fiscalYear && f.kind === input.kind;
+    /** The version and the other files: before the file is looked at, and again when it is saved. */
     const others = () => {
       const { files, version } = masterFiles(store);
       if (version !== input.expectedVersion) throw new DomainError('conflict', 'ほかの人が先にファイルの指定を変えました。再読み込みしてください。');
-      const rest = files.filter((f) => f.fiscalYear !== input.fiscalYear);
+      const rest = files.filter((f) => !isThis(f));
       const taken = spreadsheetId ? rest.find((f) => f.spreadsheetId === spreadsheetId) : undefined;
-      if (taken) throw new DomainError('validation', `このスプレッドシートは ${taken.fiscalYear}年度の会計帳簿に使っています。年度ごとに別のスプレッドシートを指定してください。`, { field: 'file' });
+      if (taken) throw new DomainError('validation', `このスプレッドシートは ${taken.fiscalYear}年度の会計帳簿（${MASTER_KIND_LABELS[taken.kind]}）に使っています。年度ごと、原本と控えごとに、別のスプレッドシートを指定してください。`, { field: 'file' });
       return { files, rest };
     };
     others();
     if (spreadsheetId) {
       try {
-        await sync.writer.check(spreadsheetId, originalMark(input.fiscalYear), ORIGINAL_TITLES);
+        await sync.writer.check(spreadsheetId, fileMark(input), TITLES[input.kind]);
       } catch (err) {
         if (err instanceof SheetsError) throw new DomainError('validation', `このスプレッドシートは使えません：${SHEETS_FAILURE_LABELS[err.failure]}`, { field: 'file' });
         throw err;
@@ -105,10 +108,10 @@ export function registerMasterRoutes(app: FastifyInstance, ctx: BooksRouteContex
     }
     store.tx(() => {
       const { files, rest } = others();
-      if ((files.find((f) => f.fiscalYear === input.fiscalYear)?.spreadsheetId ?? null) === spreadsheetId) return;
+      if ((files.find(isThis)?.spreadsheetId ?? null) === spreadsheetId) return;
       const now = deps.clock();
-      saveMasterFiles(store, spreadsheetId ? [...rest, { fiscalYear: input.fiscalYear, spreadsheetId, setAt: now, setBy: user.id }] : rest, input.expectedVersion + 1);
-      store.addHistory('settings', 'master-files', user.id, now, 'master_file_set', { fiscalYear: input.fiscalYear, removed: spreadsheetId === null });
+      saveMasterFiles(store, spreadsheetId ? [...rest, { kind: input.kind, fiscalYear: input.fiscalYear, spreadsheetId, setAt: now, setBy: user.id }] : rest, input.expectedVersion + 1);
+      store.addHistory('settings', 'master-files', user.id, now, 'master_file_set', { kind: input.kind, fiscalYear: input.fiscalYear, removed: spreadsheetId === null });
     });
     sync.request();
     return view(user);

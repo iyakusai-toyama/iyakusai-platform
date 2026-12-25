@@ -23,7 +23,7 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   now: () => number;
   /** The one spreadsheet's writer, when books-sheets.json is set up for it (version 1). */
   sheets: SheetsSync | null;
-  /** The writer of 会計帳簿（原本） (master/), when books-sheets.json is for it (version 2). */
+  /** The writer of 会計帳簿（原本・控え） (master/), when books-sheets.json is for it (version 2). */
   master?: MasterSync | null;
   /** The spreadsheet's address, for the link on the settings screen (only shown to the accounting section). */
   sheetsUrl?: string | null;

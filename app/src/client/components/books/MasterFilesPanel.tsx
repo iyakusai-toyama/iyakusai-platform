@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { MasterFilesView, MasterFileState, MasterFileView } from '../../../shared/books-master';
+import { MASTER_KIND_LABELS, MASTER_KINDS, type MasterFilesView, type MasterFileState, type MasterFileView, type MasterKind } from '../../../shared/books-master';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf, type Failure } from './common';
 
-// 会計帳簿（原本） in 会計設定 › 外部連携 (2026-12-25): a line for each fiscal year — how its spreadsheet's last write went,
-// 開く, and the choice of the file. 会計を見る reads and opens, 会計の確定 chooses and writes now. The file is made and
+// 会計帳簿（原本・控え） in 会計設定 › 外部連携 (2026-12-25): for each fiscal year a line of its original and one of its
+// backup — how the spreadsheet's last write went, 開く, and the choice of the file. 会計を見る reads and opens, 会計の確定 chooses and writes now. The file is made and
 // shared by a person (the app cannot make one), so the form says those steps and has the address to share it with.
 
 const STATE_BADGE: Record<MasterFileState, { label: string; tone: string }> = {
@@ -18,12 +18,14 @@ const STATE_BADGE: Record<MasterFileState, { label: string; tone: string }> = {
 /** While a write is to come, how often the screen reads how it went. */
 const POLL_MS = 10_000;
 const FILES = '/api/books/master-files';
+/** The line that is being edited. */
+const lineOf = (kind: MasterKind, year: number) => `${kind}-${year}`;
 
 export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onChanged: () => void }) {
   const load = useCallback((signal: AbortSignal) => api<MasterFilesView>('GET', FILES, undefined, signal), []);
   const loader = useLoader(load);
   const [latest, setLatest] = useState<MasterFilesView | null>(null);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
     try {
       const next = await api<MasterFilesView>('POST', `${FILES}/sync`, {});
       setLatest(next);
-      if (next.files.every((f) => f.state === 'ok' || f.state === 'waiting')) setNotice('会計帳簿（原本）に書き込みました。');
+      if (next.files.every((f) => f.state === 'ok' || f.state === 'waiting')) setNotice('会計帳簿に書き込みました。');
       onChanged();
     } catch (err) {
       setError(failureOf(err).message);
@@ -64,7 +66,7 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
   return (
     <section className="books-report" aria-labelledby="master-files-head" data-testid="master-files">
       <div className="books-report-head">
-        <h3 id="master-files-head">会計帳簿（原本）</h3>
+        <h3 id="master-files-head">会計帳簿（原本・控え）</h3>
         {canEdit && v?.configured && v.ready && v.files.some((f) => f.state !== 'waiting') && (
           <button type="button" className="secondary" disabled={busy} onClick={() => void syncNow()} data-testid="master-sync">
             {busy ? '書き込み中…' : '今すぐ書き込む'}
@@ -72,10 +74,19 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
         )}
       </div>
       <p className="hint">
-        年度ごとのスプレッドシートに、収支計算書・貸借対照表・出納帳・仕訳帳・総勘定元帳などを書き込みます。システムが使えないときも、委員が帳簿を閲覧できるようにするためのものです。帳簿を変更すると数分以内に、変更が無い日も
-        1 日 1 回書き込みます。表は保護されるので、修正は会計の画面で行ってください。
+        年度ごとの帳簿（収支計算書・貸借対照表・出納帳・仕訳帳など）を、共有ドライブのスプレッドシート 2 つに書き込みます。帳簿を変更すると数分以内に、変更が無い日も 1 日 1 回書き込みます。
       </p>
-      <LoadStatus loader={loader} what="会計帳簿（原本）" />
+      <dl className="books-master-kinds">
+        <div>
+          <dt>原本</dt>
+          <dd>閲覧するための帳簿です。システムだけが書き込みます。</dd>
+        </div>
+        <div>
+          <dt>控え</dt>
+          <dd>システムが使えないあいだ、会計の担当者が記帳するための帳簿です。「記帳」のシートだけに書き込めます。編集者をあとから追加したときは、［今すぐ書き込む］を押してください。押すまで、その人はほかのシートも編集できます。</dd>
+        </div>
+      </dl>
+      <LoadStatus loader={loader} what="会計帳簿" />
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -91,27 +102,33 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
       {v && v.ready && (v.configured || v.files.length > 0) && (
         <ul className="books-master-list">
           {[...v.years].reverse().map((year) => (
-            <YearRow
-              key={year}
-              year={year}
-              file={v.files.find((f) => f.fiscalYear === year) ?? null}
-              view={v}
-              canEdit={canEdit && v.configured}
-              editing={editing === year}
-              onEdit={() => {
-                setNotice(null);
-                setError(null);
-                setEditing(year);
-              }}
-              onCancel={() => setEditing(null)}
-              onSaved={(next, words) => {
-                setLatest(next);
-                setEditing(null);
-                setNotice(words);
-                onChanged();
-              }}
-              onConflict={() => void api<MasterFilesView>('GET', FILES).then(setLatest, () => undefined)}
-            />
+            <li key={year} data-testid={`master-year-${year}`}>
+              <h4>{year}年度</h4>
+              {MASTER_KINDS.map((kind) => (
+                <FileRow
+                  key={kind}
+                  kind={kind}
+                  year={year}
+                  file={v.files.find((f) => f.fiscalYear === year && f.kind === kind) ?? null}
+                  view={v}
+                  canEdit={canEdit && v.configured}
+                  editing={editing === lineOf(kind, year)}
+                  onEdit={() => {
+                    setNotice(null);
+                    setError(null);
+                    setEditing(lineOf(kind, year));
+                  }}
+                  onCancel={() => setEditing(null)}
+                  onSaved={(next, words) => {
+                    setLatest(next);
+                    setEditing(null);
+                    setNotice(words);
+                    onChanged();
+                  }}
+                  onConflict={() => void api<MasterFilesView>('GET', FILES).then(setLatest, () => undefined)}
+                />
+              ))}
+            </li>
           ))}
         </ul>
       )}
@@ -120,6 +137,7 @@ export function MasterFilesPanel({ canEdit, onChanged }: { canEdit: boolean; onC
 }
 
 interface RowProps {
+  kind: MasterKind;
   year: number;
   file: MasterFileView | null;
   view: MasterFilesView;
@@ -131,24 +149,25 @@ interface RowProps {
   onConflict: () => void;
 }
 
-function YearRow({ year, file, view, canEdit, editing, onEdit, onCancel, onSaved, onConflict }: RowProps) {
+function FileRow({ kind, year, file, view, canEdit, editing, onEdit, onCancel, onSaved, onConflict }: RowProps) {
+  const label = MASTER_KIND_LABELS[kind];
   const badge = file ? STATE_BADGE[file.state] : { label: 'ファイル未指定', tone: '' };
   return (
-    <li data-testid={`master-year-${year}`}>
+    <div className="books-master-file" data-testid={`master-${kind}-${year}`}>
       <div className="books-master-row">
-        <strong>{year}年度</strong>
+        <strong>{label}</strong>
         <span className={`pay-badge ${badge.tone}`}>{badge.label}</span>
         <span className="books-master-when">
           {file?.lastOkAt ? `最後の書き込み：${fmtDate(file.lastOkAt)}` : file?.state === 'waiting' ? `${file.startsOn.replaceAll('-', '/')} から書き込みます` : file ? 'まだ書き込んでいません' : ''}
         </span>
         <span className="actions">
           {file && (
-            <a className="button secondary" href={file.url} target="_blank" rel="noopener noreferrer" aria-label={`${year}年度の会計帳簿を開く`}>
+            <a className="button secondary" href={file.url} target="_blank" rel="noopener noreferrer" aria-label={`${year}年度の会計帳簿（${label}）を開く`}>
               開く
             </a>
           )}
           {canEdit && !editing && (
-            <button type="button" className="secondary" onClick={onEdit} data-testid={`master-edit-${year}`} aria-label={file ? `${year}年度のファイルを変更` : `${year}年度のファイルを指定`}>
+            <button type="button" className="secondary" onClick={onEdit} data-testid={`master-edit-${kind}-${year}`} aria-label={`${year}年度の${label}のファイルを${file ? '変更' : '指定'}`}>
               {file ? '変更' : 'ファイルを指定'}
             </button>
           )}
@@ -160,17 +179,18 @@ function YearRow({ year, file, view, canEdit, editing, onEdit, onCancel, onSaved
           {file.failingSince && `${fmtDate(file.failingSince)} から続いています。原因が解消すると、自動で書き込みます。`}
         </p>
       )}
-      {editing && <FileForm year={year} file={file} view={view} onCancel={onCancel} onSaved={onSaved} onConflict={onConflict} />}
-    </li>
+      {editing && <FileForm kind={kind} year={year} file={file} view={view} onCancel={onCancel} onSaved={onSaved} onConflict={onConflict} />}
+    </div>
   );
 }
 
-function FileForm({ year, file, view, onCancel, onSaved, onConflict }: Omit<RowProps, 'canEdit' | 'editing' | 'onEdit'>) {
+function FileForm({ kind, year, file, view, onCancel, onSaved, onConflict }: Omit<RowProps, 'canEdit' | 'editing' | 'onEdit'>) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
-  const id = `master-file-${year}`;
+  const id = `master-file-${kind}-${year}`;
+  const book = `${year}年度の${MASTER_KIND_LABELS[kind]}`;
 
   const copy = () => {
     if (!navigator.clipboard || !view.account) return setCopied('failed');
@@ -184,8 +204,8 @@ function FileForm({ year, file, view, onCancel, onSaved, onConflict }: Omit<RowP
     setBusy(true);
     setError(null);
     try {
-      const next = await api<MasterFilesView>('PUT', FILES, { expectedVersion: view.version, fiscalYear: year, file: value });
-      onSaved(next, value === null ? `${year}年度のファイルの指定を解除しました。スプレッドシートはそのまま残ります。` : `${year}年度のファイルを保存しました。`);
+      const next = await api<MasterFilesView>('PUT', FILES, { expectedVersion: view.version, kind, fiscalYear: year, file: value });
+      onSaved(next, value === null ? `${book}のファイルの指定を解除しました。スプレッドシートはそのまま残ります。` : `${book}のファイルを保存しました。`);
     } catch (err) {
       const f = failureOf(err);
       setError(f);
@@ -203,7 +223,7 @@ function FileForm({ year, file, view, onCancel, onSaved, onConflict }: Omit<RowP
   return (
     <form className="pay-form" onSubmit={submit} noValidate data-testid="master-file-form">
       <ol className="books-master-steps">
-        <li>共有ドライブに、{year}年度用の空の Google スプレッドシートを作成します。</li>
+        <li>共有ドライブに、{book}に使う空の Google スプレッドシートを作成します。</li>
         <li>
           スプレッドシートの［共有］で、次のアドレスを「編集者」として追加します。
           <div className="books-master-account">
@@ -214,10 +234,11 @@ function FileForm({ year, file, view, onCancel, onSaved, onConflict }: Omit<RowP
           </div>
           {copied === 'failed' && <span className="hint">コピーできませんでした。アドレスを選択してコピーしてください。</span>}
         </li>
+        {kind === 'backup' && <li>同じ［共有］で、記帳する会計の担当者も「編集者」として追加します。</li>}
         <li>スプレッドシートの URL を下の欄に貼り付けて保存します。</li>
       </ol>
       <label htmlFor={id}>
-        {year}年度のスプレッドシートの URL
+        {book}のスプレッドシートの URL
         <input id={id} type="url" value={text} onChange={(e) => setText(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" autoComplete="off" aria-invalid={error?.field === 'file'} aria-describedby={error ? `${id}-error` : undefined} data-testid="master-file-input" />
       </label>
       {error && (

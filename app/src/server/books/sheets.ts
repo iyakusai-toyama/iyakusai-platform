@@ -25,7 +25,7 @@ const MAX_BODY = 2_000_000;
 export const TAB_MARK = 'iyakusai-books-tab';
 export const PROTECTION_NOTE = '医薬祭の基盤システム（会計）が書き込む表です。直すときは基盤の「会計」から。';
 
-export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'other_file' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid' | 'build';
+export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'other_file' | 'protected' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid' | 'build';
 
 export const SHEETS_FAILURE_LABELS: Record<SheetsFailure, string> = {
   credential: 'サービスアカウントの鍵で署名できませんでした（鍵のファイルを確かめてください）',
@@ -33,7 +33,8 @@ export const SHEETS_FAILURE_LABELS: Record<SheetsFailure, string> = {
   forbidden: 'スプレッドシートに書き込む権限がありません（サービスアカウントのアドレスを編集者として共有してください）',
   not_found: 'スプレッドシートが見つかりません（URL が正しいか、削除されていないかを確かめてください）',
   foreign_tab: '基盤が書くタブと同じ名前の、基盤が作っていないタブがあります（上書きしないよう止めました。そのタブの名前を変えてください）',
-  other_file: 'ほかの年度の会計帳簿を書いているファイルです（上書きしないよう止めました。年度ごとに別のスプレッドシートを使ってください）',
+  other_file: 'ほかの年度の会計帳簿か、原本・控えのうち別のほうを書いているファイルです（上書きしないよう止めました。年度ごと、原本と控えごとに別のスプレッドシートを使ってください）',
+  protected: 'システムが編集できない保護の付いたシートかセルがあります（スプレッドシートの［データ］›［シートと範囲を保護］で、システムが付けたもの以外の保護を外してください）',
   rate_limited: 'Google の回数の上限に達しました（しばらくして自動でやり直します）',
   server: 'Google 側のエラーです（しばらくして自動でやり直します）',
   network: 'Google に接続できませんでした',
@@ -74,8 +75,10 @@ export function serviceAccountAssertion(config: Pick<BooksSheetsConfig, 'clientE
   }
 }
 
-const failureOf = (status: number): SheetsFailure =>
-  status === 401 ? 'token' : status === 403 ? 'forbidden' : status === 404 ? 'not_found' : status === 429 ? 'rate_limited' : status >= 500 ? 'server' : 'invalid';
+/** Of a refusal's body only this is read: Google says a cell is protected from the account in a 400 of its own words. */
+const PROTECTED = /protected (?:cell|range|sheet)/i;
+const failureOf = (status: number, body: string): SheetsFailure =>
+  status === 400 && PROTECTED.test(body) ? 'protected' : status === 401 ? 'token' : status === 403 ? 'forbidden' : status === 404 ? 'not_found' : status === 429 ? 'rate_limited' : status >= 500 ? 'server' : 'invalid';
 
 /** A day as the spreadsheet's date number (days since 1899-12-30); anything else as it is. */
 export function sheetDate(value: Cell): Cell {
@@ -108,7 +111,7 @@ export class SheetsClient {
       throw new SheetsError(err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'timeout' : 'network');
     }
     const text = await res.text().catch(() => '');
-    if (!res.ok) throw new SheetsError(url === TOKEN_URL && res.status === 400 ? 'token' : failureOf(res.status));
+    if (!res.ok) throw new SheetsError(url === TOKEN_URL && res.status === 400 ? 'token' : failureOf(res.status, text));
     if (text.length > MAX_BODY) throw new SheetsError('invalid');
     try {
       return text ? JSON.parse(text) : {};

@@ -1,31 +1,13 @@
 import { ACCOUNT_KIND_LABELS, accountTitle, fiscalRange, yen } from '../../../shared/books.js';
 import { ITEM_KIND_LABELS, type Item, type Tx } from '../../../shared/books-ledger.js';
-import { BRIDGE_DEFAULT_NAMES, type BridgeRole } from '../../../shared/books-yayoi.js';
 import { fmtDate } from '../../../shared/fmtDate.js';
 import { CashStore } from '../cash/store.js';
-import { claimNumber, claimsStore } from '../claims/store.js';
 import { txChanges } from '../ledger-screens/change-words.js';
-import {
-  balanceSheet,
-  budgetStatus,
-  doubleEntries,
-  generalLedger,
-  LedgerStore,
-  onOwnSide,
-  openAt,
-  prepaidAt,
-  sideInfo,
-  surplus,
-  yearCheck,
-  type BridgeChoice,
-  type DoubleEntry,
-  type GeneralAccount,
-  type GeneralLedger,
-  type RevisionRow,
-} from '../ledger/index.js';
+import { balanceSheet, budgetStatus, doubleEntries, generalLedger, LedgerStore, onOwnSide, sideInfo, surplus, yearCheck, type DoubleEntry, type GeneralAccount, type GeneralLedger, type RevisionRow } from '../ledger/index.js';
 import type { BooksStore } from '../store.js';
 import { bridgeSource } from '../yayoi-ledger/bridge-source.js';
-import type { MasterColumn, MasterRow, MasterSheet } from './grid.js';
+import { bookAsOf, col, itemNumbers, leftOf, monthDay, NET_START, NOTHING, owedByAccount, owedLines, slash, sum, titleOf, wordsOfLine, type OwedLine } from './figures.js';
+import type { MasterRow, MasterSheet } from './grid.js';
 
 // 会計帳簿（原本） of a fiscal year: the single-entry book in the form of ordinary account books (2026-12-25). Nothing is
 // counted here: 出納帳, 仕訳帳, 総勘定元帳 and 合計残高試算表 are the journals of ledger/double-entry.ts, 収支計算書,
@@ -41,6 +23,8 @@ export interface OriginalOptions {
   /** Today in Japan. */
   today: string;
   nameOf: (userId: string) => string;
+  /** The year's backup, when it has a file. */
+  backupUrl?: string | null;
 }
 
 export const ORIGINAL_TITLES = ['表紙', '収支計算書', '貸借対照表', '現金出納帳', '預金出納帳', '未収・未払帳', '仕訳帳', '総勘定元帳', '合計残高試算表', '訂正・取消の記録', '勘定科目表'] as const;
@@ -60,20 +44,6 @@ const ABOUT: Record<Exclude<OriginalTitle, '表紙'>, string> = {
   勘定科目表: '使う科目と、期首の残高・予算',
 };
 
-/** The last day whose figures the book of a fiscal year has; null before its first day. */
-export function originalAsOf(fiscalYear: number, startMonth: number, today: string): string | null {
-  const { from, to } = fiscalRange(fiscalYear, startMonth);
-  return today < from ? null : today < to ? today : to;
-}
-
-const slash = (day: string) => day.replaceAll('-', '/');
-const col = (head: string, kind: MasterColumn['kind'], width: number): MasterColumn => ({ head, kind, width });
-const sum = (xs: readonly number[]) => xs.reduce((s, n) => s + n, 0);
-const NOTHING: MasterRow = { cells: ['記録はありません'] };
-
-/** The equity the year began with: the books have no account for it, so the trial balance names it. */
-const NET_START = '前期繰越正味財産';
-
 interface Mismatch {
   what: string;
   yen: number;
@@ -84,7 +54,7 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
   const { fiscalYear, today, nameOf } = opts;
   const ledger = LedgerStore.of(store);
   const { from, to } = fiscalRange(fiscalYear, ledger.startMonth());
-  const asOf = originalAsOf(fiscalYear, ledger.startMonth(), today);
+  const asOf = bookAsOf(fiscalYear, ledger.startMonth(), today);
   if (asOf === null) return null;
 
   const bridges = bridgeSource(store);
@@ -97,8 +67,7 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
     if (a !== b) wrong.push({ what, yen: a - b });
   };
 
-  const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
-  const note = `${fiscalYear}年度（${md(from)}〜${md(to)}）\u3000${slash(asOf)} までの記帳\u3000単位：円`;
+  const note = `${fiscalYear}年度（${monthDay(from)}〜${monthDay(to)}）\u3000${slash(asOf)} までの記帳\u3000単位：円`;
 
   // ---- 収支計算書
   const budget = budgetStatus(ledger, fiscalYear, { through: asOf });
@@ -141,9 +110,17 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
   balance.push({ cells: ['資産合計', sheet.assetsYen, '負債・正味財産合計', sheet.liabilitiesYen + netYen], look: 'grand' });
 
   // ---- 未収・未払帳
-  const owedRows = owedBook(ledger, { fiscalYear, from, asOf, numberOf, titleOf: (id) => titleOf(store, id) });
-  compare('未収・未払帳の未収と貸借対照表', owedRows.receivableYen, sheet.receivableYen);
-  compare('未収・未払帳の未払と貸借対照表', owedRows.payableYen, sheet.payableYen);
+  const lines = owedLines(ledger, { fiscalYear, from, asOf });
+  const owedFoot: MasterRow[] = [
+    { cells: [null, null, null, null, '未収の残高の合計', null, null, null, leftOf(lines, 'receivable')], look: 'total' },
+    { cells: [null, null, null, null, '未払の残高の合計', null, null, null, leftOf(lines, 'payable')], look: 'total' },
+  ];
+  const owedRow = (l: OwedLine): MasterRow => {
+    const w = wordsOfLine(l);
+    return { cells: [ITEM_KIND_LABELS[l.kind], l.day, 'item' in l.of ? numberOf(l.of.item) : l.of.tx.number, w.counterparty, w.memo, titleOf(store, w.categoryId), l.amountYen, l.paidYen || null, l.leftYen, l.due] };
+  };
+  compare('未収・未払帳の未収と貸借対照表', leftOf(lines, 'receivable'), sheet.receivableYen);
+  compare('未収・未払帳の未払と貸借対照表', leftOf(lines, 'payable'), sheet.payableYen);
 
   // ---- 仕訳帳
   const journal = entries.filter((e) => from <= e.date && e.date <= asOf);
@@ -174,9 +151,9 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
       title: '未収・未払帳',
       note,
       filter: true,
-      foot: owedRows.foot,
+      foot: owedFoot.length,
       columns: [col('区分', 'center', 70), col('発生日', 'day', 100), col('番号', 'text', 130), col('相手先', 'text', 180), col('摘要', 'text', 300), col('科目', 'text', 180), col('発生額', 'yen', 110), col('決済額', 'yen', 110), col('残高', 'yen', 110), col('期日', 'day', 100)],
-      rows: owedRows.rows,
+      rows: [...lines.map(owedRow), ...owedFoot],
     },
     仕訳帳: {
       title: '仕訳帳',
@@ -225,6 +202,7 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
       { cells: ['数字の範囲', `${slash(asOf)} までの記帳`] },
       { cells: ['システムが最後に書いた時刻', { written: true }] },
       { cells: ['編集', 'できません。修正は、医薬祭の基盤システムの「会計」で行います'] },
+      ...(opts.backupUrl ? [{ cells: ['システムが使えないときの記帳', { url: opts.backupUrl, text: '会計帳簿（控え）を開く' }] } satisfies MasterRow] : []),
       { cells: [] },
       { cells: [`${slash(asOf)} の数字`, '金額'], look: 'total' },
       figure('現金・預金の残高', sheet.moneyYen),
@@ -242,39 +220,6 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
     ],
   };
   return [cover, ...ORIGINAL_TITLES.filter((t) => t !== '表紙').map((t) => sheets[t as Exclude<OriginalTitle, '表紙'>])];
-}
-
-const titleOf = (store: BooksStore, id: string | null): string => {
-  const a = id ? store.account(id) : null;
-  return a ? accountTitle(a) : '（なし）';
-};
-
-/** An item's number as people know it: the claim's (TK-2026-001), the old journal's (J-000123); none otherwise. */
-function itemNumbers(store: BooksStore): (item: Pick<Item, 'owner' | 'ownerRef'>) => string {
-  const claims = new Map(claimsStore(store).allClaims().map((c) => [c.id, claimNumber(c.fiscal_year, c.seq)]));
-  return (item) => {
-    if (item.owner === 'claim') return claims.get(item.ownerRef) ?? '';
-    return /^J-\d+(?:#\d+)?$/.test(item.ownerRef) ? item.ownerRef : '';
-  };
-}
-
-/** 未収・前払 and 未払・前受 of a day, each on the account the journals put it on (balanceSheet's sums, by account). */
-function owedByAccount(ledger: LedgerStore, asOf: string, bridges: ReturnType<typeof bridgeSource>): { assets: [string, number][]; liabilities: [string, number][] } {
-  const sums = { assets: new Map<string, number>(), liabilities: new Map<string, number>() };
-  const txs = new Map(ledger.liveTxs().map((t) => [t.id, t]));
-  const items = new Map(ledger.items({ includeVoided: true }).map((i) => [i.id, i]));
-  const choiceOf = (tx: Tx) => bridges.ofTx(tx, tx.itemId ? (items.get(tx.itemId) ?? null) : null);
-  const add = (role: BridgeRole, choice: BridgeChoice, yen: number) => {
-    const asset = role === 'receivable' || role === 'prepaid';
-    // An account of the other side (an item paid before it arose sits on 未払金): named for what it is on the day.
-    const fits = choice.account && (choice.account.kind === 'asset') === asset;
-    const name = fits ? accountTitle(choice.account!) : BRIDGE_DEFAULT_NAMES[role];
-    const side = asset ? sums.assets : sums.liabilities;
-    side.set(name, (side.get(name) ?? 0) + yen);
-  };
-  for (const r of openAt(ledger, asOf)) add(r.kind === 'receivable' ? 'receivable' : 'payable', r.via === 'item' ? bridges.ofItem(items.get(r.id)!) : choiceOf(txs.get(r.id)!), r.openYen);
-  for (const r of prepaidAt(ledger, asOf)) add(r.kind, choiceOf(txs.get(r.txId)!), r.amountYen);
-  return { assets: [...sums.assets], liabilities: [...sums.liabilities] };
 }
 
 const counterOf = (r: GeneralAccount['rows'][number]) => sideInfo(r.side === 'debit' ? r.entry.credit : r.entry.debit).title;
@@ -335,56 +280,6 @@ function trialBalance(general: GeneralLedger) {
   });
   rows.push({ cells: [debitLeftYen, debitYen, '合計', creditYen, creditLeftYen], look: 'grand' });
   return { rows, debitYen, creditYen, debitLeftYen, creditLeftYen };
-}
-
-interface OwedContext {
-  fiscalYear: number;
-  from: string;
-  asOf: string;
-  numberOf: (item: Item) => string;
-  titleOf: (id: string | null) => string;
-}
-
-/**
- * 未収・未払帳: the items that arose in the year or were still open when it began, with what was paid on them by the day,
- * and the transactions that have arisen and whose money moves after the day (under their own number, while they wait).
- */
-function owedBook(ledger: LedgerStore, ctx: OwedContext): { rows: MasterRow[]; foot: number; receivableYen: number; payableYen: number } {
-  const paid = new Map<string, { before: number; by: number }>();
-  for (const t of ledger.liveTxs()) {
-    if (!t.itemId || t.date > ctx.asOf) continue;
-    const p = paid.get(t.itemId) ?? { before: 0, by: 0 };
-    p.by += t.amountYen;
-    if (t.date < ctx.from) p.before += t.amountYen;
-    paid.set(t.itemId, p);
-  }
-  const lines: { kind: 'receivable' | 'payable'; day: string; cells: MasterRow['cells']; leftYen: number }[] = [];
-  const line = (kind: 'receivable' | 'payable', day: string, number: string, of: Pick<Tx, 'counterparty' | 'memo' | 'categoryId'>, amountYen: number, paidYen: number, due: string | null) => {
-    const leftYen = amountYen - paidYen;
-    lines.push({ kind, day, leftYen, cells: [ITEM_KIND_LABELS[kind], day, number, of.counterparty, of.memo, ctx.titleOf(of.categoryId), amountYen, paidYen || null, leftYen, due] });
-  };
-  for (const i of ledger.items()) {
-    if (i.accrualDate > ctx.asOf || (i.kind !== 'receivable' && i.kind !== 'payable')) continue;
-    const p = paid.get(i.id) ?? { before: 0, by: 0 };
-    if (i.fiscalYear !== ctx.fiscalYear && p.before >= i.amountYen) continue;
-    line(i.kind, i.accrualDate, ctx.numberOf(i), i, i.amountYen, p.by, i.dueDate);
-  }
-  const txs = new Map(ledger.liveTxs().map((t) => [t.id, t]));
-  for (const r of openAt(ledger, ctx.asOf)) {
-    if (r.via !== 'tx') continue;
-    const t = txs.get(r.id)!;
-    line(t.kind === 'income' ? 'receivable' : 'payable', t.accrualDate, t.number, t, t.amountYen, 0, t.date);
-  }
-  const order = (l: (typeof lines)[number]) => (l.kind === 'receivable' ? 0 : 1);
-  lines.sort((x, y) => order(x) - order(y) || x.day.localeCompare(y.day));
-  const left = (kind: 'receivable' | 'payable') => sum(lines.filter((l) => l.kind === kind).map((l) => l.leftYen));
-  const receivableYen = left('receivable');
-  const payableYen = left('payable');
-  const foot: MasterRow[] = [
-    { cells: [null, null, null, null, '未収の残高の合計', null, null, null, receivableYen], look: 'total' },
-    { cells: [null, null, null, null, '未払の残高の合計', null, null, null, payableYen], look: 'total' },
-  ];
-  return { rows: [...lines.map((l) => ({ cells: l.cells })), ...foot], foot: foot.length, receivableYen, payableYen };
 }
 
 const ACTIONS: Record<string, string> = { updated: '訂正', recategorized: '科目の訂正', voided: '取り消し', restored: '取り消しの解除', remainder_closed: '残額の打ち切り' };
