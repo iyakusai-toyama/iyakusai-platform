@@ -87,6 +87,13 @@ export function sheetDate(value: Cell): Cell {
   return Number.isNaN(t) ? value : Math.round((t - Date.UTC(1899, 11, 30)) / 86_400_000);
 }
 
+/** The day of a spreadsheet's date number (its time of day left out); null when it is none. */
+export function dayOfSerial(value: number): string | null {
+  const at = Date.UTC(1899, 11, 30) + Math.floor(value) * 86_400_000;
+  // The years a day is written with four digits.
+  return Math.floor(value) >= 1 && at < Date.UTC(10_000, 0, 1) ? new Date(at).toISOString().slice(0, 10) : null;
+}
+
 interface SheetMeta {
   properties?: { sheetId?: unknown; title?: unknown };
   protectedRanges?: { description?: unknown }[];

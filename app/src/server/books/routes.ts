@@ -80,6 +80,7 @@ import { featureFlags, featureOn, registerFeatureRoutes } from './features.js';
 import { fileboxIngestActorName } from './filebox/ingest-config.js';
 import { attachMadeIn, canReadFileboxReceipt, fileboxRefs, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
+import { registerBackupImportRoutes } from './backup-import/routes.js';
 import { registerMasterRoutes } from './master/routes.js';
 import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
@@ -132,6 +133,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerInvoiceBookRoutes, // 版 '2' の請求管理：確定して帳簿に記帳する (ledger-screens/invoice-book-routes.ts, 2026-12-20)
   registerInvoicePrintRoutes, // 請求書の印刷と、その発行者と振込先 (invoice-print.ts, 2026-12-20)
   registerMasterRoutes, // 会計帳簿（原本）のファイルの指定と書き込み (master/, 2026-12-25)
+  registerBackupImportRoutes, // 控えの取り込み (backup-import/, 2026-12-26)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {

@@ -79,6 +79,11 @@ export class FakeGoogle {
   /** Held writes: each POST waits for it. */
   gate: Promise<void> | null = null;
   refusals: string[] = [];
+  /** Answers of the next block reads in place of the values; `atRead` runs while one is on its way. */
+  readonly failReads: (number | 'drop')[] = [];
+  atRead: (() => void | Promise<void>) | null = null;
+  /** The sheets read as a block (控えの取り込み). */
+  readonly reads: string[] = [];
   private nextProtection = 1;
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -90,6 +95,14 @@ export class FakeGoogle {
     if (!file) return answer(404);
     if (this.closed.has(id)) return answer(403);
     if ((init?.method ?? 'GET') === 'GET') {
+      const range = /\/values\/'(.+)'!A(\d+):([A-Z])\?(.*)$/.exec(decodeURIComponent(url));
+      if (range) {
+        await this.atRead?.();
+        const fail = this.failReads.shift();
+        if (fail === 'drop') throw new TypeError('fetch failed');
+        if (fail !== undefined) return answer(fail);
+      }
+      if (range) return this.rowsFrom(file, range[1]!, Number(range[2]), range[3]!.charCodeAt(0) - 64, range[4]!) ?? answer(400);
       const cell = /\/values\/'(.+)'!([A-Z])(\d+)$/.exec(decodeURIComponent(url));
       if (!cell) return answer(200, this.meta(file));
       const s = file.sheets.find((x) => x.title === cell[1]);
@@ -115,6 +128,23 @@ export class FakeGoogle {
     this.files.set(id, copy);
     return answer(200);
   }) as typeof fetch;
+
+  /** What was typed in a block of cells, as values.get gives it unformatted: no empty cells at a row's end, no empty rows at the block's. */
+  private rowsFrom(file: FakeFile, title: string, first: number, columns: number, query: string): Response | null {
+    const s = file.sheets.find((x) => x.title === title);
+    if (!s || !query.includes('valueRenderOption=UNFORMATTED_VALUE') || !query.includes('dateTimeRenderOption=SERIAL_NUMBER')) return null;
+    this.reads.push(title);
+    const values = Array.from({ length: Math.max(0, s.cells.length - first + 1) }, (_, i) => {
+      const row: (string | number)[] = Array.from({ length: columns }, (_, c) => {
+        const cell = s.cells[first - 1 + i]?.[c];
+        return cell?.stringValue ?? cell?.numberValue ?? '';
+      });
+      while (row.length > 0 && row.at(-1) === '') row.pop();
+      return row;
+    });
+    while (values.length > 0 && values.at(-1)!.length === 0) values.pop();
+    return new Response(JSON.stringify(values.length > 0 ? { values } : {}), { status: 200 });
+  }
 
   private meta(file: FakeFile) {
     return {

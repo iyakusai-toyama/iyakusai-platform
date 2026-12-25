@@ -42,6 +42,7 @@ const make = (opts: { debounceMs?: number; tickMs?: number } = {}) =>
     writer: {
       account: 'books-writer@synthetic-project.iam.gserviceaccount.com',
       check: async () => undefined,
+      entries: async () => null,
       write: async (id, mark, sheets, writtenAt) => {
         await held;
         if (fail) throw new SheetsError(fail);

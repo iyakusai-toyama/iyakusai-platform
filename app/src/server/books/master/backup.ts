@@ -37,6 +37,25 @@ export interface BackupOptions {
   invoices: readonly WaitingInvoice[];
   /** The year's original, when it has a file. */
   originalUrl: string | null;
+  /** What was done with this file's entries (控えの取り込み), by 控え番号. */
+  results?: readonly BackupResult[];
+}
+
+/** A line of 「取り込み結果」. */
+export interface BackupResult {
+  /** 控え番号 */
+  number: string;
+  /** 伝票番号, when there is one. */
+  tx: string | null;
+  at: string;
+  text: string;
+}
+
+/** What 「記帳」 can be read back with. */
+export interface BackupBook {
+  sheets: BookSheet[];
+  /** The accounts people choose from, under the names the sheet has them by. */
+  accounts: ReadonlyMap<string, AccountRow>;
 }
 
 /** 「確認」 of an entry the app has taken in: no part of the sums any more. */
@@ -137,17 +156,25 @@ export class SettleNumbers {
     return createHash('sha256').update(id).digest('hex').slice(0, 6).toUpperCase();
   }
 
+  /** The numbers a thing can have on the sheet. */
+  static forms(own: string, id: string, label: string): string[] {
+    const tail = SettleNumbers.tail(id);
+    return own === '' ? [`${label}-${tail}`] : [own, `${own}（${tail}）`];
+  }
+
   /** The same for the same thing whenever it is asked, unless its own number is another's too. */
   of(own: string, id: string, label: string): string {
-    const tail = SettleNumbers.tail(id);
-    const number = own === '' ? `${label}-${tail}` : this.taken.has(own) ? `${own}（${tail}）` : own;
+    const [plain, apart] = SettleNumbers.forms(own, id, label);
+    const number = this.taken.has(plain!) && apart ? apart : plain!;
     this.taken.add(number);
     return number;
   }
 }
 
 /** The sheets of a fiscal year's backup, or null before the year's first day. */
-export function backupSheets(store: BooksStore, opts: BackupOptions): BookSheet[] | null {
+export const backupSheets = (store: BooksStore, opts: BackupOptions): BookSheet[] | null => backupBook(store, opts)?.sheets ?? null;
+
+export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook | null {
   const { fiscalYear, today } = opts;
   const ledger = LedgerStore.of(store);
   const { from, to } = fiscalRange(fiscalYear, ledger.startMonth());
@@ -545,6 +572,7 @@ export function backupSheets(store: BooksStore, opts: BackupOptions): BookSheet[
   );
   const home: MasterSheet = { title: 'はじめに', heading: '医薬祭実行委員会　会計帳簿（控え）', note: '', tab: 'auto', heads: false, rules: false, columns: [col('', 'open', 300), ...Array.from({ length: 4 }, () => col('', 'open', 140))], rows: homeRows };
 
+  const results = opts.results ?? [];
   const sheets: BookSheet[] = [
     home,
     entrySheet({ money: `=${list('A', listLast.money)}`, choice: `=${list('C', listLast.choice)}`, number: `=${list('F', listLast.number)}`, numberWay: list('G', listLast.number), numberLeft: list('H', listLast.number), from, to }),
@@ -555,10 +583,10 @@ export function backupSheets(store: BooksStore, opts: BackupOptions): BookSheet[
     journalSheet,
     trialSheet,
     chartSheet,
-    { title: '取り込み結果', note: 'システムへの取り込みの結果', columns: [col('控え番号', 'center', 120), col('伝票番号', 'text', 160), col('取り込んだ日時', 'text', 160), col('結果', 'text', 320)], rows: [{ cells: ['まだ取り込んでいません'] }] },
+    { title: '取り込み結果', note: 'システムへの取り込みの結果', columns: [col('控え番号', 'center', 120), col('伝票番号', 'text', 160), col('取り込んだ日時', 'text', 160), col('結果', 'text', 320)], rows: results.length === 0 ? [{ cells: ['まだ取り込んでいません'] }] : results.map((r) => ({ cells: [r.number, r.tx, r.at, r.text] })) },
     listSheet,
   ];
-  return sheets;
+  return { sheets, accounts: new Map([...choices, ...moneyRows].map((r) => [r.title, store.account(r.info.key)!])) };
 }
 
 /** What waits without being owed yet: items and transactions that arise after the day, with what was paid on them by it. */

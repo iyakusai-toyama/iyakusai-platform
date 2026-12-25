@@ -16,16 +16,16 @@ import {
   type CashEntryState,
   type CashEntryView,
   type CashHeldRow,
-  type CashPerson,
   type CashScreen,
 } from '../../../shared/books-cash.js';
-import { isAdvanceAccount, isHeldAccount, isSuspenseAccount, type TxInput } from '../../../shared/books-ledger.js';
+import { isAdvanceAccount, isHeldAccount, isSuspenseAccount } from '../../../shared/books-ledger.js';
 import { DomainError, notFound, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
-import { bookMode, createTx, heldFlow, LedgerRefused, LedgerStore, moneyBalance, voidTx } from '../ledger/index.js';
+import { bookMode, heldFlow, LedgerRefused, LedgerStore, moneyBalance, voidTx } from '../ledger/index.js';
 import { requireNotSelf } from '../not-self.js';
 import type { AccountRow } from '../store.js';
-import { CashStore, newCashEntryId, type CashCountRow, type CashEntryRow } from './store.js';
+import { cashWitnesses, enterCash } from './enter.js';
+import { CashStore, type CashCountRow, type CashEntryRow } from './store.js';
 
 // 現金出納帳・金庫 (担当 B, 2026-12-04), after the switch to the single-entry book (版 '2'). The routes are under
 // /api/books/ledger/cash and check, in this order: the part's switch (404 while 'cash' is off), the permission (403),
@@ -88,7 +88,8 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     switch (h.action) {
       case 'cash_entered': {
         const what = typeof d.countId === 'string' ? '実査の差を記帳しました' : '現金の出し入れを登録しました';
-        return d.needsCheck === true ? `${what}（${amount}・確認待ち）` : `${what}（${amount}）`;
+        const from = typeof d.backup === 'string' ? `・控えの ${d.backup} から` : '';
+        return d.needsCheck === true ? `${what}（${amount}・確認待ち${from}）` : `${what}（${amount}${from}）`;
       }
       case 'cash_confirmed':
         return `立ち会った人として確認しました（${amount}）`;
@@ -122,13 +123,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     throw new DomainError('validation', message, field ? { field } : undefined);
   };
 
-  /** Who may be named as the person who watched: the members with 会計を見る (they see this section). */
-  const witnesses = (): CashPerson[] =>
-    deps.people
-      .list()
-      .filter((u) => !u.disabled && deps.discordUserIdOf(u.id) !== null && ctx.can(u, 'accounting.view'))
-      .map((u) => ({ id: u.id, name: u.displayName }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  const witnesses = () => cashWitnesses(ctx);
 
   const checkWitness = (user: User, witnessId: string | null): void => {
     if (witnessId === null) return;
@@ -331,27 +326,9 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
         const twice = cash.entryByToken(body.clientToken);
         if (twice) return twice;
         if (count) settlesCount(ledger, count, input);
-        const id = newCashEntryId();
-        const tx: TxInput = {
-          kind: input.kind,
-          date: input.date,
-          accrualDate: input.date,
-          amountYen: input.amountYen,
-          accountId: input.accountId,
-          toAccountId: input.kind === 'move' ? input.toAccountId : null,
-          categoryId: input.kind === 'move' ? null : input.categoryId,
-          toCategoryId: null,
-          counterparty: input.counterparty,
-          memo: input.memo,
-          department: input.department,
-          source: 'cash',
-          sourceRef: id,
-        };
-        const made = createTx(ledger, tx, { by: 'cash', actor: user.id, now });
-        const e = cash.insertEntry({ id, clientToken: body.clientToken, txId: made.id, date: made.date, enteredBy: user.id, enteredAt: now, witnessId: input.witnessId, needsCheck, checkYen });
-        if (count) cash.linkCountEntry(count.id, id);
-        ctx.store.addHistory('cash', id, user.id, now, 'cash_entered', { amountYen: input.amountYen, needsCheck, ...(count ? { countId: count.id } : {}) });
-        return e;
+        const { entry } = enterCash(ledger, cash, input, { clientToken: body.clientToken, checkYen, actor: user.id, now, ...(count ? { detail: { countId: count.id } } : {}) });
+        if (count) cash.linkCountEntry(count.id, entry.id);
+        return entry;
       }),
     );
     ctx.changed();

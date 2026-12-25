@@ -1,4 +1,5 @@
 import { ACCOUNT_NOTES_SCHEMA, ACCOUNT_NOTES_TABLES, ACCOUNT_NUMBERS_SCHEMA, ACCOUNT_NUMBERS_TABLES } from './accounts/schema.js';
+import { BACKUP_IMPORT_SCHEMA, BACKUP_IMPORT_TABLES } from './backup-import/schema.js';
 import { CASH_SCHEMA, CASH_TABLES } from './cash/schema.js';
 import { CLAIMS_SCHEMA } from './claims/schema.js';
 import { FILEBOX_SCHEMA, FILEBOX_TABLES } from './filebox/schema.js';
@@ -24,6 +25,7 @@ export const BOOKS_MODULE_SCHEMAS: readonly string[] = [
   ACCOUNT_NOTES_SCHEMA, // 科目の説明 (accounts/, 2026-12-11)
   ACCOUNT_NUMBERS_SCHEMA, // 口座番号 (accounts/, 2026-12-12)
   STATEMENTS_SCHEMA, // 口座：明細から記帳 (statements/, 第 2 弾・要件 C)
+  BACKUP_IMPORT_SCHEMA, // 控えの取り込み (backup-import/, 2026-12-26)
 ];
 
 /**
@@ -45,4 +47,5 @@ export const BOOKS_BACKUP_TABLES: readonly string[] = [
   ...ACCOUNT_NOTES_TABLES, // 科目の説明
   ...ACCOUNT_NUMBERS_TABLES, // 口座番号
   ...STATEMENTS_TABLES, // 口座：明細から記帳
+  ...BACKUP_IMPORT_TABLES, // 控えの取り込み
 ];

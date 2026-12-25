@@ -11,6 +11,7 @@ import { BooksStore } from '../books/store.js';
 import { registerContactRoutes, type ContactRouteDeps } from '../contacts/routes.js';
 import { ContactsStore } from '../contacts/store.js';
 import type { DemoBank } from '../demo-extras/bank.js';
+import type { MasterSync } from '../books/master/sync.js';
 import { DomainError, type User } from '../domain/types.js';
 import { registerOrganizationRoutes } from '../organizations/routes.js';
 import { OrganizationsStore } from '../organizations/store.js';
@@ -36,6 +37,8 @@ export interface DemoBooks {
    * import from the bank. Absent (SMM_DEMO_DATA=basic): no bank route exists, as before.
    */
   bank?: DemoBank | null;
+  /** The writer of 会計帳簿（原本・控え） (tests). Absent: no key is set, as in the demo. */
+  master?: MasterSync | null;
 }
 
 export interface DemoBooksDeps {
@@ -115,7 +118,7 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
   };
   const bank = books.bank ?? null;
   registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now, ...(bank ? { bank: bank.service } : {}), feeHeld: (invoiceId) => heldDepositFees(books.ledger, books.payments, invoiceId) });
-  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, refundKey: DEMO_REFUND_KEY, ...(bank ? { bank: bank.service } : {}), permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, master: books.master ?? null, refundKey: DEMO_REFUND_KEY, ...(bank ? { bank: bank.service } : {}), permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
   // The mock bank: the same routes and permissions as with bank.json (権限管理者 connect, 会計を見る see and check), and
   // its authorization page. Only when there is one, so the basic demo answers 404 and the settings part hides itself.
   if (bank) {
