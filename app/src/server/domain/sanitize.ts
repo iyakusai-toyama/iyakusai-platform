@@ -24,17 +24,26 @@ export interface SanitizedHtml {
   blockedRemoteResources: number;
 }
 
+/** Elements open at once, after which the count stops; sanitize-html stops at the same number and drops the rest. */
+const MAX_OPEN_ELEMENTS = 1000;
+
 function countResourceCarriers(html: string): number {
   let count = 0;
+  let open = 0;
   const parser = new Parser(
     {
       onopentag(name, attribs) {
+        open += 1;
+        if (open > MAX_OPEN_ELEMENTS) return parser.pause();
         const tag = name.toLowerCase();
         // Links are never followed and form actions are never submitted; neither is a resource load.
         if (tag === 'a' || tag === 'form') return;
         const hasResourceAttr = Object.keys(attribs).some((key) => RESOURCE_ATTRS.has(key.toLowerCase()));
         const styleUrl = /url\s*\(/i.test(attribs.style ?? '');
         if (hasResourceAttr || styleUrl) count += 1;
+      },
+      onclosetag() {
+        open -= 1;
       },
       ontext(text) {
         // url() or @import inside <style> blocks
@@ -45,7 +54,7 @@ function countResourceCarriers(html: string): number {
     { decodeEntities: true, lowerCaseTags: true },
   );
   parser.write(html);
-  parser.end();
+  if (open <= MAX_OPEN_ELEMENTS) parser.end();
   return count;
 }
 
@@ -95,15 +104,39 @@ export function sanitizeMailHtml(html: string, images?: ReadonlyMap<string, stri
   return { html: clean, blockedRemoteResources: countResourceCarriers(html) };
 }
 
+/** A new line after each tag that ends one on the screen. One pass: a tag that never closes ends the search. */
+function breakLines(html: string): string {
+  const tag = /<(?:br|\/p|\/div|\/li|\/tr|\/h[1-6])\b/gi;
+  let out = '';
+  let from = 0;
+  while (tag.exec(html)) {
+    const end = html.indexOf('>', tag.lastIndex);
+    if (end < 0) break;
+    out += `${html.slice(from, end + 1)}\n`;
+    from = end + 1;
+    tag.lastIndex = from;
+  }
+  return out + html.slice(from);
+}
+
+/** The line without the spaces and tabs at its end. */
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+  return line.slice(0, end);
+}
+
 /** Plain-text display path for HTML-only messages. Tags are dropped, script/style text discarded. */
 export function htmlToText(html: string): string {
-  const text = sanitizeHtml(html.replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])\b[^>]*>/gi, '$&\n'), {
+  const text = sanitizeHtml(breakLines(html), {
     allowedTags: [],
     allowedAttributes: {},
     nonTextTags: ['script', 'style', 'textarea', 'option', 'noscript', 'title', 'template', 'head'],
   });
   return decodeBasicEntities(text)
-    .replace(/[ \t]+\n/g, '\n')
+    .split('\n')
+    .map(trimLineEnd)
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

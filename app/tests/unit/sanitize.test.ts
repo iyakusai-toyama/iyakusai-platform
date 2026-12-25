@@ -43,4 +43,36 @@ describe('htmlToText', () => {
     expect(text).toContain('ここをクリック');
     expect(text).not.toMatch(/__smmXss|tracker\.example|<script/);
   });
+
+  it('starts a new line after the tags that end one, and leaves no spaces at the end of a line', () => {
+    expect(htmlToText('<p>一行目 \t</p><P class="a">二行目</P >三行目<br/>四行目<br class="b">五行目')).toBe('一行目\n二行目\n三行目\n四行目\n五行目');
+    expect(htmlToText('<ul><li>a</li><li>b</li></ul><table><tr><td>c</td></tr><tr><td>d</td></tr></table><h2>e</h2>f')).toBe('a\nb\nc\nd\ne\nf');
+    expect(htmlToText('a  b \n\n\n\nc <br')).toBe('a  b\n\nc');
+    expect(htmlToText('<brand>x</brand><pre>y</pre>')).toBe('xy');
+  });
+});
+
+describe('the time a long message takes', () => {
+  // In proportion to its length, whatever it is made of.
+  const size = 1_000_000;
+  const long = (part: string) => part.repeat(size / part.length);
+  it.each([
+    ['tags that never close', long('<br ')],
+    ['ends of tags that never close', long('</li')],
+    ['one long run of spaces', `a${long(' ')}b`],
+    ['one long run of tabs', `a${long('\t')}b`],
+    ['elements inside elements', long('<div>')],
+    ['tables inside tables', long('<table><tr><td>')],
+  ])('%s', (_name, html) => {
+    const start = performance.now();
+    htmlToText(html);
+    sanitizeMailHtml(html);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it('counts the blocked images as before up to a depth no real mail has', () => {
+    const nested = (depth: number) => `${'<div>'.repeat(depth)}<img src="https://tracker.example/a.png">${'</div>'.repeat(depth)}`;
+    expect(sanitizeMailHtml(nested(900)).blockedRemoteResources).toBe(1);
+    expect(sanitizeMailHtml(`${nested(900)}${nested(900)}`).blockedRemoteResources).toBe(2);
+  });
 });
