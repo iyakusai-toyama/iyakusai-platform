@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { yen } from '../../../../shared/books';
 import { differenceText, diffWords, reconcileParts, signedYen, STATEMENT_RECONCILE_STATE_LABELS, type StatementReconcileResponse, type StatementReconcileRun, type StatementReconcileState } from '../../../../shared/books-statements';
+import { md, missingWords, reconcileLead, type NotInBooks } from './reconcileWords';
 
 // 残高照合 (A-4a, 2026-12-12; 要件 v5 C): at the top of a bank account's statement, one line saying whether the
 // statement's balance and the book's agree day by day, and, opened, the days that differ — consecutive days of the same
@@ -10,41 +11,17 @@ import { differenceText, diffWords, reconcileParts, signedYen, STATEMENT_RECONCI
 // What it compares and what to do next (2026-12-13, 委員長「何と何を照合するのか、ユーザーが何をするのかが分からない」):
 // one line under the heading says the two balances it compares; the summary ends with the next step for its state.
 // The difference is said with the books as the subject (diffWords, 2026-12-20), as on 口座's bar.
+// Its words took 214px above the lines, and the first line was under the end of a laptop's window (2026-12-26): one line
+// says the state and what to do (reconcileWords.ts), the rest opens with 説明を見る.
 
 const BADGE: Record<StatementReconcileState, string> = { ok: 'paid', explained: 'partial', unexplained: 'short', unknown: '' };
 const REASONS = { no_balance: '明細に残高が無い日', order: 'その日の行の並びが残高とつながらない日' } as const;
-const md = (day: string) => day.slice(5).replace('-', '/');
 
 /** A row's days in words: 2026-08-12, or 2026-08-12〜08-14（3 日）. */
 const daysText = (r: StatementReconcileRun) => (r.days > 1 ? `${r.from}〜${r.to.slice(r.from.slice(0, 4) === r.to.slice(0, 4) ? 5 : 0)}（${r.days} 日）` : r.from);
 
 /** The rows of 残高照合's list: the days that differ or cannot be compared, newest first. */
 export const reconcileRows = (data: StatementReconcileResponse) => data.runs.filter((r) => r.state !== 'ok').reverse();
-
-/** The 未処理 lines up to the last day compared whose money the books lack (statementActions.ts linesNotInBooks). */
-export interface NotInBooks {
-  count: number;
-  inCount: number;
-  inYen: number;
-  outCount: number;
-  outYen: number;
-  unsure: number;
-}
-
-/** 入金 2 行 12,000円・出金 1 行 440円: the way of the money said in words (not by a sign). */
-export const notInBooksWords = (m: NotInBooks) =>
-  [m.inCount > 0 ? `入金 ${m.inCount} 行 ${yen(m.inYen)}` : '', m.outCount > 0 ? `出金 ${m.outCount} 行 ${yen(m.outYen)}` : ''].filter(Boolean).join('・');
-
-/**
- * The difference said by its cause (N2): the lines the books lack, and what the difference becomes once they are in
- * the books (the statement − the book, less their money in − out). Only when that leaves nothing are they called the
- * cause; else the rest is said to be elsewhere (明細と結び付いていない帳簿の取引, 説明のつかない差).
- */
-export function missingWords(day: string, diffYen: number, m: NotInBooks): string {
-  const after = diffYen - (m.inYen - m.outYen);
-  if (after === 0) return `${day} は${diffWords(diffYen)}。この差は、帳簿に入っていない明細の行 ${m.count} 行（${notInBooksWords(m)}）のぶんです。この行を帳簿の記録と結び付けるか登録すると、差はなくなります。`;
-  return `帳簿に入っていない明細の行が、${day} までにあと ${m.count} 行あります（${notInBooksWords(m)}）。この行を帳簿の記録と結び付けるか登録すると、${day} の差は「${diffWords(after)}」になります（残りは、帳簿に入れない明細・明細と結び付いていない帳簿の取引・説明のつかない差のどれかです）。`;
-}
 
 export function StatementsReconcile({
   data,
@@ -63,6 +40,7 @@ export function StatementsReconcile({
   onShowNotInBooks?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
   const rows = reconcileRows(data);
   const c = data.counts;
   const compared = c.ok + c.explained + c.unexplained;
@@ -71,20 +49,17 @@ export function StatementsReconcile({
   // The last day's difference in the card's words, unless the lines the books lack say it already (missingWords).
   const lastWords = last && last.diffYen !== 0 && !(missing && last.diffYen === missing.inYen - missing.outYen) ? `${md(last.date)} は${diffWords(last.diffYen)}。` : '';
 
-  // The summary, and what to do next (none when every day agrees).
-  let summary: { cls: string; text: string; next?: string } | null = null;
-  if (!data.from) {
-    if (data.beforeBook > 0) summary = { cls: 'info', text: '明細の日付が帳簿の始まり（期首の前の日）より前なので、帳簿の残高と照らせません。' };
-  } else if (compared === 0) summary = { cls: 'info', text: '明細に残高が無いため、帳簿の残高と照らせません。', next: '残高のある明細を取り込むと、日ごとに比べられます。' };
-  else if (c.unexplained > 0)
-    summary = {
-      cls: 'warning',
+  const lead = reconcileLead(data, missing);
+  if (!lead) return null;
+  // What 説明を見る opens: how many days were compared, the parts of the difference, and the next step in full.
+  let more: { text: string; next?: string } | null = null;
+  if (c.unexplained > 0)
+    more = {
       text: `照らした ${compared} 日のうち、説明のつかない差のある日が ${c.unexplained} 日あります。${last ? `${md(last.date)} は${diffWords(last.diffYen)}。内訳：${reconcileParts(last).join('・')}。` : ''}`,
       next: '「差のある日を見る」で「説明のつかない差」のいちばん古い日を開き、その日の明細と帳簿（出納帳）を見比べて、帳簿の入れ忘れや金額の違いを探してください。',
     };
   else if (c.explained > 0)
-    summary = {
-      cls: 'info',
+    more = {
       text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。${lastWords}どれも、未処理・帳簿に入れない明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
       next: missing
         ? '「その行だけを表示」で行を出し、帳簿の記録と結び付けるか登録してください。帳簿に入れないお金（利息の端数など）なら「帳簿に入れない」にします。'
@@ -92,8 +67,6 @@ export function StatementsReconcile({
           ? '下の「未処理」の行を片付けると（帳簿の記録と結び付ける・登録する）、この差は小さくなります。'
           : undefined,
     };
-  else summary = { cls: 'ok', text: `照らした ${compared} 日（${data.from}〜${data.to}）は、毎日、明細の残高と帳簿の残高が一致しています。` };
-  if (!summary) return null;
   const notes = [c.unknown > 0 ? `比べられない日が ${c.unknown} 日あります（明細に残高が無い、またはその日の行の並びが残高とつながらない）。` : '', data.beforeBook > 0 && data.from ? `帳簿の始まりより前の明細 ${data.beforeBook} 日は照らしていません。` : ''].filter(Boolean);
 
   return (
@@ -111,29 +84,37 @@ export function StatementsReconcile({
           </button>
         )}
       </div>
-      <p className={`status ${summary.cls}`} data-testid="stmt-rec-summary">
-        {summary.text}
-        {missing && last && (
-          <span className="stmt-rec-cause" data-testid="stmt-rec-missing">
-            <span>
+      <div className={`status ${lead.cls} stmt-rec-line`}>
+        <p data-testid="stmt-rec-summary">{lead.text}</p>
+        {missing && onShowNotInBooks && (
+          <button type="button" className="secondary" aria-pressed={showingNotInBooks} onClick={onShowNotInBooks} data-testid="stmt-rec-show-missing">
+            {showingNotInBooks ? 'すべての行を表示' : `その ${missing.count} 行だけを表示`}
+          </button>
+        )}
+        {(more || notes.length > 0) && (
+          <button type="button" className="link-button" aria-expanded={full} aria-controls="stmt-rec-more" onClick={() => setFull((f) => !f)} data-testid="stmt-rec-more-toggle">
+            {full ? '説明を閉じる' : '説明を見る'}
+          </button>
+        )}
+      </div>
+      {full && (more || notes.length > 0) && (
+        <div className="stmt-rec-more" id="stmt-rec-more" data-testid="stmt-rec-more">
+          {more && <p>{more.text}</p>}
+          {missing && last && (
+            <p data-testid="stmt-rec-missing">
               {missingWords(md(last.date), last.diffYen, missing)}
               {missing.unsure > 0 ? `うち ${missing.unsure} 行は、候補をまだ調べていない行です。` : ''}
-            </span>
-            {onShowNotInBooks && (
-              <button type="button" className="secondary" aria-pressed={showingNotInBooks} onClick={onShowNotInBooks} data-testid="stmt-rec-show-missing">
-                {showingNotInBooks ? 'すべての行を表示' : `その ${missing.count} 行だけを表示`}
-              </button>
-            )}
-          </span>
-        )}
-        {summary.next && (
-          <span className="stmt-rec-next" data-testid="stmt-rec-next">
-            <strong>次に：</strong>
-            {summary.next}
-          </span>
-        )}
-      </p>
-      {notes.length > 0 && <p className="hint">{notes.join('')}</p>}
+            </p>
+          )}
+          {more?.next && (
+            <p data-testid="stmt-rec-next">
+              <strong>次に：</strong>
+              {more.next}
+            </p>
+          )}
+          {notes.length > 0 && <p>{notes.join('')}</p>}
+        </div>
+      )}
       {open && rows.length > 0 && (
         <div className="stmt-rec-scroll" id="stmt-rec-list">
           <table className="books-table stmt-rec-table" data-testid="stmt-rec-table">

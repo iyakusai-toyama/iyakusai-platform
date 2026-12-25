@@ -37,7 +37,8 @@ import {
 import { countsByState, inLinesView, lastImportOf, monthsOfLines, type LinesView } from './linesView';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
-import { notInBooksWords, reconcileDayText, StatementsReconcile } from './StatementsReconcile';
+import { notInBooksWords } from './reconcileWords';
+import { reconcileDayText, StatementsReconcile } from './StatementsReconcile';
 import './statements.css';
 
 // 口座 › a bank account's statement (A-3, 2026-12-12, 見直し_v1 §5.3 (a)・docs/ui-guidelines.md §11): the lines by

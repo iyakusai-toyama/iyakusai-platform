@@ -89,11 +89,10 @@
 .stmt-rec { margin: 12px 0; display: grid; gap: 6px; min-width: 0; }
 .stmt-rec-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
 .stmt-rec-head h4 { margin: 0; font-size: 15px; }
-.stmt-rec-head button { min-height: 44px; }
+.stmt-rec-head button { min-height: 36px; }
 .stmt-rec .status, .stmt-rec .hint { margin: 0; }
-/* What 残高照合 compares, under its name, and the summary's next step on a line of its own (2026-12-13). */
+/* What 残高照合 compares, under its name (2026-12-13). */
 .stmt-rec-what { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
-.stmt-rec-next { display: block; margin-top: 4px; }
 .stmt-rec-scroll { max-height: 26rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .books-table.stmt-rec-table { max-width: none; margin: 0; }
 .stmt-rec-table td { vertical-align: top; }
@@ -169,11 +168,18 @@
 @media (max-width: 900px) {
   .stmt-pane-close { display: none; }
 }
-/* N2: 残高照合's difference said by its cause, with the press that shows those lines. */
-.stmt-rec-cause { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 4px; }
-.stmt-rec-cause button { min-height: 36px; }
+/* 残高照合 in one line (2026-12-26): how the balances stand and what to do, the press that shows the lines the books
+   lack (N2), and 説明を見る with the rest under it. */
+.stmt-rec-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.stmt-rec-line p { margin: 0; flex: 1 1 22rem; overflow-wrap: anywhere; }
+.stmt-rec-line button { min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
+.stmt-rec-more { display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 14px; }
+.stmt-rec-more p { margin: 0; overflow-wrap: anywhere; }
 @media (pointer: coarse) {
-  .stmt-row-act button, .stmt-pane-close, .stmt-rec-cause button { min-height: 44px; }
+  .stmt-row-act button, .stmt-pane-close { min-height: 44px; }
+}
+@media (max-width: 900px), (pointer: coarse) {
+  .stmt-rec-head button, .stmt-rec-line button { min-height: 44px; }
 }
 /* N11: a check with its explanation under it (支払手数料として記帳する). */
 .stmt-check-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; font-weight: 700; }
@@ -194,7 +200,11 @@
 .stmt-filter { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-end; margin: 0 auto 4px 0; }
 /* The label beside its select, so the row of the tabs stays one select high. */
 .stmt-filter .books-inline-field { display: inline-flex; align-items: center; gap: 8px; }
-.stmt-filter select { min-height: 44px; max-width: 22rem; }
+/* 15rem (2026-12-26): at 1280px the tabs, this and 明細を取り込む stay in one row. */
+.stmt-filter select { min-height: 36px; max-width: 15rem; }
+@media (max-width: 900px), (pointer: coarse) {
+  .stmt-filter select { min-height: 44px; }
+}
 .stmt-filter-note { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0 6px; }
 .stmt-filter-note p { margin: 0; flex: 1 1 24rem; font-size: 13px; overflow-wrap: anywhere; }
 .stmt-filter-note button { min-height: 44px; }
