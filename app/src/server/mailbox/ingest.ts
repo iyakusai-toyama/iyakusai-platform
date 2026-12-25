@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { verifyBytesSignature } from '../tasks/signing.js';
 import type { CommitteeAddresses } from './addresses.js';
 import type { MailboxConfig, MailboxDefinition } from './config.js';
@@ -25,6 +25,10 @@ import type { MailboxStore, MailSource } from './store.js';
 export const INGEST_PATH = '/v1/mail/ingest';
 const CLIENT = 'mail-collector';
 const MAX_SKEW_MS = 5 * 60_000;
+/** Messages being received at the same time; the collector sends one at a time and comes again after a 503. */
+const MAX_RECEIVING = 4;
+/** How long one message may take to arrive. */
+const RECEIVE_MS = 60_000;
 
 export function routeMailboxes(addresses: CommitteeAddresses, config: MailboxConfig, source: MailSource, p: ParsedMail): MailboxDefinition[] {
   const named = [p.from.address, ...p.to.map((a) => a.address), ...p.cc.map((a) => a.address)];
@@ -43,6 +47,43 @@ export interface IngestRuntime {
   config: MailboxConfig;
   addresses: CommitteeAddresses;
   now?: () => number;
+  /** Tests give a shorter one. */
+  receiveMs?: number;
+}
+
+const ALLOWED_HEADERS = ['x-svc-client', 'x-svc-timestamp', 'x-svc-nonce', 'x-svc-actor', 'x-svc-signature'];
+
+interface IngestHead {
+  source: MailSource;
+  providerId: string;
+  receivedAt: string;
+  client: string;
+  timestamp: string;
+  nonce: string;
+  signature: string;
+}
+
+/** What can be checked before the body is read (its signature is over the body), or null when the request is refused. */
+function headOf(request: FastifyRequest, now: number): IngestHead | null {
+  const query = /^\/v1\/mail\/ingest\?source=(collector|backfill)&id=([A-Za-z0-9_-]{1,64})&at=(\d{13})$/.exec(request.url);
+  if (request.headers.origin !== undefined || !query) return null;
+  const raw = request.raw.rawHeaders;
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 2) {
+    const k = raw[i]!.toLowerCase();
+    if (!k.startsWith('x-svc-')) continue;
+    if (seen.has(k) || !ALLOWED_HEADERS.includes(k)) return null;
+    seen.add(k);
+  }
+  const header = (name: string) => (typeof request.headers[name] === 'string' ? (request.headers[name] as string) : null);
+  const client = header('x-svc-client');
+  const timestamp = header('x-svc-timestamp');
+  const nonce = header('x-svc-nonce');
+  const signature = header('x-svc-signature');
+  if (client !== CLIENT || (header('x-svc-actor') ?? '') !== '') return null;
+  if (!timestamp || !/^\d{13}$/.test(timestamp) || Math.abs(now - Number(timestamp)) > MAX_SKEW_MS) return null;
+  if (!nonce || !/^[-_A-Za-z0-9]{24,128}$/.test(nonce) || !signature) return null;
+  return { source: query[1] as MailSource, providerId: query[2]!, receivedAt: new Date(Number(query[3])).toISOString(), client, timestamp, nonce, signature };
 }
 
 export function attachMailIngest(app: FastifyInstance, rt: IngestRuntime): void {
@@ -50,38 +91,41 @@ export function attachMailIngest(app: FastifyInstance, rt: IngestRuntime): void 
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('message/rfc822', { parseAs: 'buffer', bodyLimit: MAX_RAW_BYTES }, (_request, body, done) => done(null, body));
+    const REJECTED = { error: 'rejected', message: 'Mail ingest request rejected' };
+    const heads = new WeakMap<FastifyRequest, IngestHead>();
+    const receiving = new Map<FastifyRequest, NodeJS.Timeout>();
+    const received = (request: FastifyRequest) => {
+      clearTimeout(receiving.get(request));
+      receiving.delete(request);
+    };
+    // Before the body is read: only a request that names the collector, a current time and a nonce goes on, a few at a
+    // time and each within its time, so that large or slow bodies cannot fill the memory.
+    scope.addHook('onRequest', async (request, reply) => {
+      const head = headOf(request, now());
+      if (!head) return reply.code(401).send(REJECTED);
+      if (receiving.size >= MAX_RECEIVING) return reply.code(503).header('Retry-After', '60').send({ error: 'busy', message: 'Mail ingest is busy' });
+      heads.set(request, head);
+      const timer = setTimeout(() => request.raw.destroy(), rt.receiveMs ?? RECEIVE_MS);
+      timer.unref();
+      receiving.set(request, timer);
+      reply.raw.once('close', () => received(request));
+    });
+    scope.addHook('preValidation', async (request) => received(request));
+    scope.addHook('onResponse', async (request) => received(request));
+    scope.addHook('onClose', async () => {
+      for (const request of [...receiving.keys()]) received(request);
+    });
     scope.post(INGEST_PATH, { bodyLimit: MAX_RAW_BYTES }, async (request, reply) => {
-      const rejected = () => reply.code(401).send({ error: 'rejected', message: 'Mail ingest request rejected' });
+      const rejected = () => reply.code(401).send(REJECTED);
       const body = request.body;
-      const url = request.url;
-      const query = /^\/v1\/mail\/ingest\?source=(collector|backfill)&id=([A-Za-z0-9_-]{1,64})&at=(\d{13})$/.exec(url);
-      if (request.headers.origin !== undefined || !query || !Buffer.isBuffer(body)) return rejected();
-      const raw = request.raw.rawHeaders;
-      const seen = new Set<string>();
-      for (let i = 0; i < raw.length; i += 2) {
-        const k = raw[i]!.toLowerCase();
-        if (!k.startsWith('x-svc-')) continue;
-        if (seen.has(k)) return rejected();
-        seen.add(k);
-      }
-      const header = (name: string) => (typeof request.headers[name] === 'string' ? (request.headers[name] as string) : null);
-      const client = header('x-svc-client');
-      const timestamp = header('x-svc-timestamp');
-      const nonce = header('x-svc-nonce');
-      const signature = header('x-svc-signature');
-      const actor = header('x-svc-actor') ?? '';
-      const allowed = ['x-svc-client', 'x-svc-timestamp', 'x-svc-nonce', 'x-svc-actor', 'x-svc-signature'];
-      if (client !== CLIENT || actor !== '' || !timestamp || !/^\d{13}$/.test(timestamp) || Math.abs(now() - Number(timestamp)) > MAX_SKEW_MS || !nonce || !/^[-_A-Za-z0-9]{24,128}$/.test(nonce) || !signature || [...seen].some((k) => !allowed.includes(k))) {
-        return rejected();
-      }
-      if (!verifyBytesSignature(rt.config.ingestKey, { client, method: 'POST', path: url, timestamp, nonce, actor: '' }, body, signature)) return rejected();
+      const head = heads.get(request);
+      if (!head || !Buffer.isBuffer(body)) return rejected();
+      const { source, providerId, receivedAt, client, timestamp, nonce, signature } = head;
+      if (!verifyBytesSignature(rt.config.ingestKey, { client, method: 'POST', path: request.url, timestamp, nonce, actor: '' }, body, signature)) return rejected();
       // A nonce is accepted once (durably), so a captured request cannot be replayed.
       const digest = createHmac('sha256', rt.config.ingestKey).update(JSON.stringify(['mail-ingest-replay', client, nonce])).digest('hex');
       if (!rt.store.acceptNonce(digest, Math.max(now(), Number(timestamp)) + MAX_SKEW_MS + 1000, now())) return rejected();
 
-      const source = query[1] as MailSource;
-      const providerId = query[2]!;
-      const receivedAt = new Date(Number(query[3])).toISOString();
       const known = rt.store.sourceMessage(source, providerId);
       if (known) return { status: 'duplicate', mailboxes: [] };
       let parsed: ParsedMail;
