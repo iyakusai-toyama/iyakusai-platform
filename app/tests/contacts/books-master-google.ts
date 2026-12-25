@@ -1,0 +1,174 @@
+import { generateKeyPairSync } from 'node:crypto';
+
+// A spreadsheet service that keeps what it is told, for the tests of 会計帳簿（原本）: the requests MasterWriter sends are
+// carried out on a small model of the file, all of them or none (as Google says it does). It refuses what Google would:
+// a cell outside the grid, a sheet name twice, an unknown sheet. No network.
+
+interface Cell {
+  stringValue?: string;
+  numberValue?: number;
+}
+export interface FakeSheet {
+  sheetId: number;
+  title: string;
+  rowCount: number;
+  columnCount: number;
+  frozenRowCount: number;
+  cells: (Cell | null)[][];
+  marks: string[];
+  protections: { protectedRangeId: number; description?: string; editors?: { users?: string[] }; warningOnly?: boolean }[];
+  filter: { startRowIndex: number; endRowIndex: number } | null;
+}
+export interface FakeFile {
+  timeZone: string;
+  marks: { metadataKey: string; metadataValue: string }[];
+  sheets: FakeSheet[];
+}
+
+const blank = (sheetId: number, title: string): FakeSheet => ({ sheetId, title, rowCount: 1000, columnCount: 26, frozenRowCount: 0, cells: [], marks: [], protections: [], filter: null });
+export const blankFile = (): FakeFile => ({ timeZone: 'America/Los_Angeles', marks: [], sheets: [blank(0, 'シート1')] });
+export const addFakeSheet = (file: FakeFile, title: string) => {
+  const s = blank(90_000 + file.sheets.length, title);
+  file.sheets.push(s);
+  return s;
+};
+
+export const SERVICE_ACCOUNT = 'books-writer@synthetic-project.iam.gserviceaccount.com';
+export const fakeKey = () => ({ clientEmail: SERVICE_ACCOUNT, privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
+
+class Refused extends Error {}
+const refuse = (why: string): never => {
+  throw new Refused(why);
+};
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export class FakeGoogle {
+  readonly files = new Map<string, FakeFile>();
+  /** Spreadsheets the service account was not given. */
+  readonly closed = new Set<string>();
+  readonly posts: { id: string; bytes: number; requests: any[] }[] = [];
+  /** Answers of the next POSTs in place of the write: a status, or a dropped connection. */
+  readonly failNext: (number | 'drop')[] = [];
+  /** Held writes: each POST waits for it. */
+  gate: Promise<void> | null = null;
+  refusals: string[] = [];
+  private nextProtection = 1;
+
+  readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const answer = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
+    if (url.startsWith('https://oauth2.googleapis.com/token')) return answer(200, { access_token: `ya29.${'a'.repeat(40)}`, expires_in: 3600 });
+    const id = /\/v4\/spreadsheets\/([^/?:]+)/.exec(url)![1]!;
+    const file = this.files.get(id);
+    if (!file) return answer(404);
+    if (this.closed.has(id)) return answer(403);
+    if ((init?.method ?? 'GET') === 'GET') return answer(200, this.meta(file));
+    const text = String(init!.body);
+    this.posts.push({ id, bytes: Buffer.byteLength(text), requests: JSON.parse(text).requests });
+    await this.gate;
+    const fail = this.failNext.shift();
+    if (fail === 'drop') throw new TypeError('fetch failed');
+    if (fail !== undefined) return answer(fail);
+    // All of the requests or none of them.
+    const copy = structuredClone(file);
+    try {
+      for (const r of JSON.parse(text).requests) this.apply(copy, r);
+    } catch (err) {
+      if (!(err instanceof Refused)) throw err;
+      this.refusals.push(err.message);
+      return answer(400);
+    }
+    this.files.set(id, copy);
+    return answer(200);
+  }) as typeof fetch;
+
+  private meta(file: FakeFile) {
+    return {
+      properties: { timeZone: file.timeZone },
+      developerMetadata: file.marks,
+      sheets: file.sheets.map((s) => ({ properties: { sheetId: s.sheetId, title: s.title }, protectedRanges: s.protections, developerMetadata: s.marks.map((metadataKey) => ({ metadataKey })) })),
+    };
+  }
+
+  private apply(file: FakeFile, request: any): void {
+    const [name, r] = Object.entries(request)[0] as [string, any];
+    const sheet = (id: number) => file.sheets.find((s) => s.sheetId === id) ?? refuse(`${name}: no sheet ${id}`);
+    const inside = (range: any) => {
+      const s = sheet(range.sheetId);
+      const { startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 } = range;
+      if (!(0 <= r0 && r0 < r1 && r1 <= s.rowCount && 0 <= c0 && c0 < c1 && c1 <= s.columnCount)) refuse(`${name}: ${JSON.stringify(range)} is not in ${s.title}`);
+      return s;
+    };
+    switch (name) {
+      case 'updateSpreadsheetProperties':
+        file.timeZone = r.properties.timeZone;
+        return;
+      case 'createDeveloperMetadata': {
+        const { metadataKey, metadataValue, location } = r.developerMetadata;
+        if (location.spreadsheet) file.marks.push({ metadataKey, metadataValue });
+        else sheet(location.sheetId).marks.push(metadataKey);
+        return;
+      }
+      case 'addSheet':
+        if (file.sheets.some((s) => s.title === r.properties.title || s.sheetId === r.properties.sheetId)) refuse('addSheet: taken');
+        file.sheets.push(blank(r.properties.sheetId, r.properties.title));
+        return;
+      case 'updateSheetProperties': {
+        const s = sheet(r.properties.sheetId);
+        const g = r.properties.gridProperties;
+        if (g.rowCount <= g.frozenRowCount) refuse('updateSheetProperties: every row frozen');
+        Object.assign(s, { rowCount: g.rowCount, columnCount: g.columnCount, frozenRowCount: g.frozenRowCount });
+        s.cells = s.cells.slice(0, g.rowCount).map((row) => row.slice(0, g.columnCount));
+        file.sheets.splice(file.sheets.indexOf(s), 1);
+        file.sheets.splice(r.properties.index, 0, s);
+        return;
+      }
+      case 'updateCells': {
+        const s = inside(r.range);
+        if (r.rows.length > r.range.endRowIndex - r.range.startRowIndex) refuse('updateCells: too many rows');
+        for (let i = r.range.startRowIndex; i < r.range.endRowIndex; i += 1) {
+          const values = r.rows[i - r.range.startRowIndex]?.values ?? [];
+          if (values.length > r.range.endColumnIndex) refuse('updateCells: too many cells');
+          s.cells[i] = Array.from({ length: s.columnCount }, (_, c) => values[c]?.userEnteredValue ?? null);
+        }
+        return;
+      }
+      case 'repeatCell':
+      case 'updateBorders':
+        inside(r.range);
+        return;
+      case 'updateDimensionProperties':
+        if (r.range.endIndex > sheet(r.range.sheetId).columnCount) refuse('updateDimensionProperties: no such column');
+        return;
+      case 'setBasicFilter':
+        inside(r.filter.range).filter = { startRowIndex: r.filter.range.startRowIndex, endRowIndex: r.filter.range.endRowIndex };
+        return;
+      case 'clearBasicFilter':
+        sheet(r.sheetId).filter = null;
+        return;
+      case 'addProtectedRange':
+        sheet(r.protectedRange.range.sheetId).protections.push({ ...r.protectedRange, protectedRangeId: this.nextProtection++ });
+        return;
+      case 'updateProtectedRange': {
+        const p = file.sheets.flatMap((s) => s.protections).find((x) => x.protectedRangeId === r.protectedRange.protectedRangeId) ?? refuse('updateProtectedRange: none');
+        Object.assign(p, r.protectedRange);
+        return;
+      }
+      case 'deleteProtectedRange':
+        for (const s of file.sheets) s.protections = s.protections.filter((p) => p.protectedRangeId !== r.protectedRangeId);
+        return;
+      default:
+        refuse(`${name}: not known`);
+    }
+  }
+}
+
+/** A sheet's cells as plain values, without the empty ones at the end of a row. */
+export const valuesOf = (file: FakeFile, title: string) =>
+  file.sheets
+    .find((s) => s.title === title)!
+    .cells.map((row) => {
+      const plain = row.map((c) => c?.stringValue ?? c?.numberValue ?? null);
+      while (plain.length > 0 && plain.at(-1) === null) plain.pop();
+      return plain;
+    });

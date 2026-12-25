@@ -1,10 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, BooksValidationError, yen } from '../../../shared/books.js';
-import { isSuspenseAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxKind, type TxSource } from '../../../shared/books-ledger.js';
+import { ACCOUNT_ID, accountTitle, BOOKS_LIMITS, BooksValidationError } from '../../../shared/books.js';
+import { isSuspenseAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KIND_LABELS, TX_KINDS, TX_SOURCE_LABELS, TX_SOURCES, type Tx, type TxInput, type TxSource } from '../../../shared/books-ledger.js';
 import {
   ITEM_OWNER_LABELS,
-  type TxChangeView,
   type TxDetailResponse,
   type TxItemView,
   type TxLinkView,
@@ -19,6 +18,7 @@ import type { BooksRouteContext } from '../context.js';
 import { balancesAfter, bookMode, createTx, LedgerRefused, LedgerStore, listTotals, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
 import { attachMadeIn, fileboxRefs } from '../filebox/routes.js';
 import { receiptView, type Books } from '../views.js';
+import { TX_ACTION_LABELS, txChanges } from './change-words.js';
 
 // The books screen after the switch (帳簿・記帳 on the single-entry book, 版 '2', 担当 P1-4, 2026-12-04). The list of
 // transactions (by 発生日's year, with a search and filters), one transaction with its revisions, the item it paid
@@ -50,14 +50,6 @@ const CHANGED_ELSEWHERE: Record<TxSource, string | null> = {
 };
 
 const LINE_KIND_LABELS: Record<TxLinkView['lineKind'], string> = { statement: '口座の明細', payments_deposit: '入金確認の入金' };
-
-const ACTION_LABELS: Record<string, string> = {
-  created: '記帳しました',
-  updated: '変更しました',
-  recategorized: '科目を変更しました',
-  voided: '取り消しました',
-  restored: '取り消しを戻しました',
-};
 
 const txParams = z.strictObject({ txId: z.string().regex(TX_ID) });
 const clientToken = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -121,21 +113,6 @@ const draft = z.strictObject({
 
 const byHand = (d: z.infer<typeof draft>): TxInput => ({ ...(d as unknown as TxInput), source: 'manual', sourceRef: null });
 
-/** The fields of a revision, as read on the screen. */
-const CHANGE_FIELDS: { field: keyof TxInput; label: (kind: TxKind) => string }[] = [
-  { field: 'kind', label: () => '区分' },
-  { field: 'date', label: () => '日付' },
-  { field: 'accrualDate', label: () => '発生日' },
-  { field: 'amountYen', label: () => '金額' },
-  { field: 'accountId', label: (k) => (k === 'move' ? '移す元の口座' : '口座') },
-  { field: 'toAccountId', label: () => '移す先の口座' },
-  { field: 'categoryId', label: (k) => (k === 'reclass' ? '付け替える元の科目' : '科目') },
-  { field: 'toCategoryId', label: () => '付け替える先の科目' },
-  { field: 'counterparty', label: () => '相手先' },
-  { field: 'memo', label: () => '摘要' },
-  { field: 'department', label: () => '部局' },
-];
-
 export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps, store } = ctx;
   const ledger = () => LedgerStore.of(store);
@@ -196,27 +173,10 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     };
   };
 
-  const shown = (field: keyof TxInput, value: unknown, b: Books): string => {
-    if (value === null || value === undefined || value === '') return '（なし）';
-    if (field === 'kind') return TX_KIND_LABELS[value as TxKind] ?? String(value);
-    if (field === 'amountYen' && typeof value === 'number') return yen(value);
-    if (field === 'accountId' || field === 'toAccountId' || field === 'categoryId' || field === 'toCategoryId') return titleOf(b, String(value)) ?? '（なし）';
-    return String(value);
-  };
-
   /** `settled`: made by 清算済にする on 未収・未払 (P1-9), whose record says so instead of 記帳しました. */
   const revisionView = (r: RevisionRow, b: Books, settled = false): TxRevisionView => {
-    const changes: TxChangeView[] = [];
-    if (r.before && r.after && (r.action === 'updated' || r.action === 'recategorized')) {
-      const kind = (r.after.kind ?? r.before.kind) as TxKind;
-      for (const f of CHANGE_FIELDS) {
-        const before = r.before[f.field];
-        const after = r.after[f.field];
-        if ((before ?? null) === (after ?? null)) continue;
-        changes.push({ field: f.field, label: f.label(kind), before: shown(f.field, before, b), after: shown(f.field, after, b) });
-      }
-    }
-    const actionLabel = settled && r.action === 'created' ? '清算済にしました（未収・未払の項目から記帳）' : (ACTION_LABELS[r.action] ?? r.action);
+    const changes = txChanges(r, (id) => titleOf(b, id) ?? '（なし）');
+    const actionLabel = settled && r.action === 'created' ? '清算済にしました（未収・未払の項目から記帳）' : (TX_ACTION_LABELS[r.action] ?? r.action);
     return { id: r.id, at: r.at, actorName: b.nameOf(r.actorId), action: r.action, actionLabel, reason: r.reason, changes };
   };
 

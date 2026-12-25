@@ -8,6 +8,7 @@ import type { ContactRouteDeps } from '../contacts/routes.js';
 import type { User } from '../domain/types.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { PaymentsStore } from '../payments/store.js';
+import type { MasterSync } from './master/sync.js';
 import type { SheetsSync } from './sheets.js';
 import type { BooksStore, HistoryRow } from './store.js';
 import type { Books } from './views.js';
@@ -20,8 +21,10 @@ export interface BooksRouteDeps extends ContactRouteDeps {
   payments: PaymentsStore | null;
   organizations: OrganizationsStore | null;
   now: () => number;
-  /** The spreadsheet's writer, when books-sheets.json is set up. */
+  /** The one spreadsheet's writer, when books-sheets.json is set up for it (version 1). */
   sheets: SheetsSync | null;
+  /** The writer of 会計帳簿（原本） (master/), when books-sheets.json is for it (version 2). */
+  master?: MasterSync | null;
   /** The spreadsheet's address, for the link on the settings screen (only shown to the accounting section). */
   sheetsUrl?: string | null;
   /** The accounting permissions of a person (the payments' grants); none when the payments are off. */

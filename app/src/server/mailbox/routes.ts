@@ -8,12 +8,15 @@ import { MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, REAUTH_REQUIRED,
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
 import { RECIPIENT_LABELS_MAX, type MailLabelRecipientsResponse } from '../../shared/recipientLabels.js';
 import { fiscalYearOf, tokyoDate } from '../../shared/books.js';
+import { spreadsheetUrl } from '../../shared/books-master.js';
 import { registerBankRoutes } from '../bank/routes.js';
 import { BANK_SWEEP_INTERVAL_MS, BankService } from '../bank/service.js';
 import { heldDepositFees } from '../books/ledger-screens/deposit-routes.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { sheetTabs } from '../books/sheet-tabs.js';
-import { SheetsSync, SheetsWriter } from '../books/sheets.js';
+import { MasterWriter } from '../books/master/grid.js';
+import { MasterSync } from '../books/master/sync.js';
+import { SheetsClient, SheetsSync, SheetsWriter } from '../books/sheets.js';
 import { BooksStore } from '../books/store.js';
 import { booksOf } from '../books/views.js';
 import { registerContactRoutes } from '../contacts/routes.js';
@@ -359,13 +362,24 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     else rt.features?.stopped(part, '会計の保存ファイル（books.sqlite3）を開けないか、形式が正しくないため、会計と一緒に停止しています。ファイルは変更していません。');
   }
   let booksSheets: SheetsSync | null = null;
-  if (books && rt.config.booksSheets) {
-    const store = books;
+  let booksMaster: MasterSync | null = null;
+  const sheetsNameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
+  const spreadsheetId = rt.config.booksSheets?.spreadsheetId ?? null;
+  if (books && rt.config.booksSheets && spreadsheetId === null) {
+    // Version 2: 会計帳簿（原本）, one file a fiscal year, chosen on the screen (books/master/).
     const sheetsConfig = rt.config.booksSheets;
-    const nameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
+    const sync = new MasterSync({ store: books, writer: new MasterWriter(new SheetsClient(sheetsConfig, rt.sheetsFetch ?? fetch, now)), nameOf: sheetsNameOf, now, debounceMs: sheetsConfig.debounceSeconds * 1000 });
+    booksMaster = sync;
+    app.addHook('onClose', async () => sync.close());
+    // After a restart: what changed while the app was down (an unchanged book is not sent again on the same day).
+    sync.request();
+  }
+  if (books && rt.config.booksSheets && spreadsheetId !== null) {
+    const store = books;
+    const sheetsConfig = { ...rt.config.booksSheets, spreadsheetId };
     const sync = new SheetsSync(
       new SheetsWriter(sheetsConfig, rt.sheetsFetch ?? fetch, now),
-      () => sheetTabs(store, booksOf(store, nameOf), sheetsConfig.tabPrefix, fiscalYearOf(tokyoDate(now()), store.fiscalStartMonth()), deps.clock()),
+      () => sheetTabs(store, booksOf(store, sheetsNameOf), sheetsConfig.tabPrefix, fiscalYearOf(tokyoDate(now()), store.fiscalStartMonth()), deps.clock()),
       () => store.revision(),
       { get: () => store.sheetsState(), set: (s) => store.setSheetsState(s) },
       deps.clock,
@@ -387,7 +401,8 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     organizations,
     now,
     sheets: booksSheets,
-    sheetsUrl: rt.config.booksSheets ? `https://docs.google.com/spreadsheets/d/${rt.config.booksSheets.spreadsheetId}/edit` : null,
+    sheetsUrl: spreadsheetId ? spreadsheetUrl(spreadsheetId) : null,
+    master: booksMaster,
     permissionsOf: (user) => (paymentsStore ? accountingPermissionsOf(paymentsStore, user) : []),
     refundKey: rt.config.booksRefund?.key ?? null,
     fileboxIngest: rt.config.booksFileboxIngest ?? null,

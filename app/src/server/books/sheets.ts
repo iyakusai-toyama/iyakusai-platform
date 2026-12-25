@@ -25,23 +25,25 @@ const MAX_BODY = 2_000_000;
 export const TAB_MARK = 'iyakusai-books-tab';
 export const PROTECTION_NOTE = '医薬祭の基盤システム（会計）が書き込む表です。直すときは基盤の「会計」から。';
 
-export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid';
+export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'other_file' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid' | 'build';
 
 export const SHEETS_FAILURE_LABELS: Record<SheetsFailure, string> = {
   credential: 'サービスアカウントの鍵で署名できませんでした（鍵のファイルを確かめてください）',
   token: 'Google がサービスアカウントの鍵を受け付けませんでした（鍵が無効か、削除されています）',
   forbidden: 'スプレッドシートに書き込む権限がありません（サービスアカウントのアドレスを編集者として共有してください）',
-  not_found: 'スプレッドシートが見つかりません（spreadsheetId を確かめてください）',
+  not_found: 'スプレッドシートが見つかりません（URL が正しいか、削除されていないかを確かめてください）',
   foreign_tab: '基盤が書くタブと同じ名前の、基盤が作っていないタブがあります（上書きしないよう止めました。そのタブの名前を変えてください）',
+  other_file: 'ほかの年度の会計帳簿を書いているファイルです（上書きしないよう止めました。年度ごとに別のスプレッドシートを使ってください）',
   rate_limited: 'Google の回数の上限に達しました（しばらくして自動でやり直します）',
   server: 'Google 側のエラーです（しばらくして自動でやり直します）',
   network: 'Google に接続できませんでした',
   timeout: 'Google の応答が時間内にありませんでした',
   invalid: 'Google の応答が想定と違いました',
+  build: '帳簿から表を作れませんでした（システム課に連絡してください）',
 };
 
 /** Failures that pass on their own; the others wait for a person and are tried again less often. */
-const TRANSIENT: ReadonlySet<SheetsFailure> = new Set(['rate_limited', 'server', 'network', 'timeout']);
+export const TRANSIENT: ReadonlySet<SheetsFailure> = new Set(['rate_limited', 'server', 'network', 'timeout']);
 
 export class SheetsError extends Error {
   constructor(readonly failure: SheetsFailure) {
@@ -88,19 +90,20 @@ interface SheetMeta {
   developerMetadata?: { metadataKey?: unknown }[];
 }
 
-export class SheetsWriter {
+/** The Sheets API v4 with a service account's short-lived token: one for the server's key, whatever the spreadsheet. */
+export class SheetsClient {
   private token: { value: string; until: number } | null = null;
 
   constructor(
-    private readonly config: BooksSheetsConfig,
+    readonly key: Pick<BooksSheetsConfig, 'clientEmail' | 'privateKey'>,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async call(url: string, init: RequestInit): Promise<unknown> {
+  private async call(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
     let res: Response;
     try {
-      res = await this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      res = await this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       throw new SheetsError(err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'timeout' : 'network');
     }
@@ -117,28 +120,51 @@ export class SheetsWriter {
   private async accessToken(): Promise<string> {
     const now = this.now();
     if (this.token && this.token.until > now) return this.token.value;
-    const assertion = serviceAccountAssertion(this.config, Math.floor(now / 1000));
+    const assertion = serviceAccountAssertion(this.key, Math.floor(now / 1000));
     const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion });
-    const out = (await this.call(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() })) as { access_token?: unknown; expires_in?: unknown };
+    const out = (await this.call(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() }, TIMEOUT_MS)) as { access_token?: unknown; expires_in?: unknown };
     if (typeof out.access_token !== 'string' || !/^[A-Za-z0-9._~+/-]{16,4096}=*$/.test(out.access_token)) throw new SheetsError('invalid');
     const seconds = typeof out.expires_in === 'number' && out.expires_in > 120 ? out.expires_in : 3600;
     this.token = { value: out.access_token, until: now + (seconds - 120) * 1000 };
     return out.access_token;
   }
 
-  private async api(method: 'GET' | 'POST', pathAndQuery: string, body?: unknown): Promise<unknown> {
+  async api(spreadsheetId: string, method: 'GET' | 'POST', pathAndQuery: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> {
     const token = await this.accessToken();
     try {
-      return await this.call(`${SHEETS_ORIGIN}/v4/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}${pathAndQuery}`, {
-        method,
-        headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
+      return await this.call(
+        `${SHEETS_ORIGIN}/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}${pathAndQuery}`,
+        {
+          method,
+          headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        },
+        timeoutMs,
+      );
     } catch (err) {
       // A token Google no longer takes is minted again on the next write.
       if (err instanceof SheetsError && err.failure === 'token') this.token = null;
       throw err;
     }
+  }
+}
+
+/** The configuration of the one-file sheet (books-sheets.json, version 1). */
+export type OneFileConfig = BooksSheetsConfig & { spreadsheetId: string };
+
+export class SheetsWriter {
+  private readonly client: SheetsClient;
+
+  constructor(
+    private readonly config: OneFileConfig,
+    fetchImpl: typeof fetch = fetch,
+    now: () => number = Date.now,
+  ) {
+    this.client = new SheetsClient(config, fetchImpl, now);
+  }
+
+  private api(method: 'GET' | 'POST', pathAndQuery: string, body?: unknown): Promise<unknown> {
+    return this.client.api(this.config.spreadsheetId, method, pathAndQuery, body);
   }
 
   /**

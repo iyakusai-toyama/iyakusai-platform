@@ -120,6 +120,18 @@
 .books-report h3 { margin: 0; font-size: 16px; }
 .books-report-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; }
 .books-report > .pay-facts { margin: 0; }
+/* 会計帳簿（原本） (MasterFilesPanel.tsx): a line for each fiscal year, its form under it. */
+.books-master-list { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }
+.books-master-list > li { padding: 10px 0; border-top: 1px solid var(--line); }
+.books-master-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.books-master-when { flex: 1 1 14em; color: var(--muted); font-size: 14px; }
+.books-master-row .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.books-master-list .status { margin: 8px 0 0; }
+.books-master-list .pay-form { max-width: 640px; margin-top: 12px; }
+.books-master-steps { margin: 0; padding-left: 1.5em; display: grid; gap: 8px; }
+.books-master-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.books-master-account code { overflow-wrap: anywhere; user-select: all; }
+.books-master-remove { margin-left: auto; }
 .books-report > .books-inline-field { justify-self: start; }
 .books-export { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .books-export p { margin: 0; }

@@ -7,6 +7,7 @@ import { LoadStatus } from '../LoadStatus';
 import type { BooksGroup, BooksSection, BooksSectionDef, BooksSummaryState } from './BooksView';
 import { YearSelect } from './common';
 import { openLedgerWith } from './ledger/ledgerHandoff';
+import { openSettingsAt } from './settingsHandoff';
 import { BooksPageHeader } from './ui/BooksPageHeader';
 
 // ホーム / やること (2026-12-05 / v2 再構成 2026-12-18):
@@ -77,6 +78,8 @@ export function TodoSection({
   const go = (key: BooksSection) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
+    // What waits in 会計設定 is a spreadsheet that could not be written (会計帳簿（原本）): in its 外部連携.
+    if (key === 'settings' && (data?.sectionCounts.settings ?? 0) > 0) openSettingsAt('external');
     onSection(key);
   };
   const waiting = data ? sections.map((s) => ({ s, count: s.count ? s.count(data) : 0 })).filter((w) => w.count > 0) : [];
