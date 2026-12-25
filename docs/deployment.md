@@ -262,7 +262,7 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 Webサイトの閲覧数（Google アナリティクス、2026-12-25）を使うとき：
 
 1. Google Cloud のプロジェクトで **Google Analytics Data API** を有効にする（鍵のサービスアカウントが属するプロジェクト）。
-2. Google アナリティクスの「管理」→ Webサイトのプロパティの「プロパティのアクセス管理」で、サービスアカウントのアドレスを **閲覧者** で追加する（アカウント全体ではなく、そのプロパティだけ）。
+2. Google アナリティクスの「管理」→ Webサイトのプロパティの「プロパティのアクセス管理」で、サービスアカウントのアドレスを **閲覧者** で追加する（アカウント全体ではなく、そのプロパティだけ）。アプリ自身の計測と同じプロパティでもよい（`siteHost` のページだけを数える）。
 3. `site-stats.json` を置いてアプリを再起動する（例は [`app/deploy/unified/site-stats.example.json`](../app/deploy/unified/site-stats.example.json)）。`propertyId` は「管理」→「プロパティの詳細」に出る数字（測定 ID の `G-` ではない）、`siteHost` は公開している Webサイトのホスト名。
 4. 設定 › 期限と見張り の「任意の機能の設定」に「Webサイトの閲覧数（Google アナリティクス）」が「有効」と出る。ここで分かるのは設定ファイルを読めたかまで。Google から読めているかは、ログ › Webサイトの閲覧数 を開いて確かめる。
 
