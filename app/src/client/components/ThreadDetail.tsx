@@ -6,6 +6,7 @@ import { isMailAddress, REAUTH_REQUIRED, type MailSendOptions } from '../../shar
 import { api, fmtDate } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
+import { MailAttachments } from './MailAttachments';
 import { MailBody } from './MailBody';
 import { MailIcon, SenderAvatar } from './MailIcons';
 import type { ContactAddressMatch } from '../../shared/contacts';
@@ -21,10 +22,6 @@ const HISTORY_LABEL = { assignee: '担当', status: '状態', labels: 'ラベル
 
 function fmtAddress(a: Address): string {
   return a.name ? `${a.name} <${a.address}>` : a.address;
-}
-
-function fmtKB(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** The contacts link of a sender: open the contact, or add the sender as one. */
@@ -131,23 +128,7 @@ function ReceiptCard({
         {receipt.due && <DueForm basePath={`/api/receipts/${receipt.receiptId}`} due={receipt.due} onSaved={onChanged} />}
       </section>
       <MailBody receipt={receipt} />
-      {receipt.attachments.length > 0 && (
-        <div className="attachments">
-          <h4>添付ファイル（{receipt.attachments.length}）<span className="hint">ダウンロードだけ。画面内では開きません</span></h4>
-          <ul>
-            {receipt.attachments.map((a) => (
-              <li key={a.id}>
-                <a href={`/api/receipts/${receipt.receiptId}/attachments/${a.id}`} download={a.filename}>
-                  {a.filename}
-                </a>{' '}
-                <span className="hint">
-                  {fmtKB(a.size)}・{a.contentType}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {receipt.attachments.length > 0 && <MailAttachments receipt={receipt} />}
       {/* Gmail-like (2026-12-03): the reply buttons follow the message, as round outlined buttons. */}
       {onReply && (
         <div className="reply-actions">

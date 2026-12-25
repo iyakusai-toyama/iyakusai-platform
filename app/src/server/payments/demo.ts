@@ -7,6 +7,7 @@ import { registerBankRoutes } from '../bank/routes.js';
 import { seedDemoLedger } from '../books/demo.js';
 import { heldDepositFees } from '../books/ledger-screens/deposit-routes.js';
 import type { ClaimNotifier } from '../books/claims/notice.js';
+import type { MailFiles } from '../books/filebox/from-mail.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { BooksStore } from '../books/store.js';
 import { registerContactRoutes, type ContactRouteDeps } from '../contacts/routes.js';
@@ -50,6 +51,8 @@ export interface DemoBooksDeps {
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
   /** Push notifications of the 立替 (tests). */
   claimNotifier?: ClaimNotifier | null;
+  /** The demo's mail, for 会計に渡す on its attachments. */
+  mailFiles?: MailFiles | null;
 }
 
 /** Opens the four files in `dir` and adds the synthetic rows to empty ones. Null when a file cannot be opened. */
@@ -121,7 +124,7 @@ export function registerDemoBooks(app: FastifyInstance, books: DemoBooks, deps: 
   };
   const bank = books.bank ?? null;
   registerPaymentRoutes(app, books.payments, { ...accounting, organizations: books.organizations, contacts: books.contacts, now, ...(bank ? { bank: bank.service } : {}), feeHeld: (invoiceId) => heldDepositFees(books.ledger, books.payments, invoiceId) });
-  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, master: books.master ?? null, claimNotifier: deps.claimNotifier ?? null, refundKey: DEMO_REFUND_KEY, ...(bank ? { bank: bank.service } : {}), permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
+  registerBooksRoutes(app, books.ledger, { ...accounting, payments: books.payments, organizations: books.organizations, now, sheets: null, master: books.master ?? null, claimNotifier: deps.claimNotifier ?? null, mailFiles: deps.mailFiles ?? null, refundKey: DEMO_REFUND_KEY, ...(bank ? { bank: bank.service } : {}), permissionsOf: (user) => accountingPermissionsOf(books.payments, whole(user)) });
   // The mock bank: the same routes and permissions as with bank.json (権限管理者 connect, 会計を見る see and check), and
   // its authorization page. Only when there is one, so the basic demo answers 404 and the settings part hides itself.
   if (bank) {

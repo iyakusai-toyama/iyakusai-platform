@@ -1,4 +1,4 @@
-import { BOOKS_LIMITS, BooksValidationError, type ReceiptType } from './books.js';
+import { BOOKS_LIMITS, BooksValidationError, RECEIPT_TYPES, type ReceiptType } from './books.js';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる): receipts and bills put in first and attached to the books
 // later. A file is kept as a receipt of owner 'box' (store.ts) with a row of its own (filebox_items: its number, what it
@@ -131,6 +131,38 @@ export interface FileboxItemView extends FileboxFields {
   /** An open PDF of 2 to FILEBOX_LIMITS.splitPages pages that this member may cut into files of its own. */
   canSplit: boolean;
   version: number;
+}
+
+/**
+ * Whether a mail's attachment may be a photo or a PDF, by its type or its name (mail says "application/octet-stream" of
+ * many). The server looks at the file itself when it is handed over.
+ */
+export const mayBeReceipt = (a: { filename: string; contentType: string }): boolean =>
+  (RECEIPT_TYPES as readonly string[]).includes(a.contentType.toLowerCase()) || /\.(pdf|jpe?g|png|webp)$/i.test(a.filename);
+
+/** An attachment of a mail that was handed to 会計 (会計に渡す, 2026-12-26). */
+export interface MailFileboxSent {
+  attachmentId: string;
+  /** Its number in 証憑. */
+  no: number;
+  byName: string;
+  at: string;
+  /** This member may see it in 証憑. */
+  canOpen: boolean;
+}
+
+/** GET /api/receipts/:id/filebox */
+export interface MailFileboxView {
+  /** This member may put files in 証憑. */
+  canSend: boolean;
+  sent: MailFileboxSent[];
+}
+
+/** POST /api/receipts/:id/filebox */
+export interface MailFileboxSentResponse {
+  sent: MailFileboxSent;
+  /** Someone had handed it over before; nothing was added. */
+  already: boolean;
 }
 
 /** The answer of ページで分ける: the PDF (now 対象外) and the files made of it, in page order. */

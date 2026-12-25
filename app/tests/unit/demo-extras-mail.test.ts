@@ -112,7 +112,11 @@ describe('demo extras: synthetic shared mail', () => {
       const all = [m.subject, m.text ?? '', ...m.attachments.map((x) => `${x.filename}\n${x.content}`)].join('\n');
       expect(all).not.toMatch(/https?:\/\/|www\.|\b\d{1,3}(?:\.\d{1,3}){3}\b|[A-Za-z]:\\|\/Users\/|\/home\//);
       for (const address of all.match(/[^\s@<>,]+@[^\s@<>,]+/g) ?? []) expect(address).toMatch(RESERVED);
-      for (const x of m.attachments) expect(['text/plain', 'text/csv']).toContain(x.contentType);
+      for (const x of m.attachments) {
+        expect(['text/plain', 'text/csv', 'application/pdf']).toContain(x.contentType);
+        // A PDF stays plain ASCII, so the checks above read all of it.
+        if (x.contentType === 'application/pdf') expect(x.content).toMatch(/^%PDF-1\.\d[\t\n\r\x20-\x7e]*$/);
+      }
     }
   });
 

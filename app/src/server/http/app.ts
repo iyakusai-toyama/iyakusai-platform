@@ -82,6 +82,7 @@ import { registerUpdateLogRoutes, type UpdateLogService } from '../ops/update-lo
 import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
+import type { MailFiles } from '../books/filebox/from-mail.js';
 import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
@@ -992,7 +993,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clock,
     parse,
   });
-  if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse, claimNotifier });
+  const demoMailFiles: MailFiles = {
+    mail: (request, receiptId) => store.read((s) => getReceipt(s, requireUser(request), receiptId)),
+    file: (request, receiptId, attachmentId) => store.read((s) => Buffer.from(getAttachment(s, requireUser(request), receiptId, attachmentId).content, 'utf8')),
+  };
+  if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse, claimNotifier, mailFiles: demoMailFiles });
   // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
   // synthetic inbox); the access-only administrator is answered 404 (R13).
   if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
