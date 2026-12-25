@@ -310,7 +310,7 @@ describe('the same money written twice on the sheet', () => {
     expect(b.row(plan, 2).state).toBe('taken');
     // Of a row that was left out nothing is held against the others.
     b.type(6, spending({ memo: '合成の消す行' }));
-    plan = ok(await b.take(await b.read(), [{ number: 'H-006', choice: 'skip', reason: '合成の練習' }])).plan;
+    ok(await b.take(await b.read(), [{ number: 'H-006', choice: 'skip', reason: '合成の練習' }]));
     b.type(7, spending({ memo: '合成の消す行' }));
     expect(b.row(await b.read(), 7)).toMatchObject({ state: 'ready' });
   });
