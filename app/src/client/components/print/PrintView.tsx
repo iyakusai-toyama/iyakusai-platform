@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { buildPlan, PlanError, type Duplex, type Order, type PrintJob, type PrintPlan } from './plan';
 import { describeJob, jobFileName, openPdf, sectionKey, SplitError, type OpenedPdf } from './split';
+import { showPrintDialog } from './printFrame';
+import { PrintForms } from './PrintForms';
 import { forgetProgress, loadProgress, progressKey, saveProgress } from './progress';
 import './print.css';
 
@@ -13,6 +15,7 @@ import './print.css';
  *   (src/server/gatchan/routes.ts, 2026-11-30).
  * - 封筒の宛名: the committee's envelope tool (iyakusai-envelope), served by this app at /envelope/ to signed-in
  *   members (src/server/envelope/routes.ts, 2026-11-30). The addresses stay on this device.
+ * - 申請用紙: blank forms kept on the server, printed with one press (PrintForms.tsx, 2026-12-25).
  */
 
 export const GATCHAN_URL = '/gatchan/';
@@ -23,8 +26,6 @@ export const KOMAGIRE_URL = 'https://freedomflight.jp/komagire/';
 export const MAX_SCREEN_JOBS = 1000;
 /** The browser holds the whole PDF in memory. */
 const MAX_FILE_BYTES = 300 * 1024 * 1024;
-/** How long the browser's PDF viewer may take to open a job before the screen says it did not. */
-const LOAD_TIMEOUT_MS = 15_000;
 
 interface Loaded {
   name: string;
@@ -54,6 +55,7 @@ export function PrintView() {
       <div className="pane-title">
         <h2>印刷</h2>
       </div>
+      <PrintForms />
       <section className="print-tool print-poster" aria-labelledby="print-poster-title">
         <div className="print-poster-text">
           <h3 id="print-poster-title">大判ポスターを分けて印刷</h3>
@@ -189,34 +191,23 @@ function SplitPrint() {
     try {
       const bytes = await sectionOf(job);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
-      const el = frame.current!;
       const previous = frameUrl.current;
       frameUrl.current = url;
       const forKey = keyRef.current;
-      // A browser that saves PDFs instead of showing them never loads the frame: say so instead of waiting.
-      const timer = window.setTimeout(() => {
-        el.onload = null;
-        setBusy(null);
+      const outcome = await showPrintDialog(frame.current!, url);
+      if (previous && outcome !== 'not_loaded') URL.revokeObjectURL(previous);
+      if (outcome === 'shown') {
+        record(job, forKey);
+        pressed?.focus();
+      } else if (outcome === 'not_loaded') {
         setPrintError('印刷画面が出ませんでした。ブラウザの PDF の設定を確認するか、「保存」したPDFを開いて印刷してください。');
-      }, LOAD_TIMEOUT_MS);
-      el.onload = () => {
-        window.clearTimeout(timer);
-        el.onload = null;
-        if (previous) URL.revokeObjectURL(previous);
-        try {
-          el.contentWindow!.print();
-          record(job, forKey);
-          pressed?.focus();
-        } catch {
-          setPrintError('このブラウザでは印刷画面を出せませんでした。「保存」したPDFを開いて印刷するか、Chrome か Edge で開いてください。');
-        }
-        setBusy(null);
-      };
-      el.src = url;
+      } else {
+        setPrintError('このブラウザでは印刷画面を出せませんでした。「保存」したPDFを開いて印刷するか、Chrome か Edge で開いてください。');
+      }
     } catch (error) {
       setPrintError(error instanceof SplitError ? error.message : `ジョブ ${job.number} のPDFを作成できませんでした。`);
-      setBusy(null);
     }
+    setBusy(null);
   };
 
   const saveJob = async (job: PrintJob) => {

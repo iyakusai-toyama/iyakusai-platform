@@ -757,6 +757,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     staticDir: config.staticDir,
     gatchanDir: config.gatchanDir,
     envelopeDir: config.envelopeDir,
+    printFormsDir: config.printFormsDir,
     listenPort: config.port,
     auth: config.auth,
     tasks,

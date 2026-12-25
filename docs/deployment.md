@@ -88,6 +88,7 @@ services:
 | `SMM_RENTAL_WEB_DIR` | 物品画面のファイル（`dist/rental-web`） |
 | `SMM_GATCHAN_DIR` | GATCHAN（印刷タブの大判ポスターの分割）のファイル。既定は作業ディレクトリからの `dist/gatchan`（イメージでは `/app/dist/gatchan`）。無ければ `/gatchan/` は「入っていない」と答える（[app/docs/print.md](../app/docs/print.md)） |
 | `SMM_ENVELOPE_DIR` | 封筒印刷ツール（印刷タブの封筒の宛名印刷）のファイル。既定は作業ディレクトリからの `dist/envelope`（イメージでは `/app/dist/envelope`）。無ければ `/envelope/` は「入っていない」と答える（[app/docs/print.md](../app/docs/print.md)） |
+| `SMM_PRINT_FORMS_DIR` | 印刷タブの「申請用紙を印刷」の用紙（PDF と `forms.json`）のフォルダ。既定は `SMM_MAIL_CONFIG` と同じフォルダの `print-forms`。無ければその欄は出ない。形は [print.md](../app/docs/print.md) |
 | `SMM_RENTAL_ALL_MEMBERS_ADMIN` | `true` で、委員全員に物品の管理の権限を付ける（既定 `false`） |
 | `SMM_RENTAL_DRIVE_SYNC_KEY_FILE` | 物品の記録を Google ドライブへ複製する GAS の鍵（§6）。無ければ複製しない |
 | `SMM_MAIL_DIR`・`SMM_MAIL_CONFIG` | 委員会のメールの保存先と設定（[mail.md](mail.md)）。2 つ一緒に設定する。連絡先・決定事項・団体の台帳・予定・入金確認・当日の画面・年度の切り替え・掲示板の保存ファイル（`*.sqlite3`、起動のときに作る）も `SMM_MAIL_DIR` に置く |
@@ -125,6 +126,7 @@ services:
 | `site-editor.json` | Webサイトの編集（`mailbox.json` と同じフォルダ。任意）。あれば上のタブに「Webサイト」が、書ける委員と権限管理者に出る。説明は [site-editor.md](site-editor.md) |
 | `site-editor.key` | 上の編集サーバー（WebGenEngine）と共有する署名の鍵（32 バイト以上の乱数。名前は例。権限 600。ほかの鍵とは別の値） |
 | `tag-manager.json` | アクセス解析（Google タグ マネージャー。`mailbox.json` と同じフォルダ。任意）。あれば画面が GTM のコンテナを読み込み、CSP が Google アナリティクス 4 の送信先を許す。下の「アクセス解析」 |
+| `print-forms/` | 印刷タブの「申請用紙を印刷」に出す用紙の PDF と一覧 `forms.json`（`mailbox.json` と同じフォルダの中。任意）。置く・差し替えるときに再起動は要らない。説明は [print.md](../app/docs/print.md) |
 | `mcp.json` | AI の接続（MCP。`mailbox.json` と同じフォルダ。任意）。あれば、委員が自分の AI アシスタントを `/mcp` につなぎ、本人の権限の範囲でメール（閲覧と下書き。送信は不可）とタスクを扱わせられる（`scopes` に書けば、会計も読ませられる）。無ければ、その道はどれも 404。例は [`app/deploy/unified/mcp.example.json`](../app/deploy/unified/mcp.example.json)、説明と有効にする前に決めることは [app/docs/mcp.md](../app/docs/mcp.md) |
 | `*.key` | 経路ごとの鍵。32 バイト以上の乱数 |
 | `bot-host-ca.crt` | Bot ホストの CA 証明書 |

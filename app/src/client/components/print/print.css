@@ -28,14 +28,22 @@
 .print-job-state { font-size: 14px; color: var(--muted); white-space: nowrap; }
 .print-job-state.is-done { color: var(--green); }
 .print-job-actions { display: flex; gap: 6px; padding-right: 4px; }
+/* 申請用紙 (2026-12-25): one row a form, its buttons beside it on a wide screen. */
+.print-form-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.print-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+.print-form-title { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.print-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.print-form-actions .button { text-decoration: none; }
+.print-form .status { grid-column: 1 / -1; margin: 0; }
 /* While a job is made: the buttons keep the focus (Enter goes on to the next job), so they are not disabled. */
 .print-tool button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
 /* Out of sight but loaded: the browser's PDF viewer prints from it. */
 .print-frame { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 
 @media (max-width: 700px) {
-  .print-poster { grid-template-columns: 1fr; }
+  .print-poster, .print-form { grid-template-columns: 1fr; }
   .print-poster .print-external { justify-self: start; }
+  .print-form-actions button, .print-form-actions .button { min-height: 44px; }
   .print-job { grid-template-columns: 2.5em minmax(0, 1fr); }
   .print-job-state { grid-column: 2; }
   .print-job-actions { grid-column: 2; }
