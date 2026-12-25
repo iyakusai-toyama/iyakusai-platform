@@ -182,6 +182,18 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 - 知らない項目があると、会計のスプレッドシートだけを無効にして起動する（帳簿は使える）。`tabPrefix` は基盤が作るタブの名前の前に付ける文字（既定はなし）、`debounceSeconds` は帳簿が変わってから書くまでの秒数（5〜3600）。
 - 鍵の中身は `client_email` と `private_key` だけを読む。鍵をログ・画面・スプレッドシートに出さない。
 
+年度ごとの「会計帳簿（原本）」（[app/docs/books-master.md](../app/docs/books-master.md)、2026-12-25・既定は無効）を使うときは、手順 1 のあと、`version` を 2 にして置く。`spreadsheetId` と `tabPrefix` は書かない（ファイルは画面で年度ごとに指定する）。`version` 1 とは同時に使えない。
+
+```json
+{
+  "version": 2,
+  "serviceAccountKeyFile": "/config/books-sheets-key.json",
+  "debounceSeconds": 30
+}
+```
+
+アプリを再起動したあと、会計 › 設定 › 高度な設定で「会計帳簿（原本）」を有効にし、外部連携でスプレッドシートを指定する。
+
 空き具合（[app/docs/availability.md](../app/docs/availability.md)）を使うとき：
 
 1. Google Cloud のプロジェクトで Google Calendar API を有効にする（会計のマスターシートと同じプロジェクト・同じサービスアカウントでよい）。サービスアカウントにほかの権限は付けない。

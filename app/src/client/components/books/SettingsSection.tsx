@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, DEFAULT_TAX_CLASS, normalSide, yen, type AccountInput, type AccountKind, type AccountView, type BooksMe, type BooksSettings, type BooksSummary, type OpeningRow, type SheetsStatus } from '../../../shared/books';
 import type { CashScreen } from '../../../shared/books-cash';
+import { MASTER_FEATURE } from '../../../shared/books-master';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -12,6 +13,7 @@ import { FeatureSwitches } from './FeatureSwitches';
 import { InvoiceIssuerSettings } from './InvoiceIssuerSettings';
 import { BudgetSettings } from './ledger/BudgetSettings';
 import { ReportOpenings } from './ledger/ReportOpenings';
+import { MasterFilesPanel } from './MasterFilesPanel';
 import { clearSettingsHandoff, readSettingsCat } from './settingsHandoff';
 import { StatementRulesSection } from './statements/StatementRulesSection';
 import { BooksPageHeader } from './ui/BooksPageHeader';
@@ -25,7 +27,8 @@ import { BooksPageHeader } from './ui/BooksPageHeader';
 // is a copy to read when the app is down.
 // 請求書の発行者と振込先 (2026-12-20, 記帳テスト C-1): what a printed invoice of 請求管理 says besides its record.
 // 予算 (2026-12-21): the budget, set in 予算と実績 of 分析・レポート until the chair made that screen read only; its line
-// opens this part (settingsHandoff.ts). 期首残高と締め (the part named 年度・期首残高 until then) keeps 期首と締め.
+// opens this part (settingsHandoff.ts). 外部連携 has 会計帳簿（原本） too while its switch is on (2026-12-25,
+// MasterFilesPanel.tsx), and then the one spreadsheet of before only if it is set up. 期首残高と締め (the part named 年度・期首残高 until then) keeps 期首と締め.
 
 interface SettingsData {
   settings: BooksSettings;
@@ -140,6 +143,7 @@ export function BooksSettingsSection({
   const features = me.features as Record<string, boolean> | undefined;
   const statementsOn = features?.statements === true;
   const cashOn = features?.cash === true;
+  const masterOn = features?.[MASTER_FEATURE] === true;
   const filteredAccounts = useMemo(() => {
     if (!data) return [];
     const q = accQuery.trim().toLowerCase();
@@ -353,7 +357,12 @@ export function BooksSettingsSection({
                 <ReportOpenings me={me} year={year} onChanged={onChanged} />
               </>
             )}
-            {cat === 'external' && <SheetsPanel canEdit={me.canEdit} initial={summary?.sheets ?? null} />}
+            {cat === 'external' && (
+              <>
+                {masterOn && <MasterFilesPanel canEdit={me.canEdit} onChanged={onChanged} />}
+                {(!masterOn || summary?.sheets.configured) && <SheetsPanel canEdit={me.canEdit} initial={summary?.sheets ?? null} />}
+              </>
+            )}
             {cat === 'advanced' && <FeatureSwitches me={me} onChanged={onChanged} />}
           </div>
         </div>
