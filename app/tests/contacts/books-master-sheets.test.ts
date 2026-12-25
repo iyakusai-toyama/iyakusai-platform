@@ -120,6 +120,22 @@ describe('会計帳簿 in a spreadsheet', () => {
     expect(await failureOf(writer.check('synthetic_spreadsheet_id_0000000009', MARK, []))).toBe('not_found');
   });
 
+  it('says that a sheet is protected from it when Google does, and nothing else of the answer', async () => {
+    const answers = [
+      [400, { error: { code: 400, message: 'Invalid requests[3].updateCells: You are trying to edit a protected cell or object. Please contact the spreadsheet owner. 合成の秘密', status: 'INVALID_ARGUMENT' } }],
+      [400, { error: { code: 400, message: 'Invalid requests[3].updateCells: 合成の秘密' } }],
+    ] as const;
+    for (const [i, failure] of (['protected', 'invalid'] as const).entries()) {
+      const { google } = setUp();
+      const [status, body] = answers[i]!;
+      const fetchOf = (async (url: string, init?: RequestInit) => (String(url).endsWith(':batchUpdate') ? new Response(JSON.stringify(body), { status }) : google.fetch(url, init))) as typeof fetch;
+      const err = await new MasterWriter(new SheetsClient(key, fetchOf)).write(ID, MARK, [sheet('仕訳帳', rows(1))], 'x').then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(SheetsError);
+      expect((err as SheetsError).failure).toBe(failure);
+      expect(String((err as Error).message) + String((err as Error).stack)).not.toContain('合成の秘密');
+    }
+  });
+
   it('writes a book of 1,200 journals in one request of a few megabytes', async () => {
     const { google, write, file } = setUp();
     await write([sheet('仕訳帳', rows(1_200)), sheet('総勘定元帳', rows(3_000))]);

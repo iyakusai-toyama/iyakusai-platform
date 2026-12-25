@@ -1,12 +1,23 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { parseFormula, sheetsOf } from './books-sheet-calc.js';
 
-// A spreadsheet service that keeps what it is told, for the tests of 会計帳簿（原本）: the requests MasterWriter sends are
-// carried out on a small model of the file, all of them or none (as Google says it does). It refuses what Google would:
-// a cell outside the grid, a sheet name twice, an unknown sheet. No network.
+// A spreadsheet service that keeps what it is told, for the tests of 会計帳簿（原本・控え）: the requests MasterWriter sends
+// are carried out on a small model of the file, all of them or none (as Google says it does). It refuses what Google
+// would: a cell outside the grid, a sheet name twice, an unknown sheet, a formula that is none. No network.
 
-interface Cell {
+export interface FakeCell {
   stringValue?: string;
   numberValue?: number;
+  formulaValue?: string;
+  /** How far the formula was moved from the cell it was written for. */
+  moved?: [rows: number, columns: number];
+}
+interface Range {
+  sheetId: number;
+  startRowIndex: number;
+  endRowIndex: number;
+  startColumnIndex: number;
+  endColumnIndex: number;
 }
 export interface FakeSheet {
   sheetId: number;
@@ -14,9 +25,14 @@ export interface FakeSheet {
   rowCount: number;
   columnCount: number;
   frozenRowCount: number;
-  cells: (Cell | null)[][];
+  hidden: boolean;
+  cells: (FakeCell | null)[][];
+  /** The colours of the cells people see (repeatCell's background), by row and column. */
+  painted: Map<string, unknown>;
+  rules: { ranges: Range[]; formula: string }[];
+  allowed: Map<string, { type: string; values: string[] }>;
   marks: string[];
-  protections: { protectedRangeId: number; description?: string; editors?: { users?: string[] }; warningOnly?: boolean }[];
+  protections: { protectedRangeId: number; description?: string; editors?: { users?: string[] }; warningOnly?: boolean; unprotectedRanges?: Range[] }[];
   filter: { startRowIndex: number; endRowIndex: number } | null;
 }
 export interface FakeFile {
@@ -25,13 +41,24 @@ export interface FakeFile {
   sheets: FakeSheet[];
 }
 
-const blank = (sheetId: number, title: string): FakeSheet => ({ sheetId, title, rowCount: 1000, columnCount: 26, frozenRowCount: 0, cells: [], marks: [], protections: [], filter: null });
+const blank = (sheetId: number, title: string): FakeSheet => ({ sheetId, title, rowCount: 1000, columnCount: 26, frozenRowCount: 0, hidden: false, cells: [], painted: new Map(), rules: [], allowed: new Map(), marks: [], protections: [], filter: null });
 export const blankFile = (): FakeFile => ({ timeZone: 'America/Los_Angeles', marks: [], sheets: [blank(0, 'シート1')] });
 export const addFakeSheet = (file: FakeFile, title: string) => {
   const s = blank(90_000 + file.sheets.length, title);
   file.sheets.push(s);
   return s;
 };
+
+const PEOPLE_MAY = (s: FakeSheet, r: number, c: number) => s.protections.every((p) => p.warningOnly || (p.unprotectedRanges ?? []).some((u) => u.startRowIndex <= r && r < u.endRowIndex && u.startColumnIndex <= c && c < u.endColumnIndex));
+
+/** A person types into a cell (rows and columns from 1): false when it is protected. Null clears it. */
+export function typeInto(file: FakeFile, title: string, row: number, column: number, value: string | number | null): boolean {
+  const s = file.sheets.find((x) => x.title === title)!;
+  if (!PEOPLE_MAY(s, row - 1, column - 1)) return false;
+  s.cells[row - 1] ??= [];
+  s.cells[row - 1]![column - 1] = value === null ? null : typeof value === 'number' ? { numberValue: value } : { stringValue: value };
+  return true;
+}
 
 export const SERVICE_ACCOUNT = 'books-writer@synthetic-project.iam.gserviceaccount.com';
 export const fakeKey = () => ({ clientEmail: SERVICE_ACCOUNT, privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
@@ -62,7 +89,14 @@ export class FakeGoogle {
     const file = this.files.get(id);
     if (!file) return answer(404);
     if (this.closed.has(id)) return answer(403);
-    if ((init?.method ?? 'GET') === 'GET') return answer(200, this.meta(file));
+    if ((init?.method ?? 'GET') === 'GET') {
+      const cell = /\/values\/'(.+)'!([A-Z])(\d+)$/.exec(decodeURIComponent(url));
+      if (!cell) return answer(200, this.meta(file));
+      const s = file.sheets.find((x) => x.title === cell[1]);
+      if (!s) return answer(400);
+      const has = s.cells[Number(cell[3]) - 1]?.[cell[2]!.charCodeAt(0) - 65];
+      return answer(200, has ? { values: [[String(has.stringValue ?? has.numberValue ?? '')]] } : {});
+    }
     const text = String(init!.body);
     this.posts.push({ id, bytes: Buffer.byteLength(text), requests: JSON.parse(text).requests });
     await this.gate;
@@ -86,7 +120,7 @@ export class FakeGoogle {
     return {
       properties: { timeZone: file.timeZone },
       developerMetadata: file.marks,
-      sheets: file.sheets.map((s) => ({ properties: { sheetId: s.sheetId, title: s.title }, protectedRanges: s.protections, developerMetadata: s.marks.map((metadataKey) => ({ metadataKey })) })),
+      sheets: file.sheets.map((s) => ({ properties: { sheetId: s.sheetId, title: s.title, gridProperties: { rowCount: s.rowCount } }, ...(s.rules.length > 0 ? { conditionalFormats: s.rules.map((r) => ({ ranges: r.ranges.map(({ sheetId }) => ({ sheetId })) })) } : {}), protectedRanges: s.protections, developerMetadata: s.marks.map((metadataKey) => ({ metadataKey })) })),
     };
   }
 
@@ -98,6 +132,17 @@ export class FakeGoogle {
       const { startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 } = range;
       if (!(0 <= r0 && r0 < r1 && r1 <= s.rowCount && 0 <= c0 && c0 < c1 && c1 <= s.columnCount)) refuse(`${name}: ${JSON.stringify(range)} is not in ${s.title}`);
       return s;
+    };
+    const formula = (cell: FakeCell | null | undefined): FakeCell | null => {
+      if (cell?.formulaValue === undefined) return cell ?? null;
+      let sheets: string[] = [];
+      try {
+        sheets = sheetsOf(parseFormula(cell.formulaValue));
+      } catch (err) {
+        refuse(`${name}: ${String(err)}`);
+      }
+      for (const t of sheets) if (!file.sheets.some((s) => s.title === t)) refuse(`${name}: no sheet ${t}`);
+      return cell;
     };
     switch (name) {
       case 'updateSpreadsheetProperties':
@@ -117,6 +162,7 @@ export class FakeGoogle {
         const s = sheet(r.properties.sheetId);
         const g = r.properties.gridProperties;
         if (g.rowCount <= g.frozenRowCount) refuse('updateSheetProperties: every row frozen');
+        if (r.fields.split(',').includes('hidden')) s.hidden = r.properties.hidden;
         Object.assign(s, { rowCount: g.rowCount, columnCount: g.columnCount, frozenRowCount: g.frozenRowCount });
         s.cells = s.cells.slice(0, g.rowCount).map((row) => row.slice(0, g.columnCount));
         file.sheets.splice(file.sheets.indexOf(s), 1);
@@ -128,14 +174,39 @@ export class FakeGoogle {
         if (r.rows.length > r.range.endRowIndex - r.range.startRowIndex) refuse('updateCells: too many rows');
         for (let i = r.range.startRowIndex; i < r.range.endRowIndex; i += 1) {
           const values = r.rows[i - r.range.startRowIndex]?.values ?? [];
-          if (values.length > r.range.endColumnIndex) refuse('updateCells: too many cells');
-          s.cells[i] = Array.from({ length: s.columnCount }, (_, c) => values[c]?.userEnteredValue ?? null);
+          const from = r.range.startColumnIndex;
+          if (values.length > r.range.endColumnIndex - from) refuse('updateCells: too many cells');
+          s.cells[i] = Array.from({ length: s.columnCount }, (_, c) => (from <= c && c < r.range.endColumnIndex ? formula(values[c - from]?.userEnteredValue) : (s.cells[i]?.[c] ?? null)));
         }
         return;
       }
-      case 'repeatCell':
+      case 'repeatCell': {
+        const s = inside(r.range);
+        const { startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 } = r.range;
+        const value = r.fields === 'userEnteredValue' ? formula(r.cell.userEnteredValue) : null;
+        const back = r.fields === 'userEnteredFormat' ? null : r.cell.userEnteredFormat?.backgroundColorStyle;
+        for (let i = r0; i < r1; i += 1) {
+          for (let c = c0; c < c1; c += 1) {
+            if (value) (s.cells[i] ??= Array.from({ length: s.columnCount }, () => null))[c] = { ...value, moved: [i - r0, c - c0] };
+            else if (back !== undefined) s.painted.set(`${i},${c}`, back);
+          }
+        }
+        return;
+      }
       case 'updateBorders':
         inside(r.range);
+        return;
+      case 'setDataValidation':
+        inside(r.range).allowed.set(`${r.range.startRowIndex},${r.range.startColumnIndex}`, { type: r.rule.condition.type, values: r.rule.condition.values.map((v: any) => v.userEnteredValue) });
+        return;
+      case 'addConditionalFormatRule': {
+        const at = formula({ formulaValue: r.rule.booleanRule.condition.values[0].userEnteredValue })!.formulaValue!;
+        for (const range of r.rule.ranges) inside(range).rules.splice(r.index, 0, { ranges: r.rule.ranges, formula: at });
+        return;
+      }
+      case 'deleteConditionalFormatRule':
+        if (sheet(r.sheetId).rules.length <= r.index) refuse('deleteConditionalFormatRule: none');
+        sheet(r.sheetId).rules.splice(r.index, 1);
         return;
       case 'updateDimensionProperties':
         if (r.range.endIndex > sheet(r.range.sheetId).columnCount) refuse('updateDimensionProperties: no such column');
@@ -151,7 +222,7 @@ export class FakeGoogle {
         return;
       case 'updateProtectedRange': {
         const p = file.sheets.flatMap((s) => s.protections).find((x) => x.protectedRangeId === r.protectedRange.protectedRangeId) ?? refuse('updateProtectedRange: none');
-        Object.assign(p, r.protectedRange);
+        for (const f of r.fields.split(',')) Object.assign(p, { [f]: r.protectedRange[f] });
         return;
       }
       case 'deleteProtectedRange':

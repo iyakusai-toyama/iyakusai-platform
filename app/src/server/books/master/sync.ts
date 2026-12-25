@@ -1,30 +1,33 @@
 import { createHash } from 'node:crypto';
 import { fiscalRange, tokyoDate } from '../../../shared/books.js';
-import { MASTER_FEATURE, MASTER_STALE_HOURS } from '../../../shared/books-master.js';
+import { MASTER_FEATURE, MASTER_STALE_HOURS, spreadsheetUrl, type MasterKind } from '../../../shared/books-master.js';
 import { fmtDate } from '../../../shared/fmtDate.js';
 import { featureOn } from '../features.js';
 import { bookMode } from '../ledger/mode.js';
 import { addDays } from '../ledger/read.js';
 import { SheetsError, TRANSIENT, type SheetsFailure } from '../sheets.js';
 import type { BooksStore } from '../store.js';
-import { masterFiles } from './files.js';
-import type { MasterSheet, MasterWriter } from './grid.js';
-import { originalSheets } from './original.js';
+import { BACKUP_TITLES, backupSheets } from './backup.js';
+import { masterFiles, type MasterFile } from './files.js';
+import type { BookSheet, MasterWriter } from './grid.js';
+import type { WaitingInvoice } from './invoices.js';
+import { ORIGINAL_TITLES, originalSheets } from './original.js';
 
-// When the files of 会計帳簿（原本） are written (2026-12-25):
+// When the files of 会計帳簿（原本・控え） are written (2026-12-25):
 // - after a change of the books (with a pause, so a run of changes is one write), and when a file is chosen;
 // - once a day without a change too, during the fiscal year and a month after it: 「システムが最後に書いた時刻」 on the
 //   cover then says whether the app is alive. A year long over is written only when something of it changed;
 // - again after a failure, sooner when it may pass by itself.
 // What was sent last is kept as a hash, so an unchanged book is not sent again on the same day. Nothing is written
-// while the part's switch is off or the books are not the single-entry book.
+// while the part's switch is off or the books are not the single-entry book. A file that cannot be written does not
+// hold up the others.
 
 const DAILY_AFTER_DAYS = 31;
 const TICK_MS = 60 * 60_000;
 const RETRY_SOON_MS = 60_000;
 const RETRY_LATER_MS = 10 * 60_000;
 
-/** What the last writes of a year's file came to (in the books' meta table, so that a restart keeps it). */
+/** What the last writes of a file came to (in the books' meta table, so that a restart keeps it). */
 export interface MasterState {
   spreadsheetId: string;
   lastOkAt: string | null;
@@ -36,12 +39,14 @@ export interface MasterState {
   hash: string | null;
 }
 
-const metaKey = (fiscalYear: number) => `master.original.${fiscalYear}`;
+type FileOf = Pick<MasterFile, 'kind' | 'fiscalYear' | 'spreadsheetId'>;
+const metaKey = (f: Pick<FileOf, 'kind' | 'fiscalYear'>) => `master.${f.kind}.${f.fiscalYear}`;
 
-/** The state of a year's file; a fresh one when another file was chosen since. */
-export function masterState(store: BooksStore, fiscalYear: number, spreadsheetId: string): MasterState {
+/** The state of a file; a fresh one when another was chosen in its place since. */
+export function masterState(store: BooksStore, file: FileOf): MasterState {
+  const { spreadsheetId } = file;
   const fresh: MasterState = { spreadsheetId, lastOkAt: null, lastAttemptAt: null, lastError: null, failingSince: null, hash: null };
-  const raw = store.meta(metaKey(fiscalYear));
+  const raw = store.meta(metaKey(file));
   if (!raw) return fresh;
   try {
     const saved = JSON.parse(raw) as MasterState;
@@ -51,7 +56,9 @@ export function masterState(store: BooksStore, fiscalYear: number, spreadsheetId
   }
 }
 
-export const originalMark = (fiscalYear: number) => `original:${fiscalYear}`;
+/** What a file says of itself: whose book it holds. */
+export const fileMark = (f: Pick<FileOf, 'kind' | 'fiscalYear'>) => `${f.kind}:${f.fiscalYear}`;
+export const TITLES: Record<MasterKind, readonly string[]> = { original: ORIGINAL_TITLES, backup: BACKUP_TITLES };
 
 /** The part is on and the books are what the files are made from. */
 export const masterOn = (store: BooksStore) => featureOn(store, MASTER_FEATURE) && bookMode(store) === 'ledger';
@@ -71,7 +78,7 @@ export function staleMasterFiles(store: BooksStore, now: number): number {
   if (!masterOn(store)) return 0;
   const hours = (since: string) => (now - Date.parse(since)) / 3_600_000;
   return masterFiles(store).files.filter((f) => {
-    const s = masterState(store, f.fiscalYear, f.spreadsheetId);
+    const s = masterState(store, f);
     if (s.failingSince !== null && hours(s.failingSince) >= MASTER_STALE_HOURS) return true;
     const begins = `${fiscalRange(f.fiscalYear, store.fiscalStartMonth()).from}T00:00:00+09:00`;
     const since = s.lastOkAt ?? (Date.parse(f.setAt) > Date.parse(begins) ? f.setAt : begins);
@@ -83,6 +90,8 @@ export interface MasterSyncDeps {
   store: BooksStore;
   writer: Pick<MasterWriter, 'write' | 'check' | 'account'>;
   nameOf: (userId: string) => string;
+  /** 入金確認's invoices that wait for their money; none without it. */
+  invoices: () => WaitingInvoice[];
   now: () => number;
   debounceMs: number;
   tickMs?: number;
@@ -114,7 +123,7 @@ export class MasterSync {
   /** A file that should have been written today and was not. */
   private behind(): boolean {
     const { store } = this.deps;
-    return masterOn(store) && masterFiles(store).files.some((f) => this.daily(f.fiscalYear) && !this.writtenToday(masterState(store, f.fiscalYear, f.spreadsheetId)));
+    return masterOn(store) && masterFiles(store).files.some((f) => this.daily(f.fiscalYear) && !this.writtenToday(masterState(store, f)));
   }
 
   private today(): string {
@@ -188,27 +197,39 @@ export class MasterSync {
     const { store } = this.deps;
     if (!masterOn(store)) return;
     let retryMs = 0;
-    for (const { fiscalYear, spreadsheetId } of masterFiles(store).files) {
+    for (const file of masterFiles(store).files) {
       if (this.closed) return;
-      const failure = await this.writeFile(fiscalYear, spreadsheetId, all);
+      const failure = await this.writeFile(file, all);
       if (failure) retryMs = Math.max(retryMs, TRANSIENT.has(failure) ? RETRY_SOON_MS : RETRY_LATER_MS);
     }
     if (retryMs > 0) this.request(Math.max(retryMs, this.deps.debounceMs), true);
   }
 
-  private async writeFile(fiscalYear: number, spreadsheetId: string, all: boolean): Promise<SheetsFailure | null> {
-    const { store, writer, nameOf, now } = this.deps;
+  /** A file's sheets as the book is now; null before its year has begun. */
+  private build({ kind, fiscalYear }: FileOf): BookSheet[] | null {
+    const { store, nameOf, invoices } = this.deps;
+    const today = this.today();
+    const url = (of: MasterKind) => {
+      const other = masterFiles(store).files.find((f) => f.fiscalYear === fiscalYear && f.kind === of);
+      return other ? spreadsheetUrl(other.spreadsheetId) : null;
+    };
+    return kind === 'original' ? originalSheets(store, { fiscalYear, today, nameOf, backupUrl: url('backup') }) : backupSheets(store, { fiscalYear, today, invoices: invoices(), originalUrl: url('original') });
+  }
+
+  private async writeFile(file: FileOf, all: boolean): Promise<SheetsFailure | null> {
+    const { store, writer, now } = this.deps;
+    const { fiscalYear, spreadsheetId } = file;
     const at = new Date(now()).toISOString();
-    const before = masterState(store, fiscalYear, spreadsheetId);
+    const before = masterState(store, file);
     /** Only while the file is still the year's (another one may have been chosen while this was on its way). */
     const save = (s: MasterState) => {
       if (this.closed) return;
-      if (masterFiles(store).files.some((f) => f.fiscalYear === fiscalYear && f.spreadsheetId === spreadsheetId)) store.setMeta(metaKey(fiscalYear), JSON.stringify(s));
+      if (masterFiles(store).files.some((f) => f.kind === file.kind && f.fiscalYear === fiscalYear && f.spreadsheetId === spreadsheetId)) store.setMeta(metaKey(file), JSON.stringify(s));
     };
     try {
-      let sheets: MasterSheet[] | null;
+      let sheets: BookSheet[] | null;
       try {
-        sheets = originalSheets(store, { fiscalYear, today: this.today(), nameOf });
+        sheets = this.build(file);
       } catch {
         throw new SheetsError('build');
       }
@@ -216,7 +237,7 @@ export class MasterSync {
       const hash = createHash('sha256').update(JSON.stringify(sheets)).digest('hex');
       const due = all || before.lastError !== null || before.hash !== hash || (this.daily(fiscalYear) && !this.writtenToday(before));
       if (!due) return null;
-      await writer.write(spreadsheetId, originalMark(fiscalYear), sheets, fmtDate(at));
+      await writer.write(spreadsheetId, fileMark(file), sheets, fmtDate(at));
       save({ spreadsheetId, lastOkAt: new Date(now()).toISOString(), lastAttemptAt: at, lastError: null, failingSince: null, hash });
       return null;
     } catch (err) {

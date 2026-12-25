@@ -14,6 +14,7 @@ import { BANK_SWEEP_INTERVAL_MS, BankService } from '../bank/service.js';
 import { heldDepositFees } from '../books/ledger-screens/deposit-routes.js';
 import { registerBooksRoutes } from '../books/routes.js';
 import { sheetTabs } from '../books/sheet-tabs.js';
+import { waitingInvoices } from '../books/master/invoices.js';
 import { MasterWriter } from '../books/master/grid.js';
 import { MasterSync } from '../books/master/sync.js';
 import { SheetsClient, SheetsSync, SheetsWriter } from '../books/sheets.js';
@@ -366,11 +367,17 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   const sheetsNameOf = (userId: string) => deps.people.lookup(userId)?.displayName ?? '（不明な利用者）';
   const spreadsheetId = rt.config.booksSheets?.spreadsheetId ?? null;
   if (books && rt.config.booksSheets && spreadsheetId === null) {
-    // Version 2: 会計帳簿（原本）, one file a fiscal year, chosen on the screen (books/master/).
+    // Version 2: 会計帳簿（原本・控え）, one file of each a fiscal year, chosen on the screen (books/master/).
     const sheetsConfig = rt.config.booksSheets;
-    const sync = new MasterSync({ store: books, writer: new MasterWriter(new SheetsClient(sheetsConfig, rt.sheetsFetch ?? fetch, now)), nameOf: sheetsNameOf, now, debounceMs: sheetsConfig.debounceSeconds * 1000 });
+    const masterBooks = books;
+    const invoices = () => (paymentsStore ? waitingInvoices(masterBooks, paymentsStore, organizations) : []);
+    const sync = new MasterSync({ store: books, invoices, writer: new MasterWriter(new SheetsClient(sheetsConfig, rt.sheetsFetch ?? fetch, now)), nameOf: sheetsNameOf, now, debounceMs: sheetsConfig.debounceSeconds * 1000 });
     booksMaster = sync;
     app.addHook('onClose', async () => sync.close());
+    // 入金確認's invoices are on the backup: a change of them asks for a write as one of the books does.
+    app.addHook('onResponse', async (request, reply) => {
+      if (request.method !== 'GET' && request.url.startsWith('/api/payments/') && reply.statusCode < 300) sync.request();
+    });
     // After a restart: what changed while the app was down (an unchanged book is not sent again on the same day).
     sync.request();
   }

@@ -425,7 +425,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'settings',
     description: '科目・ルール・期首残高・外部連携・高度な設定を管理します。',
     count: (s) => s.sectionCounts.settings ?? 0,
-    countMeaning: '1 日以上スプレッドシートに書き込めていない会計帳簿（原本）',
+    countMeaning: '1 日以上スプレッドシートに書き込めていない会計帳簿（原本・控え）',
     countLabel: '書き込み待ち',
     describe: (me) => (me.bookMode === 'ledger' ? '科目・ルール・予算・期首残高と締め・外部連携・高度な設定を管理します。' : '科目・ルール・期首残高・外部連携・高度な設定を管理します。'),
     visible: mayWork,
