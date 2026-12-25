@@ -27,7 +27,12 @@ const CHECKS = [
     re: /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/g,
     ok: () => false,
   },
-  { what: '個人のフォルダのパス', re: /[A-Za-z]:\\\\?Users\\|\/Users\/[^/\s"]+|\/home\/[^/\s"]+/g, ok: () => false },
+  {
+    what: '個人のフォルダのパス',
+    re: /[A-Za-z]:\\\\?Users\\|\/Users\/[^/\s"]+|\/home\/[^/\s"]+/g,
+    // アプリの API（/api/home/books など）はフォルダではない。/api が文字列の頭にあるときだけ通す。
+    ok: (m) => m[0].startsWith('/home/') && /(?:^|[\s"'`])\/api$/.test(m.input.slice(Math.max(0, m.index - 5), m.index)),
+  },
 ];
 
 /** dir の demo-data/*.json と index.html を調べ、問題の一覧を返す。 */
