@@ -107,6 +107,9 @@ import { FeatureSettings } from './ops/feature-settings.js';
 import { AppUpdateService, DEFAULT_APP_UPDATE_DIR } from './ops/app-update.js';
 import { UpdateLogService } from './ops/update-log.js';
 import { demoUpdateLogSeed } from './ops/update-log-seed.js';
+import { DEMO_SITE, DemoSiteStats } from './site-stats/demo.js';
+import { GoogleSiteStats } from './site-stats/google.js';
+import { SiteStatsService } from './site-stats/service.js';
 import { ClaudeTokenService, DEFAULT_CLAUDE_TOKEN_DIR } from './ops/claude-token.js';
 
 // Server composition from a validated configuration (used by main.ts and by tests that exercise
@@ -705,6 +708,14 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   if (config.mailbox?.siteEditor) features?.started('siteEditor');
   // Google Tag Manager is the file /tag-manager.js and the policy, both made from tag-manager.json (nothing can fail to open).
   if (config.mailbox?.tagManager) features?.started('tagManager');
+  // ログ › Webサイトの閲覧数 (2026-12-25): on with site-stats.json next to the mail configuration (Google Analytics, as the
+  // service account), or in the demo (synthetic figures). Google is first asked when someone opens the screen.
+  const siteStatsConfig = config.mailbox?.siteStats ?? null;
+  let siteStats: SiteStatsService | null = null;
+  if (siteStatsConfig) {
+    siteStats = new SiteStatsService({ site: siteStatsConfig.siteHost, source: new GoogleSiteStats(siteStatsConfig) });
+    features?.started('siteStats');
+  } else if (config.auth.mode === 'demo') siteStats = new SiteStatsService({ site: DEMO_SITE, source: new DemoSiteStats() });
   // AI assistants (MCP, 2026-12-18): on with mcp.json next to the mail configuration (mcp/config.ts). The issuer and the
   // endpoint are made from the public origin; the connections are kept beside the account file.
   let mcp: McpRuntime | null = null;
@@ -771,6 +782,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     featureSettings,
     appUpdate,
     updateLog,
+    siteStats,
     claudeToken,
     botDatasourceKey: config.botDatasourceKey,
     decisions,

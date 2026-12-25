@@ -72,6 +72,41 @@ test('a member reads the changes to the system: by target, by a word, and the pu
   await expect(items).toHaveCount(6);
 });
 
+test('a member reads the website’s views: the periods, the chart by the keyboard, its table, and the pages', async ({ page }) => {
+  // ログ › Webサイトの閲覧数 (2026-12-25): the demo's synthetic figures (server/site-stats/demo.ts).
+  await resetSample(page);
+  await loginAs(page, 'u-editor-a');
+  await page.goto('/#/logs');
+  await page.getByTestId('logs-section-site').click();
+  await expect(page).toHaveURL(/#\/logs\/site$/);
+  await expect(page.getByTestId('logs-section-site')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('site-stats-days-28')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('site-stats-range')).toContainText('28 日間');
+  await expect(page.getByTestId('site-stats-total-views')).toContainText('前の 28 日間');
+
+  await page.getByTestId('site-stats-days-7').click();
+  await expect(page.getByTestId('site-stats-range')).toContainText('7 日間');
+  await page.getByText('表で見る').click();
+  const days = page.locator('.site-stats-table tbody tr');
+  await expect(days).toHaveCount(7);
+
+  // The chart's last day, then the day before: the same figures as the table's first two rows.
+  await page.getByTestId('site-stats-chart').focus();
+  const tip = page.getByTestId('site-stats-tip');
+  for (const row of [0, 1]) {
+    if (row > 0) await page.keyboard.press('ArrowLeft');
+    await expect(tip).toContainText((await days.nth(row).locator('th').textContent())!);
+    await expect(tip).toContainText(`閲覧数 ${await days.nth(row).locator('td').first().textContent()} 回`);
+  }
+
+  const first = page.getByTestId('site-stats-page-list').getByRole('link').first();
+  await expect(first).toHaveAttribute('href', 'https://festival.example/');
+  await expect(first).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(page.getByTestId('site-stats-device-list')).toContainText('スマートフォン');
+  await page.reload();
+  await expect(page.getByTestId('site-stats')).toBeVisible();
+});
+
 test('a member who may not read the chat logs sees only the Bot part, even at the chat address', async ({ page }) => {
   await resetSample(page);
   await loginAs(page, 'u-editor-a');

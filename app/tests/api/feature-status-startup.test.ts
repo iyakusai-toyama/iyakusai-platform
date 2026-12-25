@@ -111,6 +111,7 @@ describe('the optional features at the start', () => {
       siteEditor: 'off',
       push: 'off',
       tagManager: 'on',
+      siteStats: 'off',
       mcp: 'off',
     });
     expect(view.items.find((i) => i.key === 'vault')?.reason).toMatch(/vault\.sqlite3/);

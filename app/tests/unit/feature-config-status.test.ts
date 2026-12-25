@@ -16,6 +16,7 @@ import { FeatureStatusBoard, safeConfigReason, type FeatureConfigResult } from '
 import { PUSH_CONFIG_FILE } from '../../src/server/push/config.js';
 import { SITE_EDITOR_CONFIG_FILE } from '../../src/server/site-editor/config.js';
 import { MCP_CONFIG_FILE } from '../../src/server/mcp/config.js';
+import { SITE_STATS_CONFIG_FILE } from '../../src/server/site-stats/config.js';
 import { TAG_MANAGER_CONFIG_FILE } from '../../src/server/tag-manager/config.js';
 import { VAULT_CONFIG_FILE } from '../../src/server/vault/config.js';
 import {
@@ -146,6 +147,7 @@ describe('the optional features’ files at the start', () => {
       availability: 'config_error',
       push: 'config_error',
       tagManager: 'read',
+      siteStats: 'off',
       mcp: 'off',
     });
     const reason = (key: string) => features.find((f) => f.key === key)!.reason!;
@@ -219,6 +221,7 @@ describe('the screen’s words and the line at the top', () => {
       SITE_EDITOR_CONFIG_FILE,
       PUSH_CONFIG_FILE,
       TAG_MANAGER_CONFIG_FILE,
+      SITE_STATS_CONFIG_FILE,
       MCP_CONFIG_FILE,
     ]);
   });

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "serviceAccountKeyFile": "/config/site-stats-key.json",
+  "propertyId": "123456789",
+  "siteHost": "www.example.jp"
+}

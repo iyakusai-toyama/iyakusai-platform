@@ -84,3 +84,55 @@
   .gchat-space-select { display: flex; flex-direction: column; gap: 4px; font-weight: 700; }
   .gchat-space-select select { min-height: 44px; font-weight: 400; }
 }
+
+/* Webサイトの閲覧数 (2026-12-25): one measure, one colour (the data-visualisation palette's blue, its dark step on the
+   dark themes, as 財務レポート's 収入); figures and axes in the theme's inks. */
+.site-stats { --site-stats-mark: #2a78d6; max-width: 1100px; }
+:root[data-theme='dark'] .site-stats,
+:root[data-theme='dark-soft'] .site-stats { --site-stats-mark: #3987e5; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .site-stats { --site-stats-mark: #3987e5; }
+}
+.site-stats h2 { font-size: 17px; margin: 24px 0 8px; }
+.site-stats-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 12px 0 0; }
+.site-stats-totals > div { border-top: 2px solid var(--border); padding-top: 8px; }
+.site-stats-totals dt { font-weight: 700; }
+.site-stats-totals dd { margin: 0; display: grid; gap: 2px; }
+.site-stats-number { font-size: 30px; font-weight: 700; line-height: 1.3; }
+.site-stats-number small { font-size: 15px; font-weight: 400; }
+.site-stats-compare { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.site-stats-totals .hint { margin: 2px 0 0; font-size: 13px; }
+
+.site-stats-plot { position: relative; min-width: 0; touch-action: pan-y; }
+.site-stats-plot:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.site-stats-plot svg { display: block; max-width: 100%; }
+.site-stats-grid { stroke: var(--line-soft); stroke-width: 1; shape-rendering: crispEdges; }
+.site-stats-axis { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }
+.site-stats-tick { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.site-stats-line { fill: none; stroke: var(--site-stats-mark); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.site-stats-dot { fill: var(--site-stats-mark); stroke: var(--paper); stroke-width: 2; }
+.site-stats-tip { position: absolute; top: 0; display: grid; gap: 2px; padding: 6px 10px; font-size: 13px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 12px var(--shadow-soft); pointer-events: none; }
+.site-stats-tip-day { color: var(--muted); }
+
+.site-stats-table summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; color: var(--accent); }
+.site-stats-table table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.site-stats-table th, .site-stats-table td { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--border); text-align: right; }
+.site-stats-table th:first-child { text-align: left; font-weight: 400; }
+
+.site-stats-ranks { list-style: none; margin: 0; padding: 0; }
+.site-stats-ranks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: end; padding: 6px 0; }
+.site-stats-name { overflow-wrap: anywhere; }
+.site-stats-name a { display: inline-flex; align-items: center; min-height: 24px; }
+.site-stats-path { display: block; font-size: 13px; color: var(--muted); }
+.site-stats-figure { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-stats-bar { grid-column: 1 / -1; display: block; height: 8px; }
+.site-stats-bar > span { display: block; height: 100%; min-width: 2px; background: var(--site-stats-mark); border-radius: 0 4px 4px 0; }
+.site-stats-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; }
+
+@media (max-width: 640px) {
+  .site-stats-totals, .site-stats-pair { grid-template-columns: minmax(0, 1fr); }
+  /* Up to four parts (2026-12-25): two on a line, so that a name stays on one. */
+  .logs .bot-sections ul { flex-wrap: wrap; }
+  .logs .bot-sections li { flex: 1 1 calc((100% - 6px) / 2); }
+  .site-stats-name a { min-height: 44px; }
+}

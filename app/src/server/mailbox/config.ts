@@ -12,6 +12,7 @@ import { parseKeyMaterial } from '../tasks/signing.js';
 import { loadSiteEditorConfig, type SiteEditorConfig } from '../site-editor/config.js';
 import { loadVaultConfig, type VaultConfig } from '../vault/config.js';
 import { loadPushConfig, type PushConfig } from '../push/config.js';
+import { loadSiteStatsConfig, type SiteStatsConfig } from '../site-stats/config.js';
 import { loadTagManagerConfig, type TagManagerConfig } from '../tag-manager/config.js';
 import { loadMcpConfig, type McpConfig } from '../mcp/config.js';
 import { safeConfigReason, type FeatureConfigResult } from '../ops/feature-status.js';
@@ -83,6 +84,8 @@ export interface MailboxConfig {
   push?: PushConfig | null;
   /** Google Tag Manager on the app's pages (tag-manager.json next to this file, 2026-12-11); absent or null when off. */
   tagManager?: TagManagerConfig | null;
+  /** The website's figures from Google Analytics (site-stats.json next to this file, 2026-12-25); absent or null when off. */
+  siteStats?: SiteStatsConfig | null;
   /** Connections from AI assistants (mcp.json next to this file, 2026-12-18); absent or null when off. */
   mcp?: McpConfig | null;
   /** How each optional feature's file was read (2026-12-11, 設定 › 期限と見張り); absent when not read from files (tests). */
@@ -300,8 +303,9 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const availability = optional('availability', '空き具合（Google カレンダー）', () => loadAvailabilityConfig(file));
   const push = optional('push', '通知（プッシュ）', () => loadPushConfig(file));
   const tagManager = optional('tagManager', 'アクセス解析（Google タグ マネージャー）', () => loadTagManagerConfig(file));
+  const siteStats = optional('siteStats', 'Webサイトの閲覧数（Google アナリティクス）', () => loadSiteStatsConfig(file));
   const mcp = optional('mcp', 'AI の接続（MCP）', () => loadMcpConfig(file));
-  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, mcp, features };
+  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, siteStats, mcp, features };
 }
 
 /**
