@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import { ApiFailure, toFailure } from '../../api';
+import { useLoader } from '../../useLoader';
 import { newOperationId } from '../tasks/common';
 import {
   DECISION_DEPARTMENT_KEY,
@@ -8,6 +9,7 @@ import {
   DECISION_SOURCE_LABELS,
   DECISION_VENUE_LABELS,
   DECISION_VENUES,
+  decisionTaskId,
   isDecisionDate,
   type DecisionDetailResponse,
   type DecisionInput,
@@ -15,8 +17,10 @@ import {
   type DecisionSourceKind,
   type DecisionVenue,
 } from '../../../shared/decisions';
-import { decisionApi, forgetDecisionMeta } from './decisionsApi';
+import { decisionApi, forgetDecisionMeta, loadDecisionTasks } from './decisionsApi';
 import { parseWords } from './decisionLinks';
+import { taskOfNumber } from './taskChoices';
+import { TaskLinksField } from './TaskLinksField';
 
 // The form of a decision: a new one, an edit of an active one, or a change (a new decision that replaces it).
 // Its values are kept when a save fails. A registration keeps one token for the whole form, so a retry after a
@@ -87,7 +91,9 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
   const [venue, setVenue] = useState<DecisionVenue>(initial.venue);
   const [venueOther, setVenueOther] = useState(initial.venueOther);
   const [sources, setSources] = useState<DraftSource[]>(() => toDraft(initial.sources));
-  const [taskText, setTaskText] = useState(initial.taskIds.join(' '));
+  const tasks = useLoader(loadDecisionTasks);
+  const [taskIds, setTaskIds] = useState<string[]>(() => [...new Set(initial.taskIds.map(decisionTaskId))]);
+  const [taskQuery, setTaskQuery] = useState('');
   const [changeNote, setChangeNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -110,6 +116,14 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
       setError(problem);
       return;
     }
+    // A number typed and not picked is taken; a word is not dropped unsaid.
+    const typed = taskQuery.trim();
+    const typedTask = typed ? taskOfNumber(tasks.data, typed) : null;
+    if (typed && !typedTask) {
+      setConflict(false);
+      setError(`関係するタスクの「${typed}」は、候補から選ぶか、消してください。`);
+      return;
+    }
     const input: DecisionInput = {
       title: title.trim(),
       body: body.replace(/\r\n/g, '\n').trimEnd(),
@@ -120,7 +134,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
       sources: sources
         .filter((s) => s.label.trim() !== '')
         .map((s) => ({ kind: s.kind, label: s.label.trim(), refId: s.refId.trim() || null, link: s.link.trim() || null })),
-      taskIds: parseWords(taskText),
+      taskIds: typedTask ? [...new Set([...taskIds, typedTask])] : taskIds,
     };
     setBusy(true);
     setError(null);
@@ -249,10 +263,7 @@ export function DecisionForm({ mode, initial, base, departments, onSaved, onCanc
         )}
       </fieldset>
 
-      <div className="field">
-        <label htmlFor={`${id}-tasks`}>関係するタスク（ID を空白かカンマで区切る・任意）</label>
-        <input id={`${id}-tasks`} type="text" value={taskText} onChange={(e) => setTaskText(e.target.value)} />
-      </div>
+      <TaskLinksField id={`${id}-tasks`} tasks={tasks.data} loading={tasks.loading} value={taskIds} onChange={setTaskIds} query={taskQuery} onQuery={setTaskQuery} disabled={busy} />
 
       {mode === 'change' && (
         <div className="field">

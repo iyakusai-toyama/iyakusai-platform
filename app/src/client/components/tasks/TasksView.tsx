@@ -34,7 +34,7 @@ import { childrenByParent, groupRows, openCount, parentChoices, type RowGroup } 
 import { hasRaci, involves, ME_ACCOUNTABLE, ME_CONSULTED_INFORMED, roleText } from './raci';
 import { RaciTable } from './TaskRaci';
 import { openChildrenText, TaskStatusButtons } from './TaskStatusButtons';
-import { departmentTree, openingView, storedFolded, storedView, storeFolded, storeView, treeKeys, type ListView, type TreeNode } from './tree';
+import { departmentTree, openingView, opensMine, storedFolded, storedMine, storedView, storeFolded, storeMine, storeView, treeKeys, type ListView, type TreeNode } from './tree';
 
 /** Shortcut a link may open the list with (home counts): the matching filter is set. */
 export type TaskFocus = 'overdue' | 'today' | 'mine';
@@ -158,12 +158,36 @@ export function TasksView({
     return r === 'editor' || r === 'admin';
   };
 
+  // The list by department (2026-10-28), offered with several departments at once. The view and the
+  // folded departments are kept in this browser.
+  // A link that sets a filter (the home counts) opens the list, since the people view does not show the filters.
+  // The calendar is a tab of its own since 2026-12-07 (components/calendar/CalendarTab.tsx).
+  const [view, setView] = useState<ListView>(() => openingView(storedView(), !!(route.focus || route.remaining)));
   const [statuses, setStatuses] = useState<TaskStatus[]>(() => [...OPEN_STATUSES]);
   // Tasks completed in this list stay on it (with their reopen button) while done is not shown, so a row does
   // not vanish under the pointer; changing the status filter lets the boxes decide again.
   const [keptDone, setKeptDone] = useState<ReadonlySet<string>>(() => new Set());
   const keepDone = (id: string) => setKeptDone((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
-  const [assignee, setAssignee] = useState<AssigneeFilter>(() => (route.focus === 'mine' ? 'me' : ''));
+  // 自分の担当 from the start (2026-12-26, 会計とUIの見直し §5): it had to be pressed each time. Taking it off (or on) is
+  // kept in this browser; a link that says what to show is not narrowed. Null: nothing was chosen, and the plain list
+  // shows the person's own, the views that look over a department's work (部局ごと・関係図・RACI 表) everyone's.
+  const [chosenAssignee, setChosenAssignee] = useState<AssigneeFilter | null>(() =>
+    route.focus === 'mine' ? 'me' : opensMine(storedMine(), !!(route.focus || route.workspaceId || route.remaining || route.taskId)) ? null : '',
+  );
+  // Without this person's ID there is no 自分の担当 to show.
+  const assignee = userId === null && context.data && (chosenAssignee ?? 'me') === 'me' ? '' : (chosenAssignee ?? (view === 'list' ? 'me' : ''));
+  // Tasks made here for someone else, or handed over here, stay in 自分の担当 until the filter is chosen again: a row does
+  // not vanish while it is being worked on (as keptDone).
+  const [keptOwn, setKeptOwn] = useState<ReadonlySet<string>>(() => new Set());
+  const keepOwn = (id: string) => setKeptOwn((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
+  const setAssignee = (next: AssigneeFilter) => {
+    setChosenAssignee(next);
+    setKeptOwn(new Set());
+  };
+  const chooseMine = (on: boolean) => {
+    storeMine(on);
+    setAssignee(on ? 'me' : '');
+  };
   const [deadline, setDeadline] = useState<DeadlineFilter>(() => (route.focus === 'overdue' ? 'overdue' : route.focus === 'today' ? 'today' : ''));
   const [sort, setSort] = useState<SortKey>('deadline');
   // Phones fold the filters under one button (the list comes first there); wider screens always show them.
@@ -222,11 +246,6 @@ export function TasksView({
   // created under ("＋ 子タスクを追加"; not kept in the link, so a reload opens a plain form).
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [createParent, setCreateParent] = useState<string | null>(null);
-  // The list by department (2026-10-28), offered with several departments at once. The view and the
-  // folded departments are kept in this browser.
-  // A link that sets a filter (the home counts) opens the list, since the people view does not show the filters.
-  // The calendar is a tab of its own since 2026-12-07 (components/calendar/CalendarTab.tsx).
-  const [view, setView] = useState<ListView>(() => openingView(storedView(), !!(route.focus || route.remaining)));
   const [foldedDepartments, setFoldedDepartments] = useState<ReadonlySet<string>>(storedFolded);
   // The role is committee-wide (the same for every department). Anyone who can edit may also reopen a done task
   // (chair's decision 2026-11-03; it was officers only before).
@@ -413,11 +432,15 @@ export function TasksView({
   const otherPerson = NOT_A_PERSON.has(assignee) ? '' : assignee;
   // Each group's counts leave that group's own choice out, so a count says what choosing it would show.
   const statusShown = (t: TaskView) => statuses.includes(t.status) || keptDone.has(t.id);
-  const forDepartments = multi ? searchedAll.filter((t) => statusShown(t) && matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today)) : [];
+  const ownerShown = (t: TaskView) => matchesAssignee(t, assignee, userId) || (assignee === 'me' && keptOwn.has(t.id));
+  const forDepartments = multi ? searchedAll.filter((t) => statusShown(t) && ownerShown(t) && matchesDeadline(t, deadline, today)) : [];
   const departmentCount = (key: string) => (loaded ? forDepartments.filter((t) => covers(coveredKeys([key], departments), t)).length : null);
-  const forStatus = searched.filter((t) => matchesAssignee(t, assignee, userId) && matchesDeadline(t, deadline, today));
+  const forStatus = searched.filter((t) => ownerShown(t) && matchesDeadline(t, deadline, today));
   const forChips = searched.filter(statusShown);
   const list = forStatus.filter(statusShown);
+  // 自分の担当 is on: how many the same choices show for everyone (a search may find it in someone else's).
+  const everyone = assignee === 'me' ? forChips.filter((t) => matchesDeadline(t, deadline, today)).length : null;
+  const onlyMine = everyone !== null && searchText === '' && deadline === '' && !OPEN_STATUSES.some((s) => !statuses.includes(s));
   // Done tasks the other filters would show but the status boxes leave out.
   const hiddenDone = loaded && !statuses.includes('done') ? forStatus.filter((t) => t.status === 'done' && !keptDone.has(t.id)).length : 0;
   const places = held.shownAs === shownAs ? held.places : {};
@@ -743,7 +766,7 @@ export function TasksView({
           </fieldset>
           <div className="filter-chips" role="group" aria-label="担当と期限で絞り込む">
             {userId && (
-              <FilterChip label="自分の担当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && userId !== null && isAssignedTo(t, userId)).length : null} pressed={assignee === 'me'} onToggle={(on) => setAssignee(on ? 'me' : '')} />
+              <FilterChip label="自分の担当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && userId !== null && isAssignedTo(t, userId)).length : null} pressed={assignee === 'me'} onToggle={chooseMine} />
             )}
             <FilterChip label="未割当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && t.assigneeId === null).length : null} pressed={assignee === 'none'} onToggle={(on) => setAssignee(on ? 'none' : '')} />
             {userId && raciShown && (
@@ -776,8 +799,13 @@ export function TasksView({
         </div>
         )}
         <div className="list-bar task-list-summary">
-          <p className="count">{loaded ? (peopleMode ? '人ごとに表示' : `${list.length} 件${filtered ? 'を表示' : ''}`) : 'タスク一覧'}</p>
-          {!peopleMode && filtered && (
+          <p className="count">{loaded ? (peopleMode ? '人ごとに表示' : `${assignee === 'me' ? '自分の担当 ' : ''}${list.length} 件${filtered ? 'を表示' : ''}`) : 'タスク一覧'}</p>
+          {!peopleMode && loaded && everyone !== null && list.length > 0 && (
+            <button type="button" className="quiet" onClick={() => chooseMine(false)} data-testid="tasks-everyone">
+              全員のタスクを表示（{everyone}）
+            </button>
+          )}
+          {!peopleMode && filtered && !onlyMine && (
             <button type="button" className="quiet" onClick={clearAll}>
               絞り込みを解除
             </button>
@@ -821,6 +849,13 @@ export function TasksView({
               </>
             ) : statuses.length === 0 ? (
               <p>表示する状態を選んでください。</p>
+            ) : onlyMine || (everyone !== null && everyone > 0) ? (
+              <>
+                <p>{onlyMine ? '自分の担当の未完了のタスクはありません。' : '自分の担当には、条件に一致するタスクがありません。'}</p>
+                <button type="button" className="secondary" onClick={() => chooseMine(false)} data-testid="tasks-everyone">
+                  全員のタスクを表示（{everyone}）
+                </button>
+              </>
             ) : filtered ? (
               <>
                 <p>条件に一致するタスクはありません。</p>
@@ -945,6 +980,7 @@ export function TasksView({
             onCancel={() => onNavigate({ workspaceId: wsParam, taskId: null, creating: false })}
             onCreated={(task) => {
               setLocalRefresh((n) => n + 1);
+              keepOwn(task.id);
               // The list keeps the chosen departments; the one-department list opens the task's own.
               onNavigate({ workspaceId: multi ? wsParam : task.workspaceId, taskId: task.id, creating: false });
             }}
@@ -963,6 +999,7 @@ export function TasksView({
               // of departments or parent (the task may leave this department's list or move under a project).
               const before = task ? byId.get(task.id) : undefined;
               if (before) holdPlace(before);
+              if (before && userId !== null && isAssignedTo(before, userId)) keepOwn(before.id);
               if (task) setSaved((prev) => ({ ...prev, [task.id]: task }));
               if (task && task.status === 'done' && byId.get(task.id)?.status !== 'done') keepDone(task.id);
               if (!task || listChanged) setLocalRefresh((n) => n + 1);

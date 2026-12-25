@@ -45,6 +45,15 @@ export const DECISION_LIMITS = {
 
 export const DECISION_DEPARTMENT_KEY = /^[a-z]{2,16}$/;
 export const DECISION_TASK_ID = /^[A-Za-z0-9_-]{1,40}$/;
+/**
+ * A task as people write it (#12, 12, ＃１２: what the screens and Discord's /todo show) as the Task service's ID
+ * (task-12); any other ID stays as it is. The form took the ID alone, and #12 was refused (2026-12-26).
+ */
+export function decisionTaskId(text: string): string {
+  const t = text.normalize('NFKC').trim();
+  const m = /^(?:#|task-)?0*(\d{1,9})$/i.exec(t);
+  return m ? `task-${m[1]}` : t;
+}
 /** An in-app link only: a hash path of this app (e.g. `#/all?thread=th_…`). Never an outside address. */
 export const DECISION_APP_LINK = /^#\/[A-Za-z0-9_\-/%.=&?]{1,299}$/;
 export const DECISION_DATE = /^\d{4}-\d{2}-\d{2}$/;

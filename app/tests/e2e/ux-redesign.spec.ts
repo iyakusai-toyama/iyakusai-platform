@@ -104,7 +104,7 @@ test('tasks: one press for my own, counts beside every filter, and no request to
   await expect(mine).toHaveAttribute('aria-pressed', 'true');
   await expect(rows).toHaveCount(count);
   for (const meta of await pane.locator('.task-row .row-meta').allInnerTexts()) expect(meta).toContain('担当: 合成 花子');
-  await expect(pane.locator('.task-list-summary .count')).toHaveText(`${count} 件を表示`);
+  await expect(pane.locator('.task-list-summary .count')).toHaveText(`自分の担当 ${count} 件を表示`);
   await mine.click();
   await expect(mine).toHaveAttribute('aria-pressed', 'false');
   // Search and order too; one button clears every filter.

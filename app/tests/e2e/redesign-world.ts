@@ -122,6 +122,8 @@ function buildTasks(): TaskView[] {
 }
 
 export interface WorldOptions {
+  /** The tasks tab as a browser opens it first: with 自分の担当. */
+  opensMine?: boolean;
   persona?: 'member' | 'officer';
   /** Opened with an empty mailbox list or empty tasks, for the empty states. */
   empty?: boolean;
@@ -197,6 +199,13 @@ export async function installWorld(page: Page, options: WorldOptions = {}): Prom
     set('T-101', 'consulted', [{ kind: 'person', id: TASK_PEOPLE[2]!.id }, { kind: 'department', key: 'kaikei' }]);
     set('T-102', 'accountable', [{ kind: 'person', id: taskIdOf(me) }]);
     set('T-108', 'informed', [{ kind: 'person', id: taskIdOf(me) }]);
+  }
+  // The tasks open with the person's own (2026-12-26, tasks-mine.spec.ts); the specs of this world look at everyone's.
+  if (!options.opensMine) {
+    await page.addInitScript(() => {
+      if (location.protocol === 'about:') return;
+      if (localStorage.getItem('iyakusai.tasks.mine') === null) localStorage.setItem('iyakusai.tasks.mine', 'off');
+    });
   }
   const calls: string[] = [];
   await page.clock.install({ time: new Date(NOW) });

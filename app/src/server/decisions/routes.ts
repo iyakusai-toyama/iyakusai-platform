@@ -10,6 +10,7 @@ import {
   DECISION_SOURCE_KINDS,
   DECISION_STATUSES,
   DECISION_TASK_ID,
+  decisionTaskId,
   DECISION_VENUES,
   isDecisionDate,
   type DecisionDetailResponse,
@@ -61,7 +62,7 @@ const inputShape = {
   venue: z.enum(DECISION_VENUES),
   venueOther: z.string().max(DECISION_LIMITS.venueOther).refine((s) => !CONTROL_LINE.test(s), { message: '使えない文字が入っています。' }),
   sources: z.array(sourceSchema).max(DECISION_LIMITS.sources),
-  taskIds: z.array(z.string().regex(DECISION_TASK_ID)).max(DECISION_LIMITS.taskIds),
+  taskIds: z.array(z.string().max(DECISION_LIMITS.taskId).transform(decisionTaskId).refine((id) => DECISION_TASK_ID.test(id))).max(DECISION_LIMITS.taskIds),
 };
 type RawInput = z.infer<z.ZodObject<typeof inputShape>>;
 const createBody = z.strictObject({

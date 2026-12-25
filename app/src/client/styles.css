@@ -1941,6 +1941,9 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .chip-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .decision-sources .source-row { display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); gap: 6px; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
 .decision-sources .source-row button { justify-self: start; }
+/* 関係するタスク (2026-12-26): the field, and 追加 beside it where there is no list to pick from. */
+.decision-task-find { display: flex; gap: 8px; align-items: center; }
+.decision-task-find input { flex: 1; min-width: 0; }
 .decision-filters { display: grid; gap: 8px; }
 .decisions-list .panel-head { flex-wrap: wrap; }
 .decision-list-items { list-style: none; padding: 0; margin: 0; }
