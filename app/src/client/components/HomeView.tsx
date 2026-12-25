@@ -7,6 +7,7 @@ import type { MailApprovalCounts } from '../../shared/mailbox';
 import type { UpcomingItem } from '../../shared/calendar';
 import type { MailDueResponse } from '../../shared/mailDue';
 import type { AssistantSummary } from '../../shared/assistant';
+import type { HomeBooks } from '../../shared/books-home';
 import type { MissingMasterFiles } from '../../shared/books-master';
 import type { InboxResponse, LineAccountSummary } from '../../shared/line';
 import type { TaskContextResponse } from '../../shared/tasks';
@@ -14,6 +15,7 @@ import type { TaskSummaryResponse } from '../../shared/task-summary';
 import { api, ApiFailure, fmtDate, fmtListDate } from '../api';
 import { useLoader } from '../useLoader';
 import { BotSummaryCard } from './bot/BotSummaryCard';
+import { HomeBooksCard, homeBooksWaiting } from './books/HomeBooksCard';
 import { isBotDisabled } from './bot/botSections';
 import { LoadStatus } from './LoadStatus';
 import { MailDueCard } from './MailDueCard';
@@ -43,6 +45,7 @@ const UNHANDLED_ROWS = 5;
  */
 export function HomeView({
   rental,
+  books = false,
   tasks,
   taskBound: taskBoundStart,
   mailReadable,
@@ -64,10 +67,13 @@ export function HomeView({
   onOpenCandidates,
   onOpenBoard,
   onOpenBookFiles,
+  onOpenOwnClaims,
   onOpenContacts,
 }: {
   userName?: string;
   rental: boolean;
+  /** 会計 is on this server for the committee (its tab is there). */
+  books?: boolean;
   tasks: TaskContextResponse | null;
   /**
    * Whether the task counts may be read, from the session's startup until `tasks` answers (2026-12-18, #314).
@@ -102,6 +108,8 @@ export function HomeView({
   onOpenBoard: () => void;
   /** 会計設定 › 外部連携, where a fiscal year's 会計帳簿（原本・控え） is chosen. */
   onOpenBookFiles: () => void;
+  /** 会計 › 立替の申請: the person's own 立替. */
+  onOpenOwnClaims: () => void;
   /** Committee contacts (a search, or the whole list when empty); absent where there are none. */
   onOpenContacts?: (query: string) => void;
 }) {
@@ -149,6 +157,21 @@ export function HomeView({
     [refresh],
   );
   const bookFiles = useLoader(loadBookFiles);
+  // What waits in 会計 and the person's own 立替 (2026-12-26). Null: no books on this server, or not for this person.
+  const loadBooks = useCallback(
+    async (signal: AbortSignal): Promise<HomeBooks | null> => {
+      void refresh;
+      if (!books) return null;
+      try {
+        return await api<HomeBooks>('GET', '/api/home/books', undefined, signal);
+      } catch (err) {
+        if (err instanceof ApiFailure && (err.status === 404 || err.status === 403)) return null;
+        throw err;
+      }
+    },
+    [books, refresh],
+  );
+  const booksWork = useLoader(loadBooks);
   const mailOpen = inbox && !inboxLocked;
   const unhandledWanted = mailReadable ?? mailOpen;
   const loadUnhandled = useCallback(
@@ -206,13 +229,17 @@ export function HomeView({
     if (r.loanedByGroup.length > 0) items.push({ key: 'loan', label: '返却待ちの団体', n: r.loanedByGroup.length, tone: 'info', onOpen: scrollTo('home-rental'), testId: 'attention-loans' });
     if (r.counts.review > 0) items.push({ key: 'review', label: '要確認の物品', n: r.counts.review, tone: 'warning', onOpen: scrollTo('home-rental'), testId: 'attention-review' });
   }
+  const own = booksWork.data?.claims.rejected ?? 0;
+  if (own > 0) items.push({ key: 'claims-returned', label: '差し戻された立替', n: own, tone: 'warning', onOpen: onOpenOwnClaims, testId: 'attention-claims-returned' });
+  const waitingBooks = booksWork.data ? homeBooksWaiting(booksWork.data) : 0;
+  if (waitingBooks > 0) items.push({ key: 'books', label: '会計の未処理', n: waitingBooks, tone: 'warning', onOpen: scrollTo('home-books'), testId: 'attention-books' });
   const filesMissing = bookFiles.data?.missing ?? [];
   if (filesMissing.length > 0) {
     const years = [...new Set(filesMissing.map((m) => `${m.fiscalYear}年度`))].join('・');
     items.push({ key: 'book-files', label: `${years}の会計帳簿のファイルが未指定`, n: filesMissing.length, tone: filesMissing.some((m) => m.begun) ? 'error' : 'warning', onOpen: onOpenBookFiles, testId: 'attention-book-files' });
   }
-  const settled = !taskSummary.loading && !bot.loading && !rentalSummary.loading && !unhandled.loading && !bookFiles.loading && (!mailOpen || mailDue !== undefined) && upcoming !== undefined;
-  const failed = !!(taskSummary.error || bot.error || rentalSummary.error || unhandled.error || bookFiles.error);
+  const settled = !taskSummary.loading && !bot.loading && !rentalSummary.loading && !unhandled.loading && !bookFiles.loading && !booksWork.loading && (!mailOpen || mailDue !== undefined) && upcoming !== undefined;
+  const failed = !!(taskSummary.error || bot.error || rentalSummary.error || unhandled.error || bookFiles.error || booksWork.error);
 
   return (
     <main className="main home" aria-labelledby="home-title">
@@ -269,6 +296,7 @@ export function HomeView({
         </div>
         <div className="home-side">
           {rental && <RentalCard loader={rentalSummary} />}
+          {books && (booksWork.data || booksWork.loading || booksWork.error || booksWork.cancelled) && <HomeBooksCard loader={booksWork} />}
           <BotSummaryCard loader={bot} onOpenBot={onOpenBot} onOpenCandidates={onOpenCandidates} />
           {onOpenContacts && <ContactsCard onOpen={onOpenContacts} />}
           <DecisionsHomeCard />

@@ -131,6 +131,20 @@ describe('a member’s 返金先 saved for them', () => {
   });
 });
 
+describe('a 立替 paid back while the app was down', () => {
+  it('is told to its member once it is taken in, not when it is only read or left out', async () => {
+    const b = await backupApp();
+    const c = b.claim({ id: VIEWER, name: '合成 太郎' }, 3_400);
+    const other = b.claim({ id: VIEWER, name: '合成 太郎' }, 2_200);
+    b.type(1, spending({ account: '普通預金', category: null, memo: '立替の返金', settles: c.number, amount: 3_400 }));
+    b.type(2, spending({ account: '普通預金', category: null, memo: '立替の返金', settles: other.number, amount: 2_200 }));
+    const plan = await b.read();
+    expect(b.told).toEqual([]);
+    expect((await b.take(plan, [{ number: 'H-001', choice: 'import' }, { number: 'H-002', choice: 'skip', reason: '合成の理由' }])).status).toBe(200);
+    expect(b.told.map((t) => [t.userIds, t.message.title, t.message.url])).toEqual([[[VIEWER], '立替が返金されました', `/#/books/claims?c=${c.row.id}`]]);
+  });
+});
+
 describe('after it', () => {
   it('the count, the last reading and 「証憑」 say what is left', async () => {
     const b = await backupApp();

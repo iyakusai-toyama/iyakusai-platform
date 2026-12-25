@@ -6,6 +6,8 @@ import { CASH_PERSON_ID } from '../../../shared/books-cash.js';
 import { TX_SOURCE_LABELS, type Tx } from '../../../shared/books-ledger.js';
 import { MASTER_FEATURE, spreadsheetUrl } from '../../../shared/books-master.js';
 import { DomainError, type User } from '../../domain/types.js';
+import { tellClaimants } from '../claims/notice.js';
+import { claimsStore } from '../claims/store.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
 import type { MasterFile } from '../master/files.js';
@@ -158,6 +160,10 @@ export function registerBackupImportRoutes(app: FastifyInstance, ctx: BooksRoute
     const done = takeIn(ctx, user, reading.file, judged, body.rows);
     const plan = open(user, reading).plan;
     ctx.changed();
+    // The 立替 paid back while the app was down, now marked 返金済み.
+    const taken = new Set(body.rows.filter((r) => r.choice === 'import').map((r) => r.number));
+    const paidBack = judged.rows.flatMap((r) => (r.act?.kind === 'claim' && taken.has(r.row.number) ? [claimsStore(store).claim(r.act.claimId)] : []));
+    tellClaimants(ctx, 'paid', paidBack.filter((c) => c !== null), user.id);
     return { notice: noticeOf(done), plan, view: view() };
   });
 }

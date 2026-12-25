@@ -55,6 +55,9 @@ export interface BooksSectionProps {
   summaryState: BooksSummaryState;
   sections: readonly BooksSectionDef[];
   onSection: (section: BooksSection) => void;
+  /** 立替の申請 opens on this claim of the person's own (a notification's link); onClaimOpened forgets it. */
+  claimId: string | null;
+  onClaimOpened: () => void;
 }
 
 export type BooksSummaryState = ReturnType<typeof useLoader<BooksSummary | null>>;
@@ -370,7 +373,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     count: (s) => s.claimsWaiting + (s.sectionCounts.claimsSpot ?? 0),
     countMeaning: '確認待ちの立替精算（その場で返金した未承認を含む）',
     countLabel: '確認待ち',
-    render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
+    render: (p) => <ClaimsSection me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} claimId={p.claimId} onClaimOpened={p.onClaimOpened} />,
   },
   {
     key: 'claims',
@@ -379,7 +382,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     group: 'apply',
     description: '委員会のために立て替えたお金を、領収書の写真を付けて申請し、返金までの状況を見ます。',
     visible: () => true,
-    render: (p) => <ClaimsSection view="apply" me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} />,
+    render: (p) => <ClaimsSection view="apply" me={p.me} year={p.year} onYear={p.onYear} onChanged={p.onChanged} claimId={p.claimId} onClaimOpened={p.onClaimOpened} />,
   },
   // 現金の立ち会い確認 (2026-12-21, the chair's answer): the person who watched a movement of 現金（金庫） is one of 会計を見る
   // and checks it or sends it back (server: cash/routes.ts). Without 会計の確定 that is all they do of 現金: only what they
@@ -663,7 +666,17 @@ function useNarrowBooks(): boolean {
   return narrow;
 }
 
-export function BooksView({ section, onSection }: { section: BooksSection | null; onSection: (section: BooksSection) => void }) {
+export function BooksView({
+  section,
+  onSection,
+  claimId = null,
+  onClaimOpened = () => undefined,
+}: {
+  section: BooksSection | null;
+  onSection: (section: BooksSection) => void;
+  claimId?: string | null;
+  onClaimOpened?: () => void;
+}) {
   const [refresh, setRefresh] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -731,7 +744,7 @@ export function BooksView({ section, onSection }: { section: BooksSection | null
   const current: BooksSection = asked && has(asked) ? asked : home;
   const shown = available.find((s) => s.key === current);
   const currentLabel = available.find((s) => s.key === tabOf(available, current))?.label ?? '会計';
-  const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments, summaryState, sections: available, onSection };
+  const props: BooksSectionProps = { me: who, year: shownYear, onYear: setYear, summary, onChanged: changed, payments, summaryState, sections: available, onSection, claimId, onClaimOpened };
 
   const useSideNav = who.bookMode === 'ledger' && available.length > 1;
   const showSideNav = !narrow && !collapsed;

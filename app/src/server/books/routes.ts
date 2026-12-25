@@ -81,6 +81,7 @@ import { fileboxIngestActorName } from './filebox/ingest-config.js';
 import { attachMadeIn, canReadFileboxReceipt, fileboxRefs, registerFileboxRoutes, returnToFilebox } from './filebox/routes.js';
 import { bookMode } from './ledger/mode.js';
 import { registerBackupImportRoutes } from './backup-import/routes.js';
+import { registerBooksHomeRoutes } from './home.js';
 import { registerMasterRoutes } from './master/routes.js';
 import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
@@ -134,6 +135,7 @@ const BOOKS_ROUTE_MODULES: readonly BooksRouteModule[] = [
   registerInvoicePrintRoutes, // 請求書の印刷と、その発行者と振込先 (invoice-print.ts, 2026-12-20)
   registerMasterRoutes, // 会計帳簿（原本）のファイルの指定と書き込み (master/, 2026-12-25)
   registerBackupImportRoutes, // 控えの取り込み (backup-import/, 2026-12-26)
+  registerBooksHomeRoutes, // アプリのホームに出す件数 (home.ts, 2026-12-26)
 ];
 
 const REFUSALS: Record<BooksRefusal, { code: 'conflict' | 'validation'; message: string }> = {
@@ -360,6 +362,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     },
     addHistoryText: (text) => void historyTexts.push(text),
     addSummaryCount: (key, count) => void summaryCounts.set(key, count),
+    summaryCount: (key) => summaryCounts.get(key),
     addCloseCheck: (key, check) => void closeChecks.set(key, check),
     closeCheck: (key) => closeChecks.get(key),
   };
@@ -485,7 +488,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       to,
       ...yearFigures(fiscalYear, from, to),
       owedYen: owed,
-      claimsWaiting: claims.allClaims().filter((c) => c.state === 'submitted').length,
+      claimsWaiting: claims.waitingCount(),
       depositsToBook: depositsToBook().filter((d) => d.journalId === null && !linked().has(d.depositId)).length,
       yayoi: { unexported: store.unexported(fiscalYear, null).length, changedAfterExport: store.changedAfterExport().length, lastExportAt: store.lastExportAt() },
       sheets: sheetsStatus(),

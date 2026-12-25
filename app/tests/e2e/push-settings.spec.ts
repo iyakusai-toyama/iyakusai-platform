@@ -12,8 +12,8 @@ test.use({ serviceWorkers: 'allow' });
 const META: PushMetaResponse = {
   enabled: true,
   publicKey: 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8',
-  kinds: ['mail_approval', 'line', 'bulletin'],
-  prefs: { mail_approval: true, line: true, bulletin: true },
+  kinds: ['mail_approval', 'line', 'bulletin', 'claim'],
+  prefs: { mail_approval: true, line: true, bulletin: true, claim: true },
   devices: [
     { id: 'ps_0000000000000001', label: 'iPhone・ホーム画面のアプリ', createdAt: '2026-12-01T03:00:00.000Z', lastSuccessAt: '2026-12-03T03:00:00.000Z', lastFailureAt: null, lastFailure: null },
     { id: 'ps_0000000000000002', label: 'Windows・Edge', createdAt: '2026-12-02T03:00:00.000Z', lastSuccessAt: null, lastFailureAt: '2026-12-03T03:00:00.000Z', lastFailure: '通知サービスが混み合っていました' },
@@ -78,7 +78,7 @@ test('a server with notifications lists 通知; this device starts off with one 
   await expect(panel.getByRole('heading', { name: '通知', level: 3 })).toBeVisible();
   await expect(panel.getByTestId('push-device-state')).toHaveText('この端末にはまだ通知が届きません。');
   await expect(panel.getByRole('button', { name: 'この端末で通知を受け取る' })).toBeVisible();
-  for (const label of ['メールの承認依頼・結果', '公式LINE の新着', '掲示板の新しいお知らせ']) await expect(panel.getByRole('checkbox', { name: new RegExp(label) })).toBeChecked();
+  for (const label of ['メールの承認依頼・結果', '公式LINE の新着', '掲示板の新しいお知らせ', '立替の差し戻し・返金']) await expect(panel.getByRole('checkbox', { name: new RegExp(label) })).toBeChecked();
   const rows = panel.getByTestId('push-device-row');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(1)).toContainText('届きませんでした（通知サービスが混み合っていました）');
@@ -91,7 +91,7 @@ test('a box saves at once for every device, and a device leaves the list', async
   await panel.getByRole('checkbox', { name: /公式LINE の新着/ }).uncheck();
   await expect(panel.getByTestId('push-kinds-message')).toHaveText('「公式LINE の新着」を届けないようにしました。');
   await expect(panel.getByRole('checkbox', { name: /公式LINE の新着/ })).not.toBeChecked();
-  expect(writes).toContainEqual({ method: 'PUT', path: '/api/push/prefs', body: { prefs: { mail_approval: true, line: false, bulletin: true } } });
+  expect(writes).toContainEqual({ method: 'PUT', path: '/api/push/prefs', body: { prefs: { mail_approval: true, line: false, bulletin: true, claim: true } } });
 
   await panel.getByRole('button', { name: /Windows・Edge.*を削除/ }).click();
   await expect(panel.getByTestId('push-device-row')).toHaveCount(1);

@@ -19,6 +19,7 @@ import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js
 import { BACKUP_IMPORT_FEATURE, type BackupImportResult, type BackupPlan, type BackupRowView, type BackupWritten } from '../../src/shared/books-backup.js';
 import { MASTER_FEATURE } from '../../src/shared/books-master.js';
 import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
+import { recordedNotices, type RecordedNotice } from '../push-helpers.js';
 import { idOf } from './books-ledger-shapes.js';
 import { blankFile, FakeGoogle, fakeKey, typeInto } from './books-master-google.js';
 
@@ -39,6 +40,8 @@ const COLUMNS: (keyof BackupWritten)[] = ['date', 'way', 'account', 'category', 
 
 export interface Backup {
   books: BooksStore;
+  /** The notices the app handed over to be sent. */
+  told: RecordedNotice[];
   demo: DemoBooks;
   ledger: LedgerStore;
   cash: CashStore;
@@ -96,7 +99,8 @@ export async function backupApp(opts: { features?: Record<string, boolean>; vers
   const switches = (on: Record<string, boolean>) => books.setSetting('features', { ...books.setting<Record<string, boolean>>('features', {}), ...on });
   switches({ [MASTER_FEATURE]: true, [BACKUP_IMPORT_FEATURE]: true, ...opts.features });
   if (opts.file !== false) saveMasterFiles(books, [{ kind: 'backup', fiscalYear: 2026, spreadsheetId: FILE, setAt: T0, setBy: EDITOR }], 2);
-  app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date((now += 1000)).toISOString(), demoBooks: demo });
+  const push = recordedNotices();
+  app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date((now += 1000)).toISOString(), demoBooks: demo, push: push.service });
 
   const call: Backup['call'] = async (persona, method, url, body) => {
     const res = await app!.inject({
@@ -122,6 +126,7 @@ export async function backupApp(opts: { features?: Record<string, boolean>; vers
   let n = 0;
   return {
     books,
+    told: push.told,
     demo,
     ledger: LedgerStore.of(books, { beforeSwitch: true }),
     cash: new CashStore(books),

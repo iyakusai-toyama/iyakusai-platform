@@ -824,7 +824,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       'books_list_claims',
       {
         title: '会計：立替精算の状況',
-        description: '立替精算の申請を返します。だれでも自分の申請（mine）を読めます。会計の「見る」権限があれば、確認待ち（submitted）・返金待ち（approved）・済んだもの（closed）と、委員ごとの返金待ちの合計（owed）も返します。返金先の口座は返しません。',
+        description: '立替精算の申請を返します。だれでも自分の申請（mine。ほかの年度の終わっていない申請も含みます）を読めます。会計の「見る」権限があれば、確認待ち（submitted）・返金待ち（approved）・済んだもの（closed）と、委員ごとの返金待ちの合計（owed）も返します。返金先の口座は返しません。',
         inputSchema: z.object({ fiscalYear }),
         annotations: READ_ONLY,
       },

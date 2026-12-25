@@ -10,6 +10,7 @@ import { refundCipherOf, refundSummaries, requireNotRefundProxy } from './refund
 import { claimRules, registerClaimRulesRoutes, transferMoneyAccountId } from './rules.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
 import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
+import { tellClaimants } from './notice.js';
 import { registerClaimsOnBehalfRoutes, withdrawClaim } from './on-behalf.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
 
@@ -152,7 +153,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const q = deps.parse(yearQuery, request.query);
     const fiscalYear = q.fiscalYear ?? ctx.thisYear();
     const b = ctx.books();
-    const mine = claimViews(store, b, claims.claimsOf(user.id, fiscalYear), user.id);
+    const mine = claimViews(store, b, claims.ownClaims(user.id, fiscalYear), user.id);
     const sees = ctx.can(user, 'accounting.view');
     let submitted: ClaimView[] | null = null;
     let approved: ClaimView[] | null = null;
@@ -262,6 +263,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const row = ctx.checked(() => claims.setClaimState(claimId, body.expectedVersion, ['submitted'], 'rejected', text, user.id, deps.clock(), 'claim_rejected'));
     if (!row) throw notFound();
     ctx.changed();
+    tellClaimants(ctx, 'returned', [row], user.id);
     return { claim: claimOf(row, user.id) };
   });
 
@@ -328,6 +330,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
       return claims.payClaims(body.claims, body.paidOn, money.id, (c) => claimPaymentJournal(c, owed, money, body.paidOn, ctx.yearOf(body.paidOn)), user.id, deps.clock());
     });
     ctx.changed();
+    tellClaimants(ctx, 'paid', rows, user.id);
     return { claims: claimViews(store, ctx.books(), rows, user.id), totalYen: rows.reduce((s, r) => s + r.amount_yen, 0) };
   });
 

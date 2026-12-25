@@ -217,7 +217,18 @@ describe('sending', () => {
 
   it('refuses a malformed choice of kinds', async () => {
     await build();
-    expect((await call(SOMU, 'PUT', '/api/push/prefs', { prefs: { bulletin: false } })).status).toBe(400);
+    expect((await call(SOMU, 'PUT', '/api/push/prefs', { prefs: { bulletin: 'off' } })).status).toBe(400);
     expect((await call(SOMU, 'PUT', '/api/push/prefs', { prefs: { mail_approval: true, line: true, bulletin: true, tasks: true } })).status).toBe(400);
+  });
+
+  it('leaves a kind the screen did not send as it is: one opened before the kind was added does not know it', async () => {
+    await build();
+    const put = async (prefs: Record<string, boolean>) => {
+      const res = await call(SOMU, 'PUT', '/api/push/prefs', { prefs });
+      expect(res.status).toBe(200);
+      return (res.json as { prefs: Record<string, boolean> }).prefs;
+    };
+    expect(await put({ claim: false })).toEqual({ mail_approval: true, line: true, bulletin: true, claim: false });
+    expect(await put({ mail_approval: true, line: false, bulletin: true })).toEqual({ mail_approval: true, line: false, bulletin: true, claim: false });
   });
 });

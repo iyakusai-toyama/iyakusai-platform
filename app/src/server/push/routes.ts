@@ -25,7 +25,8 @@ const subscribeBody = z.strictObject({
   label: z.string().max(PUSH_LABEL_MAX * 2),
 });
 const endpointBody = z.strictObject({ endpoint });
-const prefsBody = z.strictObject({ prefs: z.strictObject(Object.fromEntries(PUSH_KINDS.map((k) => [k, z.boolean()])) as Record<PushKind, z.ZodBoolean>) });
+/** A kind left out stays as it is: a screen opened before a kind was added does not know it. */
+const prefsBody = z.strictObject({ prefs: z.strictObject(Object.fromEntries(PUSH_KINDS.map((k) => [k, z.boolean().optional()])) as Record<PushKind, z.ZodOptional<z.ZodBoolean>>) });
 const deviceParams = z.strictObject({ id: z.string().regex(/^ps_[0-9a-f]{16}$/) });
 
 const OFF: PushMetaResponse = { enabled: false, publicKey: null, kinds: [], prefs: DEFAULT_PREFS, devices: [] };
@@ -92,7 +93,9 @@ export function registerPushRoutes(app: FastifyInstance, service: PushService | 
 
   app.put('/api/push/prefs', async (request): Promise<PushMetaResponse> => {
     const user = member(request);
-    service.store.setPrefs(user.id, deps.parse(prefsBody, request.body).prefs, new Date().toISOString());
+    const { prefs } = deps.parse(prefsBody, request.body);
+    const before = service.store.prefs(user.id);
+    service.store.setPrefs(user.id, Object.fromEntries(PUSH_KINDS.map((k) => [k, prefs[k] ?? before[k]])) as Record<PushKind, boolean>, new Date().toISOString());
     return meta(service, user);
   });
 

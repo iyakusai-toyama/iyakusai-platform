@@ -12,6 +12,7 @@ import { HttpError } from './http-error.js';
 // - MAIL_HELPERS below: what the mail and the official LINE screens read from the two ledgers while writing or reading a
 //   message. The mail's own lock covers them;
 // - /api/home/master-files (books/master/routes.ts): which years' files 会計の確定 has still to choose, for the app's home;
+// - /api/home/books (books/home.ts): how many things wait in 会計 and how many of one's own 立替 are open. Counts only;
 // - AI assistants' requests (this process as the member) and the 証憑 intake with a key: no device is left open there.
 
 const LOCKED = ['/api/books', '/api/payments', '/api/contacts', '/api/organizations'];

@@ -22,6 +22,7 @@ import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
 import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
+import type { ClaimNotifier } from '../books/claims/notice.js';
 import type { BulletinStore } from '../bulletin/store.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
 import { registerArchiveRoutes } from '../archives/routes.js';
@@ -59,7 +60,7 @@ import { registerRentalRoutes, type RentalRuntime } from '../rental/routes.js';
 import { registerPwaRoutes } from '../pwa/routes.js';
 import { registerPushRoutes } from '../push/routes.js';
 import { availableKinds, type PushService } from '../push/service.js';
-import { approvalPush, bulletinPush, linePush } from '../push/messages.js';
+import { approvalPush, bulletinPush, claimPush, linePush } from '../push/messages.js';
 import { registerTaskRoutes, type TaskRuntime } from '../tasks/routes.js';
 import { AssistantServiceError } from '../assistant/client.js';
 import { registerAssistantRoutes, type AssistantRuntime } from '../assistant/routes.js';
@@ -695,6 +696,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ? registerLineRoutes(app, { line: options.line, mail: store, clock, demo, parse, requireUser, requireDemoAdmin })
     : null;
 
+  const claimNotifier: ClaimNotifier | null = push ? (notice) => void push.notify([notice.claimantId], 'claim', claimPush(notice)) : null;
   const committeeMail = mailbox && discordApi
     ? registerMailboxRoutes(app, mailbox, {
         requireUser,
@@ -712,6 +714,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           push ? (notice) => void push.notify(notice.targets.map((u) => u.id), 'mail_approval', approvalPush(notice)) : null,
         ),
         lineNotifier: push ? (arrival) => void push.notify(arrival.recipients.map((u) => u.id), 'line', linePush(arrival)) : null,
+        claimNotifier,
       })
     : null;
 
@@ -837,7 +840,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return user;
     },
     kindsOf: (user) =>
-      availableKinds((kind) => (kind === 'mail_approval' ? committeeMail !== null : kind === 'line' ? committeeMail?.lineReader?.(user) === true : options.bulletin != null)),
+      availableKinds(
+        (kind) =>
+          ({
+            mail_approval: committeeMail !== null,
+            line: committeeMail?.lineReader?.(user) === true,
+            bulletin: options.bulletin != null,
+            claim: committeeMail?.booksOpen ?? (demo && options.demoBooks != null),
+          })[kind],
+      ),
     parse,
   });
   // 部署の割り振り (2026-12-04): the master administrators (マスター管理者) only keep which 部・課 each member is in; the
@@ -981,7 +992,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clock,
     parse,
   });
-  if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse });
+  if (demo && options.demoBooks) registerDemoBooks(app, options.demoBooks, { requireUser, lookupUser: (userId) => findUser(store.current, userId), listUsers: () => store.current.users.filter((u) => !u.disabled), clock, parse, claimNotifier });
   // The demo's sending (2026-12-16, its full data): the synthetic current members only (requireUser proves them, as for the
   // synthetic inbox); the access-only administrator is answered 404 (R13).
   if (demo && options.demoMail) registerDemoMailSend(app, options.demoMail, { requireUser, isMember: (u) => isVerifiedCommitteeReader(store.current, u), clock, parse });
