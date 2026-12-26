@@ -129,7 +129,7 @@ npm run build:pages    # dist/pages に書き出す（数分かかる）
 node scripts/pages-demo/serve.mjs   # http://127.0.0.1:5207/iyakusai-platform/ で開く
 ```
 
-- `build:pages` は、一時フォルダに合成データを作ってサーバーを起動し、ペルソナごとに画面を巡回して応答を録ります（`record.mjs`）。巡回で押すのは、絞り込みと、タブなどの表示を切り替えるボタン（`VIEW_BUTTONS`）だけで、保存・送信のボタンは押しません。一覧の行を開いたときの詳細は、応答の中の ID から読みます（`DETAIL_APIS`）。
+- `build:pages` は、一時フォルダに合成データを作ってサーバーを起動し、ペルソナごとに画面を巡回して応答を録ります（`record.mjs`）。巡回で押すのは、絞り込みと、タブなどの表示を切り替えるボタン（`VIEW_BUTTONS`）だけで、保存・送信のボタンは押しません。一覧の行を開いたときの詳細と画像は、応答の中の ID とアドレスから読みます（`DETAIL_APIS`・`IMAGE_URL`）。
 - ペルソナごとに別のサーバーを立て、3 人ずつ同時に録ります。一部だけ試すときは `node scripts/pages-demo/record.mjs --only u-full --max-visits 20` のように絞れます（`dist/pages` は変わりません）。
 - 録ったものに合成データ以外が混じっていないかを最後に調べます（`screen.mjs`）。予約ドメイン（`.example` など）以外のメールアドレスや URL、プライベートの IP アドレス、個人のフォルダのパスがあれば失敗で終わります。
 - 会計・Bot・設定の中の画面は、アプリの一覧（`booksSections.ts`・`botSections.ts`・`settingsSections.ts`）を読んで巡回するので、足しても `record.mjs` は変えません。それ以外の画面を足したときは、巡回の起点（`SEED_ROUTES`）と、応答の ID から開く画面（`ID_ROUTES`）を足します。表示を切り替えるボタンを新しい形で作ったときは `VIEW_BUTTONS` に足します。公開デモで「この表示のデータが入っていません」と出た要求は、ブラウザのコンソールで `window.__iyakusaiPagesDemo.misses` に残ります。
