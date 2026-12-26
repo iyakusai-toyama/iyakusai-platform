@@ -1,4 +1,4 @@
-import { ACCOUNT_KINDS, accountTitle, BooksValidationError, fiscalRange, isCalendarDate, normalSide, type AccountKind } from '../../../shared/books.js';
+import { ACCOUNT_KINDS, accountBookName, BooksValidationError, fiscalRange, isCalendarDate, normalSide, type AccountKind } from '../../../shared/books.js';
 import type { GeneralLedgerRole, JournalPiece } from '../../../shared/books-double-entry.js';
 import type { Item, Tx } from '../../../shared/books-ledger.js';
 import { BRIDGE_DEFAULT_NAMES, type BridgeRole } from '../../../shared/books-yayoi.js';
@@ -103,6 +103,7 @@ export interface SideInfo {
   key: string;
   name: string;
   sub: string;
+  /** As the workbooks name it (accountBookName). */
   title: string;
   kind: AccountKind;
   group: string;
@@ -112,7 +113,7 @@ export interface SideInfo {
 /** A side as the ledgers file it: the account of the books, or the usual name of a bridge the books do not have. */
 export function sideInfo(side: EntrySide): SideInfo {
   const a = side.account;
-  if (a) return { key: side.key, name: a.name, sub: a.sub, title: accountTitle(a), kind: a.kind, group: a.grp, role: a.money === 1 ? 'money' : a.kind === 'income' || a.kind === 'expense' ? 'category' : 'list' };
+  if (a) return { key: side.key, name: a.name, sub: a.sub, title: accountBookName(a), kind: a.kind, group: a.grp, role: a.money === 1 ? 'money' : a.kind === 'income' || a.kind === 'expense' ? 'category' : 'list' };
   if (side.bridge) {
     const name = BRIDGE_DEFAULT_NAMES[side.bridge];
     return { key: side.key, name, sub: '', title: name, kind: side.bridge === 'receivable' || side.bridge === 'prepaid' ? 'asset' : 'liability', group: '', role: 'list' };

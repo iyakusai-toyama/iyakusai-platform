@@ -252,7 +252,7 @@ export function TxSection({
         <span className="row-meta">
           <span>{t.date}</span>
           <span>{t.kindLabel}</span>
-          <span>{flowLine(t)}</span>
+          <span className="ledger-tx-flow">{flowLine(t)}</span>
           {t.counterparty && t.memo && <span>{t.counterparty}</span>}
           {t.accrualDate !== t.date && <span>発生日 {t.accrualDate}</span>}
           <span>{t.number}</span>

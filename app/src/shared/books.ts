@@ -278,8 +278,30 @@ export function validateAccountNumber(value: unknown): string {
   return out;
 }
 
-/** The name an account shows: its label, else the name and the sub-account. */
-export function accountTitle(a: { name: string; sub: string; label: string }): string {
+/** What a word must have to be read as a bank's name (AI の案). */
+const BANK = /(銀行|信用金庫|信金|信用組合|労働金庫|ゆうちょ|バンク)/;
+
+/** The bank of a money account: the first word of its sub-account (「ごうせい銀行 本店営業部 _01」) when it names a bank, else null. */
+export function bankOf(a: { sub: string }): string | null {
+  // \s takes the full-width space too.
+  const first = a.sub.trim().split(/\s+/)[0] ?? '';
+  return first !== '' && BANK.test(first) ? first : null;
+}
+
+/**
+ * The name an account has on the screens: its label, else the name and the sub-account. A money account's label does
+ * not say its bank (「メインの口座」), so the bank goes in front (2026-12-26: 「ごうせい銀行 メインの口座」).
+ */
+export function accountTitle(a: { name: string; sub: string; label: string; money: number | boolean }): string {
+  const bank = a.label && a.money ? bankOf(a) : null;
+  return bank && !a.label.includes(bank) ? `${bank} ${a.label}` : accountBookName(a);
+}
+
+/**
+ * The name an account has in the workbooks (会計帳簿's original and backup, the spreadsheet copy). On the backup people
+ * write this name on 「記帳」 and the import finds the account by it: a change here leaves the rows written before unread.
+ */
+export function accountBookName(a: { name: string; sub: string; label: string }): string {
   return a.label || (a.sub ? `${a.name}（${a.sub}）` : a.name);
 }
 

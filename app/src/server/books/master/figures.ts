@@ -1,4 +1,4 @@
-import { accountTitle, fiscalRange } from '../../../shared/books.js';
+import { accountBookName, fiscalRange } from '../../../shared/books.js';
 import type { Item, Tx } from '../../../shared/books-ledger.js';
 import { BRIDGE_DEFAULT_NAMES, type BridgeRole } from '../../../shared/books-yayoi.js';
 import { claimNumber, claimsStore } from '../claims/store.js';
@@ -25,9 +25,10 @@ export function bookAsOf(fiscalYear: number, startMonth: number, today: string):
   return today < from ? null : today < to ? today : to;
 }
 
+/** As the workbooks name it (accountBookName), not as the screens do. */
 export const titleOf = (store: BooksStore, id: string | null): string => {
   const a = id ? store.account(id) : null;
-  return a ? accountTitle(a) : '（なし）';
+  return a ? accountBookName(a) : '（なし）';
 };
 
 /** An item's number as people know it: the claim's (TK-2026-001), the old journal's (J-000123); none otherwise. */
@@ -46,7 +47,7 @@ export function itemNumbers(store: BooksStore): (item: Pick<Item, 'owner' | 'own
 export function owedName(role: BridgeRole, choice: BridgeChoice): { title: string; elsewhere: boolean } {
   const asset = role === 'receivable' || role === 'prepaid';
   const fits = choice.account && (choice.account.kind === 'asset') === asset;
-  return { title: fits ? accountTitle(choice.account!) : BRIDGE_DEFAULT_NAMES[role], elsewhere: choice.account !== null && !fits };
+  return { title: fits ? accountBookName(choice.account!) : BRIDGE_DEFAULT_NAMES[role], elsewhere: choice.account !== null && !fits };
 }
 
 /** 未収・前払 and 未払・前受 of a day, each on the account the journals put it on (balanceSheet's sums, by account). */
