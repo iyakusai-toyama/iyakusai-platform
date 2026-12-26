@@ -50,6 +50,16 @@ updates:
       python-minor-patch:
         update-types: [minor, patch]
 
+  # 目録の毎日の更新（ops/catalog）は Pillow だけを見る。文字起こしの部品（requirements-ocr.txt）は互いの版が
+  # 決まっていて、CI でも試していないので、自動の提案には入れない。
+  # マージしただけでは本番は変わらない。本番ホストで取り出し係のイメージを作り直す（ops/catalog/README.md）。
+  - package-ecosystem: pip
+    directory: /ops/catalog
+    schedule: { interval: weekly, day: monday, time: "09:00", timezone: Asia/Tokyo }
+    open-pull-requests-limit: 1
+    allow:
+      - dependency-name: pillow
+
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly, day: monday, time: "09:00", timezone: Asia/Tokyo }
