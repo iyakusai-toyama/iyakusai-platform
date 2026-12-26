@@ -407,7 +407,7 @@ const BOOKS_SECTIONS: readonly BooksSectionDef[] = [
     mode: 'ledger',
     feature: 'filebox',
     group: 'apply',
-    description: '領収書・請求書の写真や PDF をアップロードして、会計課に渡します。',
+    description: 'カードで払った領収書や、届いた請求書を会計課に渡します。立て替えたお金は「立替の申請」から申請します。',
     visible: (me) => !me.canEdit && me.canFilebox === true,
     render: (p) => <FileboxSection apply me={{ ...p.me, canEdit: false }} onChanged={p.onChanged} />,
   },

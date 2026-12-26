@@ -14,6 +14,7 @@ import {
   type FileboxState,
   type FileboxTarget,
 } from '../../../../shared/books-filebox';
+import { claimHref } from '../../../../shared/books-claims';
 import { api, apiForm } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
@@ -313,7 +314,16 @@ export function FileboxSection({ me, onChanged, apply = false }: { me: BooksMe; 
       <div className="filebox-head">
         <div>
           <h2 id="filebox-title">{apply ? '証憑を出す' : '証憑'}</h2>
-          <p className="hint">{apply ? '領収書・請求書の写真や PDF をアップロードして、会計課に渡します。帳簿に付けるのは会計課です。' : '領収書・請求書の写真や PDF を先にアップロードし、あとで帳簿に添付します。'}</p>
+          {apply ? (
+            <>
+              <p className="hint">カードで払った領収書や、届いた請求書の写真・PDF をアップロードして、会計課に渡します。帳簿に付けるのは会計課です。</p>
+              <p className="hint" data-testid="filebox-to-claims">
+                自分で立て替えたお金は、ここではなく<a href={claimHref(null)}>立替の申請</a>から申請してください。
+              </p>
+            </>
+          ) : (
+            <p className="hint">領収書・請求書の写真や PDF を先にアップロードし、あとで帳簿に添付します。</p>
+          )}
           {data?.onlyOwn && <p className="hint">ご自身がアップロードした証憑だけが出ます。</p>}
         </div>
         {canUpload ? (
