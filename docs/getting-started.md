@@ -109,6 +109,7 @@ cd ..\card; python -m unittest discover -s . -p "test_*.py"
 統合アプリを、インストールなしにブラウザで触れる静的なページです（`app/scripts/pages-demo/`）。サーバーを置けないので、1 の合成データのサーバーから画面が読んだ応答を録っておき、ページの中で同じ応答を返します。
 
 - ペルソナの切り替え、タブの移動、一覧・詳細の表示、一覧の絞り込みと検索ができます。
+- 会計は、運用中のアプリと同じ単式の帳簿で、機能の切り替えを有効にした状態です。Google のスプレッドシートにつなぐ「控えの取り込み」だけは出ません（1 の手元のデモは、何も指定しなければ切り替え前の帳簿で始まります）。
 - 録ってあるのは、絞り込みの選択肢を 1 つずつ選んだときの応答です。
   - 絞り込みの組み合わせは、条件ごとの結果の共通部分で近似します。
   - 検索は、一覧の項目に検索語が含まれるかで近似します。
@@ -128,11 +129,12 @@ npm run build:pages    # dist/pages に書き出す（数分かかる）
 node scripts/pages-demo/serve.mjs   # http://127.0.0.1:5207/iyakusai-platform/ で開く
 ```
 
-- `build:pages` は、一時フォルダに合成データを作ってサーバーを起動し、ペルソナごとに画面を巡回して応答を録ります（`record.mjs`）。巡回は画面を開いて絞り込みを選ぶだけで、ボタンは押しません。
+- `build:pages` は、一時フォルダに合成データを作ってサーバーを起動し、ペルソナごとに画面を巡回して応答を録ります（`record.mjs`）。巡回で押すのは、絞り込みと、タブなどの表示を切り替えるボタン（`VIEW_BUTTONS`）だけで、保存・送信のボタンは押しません。一覧の行を開いたときの詳細は、応答の中の ID から読みます（`DETAIL_APIS`）。
+- ペルソナごとに別のサーバーを立て、3 人ずつ同時に録ります。一部だけ試すときは `node scripts/pages-demo/record.mjs --only u-full --max-visits 20` のように絞れます（`dist/pages` は変わりません）。
 - 録ったものに合成データ以外が混じっていないかを最後に調べます（`screen.mjs`）。予約ドメイン（`.example` など）以外のメールアドレスや URL、プライベートの IP アドレス、個人のフォルダのパスがあれば失敗で終わります。
-- 画面を足したときは、`record.mjs` の巡回の起点（`SEED_ROUTES`）と、応答の ID から開く画面（`ID_ROUTES`）を足します。公開デモで「この表示のデータが入っていません」と出た要求は、ブラウザのコンソールで `window.__iyakusaiPagesDemo.misses` に残ります。
+- 会計・Bot・設定の中の画面は、アプリの一覧（`booksSections.ts`・`botSections.ts`・`settingsSections.ts`）を読んで巡回するので、足しても `record.mjs` は変えません。それ以外の画面を足したときは、巡回の起点（`SEED_ROUTES`）と、応答の ID から開く画面（`ID_ROUTES`）を足します。表示を切り替えるボタンを新しい形で作ったときは `VIEW_BUTTONS` に足します。公開デモで「この表示のデータが入っていません」と出た要求は、ブラウザのコンソールで `window.__iyakusaiPagesDemo.misses` に残ります。
 
-公開は `.github/workflows/pages-demo.yml` が行います。組み立てには約 12 分かかるので、PR で組み立てと確認をするのは、組み立ての仕組み（`app/scripts/pages-demo/`・`app/vite.config.ts`・このワークフロー）を変えたときだけです。成果物は Actions のアーティファクトに置きます。画面だけを変えた PR は、マージしたあとの main の組み立てで確かめます（録画が薄い・合成データ以外が混じったときはそこで失敗し、公開中のデモは前のままです）。main への push・毎日 3 時・手動で動かしたときに、次の 2 つがそろっていれば GitHub Pages に出します。
+公開は `.github/workflows/pages-demo.yml` が行います。組み立てには 15〜20 分ほどかかるので、PR で組み立てと確認をするのは、組み立ての仕組み（`app/scripts/pages-demo/`・`app/vite.config.ts`・このワークフロー）を変えたときだけです。成果物は Actions のアーティファクトに置きます。画面だけを変えた PR は、マージしたあとの main の組み立てで確かめます（録画が薄い・合成データ以外が混じったときはそこで失敗し、公開中のデモは前のままです）。main への push・毎日 3 時・手動で動かしたときに、次の 2 つがそろっていれば GitHub Pages に出します。
 
 1. リポジトリの Settings › Pages の Source が「GitHub Actions」
 2. リポジトリ変数 `PAGES_DEMO_ENABLED` が `true`

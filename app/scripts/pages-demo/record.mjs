@@ -4,7 +4,8 @@
 //   node scripts/pages-demo/record.mjs [--out .tmp/pages-demo/data] [--port 5191]
 //
 // 一時フォルダに合成データを作って demo モードのサーバーを起動し、ペルソナごとに画面を巡回して、
-// 画面が読んだ /api/ の応答を JSON に書き出す。巡回は画面を開くだけで、ボタンは押さない。
+// 画面が読んだ /api/ の応答を JSON に書き出す。巡回で押すのは、表示を切り替えるボタン（タブなど、VIEW_BUTTONS）と
+// 絞り込みだけで、保存・送信のボタンは押さない。ペルソナごとに別のサーバーを立て、いくつかを同時に録る。
 // 開いただけで画面が送る書き込み（既読にする等）も録り、公開デモではそれだけ同じ応答を返す。
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -12,32 +13,34 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
+// 画面の区分は、アプリの一覧をそのまま読む（Node が .ts の型を外して読む）。手で写すと、画面を足したときにデモだけ古くなる。
+import { BOOKS_SECTION_KEYS } from '../../src/client/components/books/booksSections.ts';
+import { BOT_SECTIONS } from '../../src/client/components/bot/botSections.ts';
+import { SETTINGS_SECTIONS } from '../../src/client/components/settingsSections.ts';
 
 // page.evaluate などに渡す関数はブラウザの中で動く
 /* global window, document */
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-// 画面の区分（App.tsx・BooksView・BotView・SettingsView の一覧と同じ）。巡回の起点にするだけで、
-// 画面の中のリンク（#/ で始まるもの）と応答の中の ID からも行き先を足す。
-const BOOKS_SECTIONS = ['todo', 'claims', 'ledger', 'reports', 'payments', 'yayoi', 'settings'];
-const BOT_SECTIONS = ['ask', 'doc', 'mail', 'image', 'remind', 'candidates', 'minutes'];
-// The demo's full data (2026-12-16) opens 機能の設定・部署の割り振り・期限と見張り・Webサイトの役割 and the bank in the demo too.
 // The demo's minutes (2026-12-16): the meetings it starts with (DEMO_MINUTES_IDS in src/server/demo-extras/minutes.ts).
 const DEMO_MINUTES_IDS = ['mt_d0d0000000000001', 'mt_d0d0000000000002', 'mt_d0d0000000000003', 'mt_d0d0000000000004', 'mt_d0d0000000000005', 'mt_d0d0000000000006'];
-const SETTINGS_SECTIONS = ['account', 'card', 'theme', 'signature', 'availability', 'managers', 'mail', 'line', 'accounting', 'rental', 'siteroles', 'features', 'featureconfig', 'assignments', 'dayof', 'login', 'system', 'watch', 'bank', 'rollover', 'directory'];
+// 巡回の起点。画面の中のリンク（#/ で始まるもの）と応答の中の ID からも行き先を足す。
 const SEED_ROUTES = [
   '#/home',
   '#/board',
   '#/board?new=1',
   '#/tasks',
   '#/tasks?new=1',
+  '#/tasks/candidates',
   '#/calendar',
   '#/all',
   '#/all?filter=unhandled',
   '#/all?filter=mine',
   '#/all?compose=1',
   '#/all?approval=list',
+  '#/all?sent=1',
+  '#/all?drafts=1',
   '#/line',
   '#/line?broadcast=1',
   '#/contacts',
@@ -50,7 +53,7 @@ const SEED_ROUTES = [
   '#/site',
   '#/print',
   '#/books',
-  ...BOOKS_SECTIONS.map((s) => `#/books/${s}`),
+  ...BOOKS_SECTION_KEYS.map((s) => `#/books/${s}`),
   ...BOT_SECTIONS.map((s) => `#/bot/${s}`),
   // 議事録（2026-12-16、全データのデモの模擬）: 最初から入っている会議の画面。応答の中の ID からも行き先になるが、
   // 巡回の上限より先に回るよう起点にも置く。
@@ -81,8 +84,41 @@ const ID_ROUTES = [
 const TEXT_TYPES = /^(application\/(json|.*\+json)|text\/)/;
 
 // 一覧の画面では、絞り込み・並べ順・表示件数の選択肢を 1 つずつ選んで録る（組み合わせと検索語は録らない）。
-const FILTER_ROUTE = /^#\/(all|mailbox\/[^?]+|contacts|decisions|books\/[a-z]+|tasks\?ws=[^&]+)$/;
+const FILTER_ROUTE = /^#\/(all|mailbox\/[^?]+|contacts|decisions|books\/[a-z-]+|tasks\?ws=[^&]+)$/;
 const FILTER_SELECTS = '.filter-row select, .filter-chips select, .page-size select, .sort-field select, .pay-year select, .field select';
+// 会計の帳簿・銀行明細・月次締めの絞り込み。ほかの会計の画面では、同じ形の欄が記帳の入力にも使われるので選ばない。
+const LEDGER_FILTER_ROUTE = /^#\/books\/(ledger-view|statements|month-close|month-report)$/;
+const LEDGER_SELECTS = '.books-inline-field select';
+
+// 表示を切り替えるだけのボタン（押しても何も保存しない）。1 つずつ押して録り、最後に元の表示へ戻す。
+const VIEW_ROUTE = /^#\/(board|calendar|contacts|tasks\?ws=[^&]+|books\/[a-z-]+)$/;
+const VIEW_BUTTONS = [
+  'main [role="tab"]',
+  '.view-switch button',
+  '.cal-modes button',
+  '.contacts-switch button',
+  '.filter-chips .filter-chip[data-testid^="contact-category-"]',
+  '.filebox-tabs button',
+  '.books-v2-settings-menu button',
+].join(', ');
+// 会計 › 分析・レポートの書類: 一覧のカードから開き、［戻る］で一覧へ戻る。
+const REPORT_CARD = '.books-v2-report-card';
+const REPORT_BACK = '[data-testid="ledger-rep-doc-back"]';
+
+/** 一覧の行を押したときに画面が読む詳細。行は 1 つずつ押さず、応答の中の ID から同じアドレスを読んで録る。 */
+const DETAIL_APIS = [
+  [/^tx_[0-9a-f]{16}$/, (id) => [`/api/books/ledger/tx/${id}`]],
+  [/^cl_[0-9a-f]{16}$/, (id) => [`/api/books/claims/${id}`]],
+  [/^iv_[0-9a-f]{16}$/, (id) => [
+    `/api/payments/invoices/${id}`,
+    `/api/books/ledger/invoices/${id}/booked`,
+    `/api/books/ledger/invoices/${id}/book-plan`,
+    `/api/books/ledger/statements/open-deposits?invoiceId=${id}`,
+  ]],
+  [/^sl_[0-9a-f]{16}$/, (id) => [`/api/books/ledger/statements/open-invoices?lineId=${id}`, '/api/books/ledger/tx/suggestions']],
+  [/^j_[0-9a-f]{20}$/, (id) => [`/api/assistant/jobs/${id}`]],
+  [/^fb_[0-9a-f]{16}$/, (id) => ['open', 'attached', 'ignored', 'all'].map((state) => `/api/books/filebox/${id}?state=${state}`)],
+];
 
 function parseArgs(argv) {
   const out = {};
@@ -111,7 +147,7 @@ async function waitForHealth(origin, child, timeoutMs = 30_000) {
   throw new Error('サーバーの起動を待ちきれませんでした。');
 }
 
-/** 合成データのサーバーを一時フォルダで起動する（demo モード・ループバック）。 */
+/** 合成データのサーバーを一時フォルダで起動する（demo モード・ループバック）。会計は、運用中のアプリと同じ単式の帳簿（版 '2'）で開く。 */
 async function startServer(port) {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'pages-demo-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SMM_')));
@@ -123,6 +159,7 @@ async function startServer(port) {
     SMM_DATA_FILE: path.join(dataDir, 'demo-state.json'),
     SMM_TASK_DATA_FILE: path.join(dataDir, 'tasks.json'),
     SMM_RENTAL_DATA_DIR: path.join(dataDir, 'rental'),
+    SMM_DEMO_BOOKS_VERSION: '2',
   });
   const child = spawn(process.execPath, [path.join(APP_DIR, 'dist/server/main.js')], { cwd: APP_DIR, env, stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
@@ -144,6 +181,26 @@ async function startServer(port) {
       await rm(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+// 有効にしない会計の機能。控えの取り込みは Google のスプレッドシートにつながないと「鍵の設定がありません」しか出ない。
+const BOOKS_FEATURES_OFF = new Set(['books-backup-import']);
+
+/**
+ * 会計の「機能の切り替え」を有効にする（既定は無効で、無効の画面はデモに出ない）。切り替えの一覧はサーバーが返すものを
+ * 使うので、機能が増えても書き足さなくてよい。
+ */
+async function enableBooksFeatures(origin) {
+  const headers = { 'content-type': 'application/json', origin };
+  const login = await fetch(`${origin}/api/session`, { method: 'POST', headers, body: JSON.stringify({ userId: 'u-full' }) });
+  if (!login.ok) throw new Error(`会計の機能を有効にするためのログインに失敗しました（${login.status}）。`);
+  headers.cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  let state = await fetch(`${origin}/api/books/features`, { headers }).then((r) => r.json());
+  for (const { key } of state.features.filter((f) => !BOOKS_FEATURES_OFF.has(f.key))) {
+    const res = await fetch(`${origin}/api/books/features`, { method: 'PUT', headers, body: JSON.stringify({ key, enabled: true, expectedVersion: state.version }) });
+    if (!res.ok) throw new Error(`会計の機能「${key}」を有効にできませんでした（${res.status}）。`);
+    state = await res.json();
+  }
 }
 
 /** 応答の本文を、文字なら text、それ以外は base64 で持つ。 */
@@ -202,13 +259,13 @@ async function waitIdle(state, timeoutMs = 10_000) {
 }
 
 /** 一覧の絞り込みの選択肢を 1 つずつ選び、終わったら元に戻す。 */
-async function driveFilters(page, state) {
+async function driveFilters(page, state, selector) {
   // 折りたたみ（<details>）の中の絞り込みは、開かないと選べない。選ぶと描き直されて閉じることがあるので毎回開く。
   const openDetails = () => page.$$eval('details', (ds) => ds.forEach((d) => {
     if (d.querySelector('select')) d.open = true;
   }));
   await openDetails();
-  const selects = page.locator(FILTER_SELECTS);
+  const selects = page.locator(selector);
   const count = await selects.count();
   for (let i = 0; i < count; i += 1) {
     await openDetails();
@@ -228,6 +285,49 @@ async function driveFilters(page, state) {
       }
     }
   }
+}
+
+/** 表示の切り替え（VIEW_BUTTONS）を 1 つずつ押し、終わったら最初に選ばれていたものへ戻す。 */
+async function driveViews(page, state) {
+  const buttons = page.locator(VIEW_BUTTONS);
+  const press = async (i) => {
+    const button = buttons.nth(i);
+    if (!(await button.isVisible()) || !(await button.isEnabled())) return;
+    await button.click({ timeout: 3_000 });
+    await waitIdle(state);
+  };
+  const current = await buttons.evaluateAll((els) => els.findIndex((el) => ['aria-pressed', 'aria-selected', 'aria-current'].some((a) => ['true', 'page'].includes(el.getAttribute(a)))));
+  // 切り替えた先にだけ出るボタン（連絡先 › 団体の中など）もあるので、数は毎回数え直す。
+  for (let i = 0; i < (await buttons.count()); i += 1) {
+    try {
+      await press(i);
+      for (let c = 0; c < (await page.locator(REPORT_CARD).count()); c += 1) {
+        await page.locator(REPORT_CARD).nth(c).click({ timeout: 3_000 });
+        await waitIdle(state);
+        await driveFilters(page, state, LEDGER_SELECTS);
+        await page.locator(REPORT_BACK).click({ timeout: 3_000 });
+      }
+    } catch {
+      // 押す前に画面が入れ替わった
+    }
+  }
+  if (current >= 0) await press(current).catch(() => {});
+}
+
+/** 応答の中の ID から、行を押したときの詳細を読んで録る。読めないもの（権限が無い・その状態に無い）は録画に残さない。 */
+async function readDetails(page, state, get, pending) {
+  const ids = new Set();
+  for (const entry of Object.values(get)) {
+    if (entry.text && entry.type.includes('json')) for (const m of entry.text.matchAll(/"([a-z]{1,2}_[0-9a-f]{16,20})"/g)) ids.add(m[1]);
+  }
+  const urls = [...new Set([...ids].flatMap((id) => DETAIL_APIS.flatMap(([re, toUrls]) => (re.test(id) ? toUrls(id) : []))))].filter((u) => !get[u]);
+  if (urls.length === 0) return;
+  await page.evaluate(async (list) => {
+    for (const u of list) await window.fetch(u).then((r) => r.arrayBuffer()).catch(() => {});
+  }, urls);
+  await waitIdle(state);
+  await Promise.all(pending);
+  for (const u of urls) if (get[u] && get[u].status >= 400) delete get[u];
 }
 
 async function recordPersona(browser, origin, persona, maxVisits) {
@@ -285,7 +385,13 @@ async function recordPersona(browser, origin, persona, maxVisits) {
       window.location.hash = h;
     }, hash);
     await waitIdle(state);
-    if (FILTER_ROUTE.test(hash)) await driveFilters(page, state);
+    if (FILTER_ROUTE.test(hash)) await driveFilters(page, state, FILTER_SELECTS);
+    if (LEDGER_FILTER_ROUTE.test(hash)) {
+      const more = page.locator('[data-testid="ledger-tx-more"][aria-expanded="false"]');
+      if (await more.count()) await more.click();
+      await driveFilters(page, state, LEDGER_SELECTS);
+    }
+    if (VIEW_ROUTE.test(hash)) await driveViews(page, state);
     visited.push(hash);
     const links = await page.$$eval('a[href^="#/"]', (as) => as.map((a) => a.getAttribute('href')));
     const found = new Set(links);
@@ -301,30 +407,62 @@ async function recordPersona(browser, origin, persona, maxVisits) {
     for (const h of found) if (h && !seen.has(h)) queue.push(h);
   }
   await Promise.all(pending);
+  await readDetails(page, state, get, pending);
   await context.close();
   if (!session) throw new Error(`${persona.id} のログインの応答を録れませんでした。`);
-  return { session, get, write, visited, unvisited: queue.filter((h) => !seen.has(h)).length, timeouts: state.timeouts };
+  return { session, get, write, visited, unvisited: new Set(queue.filter((h) => !seen.has(h))).size, timeouts: state.timeouts };
 }
 
 /**
  * 録画して outDir に index.json と <ペルソナ>.json を書く。戻り値は件数の要約。
- * @param {{ outDir: string, port?: number, maxVisits?: number }} options
+ * ペルソナごとに別のサーバーを port から順に立てるので、ほかのペルソナが開いて付いた既読などは混じらない。
+ * @param {{ outDir: string, port?: number, maxVisits?: number, workers?: number, only?: string[] }} options
  */
-export async function record({ outDir, port = 5191, maxVisits = 400 }) {
-  const server = await startServer(port);
+export async function record({ outDir, port = 5191, maxVisits = 400, workers = 3, only = [] }) {
   const browser = await chromium.launch();
   try {
-    const anonSession = await fetch(`${server.origin}/api/session`).then((r) => r.json());
-    const personas = await fetch(`${server.origin}/api/personas`).then((r) => r.json());
+    const first = await startServer(port);
+    let anonSession;
+    let personas;
+    try {
+      anonSession = await fetch(`${first.origin}/api/session`).then((r) => r.json());
+      personas = await fetch(`${first.origin}/api/personas`).then((r) => r.json());
+    } finally {
+      await first.stop();
+    }
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
-    const summary = [];
-    for (const persona of personas) {
-      const result = await recordPersona(browser, server.origin, persona, maxVisits);
-      await writeFile(path.join(outDir, `${persona.id}.json`), JSON.stringify({ session: result.session, get: result.get, write: result.write }));
-      const errors = Object.entries(result.get).filter(([, e]) => e.status >= 400).map(([k, e]) => `${e.status} ${k}`);
-      summary.push({ persona: persona.id, visited: result.visited.length, unvisited: result.unvisited, get: Object.keys(result.get).length, write: Object.keys(result.write), errors, timeouts: result.timeouts });
-    }
+    const targets = only.length > 0 ? personas.filter((p) => only.includes(p.id)) : personas;
+    const summary = new Array(targets.length);
+    let next = 0;
+    let failure = null;
+    const work = async () => {
+      while (next < targets.length) {
+        // 後ろから録る。最後の「全権限デモ」がいちばん長くかかるので、先に始めたほうが全体が早く終わる。
+        const i = targets.length - 1 - next;
+        next += 1;
+        const persona = targets[i];
+        const startedAt = Date.now();
+        let server = null;
+        try {
+          server = await startServer(port + 1 + i);
+          await enableBooksFeatures(server.origin);
+          const result = await recordPersona(browser, server.origin, persona, maxVisits);
+          await writeFile(path.join(outDir, `${persona.id}.json`), JSON.stringify({ session: result.session, get: result.get, write: result.write }));
+          const errors = Object.entries(result.get).filter(([, e]) => e.status >= 400).map(([k, e]) => `${e.status} ${k}`);
+          summary[i] = { persona: persona.id, visited: result.visited.length, unvisited: result.unvisited, get: Object.keys(result.get).length, write: Object.keys(result.write), errors, timeouts: result.timeouts, seconds: Math.round((Date.now() - startedAt) / 1000) };
+        } catch (err) {
+          // 1 人でも録れなければ公開しない。残りも止める（ブラウザを閉じると、録画中のほかのペルソナもここへ来る）。
+          failure ??= err;
+          next = targets.length;
+          await browser.close();
+        } finally {
+          await server?.stop();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, workers) }, work));
+    if (failure) throw failure;
     await writeFile(
       path.join(outDir, 'index.json'),
       JSON.stringify({ generatedAt: new Date().toISOString(), anonymousSession: anonSession, personas }),
@@ -332,16 +470,15 @@ export async function record({ outDir, port = 5191, maxVisits = 400 }) {
     return summary;
   } finally {
     await browser.close();
-    await server.stop();
   }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = parseArgs(process.argv.slice(2));
   const outDir = path.resolve(APP_DIR, args.out ?? '.tmp/pages-demo/data');
-  const summary = await record({ outDir, port: Number(args.port ?? 5191), maxVisits: Number(args['max-visits'] ?? 400) });
+  const summary = await record({ outDir, port: Number(args.port ?? 5191), maxVisits: Number(args['max-visits'] ?? 400), workers: Number(args.workers ?? 3), only: args.only ? args.only.split(',') : [] });
   for (const s of summary) {
-    console.log(`${s.persona}: 画面 ${s.visited}（残り ${s.unvisited}）・GET ${s.get}・待ちきれず ${s.timeouts}・自動の書き込み ${s.write.length}${s.write.length ? `（${s.write.join(', ')}）` : ''}`);
+    console.log(`${s.persona}: 画面 ${s.visited}（残り ${s.unvisited}）・GET ${s.get}・待ちきれず ${s.timeouts}・${s.seconds} 秒・自動の書き込み ${s.write.length}${s.write.length ? `（${s.write.join(', ')}）` : ''}`);
     for (const e of s.errors) console.log(`  ${e}`);
   }
   console.log(`書き出し先: ${outDir}`);
