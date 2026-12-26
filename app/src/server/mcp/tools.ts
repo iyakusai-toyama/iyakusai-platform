@@ -469,7 +469,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         inputSchema: z.object({
           mine: z.boolean().optional().describe('自分が担当・副担当のものだけ'),
           workspaceId: shortId.optional().describe('部署（tasks_context の workspaceId）。その部署のタグが付いたタスク'),
-          status: z.array(z.enum(TASK_STATUSES)).max(TASK_STATUSES.length).optional().describe('unconfirmed=未確認, todo=未着手, in_progress=進行中, blocked=保留, done=完了。指定すると完了も含められます'),
+          status: z.array(z.enum(TASK_STATUSES)).max(TASK_STATUSES.length).optional().describe('todo=未着手, in_progress=進行中, blocked=保留, done=完了。指定すると完了も含められます'),
           dueBefore: dateOnly.optional().describe('この日（YYYY-MM-DD）までに期限のあるもの'),
           overdue: z.boolean().optional().describe('期限を過ぎたものだけ'),
           query: z.string().max(100).optional().describe('題名・説明に含まれる語句'),

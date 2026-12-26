@@ -152,6 +152,7 @@ class CogFlow(unittest.TestCase):
             self.assertEqual((ca.state, ca.task_number), ("created", 1))
             t1 = self.tasks.get_task(Scope(GUILD, CHANNEL), 1).task
             self.assertEqual((t1.created_by, t1.assignee_id, t1.deadline), (BOT_ID, USER, "2026-10-15"))
+            self.assertEqual(t1.status, "todo")   # 自動起票も未着手で始まる
             self.assertEqual(t1.requirements["completion_criteria"], "連絡済み")
             hist, _ = self.tasks.history(Scope(GUILD, CHANNEL), 1)
             self.assertEqual(hist[-1].source, "screening")

@@ -236,7 +236,7 @@ for (const width of WIDTHS) {
   });
 }
 
-// 2026-12-05: with 未確認 (2026-12-04) a row has five status buttons. On a wide list they wrapped to two lines,
+// 2026-12-05: with five status buttons (four again since 2026-12-26) a wide list wrapped them to two lines, which
 // grew upwards and covered the deadline and the row above. They stay on one line, inside their own row and
 // clear of the row's text: on a child row, on a row whose details take two lines, and while a status saves.
 async function measureTaskRows(page: Page) {
@@ -267,7 +267,7 @@ for (const width of [320, ...WIDTHS]) {
     // A child row (indented) and a row whose details take two lines on a narrow list.
     const helpers = [{ id: 'iy-000001', displayName: '合成 太郎', active: true }, { id: 'iy-000003', displayName: '合成 次郎', active: true }];
     state.tasks.push(
-      { ...state.tasks[1]!, id: 'UX-005', title: '受付の机と椅子の数を確かめる', parentId: FIRST_TASK, status: 'unconfirmed' },
+      { ...state.tasks[1]!, id: 'UX-005', title: '受付の机と椅子の数を確かめる', parentId: FIRST_TASK, status: 'todo' },
       { ...state.tasks[0]!, id: 'UX-006', title: '協賛企業へ開催報告書と活動報告書を持ってお礼に回る（12/5・12/12）', deadline: '2026-10-19', status: 'todo', helperIds: helpers.map(h => h.id), helpers, missingRequirements: ['purpose', 'deliverable', 'completionCriteria', 'openQuestions'], tags: ['soumu', 'koho', 'kaikei', 'shogai'], tagLabels: ['総務部', '広報課', '会計課', '渉外課'] },
     );
     await page.goto(`/#/tasks?ws=${WORKSPACE}`);
@@ -288,10 +288,10 @@ for (const width of [320, ...WIDTHS]) {
     expect(busy).toEqual(tidyRows(busy));
     await shot(page, `task-row-buttons-saving-${width}`);
     await expect(saving).toHaveAttribute('aria-busy', 'false');
-    // The detail: the five buttons on one line, each label on one line.
+    // The detail: the four buttons on one line, each label on one line.
     await page.locator(`[data-task-id="${FIRST_TASK}"]`).click();
     const buttons = page.getByRole('region', { name: 'タスク詳細', exact: true }).getByRole('group', { name: /」の状態$/ }).locator('.status-button');
-    await expect(buttons).toHaveCount(5);
+    await expect(buttons).toHaveCount(4);
     const detail = await buttons.evaluateAll(items => ({
       rows: new Set(items.map(b => Math.round(b.getBoundingClientRect().top))).size,
       wrapped: items.filter(b => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1; }).map(b => b.textContent),
@@ -333,8 +333,7 @@ for (const width of [375, 1440]) {
     const pane = page.getByRole('region', { name: 'タスク一覧', exact: true });
     const statuses = pane.getByRole('group', { name: '表示する状態' });
     const rows = pane.locator('[data-task-id]');
-    // 未確認 (2026-12-04) is open too: it starts checked, though no synthetic task has it.
-    const open = ['未確認', '未着手', '進行中', '保留'];
+    const open = ['未着手', '進行中', '保留'];
     const all = [...open, '完了'];
     // Since 2026-12-01 the list starts without done tasks, and says how many are left out.
     await expect(rows).toHaveCount(3);
@@ -360,7 +359,7 @@ for (const width of [375, 1440]) {
     await expect(pane.getByRole('button', { name: '絞り込みを解除' })).toHaveCount(0);
     await statuses.getByText('完了', { exact: true }).click();
     await expect(rows).toHaveCount(3);
-    // Leaving one out: to-do and on hold remain (no task is 未確認).
+    // Leaving one out: to-do and on hold remain.
     await statuses.getByText('進行中', { exact: true }).click();
     await expect(rows).toHaveCount(2);
     await expect(pane.locator('[data-task-id="UX-002"]')).toBeVisible();
@@ -368,7 +367,6 @@ for (const width of [375, 1440]) {
     await expect(pane.locator('.task-list-summary .count')).toHaveText('2 件を表示');
     await shot(page, `task-status-filter-${width}`);
     // With nothing chosen the list says why it is empty, and clearing brings back every status but done.
-    await statuses.getByText('未確認', { exact: true }).click();
     await statuses.getByText('未着手', { exact: true }).click();
     await statuses.getByText('保留', { exact: true }).click();
     await expect(rows).toHaveCount(0);
@@ -513,7 +511,7 @@ test('the home remaining link opens the list with everything but done', async ({
   const statuses = pane.getByRole('group', { name: '表示する状態' });
   await expect(pane.locator('[data-task-id]')).toHaveCount(3);
   await expect(pane.locator('[data-task-id="UX-004"]')).toHaveCount(0);
-  for (const name of ['未確認', '未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
+  for (const name of ['未着手', '進行中', '保留']) await expect(statuses.getByRole('checkbox', { name, exact: true })).toBeChecked();
   await expect(statuses.getByRole('checkbox', { name: '完了', exact: true })).not.toBeChecked();
   await statuses.getByText('完了', { exact: true }).click();
   await expect(pane.locator('[data-task-id]')).toHaveCount(4);
