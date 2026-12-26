@@ -423,8 +423,11 @@ class KnowledgeBase:
         vector_min_score: float = 0.5,
         vector_topk: int = 4,
         vector_timeout: int = 30,
+        mirror_dir: Path | None = None,
     ):
         self.root = Path(knowledge_dir)
+        # 検索用ミラー(手元のディスク)。文書別の要約だけ、ここにあれば先に読む(_read_perdoc)。
+        self.mirror = Path(mirror_dir) if mirror_dir else None
         self.digest_roots = digest_roots or DEFAULT_DIGEST_ROOTS
         self.blocklist = [normalize(b) for b in (blocklist or DEFAULT_BLOCKLIST)]
         self.raw_blocklist = [normalize(b) for b in (raw_blocklist or DEFAULT_RAW_BLOCKLIST)]
@@ -760,18 +763,35 @@ class KnowledgeBase:
         for src, n in sorted(hits.items(), key=lambda x: x[1], reverse=True)[:8]:
             if self._blocked(src):
                 continue
-            pd = self.root / "fulltext" / "summaries" / "perdoc" / (src + ".md")
-            if pd.exists():
-                try:
-                    body = pd.read_text(encoding="utf-8-sig").strip()[:MAX_PERDOC_CHARS]
-                except _READ_ERRORS:
-                    continue
+            body = self._read_perdoc(src)
+            if body is not None:
                 # 文書ティアの機微ガード(2026-08-12・第2ラウンド。_DOC_SCRUB 参照)。
                 # perdoc は生成側 summarize_local.py の scrub でも落としているが、
                 # perdoc を書くのがそのスクリプトだけとは限らないので出口にも網を張る。
                 out.append(Excerpt(source=f"(文書) {src}", text=_scrub_doc(body), score=n))
         return out
 
+    def _read_perdoc(self, src: str) -> str | None:
+        """文書別の要約。無い・読めないときは None。
+
+        1 回の検索で開く要約は毎回違う数件で、共有ドライブのマウント越しだと 1 件に約 1 秒かかる
+        (2026-12-26 実測: 検索がファイルを待つ時間の 5〜9 割がここ)。同じ要約は、30 分ごとに同期する
+        検索用ミラーが機微を伏せた形で全件持っているので先に読む。ミラーに無い(出来たばかり・
+        ミラーを使わない設定)、空(同期が書いている最中)のときは、これまでどおりドライブから読む。
+        どの文書を出すかは、ドライブ側の keyword_index と遮断リストが決める(ミラーに残って
+        いるだけの要約は、ここには来ない)。
+        """
+        relative = Path("fulltext", "summaries", "perdoc", src + ".md")
+        for base in (self.mirror, self.root):
+            if base is None:
+                continue
+            try:
+                body = (base / relative).read_text(encoding="utf-8-sig").strip()[:MAX_PERDOC_CHARS]
+            except _READ_ERRORS:
+                continue
+            if body or base is self.root:
+                return body
+        return None
 
     # ---------- 意味検索(ローカル埋め込み) ----------
 
@@ -950,12 +970,7 @@ class KnowledgeBase:
                 elif not body:
                     body = snippet
             else:
-                pd = self.root / "fulltext" / "summaries" / "perdoc" / (rel + ".md")
-                if pd.exists():
-                    try:
-                        body = pd.read_text(encoding="utf-8-sig").strip()[:MAX_PERDOC_CHARS]
-                    except _READ_ERRORS:
-                        body = ""
+                body = self._read_perdoc(rel) or ""
             if not body:
                 continue
             # 文書ティアの機微ガード(2026-08-12・第2ラウンド。_DOC_SCRUB 参照)。

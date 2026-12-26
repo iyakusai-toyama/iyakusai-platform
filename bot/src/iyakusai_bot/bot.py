@@ -79,6 +79,7 @@ class IyakusaiBot(commands.Bot):
                 vector=self.cfg.kn_vector,
                 vector_min_score=self.cfg.kn_vector_min_score,
                 vector_topk=self.cfg.kn_vector_topk,
+                mirror_dir=self.cfg.mirror_dir,
             )
             await self.add_cog(Knowledge(self, kb, provider, usage_log, self.cfg.ai_usd_jpy,
                                          persona, self.cfg.neta_dir))
