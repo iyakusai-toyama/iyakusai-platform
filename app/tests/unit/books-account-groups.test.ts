@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankOf, cardName, groupAccounts, type NamedAccount } from '../../src/client/components/books/accounts/accountGroups.js';
+import { bankOf, cardName, groupAccounts, nameWithBank, type NamedAccount } from '../../src/client/components/books/accounts/accountGroups.js';
 
 // 口座's cards in groups (2026-12-12): 現金 on a row of its own, then each bank under its name in the order its first
 // account comes (the accounts of one bank together, wherever they stand in the list), then the accounts of no bank. A
@@ -23,6 +23,22 @@ describe('口座のまとまりと名前', () => {
     expect(cardName(acc('普通預金', 'みなと銀行'))).toEqual({ title: '普通預金', formal: null });
     expect(cardName(acc('その他預金', ''))).toEqual({ title: 'その他預金', formal: null });
     expect(cardName(acc('普通預金', '会計課の封筒'))).toEqual({ title: '普通預金・会計課の封筒', formal: null });
+  });
+
+  it('says an account with its bank in front, so that a 表示名 alone does not hide which bank it is', () => {
+    const accounts = [
+      { id: 'main', ...acc('普通預金', 'ごうせい銀行 本店営業部 ', 'メインの口座') },
+      { id: 'plain', ...acc('普通預金', 'みなと銀行 中央支店 1234567') },
+      { id: 'bankOnly', ...acc('普通預金', 'みなと銀行') },
+      { id: 'none', ...acc('その他預金', '') },
+    ];
+    expect(nameWithBank(accounts, 'main', '?')).toBe('ごうせい銀行 メインの口座');
+    expect(nameWithBank(accounts, 'plain', '?')).toBe('みなと銀行 普通預金・中央支店 1234567');
+    expect(nameWithBank(accounts, 'bankOnly', '?')).toBe('みなと銀行 普通預金');
+    expect(nameWithBank(accounts, 'none', '?')).toBe('その他預金');
+    // Not known (the settings not read yet, another book's account): the name the server gave.
+    expect(nameWithBank([], 'main', 'メインの口座')).toBe('メインの口座');
+    expect(nameWithBank(accounts, null, '（不明な口座）')).toBe('（不明な口座）');
   });
 
   it('puts 現金 first, the accounts of one bank together in the order the first comes, and the rest last', () => {
