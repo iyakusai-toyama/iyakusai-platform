@@ -205,6 +205,54 @@
     return answer(url, method, input, init);
   };
 
+  // ---- 画像 ----
+
+  // <img src="/api/…"> は window.fetch を通らない。src が入るところ（属性とプロパティの両方。React は両方を使う）で受け、
+  // 録った画像の blob: に差し替える。録画に無ければ元のアドレスのまま（読めずに、画面の「表示できません」が出る）。
+  const imageSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  const setAttribute = Element.prototype.setAttribute;
+  const imageAsked = new WeakMap();
+  const imageBlobs = new Map();
+
+  function recordedImage(url) {
+    const key = `${memoryPersona} ${url.pathname}${url.search}`;
+    if (!imageBlobs.has(key)) {
+      const read = window.fetch(url.href).then((res) => (res.ok ? res.blob() : null)).then((blob) => (blob ? URL.createObjectURL(blob) : null));
+      imageBlobs.set(key, read.catch(() => null));
+    }
+    return imageBlobs.get(key);
+  }
+
+  function setImage(img, value) {
+    let url = null;
+    try {
+      url = new URL(String(value), window.location.href);
+    } catch {
+      // アドレスとして読めないものは、そのまま渡す
+    }
+    if (!url || url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) {
+      imageAsked.delete(img);
+      imageSrc.set.call(img, value);
+      return;
+    }
+    if (imageAsked.get(img) === url.href) return;
+    imageAsked.set(img, url.href);
+    recordedImage(url).then((shown) => {
+      if (imageAsked.get(img) === url.href) imageSrc.set.call(img, shown ?? value);
+    });
+  }
+
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {
+    ...imageSrc,
+    set(value) {
+      setImage(this, value);
+    },
+  });
+  HTMLImageElement.prototype.setAttribute = function setImageAttribute(name, value) {
+    if (String(name).toLowerCase() === 'src') setImage(this, value);
+    else setAttribute.call(this, name, value);
+  };
+
   // ---- 画面の上の注記と、使えない操作の知らせ ----
 
   let noticeTimer = null;

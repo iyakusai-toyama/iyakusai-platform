@@ -58,7 +58,7 @@ const SEED_ROUTES = [
   // 議事録（2026-12-16、全データのデモの模擬）: 最初から入っている会議の画面。応答の中の ID からも行き先になるが、
   // 巡回の上限より先に回るよう起点にも置く。
   ...DEMO_MINUTES_IDS.map((id) => `#/bot/minutes?job=${id}`),
-  // ログ (2026-12-08): the Bot's requests and the demo's synthetic chat logs (a picture is an <img>, not a fetch: not recorded).
+  // ログ (2026-12-08): the Bot's requests and the demo's synthetic chat logs (the attached files are read by readDetails).
   '#/logs',
   '#/logs/gchat',
   '#/logs/gchat?space=demo-space-board',
@@ -116,6 +116,8 @@ const DETAIL_APIS = [
     `/api/books/ledger/statements/open-deposits?invoiceId=${id}`,
   ]],
   [/^sl_[0-9a-f]{16}$/, (id) => [`/api/books/ledger/statements/open-invoices?lineId=${id}`, '/api/books/ledger/tx/suggestions']],
+  // 証憑・領収書の写真と PDF（<img> は見える所まで来ないと読まれない）
+  [/^rc_[0-9a-f]{16}$/, (id) => [`/api/books/receipts/${id}`]],
   [/^j_[0-9a-f]{20}$/, (id) => [`/api/assistant/jobs/${id}`]],
   [/^fb_[0-9a-f]{16}$/, (id) => ['open', 'attached', 'ignored', 'all'].map((state) => `/api/books/filebox/${id}?state=${state}`)],
 ];
@@ -146,6 +148,9 @@ async function waitForHealth(origin, child, timeoutMs = 30_000) {
   }
   throw new Error('サーバーの起動を待ちきれませんでした。');
 }
+
+/** 応答の中の、画像のアドレス（PDF の 1 ページ目の縮小画像・公式LINE で届いた画像・Bot が作った画像）。録画のときに画面が読むとは限らない。 */
+const IMAGE_URL = /"(\/api\/[^"\\]+(?:\/thumb|\/image|\.(?:png|jpe?g|webp)))"/g;
 
 /** 合成データのサーバーを一時フォルダで起動する（demo モード・ループバック）。会計は、運用中のアプリと同じ単式の帳簿（版 '2'）で開く。 */
 async function startServer(port) {
@@ -317,10 +322,17 @@ async function driveViews(page, state) {
 /** 応答の中の ID から、行を押したときの詳細を読んで録る。読めないもの（権限が無い・その状態に無い）は録画に残さない。 */
 async function readDetails(page, state, get, pending) {
   const ids = new Set();
-  for (const entry of Object.values(get)) {
-    if (entry.text && entry.type.includes('json')) for (const m of entry.text.matchAll(/"([a-z]{1,2}_[0-9a-f]{16,20})"/g)) ids.add(m[1]);
+  const files = new Set();
+  for (const [key, entry] of Object.entries(get)) {
+    if (!entry.text || !entry.type.includes('json')) continue;
+    if (/^\/api\/archives\/gchat\/spaces\/[^/]+\/messages/.test(key)) {
+      for (const m of JSON.parse(entry.text).messages ?? []) for (const a of m.attachments ?? []) files.add(`/api/archives/gchat/files/${encodeURIComponent(m.spaceId)}/${m.seq}/${a.index}`);
+    }
+    for (const m of entry.text.matchAll(/"([a-z]{1,2}_[0-9a-f]{16,20})"/g)) ids.add(m[1]);
+    for (const m of entry.text.matchAll(IMAGE_URL)) files.add(m[1]);
   }
-  const urls = [...new Set([...ids].flatMap((id) => DETAIL_APIS.flatMap(([re, toUrls]) => (re.test(id) ? toUrls(id) : []))))].filter((u) => !get[u]);
+  const details = [...ids].flatMap((id) => DETAIL_APIS.flatMap(([re, toUrls]) => (re.test(id) ? toUrls(id) : [])));
+  const urls = [...new Set([...details, ...files])].filter((u) => !get[u]);
   if (urls.length === 0) return;
   await page.evaluate(async (list) => {
     for (const u of list) await window.fetch(u).then((r) => r.arrayBuffer()).catch(() => {});
