@@ -104,7 +104,7 @@ python3 -B digest_update.py --config catalog.json --trial ~/digest-trial
 
 4. 結果を今の目録と見比べてから、`systemd/` の `iyakusai-catalog` のユニットの `@TOOL_DIR@` と `@CONFIG@` を埋めて `~/.config/systemd/user/` に置き、timer を有効にする。
 
-部品の版（`requirements*.txt`）を上げたときは、リポジトリに入れただけでは本番は変わりません。本番ホストで次の番号のイメージを作り（`docker build -t catalog-extract:<次の番号> .`）、手順 3 の試しで結果を見てから、`config.json` の `extract_command` の番号を変えます。前の番号のイメージは、戻すときのために 1 つ残します。
+部品の版（`requirements*.txt`）を上げたときは、リポジトリに入れただけでは本番は変わりません。本番ホストで次の番号のイメージを作り（`docker build -t catalog-extract:<次の番号> .`）、手順 3 の試しで結果を見てから、設定（`catalog.json`）にあるイメージの番号をすべて変えます。前の番号のイメージは、戻すときのために 1 つ残します。
 
 止めるのは timer を無効にするだけです。書いたファイルは上書きなので、前の内容は Google ドライブの版の履歴と別拠点バックアップに残ります。
 
