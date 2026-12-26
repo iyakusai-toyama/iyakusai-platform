@@ -5,6 +5,10 @@
 
 .ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 14rem) auto; align-items: end; }
 .ledger-tx-tools select { width: 100%; min-width: 0; }
+/* The account chosen is read whole, its bank and its name (2026-12-26); on a narrower window 出納帳モード's bar says it. */
+@media (min-width: 1200px) {
+  .ledger-tx-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 21rem) auto; }
+}
 /* What a row is and what its 区分 mean (2026-12-13), above the search. */
 .ledger-tx-what { margin: 0 0 8px; max-width: 72ch; }
 .ledger-tx-toggle { white-space: nowrap; }
@@ -33,6 +37,8 @@
 .ledger-tx-table .ledger-tx-memo { min-width: 9em; overflow-wrap: anywhere; }
 .ledger-tx-table .ledger-tx-party-line, .ledger-tx-table .ledger-tx-memo-line { display: block; }
 .ledger-tx-nowrap { white-space: nowrap; }
+/* On a card (a phone): a 移動 between two banks is longer than the line, and its 先 is not cut off (2026-12-26). */
+.row-meta > .ledger-tx-flow { white-space: normal; overflow-wrap: anywhere; }
 .ledger-tx-table .ledger-tx-date .ledger-tx-accrual { white-space: normal; }
 .ledger-tx-table .ledger-tx-date .ledger-tx-number { font-size: 13px; }
 /* The period of the other conditions (日付 from and to): a row of their grid of its own. */

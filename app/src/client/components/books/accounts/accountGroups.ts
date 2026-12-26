@@ -4,20 +4,12 @@
 // is named by the account's 表示名 when it has one (its 弥生 name then shown small under it); else by the account's
 // name and what follows the bank in the sub-account (the bank is the group's heading). The 弥生 names are not changed.
 
-/** What a word must have to be read as a bank's name (AI の案). */
-const BANK = /(銀行|信用金庫|信金|信用組合|労働金庫|ゆうちょ|バンク)/;
+import { bankOf } from '../../../../shared/books.js';
 
 export interface NamedAccount {
   name: string;
   sub: string;
   label: string;
-}
-
-/** The bank of an account: the first word of its sub-account when it names a bank, else null. */
-export function bankOf(a: NamedAccount): string | null {
-  // \s takes the full-width space too.
-  const first = a.sub.trim().split(/\s+/)[0] ?? '';
-  return first !== '' && BANK.test(first) ? first : null;
 }
 
 /** The card's name, and the 弥生 name to show under it when the card shows another one (a 表示名). */
@@ -28,15 +20,6 @@ export function cardName(a: NamedAccount): { title: string; formal: string | nul
   const bank = bankOf(a);
   const rest = bank ? sub.slice(bank.length).trim() : sub;
   return { title: rest ? `${a.name}・${rest}` : a.name, formal: null };
-}
-
-/**
- * An account in words, its bank in front (「ごうせい銀行 メインの口座」): a 表示名 alone (「メインの口座」) does not say which
- * bank it is of (2026-12-26). `fallback` stands for an account not known (the settings not read yet).
- */
-export function nameWithBank(accounts: readonly (NamedAccount & { id: string })[], accountId: string | null, fallback: string): string {
-  const a = accounts.find((x) => x.id === accountId);
-  return a ? [bankOf(a), cardName(a).title].filter(Boolean).join(' ') : fallback;
 }
 
 export interface AccountGroup<T> {

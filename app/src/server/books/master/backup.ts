@@ -493,8 +493,8 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
       .filter((r): r is MasterCell[] => r !== null);
     return [...rows, ...[...yen].filter(([, n]) => n !== 0).map(([title, n]): MasterCell[] => [title, paidOf(title) === '' ? n : f(`${n}${paidOf(title)}`)])];
   };
-  const assets = side('asset', [...sheet.byAccount.map((r): [string, number] => [r.title, r.balanceYen]), ...split.assets, ...sheet.byAdvance.map((r): [string, number] => [r.title, r.balanceYen])]);
-  const debts = side('liability', [...split.liabilities, ...sheet.byHeld.map((r): [string, number] => [r.title, r.balanceYen])]);
+  const assets = side('asset', [...sheet.byAccount.map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen]), ...split.assets, ...sheet.byAdvance.map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen])]);
+  const debts = side('liability', [...split.liabilities, ...sheet.byHeld.map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen])]);
   const debtRow = FIRST + debts.length;
   const right: MasterCell[][] = [
     ...debts,

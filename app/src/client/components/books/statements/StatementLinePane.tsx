@@ -17,7 +17,6 @@ import {
 } from '../../../../shared/books-statements';
 import { TRANSFER_FEE_MAX } from '../../../../shared/payments';
 import { api } from '../../../api';
-import { nameWithBank } from '../accounts/accountGroups';
 import { failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxForm, type TxOffer } from '../ledger/TxForm';
@@ -229,7 +228,7 @@ export function StatementLinePane({
         <>
           {line.conflict && (
             <p className="status error" role="alert" data-testid="stmt-pane-conflict">
-              {`別の口座（${nameWithBank(accounts, line.conflict.accountId, line.conflict.accountName)}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、帳簿に手で記帳して、この行は「帳簿に入れない」にしてください。`}
+              {`別の口座（${line.conflict.accountName}）の同じ日・同じ摘要・同じ金額の行が、帳簿に結び付いています。取り込む口座を間違えていないか確かめてください。両方の口座に本当にある行なら、帳簿に手で記帳して、この行は「帳簿に入れない」にしてください。`}
             </p>
           )}
           {closed && !line.conflict && (

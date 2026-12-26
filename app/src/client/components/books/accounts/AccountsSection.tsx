@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
+import { bankOf, yen, type AccountView, type BooksMe, type BooksSettings } from '../../../../shared/books';
 import type { LedgerReport } from '../../../../shared/books-ledger-reports';
 import { diffWords, reconcileParts, type StatementAccountView, type StatementsOverview } from '../../../../shared/books-statements';
 import { api } from '../../../api';
@@ -11,7 +11,7 @@ import { openLedgerWith } from '../ledger/ledgerHandoff';
 import { dayInJapan } from '../statements/statementActions';
 import { StatementsPanel } from '../statements/StatementsPanel';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
-import { bankOf, cardName, groupAccounts } from './accountGroups';
+import { cardName, groupAccounts } from './accountGroups';
 import './accounts.css';
 
 // 銀行明細 / 口座 (v2 再構成 2026-12-18):

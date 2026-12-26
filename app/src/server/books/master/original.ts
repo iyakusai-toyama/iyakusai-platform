@@ -1,4 +1,4 @@
-import { ACCOUNT_KIND_LABELS, accountTitle, fiscalRange, yen } from '../../../shared/books.js';
+import { ACCOUNT_KIND_LABELS, accountBookName, fiscalRange, yen } from '../../../shared/books.js';
 import { ITEM_KIND_LABELS, type Item, type Tx } from '../../../shared/books-ledger.js';
 import { fmtDate } from '../../../shared/fmtDate.js';
 import { CashStore } from '../cash/store.js';
@@ -100,8 +100,8 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
   // ---- 貸借対照表
   const sheet = balanceSheet(ledger, asOf);
   const owed = owedByAccount(ledger, asOf, bridges);
-  const assets: [string, number][] = [...sheet.byAccount.filter((r) => r.balanceYen !== 0 || store.account(r.accountId)?.active === 1).map((r): [string, number] => [r.title, r.balanceYen]), ...owed.assets, ...sheet.byAdvance.map((r): [string, number] => [r.title, r.balanceYen])];
-  const debts: [string, number][] = [...owed.liabilities, ...sheet.byHeld.map((r): [string, number] => [r.title, r.balanceYen])];
+  const assets: [string, number][] = [...sheet.byAccount.filter((r) => r.balanceYen !== 0 || store.account(r.accountId)?.active === 1).map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen]), ...owed.assets, ...sheet.byAdvance.map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen])];
+  const debts: [string, number][] = [...owed.liabilities, ...sheet.byHeld.map((r): [string, number] => [titleOf(store, r.accountId), r.balanceYen])];
   compare('貸借対照表の資産の行と合計', sum(assets.map((a) => a[1])), sheet.assetsYen);
   compare('貸借対照表の負債の行と合計', sum(debts.map((a) => a[1])), sheet.liabilitiesYen);
   compare('貸借対照表の借方と貸方', sheet.assetsYen, sheet.liabilitiesYen + netYen);
@@ -354,6 +354,6 @@ function accountRows(store: BooksStore, general: GeneralLedger, fiscalYear: numb
       // The budget is a 科目's, its 補助科目 together: on the first of them.
       const planned = named.has(a.name) ? null : (budget.get(a.name) ?? null);
       named.add(a.name);
-      return { cells: [accountTitle(a), ACCOUNT_KIND_LABELS[a.kind], a.grp, g && g.info.role !== 'category' ? onOwnSide(a.kind, g.opening) : null, planned] };
+      return { cells: [accountBookName(a), ACCOUNT_KIND_LABELS[a.kind], a.grp, g && g.info.role !== 'category' ? onOwnSide(a.kind, g.opening) : null, planned] };
     });
 }
