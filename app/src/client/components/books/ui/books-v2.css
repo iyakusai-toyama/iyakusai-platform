@@ -433,7 +433,7 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 6px 14px;
+  padding: 4px 14px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -443,11 +443,26 @@
   cursor: pointer;
 }
 
-.books-v2-acc-pill:hover {
-  background: var(--hover);
+/* 銀行名（小さく）の下に口座の名前と番号。2 行でも札の高さは 44px のまま。 */
+.books-v2-acc-name {
+  display: grid;
+  line-height: 1.3;
+  text-align: left;
 }
 
-.books-v2-acc-pill[aria-pressed='true'] {
+.books-v2-acc-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 全体の button:hover:not(:disabled)（styles.css）より強く書く。負けると、押した札が濃い地に濃い字になり読めない。 */
+.books-v2-acc-pill:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--field);
+}
+
+.books-v2-acc-pill[aria-pressed='true'],
+.books-v2-acc-pill[aria-pressed='true']:hover:not(:disabled) {
   background: var(--selected);
   border-color: var(--blue);
   color: var(--blue);

@@ -30,6 +30,15 @@ export function cardName(a: NamedAccount): { title: string; formal: string | nul
   return { title: rest ? `${a.name}・${rest}` : a.name, formal: null };
 }
 
+/**
+ * An account in words, its bank in front (「ごうせい銀行 メインの口座」): a 表示名 alone (「メインの口座」) does not say which
+ * bank it is of (2026-12-26). `fallback` stands for an account not known (the settings not read yet).
+ */
+export function nameWithBank(accounts: readonly (NamedAccount & { id: string })[], accountId: string | null, fallback: string): string {
+  const a = accounts.find((x) => x.id === accountId);
+  return a ? [bankOf(a), cardName(a).title].filter(Boolean).join(' ') : fallback;
+}
+
 export interface AccountGroup<T> {
   key: string;
   heading: string;
