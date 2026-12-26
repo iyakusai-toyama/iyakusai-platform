@@ -29,7 +29,7 @@ await build({
 });
 
 const summary = await record({ outDir: path.join(OUT, 'demo-data') });
-for (const s of summary) console.log(`録画 ${s.persona}: 画面 ${s.visited}・GET ${s.get}・待ちきれず ${s.timeouts}・自動の書き込み ${s.write.length}`);
+for (const s of summary) console.log(`録画 ${s.persona}: 画面 ${s.visited}・GET ${s.get}・待ちきれず ${s.timeouts}・${s.seconds} 秒・自動の書き込み ${s.write.length}`);
 
 // 録画が薄いまま公開しない歯止め。2026-11-21 の手元の録画は、ペルソナごとの GET が 47〜180 件、
 // 待ちきれなかった回数は 0 だった。遅い環境で要求を取りこぼすと、件数が減るか待ちきれない回数が増える。

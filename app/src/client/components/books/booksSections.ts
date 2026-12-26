@@ -4,7 +4,7 @@
 /** A section's key: the URL (#/books/<key>) and the switch's test id (books-section-<key>). */
 export type BooksSection = string;
 
-/** The keys of BOOKS_SECTIONS. */
+/** The keys of BOOKS_SECTIONS. The public demo's recording visits each (scripts/pages-demo/record.mjs, which Node runs without a build: only `import type` in this file). */
 export const BOOKS_SECTION_KEYS = ['todo', 'accounts', 'statements', 'cash', 'cash-witness', 'filebox', 'claims', 'claims-review', 'payments', 'deposits', 'open-items', 'ledger', 'ledger-view', 'backup-import', 'month-close', 'month-report', 'reports', 'settings', 'yayoi', 'conversion'] as const;
 export type BooksSectionKey = (typeof BOOKS_SECTION_KEYS)[number];
 
