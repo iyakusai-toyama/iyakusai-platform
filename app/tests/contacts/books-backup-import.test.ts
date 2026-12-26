@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { claimsStore } from '../../src/server/books/claims/store.js';
-import { createTx, voidTx } from '../../src/server/books/ledger/index.js';
+import { createTx, setOpening, voidTx } from '../../src/server/books/ledger/index.js';
 import { txList } from '../../src/server/books/ledger/read.js';
 import { NOTHING_WRITTEN } from '../../src/server/books/backup-import/sheet.js';
 import { saveBackupRow } from '../../src/server/books/backup-import/store.js';
@@ -117,6 +117,23 @@ describe('each kind of row', () => {
     const history = b.books.db.prepare("SELECT detail_json AS detail FROM history WHERE action='backup_imported'").all() as { detail: string }[];
     expect(history).toHaveLength(1);
     expect(JSON.parse(history[0]!.detail)).toMatchObject({ imported: 3, rows: txs.map((t, i) => `H-00${i + 1}→${t.number}`).join('、') });
+  });
+
+  it('an account with a 表示名 is chosen with its bank in front; a row that still has the name before that is said, not guessed', async () => {
+    const b = await backupApp();
+    const main = b.books.createAccount({ name: '普通預金', sub: 'ごうせい銀行 本店営業部 _01', kind: 'asset', group: '現金及び預金', money: true, label: 'メインの口座', taxClass: '対象外', active: true }, EDITOR, W.now).id;
+    setOpening(b.ledger, main, '2026-01-01', 100_000, 0, '', W);
+    await b.write();
+    b.type(1, spending({ account: 'ごうせい銀行 メインの口座' }));
+    b.type(2, spending({ date: '2026-12-12', way: '振替', account: '現金', category: 'ごうせい銀行 メインの口座', amount: 10_000, memo: '合成の預け入れ' }));
+    b.type(3, spending({ account: 'メインの口座', memo: '合成の封筒' }));
+    const plan = await b.read();
+    expect(plan.rows.map((r) => r.state)).toEqual(['ready', 'ready', 'fix']);
+    expect(b.row(plan, 3).message).toContain('口座を一覧から選んでください');
+    const res = ok(await b.take(plan, [1, 2].map((n) => ({ number: `H-00${n}`, choice: 'import' }))));
+    const txs = [1, 2].map((n) => b.ledger.tx(b.row(res.plan, n).done!.tx!.id)!);
+    expect(txs[0]).toMatchObject({ kind: 'expense', accountId: main, amountYen: 1_200 });
+    expect(txs[1]).toMatchObject({ kind: 'move', accountId: b.id('現金'), toAccountId: main, amountYen: 10_000 });
   });
 
   it('cash goes through 現金（金庫） when it is on: the person who watched, from the amount set on', async () => {
