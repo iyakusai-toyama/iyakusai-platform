@@ -1,10 +1,15 @@
-import { PUSH_KINDS, PUSH_LABEL_MAX, type PushKind, type PushMessage } from '../../shared/push.js';
+import { PUSH_KINDS, PUSH_LABEL_MAX, type PushDevice, type PushKind, type PushMessage } from '../../shared/push.js';
 import type { PushStore, StoredSubscription } from './store.js';
 import { endpointProblem, keysProblem, PAYLOAD_MAX, sendPush, type Fetch, type PushKeys, type PushTarget } from './webpush.js';
 
 // Push notifications (2026-12-04): hands a notice to the devices of the people it is for. The callers decide who may
 // know (by the permissions at the time of the notice); this file adds each person's choice of kinds, sends, and
 // forgets devices that are gone. A notice that cannot be delivered changes nothing else: the screens are the record.
+//
+// A device gets notices only while the sign-in on it stands (2026-12-26). Signing out takes the device off the list,
+// but a sign-in that runs out by itself does not reach the browser: a shared PC went on showing the subjects of the
+// person who had used it. Such a device is told once, without anything of the notice, and is then left alone until
+// someone signs in on it.
 
 /** What the push service keeps a notice for while the device is off (a day). */
 const TTL_SECONDS = 24 * 3600;
@@ -20,6 +25,17 @@ const WHY: Record<number, string> = {
 };
 const why = (status: number) => WHY[status] ?? `通知サービスが HTTP ${status} を返しました`;
 
+/**
+ * What a device gets once when its sign-in has ended (2026-12-26), in place of the notice there was: nothing of the
+ * notice, no name. A shared PC may be in anyone's hands by then; on the person's own phone it says why nothing comes.
+ */
+export const SIGNED_OUT_PUSH: PushMessage = {
+  title: 'この端末の通知を停止しました',
+  body: 'ログインが切れています。ログインし直すと、通知が再開します。',
+  url: '/',
+  tag: 'signed-out',
+};
+
 export interface PushRuntime {
   store: PushStore;
   keys: PushKeys;
@@ -29,7 +45,12 @@ export interface PushRuntime {
   now?: () => number;
 }
 
+/** Whether this person's sign-in on a device still stands (the Discord login's stored sessions). */
+export type SignInStands = (userId: string, signIn: string | null) => boolean;
+
 export class PushService {
+  /** Set by the app with the Discord login; without one (the demo's personas) every device is signed in. */
+  signInStands: SignInStands = () => true;
   private readonly fetch: Fetch;
   private readonly now: () => number;
 
@@ -51,10 +72,14 @@ export class PushService {
     return endpointProblem(target.endpoint) ?? keysProblem(target.p256dh, target.auth);
   }
 
-  subscribe(userId: string, target: PushTarget, label: string): void {
+  devices(userId: string): PushDevice[] {
+    return this.rt.store.devices(userId, (signIn) => this.signInStands(userId, signIn));
+  }
+
+  subscribe(userId: string, target: PushTarget, label: string, signIn: string | null = null): void {
     // eslint-disable-next-line no-control-regex
     const clean = label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, PUSH_LABEL_MAX) || 'この端末';
-    this.rt.store.subscribe(userId, target, clean, new Date(this.now()).toISOString());
+    this.rt.store.subscribe(userId, target, clean, new Date(this.now()).toISOString(), signIn);
   }
 
   /**
@@ -66,16 +91,38 @@ export class PushService {
     // unhandled rejection. The store is SQLite: busy, a full disk or closed at shutdown throw.
     try {
       const wanted = [...new Set(userIds)].filter((id) => this.rt.store.prefs(id)[kind]);
-      return await this.deliver(this.rt.store.targetsOf(wanted), message, kind === 'mail_approval' ? 'high' : 'normal', kind);
+      const { on, ended } = this.bySignIn(this.rt.store.targetsOf(wanted));
+      const [result] = await Promise.all([this.deliver(on, message, kind === 'mail_approval' ? 'high' : 'normal', kind), this.tellSignedOut(ended)]);
+      return result;
     } catch {
       console.warn(`通知を届けられませんでした（${kind}・通知の保存ファイルを使えませんでした）`);
       return { sent: 0, failed: 0 };
     }
   }
 
-  /** The 「テスト通知」 button: every device of this person, whatever kinds they chose. */
+  /** The 「テスト通知」 button: every device this person is signed in on, whatever kinds they chose. */
   async test(userId: string, message: PushMessage): Promise<{ sent: number; failed: number }> {
-    return this.deliver(this.rt.store.targetsOf([userId]), message, 'normal', 'test');
+    return this.deliver(this.bySignIn(this.rt.store.targetsOf([userId])).on, message, 'normal', 'test');
+  }
+
+  private bySignIn(targets: StoredSubscription[]): { on: StoredSubscription[]; ended: StoredSubscription[] } {
+    const on: StoredSubscription[] = [];
+    const ended: StoredSubscription[] = [];
+    for (const t of targets) (this.signInStands(t.userId, t.signIn) ? on : ended).push(t);
+    return { on, ended };
+  }
+
+  /** Once a device, whatever the notice was. One that could not be told is tried again with the next notice. */
+  private async tellSignedOut(ended: StoredSubscription[]): Promise<void> {
+    const at = new Date(this.now()).toISOString();
+    await Promise.all(
+      ended
+        .filter((t) => this.rt.store.takeSignedOut(t.id, at))
+        .map(async (t) => {
+          const { sent } = await this.deliver([t], SIGNED_OUT_PUSH, 'normal', 'signed_out');
+          if (sent === 0) this.rt.store.releaseSignedOut(t.id);
+        }),
+    );
   }
 
   private async deliver(targets: StoredSubscription[], message: PushMessage, urgency: 'normal' | 'high', what: string): Promise<{ sent: number; failed: number }> {

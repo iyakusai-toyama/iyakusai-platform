@@ -410,7 +410,7 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
     // The address as the request will carry it (light-my-request reads it with the URL parser too).
     const parsed = new URL(url, 'http://in-process.invalid');
     const ticket = randomBytes(32).toString('base64url');
-    const identity: SessionIdentity = { ...who.identity, sessionKey: `standing:${ticket.slice(0, 16)}`, passwordAt: 0, confirmedAt: 0, hasPasskey: false, signIn: { previousLoginAt: null, failedSince: 0 }, via: null, loginEmail: null, mfaAt: null, mfaMethod: null, mfaDeviceAt: null, mfaDeviceMethod: null };
+    const identity: SessionIdentity = { ...who.identity, sessionKey: `standing:${ticket.slice(0, 16)}`, signInKey: `standing:${ticket.slice(0, 16)}`, passwordAt: 0, confirmedAt: 0, hasPasskey: false, signIn: { previousLoginAt: null, failedSince: 0 }, via: null, loginEmail: null, mfaAt: null, mfaMethod: null, mfaDeviceAt: null, mfaDeviceMethod: null };
     tickets.set(ticket, { user: who.user, identity, method, url: parsed.pathname + parsed.search });
     try {
       const res = await app.inject({
@@ -969,6 +969,11 @@ export function installDiscordAuth(app: FastifyInstance, rt: DiscordAuthRuntime,
      * from what an assistant sent.
      */
     writeAs: (who: StandingMember, method: InternalWriteRoute['method'], url: string, body: unknown): Promise<{ status: number; body: unknown }> => asMember(who, method, url, body),
+    /** Whether a member's sign-in (`currentSession`'s signInKey) still stands on its device; stored data only (push notifications). */
+    signInStands: (initialLoginId: string, signInKey: string): boolean => {
+      const identity = rt.service.identityByLoginId(initialLoginId);
+      return identity !== null && rt.service.signInStands(identity.discordUserId, signInKey);
+    },
     /** Discord ID of an active account, from stored data (never for authorization by itself). */
     discordUserIdOf: (initialLoginId: string): string | null => {
       const identity = rt.service.identityByLoginId(initialLoginId);

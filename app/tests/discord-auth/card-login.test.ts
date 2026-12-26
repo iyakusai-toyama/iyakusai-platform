@@ -26,6 +26,19 @@ describe('committee card authentication', () => {
     const login = await c.service.loginWithCard(c.card.secret, c.device, null);
     expect(await c.service.authenticate(login.sessionToken)).toMatchObject({ initialLoginId: c.member.initialLoginId, admin: false, passwordAt: 0 });
   });
+  it('goes on as the same sign-in for the person signed in there, and as a new one for another (2026-12-26)', async () => {
+    const c = await active();
+    const { signInKey } = await c.service.authenticate(c.member.sessionToken);
+    const same = await c.service.loginWithCard(c.card.secret, c.device, c.member.sessionToken);
+    expect((await c.service.authenticate(same.sessionToken)).signInKey).toBe(signInKey);
+    expect(c.service.signInStands(MEMBER, signInKey)).toBe(true);
+    const admins = await c.service.authenticate(c.admin.sessionToken);
+    const switched = await c.service.loginWithCard(c.card.secret, c.device, c.admin.sessionToken, true);
+    expect((await c.service.authenticate(switched.sessionToken)).signInKey).not.toBe(admins.signInKey);
+    expect(c.service.signInStands(CHAIR, admins.signInKey)).toBe(false);
+    // Never another account's sign-in.
+    expect(c.service.signInStands(CHAIR, signInKey)).toBe(false);
+  });
   it('persists only digests, and never lists secrets', async () => {
     const c = await active();
     const saved = JSON.stringify(c.store.read(s => s));
