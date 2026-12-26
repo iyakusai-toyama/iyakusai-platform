@@ -53,6 +53,27 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
   return null;
 }
 
+/** The rows of a RACI suggestion: the role, the name, and what the choice is based on. */
+function RaciRows({ rows, on, disabled, onToggle }: { rows: RaciRow[]; on: readonly string[]; disabled: boolean; onToggle: (key: string, on: boolean) => void }) {
+  return (
+    <ul>
+      {rows.map(({ role, entry }) => (
+        <li key={entry.key}>
+          <label className="checkbox">
+            <input type="checkbox" checked={on.includes(entry.key)} disabled={disabled} onChange={(e) => onToggle(entry.key, e.target.checked)} data-raci-key={entry.key} />
+            <span className="bot-raci-role">{role}</span>
+            <strong>{entry.name}</strong>
+            <span className="row-sub">
+              {basisText(entry)}
+              {entry.facts ? `｜${entry.facts}` : ''}
+            </span>
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Task candidates the Bot found in the committee's documents: approve, mark as not needed, close an
  * automatic task as a mistake, or return it with a comment. Each action is the Discord button's action,
@@ -65,16 +86,49 @@ function actionLabel(candidate: AssistantCandidate, action: CandidateAction): st
  */
 type CandidateView = 'unfiled' | 'open' | 'recent';
 
+type RaciRow = { role: string; entry: CandidateRaciEntry };
+const raciRole = (role: (typeof RACI_ROLES)[number]) => `${RACI_LABELS[role]}（${RACI_LETTERS[role]}）`;
+const RACI_RESPONSIBLE = '主担当（R）';
+
 /** The RACI suggestion's rows in the order of the chart: R, then A, C, I (2026-12-19). */
-function raciRows(raci: CandidateRaci): { role: string; entry: CandidateRaciEntry }[] {
+function raciRows(raci: CandidateRaci): RaciRow[] {
   return [
-    ...(raci.responsible ? [{ role: '主担当（R）', entry: raci.responsible }] : []),
-    ...RACI_ROLES.flatMap((role) => raci[role].map((entry) => ({ role: `${RACI_LABELS[role]}（${RACI_LETTERS[role]}）`, entry }))),
+    ...(raci.responsible ? [{ role: RACI_RESPONSIBLE, entry: raci.responsible }] : []),
+    ...RACI_ROLES.flatMap((role) => raci[role].map((entry) => ({ role: raciRole(role), entry }))),
   ];
 }
 
-/** Why the AI chose them, in the screen's words (only the marks the Bot's code confirmed). */
+/** The others who could take each role (2026-12-27), in the same order; unticked until someone picks them. */
+function raciOthers(raci: CandidateRaci): RaciRow[] {
+  const others = raci.alternatives;
+  if (others === undefined) return [];
+  return [
+    ...others.responsible.map((entry) => ({ role: RACI_RESPONSIBLE, entry })),
+    ...RACI_ROLES.flatMap((role) => others[role].map((entry) => ({ role: raciRole(role), entry }))),
+  ];
+}
+
+const raciDefaults = (raci: CandidateRaci) => raciRows(raci).map(({ entry }) => entry.key);
+
+/**
+ * The ticks after one was changed (2026-12-27). A task has one 主担当 and one 承認, and a person or a department is in
+ * one role, so ticking one takes off the other of that role and the same person's other roles: what is ticked is
+ * exactly what goes into the task.
+ */
+function raciTicked(now: readonly string[], key: string, on: boolean): string[] {
+  if (!on) return now.filter((k) => k !== key);
+  const role = key.slice(0, 1);
+  const who = key.slice(2);
+  const single = role === 'R' || role === 'A';
+  return [...now.filter((k) => k.slice(2) !== who && !(single && k.slice(0, 1) === role)), key];
+}
+
+/**
+ * Why the AI chose them: the facts behind the marks as the Bot's code read them (2026-12-27), or, for an older
+ * suggestion, the marks in the screen's words.
+ */
 function basisText(entry: CandidateRaciEntry): string {
+  if (entry.details && entry.details.length > 0) return entry.details.join('／');
   return entry.basis
     .map((b) => (CANDIDATE_RACI_BASIS_WORDS as Record<string, string | undefined>)[b])
     .filter((w): w is string => w !== undefined)
@@ -123,15 +177,17 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
     }, SCREENING_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [runWaiting, list.loading, list.data]);
-  // RACI suggestion entries taken off on the screen, by candidate (2026-12-19). Everything is kept until unticked.
-  const [raciSkip, setRaciSkip] = useState<Record<number, string[]>>({});
-  const toggleRaci = (id: number, key: string, keep: boolean) =>
-    setRaciSkip((all) => {
-      const now = new Set(all[id] ?? []);
-      if (keep) now.delete(key);
-      else now.add(key);
-      return { ...all, [id]: [...now] };
-    });
+  // The ticked entries of each candidate's RACI suggestion, once changed (2026-12-19): until then the suggestion is
+  // ticked and the others (2026-12-27) are not.
+  const [raciOn, setRaciOn] = useState<Record<number, string[]>>({});
+  const toggleRaci = (id: number, raci: CandidateRaci, key: string, on: boolean) =>
+    setRaciOn((all) => ({ ...all, [id]: raciTicked(all[id] ?? raciDefaults(raci), key, on) }));
+  /** What 起票する sends: the suggestion's entries taken off, and the others picked (only when some are). */
+  const raciChoice = (id: number, raci: CandidateRaci) => {
+    const on = new Set(raciOn[id] ?? raciDefaults(raci));
+    const pick = raciOthers(raci).map(({ entry }) => entry.key).filter((key) => on.has(key));
+    return { skip: raciDefaults(raci).filter((key) => !on.has(key)), ...(pick.length > 0 ? { pick } : {}) };
+  };
   const [returning, setReturning] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
@@ -162,8 +218,8 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
   }
 
   async function act(candidate: AssistantCandidate, action: CandidateAction, text?: string) {
-    // 起票する with a RACI suggestion sends what was taken off; the Bot puts the rest into the task (2026-12-19).
-    const body = text !== undefined ? { comment: text } : action === 'ok' && candidate.raci ? { raci: { skip: raciSkip[candidate.id] ?? [] } } : {};
+    // 起票する with a RACI suggestion sends what was changed; the Bot puts what is ticked into the task (2026-12-19).
+    const body = text !== undefined ? { comment: text } : action === 'ok' && candidate.raci ? { raci: raciChoice(candidate.id, candidate.raci) } : {};
     const slot = `${candidate.id}:${action}`;
     const clientOperationId = operationFor(operations.current, slot, JSON.stringify({ slot, ...body }));
     setBusy((b) => ({ ...b, [candidate.id]: true }));
@@ -216,7 +272,7 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
       <section className="panel" aria-labelledby="candidates-title">
         <div className="panel-head">
           <h2 id="candidates-title">候補の一覧</h2>
-          {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run(screening.acceptsRoster === true)} />}
+          {screening && <ScreeningRunButton status={screening} enabled={enabled} busy={screeningRun.busy} onRun={() => void screeningRun.run(screening.acceptsRoster === true, screening.acceptsPosts === true)} />}
         </div>
         {screening && <ScreeningRunStatus status={screening} outcome={screeningRun.outcome} />}
         <div className="bot-filter">
@@ -269,24 +325,14 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                   <fieldset className="bot-raci" data-testid="candidate-raci">
                     <legend>RACI の案（AI の推測）</legend>
                     <p className="hint">［起票する］で、チェックしたものがタスクに入ります。承認・相談・報告に入った人には Bot から Discord の DM が届きます。</p>
-                    <ul>
-                      {raciRows(c.raci).map(({ role, entry }) => {
-                        const kept = !(raciSkip[c.id] ?? []).includes(entry.key);
-                        return (
-                          <li key={entry.key}>
-                            <label className="checkbox">
-                              <input type="checkbox" checked={kept} disabled={!!busy[c.id]} onChange={(e) => toggleRaci(c.id, entry.key, e.target.checked)} data-raci-key={entry.key} />
-                              <span className="bot-raci-role">{role}</span>
-                              <strong>{entry.name}</strong>
-                              <span className="row-sub">
-                                {basisText(entry)}
-                                {entry.facts ? `｜${entry.facts}` : ''}
-                              </span>
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <RaciRows rows={raciRows(c.raci)} on={raciOn[c.id] ?? raciDefaults(c.raci)} disabled={!!busy[c.id]} onToggle={(key, on) => toggleRaci(c.id, c.raci!, key, on)} />
+                    {raciOthers(c.raci).length > 0 && (
+                      <details className="bot-raci-others" data-testid="candidate-raci-others">
+                        <summary>ほかの候補（{raciOthers(c.raci).length}件）</summary>
+                        <p className="hint">入れたい人にチェックを入れます。主担当と承認は 1 人だけなので、選ぶと上の案と入れ替わります。</p>
+                        <RaciRows rows={raciOthers(c.raci)} on={raciOn[c.id] ?? raciDefaults(c.raci)} disabled={!!busy[c.id]} onToggle={(key, on) => toggleRaci(c.id, c.raci!, key, on)} />
+                      </details>
+                    )}
                   </fieldset>
                 )}
                 {c.sources.length > 0 && (

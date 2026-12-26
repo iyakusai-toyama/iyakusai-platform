@@ -98,15 +98,18 @@ export function useScreeningRun(onChanged: () => void) {
   const watch = useJobPoll(watchId);
   const watched = watch.job && !isActive(watch.job) ? jobOutcome(watch.job) : null;
 
-  /** withRoster (2026-12-19): the Bot takes the roster for the RACI suggestions; the app's server adds it. */
-  async function run(withRoster = false) {
+  /**
+   * withRoster (2026-12-19): the Bot takes the roster for the RACI suggestions; the app's server adds it, with each
+   * person's posts when the Bot takes them too (withPosts, 2026-12-27).
+   */
+  async function run(withRoster = false, withPosts = false) {
     const slot = 'screening-run';
     const clientOperationId = operationFor(operations.current, slot, slot);
     setBusy(true);
     setOutcome(null);
     setWatchId(null);
     try {
-      const answer = await api<{ job: AssistantJob }>('POST', '/api/assistant/screening/run', { clientOperationId, ...(withRoster ? { withRoster: true } : {}) });
+      const answer = await api<{ job: AssistantJob }>('POST', '/api/assistant/screening/run', { clientOperationId, ...(withRoster ? { withRoster: true, ...(withPosts ? { withPosts: true } : {}) } : {}) });
       operations.current[slot] = null;
       const job = answer.job;
       if (isActive(job)) {

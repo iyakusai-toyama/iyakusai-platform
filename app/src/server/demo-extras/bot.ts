@@ -183,6 +183,7 @@ export class DemoBotHost {
       lastRun: { startedAt: jstIso(start - 5 * HOUR), finishedAt: jstIso(start - 5 * HOUR + 70_000), status: 'ok', messages: 18, candidates: 3, auto: 1, review: 2 },
       backlog: 4,
       acceptsRoster: true,
+      acceptsPosts: true,
     };
     this.seed(Number.isNaN(start) ? this.clock() : start);
   }
@@ -625,6 +626,7 @@ export class DemoBotHost {
       lastRun: { startedAt: jstIso(run.startedMs ?? now), finishedAt: jstIso(now), status: 'ok', messages: 6, candidates: found ? 1 : 0, auto: 0, review: found ? 1 : 0 },
       backlog: 0,
       acceptsRoster: true,
+      acceptsPosts: true,
     };
     this.run = null;
   }
@@ -697,10 +699,32 @@ export class DemoBotHost {
     const c = CANDIDATE_SEEDS;
     this.addCandidate(c[0]!, start - 26 * HOUR, {}, who(1).name);
     // RACI の案（2026-12-19）：担当が原文にある候補は A・C・I だけ、無い候補は R も
-    const person = (i: number, role: string, basis: CandidateRaciBasis[], facts: string): CandidateRaciEntry => ({ key: `${role}:user:${who(i).taskUser}`, kind: 'user', id: who(i).taskUser, name: who(i).name, facts, basis });
-    const dept = (key: string, name: string, role: string): CandidateRaciEntry => ({ key: `${role}:dept:${key}`, kind: 'dept', id: key, name, facts: null, basis: ['scope'] });
-    this.addCandidate(c[1]!, start - 6 * HOUR, { raci: { responsible: null, accountable: [dept('naimu', '内務部', 'A')], consulted: [person(0, 'C', ['talk', 'raci'], '役員会｜主担当 3・副担当 1・期限超過 1')], informed: [person(3, 'I', ['dept'], '内務部｜主担当 1・副担当 0')] } }, who(2).name);
-    this.addCandidate(c[2]!, start - 2 * HOUR, { raci: { responsible: person(1, 'R', ['dept', 'history'], '会場課｜主担当 1・副担当 2'), accountable: [dept('kaijo', '会場課', 'A')], consulted: [], informed: [dept('yakuin', '役員会', 'I')] } }, null);
+    // 根拠の中身（details）とほかの候補（alternatives）は 2026-12-27
+    const person = (i: number, role: string, basis: CandidateRaciBasis[], details: string[], facts: string): CandidateRaciEntry => ({ key: `${role}:user:${who(i).taskUser}`, kind: 'user', id: who(i).taskUser, name: who(i).name, facts, basis, details });
+    const dept = (key: string, name: string, role: string): CandidateRaciEntry => ({ key: `${role}:dept:${key}`, kind: 'dept', id: key, name, facts: null, basis: ['scope'], details: ['担当範囲'] });
+    this.addCandidate(c[1]!, start - 6 * HOUR, {
+      raci: {
+        responsible: null,
+        accountable: [person(0, 'A', ['post', 'talk', 'raci'], ['内務部長', '根拠で発言（#内務部 09/24 19:20）', 'この部局のタスクで承認 3'], '役員会・内務部｜主担当 3・副担当 1・期限超過 1')],
+        consulted: [person(3, 'C', ['task', 'dept'], ['似たタスク #4「テントの借用を申し込む」の主担当'], '内務部｜主担当 1・副担当 0')],
+        informed: [],
+        alternatives: { responsible: [], accountable: [dept('naimu', '内務部', 'A')], consulted: [], informed: [dept('yakuin', '役員会', 'I')] },
+      },
+    }, who(2).name);
+    this.addCandidate(c[2]!, start - 2 * HOUR, {
+      raci: {
+        responsible: person(1, 'R', ['task', 'history', 'dept'], ['似たタスク #7「机と椅子の数を数える」の主担当', '担当したタスク 会場課 2'], '会場課｜主担当 1・副担当 2'),
+        accountable: [person(0, 'A', ['post', 'raci'], ['内務部長', 'この部局のタスクで承認 2'], '役員会・内務部｜主担当 3・副担当 1・期限超過 1')],
+        consulted: [],
+        informed: [dept('yakuin', '役員会', 'I')],
+        alternatives: {
+          responsible: [person(3, 'R', ['dept', 'active'], ['この部局の部屋で直近 30 日に 6 回発言'], '内務部｜主担当 1・副担当 0')],
+          accountable: [dept('kaijo', '会場課', 'A')],
+          consulted: [person(2, 'C', ['history'], ['担当したタスク 会場課 1'], '広報課｜主担当 2・副担当 0')],
+          informed: [],
+        },
+      },
+    }, null);
     this.addCandidate(c[3]!, start - 2 * DAY, { state: 'created', decision: 'auto', actions: ['undo', 'return'] }, who(3).name);
     this.addCandidate(c[4]!, start - 3 * DAY, { state: 'rejected', decision: 'ng', actions: [], closedAs: 'done' }, who(0).name);
     this.addCandidate(c[5]!, start - 4 * DAY, { state: 'rejected', decision: 'ng', actions: [] }, null);
@@ -962,14 +986,16 @@ const RUN_FINDS: readonly CandidateSeed[] = [
 
 // ---- 小さな道具
 
-/** 起票で入る RACI の案の項目（外した鍵を除く）。デモの答えの文に使う。 */
+/** 起票で入る RACI の案の項目（外した鍵を除き、ほかの候補から選んだ鍵を足す）。デモの答えの文に使う。 */
 function demoRaciKept(raci: CandidateRaci, choice: unknown): string[] {
-  const skip = new Set(choice && typeof choice === 'object' && Array.isArray((choice as { skip?: unknown }).skip) ? ((choice as { skip: unknown[] }).skip.filter((k) => typeof k === 'string') as string[]) : []);
-  if (!choice) return [];
+  if (!choice || typeof choice !== 'object') return [];
+  const keys = (value: unknown) => new Set(Array.isArray(value) ? value.filter((k) => typeof k === 'string') : []);
+  const skip = keys((choice as { skip?: unknown }).skip);
+  const pick = keys((choice as { pick?: unknown }).pick);
   const out: string[] = [];
-  if (raci.responsible && !skip.has(raci.responsible.key)) out.push(`主担当 ${raci.responsible.name}`);
-  for (const [role, word] of [['accountable', '承認'], ['consulted', '相談'], ['informed', '報告']] as const) {
-    const names = raci[role].filter((e) => !skip.has(e.key)).map((e) => e.name);
+  for (const [role, word] of [['responsible', '主担当'], ['accountable', '承認'], ['consulted', '相談'], ['informed', '報告']] as const) {
+    const own = role === 'responsible' ? (raci.responsible ? [raci.responsible] : []) : raci[role];
+    const names = [...own.filter((e) => !skip.has(e.key)), ...(raci.alternatives?.[role] ?? []).filter((e) => pick.has(e.key))].map((e) => e.name);
     if (names.length > 0) out.push(`${word} ${names.join('・')}`);
   }
   return out;

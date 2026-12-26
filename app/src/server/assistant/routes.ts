@@ -27,11 +27,12 @@ import { todayInTimeZone } from '../../task-service/shared/dates.js';
 import { DomainError, type User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
 import { HttpError } from '../http/http-error.js';
+import type { AssignmentsStore } from '../assignments/store.js';
 import type { TaskIdentityBridge } from '../tasks/bridge.js';
 import { TaskServiceError } from '../tasks/client.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { ALLOWED_FILE_TYPES, AssistantServiceError, type AssistantAnswer, type AssistantServiceClient } from './client.js';
-import { browserDraft, buildRoster, departmentKeysByLabel, openTasksFor, withRaciHistory, type ScreeningRosterEntry } from './taskdraft.js';
+import { browserDraft, buildRoster, departmentKeysByLabel, openTasksFor, postsByTaskUser, withRaciHistory, type ScreeningRosterEntry } from './taskdraft.js';
 
 // Browser API of the Bot tab (contract §4). Identity comes only from the server-verified session; the
 // task bridge maps it to the Discord actor (discord-<ID>); the Bot host decides committee membership
@@ -53,7 +54,13 @@ export interface AssistantRouteContext {
    * Task drafting (2026-11-09, contract §9): the Task service and the committee's people, read to build who the Bot
    * may propose as assignees. Without the Task service the drafting route answers 404.
    */
-  taskDraft?: { tasks: TaskRuntime | null; listUsers: () => User[]; now?: () => Date } | null;
+  taskDraft?: {
+    tasks: TaskRuntime | null;
+    listUsers: () => User[];
+    now?: () => Date;
+    /** 部署の割り振り, for the posts in the roster of the RACI suggestions (2026-12-27); null when it is off. */
+    assignments?: Pick<AssignmentsStore, 'units' | 'positions' | 'people' | 'unitKeys'> | null;
+  } | null;
 }
 
 const jobId = z.string().regex(/^j_[a-z0-9]{20}$/);
@@ -107,11 +114,18 @@ const reminderBody = z.strictObject({
   channelId: discordId.optional(),
 });
 const operationOnly = z.strictObject({ clientOperationId: operationId });
-/** 今すぐ抽出する: withRoster (2026-12-19) adds the roster for the RACI suggestions, when the Bot takes it. */
-const screeningRunBody = z.strictObject({ clientOperationId: operationId, withRoster: z.boolean().optional() });
-/** The RACI suggestion's entries taken off before 起票する (2026-12-19); the Bot adds only the rest of its own suggestion. */
+/**
+ * 今すぐ抽出する: withRoster (2026-12-19) adds the roster for the RACI suggestions, when the Bot takes it; withPosts
+ * (2026-12-27) also puts each person's posts in it, when the Bot host takes them (screening.acceptsPosts).
+ */
+const screeningRunBody = z.strictObject({ clientOperationId: operationId, withRoster: z.boolean().optional(), withPosts: z.boolean().optional() });
+/**
+ * The RACI suggestion's entries taken off before 起票する (2026-12-19), and the others picked (2026-12-27); the Bot adds
+ * only what is in its own suggestion.
+ */
 const raciKey = z.string().regex(/^[RACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})$/);
-const raciChoice = z.strictObject({ skip: z.array(raciKey).max(CANDIDATE_RACI_SKIP_MAX) });
+const raciKeys = z.array(raciKey).max(CANDIDATE_RACI_SKIP_MAX);
+const raciChoice = z.strictObject({ skip: raciKeys, pick: raciKeys.optional() });
 const candidatePlainBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax, 0).optional(), raci: raciChoice.optional() });
 const candidateReturnBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax) });
 const taskDraftBody = z.strictObject({
@@ -182,12 +196,16 @@ const raciEntry = z.object({
   facts: z.string().max(200).nullable().catch(null),
   // A mark this version does not know is left out (its words would be missing), the entry stays.
   basis: z.array(z.string()).max(8).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
+  details: z.array(z.string().max(160)).max(8).optional().catch(undefined),
 });
+const raciOthers = z.array(raciEntry).max(5);
 const candidateRaci = z.object({
   responsible: raciEntry.nullable(),
   accountable: z.array(raciEntry).max(10),
   consulted: z.array(raciEntry).max(10),
   informed: z.array(raciEntry).max(10),
+  // Odd: the others are left out, the suggestion itself stays (2026-12-27).
+  alternatives: z.object({ responsible: raciOthers, accountable: raciOthers, consulted: raciOthers, informed: raciOthers }).optional().catch(undefined),
 });
 
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
@@ -235,6 +253,7 @@ const screeningStatus = z.object({
   backlog: screeningCount,
   // Absent or odd from an older Bot: the roster is not offered (2026-12-19).
   acceptsRoster: z.boolean().optional().catch(undefined),
+  acceptsPosts: z.boolean().optional().catch(undefined),
 });
 
 /** The Bot's word on finding candidates (2026-12-07), passed only in the known shape; anything else hides the section. */
@@ -433,7 +452,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
    * the Task service) with where each person was on A, C or I. Null when it cannot be read: the run starts anyway and
    * the candidates come without a suggestion.
    */
-  async function screeningRoster(request: FastifyRequest): Promise<ScreeningRosterEntry[] | null> {
+  async function screeningRoster(request: FastifyRequest, withPosts: boolean): Promise<ScreeningRosterEntry[] | null> {
     const tasks = ctx.taskDraft?.tasks;
     if (!ctx.taskDraft || !tasks) return null;
     const taskActor = tasks.bridge.taskUserFor(requireUser(request).id);
@@ -447,8 +466,14 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
         tasks.client.members(taskActor, first.workspace.id),
       ]);
       const now = ctx.taskDraft.now?.() ?? new Date();
-      const roster = buildRoster({ members, tasks: all, people: ctx.taskDraft.listUsers(), taskUserFor: (p) => tasks.bridge.taskUserFor(p), labels: departmentKeysByLabel(me.memberships), today: todayInTimeZone(now) });
-      return withRaciHistory(roster, all);
+      const labels = departmentKeysByLabel(me.memberships);
+      const taskUserFor = (p: string) => tasks.bridge.taskUserFor(p);
+      const roster = buildRoster({ members, tasks: all, people: ctx.taskDraft.listUsers(), taskUserFor, labels, today: todayInTimeZone(now) });
+      const entries = withRaciHistory(roster, all);
+      const assignments = withPosts ? ctx.taskDraft.assignments : null;
+      if (!assignments) return entries;
+      const posts = postsByTaskUser({ units: assignments.units(), positions: assignments.positions(), people: assignments.people(), unitKeys: assignments.unitKeys(), taskUserFor, known: new Set(labels.values()) });
+      return entries.map((person) => ({ ...person, ...(posts.has(person.id) ? { posts: posts.get(person.id)! } : {}) }));
     } catch {
       return null;
     }
@@ -457,7 +482,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
   app.post('/api/assistant/screening/run', async (request, reply) => {
     const { actor, rt } = actorOf(request);
     const body = parse(screeningRunBody, request.body);
-    const roster = body.withRoster ? await screeningRoster(request) : null;
+    const roster = body.withRoster ? await screeningRoster(request, body.withPosts === true) : null;
     const answer = await rt.client
       .screeningRun(actor, { clientOperationId: `ui-${body.clientOperationId}`, ...(roster && roster.length > 0 ? { roster } : {}) })
       .catch(toHttp);
@@ -468,7 +493,7 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const { actor, rt } = actorOf(request);
     const params = parse(z.strictObject({ candidateId: numericId, action: z.enum(CANDIDATE_ACTIONS) }), request.params);
     // Returning a candidate needs the comment that the task owner reads; the other actions take none.
-    const body: { clientOperationId: string; comment?: string; raci?: { skip: string[] } } =
+    const body: { clientOperationId: string; comment?: string; raci?: { skip: string[]; pick?: string[] } } =
       params.action === 'return'
         ? parse(candidateReturnBody, request.body)
         : parse(candidatePlainBody, request.body);

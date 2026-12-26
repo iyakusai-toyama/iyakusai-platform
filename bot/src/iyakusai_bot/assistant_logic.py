@@ -227,6 +227,25 @@ def _count(value, *, field: str) -> int:
     return value
 
 
+SCREENING_POSTS_MAX = 6   # 1 人の役職の数(アプリの「部署の割り振り」の上限と同じ)
+
+
+def _posts(value) -> list[dict]:
+    """名簿の役職(2026-12-27)。[{"name": "会計課長", "department": "kaikei"}]。部局を持たない役職(委員長など)は null。"""
+    if not isinstance(value, list) or len(value) > SCREENING_POSTS_MAX:
+        raise InputError("候補の役職の指定が正しくありません")
+    out = []
+    for post in value:
+        if not isinstance(post, dict):
+            raise InputError("候補の役職の指定が正しくありません")
+        _only(post, {"name", "department"})
+        where = post.get("department")
+        if where is not None:
+            where = _department_keys([where], field="候補の役職の部局", max_len=1)[0]
+        out.append({"name": clean_text(post.get("name"), field="候補の役職", max_len=30, min_len=1), "department": where})
+    return out
+
+
 def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
     """担当の候補の名簿(起票支援・タスク候補の RACI の案で共通)。raci_history は承認・相談・報告に入った部局。"""
     if not isinstance(roster_raw, list) or len(roster_raw) > TASKDRAFT_ROSTER_MAX:
@@ -237,7 +256,7 @@ def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
     for person in roster_raw:
         if not isinstance(person, dict):
             raise InputError("担当の候補の指定が正しくありません")
-        _only(person, keys | ({"raciHistory"} if raci_history else set()))
+        _only(person, keys | ({"raciHistory", "posts"} if raci_history else set()))
         ident = _task_user(person.get("id"), field="担当の候補")
         if ident in seen:
             raise InputError("担当の候補が重複しています")
@@ -258,12 +277,14 @@ def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
             _only(held, {"accountable", "consulted", "informed"})
             entry["raciHistory"] = {f: _department_keys(held.get(f), field="承認・相談・報告の歴", max_len=10)
                                     for f in ("accountable", "consulted", "informed")}
+        if raci_history and person.get("posts") is not None:
+            entry["posts"] = _posts(person["posts"])
         roster.append(entry)
     return roster
 
 
 def screening_roster_input(value) -> list[dict]:
-    """［今すぐ抽出する］に添える、タスク候補の RACI の案の名簿(2026-12-19)。形は起票支援の名簿＋raciHistory。"""
+    """［今すぐ抽出する］に添える、タスク候補の RACI の案の名簿(2026-12-19)。形は起票支援の名簿＋raciHistory・posts。"""
     return _roster(value, raci_history=True)
 
 
@@ -272,22 +293,28 @@ SCREENING_RACI_SKIP_MAX = 20
 
 
 def screening_raci_choice(action: str, value) -> dict:
-    """［起票する］で選んだ RACI の案(2026-12-19)。外した項目の鍵だけ({"skip": [...]})。起票のときだけ。"""
+    """［起票する］で選んだ RACI の案(2026-12-19)。起票のときだけ。
+
+    {"skip": [外した項目の鍵], "pick": [「ほかの候補」から選んだ項目の鍵]}。pick は選んだときだけ付く(2026-12-27)。
+    """
     if action != "ok":
         raise InputError("RACI の案は起票のときだけ指定できます", code="VALIDATION")
     if not isinstance(value, dict):
         raise InputError("RACI の案の指定が正しくありません")
-    _only(value, {"skip"})
-    skip = value.get("skip", [])
-    if not isinstance(skip, list) or len(skip) > SCREENING_RACI_SKIP_MAX:
-        raise InputError("RACI の案の指定が正しくありません")
-    out = []
-    for key in skip:
-        if not isinstance(key, str) or not _RACI_KEY_RE.fullmatch(key):
+    _only(value, {"skip", "pick"})
+
+    def keys(raw) -> list[str]:
+        if not isinstance(raw, list) or len(raw) > SCREENING_RACI_SKIP_MAX:
             raise InputError("RACI の案の指定が正しくありません")
-        if key not in out:
-            out.append(key)
-    return {"skip": out}
+        out: list[str] = []
+        for key in raw:
+            if not isinstance(key, str) or not _RACI_KEY_RE.fullmatch(key):
+                raise InputError("RACI の案の指定が正しくありません")
+            if key not in out:
+                out.append(key)
+        return out
+
+    return {"skip": keys(value.get("skip", [])), **({"pick": keys(value["pick"])} if "pick" in value else {})}
 
 
 def taskdraft_input(payload: dict) -> dict:

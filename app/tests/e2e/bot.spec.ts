@@ -266,6 +266,55 @@ test('candidates: the RACI suggestion goes in with 起票する except what was 
   await expect.poll(() => fake.bodies['POST /screening/run']).toEqual({ clientOperationId: expect.any(String), withRoster: true });
 });
 
+// The facts behind each choice and the others who could take a role (2026-12-27): the others are unticked and folded;
+// a task has one 主担当 and one 承認, and a person is in one role, so picking one takes the other off on the screen.
+test('candidates: the others of the RACI suggestion replace or join it only when picked', async ({ page }) => {
+  const fake = await start(page);
+  const person = (role: string, n: number, name: string, details: string[]) => ({ key: `${role}:user:discord-100000000000000000${n}`, kind: 'user', id: `discord-100000000000000000${n}`, name, facts: '会場課｜主担当 1・副担当 0', basis: ['task'], details });
+  const dept = (role: string, id: string, name: string) => ({ key: `${role}:dept:${id}`, kind: 'dept', id, name, facts: null, basis: ['scope'], details: ['担当範囲'] });
+  fake.candidates = fake.candidates.map((c) =>
+    c.id === 3
+      ? {
+          ...c,
+          raci: {
+            responsible: person('R', 1, '編集担当A', ['似たタスク #12「机を並べる」の主担当', '所属 会場課']),
+            accountable: [person('A', 4, '委員E', ['内務部長'])],
+            consulted: [person('C', 2, '委員D', ['根拠で発言（#会場課 12/24 19:20）'])],
+            informed: [],
+            alternatives: { responsible: [person('R', 2, '委員D', ['担当したタスク 会場課 3'])], accountable: [dept('A', 'kaijo', '会場課')], consulted: [], informed: [dept('I', 'yakuin', '役員会')] },
+          },
+        }
+      : c,
+  );
+  fake.screening = { ...fake.screening, acceptsRoster: true, acceptsPosts: true };
+  await page.goto('/#/tasks/candidates');
+  const row = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  const raci = row.getByTestId('candidate-raci');
+  await expect(raci).toContainText('似たタスク #12「机を並べる」の主担当／所属 会場課｜会場課｜主担当 1・副担当 0');
+  const box = (name: RegExp) => raci.getByRole('checkbox', { name });
+  await expect(box(/主担当（R） 委員D/)).toHaveCount(0);
+  await raci.getByText('ほかの候補（3件）').click();
+  await expect(box(/主担当（R） 委員D/)).not.toBeChecked();
+  await expect(box(/報告（I） 役員会/)).not.toBeChecked();
+  // 委員D becomes the 主担当: the suggested one is off, and 委員D is no longer the one to consult.
+  await box(/主担当（R） 委員D/).check();
+  await expect(box(/主担当（R） 編集担当A/)).not.toBeChecked();
+  await expect(box(/相談（C） 委員D/)).not.toBeChecked();
+  await expect(box(/承認（A） 委員E/)).toBeChecked();
+  await box(/報告（I） 役員会/).check();
+  // On a phone the rows wrap inside the box.
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await row.getByRole('button', { name: '起票する' }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('起票しました。');
+  expect(fake.bodies['POST /candidates/3/ok']).toEqual({
+    clientOperationId: expect.any(String),
+    raci: { skip: ['R:user:discord-1000000000000000001', 'C:user:discord-1000000000000000002'], pick: ['R:user:discord-1000000000000000002', 'I:dept:yakuin'] },
+  });
+  await page.getByRole('button', { name: '今すぐ抽出する' }).click();
+  await expect.poll(() => fake.bodies['POST /screening/run']).toEqual({ clientOperationId: expect.any(String), withRoster: true, withPosts: true });
+});
+
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
 // The list opens with it (2026-12-19).
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {

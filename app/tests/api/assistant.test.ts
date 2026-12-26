@@ -414,6 +414,13 @@ describe('reminders and candidates', () => {
       fake.candidatePatch = { raci: { responsible: entry('R:user:discord-1000000000000000001', ['dept', 'newer-mark']), accountable: [], consulted: [], informed: [] } };
       const shown = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0];
       expect(shown.raci.responsible.basis).toEqual(['dept']);
+      // The facts and the others (2026-12-27); odd ones are left out and the suggestion stays.
+      const suggested = { responsible: { ...entry('R:user:discord-1000000000000000001', ['post']), details: ['会計課長'] }, accountable: [], consulted: [], informed: [] };
+      const others = { responsible: [], accountable: [entry('A:user:discord-1000000000000000002', ['task'])], consulted: [], informed: [] };
+      fake.candidatePatch = { raci: { ...suggested, alternatives: others } };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].raci).toEqual({ ...suggested, alternatives: others });
+      fake.candidatePatch = { raci: { ...suggested, alternatives: { responsible: 'x' } } };
+      expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].raci).toEqual(suggested);
       // A shape this version does not know is left out whole, never half shown.
       fake.candidatePatch = { raci: { responsible: entry('R:user:<b>', ['dept']), accountable: [], consulted: [], informed: [] } };
       expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0]).not.toHaveProperty('raci');
@@ -425,6 +432,10 @@ describe('reminders and candidates', () => {
     const act = (action: string, body: Record<string, unknown>) => call(EDITOR_A, 'POST', `/api/assistant/candidates/3/${action}`, { clientOperationId: randomUUID(), ...body });
     expect((await act('ok', { raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } })).status).toBe(200);
     expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } });
+    // The others picked (2026-12-27) go with them, in the same keys.
+    expect((await act('ok', { raci: { skip: [], pick: ['C:dept:kaikei'] } })).status).toBe(200);
+    expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: [], pick: ['C:dept:kaikei'] } });
+    expect((await act('ok', { raci: { skip: [], pick: ['C:dept:'] } })).status).toBe(400);
     expect((await act('ng', { raci: { skip: [] } })).status).toBe(400);
     expect((await act('ok', { raci: { skip: ['X:dept:kaikei'] } })).status).toBe(400);
     expect((await act('ok', { raci: { add: ['A:dept:kaikei'] } })).status).toBe(400);
