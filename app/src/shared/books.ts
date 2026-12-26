@@ -289,20 +289,15 @@ export function bankOf(a: { sub: string }): string | null {
 }
 
 /**
- * The name an account has on the screens: its label, else the name and the sub-account. A money account's label does
- * not say its bank (「メインの口座」), so the bank goes in front (2026-12-26: 「ごうせい銀行 メインの口座」).
+ * The name of an account, on the screens and in the workbooks (会計帳簿's original and backup, the spreadsheet copy): its
+ * label, else the name and the sub-account. A money account's label does not say its bank (「メインの口座」), so the bank
+ * goes in front (2026-12-26: 「ごうせい銀行 メインの口座」). On the backup people choose this name on 「記帳」 and the import
+ * finds the account by it: once it changes, rows written there before have to be chosen again.
  */
 export function accountTitle(a: { name: string; sub: string; label: string; money: number | boolean }): string {
-  const bank = a.label && a.money ? bankOf(a) : null;
-  return bank && !a.label.includes(bank) ? `${bank} ${a.label}` : accountBookName(a);
-}
-
-/**
- * The name an account has in the workbooks (会計帳簿's original and backup, the spreadsheet copy). On the backup people
- * write this name on 「記帳」 and the import finds the account by it: a change here leaves the rows written before unread.
- */
-export function accountBookName(a: { name: string; sub: string; label: string }): string {
-  return a.label || (a.sub ? `${a.name}（${a.sub}）` : a.name);
+  if (!a.label) return a.sub ? `${a.name}（${a.sub}）` : a.name;
+  const bank = a.money ? bankOf(a) : null;
+  return bank && !a.label.includes(bank) ? `${bank} ${a.label}` : a.label;
 }
 
 // ---- entries (収支の入力) --------------------------------------------------------------------------------

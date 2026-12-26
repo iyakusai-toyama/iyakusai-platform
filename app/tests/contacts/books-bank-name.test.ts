@@ -16,8 +16,8 @@ import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { addRows, idOf, W } from './books-ledger-shapes.js';
 
 // Which bank an account is of (2026-12-26, 委員長「何銀行か書いてないのが致命傷」): an account with a 表示名 (「メインの口座」)
-// is said with its bank on every screen of the books, and with the name as it was in the workbooks, where people write
-// it (会計帳簿（控え）'s 「記帳」) and the import looks it up. Synthetic names and amounts only.
+// is said with its bank on every screen of the books and in the workbooks (委員長「原本控えにも銀行名入れたいな」). People
+// choose it on 会計帳簿（控え）'s 「記帳」 and the import looks it up there. Synthetic names and amounts only.
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -107,30 +107,30 @@ describe('the bank of an account', () => {
     }
   });
 
-  it('is not put into the names of the workbooks, which the import of the backup looks up', () => {
+  it('is said wherever the workbooks name the account, and on what people choose it from', () => {
     const opts = { fiscalYear: 2026, today: '2026-10-01', invoices: [] };
     const nameOf = () => '合成 花子';
     const backup = backupBook(books, { ...opts, originalUrl: 'https://docs.google.com/spreadsheets/d/synthetic/edit' })!;
-    const workbooks = { 原本: originalSheets(books, { ...opts, nameOf }), 控え: backup.sheets };
+    const workbooks = { 原本: originalSheets(books, { ...opts, nameOf })!, 控え: backup.sheets };
     for (const [which, sheets] of Object.entries(workbooks)) {
-      const text = JSON.stringify(sheets);
-      expect(text.includes(LABEL), which).toBe(true);
-      expect(text.includes(FULL), which).toBe(false);
+      const names = named(sheets);
+      expect(names.length, which).toBeGreaterThan(5);
+      expect(names.filter((n) => !n.includes(FULL)), which).toEqual([]);
     }
-    expect(backup.accounts.get(LABEL)?.id).toBe(main);
-    expect([...backup.accounts.keys()].filter((n) => n.includes(FULL))).toEqual([]);
+    expect(backup.accounts.get(FULL)?.id).toBe(main);
+    expect(backup.accounts.has(LABEL)).toBe(false);
   });
 
-  it('is not put into the names of the copy to read (スプレッドシートの写し) either', async () => {
+  it('is said in the copy to read (スプレッドシートの写し) too', async () => {
     const before = openDemoBooks(path.join(dir, 'before'), (await seedState()).users, T0)!;
     try {
       const store = before.ledger;
       const bank = store.createAccount(BANK, EDITOR, T0);
       const lines = [line('debit', store.account(idOf(store, '消耗品費'))!, 2_000), line('credit', bank, 2_000)];
       store.createJournal({ date: '2026-09-17', fiscalYear: 2026, form: 'compound', entry: null, counterparty: '合成文具', memo: '合成の仕訳', department: '', source: 'manual', sourceRef: null, claimId: null, yayoiNo: '', yayoiKey: null, sticky: 0, lines }, 'synthetic-journal-0001', EDITOR, T0);
-      const text = JSON.stringify(sheetTabs(store, booksOf(store, () => '合成 花子'), '', 2026, '2026/10/01 09:00'));
-      expect(text.split(`"${LABEL}"`).length).toBeGreaterThan(2); // on the journals and on the balances
-      expect(text).not.toContain(FULL);
+      const names = named(sheetTabs(store, booksOf(store, () => '合成 花子'), '', 2026, '2026/10/01 09:00')).filter((n) => n !== LABEL);
+      expect(names.length).toBeGreaterThan(1); // on the journals and on the balances
+      expect(names.filter((n) => !n.includes(FULL))).toEqual([]);
     } finally {
       [before.contacts, before.organizations, before.payments, before.ledger].forEach((x) => x.close());
     }

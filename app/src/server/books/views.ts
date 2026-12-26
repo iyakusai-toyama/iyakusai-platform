@@ -118,23 +118,23 @@ export function booksOf(store: BooksStore, nameOf: NameOf): Books {
   return { accounts: new Map(store.accounts().map((a) => [a.id, a])), nameOf };
 }
 
-const titleOf = (b: Books, id: string, name: (a: AccountRow) => string = accountTitle) => {
+const titleOf = (b: Books, id: string) => {
   const a = b.accounts.get(id);
-  return a ? name(a) : '（不明な科目）';
+  return a ? accountTitle(a) : '（不明な科目）';
 };
 
-/** The plain reading of a journal: which money account, which way, and the other account (named as the screens do, or as `name` does). */
-export function plainOf(b: Books, lines: LineRow[], name?: (a: AccountRow) => string): { direction: JournalView['direction']; money: string | null; other: string | null } {
+/** The plain reading of a journal: which money account, which way, and the other account. */
+export function plainOf(b: Books, lines: LineRow[]): { direction: JournalView['direction']; money: string | null; other: string | null } {
   if (lines.length !== 2) return { direction: 'none', money: null, other: null };
   const debit = lines.find((l) => l.side === 'debit');
   const credit = lines.find((l) => l.side === 'credit');
   if (!debit || !credit) return { direction: 'none', money: null, other: null };
   const dm = b.accounts.get(debit.account_id)?.money === 1;
   const cm = b.accounts.get(credit.account_id)?.money === 1;
-  if (dm && cm) return { direction: 'move', money: titleOf(b, credit.account_id, name), other: titleOf(b, debit.account_id, name) };
-  if (dm) return { direction: 'in', money: titleOf(b, debit.account_id, name), other: titleOf(b, credit.account_id, name) };
-  if (cm) return { direction: 'out', money: titleOf(b, credit.account_id, name), other: titleOf(b, debit.account_id, name) };
-  return { direction: 'none', money: null, other: `${titleOf(b, debit.account_id, name)} ／ ${titleOf(b, credit.account_id, name)}` };
+  if (dm && cm) return { direction: 'move', money: titleOf(b, credit.account_id), other: titleOf(b, debit.account_id) };
+  if (dm) return { direction: 'in', money: titleOf(b, debit.account_id), other: titleOf(b, credit.account_id) };
+  if (cm) return { direction: 'out', money: titleOf(b, credit.account_id), other: titleOf(b, debit.account_id) };
+  return { direction: 'none', money: null, other: `${titleOf(b, debit.account_id)} ／ ${titleOf(b, credit.account_id)}` };
 }
 
 export function journalView(b: Books, j: JournalRow, lines: LineRow[], receipts: ReceiptRow[]): JournalView {
