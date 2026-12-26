@@ -1,11 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_KIND_LABELS, accountTitle, BOOKS_LIMITS, fiscalRange, normalSide } from '../../../shared/books.js';
+import { ACCOUNT_KIND_LABELS, BOOKS_LIMITS, fiscalRange, normalSide } from '../../../shared/books.js';
 import { DOUBLE_ENTRY_FEATURE, type DoubleEntryPeriod, type GeneralLedgerAccount, type JournalAccount, type JournalLine, type LedgerGeneral, type LedgerJournal } from '../../../shared/books-double-entry.js';
 import { ITEM_KIND_LABELS, TX_SOURCE_LABELS } from '../../../shared/books-ledger.js';
 import { REPORT_OWNER_LABELS } from '../../../shared/books-ledger-reports.js';
 import type { BooksRouteContext } from '../context.js';
-import { bookMode, checkPeriod, doubleEntries, generalLedger, LedgerRefused, LedgerStore, onOwnSide, sideInfo, type DoubleEntry, type SideInfo } from '../ledger/index.js';
+import { bookMode, checkPeriod, doubleEntries, generalLedger, LedgerRefused, LedgerStore, onOwnSide, sideInfo, type DoubleEntry, type EntrySide } from '../ledger/index.js';
 import { bridgeSource } from '../yayoi-ledger/bridge-source.js';
 
 // 仕訳帳・総勘定元帳 of the single-entry book (版 '2', 2026-12-12): /api/books/ledger/journal and …/general-ledger. The
@@ -41,10 +41,9 @@ export function registerDoubleEntryRoutes(app: FastifyInstance, ctx: BooksRouteC
     return { ledger, period };
   };
 
-  /** The accounts as the screens name them (the ledgers' own names are the workbooks'). */
-  const screenNames = () => {
-    const titles = new Map(ctx.store.accounts().map((a) => [a.id, accountTitle(a)]));
-    return ({ key, name, sub, title }: SideInfo): JournalAccount => ({ key, name, sub, title: titles.get(key) ?? title });
+  const accountOf = (side: EntrySide): JournalAccount => {
+    const { key, name, sub, title } = sideInfo(side);
+    return { key, name, sub, title };
   };
 
   /** What a row says besides its accounts and amount: the transaction's, or the item's. */
@@ -62,7 +61,6 @@ export function registerDoubleEntryRoutes(app: FastifyInstance, ctx: BooksRouteC
   app.get('/api/books/ledger/journal', async (request): Promise<LedgerJournal> => {
     const { ledger, period } = open(request);
     return ctx.checked(() => {
-      const named = screenNames();
       const rows: JournalLine[] = doubleEntries(ledger, bridgeSource(ctx.store))
         .filter((e) => period.from <= e.date && e.date <= period.to)
         .map((e) => ({
@@ -70,8 +68,8 @@ export function registerDoubleEntryRoutes(app: FastifyInstance, ctx: BooksRouteC
           date: e.date,
           piece: e.piece,
           ...wordsOf(e),
-          debit: named(sideInfo(e.debit)),
-          credit: named(sideInfo(e.credit)),
+          debit: accountOf(e.debit),
+          credit: accountOf(e.credit),
           amountYen: e.amountYen,
           sourceLabel: e.tx ? TX_SOURCE_LABELS[e.tx.source] : REPORT_OWNER_LABELS[e.item!.owner],
           txId: e.tx?.id ?? null,
@@ -83,10 +81,12 @@ export function registerDoubleEntryRoutes(app: FastifyInstance, ctx: BooksRouteC
   app.get('/api/books/ledger/general-ledger', async (request): Promise<LedgerGeneral> => {
     const { ledger, period } = open(request);
     return ctx.checked(() => {
-      const named = screenNames();
       const g = generalLedger(ledger, doubleEntries(ledger, bridgeSource(ctx.store)), period);
       const accounts: GeneralLedgerAccount[] = g.accounts.map((a) => ({
-        ...named(a.info),
+        key: a.info.key,
+        name: a.info.name,
+        sub: a.info.sub,
+        title: a.info.title,
         kind: a.info.kind,
         kindLabel: ACCOUNT_KIND_LABELS[a.info.kind],
         role: a.info.role,
@@ -99,7 +99,7 @@ export function registerDoubleEntryRoutes(app: FastifyInstance, ctx: BooksRouteC
           key: r.entry.key,
           date: r.entry.date,
           ...wordsOf(r.entry),
-          counter: named(sideInfo(r.side === 'debit' ? r.entry.credit : r.entry.debit)).title,
+          counter: sideInfo(r.side === 'debit' ? r.entry.credit : r.entry.debit).title,
           debitYen: r.side === 'debit' ? r.entry.amountYen : 0,
           creditYen: r.side === 'credit' ? r.entry.amountYen : 0,
           balanceYen: onOwnSide(a.info.kind, r.balance),

@@ -1,4 +1,4 @@
-import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, accountBookName, CLAIM_STATE_LABELS, fiscalRange, JOURNAL_SOURCE_LABELS, normalSide, yen, type AccountKind } from '../../shared/books.js';
+import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, accountTitle, CLAIM_STATE_LABELS, fiscalRange, JOURNAL_SOURCE_LABELS, normalSide, yen, type AccountKind } from '../../shared/books.js';
 import type { Cell, SheetTab } from './sheets.js';
 import { accountNotes } from './accounts/notes.js';
 import { claimNumber, claimsStore } from './claims/store.js';
@@ -35,7 +35,7 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
   const years = [...new Set([fiscalYear, ...store.years()])].sort((x, y) => y - x);
   const title = (id: string) => {
     const a = b.accounts.get(id);
-    return a ? accountBookName(a) : '（不明な科目）';
+    return a ? accountTitle(a) : '（不明な科目）';
   };
   const yayoiState = (j: JournalRow) =>
     j.source === 'yayoi' ? '弥生から取り込み' : j.yayoi_batch ? (j.yayoi_dirty === 1 ? '書き出したあとに変更あり' : '弥生へ書き出し済み') : 'まだ書き出していない';
@@ -45,7 +45,7 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
   for (const j of live) {
     const ls = lines.get(j.id) ?? [];
     const amount = ls.filter((l) => l.side === 'debit').reduce((s, l) => s + l.amount_yen, 0);
-    const plain = plainOf(b, ls, accountBookName);
+    const plain = plainOf(b, ls);
     const compound = ls.length !== 2;
     const other = compound ? ls.map((l) => `${l.side === 'debit' ? '借方' : '貸方'} ${title(l.account_id)} ${yen(l.amount_yen)}`).join(' ／ ') : (plain.other ?? '');
     list.push([
@@ -124,7 +124,7 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
       trial.push([year, ACCOUNT_KIND_LABELS[a.kind], a.name, a.sub, sign * t.opening, t.debit, t.credit, sign * (t.opening + t.debit - t.credit)]);
     }
     const money = moneyBalances(b, totals).filter((m) => m.openingYen !== 0 || m.inYen !== 0 || m.outYen !== 0);
-    for (const m of money) balances.push([year, title(m.accountId), m.openingYen, m.inYen, m.outYen, m.balanceYen]);
+    for (const m of money) balances.push([year, m.title, m.openingYen, m.inYen, m.outYen, m.balanceYen]);
     const rows = budgetRows(b, totals, store.budget(year));
     for (const r of rows) budget.push([year, r.kind === 'income' ? '収入' : '支出', r.accountName, r.budgetYen, r.actualYen, r.differenceYen, r.rate]);
     const { from } = fiscalRange(year, startMonth);
@@ -157,12 +157,12 @@ export function sheetTabs(store: BooksStore, b: Books, prefix: string, fiscalYea
       c.payee,
       c.purpose,
       c.amount_yen,
-      account ? accountBookName(account) : '',
+      account ? accountTitle(account) : '',
       CLAIM_STATE_LABELS[c.state],
       c.preapproval,
       c.approved_at ? japanTime(c.approved_at).slice(0, 10) : '',
       c.paid_on ?? '',
-      from ? accountBookName(from) : '',
+      from ? accountTitle(from) : '',
       c.note,
       claimReceipts.get(c.id)?.length ?? 0,
     ]);

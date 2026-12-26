@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cardName, groupAccounts, type NamedAccount } from '../../src/client/components/books/accounts/accountGroups.js';
-import { accountBookName, accountTitle, bankOf } from '../../src/shared/books.js';
+import { accountTitle, bankOf } from '../../src/shared/books.js';
 
 // 口座's cards in groups (2026-12-12): 現金 on a row of its own, then each bank under its name in the order its first
 // account comes (the accounts of one bank together, wherever they stand in the list), then the accounts of no bank. A
@@ -35,12 +35,6 @@ describe('口座のまとまりと名前', () => {
     // No bank to say, and an account that is not of money (a fee paid to the bank).
     expect(money('その他預金', '会計課の封筒', '封筒')).toBe('封筒');
     expect(accountTitle({ ...acc('支払手数料', 'ごうせい銀行', '振込の手数料'), money: 0 })).toBe('振込の手数料');
-  });
-
-  it('keeps the name of the workbooks as it was: people write it on the backup and the import looks it up', () => {
-    expect(accountBookName(acc('普通預金', 'ごうせい銀行 本店営業部 ', 'メインの口座'))).toBe('メインの口座');
-    expect(accountBookName(acc('普通預金', 'みなと銀行 中央支店 1234567'))).toBe('普通預金（みなと銀行 中央支店 1234567）');
-    expect(accountBookName(acc('現金', ''))).toBe('現金');
   });
 
   it('puts 現金 first, the accounts of one bank together in the order the first comes, and the rest last', () => {
