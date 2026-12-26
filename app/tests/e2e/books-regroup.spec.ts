@@ -196,6 +196,9 @@ test('委員: 立替の申請 alone (no side nav); with 「証憑を入れる」
     await expect(page.getByRole('heading', { level: 2, name: '証憑を出す' })).toBeVisible();
     await expect(page.getByTestId('filebox-input')).toBeAttached();
     await expect(page.getByTestId('filebox-pick-head')).toHaveCount(0);
+    // What to put here and what not (2026-12-26): one's own money goes to 立替の申請, one press away.
+    await page.getByTestId('filebox-to-claims').getByRole('link', { name: '立替の申請' }).click();
+    await expect(page.getByTestId('books-claims')).toHaveAttribute('data-view', 'apply');
   } finally {
     await setFilebox(admin, 'u-noaccess-d', false);
     await admin.dispose();
