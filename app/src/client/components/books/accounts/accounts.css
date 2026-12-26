@@ -50,6 +50,7 @@
 .money-accounts .stmt-status-compact .books-v2-metric-value { font-size: 15px; }
 .money-accounts .stmt-status-compact .books-v2-metric-value.is-small { font-size: 13px; font-weight: 600; }
 .money-accounts .stmt-status-compact .stmt-status-name { font-size: 15px; }
+.money-accounts .stmt-status-compact .stmt-status-bank { font-size: 13px; }
 .money-accounts .stmt-status-compact .pay-badge { font-size: 12px; }
 @media (max-width: 680px) {
   .money-accounts .stmt-status-compact .books-v2-metric { flex-direction: column; gap: 0; }

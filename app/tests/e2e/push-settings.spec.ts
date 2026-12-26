@@ -15,8 +15,9 @@ const META: PushMetaResponse = {
   kinds: ['mail_approval', 'line', 'bulletin', 'claim'],
   prefs: { mail_approval: true, line: true, bulletin: true, claim: true },
   devices: [
-    { id: 'ps_0000000000000001', label: 'iPhone・ホーム画面のアプリ', createdAt: '2026-12-01T03:00:00.000Z', lastSuccessAt: '2026-12-03T03:00:00.000Z', lastFailureAt: null, lastFailure: null },
-    { id: 'ps_0000000000000002', label: 'Windows・Edge', createdAt: '2026-12-02T03:00:00.000Z', lastSuccessAt: null, lastFailureAt: '2026-12-03T03:00:00.000Z', lastFailure: '通知サービスが混み合っていました' },
+    { id: 'ps_0000000000000001', label: 'iPhone・ホーム画面のアプリ', createdAt: '2026-12-01T03:00:00.000Z', lastSuccessAt: '2026-12-03T03:00:00.000Z', lastFailureAt: null, lastFailure: null, signedOut: false },
+    { id: 'ps_0000000000000002', label: 'Windows・Edge', createdAt: '2026-12-02T03:00:00.000Z', lastSuccessAt: null, lastFailureAt: '2026-12-03T03:00:00.000Z', lastFailure: '通知サービスが混み合っていました', signedOut: false },
+    { id: 'ps_0000000000000003', label: 'Windows・Chrome', createdAt: '2026-11-20T03:00:00.000Z', lastSuccessAt: '2026-12-04T03:00:00.000Z', lastFailureAt: null, lastFailure: null, signedOut: true },
   ],
 };
 
@@ -80,8 +81,11 @@ test('a server with notifications lists 通知; this device starts off with one 
   await expect(panel.getByRole('button', { name: 'この端末で通知を受け取る' })).toBeVisible();
   for (const label of ['メールの承認依頼・結果', '公式LINE の新着', '掲示板の新しいお知らせ', '立替の差し戻し・返金']) await expect(panel.getByRole('checkbox', { name: new RegExp(label) })).toBeChecked();
   const rows = panel.getByTestId('push-device-row');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.nth(1)).toContainText('届きませんでした（通知サービスが混み合っていました）');
+  // A device whose sign-in ended (a shared PC) says so in place of its last notification (2026-12-26).
+  await expect(rows.nth(2)).toContainText('ログインが切れているため停止中（その端末でログインすると再開します）');
+  await expect(rows.nth(2)).not.toContainText('最後に届けた日時');
   await expect(panel.getByTestId('push-home')).toBeVisible();
 });
 
@@ -94,7 +98,7 @@ test('a box saves at once for every device, and a device leaves the list', async
   expect(writes).toContainEqual({ method: 'PUT', path: '/api/push/prefs', body: { prefs: { mail_approval: true, line: false, bulletin: true, claim: true } } });
 
   await panel.getByRole('button', { name: /Windows・Edge.*を削除/ }).click();
-  await expect(panel.getByTestId('push-device-row')).toHaveCount(1);
+  await expect(panel.getByTestId('push-device-row')).toHaveCount(2);
   expect(writes.map((w) => `${w.method} ${w.path}`)).toContain('DELETE /api/push/subscriptions/ps_0000000000000002');
 });
 

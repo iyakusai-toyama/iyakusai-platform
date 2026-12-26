@@ -13,6 +13,8 @@ import { ENDPOINT_MAX } from './webpush.js';
 export interface PushRouteDeps {
   /** The signed-in committee member, or null for a person who may not have notifications. Throws when nobody is signed in. */
   viewer: (request: FastifyRequest) => User | null;
+  /** The sign-in this request is on (SessionIdentity's signInKey), or null where there is none (the demo). */
+  signInOf: (request: FastifyRequest) => string | null;
   /** The kinds this person can receive at all (by their permissions now). */
   kindsOf: (user: User) => PushKind[];
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
@@ -44,7 +46,7 @@ export function registerPushRoutes(app: FastifyInstance, service: PushService | 
     return user;
   };
   function meta(s: PushService, user: User): PushMetaResponse {
-    return { enabled: true, publicKey: s.publicKey, kinds: deps.kindsOf(user), prefs: s.store.prefs(user.id), devices: s.store.devices(user.id) };
+    return { enabled: true, publicKey: s.publicKey, kinds: deps.kindsOf(user), prefs: s.store.prefs(user.id), devices: s.devices(user.id) };
   }
 
   app.post('/api/push/subscriptions', async (request): Promise<PushMetaResponse> => {
@@ -53,17 +55,21 @@ export function registerPushRoutes(app: FastifyInstance, service: PushService | 
     const target = { endpoint: body.endpoint, p256dh: body.keys.p256dh, auth: body.keys.auth };
     const problem = PushService.problem(target);
     if (problem) throw new DomainError('validation', problem, { field: 'endpoint' });
-    service.subscribe(user.id, target, body.label);
+    service.subscribe(user.id, target, body.label, deps.signInOf(request));
     return meta(service, user);
   });
 
   // Opening the app on a device that has a subscription: still the signed-in person's? A device someone else
-  // turned on (a shared PC after a change of person) stops receiving their notices here.
+  // turned on (a shared PC after a change of person) stops receiving their notices here; one whose sign-in had ended
+  // goes on with the new one.
   app.post('/api/push/subscriptions/check', async (request): Promise<PushCheckResponse> => {
     const user = member(request);
     const { endpoint: own } = deps.parse(endpointBody, request.body);
     const owner = service.store.ownerOf(own);
-    if (owner === user.id) return { mine: true };
+    if (owner === user.id) {
+      service.store.seen(own, deps.signInOf(request));
+      return { mine: true };
+    }
     if (owner !== null) service.store.removeEndpoint(own);
     return { mine: false };
   });

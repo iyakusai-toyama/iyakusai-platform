@@ -558,6 +558,8 @@ export interface StoredAccount {
 export interface SessionIdentity extends AccountIdentity {
   /** Stable key of this session (the stored digest of its token); a new sign-in or re-entry gets a new key. */
   sessionKey: string;
+  /** The key this sign-in started with: the same after a re-entry (`signInStands`). A new sign-in has a new one. */
+  signInKey: string;
   /** When the password was last typed on this session (sign-in, registration, password change or re-entry). */
   passwordAt: number;
   /**
@@ -1082,7 +1084,8 @@ export class DiscordAccountService {
     this.log('register_ok', { account, client });
   }
 
-  private newSession(s: AccountState, a: Account, signIn: SignInRecord, start: { via: SessionVia; emailRef: string } | null = null): string {
+  /** `firstKey`: the sign-in this session continues on the same device (a re-entry), else a sign-in of its own. */
+  private newSession(s: AccountState, a: Account, signIn: SignInRecord, start: { via: SessionVia; emailRef: string } | null = null, firstKey: string | null = null): string {
     const token = randomBytes(32).toString('base64url');
     const now = this.now();
     for (const [k, v] of Object.entries(s.sessions)) if (v.expiresAt <= now) delete s.sessions[k];
@@ -1098,6 +1101,7 @@ export class DiscordAccountService {
       previousLoginAt: signIn.previousLoginAt,
       failedBefore: signIn.failedSince,
       ...(start ? { via: start.via, emailRef: start.emailRef } : {}),
+      ...(firstKey ? { firstKey } : {}),
     };
     return token;
   }
@@ -1385,6 +1389,7 @@ export class DiscordAccountService {
       admin: this.o.store.read((s) => this.isAdmin(s, a.discordUserId)),
       degraded,
       sessionKey: sessionHash,
+      signInKey: session!.firstKey ?? sessionHash,
       passwordAt,
       confirmedAt: Math.max(passwordAt, hasPasskey ? (session!.passkeyAt ?? 0) : 0),
       hasPasskey,
@@ -1398,6 +1403,22 @@ export class DiscordAccountService {
       mfaDeviceAt: mfaEnrolled && deviceAlive ? (session!.mfaDeviceAt ?? null) : null,
       mfaDeviceMethod: mfaEnrolled && deviceAlive ? (session!.mfaDeviceMethod ?? null) : null,
     };
+  }
+
+  /**
+   * Whether a sign-in (`signInKey`) still stands on its device: not signed out, not past its days, and the account as it
+   * was. From the stored data, for what the app sends to the device without being asked (push notifications); who may
+   * know the content is decided apart from this.
+   */
+  signInStands(discordUserId: string, signInKey: string): boolean {
+    return this.o.store.read((s) => {
+      const account = s.accounts[discordUserId];
+      if (!account || account.status !== 'active') return false;
+      return Object.entries(s.sessions).some(
+        ([key, v]) =>
+          v.discordUserId === discordUserId && (v.firstKey ?? key) === signInKey && v.expiresAt > this.now() && v.version === account.version && this.cardSessionValid(s, v) && this.emailSessionValid(account, v),
+      );
+    });
   }
 
   /**
@@ -1854,15 +1875,16 @@ export class DiscordAccountService {
   /** New password; every session of the account ends and this device gets a new one. */
   async changePassword(input: { sessionToken: string; currentPassword: string; newPassword: string; client?: string | null }): Promise<{ sessionToken: string }> {
     if (checkPasswordPolicy(input.newPassword, null)) reject();
-    const { account, signIn, start } = await this.withVerifiedPassword(input.sessionToken, input.currentPassword, input.client ?? null);
+    const { account, sessionHash, signIn, start } = await this.withVerifiedPassword(input.sessionToken, input.currentPassword, input.client ?? null);
     const hash = await this.hasher.hash(input.newPassword);
     return this.o.store.transact((s) => {
       const v = s.accounts[account.discordUserId]!;
       if (v.version !== account.version || v.status !== 'active') reject();
       v.password = hash;
       v.version += 1;
+      const firstKey = s.sessions[sessionHash]?.firstKey ?? sessionHash;
       for (const [key, se] of Object.entries(s.sessions)) if (se.discordUserId === v.discordUserId) delete s.sessions[key];
-      return { sessionToken: this.newSession(s, v, signIn, start) };
+      return { sessionToken: this.newSession(s, v, signIn, start, firstKey) };
     });
   }
 
@@ -1877,7 +1899,7 @@ export class DiscordAccountService {
       const old = s.sessions[sessionHash];
       if (v.version !== account.version || v.status !== 'active' || !old) reject();
       delete s.sessions[sessionHash];
-      const sessionToken = this.newSession(s, v, signIn, start);
+      const sessionToken = this.newSession(s, v, signIn, start, old!.firstKey ?? sessionHash);
       // The same device: a second factor passed here still counts (the password typed again does not undo it).
       if (old!.mfaAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaAt: old!.mfaAt, mfaMethod: old!.mfaMethod });
       if (old!.mfaDeviceAt !== undefined) Object.assign(s.sessions[this.digest('session', sessionToken)]!, { mfaDeviceAt: old!.mfaDeviceAt, mfaDeviceHash: old!.mfaDeviceHash, ...(old!.mfaDeviceMethod ? { mfaDeviceMethod: old!.mfaDeviceMethod } : {}) });
@@ -2047,7 +2069,8 @@ export class DiscordAccountService {
       const oldKey = currentToken && SESSION_TOKEN.test(currentToken) ? this.digest('session', currentToken) : null;
       const old = oldKey ? s.sessions[oldKey] : null;
       if (old && old.expiresAt > this.now() && old.discordUserId !== a.discordUserId && !switchAccount) throw new CardAuthError('account_switch');
-      const sessionToken = this.newSession(s, a, { previousLoginAt: a.lastLoginAt ?? null, failedSince: a.failedSinceLogin ?? 0 });
+      const continues = old && old.expiresAt > this.now() && old.discordUserId === a.discordUserId ? (old.firstKey ?? oldKey) : null;
+      const sessionToken = this.newSession(s, a, { previousLoginAt: a.lastLoginAt ?? null, failedSince: a.failedSinceLogin ?? 0 }, null, continues);
       Object.assign(s.sessions[this.digest('session', sessionToken)]!, { cardId: c.id, deviceId: d.id, passwordAt: 0 });
       if (oldKey) delete s.sessions[oldKey];
       c.lastUsedAt = this.now();
@@ -2461,7 +2484,7 @@ export class DiscordAccountService {
     if (!old) reject();
     const token = randomBytes(32).toString('base64url');
     delete s.sessions[sessionHash];
-    s.sessions[this.digest('session', token)] = { ...old!, ...changes };
+    s.sessions[this.digest('session', token)] = { ...old!, firstKey: old!.firstKey ?? sessionHash, ...changes };
     return token;
   }
 

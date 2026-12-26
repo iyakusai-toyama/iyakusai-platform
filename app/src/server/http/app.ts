@@ -832,7 +832,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   // Push notifications (2026-12-04): committee members as for the notice board. The kinds a person can turn on are the
   // ones their permissions let them receive now. The service exists with the Discord login only (runtime.ts), or a test's.
+  if (push && discordApi) {
+    const api = discordApi;
+    push.signInStands = (userId, signIn) => signIn !== null && api.signInStands(userId, signIn);
+  }
   registerPushRoutes(app, push, {
+    signInOf: (request) => discordApi?.currentSession(request)?.signInKey ?? null,
     viewer: (request) => {
       const user = requireUser(request);
       if (!isBoardMember(user)) return null;

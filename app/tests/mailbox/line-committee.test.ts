@@ -544,8 +544,9 @@ describe('push notifications of new messages (2026-12-04)', () => {
     const devices = new Map<string, FakeDevice>([['chair', fakeDevice('chair')], ['member', fakeDevice('member')]]);
     const at = new Date(now).toISOString();
     const target = (d: FakeDevice) => ({ endpoint: d.endpoint, ...d.keys });
-    pushStore.subscribe(chair.initialLoginId, target(devices.get('chair')!), '合成の端末', at);
-    pushStore.subscribe(member.initialLoginId, target(devices.get('member')!), '合成の端末', at);
+    const signInKey = async (token: string) => (await ctx.service.authenticate(token)).signInKey;
+    pushStore.subscribe(chair.initialLoginId, target(devices.get('chair')!), '合成の端末', at, await signInKey(chair.sessionToken));
+    pushStore.subscribe(member.initialLoginId, target(devices.get('member')!), '合成の端末', at, await signInKey(member.sessionToken));
     const push = fakePushService(pushStore, devices);
     await build({}, true, push.service);
     try {

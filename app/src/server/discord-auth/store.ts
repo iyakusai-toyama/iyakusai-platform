@@ -157,6 +157,12 @@ export interface Session {
    * there and valid, so forgetting, removing a factor, the 30 days and an older version's changes all end it.
    */
   mfaDeviceHash?: string;
+  /**
+   * The key of the session this one continues (2026-12-26): the password typed again, the second factor passed or a new
+   * password gives the session a new key, and this stays the first one's. Absent on a session that has its first key.
+   * Older versions keep or drop it; nothing of the sign-in depends on it (push notifications do, ../push/).
+   */
+  firstKey?: string;
   discordUserId: string;
   version: number;
   createdAt: number;
@@ -269,6 +275,7 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
     if (session.passkeyAt !== undefined && (!Number.isSafeInteger(session.passkeyAt) || session.passkeyAt <= 0)) fail();
     if (session.mfaDeviceAt !== undefined && (!Number.isSafeInteger(session.mfaDeviceAt) || session.mfaDeviceAt <= 0 || !DIGEST.test(session.mfaDeviceHash ?? ''))) fail();
     if (session.mfaDeviceAt === undefined && session.mfaDeviceHash !== undefined) fail();
+    if (session.firstKey !== undefined && !DIGEST.test(session.firstKey)) fail();
     if (session.mfaDeviceMethod !== undefined && (session.mfaDeviceAt === undefined || !['hwk', 'swk', 'otp'].includes(session.mfaDeviceMethod))) fail();
   }
   for (const [hash, expiresAt] of Object.entries(s.issuerNonces)) if (!DIGEST.test(hash) || !Number.isSafeInteger(expiresAt)) fail();

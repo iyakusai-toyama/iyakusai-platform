@@ -16,6 +16,7 @@ import {
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { nameWithBank } from '../accounts/accountGroups';
 import { failureOf } from '../common';
 import {
   bulkMatchItems,
@@ -91,6 +92,7 @@ export function StatementsPanel({
   /** Opens レポート › 出納帳 of this account at a day (残高照合). */
   onCashbook?: (day: string) => void;
 }) {
+  const accountName = nameWithBank(accounts, account.accountId, account.name);
   const [tab, setTab] = useState<Tab>('open');
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
   const [refresh, setRefresh] = useState(0);
@@ -300,7 +302,7 @@ export function StatementsPanel({
   return (
     <section className="stmt" aria-labelledby="stmt-head" data-testid="stmt" ref={headRef}>
       {/* The account is named by the bar above (H1, 2026-12-19): the heading is for screen readers, the import sits by the tabs. */}
-      <h3 id="stmt-head" className="sr-only">{`${account.name}の明細`}</h3>
+      <h3 id="stmt-head" className="sr-only">{`${accountName}の明細`}</h3>
       {notice?.error && (
         <p className="status error" role="alert" data-testid="stmt-error">
           {notice.error}
@@ -480,7 +482,7 @@ export function StatementsPanel({
           {shown.length > 0 && (
             <div className="ledger-tx-scroll">
               <table className={`books-table stmt-table ${compact ? 'is-compact' : ''}`} data-testid="stmt-table">
-                <caption className="sr-only">{`${account.name}の明細（${onlyMissing ? '帳簿に入っていない行' : (STATEMENT_LINE_STATE_LABELS[tab as StatementLineState] ?? 'すべて')}${narrowed ? `・${viewWords}` : ''}）。行を選ぶと右に開きます。`}</caption>
+                <caption className="sr-only">{`${accountName}の明細（${onlyMissing ? '帳簿に入っていない行' : (STATEMENT_LINE_STATE_LABELS[tab as StatementLineState] ?? 'すべて')}${narrowed ? `・${viewWords}` : ''}）。行を選ぶと右に開きます。`}</caption>
                 <thead>
                   <tr>
                     {checkable && (
@@ -585,7 +587,7 @@ export function StatementsPanel({
                           </td>
                         ) : (
                           <td className="stmt-wide-only stmt-what">
-                            {l.state === 'open' && l.conflict && <span className="pay-badge short">{`${l.conflict.accountName}の行と同じ`}</span>}
+                            {l.state === 'open' && l.conflict && <span className="pay-badge short">{`${nameWithBank(accounts, l.conflict.accountId, l.conflict.accountName)}の行と同じ`}</span>}
                             {l.state === 'open' && !l.conflict && isClosed(l) && <span className="hint">締めた期間の行</span>}
                             {l.state === 'open' && !l.conflict && !isClosed(l) && top && action?.kind !== 'register' && (
                               <>
@@ -642,7 +644,7 @@ export function StatementsPanel({
               <StatementsImport
                 key={account.accountId}
                 accountId={account.accountId}
-                accountName={account.name}
+                accountName={accountName}
                 imports={imports}
                 onCancel={closePane}
                 onDone={(text, importId) => {

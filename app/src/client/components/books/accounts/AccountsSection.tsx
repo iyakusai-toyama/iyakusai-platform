@@ -11,7 +11,7 @@ import { openLedgerWith } from '../ledger/ledgerHandoff';
 import { dayInJapan } from '../statements/statementActions';
 import { StatementsPanel } from '../statements/StatementsPanel';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
-import { cardName, groupAccounts } from './accountGroups';
+import { bankOf, cardName, groupAccounts } from './accountGroups';
 import './accounts.css';
 
 // 銀行明細 / 口座 (v2 再構成 2026-12-18):
@@ -76,7 +76,7 @@ export function AccountsSection({
 
   const titleOf = (b: { accountId: string; title: string }) => {
     const a = named.get(b.accountId);
-    return a ? cardName(a) : { title: b.title, formal: null };
+    return a ? { ...cardName(a), bank: bankOf(a) } : { title: b.title, formal: null, bank: null };
   };
 
   const banks = groups
@@ -107,6 +107,7 @@ export function AccountsSection({
     const parts = sb ? reconcileParts(sb) : [];
     const diffZero = sb !== null && sb.diffYen === 0 && parts.length === 0;
     const unexplained = sb !== null && sb.unexplainedYen !== 0;
+    const selectedName = selectedBalance ? titleOf(selectedBalance) : null;
 
     return (
       <div className="pay-view money-accounts" data-testid="money-accounts">
@@ -133,12 +134,25 @@ export function AccountsSection({
                   onClick={() => setChosen(b.accountId)}
                   data-testid="money-accounts-pick"
                 >
-                  <span>{name.title}</span>
-                  {number && (
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }} data-testid="money-accounts-number">
-                      {number}
+                  {/* The bank over the name (2026-12-26): a 表示名 (「メインバンク」) does not say which bank it is. */}
+                  <span className="books-v2-acc-name">
+                    {name.bank && (
+                      <span className="books-v2-acc-sub" data-testid="money-accounts-bank">
+                        {name.bank}
+                      </span>
+                    )}
+                    <span>
+                      {name.title}
+                      {number && (
+                        <>
+                          {' '}
+                          <span className="books-v2-acc-sub" data-testid="money-accounts-number">
+                            {number}
+                          </span>
+                        </>
+                      )}
                     </span>
-                  )}
+                  </span>
                   <span className={`books-v2-badge ${s.counts.open === 0 ? 'is-info' : ''}`} data-testid="money-accounts-open">
                     {s.counts.open > 0 ? `未処理 ${s.counts.open}` : '0'}
                   </span>
@@ -148,12 +162,15 @@ export function AccountsSection({
           </div>
         )}
 
-        {selected && selectedBalance && (
+        {selected && selectedBalance && selectedName && (
           // One row (H1 of 記帳テストの指摘_v1, 2026-12-19): the account by its name, each figure with its name beside it,
           // so the lines to deal with start on the first screen of a laptop.
           <div className={`books-v2-status-bar stmt-status-compact ${diffZero ? 'is-ok' : unexplained ? 'is-warn' : ''}`} data-testid="money-accounts-card">
             <div className="books-v2-metrics">
-              <strong className="stmt-status-name">{titleOf(selectedBalance).title}</strong>
+              <strong className="stmt-status-name" data-testid="money-accounts-name">
+                {selectedName.bank && <span className="stmt-status-bank">{selectedName.bank} </span>}
+                {selectedName.title}
+              </strong>
               <div className="books-v2-metric">
                 <span className="books-v2-metric-label">銀行明細の残高{sb ? `（${sb.date}）` : ''}</span>
                 <span className="books-v2-metric-value">{sb ? yen(sb.statementYen) : '—'}</span>

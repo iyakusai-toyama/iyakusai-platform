@@ -99,6 +99,7 @@ describe('the second factor', () => {
     await ctx.service.proveMfaSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: ctx.mail.lastCode() });
     const { secret } = await ctx.service.beginTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, accountLabel: '21110002' });
     expect(await outcome(ctx.service.finishTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: '000000' === totpNow(ctx, secret) ? '000001' : '000000' }))).toBe('wrong_code');
+    const before = await ctx.service.authenticate(member.sessionToken);
     const added = await ctx.service.finishTotpSetup({ sessionToken: member.sessionToken, setupId: begun.setupId, code: totpNow(ctx, secret) });
     // No backup codes any more; the stored list stays, empty (an older version reads its length).
     expect(added.backupCodes).toBeNull();
@@ -106,6 +107,10 @@ describe('the second factor', () => {
     // The session got a new key that remembers the factor passed; the old key ended.
     expect(await outcome(ctx.service.authenticate(member.sessionToken))).toBe('REJECTED');
     const identity = await ctx.service.authenticate(added.sessionToken!);
+    // A new key, the same sign-in on this device (2026-12-26): its notifications go on.
+    expect(identity.signInKey).toBe(before.signInKey);
+    expect(identity.sessionKey).not.toBe(before.sessionKey);
+    expect(ctx.service.signInStands(MEMBER, before.signInKey)).toBe(true);
     expect(identity).toMatchObject({ mfaEnrolled: true, mfaMethod: 'otp' });
     expect(identity.mfaAt).toBe(ctx.clock.now);
     await ctx.service.settleEmailCodes();

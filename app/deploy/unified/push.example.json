@@ -1,4 +1,4 @@
 {
   "version": 1,
-  "keyFile": "/config/push.key"
+  "keyFile": "/secrets/push.key"
 }
