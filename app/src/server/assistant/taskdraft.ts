@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ASSIGNMENT_LIMITS, type AssignmentPosition, type AssignmentUnit } from '../../shared/assignments.js';
 import { departmentsOfLabel } from '../../shared/mailbox.js';
 import { TASK_DRAFT_LIMITS, type TaskDraft } from '../../shared/assistant.js';
 import { departmentKey, hasRaciPerson, isAssignedTo, RACI_ROLES, TASK_LIMITS, type RaciRole, type TaskContextResponse, type TaskMember, type TaskView } from '../../shared/tasks.js';
@@ -84,8 +85,14 @@ export function buildRoster(input: {
     .slice(0, TASK_DRAFT_LIMITS.rosterMax);
 }
 
-/** The roster for the task candidates' RACI suggestions (2026-12-19): also where each person was on A, C or I. */
-export type ScreeningRosterEntry = RosterEntry & { raciHistory: Record<RaciRole, string[]> };
+/** A post (役職) of 部署の割り振り as the Bot takes it: its name and the key of the department it heads (null: the whole committee). */
+export interface RosterPost {
+  name: string;
+  department: string | null;
+}
+
+/** The roster for the task candidates' RACI suggestions (2026-12-19): also where each person was on A, C or I, and (2026-12-27) their posts. */
+export type ScreeningRosterEntry = RosterEntry & { raciHistory: Record<RaciRole, string[]>; posts?: RosterPost[] };
 
 /** The drafting roster with the departments of the tasks each person approved, was consulted on or was told of. */
 export function withRaciHistory(roster: RosterEntry[], tasks: TaskView[]): ScreeningRosterEntry[] {
@@ -95,6 +102,36 @@ export function withRaciHistory(roster: RosterEntry[], tasks: TaskView[]): Scree
       RACI_ROLES.map((role) => [role, [...new Set(tasks.filter((t) => hasRaciPerson(t, role, person.id)).flatMap((t) => t.tags ?? []))].slice(0, 10)]),
     ) as Record<RaciRole, string[]>,
   }));
+}
+
+/**
+ * The posts people hold now (2026-12-27), by Task user: the approver of a task is most often the head of its department.
+ * A post no longer used is left out, and so is one of a department the Task service does not know (the Bot would
+ * refuse the whole roster over it; without its department it would read as a post of the whole committee).
+ */
+export function postsByTaskUser(input: {
+  units: AssignmentUnit[];
+  positions: AssignmentPosition[];
+  people: ReadonlyMap<string, { positionIds: string[] }>;
+  unitKeys: ReadonlyMap<string, string>;
+  taskUserFor: (principalId: string) => string | null;
+  known: ReadonlySet<string>;
+}): Map<string, RosterPost[]> {
+  const inUse = new Set(input.units.filter((u) => !u.retired).map((u) => u.id));
+  const posts = new Map<string, RosterPost>();
+  for (const p of input.positions) {
+    if (p.retired) continue;
+    const key = p.unitId === null ? null : inUse.has(p.unitId) ? input.unitKeys.get(p.unitId) : undefined;
+    if (key === undefined || (key !== null && !input.known.has(key))) continue;
+    posts.set(p.id, { name: p.name.slice(0, 30), department: key });
+  }
+  const out = new Map<string, RosterPost[]>();
+  for (const [principalId, person] of input.people) {
+    const taskUser = input.taskUserFor(principalId);
+    const held = person.positionIds.map((id) => posts.get(id)).filter((p): p is RosterPost => p !== undefined);
+    if (taskUser && held.length > 0) out.set(taskUser, held.slice(0, ASSIGNMENT_LIMITS.positionsPerPerson));
+  }
+  return out;
 }
 
 /** Open tasks for the Bot to avoid repeating: those of the hinted departments first, then the nearest deadline. */

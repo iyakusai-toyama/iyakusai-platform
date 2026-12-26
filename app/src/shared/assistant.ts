@@ -3,6 +3,8 @@
 // the server relays. Discord IDs are JSON strings: `1000000000000000001` is above
 // Number.MAX_SAFE_INTEGER and would lose precision in JSON.parse.
 
+import type { RaciRole } from './tasks.js';
+
 export const ASSISTANT_LIMITS = {
   questionMax: 1000,
   toneMax: 100,
@@ -271,9 +273,11 @@ export interface AssistantCandidate {
  * could confirm (the person's departments, the tasks they held, the RACI they were on, who spoke in the sources, a name
  * in the sources, where they spoke in the last 30 days); the AI writes no sentence about a person.
  */
-export const CANDIDATE_RACI_BASES = ['dept', 'history', 'raci', 'talk', 'named', 'active', 'scope'] as const;
+export const CANDIDATE_RACI_BASES = ['post', 'named', 'talk', 'task', 'history', 'raci', 'dept', 'active', 'scope'] as const;
 export type CandidateRaciBasis = (typeof CANDIDATE_RACI_BASES)[number];
 export const CANDIDATE_RACI_BASIS_WORDS: Record<CandidateRaciBasis, string> = {
+  post: '役職',
+  task: '似たタスクの経験',
   dept: '所属',
   history: 'この部局の担当歴',
   raci: 'この部局の承認・相談・報告の歴',
@@ -292,6 +296,11 @@ export interface CandidateRaciEntry {
   /** For a person: the counted facts when the suggestion was made (所属・主担当・副担当・期限超過). */
   facts: string | null;
   basis: CandidateRaciBasis[];
+  /**
+   * What the marks stand for, in the Bot's words (2026-12-27): 会計課長, the message, the similar task and its number.
+   * Counted or read by the Bot's code, never written by the AI. Absent from an older suggestion: the words above then.
+   */
+  details?: string[];
 }
 export interface CandidateRaci {
   /** R: who does it (becomes the assignee), only when the sources name nobody. */
@@ -299,10 +308,16 @@ export interface CandidateRaci {
   accountable: CandidateRaciEntry[];
   consulted: CandidateRaciEntry[];
   informed: CandidateRaciEntry[];
+  /**
+   * Others who could take each role (2026-12-27), shown unticked: the next ones for R and A, and for C and I those
+   * with only a loose tie (所属・担当歴). Only what is picked on the screen goes into the task.
+   */
+  alternatives?: Record<'responsible' | RaciRole, CandidateRaciEntry[]>;
 }
-/** What 起票する sends with a suggestion: the entries taken off on the screen. */
+/** What 起票する sends with a suggestion: the entries taken off, and the others picked (only when some are). */
 export interface CandidateRaciChoice {
   skip: string[];
+  pick?: string[];
 }
 export const CANDIDATE_RACI_SKIP_MAX = 20;
 
@@ -333,6 +348,8 @@ export interface AssistantScreeningStatus {
   backlog: number;
   /** The Bot takes the roster for the RACI suggestions with 今すぐ抽出する (2026-12-19); absent from an older one. */
   acceptsRoster?: boolean;
+  /** The roster may carry each person's posts (役職, 2026-12-27); absent from an older Bot host, which refuses them. */
+  acceptsPosts?: boolean;
 }
 
 /** Answer of GET /api/assistant/candidates. `screening` is null when the Bot host does not tell it (an older Bot). */

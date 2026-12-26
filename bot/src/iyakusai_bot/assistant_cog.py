@@ -885,6 +885,8 @@ class Assistant(commands.Cog):
             "screeningRun": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             # タスク候補の RACI の案(2026-12-19): 抽出に名簿を渡せて、［起票する］で選んだ案を入れられる
             "screeningRaci": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
+            # RACI の案の「ほかの候補」から選んだものも入れられる(2026-12-27)。無い Bot には出さず、選ばせない
+            "screeningRaciPick": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             "maxActivePerUser": self.settings.max_active_per_user,
             "reminderChannels": [{"id": str(cid), "name": getattr(self._channel(cid), "name", "不明")}
                                  for cid in self.settings.reminder_channel_ids],

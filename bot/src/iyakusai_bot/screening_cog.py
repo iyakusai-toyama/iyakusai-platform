@@ -584,12 +584,14 @@ class TaskScreening(commands.Cog):
         if not isinstance(choice, dict):
             return None, {}, []
         suggestion = await self._store(self.store.raci_of, c.id)
-        assignee, raci, _ = raci_chosen(suggestion, choice.get("skip"))
+        assignee, raci, _ = raci_chosen(suggestion, choice.get("skip"), choice.get("pick"))
         names: dict[str, str] = {}
         names_left = ""
+        listed = suggestion if isinstance(suggestion, dict) else {}
+        others = listed.get("alt") if isinstance(listed.get("alt"), dict) else {}   # ほかの候補(2026-12-27)
         for role in ("R", "A", "C", "I"):
-            items = suggestion.get(role) if isinstance(suggestion, dict) else None
-            for item in ([items] if isinstance(items, dict) else items or []):
+            items = listed.get(role)
+            for item in [*([items] if isinstance(items, dict) else items or []), *(others.get(role) or [])]:
                 if isinstance(item, dict):
                     names[f"{item.get('kind')}:{item.get('ref')}"] = str(item.get("name") or "")
         # 原文に担当の名前があれば(ID に引けなくても)推測の主担当は入れない(明示が先)

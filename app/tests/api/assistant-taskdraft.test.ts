@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AssistantServiceClient } from '../../src/server/assistant/client.js';
-import { browserDraft, buildRoster, openTasksFor, withRaciHistory } from '../../src/server/assistant/taskdraft.js';
+import { browserDraft, buildRoster, openTasksFor, postsByTaskUser, withRaciHistory } from '../../src/server/assistant/taskdraft.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { parseTaskBridge } from '../../src/server/tasks/bridge.js';
@@ -252,6 +252,25 @@ describe('the roster and the open tasks', () => {
     expect(one!.raciHistory).toEqual({ accountable: ['kaikei'], consulted: ['kikaku', 'kaikei'], informed: ['kikaku', 'kaikei'] });
     expect(two!.raciHistory).toEqual({ accountable: [], consulted: ['kaikei'], informed: [] });
     expect(three!.raciHistory).toEqual({ accountable: [], consulted: [], informed: [] });
+  });
+
+  // The posts of the roster (2026-12-27): only those in use, of a department the Task service knows.
+  it('gives each person the posts they hold now, with the key of the department each heads', () => {
+    const unit = (id: string, retired = false) => ({ id, name: id, parentId: null, order: 0, retired });
+    const position = (id: string, unitId: string | null, retired = false) => ({ id, name: `${id}の長`, unitId, order: 0, retired });
+    const posts = postsByTaskUser({
+      units: [unit('会計課'), unit('旧部', true), unit('新部')],
+      positions: [position('会計', '会計課'), position('全体', null), position('旧', '旧部'), position('新', '新部'), position('廃止', null, true)],
+      people: new Map([
+        ['a', { positionIds: ['全体', '会計', '旧', '新', '廃止', 'missing'] }],
+        ['b', { positionIds: ['旧'] }],
+        ['nobody', { positionIds: ['会計'] }],
+      ]),
+      unitKeys: new Map([['会計課', 'kaikei'], ['旧部', 'old'], ['新部', 'unew']]),
+      taskUserFor: (p) => (p === 'nobody' ? null : `discord-${p}`),
+      known: new Set(['kaikei', 'old']),
+    });
+    expect([...posts]).toEqual([['discord-a', [{ name: '全体の長', department: null }, { name: '会計の長', department: 'kaikei' }]]]);
   });
 
   it('puts the hinted departments first and hides assignees outside the roster', () => {

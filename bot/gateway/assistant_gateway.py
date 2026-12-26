@@ -509,8 +509,11 @@ class AssistantGateway:
         }
 
     @staticmethod
-    def _raci_out(stored) -> dict | None:
-        """台帳の RACI の案 → アプリに渡す形(役ごと・各項目に画面と Bot が同じものを指す鍵)。"""
+    def _raci_out(stored, picks: bool = False) -> dict | None:
+        """台帳の RACI の案 → アプリに渡す形(役ごと・各項目に画面と Bot が同じものを指す鍵)。
+
+        picks のときだけ「ほかの候補」(alternatives・2026-12-27)も渡す。details は根拠の中身(コードが確かめた事実)。
+        """
         if not isinstance(stored, dict):
             return None
 
@@ -522,13 +525,22 @@ class AssistantGateway:
                 return None
             return {"key": f"{role}:{item['kind']}:{ref}", "kind": item["kind"], "id": ref,
                     "name": _text(item.get("name")), "facts": _text(item.get("facts")) or None,
-                    "basis": [b for b in item.get("basis") or [] if isinstance(b, str)][:8]}
+                    "basis": [b for b in item.get("basis") or [] if isinstance(b, str)][:8],
+                    **({"details": [d[:160] for d in item["details"] if isinstance(d, str)][:8]}
+                       if isinstance(item.get("details"), list) else {})}
 
         out = {"responsible": one("R", stored.get("R")) if stored.get("R") else None}
         for role, field in (("A", "accountable"), ("C", "consulted"), ("I", "informed")):
             items = stored.get(role) if isinstance(stored.get(role), list) else []
             out[field] = [x for x in (one(role, item) for item in items[:10]) if x is not None]
-        if out["responsible"] is None and not any(out[f] for f in ("accountable", "consulted", "informed")):
+        alt = stored.get("alt") if picks and isinstance(stored.get("alt"), dict) else {}
+        others = {field: [x for x in (one(role, item) for item in (alt.get(role) or [])[:5]) if x is not None]
+                  for role, field in (("R", "responsible"), ("A", "accountable"), ("C", "consulted"), ("I", "informed"))
+                  if isinstance(alt.get(role) or [], list)}
+        if any(others.values()):
+            out["alternatives"] = {field: others.get(field, []) for field in
+                                   ("responsible", "accountable", "consulted", "informed")}
+        elif out["responsible"] is None and not any(out[f] for f in ("accountable", "consulted", "informed")):
             return None
         return out
 
@@ -977,7 +989,8 @@ class AssistantGateway:
         rows = self._ledger_rows(state, run_parts=parts, done_parts=done, raci_parts=racis)
         done_ids = done[0] if done else frozenset()
         found = racis[0] if racis else {}
-        return 200, {"candidates": [self._candidate_out(row, done_ids, self._raci_out(found.get(row.id)))
+        picks = caps.get("screeningRaciPick") is True   # ほかの候補を選んで入れられる Bot か(2026-12-27)
+        return 200, {"candidates": [self._candidate_out(row, done_ids, self._raci_out(found.get(row.id), picks))
                                     for row in rows],
                      "screening": self._screening_status(caps, parts[0] if parts else None)}
 
@@ -1013,6 +1026,8 @@ class AssistantGateway:
         status["canRun"] = self._features(caps)["screening"] and caps.get("screeningRun") is True
         # ［今すぐ抽出する］に RACI の案の名簿を添えてよいか(2026-12-19)
         status["acceptsRoster"] = status["canRun"] and caps.get("screeningRaci") is True
+        # 名簿に役職(posts)を足してよいか(2026-12-27)。形を確かめるのはこの連携口なので、名簿を受けるなら足してよい
+        status["acceptsPosts"] = status["acceptsRoster"]
         return status
 
     def _route_screening_run(self, context, raw, payload):
@@ -1047,9 +1062,12 @@ class AssistantGateway:
         # RACI の案を入れられない Bot には、案の選択を受けない(入力の検査より先に断る・2026-12-19)
         if "raci" in body and caps.get("screeningRaci") is not True:
             raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
+        if isinstance(body.get("raci"), dict) and "pick" in body["raci"] and caps.get("screeningRaciPick") is not True:
+            raise AssistantError(400, "FEATURE_UNAVAILABLE", "この機能はいまの設定では使えません。")
         with self._input_guard():
             fields = self.logic.screening_input(action, {"comment": body["comment"]} if "comment" in body else {})
-            # ［起票する］で選んだ RACI の案(2026-12-19)。外した項目の鍵だけを受ける(案に無い人は足せない)
+            # ［起票する］で選んだ RACI の案(2026-12-19)。外した項目と、ほかの候補から選んだ項目の鍵だけを受ける
+            # (案に無い人は足せない)
             choice = self.logic.screening_raci_choice(action, body["raci"]) if "raci" in body else None
         self._require_feature(caps, "screening")
         job = self._enqueue(context, client_op, "screening", action,

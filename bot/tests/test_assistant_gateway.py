@@ -1289,6 +1289,50 @@ class CandidateRaciTests(Harness):
         self.assertEqual(self.request("POST", ng, body={"clientOperationId": "ui-r-5", "raci": {"skip": []}}).status,
                          400)
 
+    OTHERS = {**SUGGESTION, "v": 2, "R": {**SUGGESTION["R"], "details": ["会計課長", 3, "所属 会計課"]},
+              "alt": {"R": [{"kind": "user", "ref": "discord-1000000000000000003", "name": "合成 次郎", "basis": ["dept"]}],
+                      "I": "壊れた形"}}
+
+    def test_the_facts_and_the_others_are_shown_when_the_bot_can_take_a_pick(self):
+        self.make_ledger().put_raci(self.posted, self.OTHERS)
+        self.open_gateway(screeningRaci=True, screeningRaciPick=True)
+        body, items = self.listed()
+        raci = items[self.posted]["raci"]
+        self.assertEqual(raci["responsible"]["details"], ["会計課長", "所属 会計課"])
+        self.assertNotIn("details", raci["accountable"][0])
+        self.assertEqual([e["key"] for e in raci["alternatives"]["responsible"]], ["R:user:discord-1000000000000000003"])
+        self.assertEqual(raci["alternatives"]["informed"], [])
+        self.assertIs(body["screening"]["acceptsPosts"], True)
+        path = self.jobs_path("candidates", str(self.posted), "ok")
+        choice = {"skip": ["R:user:discord-1000000000000000001"], "pick": ["R:user:discord-1000000000000000003"]}
+        reply = self.request("POST", path, body={"clientOperationId": "ui-r-8", "raci": choice})
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"]["raci"], choice)
+
+    def test_a_bot_that_cannot_take_a_pick_is_not_offered_the_others(self):
+        self.make_ledger().put_raci(self.posted, self.OTHERS)
+        self.open_gateway(screeningRaci=True)
+        _, items = self.listed()
+        self.assertNotIn("alternatives", items[self.posted]["raci"])
+        path = self.jobs_path("candidates", str(self.posted), "ok")
+        self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-9", "raci": {
+            "skip": [], "pick": ["R:user:discord-1000000000000000003"]}}).status, 400)
+
+    def test_run_takes_the_posts(self):
+        self.open_gateway(screeningRaci=True)
+        person = {"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 0,
+                  "helper": 0, "overdue": 0, "history": [],
+                  "posts": [{"name": "会計課長", "department": "kaikei"}, {"name": "委員長", "department": None}]}
+        reply = self.request("POST", self.jobs_path("screening", "run"),
+                             body={"clientOperationId": "ui-r-10", "roster": [person]})
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"], {"roster": [person]})
+        for n, bad in enumerate(([{"name": "会計課長", "department": "nowhere"}], [{"name": ""}], "会計課長",
+                                 [{"name": "会計課長", "department": "kaikei", "note": "x"}],
+                                 [{"name": "役", "department": None}] * 7)):
+            self.assertEqual(self.request("POST", self.jobs_path("screening", "run"), body={
+                "clientOperationId": f"ui-r-11-{n}", "roster": [dict(person, posts=bad)]}).status, 400, bad)
+
     def test_run_takes_the_roster_with_the_raci_history(self):
         self.open_gateway(screeningRaci=True)
         roster = [{"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 2,

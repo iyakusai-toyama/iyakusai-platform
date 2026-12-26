@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_screening_cog import CHANNEL, GUILD, OTHER, USER, Bot, Channel, Itx, Message, row  # noqa: E402
 
 from iyakusai_bot import screening_cog as C  # noqa: E402
-from iyakusai_bot.screening_raci import roster_path  # noqa: E402
+from iyakusai_bot import screening_logic as L  # noqa: E402
+from iyakusai_bot import screening_run as R  # noqa: E402
+from iyakusai_bot.screening_raci import roster_path, write_roster  # noqa: E402
 from iyakusai_bot.screening_store import ScreeningStore  # noqa: E402
 from iyakusai_bot.task_cog import Access  # noqa: E402
 from iyakusai_bot.task_domain import Actor, Scope  # noqa: E402
@@ -108,6 +111,18 @@ class RaciApprove(unittest.TestCase):
         self.assertEqual(task.accountable, ())
         self.assertEqual(task.consulted, (("user", OTHER),))
 
+    def test_a_picked_other_replaces_the_suggestion(self):
+        """「ほかの候補」(2026-12-27)から主担当を選ぶと入れ替わり、選んでいない候補は入らない。"""
+        cid = self.posted("r8", "名札を並べる")
+        self.store.put_raci(cid, {**SUGGESTION, "C": [], "alt": {
+            "R": [{"kind": "user", "ref": f"discord-{OTHER}", "name": "合成 太郎", "basis": ["dept"]}],
+            "C": [{"kind": "dept", "ref": "koho", "name": "広報課", "basis": ["scope"]}]}})
+        text = self.approve(cid, {"skip": [f"R:user:discord-{USER}"], "pick": [f"R:user:discord-{OTHER}"]})
+        task = self.task(1)
+        self.assertEqual(task.assignee_id, OTHER)
+        self.assertEqual(task.consulted, ())
+        self.assertIn("主担当 合成 太郎", text)
+
     def test_dm_goes_to_the_kept_people_only(self):
         cid = self.posted("r5", "会計の締めを知らせる")
         itx = Itx(Message(1, "候補"))
@@ -170,6 +185,93 @@ class RosterOnRun(unittest.TestCase):
         accepted, _ = self.cog.request_run("合成 花子", later, None)
         self.assertTrue(accepted)
         self.assertFalse(roster_path(self.store.path).exists())
+
+
+class RaciOnScreening(unittest.TestCase):
+    """抽出と差し戻しの修正(2026-12-27)を、一時の台帳・タスクの DB・決まった AI の答えで通す。"""
+
+    ROSTER = [{"id": f"discord-{USER}", "name": "合成 花子", "departments": ["kaikei"], "lead": 0, "helper": 0,
+               "overdue": 0, "history": [], "posts": [{"name": "会計課長", "department": "kaikei"}]},
+              {"id": f"discord-{OTHER}", "name": "合成 太郎", "departments": ["kikaku"], "lead": 0, "helper": 0,
+               "overdue": 0, "history": []}]
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        (self.dir / "raw").mkdir()
+        tasks = TaskStore.open(self.dir / "tasks")
+        tasks.create(Actor(user_id=USER, operation_id="t" * 10), Scope(GUILD, CHANNEL), title="領収書を集めて渡す",
+                     description="", assignee_id=OTHER, deadline=None, requirements={}, tags=["kaikei"],
+                     raci={"accountable": [("user", USER)]})
+        self.cfg = {"guild_id": str(GUILD), "discord_raw_dir": str(self.dir / "raw"), "task_db": str(tasks.db_path),
+                    "store_path": str(self.dir / "candidates.sqlite3"),
+                    "routes": [{"key": "soumu", "label": "総務部", "channel_id": str(CHANNEL)}]}
+        self.store = ScreeningStore.open(Path(self.cfg["store_path"]))
+        self.prompts: list[str] = []
+
+    def answer(self, data):
+        def reply(prompt, _conf):
+            self.prompts.append(prompt)
+            return json.dumps(data, ensure_ascii=False)
+        return mock.patch.object(R, "ask_claude", side_effect=reply)
+
+    def roster(self):
+        write_roster(roster_path(self.store.path), self.ROSTER, datetime.now(timezone.utc))
+
+    RACI = {"R": [{"who": "P2", "basis": ["task"], "tasks": ["T1"]}], "A": [{"who": "P1", "basis": ["post"]}],
+            "C": [], "I": [{"who": "yakuin", "basis": ["scope"], "sure": False}]}
+
+    def screen(self):
+        message = L.Message(ref="", kind="discord", source="#会計課", trusted=True, ts=datetime.now(timezone.utc),
+                            author="合成 花子", text="領収書を集めて会計課に渡してください", link="", file_key="x",
+                            author_id=str(USER))
+        with mock.patch.object(R, "read_discord", return_value=[message]), self.answer({"candidates": [{
+                "title": "12 月分の証憑を集める", "tags": ["kaikei"], "kind": "new", "confidence": "medium",
+                "refs": ["D1"], "quote": "領収書を集めて会計課に渡してください", "raci": self.RACI}]}):
+            self.assertEqual(R.run(self.cfg, dry_run=False, lookback_hours=None, print_prompt=False), 0)
+        (found,) = self.store.recent(1)
+        return found.id
+
+    def test_the_suggestion_rests_on_the_tasks_people_were_in(self):
+        self.roster()
+        raci = self.store.raci_of(self.screen())
+        self.assertIn("- T1 [会計課] 領収書を集めて渡す（タスク・未着手・主担当 P2・承認 P1）", self.prompts[0])
+        self.assertEqual(raci["R"]["details"][0], "似たタスク #1「領収書を集めて渡す」の主担当")
+        self.assertEqual(raci["A"][0]["details"][0], "会計課長")
+        self.assertEqual([e["ref"] for e in raci["alt"]["I"]], ["yakuin"])
+
+    def test_without_a_roster_the_prompt_is_as_before(self):
+        self.assertIsNone(self.store.raci_of(self.screen()))
+        self.assertIn("- [会計課] 領収書を集めて渡す（タスク・未着手）", self.prompts[0])
+        self.assertNotIn("RACI", self.prompts[0])
+
+    def returned(self):
+        self.roster()
+        cid = self.screen()
+        self.store.claim_new(10)
+        self.store.transition(cid, "publishing", "posted")
+        self.store.transition(cid, "posted", "returned", decided_by=USER, comment="題名を短く",
+                              log=("return", USER, "題名を短く", None, ""))
+        return cid
+
+    def revise(self, cid, **item):
+        with self.answer({"revisions": [{"candidate": f"C{cid}", "note": "短くした", "items": [
+                {"title": "証憑を集める", "tags": ["kaikei"], "assignee": None, "deadline": None, **item}]}]}):
+            R.revise_returned(self.cfg, self.store, R.routes_from(self.cfg), L.NameBook(None), datetime.now(timezone.utc))
+        return next(c.id for c in self.store.recent(1) if c.id != cid)
+
+    def test_a_revision_makes_the_suggestion_again_from_the_roster(self):
+        cid = self.returned()
+        raci = self.store.raci_of(self.revise(cid, raci={"A": [{"who": "P1", "basis": ["talk"]}]}))
+        self.assertIn("- T1 [会計課] 領収書を集めて渡す（主担当 P2・承認 P1）", self.prompts[-1])
+        self.assertIsNone(raci["R"])
+        self.assertIn("talk", raci["A"][0]["basis"])       # 台帳に残した発言者で確かめる
+
+    def test_a_revision_without_a_roster_keeps_the_earlier_suggestion(self):
+        cid = self.returned()
+        roster_path(self.store.path).unlink()
+        self.assertEqual(self.store.raci_of(self.revise(cid)), self.store.raci_of(cid))
+        self.assertNotIn("RACI", self.prompts[-1])
 
 
 if __name__ == "__main__":
