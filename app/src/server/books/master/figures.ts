@@ -18,6 +18,8 @@ export const slash = (day: string) => day.replaceAll('-', '/');
 export const monthDay = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 export const sum = (xs: readonly number[]) => xs.reduce((s, n) => s + n, 0);
 export const col = (head: string, kind: MasterColumn['kind'], width: number): MasterColumn => ({ head, kind, width });
+/** The width of a column that names accounts: a bank, its branch and the number stay on one line. */
+export const ACCOUNT_WIDTH = 280;
 
 /** The last day whose figures the book of a fiscal year has; null before its first day. */
 export function bookAsOf(fiscalYear: number, startMonth: number, today: string): string | null {

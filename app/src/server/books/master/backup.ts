@@ -7,7 +7,7 @@ import type { AccountRow, BooksStore } from '../store.js';
 import { bridgeSource } from '../yayoi-ledger/bridge-source.js';
 import { resolveBridges } from '../yayoi-ledger/bridges.js';
 import { ENTRY_FIRST, ENTRY_LAST, ENTRY_ROWS, type EntrySheet } from './entry.js';
-import { bookAsOf, col, itemNumbers, monthDay, NET_START, owedByAccount, owedLines, owedName, slash, titleOf, wordsOfLine, type OwedLine } from './figures.js';
+import { ACCOUNT_WIDTH, bookAsOf, col, itemNumbers, monthDay, NET_START, owedByAccount, owedLines, owedName, slash, titleOf, wordsOfLine, type OwedLine } from './figures.js';
 import type { BookSheet, MasterCell, MasterRow, MasterSheet } from './grid.js';
 import type { WaitingInvoice } from './invoices.js';
 import { INPUT, MISSING, QUIET } from './look.js';
@@ -268,7 +268,7 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
   const chartSheet: MasterSheet = {
     title: '勘定科目表',
     note,
-    columns: [col('勘定科目', 'text', 240), col('区分', 'center', 80), col('見出し', 'text', 180), col('期首残高', 'yen', 120), col('予算額', 'yen', 120), col('いまの残高', 'yen', 120), ...['借方（システム）', '貸方（システム）', '借方（控え）', '貸方（控え）'].map((h) => ({ ...col(h, 'yen', 120), hidden: true }))],
+    columns: [col('勘定科目', 'text', ACCOUNT_WIDTH), col('区分', 'center', 80), col('見出し', 'text', 180), col('期首残高', 'yen', 120), col('予算額', 'yen', 120), col('いまの残高', 'yen', 120), ...['借方（システム）', '貸方（システム）', '借方（控え）', '貸方（控え）'].map((h) => ({ ...col(h, 'yen', 120), hidden: true }))],
     rows: chart.rows.map((r) => {
       const name = `${r.info.kind}:${r.info.name}`;
       // The budget is a 科目's, its 補助科目 together: on the first of them.
@@ -353,7 +353,7 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
     tab: 'auto',
     filter: true,
     columns: [
-      ...[col('日付', 'day', 100), col('番号', 'text', 130), col('借方科目', 'text', 190), col('借方金額', 'yen', 110), col('貸方科目', 'text', 190), col('貸方金額', 'yen', 110), col('摘要', 'text', 300), col('相手先', 'text', 200), col('記帳', 'center', 80)],
+      ...[col('日付', 'day', 100), col('番号', 'text', 130), col('借方科目', 'text', ACCOUNT_WIDTH), col('借方金額', 'yen', 110), col('貸方科目', 'text', ACCOUNT_WIDTH), col('貸方金額', 'yen', 110), col('摘要', 'text', 300), col('相手先', 'text', 200), col('記帳', 'center', 80)],
       ...['元帳の行', '記帳の行', '借方の行', '貸方の行'].map((h) => ({ ...col(h, 'text', 80), hidden: true })),
     ],
     rows: inYear.map((e): MasterRow => {
@@ -391,7 +391,7 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
     title: '元帳・出納帳',
     note,
     tab: 'auto',
-    columns: [col('日付', 'day', 100), col('番号', 'text', 190), col('相手科目', 'text', 190), col('摘要', 'text', 300), col('相手先', 'text', 200), col('借方（入金）', 'yen', 110), col('貸方（出金）', 'yen', 110), col('残高', 'yen', 120), col('記帳', 'center', 80), { ...col('', 'text', 80), hidden: true }],
+    columns: [col('日付', 'day', 100), col('番号', 'text', 190), col('相手科目', 'text', ACCOUNT_WIDTH), col('摘要', 'text', 300), col('相手先', 'text', 200), col('借方（入金）', 'yen', 110), col('貸方（出金）', 'yen', 110), col('残高', 'yen', 120), col('記帳', 'center', 80), { ...col('', 'text', 80), hidden: true }],
     lead: [{ cells: ['見る科目', { pick: true }, null, '← 黄色の欄で選ぶと、その科目の元帳になります（口座を選ぶと出納帳）', null, null, 'いまの残高', f(`IF($J$1=0,"",INDEX(${block('勘定科目表', 'F', 1, chart.last)},$J$1))`)] }],
     rows: [{ cells: [null, null, null, '前期繰越（年度の途中に始めた口座は開始残高）', null, null, null, f(`IF($J$1=0,0,N(INDEX(${block('勘定科目表', 'D', 1, chart.last)},$J$1)))`)] }],
     more: ledgerRows,
@@ -508,7 +508,7 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
     title: '貸借対照表',
     note: `${slash(asOf)} のシステムの残高に、控えの記帳を足した額\u3000単位：円`,
     tab: 'auto',
-    columns: [col('資産の部', 'text', 260), col('金額', 'yen', 130), col('負債・正味財産の部', 'text', 260), col('金額', 'yen', 130)],
+    columns: [col('資産の部', 'text', ACCOUNT_WIDTH), col('金額', 'yen', 130), col('負債・正味財産の部', 'text', 260), col('金額', 'yen', 130)],
     rows: [
       ...Array.from({ length: lines }, (_, i): MasterRow => ({ cells: [assets[i]?.[0] ?? null, assets[i]?.[1] ?? null, right[i]?.[0] ?? null, right[i]?.[1] ?? null] })),
       { cells: ['資産合計', f(`SUM(B${FIRST}:B${FIRST + lines - 1})`), '負債・正味財産合計', f(`D${debtRow}+D${debtRow + 3}`)], look: 'grand' },
@@ -522,7 +522,7 @@ export function backupBook(store: BooksStore, opts: BackupOptions): BackupBook |
     title: '合計残高試算表',
     note,
     tab: 'auto',
-    columns: [col('借方残高', 'sparse', 130), col('借方合計', 'sparse', 130), col('勘定科目', 'center', 240), col('貸方合計', 'sparse', 130), col('貸方残高', 'sparse', 130)],
+    columns: [col('借方残高', 'sparse', 130), col('借方合計', 'sparse', 130), col('勘定科目', 'center', ACCOUNT_WIDTH), col('貸方合計', 'sparse', 130), col('貸方残高', 'sparse', 130)],
     rows: [
       ...chart.rows.map((r): MasterRow => ({ cells: [f(`MAX(B${r.row}-D${r.row},0)`), f(`${r.debitYen + Math.max(r.opening, 0)}+'勘定科目表'!$I$${r.row}`), r.title, f(`${r.creditYen + Math.max(-r.opening, 0)}+'勘定科目表'!$J$${r.row}`), f(`MAX(D${r.row}-B${r.row},0)`)] })),
       { cells: [trialSum('A'), trialSum('B'), '合計', trialSum('D'), trialSum('E')], look: 'grand' },
@@ -643,8 +643,8 @@ function entrySheet(l: { money: string; choice: string; number: string; numberWa
       { head: '控え番号', width: 80, look: 'pick' },
       { head: '日付', width: 100, look: 'day' },
       { head: '入金・出金\n・振替', width: 90, look: 'pick' },
-      { head: '口座', width: 170, look: 'text' },
-      { head: '科目\n（振替は移した先の口座）', width: 190, look: 'text' },
+      { head: '口座', width: ACCOUNT_WIDTH, look: 'text' },
+      { head: '科目\n（振替は移した先の口座）', width: ACCOUNT_WIDTH, look: 'text' },
       { head: '金額', width: 100, look: 'yen' },
       { head: '摘要', width: 240, look: 'text' },
       { head: '相手先', width: 160, look: 'text' },
