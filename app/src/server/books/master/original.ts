@@ -6,7 +6,7 @@ import { txChanges } from '../ledger-screens/change-words.js';
 import { balanceSheet, budgetStatus, doubleEntries, generalLedger, LedgerStore, onOwnSide, sideInfo, surplus, yearCheck, type DoubleEntry, type GeneralAccount, type GeneralLedger, type RevisionRow } from '../ledger/index.js';
 import type { BooksStore } from '../store.js';
 import { bridgeSource } from '../yayoi-ledger/bridge-source.js';
-import { bookAsOf, col, itemNumbers, leftOf, monthDay, NET_START, NOTHING, owedByAccount, owedLines, slash, sum, titleOf, wordsOfLine, type OwedLine } from './figures.js';
+import { ACCOUNT_WIDTH, bookAsOf, col, itemNumbers, leftOf, monthDay, NET_START, NOTHING, owedByAccount, owedLines, slash, sum, titleOf, wordsOfLine, type OwedLine } from './figures.js';
 import type { MasterRow, MasterSheet } from './grid.js';
 
 // 会計帳簿（原本） of a fiscal year: the single-entry book in the form of ordinary account books (2026-12-25). Nothing is
@@ -138,13 +138,13 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
     title,
     note,
     filter: withName,
-    columns: [...(withName ? [col('口座', 'text', 170)] : []), col('日付', 'day', 100), col('伝票番号', 'text', 130), col('相手科目', 'text', 190), col('摘要', 'text', 300), col('相手先', 'text', 200), col('入金', 'yen', 110), col('出金', 'yen', 110), col('残高', 'yen', 120)],
+    columns: [...(withName ? [col('口座', 'text', ACCOUNT_WIDTH)] : []), col('日付', 'day', 100), col('伝票番号', 'text', 130), col('相手科目', 'text', ACCOUNT_WIDTH), col('摘要', 'text', 300), col('相手先', 'text', 200), col('入金', 'yen', 110), col('出金', 'yen', 110), col('残高', 'yen', 120)],
     rows: accounts.length === 0 ? [NOTHING] : accounts.flatMap((a) => moneyRows(a, withName ? [a.info.title] : [], { from, startOn: starts.get(a.info.key) ?? null, entryNumber })),
   });
 
   const sheets: Record<Exclude<OriginalTitle, '表紙'>, MasterSheet> = {
     収支計算書: { title: '収支計算書', note, columns: [col('科目', 'text', 260), col('予算額', 'yen', 120), col('決算額', 'yen', 120), col('差異（決算−予算）', 'signed', 140), col('備考', 'text', 300)], rows: income },
-    貸借対照表: { title: '貸借対照表', note: `${slash(asOf)} 現在\u3000単位：円`, columns: [col('資産の部', 'text', 260), col('金額', 'yen', 130), col('負債・正味財産の部', 'text', 260), col('金額', 'yen', 130)], rows: balance },
+    貸借対照表: { title: '貸借対照表', note: `${slash(asOf)} 現在\u3000単位：円`, columns: [col('資産の部', 'text', ACCOUNT_WIDTH), col('金額', 'yen', 130), col('負債・正味財産の部', 'text', 260), col('金額', 'yen', 130)], rows: balance },
     現金出納帳: moneyBook('現金出納帳', money.filter((a) => cashIds.has(a.info.key)), cashIds.size > 1),
     預金出納帳: moneyBook('預金出納帳', money.filter((a) => !cashIds.has(a.info.key)), true),
     '未収・未払帳': {
@@ -160,7 +160,7 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
       note,
       filter: true,
       foot: 1,
-      columns: [col('日付', 'day', 100), col('伝票番号', 'text', 130), col('借方科目', 'text', 190), col('借方金額', 'yen', 110), col('貸方科目', 'text', 190), col('貸方金額', 'yen', 110), col('摘要', 'text', 300), col('相手先', 'text', 200)],
+      columns: [col('日付', 'day', 100), col('伝票番号', 'text', 130), col('借方科目', 'text', ACCOUNT_WIDTH), col('借方金額', 'yen', 110), col('貸方科目', 'text', ACCOUNT_WIDTH), col('貸方金額', 'yen', 110), col('摘要', 'text', 300), col('相手先', 'text', 200)],
       rows: [
         ...journal.map((e): MasterRow => ({ cells: [e.date, entryNumber(e), sideInfo(e.debit).title, e.amountYen, sideInfo(e.credit).title, e.amountYen, (e.tx ?? e.item!).memo, (e.tx ?? e.item!).counterparty] })),
         { cells: [null, null, '合計', journalYen, '合計', journalYen], look: 'grand' },
@@ -170,10 +170,10 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
       title: '総勘定元帳',
       note,
       filter: true,
-      columns: [col('勘定科目', 'text', 190), col('日付', 'day', 100), col('伝票番号', 'text', 130), col('相手科目', 'text', 190), col('摘要', 'text', 300), col('借方', 'yen', 110), col('貸方', 'yen', 110), col('残高', 'yen', 120)],
+      columns: [col('勘定科目', 'text', ACCOUNT_WIDTH), col('日付', 'day', 100), col('伝票番号', 'text', 130), col('相手科目', 'text', ACCOUNT_WIDTH), col('摘要', 'text', 300), col('借方', 'yen', 110), col('貸方', 'yen', 110), col('残高', 'yen', 120)],
       rows: general.accounts.length === 0 ? [NOTHING] : general.accounts.flatMap((a) => generalRows(a, from, entryNumber)),
     },
-    合計残高試算表: { title: '合計残高試算表', note, columns: [col('借方残高', 'yen', 130), col('借方合計', 'yen', 130), col('勘定科目', 'center', 240), col('貸方合計', 'yen', 130), col('貸方残高', 'yen', 130)], rows: trial.rows },
+    合計残高試算表: { title: '合計残高試算表', note, columns: [col('借方残高', 'yen', 130), col('借方合計', 'yen', 130), col('勘定科目', 'center', ACCOUNT_WIDTH), col('貸方合計', 'yen', 130), col('貸方残高', 'yen', 130)], rows: trial.rows },
     '訂正・取消の記録': {
       title: '訂正・取消の記録',
       note: `${fiscalYear}年度の取引`,
@@ -183,7 +183,7 @@ export function originalSheets(store: BooksStore, opts: OriginalOptions): Master
     勘定科目表: {
       title: '勘定科目表',
       note,
-      columns: [col('勘定科目', 'text', 240), col('区分', 'center', 80), col('見出し', 'text', 180), col('期首残高', 'yen', 120), col('予算額', 'yen', 120)],
+      columns: [col('勘定科目', 'text', ACCOUNT_WIDTH), col('区分', 'center', 80), col('見出し', 'text', 180), col('期首残高', 'yen', 120), col('予算額', 'yen', 120)],
       rows: accountRows(store, general, fiscalYear),
     },
   };

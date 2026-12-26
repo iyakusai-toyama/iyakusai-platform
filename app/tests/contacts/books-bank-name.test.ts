@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTx, LedgerStore, setOpening } from '../../src/server/books/ledger/index.js';
 import { backupBook } from '../../src/server/books/master/backup.js';
+import { ACCOUNT_WIDTH } from '../../src/server/books/master/figures.js';
 import { originalSheets } from '../../src/server/books/master/original.js';
 import { sheetTabs } from '../../src/server/books/sheet-tabs.js';
 import { monthSheet } from '../../src/server/books/month-close/sheet.js';
@@ -117,6 +118,13 @@ describe('the bank of an account', () => {
       expect(names.length, which).toBeGreaterThan(5);
       expect(names.filter((n) => !n.includes(FULL)), which).toEqual([]);
     }
+    // A bank and its branch make the name long: every column it goes in has the width for it (委員長、2026-12-27「見本のとおり広げる」).
+    for (const [which, sheets] of Object.entries(workbooks)) {
+      const narrow = sheets.flatMap((s) => ('rows' in s && !s.hidden ? s.columns.filter((c, i) => c.width < ACCOUNT_WIDTH && s.rows.some((r) => r.cells[i] === FULL)).map((c) => `${s.title} ${c.head}`) : []));
+      expect(narrow, which).toEqual([]);
+    }
+    const entry = backup.sheets.find((s) => s.title === '記帳')!;
+    expect(entry.columns.filter((c) => /口座/.test(c.head)).map((c) => c.width)).toEqual([ACCOUNT_WIDTH, ACCOUNT_WIDTH]);
     expect(backup.accounts.get(FULL)?.id).toBe(main);
     expect(backup.accounts.has(LABEL)).toBe(false);
   });
