@@ -28,7 +28,7 @@
 | デモの合成データ | `app/src/server/books/demo.ts` | `BOOKS_DEMO_SEEDS` |
 | マスターシートのタブ | `app/src/server/books/sheet-tab-modules.ts` | `BOOKS_SHEET_TAB_MODULES`（2026-12-03 P0b-3。[books-p0b.md](books-p0b.md) §3） |
 
-公開デモ（GitHub Pages）で新しい区画を巡回させるときは、`app/scripts/pages-demo/record.mjs` の `BOOKS_SECTIONS` にも足します。機能の切り替えが「使わない」のあいだは、デモにも出ません。
+公開デモ（GitHub Pages）は、`booksSections.ts` の `BOOKS_SECTION_KEYS` にある区画を全部巡回し、機能の切り替えも「有効」にして録ります（2026-12-26〜。`app/scripts/pages-demo/record.mjs`）。デモで中身を出せないもの（控えの取り込み）だけは `BOOKS_FEATURES_OFF` で外しています。区画や機能を足したとき、公開デモのために書き足すものはありません。手元のデモでは、切り替えは今までどおり「無効」から始まります。
 
 ## 3. 経路（`register<機能>Routes(app, ctx)`）
 

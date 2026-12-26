@@ -1,5 +1,6 @@
 // The settings' address parts (2026-12-18, #315): apart from the settings' screens, so the app's routes read them
-// without loading the tab's code.
+// without loading the tab's code. The public demo's recording visits each part (scripts/pages-demo/record.mjs, which
+// Node runs without a build: only `import type` in this file).
 
 /**
  * The parts of the settings (2026-11-06), in the order of the list. One part is shown at a time, beside the list on a
