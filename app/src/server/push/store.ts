@@ -26,15 +26,25 @@ CREATE TABLE IF NOT EXISTS subscriptions(
   created_at TEXT NOT NULL,
   last_success_at TEXT,
   last_failure_at TEXT,
-  last_failure TEXT
+  last_failure TEXT,
+  sign_in TEXT,
+  signed_out_at TEXT
 );
 CREATE INDEX IF NOT EXISTS subscriptions_user ON subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS prefs(user_id TEXT PRIMARY KEY, kinds_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 `;
 
+/** Columns added after the first version (the schema number stays: the earlier version reads and writes around them). */
+const ADDED: readonly (readonly [string, string])[] = [
+  ['sign_in', 'TEXT'], // the sign-in the device is on (2026-12-26)
+  ['signed_out_at', 'TEXT'], // when the device was told that its sign-in had ended
+];
+
 export interface StoredSubscription extends PushTarget {
   id: string;
   userId: string;
+  /** The sign-in it was last seen on (SessionIdentity's signInKey), or null where there is none (the demo). */
+  signIn: string | null;
 }
 
 interface RawSubscription {
@@ -48,6 +58,7 @@ interface RawSubscription {
   last_success_at: string | null;
   last_failure_at: string | null;
   last_failure: string | null;
+  sign_in: string | null;
 }
 
 /** Every kind on: a person who adds a device gets everything they can receive until they turn some off. */
@@ -62,6 +73,8 @@ export class PushStore {
     try {
       openWal(this.db, { busyTimeoutMs: 5000 });
       this.db.exec(SCHEMA);
+      const have = new Set((this.db.prepare('PRAGMA table_info(subscriptions)').all() as { name: string }[]).map((c) => c.name));
+      for (const [name, type] of ADDED) if (!have.has(name)) this.db.exec(`ALTER TABLE subscriptions ADD COLUMN ${name} ${type}`);
       const version = this.db.prepare("SELECT value FROM meta WHERE key='schema'").get() as { value: string } | undefined;
       if (!version) this.db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(SCHEMA_VERSION);
       else if (version.value !== SCHEMA_VERSION) throw new Error('push schema version');
@@ -91,17 +104,17 @@ export class PushStore {
    * Adds this device for the person, or moves it to them (a shared PC, a phone handed on): one endpoint belongs to one
    * person. A person keeps their newest devices only.
    */
-  subscribe(userId: string, target: PushTarget, label: string, now: string): void {
+  subscribe(userId: string, target: PushTarget, label: string, now: string, signIn: string | null = null): void {
     this.tx(() => {
       const existing = this.db.prepare('SELECT id FROM subscriptions WHERE endpoint=?').get(target.endpoint) as { id: string } | undefined;
       if (existing) {
         this.db
-          .prepare('UPDATE subscriptions SET user_id=?, p256dh=?, auth=?, label=?, created_at=?, last_success_at=NULL, last_failure_at=NULL, last_failure=NULL WHERE id=?')
-          .run(userId, target.p256dh, target.auth, label, now, existing.id);
+          .prepare('UPDATE subscriptions SET user_id=?, p256dh=?, auth=?, label=?, created_at=?, sign_in=?, signed_out_at=NULL, last_success_at=NULL, last_failure_at=NULL, last_failure=NULL WHERE id=?')
+          .run(userId, target.p256dh, target.auth, label, now, signIn, existing.id);
       } else {
         this.db
-          .prepare('INSERT INTO subscriptions(id,user_id,endpoint,p256dh,auth,label,created_at) VALUES(?,?,?,?,?,?,?)')
-          .run(`ps_${randomBytes(8).toString('hex')}`, userId, target.endpoint, target.p256dh, target.auth, label, now);
+          .prepare('INSERT INTO subscriptions(id,user_id,endpoint,p256dh,auth,label,created_at,sign_in) VALUES(?,?,?,?,?,?,?,?)')
+          .run(`ps_${randomBytes(8).toString('hex')}`, userId, target.endpoint, target.p256dh, target.auth, label, now, signIn);
       }
       const extra = this.db.prepare('SELECT id FROM subscriptions WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?').all(userId, PUSH_DEVICES_MAX) as { id: string }[];
       for (const row of extra) this.db.prepare('DELETE FROM subscriptions WHERE id=?').run(row.id);
@@ -111,6 +124,21 @@ export class PushStore {
   /** Who this device's endpoint belongs to, or null. */
   ownerOf(endpoint: string): string | null {
     return (this.db.prepare('SELECT user_id FROM subscriptions WHERE endpoint=?').get(endpoint) as { user_id: string } | undefined)?.user_id ?? null;
+  }
+
+  /** The device was opened on this sign-in: its notifications go on (again) with it. */
+  seen(endpoint: string, signIn: string | null): void {
+    this.db.prepare('UPDATE subscriptions SET sign_in=?, signed_out_at=NULL WHERE endpoint=? AND (sign_in IS NOT ? OR signed_out_at IS NOT NULL)').run(signIn, endpoint, signIn);
+  }
+
+  /** The device is to be told once that its sign-in has ended: true for the call that takes the telling. */
+  takeSignedOut(id: string, at: string): boolean {
+    return Number(this.db.prepare('UPDATE subscriptions SET signed_out_at=? WHERE id=? AND signed_out_at IS NULL').run(at, id).changes) > 0;
+  }
+
+  /** It could not be told: the next notice tries again. */
+  releaseSignedOut(id: string): void {
+    this.db.prepare('UPDATE subscriptions SET signed_out_at=NULL WHERE id=?').run(id);
   }
 
   removeEndpoint(endpoint: string): boolean {
@@ -126,16 +154,17 @@ export class PushStore {
     this.db.prepare('DELETE FROM subscriptions WHERE id=?').run(id);
   }
 
-  devices(userId: string): PushDevice[] {
+  /** `stands`: whether the device's sign-in still stands. */
+  devices(userId: string, stands: (signIn: string | null) => boolean = () => true): PushDevice[] {
     const rows = this.db.prepare('SELECT * FROM subscriptions WHERE user_id=? ORDER BY created_at DESC, id DESC').all(userId) as unknown as RawSubscription[];
-    return rows.map((r) => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSuccessAt: r.last_success_at, lastFailureAt: r.last_failure_at, lastFailure: r.last_failure }));
+    return rows.map((r) => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSuccessAt: r.last_success_at, lastFailureAt: r.last_failure_at, lastFailure: r.last_failure, signedOut: !stands(r.sign_in) }));
   }
 
   /** The devices of these people, for sending. */
   targetsOf(userIds: readonly string[]): StoredSubscription[] {
     if (userIds.length === 0) return [];
     const rows = this.db.prepare(`SELECT * FROM subscriptions WHERE user_id IN (${userIds.map(() => '?').join(',')})`).all(...userIds) as unknown as RawSubscription[];
-    return rows.map((r) => ({ id: r.id, userId: r.user_id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth }));
+    return rows.map((r) => ({ id: r.id, userId: r.user_id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth, signIn: r.sign_in }));
   }
 
   recordSuccess(id: string, at: string): void {

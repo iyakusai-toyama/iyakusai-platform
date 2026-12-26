@@ -22,6 +22,8 @@ export interface PushDevice {
   lastFailureAt: string | null;
   /** Why the last notification did not reach it, in words, or null. */
   lastFailure: string | null;
+  /** The sign-in on it has ended: nothing is sent there until someone signs in on it again. */
+  signedOut: boolean;
 }
 
 export interface PushMetaResponse {

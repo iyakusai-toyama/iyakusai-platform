@@ -129,8 +129,16 @@ self.addEventListener('fetch', (event) => {
 
 // ---- push notifications (2026-12-04)
 
-/** A path of this app only: the notification never opens another site. */
-const appPath = (value) => (typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/');
+/** A path of this app only: the notification never opens another site. Read as the browser would ("/\x" is "//x"). */
+function appPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/')) return '/';
+  try {
+    const url = new URL(value, self.location.origin);
+    return url.origin === self.location.origin ? `${url.pathname}${url.search}${url.hash}` : '/';
+  } catch {
+    return '/';
+  }
+}
 
 function shown(data) {
   let message = null;

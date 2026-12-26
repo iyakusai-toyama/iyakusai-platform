@@ -246,7 +246,9 @@ function Devices({ meta, onChanged }: { meta: PushMetaResponse; onChanged: (next
                 <strong>{device.label}</strong>
                 <small>
                   {fmtDate(device.createdAt)} に追加
-                  {device.lastFailure ? (
+                  {device.signedOut ? (
+                    <span className="push-device-failure">・ログインが切れているため停止中（その端末でログインすると再開します）</span>
+                  ) : device.lastFailure ? (
                     <span className="push-device-failure">・届きませんでした（{device.lastFailure}）</span>
                   ) : device.lastSuccessAt ? (
                     `・最後に届けた日時 ${fmtDate(device.lastSuccessAt)}`
