@@ -487,7 +487,6 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 
 /* Task states: a border of the state's own colour, and 進行中 on a deeper ground than --info-bg, which 未着手 and
    the selected row nearly match. The border replaces 1px of padding so the chip keeps its size. Meanings: ../docs/ui-guidelines.md §4 */
-.chip.task-status-unconfirmed { background: var(--surface); color: var(--amber); border: 1px dashed var(--amber-line); padding: 0 7px; }
 .chip.task-status-todo { background: var(--neutral-bg); color: var(--ink); border: 1px solid var(--field); padding: 0 7px; }
 .chip.task-status-in_progress { background: var(--progress-bg); color: var(--navy); border: 1px solid var(--blue); padding: 0 7px; }
 .chip.task-status-blocked { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-line); padding: 0 7px; }
@@ -1235,9 +1234,9 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
   .bowtie-scroll > .bowtie-heads, .bowtie-scroll > .bowtie-body { min-width: 640px; }
   .bowtie-heads { position: static; }
 }
-/* Wider lists: the status buttons sit on one line at the bottom right, beside the details. Five buttons since
-   未確認 (2026-12-04) take about 308px; wrapped to two lines they grew upwards over the deadline and the row
-   above (2026-12-05), so they do not wrap and the details keep 320px clear (308px and a 12px gap).
+/* Wider lists: the status buttons sit on one line at the bottom right, beside the details. The four
+   buttons take about 240px; wrapped to two lines they grew upwards over the deadline and the row above
+   (2026-12-05, with five buttons), so they do not wrap and the details keep 252px clear (240px and a 12px gap).
    2026-12-11: the row is the title line and one line of details as tall as the buttons, 63px with 28px buttons
    (75px or 87px since 2026-12-05, 66px on 2026-12-01 with the buttons over the deadline), so seven rows fit the
    first screen of 1440×900 again. The details are one line high whatever their length or the fonts: 担当 comes
@@ -1248,7 +1247,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 @container (min-width: 600px) {
   .task-row.has-buttons { --row-status-h: 28px; }
   .task-row.has-buttons > .row-open { padding-block: 7px 5px; gap: 2px; }
-  .task-row.has-buttons > .row-open > :not(.row-line) { margin-right: 320px; height: var(--row-status-h); line-height: var(--row-status-h); overflow: hidden; }
+  .task-row.has-buttons > .row-open > :not(.row-line) { margin-right: 252px; height: var(--row-status-h); line-height: var(--row-status-h); overflow: hidden; }
   .task-row.has-buttons > .row-open > .row-meta { align-content: flex-start; }
   .task-row.has-buttons > .row-open > .row-meta > .row-assignee { order: -1; }
   .task-row.has-buttons > .row-open > .row-meta > .row-departments { order: 1; flex: 1 1 0; min-width: 3em; max-width: max-content; }
@@ -1273,7 +1272,6 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .status-button:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); border-color: var(--field); }
 .status-button[aria-pressed='true'] { font-weight: 700; border-width: 2px; padding: 1px 9px; }
 .status-button.status-unhandled[aria-pressed='true'], .status-button.status-unhandled[aria-pressed='true']:hover { background: var(--red-bg); color: var(--red); border-color: var(--red); }
-.status-button.status-unconfirmed[aria-pressed='true'], .status-button.status-unconfirmed[aria-pressed='true']:hover { background: var(--surface); color: var(--amber); border-color: var(--amber-line); border-style: dashed; }
 .status-button.status-in_progress[aria-pressed='true'], .status-button.status-in_progress[aria-pressed='true']:hover { background: var(--progress-bg); color: var(--navy); border-color: var(--blue); }
 .status-button.status-on_hold[aria-pressed='true'], .status-button.status-on_hold[aria-pressed='true']:hover { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
 .status-button.status-done[aria-pressed='true'], .status-button.status-done[aria-pressed='true']:hover { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
@@ -1285,9 +1283,7 @@ button.task-tree-toggle:focus-visible { outline-offset: -3px; }
 .task-done-confirm { flex: 1 1 100%; margin-top: 4px; padding: 10px 12px; border-radius: 6px; background: var(--amber-bg); color: var(--ink); font-size: 14px; }
 .task-done-confirm p { margin: 0 0 8px; }
 .thread-status .status-buttons, .detail-section > .status-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-/* A task has five statuses (未確認 since 2026-12-04): one line of five, not four and one left alone. Narrow
-   side padding keeps a three-letter label on one line down to a 320px phone. */
-.detail-section > .task-status-buttons { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* Narrow side padding keeps a three-letter label on one line down to a 320px phone. */
 .detail-section > .task-status-buttons .status-button { padding-inline: 4px; white-space: nowrap; }
 .detail-section > .task-status-buttons .status-button[aria-pressed='true'] { padding-inline: 3px; }
 .detail-section > .task-status-buttons .task-reopen { padding-inline: 14px; }

@@ -1231,7 +1231,7 @@ describe('MCP: the tools, as the member', () => {
     expect(context.self.id).toBe('user-member-a1');
     expect(context.workspaces.map((w: { workspaceId: string; role: string }) => [w.workspaceId, w.role])).toEqual(expect.arrayContaining([['ws-planning', 'editor'], ['ws-publicity', 'viewer']]));
     // This Task service has no list of every department: each workspace in turn.
-    const before = jsonOf(await client.callTool({ name: 'tasks_list', arguments: { status: ['unconfirmed', 'todo', 'in_progress', 'blocked', 'done'], limit: 200 } }));
+    const before = jsonOf(await client.callTool({ name: 'tasks_list', arguments: { status: ['todo', 'in_progress', 'blocked', 'done'], limit: 200 } }));
     expect(before.total).toBeGreaterThan(0);
     const members = jsonOf(await client.callTool({ name: 'tasks_list_members', arguments: { workspaceId: 'ws-planning' } }));
     expect(members.map((m: { id: string }) => m.id)).toContain('user-member-a2');

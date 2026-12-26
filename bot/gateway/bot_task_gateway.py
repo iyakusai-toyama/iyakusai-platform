@@ -44,7 +44,7 @@ FIELD_MAP = {
     "helperIds": "helpers",
 }
 REVERSE_FIELDS = {value: key for key, value in FIELD_MAP.items()}
-STATUSES = {"unconfirmed", "todo", "in_progress", "blocked", "done"}
+STATUSES = {"todo", "in_progress", "blocked", "done"}
 # 2026-12-14 追加: 承認・相談・報告(RACI)。API と保存の項目名は同じ。履歴の値は u:<ユーザー ID>・d:<部局のキー> をカンマでつなぐ。
 RACI_KEYS = ("accountable", "consulted", "informed")
 VIEW, SEND, ADMIN, MANAGE_CHANNEL = 1 << 10, 1 << 11, 1 << 3, 1 << 4
