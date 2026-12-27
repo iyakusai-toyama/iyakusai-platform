@@ -190,6 +190,14 @@ class NameBook:
         if key:
             self._index.setdefault(key, set()).add(uid)
 
+    def names_by_id(self) -> dict[str, tuple[str, ...]]:
+        """{Discord の ID: その人だけの呼び名(正規化済み)}。2 人以上に当てはまる呼び名は入れない。"""
+        out: dict[str, list[str]] = {}
+        for key, uids in self._index.items():
+            if len(uids) == 1:
+                out.setdefault(next(iter(uids)), []).append(key)
+        return {uid: tuple(names) for uid, names in out.items()}
+
     def display(self, uid: str | None, fallback: str) -> str:
         return self.nick.get(str(uid), fallback) if uid else fallback
 
@@ -776,6 +784,9 @@ class ReturnItem:
     comment: str
     commenter: str
     refs: list[Message]
+    assignee_id: str | None = None      # 元の候補の主担当(原文の名前から引けた ID)
+    commenter_id: str = ""              # 差し戻した人の Discord の ID
+    raci_line: str = ""                 # 今の RACI の案(screening_raci.suggestion_line・2026-12-28)
 
 
 def strip_source_tail(description: str) -> str:
@@ -785,10 +796,8 @@ def strip_source_tail(description: str) -> str:
 
 def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: datetime,
                           calendar_note: str = "", raci_block: str = "") -> str:
-    """raci_block は RACI の案の名簿と書き方(screening_raci.prompt_block・2026-12-27)。空なら今までどおり。"""
+    """raci_block は RACI の案の名簿と書き方(screening_raci の prompt_block と revision_rules)。空なら案を書かせない。"""
     raci_example = ', "raci": null' if raci_block else ""
-    raci_note = ("\n- 差し戻しコメントが担当・承認・相談・報告に触れていれば、\"raci\" でもそれを最優先にする。"
-                 if raci_block else "")
     today = now.astimezone(JST)
     route_lines = department_lines()
     blocks = []
@@ -796,6 +805,8 @@ def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: dat
         lines = [f"### C{it.cid}（今の部局: {', '.join(it.tags)} = {tags_label(it.tags)}）",
                  f"タイトル: {it.title}",
                  f"期限: {it.deadline or 'なし'}／担当: {it.assignee_name or 'なし'}"]
+        if raci_block and it.raci_line:
+            lines.append(f"今の RACI の案: {it.raci_line}")
         for label, value in (("目的", it.purpose), ("成果物", it.deliverable), ("完了条件", it.completion_criteria),
                              ("不明点", it.open_questions), ("説明", it.description)):
             if value:
@@ -825,7 +836,7 @@ def build_revision_prompt(items: list[ReturnItem], routes: list[Route], now: dat
 - title: 「〇〇を△△する」の形。120 文字以内、改行なし。
 - assignee: 担当者の呼び名 1 人か null。deadline: YYYY-MM-DD か null(年が無ければ、今日以降で最も近いその日付。今日の日付は上の「現在」)。
 - description / purpose / deliverable / completion_criteria / open_questions: 簡潔に(不明なら空文字)。
-- note: どう直したかを 1 文で。{raci_note}
+- note: どう直したかを 1 文で。
 {raci_block}
 【守ること】
 - 電話番号・住所・口座番号・パスワード・学籍番号・メールアドレスは書かない。

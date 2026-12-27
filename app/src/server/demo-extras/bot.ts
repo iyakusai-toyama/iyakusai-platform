@@ -705,6 +705,8 @@ export class DemoBotHost {
     this.addCandidate(c[1]!, start - 6 * HOUR, {
       raci: {
         responsible: null,
+        // 副担当（R補）は、差し戻しか原文で名前の挙がった人だけ（2026-12-28）
+        helpers: [person(1, 'H', ['comment'], ['差し戻しで指定'], '会場課｜主担当 1・副担当 2')],
         accountable: [person(0, 'A', ['post', 'talk', 'raci'], ['内務部長', '根拠で発言（#内務部 09/24 19:20）', 'この部局のタスクで承認 3'], '役員会・内務部｜主担当 3・副担当 1・期限超過 1')],
         consulted: [person(3, 'C', ['task', 'dept'], ['似たタスク #4「テントの借用を申し込む」の主担当'], '内務部｜主担当 1・副担当 0')],
         informed: [],
@@ -993,8 +995,8 @@ function demoRaciKept(raci: CandidateRaci, choice: unknown): string[] {
   const skip = keys((choice as { skip?: unknown }).skip);
   const pick = keys((choice as { pick?: unknown }).pick);
   const out: string[] = [];
-  for (const [role, word] of [['responsible', '主担当'], ['accountable', '承認'], ['consulted', '相談'], ['informed', '報告']] as const) {
-    const own = role === 'responsible' ? (raci.responsible ? [raci.responsible] : []) : raci[role];
+  for (const [role, word] of [['responsible', '主担当'], ['helpers', '副担当'], ['accountable', '承認'], ['consulted', '相談'], ['informed', '報告']] as const) {
+    const own = role === 'responsible' ? (raci.responsible ? [raci.responsible] : []) : (raci[role] ?? []);
     const names = [...own.filter((e) => !skip.has(e.key)), ...(raci.alternatives?.[role] ?? []).filter((e) => pick.has(e.key))].map((e) => e.name);
     if (names.length > 0) out.push(`${word} ${names.join('・')}`);
   }

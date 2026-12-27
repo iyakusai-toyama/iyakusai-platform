@@ -475,8 +475,15 @@ class TaskScreening(commands.Cog):
         _outcome(itx, command, result, code)
         await self._reply(itx, text)
 
+    def _place_roster(self, roster: list) -> None:
+        """差し戻しに添えられた名簿を置く(2026-12-28)。置けなくても差し戻しは進める(前の名簿で直す)。"""
+        try:
+            write_roster(roster_path(self.store.path), roster, datetime.now(timezone.utc))
+        except Exception as error:  # noqa: BLE001
+            log.warning("差し戻しの名簿を置けませんでした: %s", type(error).__name__)
+
     async def submit_return(self, itx: discord.Interaction, cid: int, comment: str,
-                            message: discord.Message | None):
+                            message: discord.Message | None, roster: list | None = None):
         comment = _clip(comment.replace("\r", ""), COMMENT_MAX)
         try:
             access, c = await self._authorize(itx, cid)
@@ -519,6 +526,8 @@ class TaskScreening(commands.Cog):
         await self._edit(message or itx.message,
                          f"↩ <@{user}> が差し戻し: {_esc(_clip(comment, 600))}\n"
                          f"→ {closed}修正版をこのチャンネルに出し直します（数分後）")
+        if roster:
+            await self._store(self._place_roster, roster)
         await self._trigger(cid, "return")
         where = "このチャンネル" if self.post else "タスク候補の一覧"
         await self._reply(itx, f"↩ 差し戻しました。{closed}数分後に、コメントを反映した修正版を{where}に出します。")
@@ -575,21 +584,24 @@ class TaskScreening(commands.Cog):
         except discord.HTTPException:
             log.warning("候補の投稿を更新できませんでした")
 
-    async def _raci_for(self, channel, c: CandidateRow, choice) -> tuple[int | None, dict, list[str]]:
-        """アプリの［起票する］で選ばれた RACI の案(2026-12-19)。(主担当, {役: 組}, 入れた名前)。
+    async def _raci_for(self, channel, c: CandidateRow, choice) -> tuple[int | None, list[int], dict, list[str]]:
+        """アプリの［起票する］で選ばれた RACI の案(2026-12-19)。(主担当, 副担当, {役: 組}, 入れた名前)。
+
+        戻り値の主担当は、実際にタスクに入る人(原文・差し戻しで決まった担当か、案の主担当)。
 
         入れるのは、画面で案を見た人が外さなかったものだけ。choice が無い(Discord のボタン・古いアプリ)ときは
         何も入れない。サーバーにいない人は入れない(主担当と同じ規則)。
         """
+        lead = await self._assignee(channel, c.assignee_id)
         if not isinstance(choice, dict):
-            return None, {}, []
+            return lead, [], {}, []
         suggestion = await self._store(self.store.raci_of, c.id)
-        assignee, raci, _ = raci_chosen(suggestion, choice.get("skip"), choice.get("pick"))
+        assignee, helpers, raci, _ = raci_chosen(suggestion, choice.get("skip"), choice.get("pick"))
         names: dict[str, str] = {}
         names_left = ""
         listed = suggestion if isinstance(suggestion, dict) else {}
         others = listed.get("alt") if isinstance(listed.get("alt"), dict) else {}   # ほかの候補(2026-12-27)
-        for role in ("R", "A", "C", "I"):
+        for role in ("R", "H", "A", "C", "I"):
             items = listed.get(role)
             for item in [*([items] if isinstance(items, dict) else items or []), *(others.get(role) or [])]:
                 if isinstance(item, dict):
@@ -602,8 +614,21 @@ class TaskScreening(commands.Cog):
                 names_left = names.get(f"user:discord-{guessed}", "")
         else:
             assignee = None
-        kept: dict[str, list] = {}
+        # 副担当(2026-12-28)。主担当のいるタスクにだけ付く(task_domain.check_assignees)
+        lead = lead if lead is not None else assignee
+        helping: list[int] = []
         left_out: list[str] = []
+        alone: list[str] = []
+        for uid in helpers:
+            if uid == lead:
+                continue
+            if await self._assignee(channel, uid) is None:
+                left_out.append(names.get(f"user:discord-{uid}", ""))
+            elif lead is None:
+                alone.append(names.get(f"user:discord-{uid}", ""))
+            else:
+                helping.append(uid)
+        kept: dict[str, list] = {}
         for field, entries in raci.items():
             for kind, ref in entries:
                 if kind == "user" and await self._assignee(channel, ref) is None:
@@ -613,6 +638,8 @@ class TaskScreening(commands.Cog):
         shown = []
         if assignee is not None:
             shown.append(f"主担当 {names.get(f'user:discord-{assignee}', '')}")
+        if helping:
+            shown.append(f"副担当 {'・'.join(names.get(f'user:discord-{uid}', '') for uid in helping)}")
         for field, word in (("accountable", "承認"), ("consulted", "相談"), ("informed", "報告")):
             if kept.get(field):
                 who = "・".join(names.get(f"{kind}:{'discord-' + str(ref) if kind == 'user' else ref}", "")
@@ -622,28 +649,27 @@ class TaskScreening(commands.Cog):
         missing = [n for n in ([names_left] if names_left else []) + left_out if n]
         if missing:
             shown.append(f"サーバーにいないため入れなかった {'・'.join(missing)}")
-        return assignee, kept, shown
+        if any(alone):
+            shown.append(f"主担当がいないため入れなかった副担当 {'・'.join(n for n in alone if n)}")
+        return lead, helping, kept, shown
 
     async def _approve(self, itx, access, c: CandidateRow) -> str:
         user = access.actor.user_id
         # 案を読む・人を確かめる(Discord に問い合わせる)のは、起票中に変える前に済ませる(途中で止まっても
         # 候補が「起票中」のまま残らないように)
         try:
-            guessed, raci, shown = await self._raci_for(access.channel, c, getattr(itx, "raci_choice", None))
+            assignee, helpers, raci, shown = await self._raci_for(access.channel, c, getattr(itx, "raci_choice", None))
         except Exception as error:  # noqa: BLE001  案を読めなくても起票は今までどおり進める
             log.warning("候補 %d の RACI の案を読めませんでした: %s", c.id, type(error).__name__)
-            guessed, raci, shown = None, {}, []
+            assignee, helpers, raci, shown = await self._assignee(access.channel, c.assignee_id), [], {}, []
         if not await self._store(self.store.transition, c.id, "posted", "creating", decided_by=user):
             return self._already(await self._store(self.store.get, c.id))
-        assignee = await self._assignee(access.channel, c.assignee_id)
-        if assignee is None and guessed is not None:
-            assignee = guessed
         try:
             result = await self._task(
                 self.tasks.create, Actor(user_id=user, operation_id=f"scr-ok-{c.id:08d}", source="discord"),
                 access.scope, title=c.title, description=c.description, assignee_id=assignee,
                 deadline=c.deadline, requirements=c.requirements, tags=c.tag_list,
-                **({"raci": raci} if raci else {}))
+                **({"helpers": helpers} if helpers else {}), **({"raci": raci} if raci else {}))
         except BaseException:
             await self._store(self.store.transition, c.id, "creating", "posted", decided_by=None)
             raise

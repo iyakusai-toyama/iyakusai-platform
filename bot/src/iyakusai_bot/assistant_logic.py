@@ -284,11 +284,11 @@ def _roster(roster_raw, *, raci_history: bool = False) -> list[dict]:
 
 
 def screening_roster_input(value) -> list[dict]:
-    """［今すぐ抽出する］に添える、タスク候補の RACI の案の名簿(2026-12-19)。形は起票支援の名簿＋raciHistory・posts。"""
+    """［今すぐ抽出する］と差し戻しに添える、タスク候補の RACI の案の名簿(2026-12-19・差し戻しは 12-28)。形は起票支援の名簿＋raciHistory・posts。"""
     return _roster(value, raci_history=True)
 
 
-_RACI_KEY_RE = re.compile(r"[RACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})\Z")
+_RACI_KEY_RE = re.compile(r"[RHACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})\Z")   # H は副担当(2026-12-28)
 SCREENING_RACI_SKIP_MAX = 20
 
 

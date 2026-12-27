@@ -432,11 +432,12 @@ interface CandidateRaciEntry {
   id: string;                    // タスクの利用者（discord-…）か部局のキー
   name: string;
   facts: string | null;          // 人のとき、案を作った時点の事実（所属・主担当・副担当・期限超過）
-  basis: ('post' | 'named' | 'talk' | 'task' | 'history' | 'raci' | 'dept' | 'active' | 'scope')[];
+  basis: ('comment' | 'post' | 'named' | 'talk' | 'task' | 'history' | 'raci' | 'dept' | 'active' | 'scope')[];
   details?: string[];            // 根拠の中身（2026-12-27・コードが確かめた事実の短い文。3 つまで）
 }
 interface CandidateRaci {
   responsible: CandidateRaciEntry | null;   // R（主担当になる）
+  helpers?: CandidateRaciEntry[];           // 副担当（R補・5 人まで・2026-12-28・§12-8）
   accountable: CandidateRaciEntry[];        // A（1 つまで）
   consulted: CandidateRaciEntry[];          // C（3 つまで）
   informed: CandidateRaciEntry[];           // I（5 つまで）
@@ -445,7 +446,9 @@ interface CandidateRaci {
     accountable: CandidateRaciEntry[];      // 2 つまで
     consulted: CandidateRaciEntry[];        // 3 つまで
     informed: CandidateRaciEntry[];         // 3 つまで
+    helpers?: CandidateRaciEntry[];         // 3 人まで（2026-12-28）
   };
+  missed?: { role: 'R' | 'H' | 'A' | 'C' | 'I'; name: string; why: 'many' | 'none' }[];   // 当てはめられなかった差し戻しの指定（2026-12-28）
 }
 ```
 
@@ -497,3 +500,32 @@ interface CandidateRaci {
 - **確かめ方と結果（本番の写しを手元で・2026-12-27）。** 主担当が原文の名指しか人の操作で決まったタスク 28 件から名前を伏せ、主担当の案が実際の人と一致した数を比べた：第 1 版 4 件、第 2 版 15 件（ほかの候補まで含めて 21 件）、いつも一番多い人を答えた場合 9 件。各版 1 回ずつの測定。承認・相談・報告は、本番の値のほとんどが AI の一括の割り振りで正解に使えないため、当たっているかは測っていない（人が起票のときに直した記録が溜まれば測れる）。
 - AI が決めたこと（委員長の決定ではない）：ほかの候補の数（主担当 2・承認 2・相談 3・報告 3）、根拠の中身を 3 つまで出すこと、相談・報告で案と「ほかの候補」を分ける基準、差し戻しの修正版への引き継ぎ方。
 - 試験：`bot/tests/test_screening_raci.py`（役職・似たタスク・ほかの候補・引き継ぎ・入れ替え）、`bot/reference-tests/test_screening_raci_cog.py` の `RaciOnScreening`（抽出と差し戻しの修正を通す）、`bot/tests/test_assistant_gateway.py`、`app/tests/api/assistant-taskdraft.test.ts`（役職）、`app/tests/e2e/bot.spec.ts`（入れ替え・スマホの幅）。
+
+### 12-8. 差し戻しで役を直す・副担当（2026-12-28）
+
+委員長「RACI関係での差戻がほとんど機能していないような気がします」。第 2 版までは、コメントに「主担当は◯◯さんで副担当は△△さんで」と書いても次のとおり効かなかった。
+
+1. 候補に副担当の欄が無く、説明文に書かれるだけだった（「R補として◯◯も」で主担当が入れ替わった例もある）。
+2. 差し戻しは抽出の何時間もあとに押されるため、名簿（6 時間）が切れ、RACI の書き方が AI に渡らなかった。
+3. 名簿があっても、コメントで名前が挙がったことを根拠に数えず、所属などの裏付けの無い人は捨てていた。
+4. 元の案を AI に見せていないので、「◯◯も」「◯◯の代わりに」を読み取れなかった。
+
+直したこと：
+
+- **役 H（副担当・R補）。** 鍵は `H:user:discord-…`。原文に副担当として名前のある人か、差し戻しで挙がった人だけで、推測では入れない。起票でタスクの副担当（`helpers`）に入る。主担当のいないタスクには付けられないので（タスクの決まり）、そのときは入れずに答えの文に書き、画面でも［起票する］の前に知らせる。
+- **根拠の印 `comment`（差し戻しで指定）。** コメントに名前（姓・名・呼び名）・役職・部局のある相手は、ほかの裏付けが無くても受ける。「自分」「私」は差し戻した人。確かめるのはコードで、AI が書いただけの相手（コメントに無い人）は受けない。
+- **直すのはコメントが触れた役だけ。** AI は `raci.touched` に触れた役を並べ、その役に残る相手を全部書く。触れていない役は、コードが元の案のまま残す。コメントで役の決まった人は、触れていない役からは外す（同じ人は 1 つの役）。元の案が無いか、部局が替わって使えないときだけ、触れていない役も作り直す。
+- **主担当の読み違いを戻す。** 副担当・承認などに入れた人を、`touched` に R が無いまま主担当にもした答えは、主担当を元に戻す。
+- **当てはめられなかった指定を黙って捨てない。** 同じ姓の委員が 2 人以上いるときは決めずに全員を「ほかの候補」に置き、`missed`（`why: many`）に残す。コメントに部局の名前があって 1 人に決まるときは入れる。当てはまる委員がいないときは `why: none`。画面はどちらも文で出す。
+- **名簿。** 差し戻しに添えられた名簿 → 前の抽出の名簿（60 日まで。古くなる持ち件数は使わない）→ Discord の呼び名の表（コメントで挙がった人だけ）の順に使う。サーバーにいるかは今までどおり起票のときに確かめる。
+
+受け渡し：
+
+- 能力の写しに `screeningRaciReturn: true`。連携口はこれがある Bot のときだけ、案に `helpers`・`alternatives.helpers`・`missed` を付け、一覧に `screening.acceptsReturnRoster: true` を出し、`POST /assistant/candidates/<id>/return` で `roster`（§12-1 と同じ形）を受ける。ほかの操作に付けると 400。
+- アプリは `acceptsReturnRoster` のとき、`return` の body に `withRoster`（と `withPosts`）を付け、アプリのサーバーが名簿を作って渡す。名簿を作れないときは名簿なしで差し戻す。
+- 候補の行に `assigneeKnown: boolean`（担当候補の名前から委員を 1 人に決められたか）。false のとき、起票しても主担当は未割当。
+- 版の混在：Bot を先に出す。前のアプリは `helpers`・`missed` を読み捨てるので、副担当は画面に出ないまま［起票する］で入る（差し戻しで人が指定したもの。答えの文には「副担当 ◯◯」と出る）。前の Bot に新しいアプリを合わせても、名簿を付けず今までどおり動く。台帳の形は `v: 2` のまま `H`・`missed` が増えただけなので、Bot を前の版に戻しても読める（副担当は入らない）。
+
+AI が決めたこと（委員長の決定ではない）：副担当の上限（案 5・ほかの候補 3）、前の抽出の名簿を使う期間（60 日）、区切りの無い氏名は頭の 2 文字を姓とみなすこと、当てはめられなかったときに元の案を残すこと。
+
+試験：`bot/tests/test_screening_raci.py`（`HelperTests`・`ReviseTests`・`ReturnRosterTests`）、`bot/reference-tests/test_screening_raci_cog.py`（翌日の差し戻し・名簿の無い差し戻し・副担当の起票）、`bot/tests/test_assistant_gateway.py`、`app/tests/api/assistant.test.ts`・`assistant-taskdraft.test.ts`、`app/tests/e2e/bot.spec.ts`。

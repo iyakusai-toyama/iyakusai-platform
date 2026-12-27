@@ -9,6 +9,7 @@ import {
   type CandidateAction,
   type CandidateRaci,
   type CandidateRaciEntry,
+  type CandidateRaciMissed,
   CANDIDATE_RACI_BASIS_WORDS,
 } from '../../../shared/assistant';
 import { RACI_LABELS, RACI_LETTERS, RACI_ROLES } from '../../../shared/tasks';
@@ -63,10 +64,7 @@ function RaciRows({ rows, on, disabled, onToggle }: { rows: RaciRow[]; on: reado
             <input type="checkbox" checked={on.includes(entry.key)} disabled={disabled} onChange={(e) => onToggle(entry.key, e.target.checked)} data-raci-key={entry.key} />
             <span className="bot-raci-role">{role}</span>
             <strong>{entry.name}</strong>
-            <span className="row-sub">
-              {basisText(entry)}
-              {entry.facts ? `｜${entry.facts}` : ''}
-            </span>
+            <span className="row-sub">{[basisText(entry), entry.facts].filter(Boolean).join('｜')}</span>
           </label>
         </li>
       ))}
@@ -89,11 +87,22 @@ type CandidateView = 'unfiled' | 'open' | 'recent';
 type RaciRow = { role: string; entry: CandidateRaciEntry };
 const raciRole = (role: (typeof RACI_ROLES)[number]) => `${RACI_LABELS[role]}（${RACI_LETTERS[role]}）`;
 const RACI_RESPONSIBLE = '主担当（R）';
+const RACI_HELPER = '副担当（R補）';
+const RACI_MISSED_ROLES: Record<CandidateRaciMissed['role'], string> = { R: '主担当', H: '副担当', A: '承認', C: '相談', I: '報告' };
 
-/** The RACI suggestion's rows in the order of the chart: R, then A, C, I (2026-12-19). */
+/** What a return asked for and could not be settled on one member (2026-12-28), and what to do about it. */
+function missedText({ role, name, why }: CandidateRaciMissed): string {
+  const word = RACI_MISSED_ROLES[role];
+  if (why === 'many') return `${word}：「${name}」に当てはまる委員が複数います。下の「ほかの候補」から選んでください。`;
+  if (name) return `${word}：「${name}」に当てはまる委員が見つかりませんでした。必要なら、起票したあとにタスクで設定してください。`;
+  return `${word}：差し戻しのコメントに合う人や部局を決められなかったため、元の案のままです。`;
+}
+
+/** The RACI suggestion's rows in the order of the chart: R and 副担当, then A, C, I (2026-12-19). */
 function raciRows(raci: CandidateRaci): RaciRow[] {
   return [
     ...(raci.responsible ? [{ role: RACI_RESPONSIBLE, entry: raci.responsible }] : []),
+    ...(raci.helpers ?? []).map((entry) => ({ role: RACI_HELPER, entry })),
     ...RACI_ROLES.flatMap((role) => raci[role].map((entry) => ({ role: raciRole(role), entry }))),
   ];
 }
@@ -104,6 +113,7 @@ function raciOthers(raci: CandidateRaci): RaciRow[] {
   if (others === undefined) return [];
   return [
     ...others.responsible.map((entry) => ({ role: RACI_RESPONSIBLE, entry })),
+    ...(others.helpers ?? []).map((entry) => ({ role: RACI_HELPER, entry })),
     ...RACI_ROLES.flatMap((role) => others[role].map((entry) => ({ role: raciRole(role), entry }))),
   ];
 }
@@ -219,7 +229,9 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
 
   async function act(candidate: AssistantCandidate, action: CandidateAction, text?: string) {
     // 起票する with a RACI suggestion sends what was changed; the Bot puts what is ticked into the task (2026-12-19).
-    const body = text !== undefined ? { comment: text } : action === 'ok' && candidate.raci ? { raci: raciChoice(candidate.id, candidate.raci) } : {};
+    // A return carries the roster when the Bot takes it, so the people its comment names go into the suggestion (2026-12-28).
+    const withRoster = screening?.acceptsReturnRoster === true ? { withRoster: true, ...(screening.acceptsPosts === true ? { withPosts: true } : {}) } : {};
+    const body = text !== undefined ? { comment: text, ...withRoster } : action === 'ok' && candidate.raci ? { raci: raciChoice(candidate.id, candidate.raci) } : {};
     const slot = `${candidate.id}:${action}`;
     const clientOperationId = operationFor(operations.current, slot, JSON.stringify({ slot, ...body }));
     setBusy((b) => ({ ...b, [candidate.id]: true }));
@@ -304,6 +316,11 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
         <ul className="bot-candidate-list">
           {candidates.map((c) => {
             const words = stateWords(c);
+            // The 主担当 named in the sources or in a return is settled: it is not one of the ticks (2026-12-28).
+            const leadUnknown = c.assigneeName !== null && c.assigneeKnown === false && c.actions.includes('ok');
+            const on = c.raci ? (raciOn[c.id] ?? raciDefaults(c.raci)) : [];
+            const helperAlone = on.some((key) => key.startsWith('H:')) && !on.some((key) => key.startsWith('R:')) && (c.assigneeName === null || leadUnknown);
+            const missed = (c.raci?.missed ?? []).filter((m) => !(leadUnknown && m.role === 'R'));
             return (
               <li key={c.id} className="bot-candidate" data-testid="candidate" data-id={c.id}>
                 <h3>{c.title}</h3>
@@ -320,18 +337,38 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                     ))}
                   </ul>
                 )}
+                {leadUnknown && <p className="hint">「{c.assigneeName}」に当てはまる委員を 1 人に決められないため、起票しても主担当は未割当です。起票したあとにタスクで設定してください。</p>}
                 {c.description && <p className="bot-description">{c.description}</p>}
                 {c.raci && c.actions.includes('ok') && (
                   <fieldset className="bot-raci" data-testid="candidate-raci">
                     <legend>RACI の案（AI の推測）</legend>
                     <p className="hint">［起票する］で、チェックしたものがタスクに入ります。承認・相談・報告に入った人には Bot から Discord の DM が届きます。</p>
-                    <RaciRows rows={raciRows(c.raci)} on={raciOn[c.id] ?? raciDefaults(c.raci)} disabled={!!busy[c.id]} onToggle={(key, on) => toggleRaci(c.id, c.raci!, key, on)} />
+                    {missed.length > 0 && (
+                      <ul className="bot-raci-missed" data-testid="candidate-raci-missed">
+                        {missed.map((m, i) => (
+                          <li key={i}>{missedText(m)}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {c.assigneeName !== null && !leadUnknown && (
+                      <p className="bot-raci-lead">
+                        <span className="bot-raci-role">{RACI_RESPONSIBLE}</span>
+                        <strong>{c.assigneeName}</strong>
+                        <span className="row-sub">根拠の原文か差し戻しで決まった担当</span>
+                      </p>
+                    )}
+                    <RaciRows rows={raciRows(c.raci)} on={on} disabled={!!busy[c.id]} onToggle={(key, ticked) => toggleRaci(c.id, c.raci!, key, ticked)} />
                     {raciOthers(c.raci).length > 0 && (
-                      <details className="bot-raci-others" data-testid="candidate-raci-others">
+                      <details className="bot-raci-others" data-testid="candidate-raci-others" open={missed.some((m) => m.why === 'many')}>
                         <summary>ほかの候補（{raciOthers(c.raci).length}件）</summary>
                         <p className="hint">入れたい人にチェックを入れます。主担当と承認は 1 人だけなので、選ぶと上の案と入れ替わります。</p>
-                        <RaciRows rows={raciOthers(c.raci)} on={raciOn[c.id] ?? raciDefaults(c.raci)} disabled={!!busy[c.id]} onToggle={(key, on) => toggleRaci(c.id, c.raci!, key, on)} />
+                        <RaciRows rows={raciOthers(c.raci)} on={on} disabled={!!busy[c.id]} onToggle={(key, ticked) => toggleRaci(c.id, c.raci!, key, ticked)} />
                       </details>
+                    )}
+                    {helperAlone && (
+                      <p className="hint" role="status">
+                        副担当は、主担当がいるときだけタスクに入ります。主担当も選んでください。
+                      </p>
                     )}
                   </fieldset>
                 )}
@@ -358,7 +395,12 @@ export function CandidatesView({ meta, onChanged }: { meta: AssistantMeta; /** A
                 {returning === c.id ? (
                   <div className="bot-return" role="group" aria-label="差し戻しのコメント">
                     <label htmlFor={`return-${c.id}`}>差し戻しの理由（必須・{ASSISTANT_LIMITS.returnCommentMax}字まで）</label>
-                    <textarea id={`return-${c.id}`} rows={3} maxLength={ASSISTANT_LIMITS.returnCommentMax} value={comment} onChange={(e) => setComment(e.target.value)} />
+                    <textarea id={`return-${c.id}`} rows={3} maxLength={ASSISTANT_LIMITS.returnCommentMax} value={comment} onChange={(e) => setComment(e.target.value)} {...(screening?.acceptsReturnRoster === true ? { 'aria-describedby': `return-hint-${c.id}` } : {})} />
+                    {screening?.acceptsReturnRoster === true && (
+                      <p className="hint" id={`return-hint-${c.id}`}>
+                        担当や RACI も直せます。例：主担当は◯◯さん、副担当は△△さん、承認は会計課長、報告に広報課を追加。書かなかった役は元の案のままです。
+                      </p>
+                    )}
                     {returnMessage && (
                       <p className="status error" role="alert">
                         {returnMessage}
