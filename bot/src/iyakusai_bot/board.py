@@ -168,11 +168,12 @@ def read_mail(mail_dir: Path, cursor: dict[str, str], now: datetime) -> list[Mes
                 if _looks_auth(f"{subject}\n{body}"):
                     continue
                 body = _QUOTE_MARK.sub("", body).strip() if _FORWARDED.match(subject) else _mail_body(body)
+                body = re.sub(r"\n{3,}", "\n\n", _sanitize_body(body))
                 files = rec.get("attachments") or []
                 out[mid] = Message(
                     ref="", kind="mail", source="委員会メール", trusted=False, ts=ts,
                     author=_ADDR.sub(" ", sender).strip().strip('"') or "(差出人不明)",
-                    text=f"件名: {_sanitize_body(subject)}\n{_clip(re.sub(r'\n{3,}', '\n\n', _sanitize_body(body)), TEXT_CHARS)}"
+                    text=f"件名: {_sanitize_body(subject)}\n{_clip(body, TEXT_CHARS)}"
                          + (f"\n(添付 {len(files)} 件)" if files else ""),
                     link="", file_key="mail")
     return sorted(out.values(), key=lambda m: m.ts)
