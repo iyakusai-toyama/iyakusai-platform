@@ -237,7 +237,7 @@ class IyakusaiBot(commands.Bot):
         await self.add_cog(KibanSyncCog(self, sync, settings.interval_sec))
         log.info("基盤システムの写しを有効化 (タスク=%s, アプリ=%s, 間隔=%d秒)",
                  "あり" if list_tasks else "なし", "/".join(settings.sources) or "なし", settings.interval_sec)
-        # 統合アプリの「掲示板 › News」の記事を書く(2026-12-28)。同じ口の鍵を使う。設定は足さない(止めるのはアプリの画面)
+        # 統合アプリの「事務 › News」の記事を書く(2026-12-28)。同じ口の鍵を使う。設定は足さない(止めるのはアプリの画面)
         if settings.app_url and key is not None:
             from .news_cog import NewsWriterCog
             await self.add_cog(NewsWriterCog(self, settings, key))

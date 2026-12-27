@@ -3,15 +3,18 @@ import { initialValues, type FillValues } from '../../src/client/components/prin
 import { EMPTY_ROW, maxRows, reportsLeft, reportsProblem, undoRows, withReports, withRows } from '../../src/client/components/print/fillRows.js';
 import { choose, chosenOf, inputOf, newUse, peopleOf, placeOf, typedOf } from '../../src/client/components/pass/passForm.js';
 import { parseFill } from '../../src/server/print-forms/fill.js';
-import { parsePassRoute, passHref, passUseProblem, shiftMonth, type PassUse } from '../../src/shared/pass-uses.js';
+import { parsePassRoute, passHref, passRouteOfForm, passUseProblem, shiftMonth, type PassUse } from '../../src/shared/pass-uses.js';
 
 // 白パス (2026-12-28, docs/pass-uses.md): the addresses, the user of a report, and the reports set on the form.
 
 describe('the addresses', () => {
   it('say the month and whether its report is being made; anything else is this month', () => {
-    for (const hash of ['#/pass', '#/pass/2026-12', '#/pass/2026-12/report']) expect(passHref(parsePassRoute(hash.split('/').slice(2)))).toBe(hash);
-    expect(parsePassRoute(['2026-13', 'report'])).toEqual({ month: null, report: false });
-    expect(parsePassRoute(['report'])).toEqual({ month: null, report: false });
+    for (const hash of ['#/pass', '#/pass/2026-12', '#/pass/2026-12/report', '#/pass/application']) expect(passHref(parsePassRoute(hash.split('/').slice(2)))).toBe(hash);
+    expect(parsePassRoute(['2026-13', 'report'])).toEqual({ month: null, form: null });
+    expect(parsePassRoute(['report'])).toEqual({ month: null, form: null });
+    // Where 印刷 had the two forms: the application opens itself, the report opens the screen its month is chosen on.
+    expect(passHref(passRouteOfForm('white-pass'))).toBe('#/pass/application');
+    expect(passHref(passRouteOfForm('white-pass-report'))).toBe('#/pass');
     expect([shiftMonth('2026-12', 1), shiftMonth('2027-01', -1)]).toEqual(['2027-01', '2026-12']);
   });
 });

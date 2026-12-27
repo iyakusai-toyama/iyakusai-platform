@@ -4,7 +4,7 @@ import { BULLETIN_LIMITS } from '../../shared/bulletin.js';
 import type { BoardCandidates, BoardSearchAnswer, BoardSearchOrder } from '../bulletin/candidates.js';
 import type { BotRequestVerifier } from './bot-datasource.js';
 
-// 掲示板の候補 (2026-12-28, ../../../../docs/contracts/bot-datasource.md §9): the Bot asks whether a member wants the
+// お知らせの候補 (2026-12-28, ../../../../docs/contracts/bot-datasource.md §9): the Bot asks whether a member wants the
 // committee's records searched for what the members should be told, and hands in the drafts it made. Signed like the data
 // source (same key and client), a route of its own. What it hands in is cut to what a notice may hold
 // (bulletin/candidates.ts) and waits for a member; nothing is put on the board here.

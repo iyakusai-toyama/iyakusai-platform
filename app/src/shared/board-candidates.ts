@@ -1,4 +1,4 @@
-// 掲示板の候補 (2026-12-28, ../../docs/bulletin.md): what the Bot found in the committee's Discord and mail that the members
+// お知らせの候補 (2026-12-28, ../../docs/bulletin.md): what the Bot found in the committee's Discord and mail that the members
 // should be told, as a draft of a notice. Someone presses 今すぐ抽出する, the Bot reads what came in since the last time and
 // hands the drafts in; a member corrects one and puts it on the board, or marks it as not needed. Nothing goes on the
 // board by itself. Shared by the server and the screen.

@@ -239,9 +239,9 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 
 実装：`app/src/server/datasource/bot-watch.ts`（口）、`app/src/server/ops/watch.ts`・`watch-checks.ts`・`watch-store.ts`（項目・知らせ・保存）、`bot/src/iyakusai_bot/kiban.py`（`fetch_watch`・`KibanSync.watch`）・`kiban_cog.py`（投稿）・`ai_health.py`（AI の健康）。
 
-## 8. 掲示板 › News `POST /v1/bot/news`（2026-12-28）
+## 8. 事務 › News `POST /v1/bot/news`（2026-12-28）
 
-統合アプリの「掲示板 › News」（[app/docs/news.md](../../app/docs/news.md)）のための口です。Bot が「まだ記事にしていない変更」を受け取り、委員向けの記事を書いて同じ口で返します。アプリは検査に通った記事をそのまま載せます。
+統合アプリの「事務 › News」（[app/docs/news.md](../../app/docs/news.md)）のための口です。Bot が「まだ記事にしていない変更」を受け取り、委員向けの記事を書いて同じ口で返します。アプリは検査に通った記事をそのまま載せます。
 
 ### 経路と認証
 

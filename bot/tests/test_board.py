@@ -183,7 +183,7 @@ class CogTests(unittest.TestCase):
         self.post("総会は来月です")
         item = {"title": "総会は来月です", "body": "本文", "refs": ["D1"], "reason": "r"}
         outcome, _ = self.run_once([json.dumps({"items": [item]}, ensure_ascii=False)])
-        self.assertEqual((outcome, self.records), ("done", [("board", "(掲示板の候補)")]))
+        self.assertEqual((outcome, self.records), ("done", [("board", "(お知らせの候補)")]))
         got = self.answers[1]
         self.assertEqual((got["search"], got["messages"], got["backlog"], [x["title"] for x in got["items"]]), (1, 1, 0, ["総会は来月です"]))
         self.assertEqual(list(got["cursor"]), [CHANNEL])

@@ -13,7 +13,7 @@ import {
 import { BULLETIN_LISTS, bulletinPhase, BULLETIN_PHASE_LABELS } from '../../shared/bulletin.js';
 import type { BulletinStore } from './store.js';
 
-// 掲示板の候補 (2026-12-28, ../../../docs/bulletin.md), in the notice board's file (bulletin.sqlite3): the searches a member
+// お知らせの候補 (2026-12-28, ../../../docs/bulletin.md), in the notice board's file (bulletin.sqlite3): the searches a member
 // asked for, the drafts the Bot handed in, and how far it has read (the cursor, kept here so that what it could not hand
 // in is read again). The tables are added to the file as it is: an app from before them leaves them alone.
 

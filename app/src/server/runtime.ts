@@ -774,7 +774,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       status: appUpdate ? () => appUpdate.status() : null,
     });
   }
-  // 掲示板 › News (2026-12-28): in the notice board's file, about the changes of ログ › システムの更新. The Bot writes it; the
+  // 事務 › News (2026-12-28): in the notice board's file, about the changes of ログ › システムの更新. The Bot writes it; the
   // demo, without a Bot, starts with a few items and gives none of its synthetic changes out to write about.
   let news: NewsService | null = null;
   if (bulletin && updateLog) {
@@ -787,7 +787,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('掲示板の News の保存先を用意できないため、News だけを止めました。掲示板のお知らせは使えます。');
     }
   }
-  // 掲示板の候補 (2026-12-28): in the notice board's file. The Bot finds them when a member asks; the demo, without a Bot,
+  // お知らせの候補 (2026-12-28): in the notice board's file. The Bot finds them when a member asks; the demo, without a Bot,
   // starts with a few.
   let boardCandidates: BoardCandidates | null = null;
   if (bulletin) {
@@ -795,7 +795,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       boardCandidates = new BoardCandidates(bulletin, () => new Date().toISOString());
       if (config.auth.mode === 'demo') seedCandidatesDemo(boardCandidates, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
     } catch {
-      console.error('掲示板の候補の保存先を用意できないため、候補だけを止めました。掲示板のお知らせは使えます。');
+      console.error('お知らせの候補の保存先を用意できないため、候補だけを止めました。掲示板のお知らせは使えます。');
     }
   }
   // 設定 › Bot の AI（Claude）(2026-12-11): the folder the host's claude-token tool prepares (~/app/state/claude-token/,

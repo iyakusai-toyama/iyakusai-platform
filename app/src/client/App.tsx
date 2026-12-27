@@ -39,7 +39,7 @@ import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { SITE_HREF } from '../shared/site-editor';
 import { CLAIM_ID } from '../shared/books';
-import { parsePassRoute, passHref, type PassRoute } from '../shared/pass-uses';
+import { isPassForm, parsePassRoute, passHref, passRouteOfForm, type PassRoute } from '../shared/pass-uses';
 import { PRINT_FORM_ID } from '../shared/print-forms';
 import { claimHref } from '../shared/books-claims';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
@@ -123,7 +123,7 @@ export interface Route {
   /** 掲示板 (2026-11-11): an opened notice (`p=`) or the form (`new=1`). */
   boardPostId: string | null;
   boardNew: boolean;
-  /** 掲示板 › News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
+  /** News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
   boardNews: boolean;
   boardNewsId: string | null;
   /** お知らせの候補 (2026-12-28, `#/board/candidates`), and the draft the form is filled in from (`new=1&from=`). */
@@ -180,7 +180,7 @@ const EMPTY_ROUTE: Route = {
   booksClaimId: null,
   settingsSection: null,
   printFormId: null,
-  pass: { month: null, report: false },
+  pass: { month: null, form: null },
 };
 
 function parseFocus(value: string | null): TaskFocus | null {
@@ -201,6 +201,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'vault' || (parts[0] === 'settings' && parts[1] === 'vault')) return { ...EMPTY_ROUTE, view: 'vault' };
   // Webサイト has its own tab too; its first address under the settings (2026-11-23) opens the tab.
   if (parts[0] === 'site' || (parts[0] === 'settings' && parts[1] === 'site')) return { ...EMPTY_ROUTE, view: 'site' };
+  if (parts[0] === 'print' && parts[1] && isPassForm(parts[1])) return { ...EMPTY_ROUTE, view: 'pass', pass: passRouteOfForm(parts[1]) };
   if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print', printFormId: parts[1] && PRINT_FORM_ID.test(parts[1]) ? parts[1] : null };
   if (parts[0] === 'pass') return { ...EMPTY_ROUTE, view: 'pass', pass: parsePassRoute(parts.slice(1)) };
   if (parts[0] === 'settings') return { ...EMPTY_ROUTE, view: 'settings', settingsSection: parseSettingsSection(parts[1]) };
@@ -505,7 +506,7 @@ function AppScreens() {
   });
   const officeScreen: OfficeKey | null =
     route.view === 'board'
-      ? route.boardNews && office.news
+      ? route.boardNews
         ? 'news'
         : route.boardCandidates && office.candidates
           ? 'candidates'

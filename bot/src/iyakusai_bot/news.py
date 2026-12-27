@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""統合アプリの「掲示板 › News」の記事を書く(2026-12-28)。discord に依存しない(常駐は news_cog.py)。
+"""統合アプリの「事務 › News」の記事を書く(2026-12-28)。discord に依存しない(常駐は news_cog.py)。
 
 流れ: アプリに `POST /v1/bot/news` で「まだ書いていない変更」を聞く → 変更に入った PR の本文を GitHub
 (公開リポジトリ)から読む → AI に委員向けの短い記事を書かせる → 同じ口でアプリに渡す。
@@ -55,7 +55,7 @@ def _opener(settings: KibanSettings | None = None):
 def post_signed(settings: KibanSettings, key: bytes, path: str, payload: dict) -> dict | None:
     """署名を付けてアプリの口に JSON を送り、JSON の答えを返す。アプリが未対応(404)なら None。失敗は KibanFetchError。
 
-    News と掲示板の候補(board.py)が使う。答えの形は呼ぶ側が確かめる。
+    News とお知らせの候補(board.py)が使う。答えの形は呼ぶ側が確かめる。
     """
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     headers = {**signed_headers(key, body, path=path), "Content-Type": "application/json", "Accept": "application/json"}

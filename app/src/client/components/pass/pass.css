@@ -1,9 +1,14 @@
 /* 白パス (2026-12-28): the report of a use on the left, the month's reports on the right; one under the other when narrow. */
 .main.pass-main { width: 100%; max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
-.pass-columns { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); align-items: start; gap: 16px 28px; }
+.pass-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.pass-columns { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 16px 28px; }
+.pass-list { grid-column: 2; grid-row: 1 / span 2; }
+.pass-blank { grid-column: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.pass-blank .print-form { grid-template-columns: minmax(0, 1fr); }
+.pass-blank h3, .pass-blank .hint { margin: 0; }
 .pass-new { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .panel.pass-new h3, .pass-new .hint, .pass-new .status, .pass-list h3, .pass-list .hint, .pass-list .status { margin: 0; }
-.panel.pass-new h3, .pass-list h3 { font-size: 1.05rem; color: inherit; }
+.panel.pass-new h3, .pass-list h3, .pass-blank h3 { font-size: 1.05rem; color: inherit; }
 .pass-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .pass-form-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
 .pass-form-row > .field-error, .pass-form-row > .hint { flex: 1 1 100%; margin: 0; }
@@ -35,7 +40,8 @@
 .pass-row.is-editing { grid-template-columns: minmax(0, 1fr); padding: 12px; background: var(--surface-sunken); }
 
 @media (max-width: 900px) {
-  .pass-columns { grid-template-columns: minmax(0, 1fr); }
+  .pass-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .pass-list, .pass-blank { grid-column: 1; grid-row: auto; }
   .pass-row-actions button.small, .pass-months button { min-height: 44px; }
 }
 @media (max-width: 560px) {

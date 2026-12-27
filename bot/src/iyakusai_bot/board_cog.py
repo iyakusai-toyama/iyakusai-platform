@@ -51,7 +51,7 @@ class BoardCandidatesCog(commands.Cog):
         try:
             await self.search_once()
         except Exception:
-            log.error("掲示板の候補の抽出で想定外の例外(次回に再試行)", exc_info=True)
+            log.error("お知らせの候補の抽出で想定外の例外(次回に再試行)", exc_info=True)
 
     @loop.before_loop
     async def before_loop(self):
@@ -59,7 +59,7 @@ class BoardCandidatesCog(commands.Cog):
 
     def _warn(self, message: str) -> None:
         if message != self._warned:
-            log.warning("掲示板の候補: %s", message)
+            log.warning("お知らせの候補: %s", message)
             self._warned = message
 
     async def search_once(self) -> str:
@@ -88,14 +88,14 @@ class BoardCandidatesCog(commands.Cog):
         if taken.get("ok") is not True:
             self._warn(f"候補が受け取られませんでした({taken.get('problem') or '理由なし'})")
             return "refused"
-        log.info("掲示板の候補: 新着 %d 件 → 候補 %d 件(%s)", result["messages"], len(result["items"]), result["outcome"])
+        log.info("お知らせの候補: 新着 %d 件 → 候補 %d 件(%s)", result["messages"], len(result["items"]), result["outcome"])
         return result["outcome"]
 
     async def _answer(self, search: dict, limits: dict) -> dict:
         try:
             return await self._search(search, limits)
         except Exception as e:  # noqa: BLE001  答えないと、アプリは「抽出中」のまま待つ
-            log.error("掲示板の候補の抽出に失敗", exc_info=True)
+            log.error("お知らせの候補の抽出に失敗", exc_info=True)
             return B.answer(search, "failed", reason=f"Bot の中でエラーが起きました({type(e).__name__})。")
 
     async def _search(self, search: dict, limits: dict) -> dict:
@@ -140,7 +140,7 @@ class BoardCandidatesCog(commands.Cog):
         usage_log = getattr(documents, "usage_log", None)
         if usage_log is not None:
             try:        # 記帳は落ちてよい(/doc と同じ)
-                await asyncio.to_thread(usage_log.record, "board", "(掲示板の候補)", res)
+                await asyncio.to_thread(usage_log.record, "board", "(お知らせの候補)", res)
             except Exception as e:  # noqa: BLE001
                 log.warning("使用量の記帳に失敗(候補は渡す): %s", type(e).__name__)
         try:
@@ -150,8 +150,8 @@ class BoardCandidatesCog(commands.Cog):
 
     @loop.error
     async def loop_error(self, exc: Exception):
-        log.error("掲示板の候補のループが停止しました → 再起動します", exc_info=exc)
+        log.error("お知らせの候補のループが停止しました → 再起動します", exc_info=exc)
         try:
             self.loop.restart()
         except Exception:
-            log.error("掲示板の候補のループの再起動に失敗(Bot の再起動が必要)", exc_info=True)
+            log.error("お知らせの候補のループの再起動に失敗(Bot の再起動が必要)", exc_info=True)

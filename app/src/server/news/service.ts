@@ -3,7 +3,7 @@ import { NEWS_AREAS, NEWS_LIMITS, NEWS_LINKS, newsTextProblem, type NewsInput, t
 import type { UpdateLogItem, UpdateTarget } from '../../shared/update-log.js';
 import type { NewsReleaseRow, NewsRow, NewsStore } from './store.js';
 
-// 掲示板 › News (2026-12-28, ../../../docs/news.md): which changes in production the Bot is still to write about, and what
+// 事務 › News (2026-12-28, ../../../docs/news.md): which changes in production the Bot is still to write about, and what
 // becomes of its answer. The changes are those of ログ › システムの更新 (the button's runs and the record placed by hand); a
 // change that failed or was taken back gives nothing. The Bot is given one day's changes at a time, the oldest first.
 

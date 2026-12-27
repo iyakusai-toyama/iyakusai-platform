@@ -345,7 +345,7 @@ def parse_items(text: str, batch: list[Message], search: dict, limits: dict, kno
                          "excerpt": _clip(scrub(m.text), EXCERPT_CHARS), "url": m.link or None} for m in sources[:MAX_SOURCES]],
         })
     if len(out) < len(raw_items):
-        log.info("掲示板の候補: %d 件のうち %d 件を落とした(根拠・日付・重複)", len(raw_items), len(raw_items) - len(out))
+        log.info("お知らせの候補: %d 件のうち %d 件を落とした(根拠・日付・重複)", len(raw_items), len(raw_items) - len(out))
     return out
 
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { jstDate } from '../../../shared/calendar';
-import { monthLabel, PASS_APPLICATION_FORM, PASS_REPORT_FORM, passHref, shiftMonth, type PassRoute, type PassUse } from '../../../shared/pass-uses';
+import { isPassForm, monthLabel, PASS_APPLICATION_FORM, PASS_REPORT_FORM, passHref, shiftMonth, type PassRoute, type PassUse } from '../../../shared/pass-uses';
 import type { PrintFormMember } from '../../../shared/print-forms';
 import { ApiFailure, toFailure } from '../../api';
 import { UNDO_MS, type HeldEntry } from '../../heldForms';
@@ -9,8 +9,8 @@ import { HeldList } from '../HeldForms';
 import { LoadStatus } from '../LoadStatus';
 import { MailIcon } from '../MailIcons';
 import { loadMembers } from '../print/FillTable';
-import type { Typed } from '../print/FormFill';
-import { HELD_FORM_PREFIX, loadForms } from '../print/PrintForms';
+import { FormFill, type Typed } from '../print/FormFill';
+import { HELD_FORM_PREFIX, loadForms, PrintFormRows } from '../print/PrintForms';
 import { passApi } from './passApi';
 import { dayText, timesText } from './passForm';
 import { PassReport } from './PassReport';
@@ -20,7 +20,7 @@ import './pass.css';
 /**
  * 白パス (事務, 2026-12-28, docs/pass-uses.md): the members report each use of a 特別駐車券 here, and at the end of the month
  * anyone sets the month's reports on the university's form (PassReport.tsx), adds what is missing and prints it. The
- * form that applies for the passes is in 印刷.
+ * form that applies for the passes is filled in from the head of the screen; both forms are printed blank below.
  */
 
 interface PassViewProps {
@@ -32,13 +32,17 @@ interface PassViewProps {
 const NO_MEMBERS: PrintFormMember[] = [];
 
 export function PassView({ route, userName, onRoute }: PassViewProps) {
-  const report = route.report && route.month !== null;
+  const back = () => onRoute({ month: route.month, form: null });
   return (
-    <main className={report ? 'main print-main is-fill' : 'main pass-main'} aria-label="白パス">
-      <div className="pane-title">
-        <h2>白パス</h2>
-      </div>
-      {report ? <PassReport key={route.month} month={route.month!} userName={userName} onBack={() => onRoute({ month: route.month, report: false })} /> : <PassUses asked={route.month} onRoute={onRoute} />}
+    <main className={route.form ? 'main print-main is-fill' : 'main pass-main'} aria-label="白パス">
+      {route.form && (
+        <div className="pane-title">
+          <h2>白パス</h2>
+        </div>
+      )}
+      {route.form === 'application' && <FormFill formId={PASS_APPLICATION_FORM} from="白パス" userName={userName} onBack={back} />}
+      {route.form === 'report' && <PassReport key={route.month} month={route.month!} userName={userName} onBack={back} />}
+      {route.form === null && <PassUses asked={route.month} onRoute={onRoute} />}
     </main>
   );
 }
@@ -78,7 +82,7 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
   const show = (use: PassUse) => {
     const saved = use.date.slice(0, 7);
     if (saved === month) reload();
-    else onRoute({ month: saved, report: false });
+    else onRoute({ month: saved, form: null });
   };
   const closeEdit = (id: string) => {
     setEditing(null);
@@ -116,18 +120,28 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
 
   const resumeReport = (entry: HeldEntry) => {
     const first = (entry.values as Typed).values.rows.find((row) => row.date !== '');
-    onRoute({ month: first?.date.slice(0, 7) ?? month, report: true });
+    onRoute({ month: first?.date.slice(0, 7) ?? month, form: 'report' });
   };
   const resumeEdit = (entry: HeldEntry) => {
     const use = entry.context as PassUse;
     setEditing(use.id);
-    if (use.date.slice(0, 7) !== month) onRoute({ month: use.date.slice(0, 7), report: false });
+    if (use.date.slice(0, 7) !== month) onRoute({ month: use.date.slice(0, 7), form: null });
   };
 
   const form = (id: string) => forms.data?.forms.find((f) => f.id === id);
   const sheets = uses?.reduce((sum, use) => sum + use.count, 0) ?? 0;
+  const blank = forms.data?.forms.filter((f) => isPassForm(f.id)) ?? [];
   return (
     <>
+      <div className="pane-title pass-head">
+        <h2>白パス</h2>
+        {form(PASS_APPLICATION_FORM)?.fill && (
+          <a className="button secondary" href={passHref({ month: null, form: 'application' })} data-testid="pass-application-open">
+            申請用紙に入力
+          </a>
+        )}
+      </div>
+      <HeldList prefix={HELD_FORM_PREFIX} of={(id) => id === PASS_APPLICATION_FORM} onResume={() => onRoute({ month: null, form: 'application' })} />
       <div className="pass-columns">
         <section className="panel pass-new" aria-labelledby="pass-new-title">
           <h3 id="pass-new-title">使用を報告</h3>
@@ -142,11 +156,6 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
             </p>
           )}
           {data && <PassUseForm key={round} me={data.me} members={members.data?.members ?? NO_MEMBERS} purposes={data.purposes} today={today} onSaved={show} onReload={reload} onReset={openAnew} />}
-          {form(PASS_APPLICATION_FORM) && (
-            <p className="hint">
-              白パスの申請は、印刷の<a href={`#/print/${PASS_APPLICATION_FORM}`}>「{form(PASS_APPLICATION_FORM)!.title}」</a>で用紙に入力してください。
-            </p>
-          )}
         </section>
         <section className="pass-list" aria-labelledby="pass-list-title" data-testid="pass-list">
           <div className="pass-list-head">
@@ -154,15 +163,15 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
               {monthLabel(month)}の使用報告
             </h3>
             <div className="pass-months" role="group" aria-label="表示する月">
-              <button type="button" className="secondary" onClick={() => onRoute({ month: shiftMonth(month, -1), report: false })} data-testid="pass-month-before">
+              <button type="button" className="secondary" onClick={() => onRoute({ month: shiftMonth(month, -1), form: null })} data-testid="pass-month-before">
                 ‹ 前の月
               </button>
-              <button type="button" className="secondary" disabled={month >= today.slice(0, 7)} onClick={() => onRoute({ month: shiftMonth(month, 1), report: false })} data-testid="pass-month-after">
+              <button type="button" className="secondary" disabled={month >= today.slice(0, 7)} onClick={() => onRoute({ month: shiftMonth(month, 1), form: null })} data-testid="pass-month-after">
                 次の月 ›
               </button>
             </div>
           </div>
-          <HeldList prefix={`${HELD_FORM_PREFIX}${PASS_REPORT_FORM}`} onResume={resumeReport} />
+          <HeldList prefix={HELD_FORM_PREFIX} of={(id) => id === PASS_REPORT_FORM} onResume={resumeReport} />
           {!edited && <HeldList prefix={`${HELD_USE_PREFIX}pu_`} onResume={resumeEdit} />}
           <div className="pass-list-tools">
             <p data-testid="pass-total">{uses && uses.length > 0 && `${uses.length} 件・合計 ${sheets} 枚`}</p>
@@ -171,7 +180,7 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
                 使用報告書の用紙がサーバーに無いため、ここからは作成できません。
               </p>
             ) : (
-              <a className="button secondary" href={passHref({ month, report: true })} data-testid="pass-report-open">
+              <a className="button secondary" href={passHref({ month, form: 'report' })} data-testid="pass-report-open">
                 使用報告書を作成
               </a>
             )}
@@ -219,6 +228,12 @@ function PassUses({ asked, onRoute }: { asked: string | null; onRoute: (route: P
             </ul>
           )}
         </section>
+        {blank.length > 0 && (
+          <section className="pass-blank" aria-labelledby="pass-blank-title" data-testid="pass-blank">
+            <h3 id="pass-blank-title">白紙の用紙</h3>
+            <PrintFormRows forms={blank} />
+          </section>
+        )}
       </div>
       {notice && (
         <div className="dock-notice" role="status" data-testid="pass-notice">

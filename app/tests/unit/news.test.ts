@@ -11,7 +11,7 @@ import { boardHash, parseBoardQuery } from '../../src/shared/bulletin.js';
 import { NEWS_LIMITS, NEWS_LINKS, newsDayLabel, newsFormProblem, newsMonth, newsMonthLabel, newsParagraphs, newsTextProblem, type NewsInput } from '../../src/shared/news.js';
 import type { UpdateLogItem } from '../../src/shared/update-log.js';
 
-// 掲示板 › News: the rules for a text, which changes the Bot is given and what becomes of its answers, and what is new for
+// 事務 › News: the rules for a text, which changes the Bot is given and what becomes of its answers, and what is new for
 // whom. Synthetic changes, people and texts only.
 
 const NOW = '2026-12-28T03:00:00.000Z';
@@ -75,7 +75,7 @@ describe('the rules for a text', () => {
 });
 
 describe('News in the address bar', () => {
-  it('is a part of the board, with the item it was opened at', () => {
+  it('is under the address of the board, with the item it was opened at', () => {
     const read = (query: string) => parseBoardQuery(new URLSearchParams(query), 'news');
     expect(boardHash(read(''))).toBe('#/board/news');
     expect(read('n=nw_0123456789abcdef')).toMatchObject({ postId: null, creating: false, news: true, newsId: 'nw_0123456789abcdef' });

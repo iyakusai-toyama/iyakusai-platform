@@ -59,4 +59,4 @@ Bot ── POST /v1/bot/news（記事）──→ アプリが検査して載せ
 
 「アプリの更新ができた」という #システム課only への知らせは、News に置き換えてやめた（2026-12-28・委員長）。更新に**失敗した・断られた**ときの知らせと、[期限と見張り](watch.md) の知らせは今までどおり届く。
 
-実装：`src/shared/news.ts`（型・検査）、`src/server/news/`（保存・渡す変更の選び方・API・デモの種）、`src/server/datasource/bot-news.ts`（Bot の口）、`src/client/components/bulletin/News*.tsx`・`BoardSections.tsx`（画面）、`bot/src/iyakusai_bot/news.py`・`news_cog.py`（書く側。AI への指示文もここ）。
+実装：`src/shared/news.ts`（型・検査）、`src/server/news/`（保存・渡す変更の選び方・API・デモの種）、`src/server/datasource/bot-news.ts`（Bot の口）、`src/client/components/bulletin/News*.tsx`（画面）、`bot/src/iyakusai_bot/news.py`・`news_cog.py`（書く側。AI への指示文もここ）。

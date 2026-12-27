@@ -31,7 +31,7 @@ const EMPTY: Record<BulletinList, string> = {
 interface Props {
   postId: string | null;
   creating: boolean;
-  /** News instead of the notices (`#/board/news`, 2026-12-28), and the item it was opened at. */
+  /** News (`#/board/news`, 2026-12-28), which has its own place in the row of 事務, and the item it was opened at. */
   news: boolean;
   newsId: string | null;
   /** お知らせの候補 (`#/board/candidates`, 2026-12-28), and the draft the form of a new notice is filled in from. */
@@ -46,18 +46,19 @@ export function BulletinView({ postId, creating, news, newsId, candidates, fromI
   const changed = useCallback(() => setRevision((n) => n + 1), []);
   const [list, setList] = useState<BulletinList>('current');
 
-  if (meta === null || !meta.enabled) {
+  const name = news ? 'News' : candidates ? 'お知らせの候補' : 'お知らせ';
+  if (meta === null || !meta.enabled || (news && !meta.news) || (candidates && !meta.candidates)) {
     return (
       <div className="layout home-layout">
         <main className="main" aria-labelledby="board-title">
-          <h2 id="board-title">{news ? 'News' : candidates ? 'お知らせの候補' : 'お知らせ'}</h2>
+          <h2 id="board-title">{name}</h2>
           {meta === null ? (
             <p className="status loading" role="status">
               読み込み中…
             </p>
           ) : (
             <p className="status error" role="alert" data-testid="board-unavailable">
-              掲示板は使えません。
+              {name}は使えません。
             </p>
           )}
         </main>
@@ -65,8 +66,8 @@ export function BulletinView({ postId, creating, news, newsId, candidates, fromI
     );
   }
 
-  if (news && meta.news) return <NewsView newsId={newsId} />;
-  if (candidates && meta.candidates) return <CandidateDrafts />;
+  if (news) return <NewsView newsId={newsId} />;
+  if (candidates) return <CandidateDrafts />;
 
   const blank: BulletinInput = { title: '', body: '', important: false, departments: [], startsOn: null, endsOn: defaultBulletinEndsOn(meta.today) };
   const saved = (detail: BulletinDetailResponse) => {

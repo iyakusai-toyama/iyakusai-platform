@@ -5,7 +5,7 @@ import { DomainError, notFound } from '../domain/types.js';
 import type { BoardCandidates, CandidateRow } from './candidates.js';
 import type { BulletinRouteDeps, BulletinViewer } from './routes.js';
 
-// Browser routes of 掲示板の候補: every member who may write a notice sees the drafts, asks for a search, and marks one as
+// Browser routes of お知らせの候補: every member who may write a notice sees the drafts, asks for a search, and marks one as
 // not needed (and back). Making a notice of one is the board's own POST /api/bulletin with `candidateId` (routes.ts).
 
 const listQuery = z.strictObject({ list: z.enum(BOARD_CANDIDATE_LISTS).default('open') });

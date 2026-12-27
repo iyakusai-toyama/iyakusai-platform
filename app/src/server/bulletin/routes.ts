@@ -53,9 +53,9 @@ export interface BulletinRouteDeps {
    * the board (push notifications, 2026-12-04). The members it is for, the writer left out.
    */
   onAnnounced?: ((row: BulletinRow, recipientIds: string[]) => void) | null;
-  /** 掲示板 › News (2026-12-28, ../news/); null: off. */
+  /** 事務 › News (2026-12-28, ../news/); null: off. */
   news?: NewsService | null;
-  /** 掲示板の候補 (2026-12-28, candidates.ts); null: off. */
+  /** お知らせの候補 (2026-12-28, candidates.ts); null: off. */
   candidates?: BoardCandidates | null;
   /** The Bot can reach this app, so a search can be asked for. */
   botConnected?: boolean;
@@ -77,7 +77,7 @@ const inputShape = {
   endsOn: z.string().regex(DATE).nullable(),
 };
 type RawInput = z.infer<z.ZodObject<typeof inputShape>>;
-/** `candidateId`: the draft of 掲示板の候補 the notice is made of. */
+/** `candidateId`: the draft of お知らせの候補 the notice is made of. */
 const createBody = z.strictObject({ ...inputShape, clientToken: z.string().regex(BULLETIN_TOKEN), candidateId: z.string().regex(BOARD_CANDIDATE_ID).optional() });
 const updateBody = z.strictObject({ ...inputShape, expectedVersion: z.number().int().min(1), announce: z.boolean() });
 const versionBody = z.strictObject({ expectedVersion: z.number().int().min(1) });
