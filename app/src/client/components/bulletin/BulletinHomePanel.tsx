@@ -56,7 +56,7 @@ export function BulletinHomePanel({ refresh, onCount }: { refresh: number; onCou
       <div className="panel-head">
         <h2 id="home-bulletin-title">掲示板の新着{fresh > 0 && `（${fresh} 件）`}</h2>
         <a className="button secondary" href={BOARD_HREF}>
-          掲示板を開く
+          お知らせを開く
         </a>
       </div>
       <ul className="rows bulletin-rows">

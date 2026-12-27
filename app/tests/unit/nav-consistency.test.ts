@@ -9,8 +9,8 @@ import { rentalShellAssets, rentalShellCacheName } from '../../src/server/pwa/re
 // The modules are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
 // HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, or they drift
 // apart (../docs/ui-guidelines.md §2). The rental screens have no route in this composition, so this is static.
-// The groups 連絡・運営 of 2026-11-23 are gone since 2026-12-05; since 2026-12-28 掲示板・印刷・ログ・パスワード帳 share 事務, whose
-// row under the tabs the app alone draws (the rental screens have the tab, which opens 掲示板).
+// The groups 連絡・運営 of 2026-11-23 are gone since 2026-12-05; since 2026-12-28 the board, 印刷, the records and the
+// like share 事務, whose row under the tabs the app alone draws (the rental screens have the tab, which opens お知らせ).
 const ROOT = resolve(__dirname, '../..');
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8');
 const RENTAL_PAGES = ['src/rental-web/index.html', 'src/rental-web/supplies.html'];
@@ -62,10 +62,11 @@ const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.l
 const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
 
 describe('module tabs on every screen', () => {
-  it('the ways to reach people and the running of the committee are each side by side, and five screens share 事務 (2026-12-28)', () => {
+  it('the ways to reach people and the running of the committee are each side by side, and nine screens share 事務 (2026-12-28)', () => {
     expect(NAV_LAYOUT.map((item) => item.label)).toEqual(ALL);
-    // パスワード帳 last: it appears once the server says so, and moves none of the others.
-    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['掲示板', '印刷', '白パス', 'ログ', 'パスワード帳']);
+    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['お知らせ', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳']);
+    // Those that appear only once the server says so come last, so that they move none of the others.
+    expect(OFFICE_LAYOUT.map((item) => !!item.late)).toEqual([false, false, false, false, false, false, true, true, true]);
     // Every module appears once.
     const keys = NAV_LAYOUT.map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);

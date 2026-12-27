@@ -73,6 +73,8 @@ test('a use is reported from the tab 事務, by the person themselves, and is in
   await page.getByTestId('office-pass').click();
   await expect(page).toHaveURL(/#\/pass$/);
   await expect(page.getByRole('heading', { name: `${monthLabel(THIS_MONTH)}の使用報告` })).toBeVisible();
+  // Counted once the list has come.
+  await expect(rows(page).first()).toBeVisible();
   const before = await rows(page).count();
 
   const form = newForm(page);
