@@ -39,8 +39,9 @@ from .screening_logic import (
     read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
 )
 from .screening_raci import (
-    TaskPeople, discord_id, inherit_raci, parse_raci, people_note, person_refs, prompt_block, read_roster,
-    recent_activity, roster_path, task_lines,
+    LIST_ROLES, ROLES, ReturnComment, TaskPeople, discord_id, inherit_raci, parse_raci, people_note, person_refs,
+    prompt_block, read_roster, recent_activity, return_roster, revise_raci, revision_rules, roster_path, settle_lead,
+    suggestion_line, task_lines,
 )
 from .screening_store import BACKLOG_META, ScreeningStore, is_done, without_marks
 
@@ -136,12 +137,17 @@ def raci_material(cfg: dict, now: datetime) -> tuple[list[dict], dict, list[Task
     roster = read_roster(roster_path(Path(cfg["store_path"])), now)
     if not roster:
         return [], {}, []
+    return roster, *raci_facts(cfg, now, roster)
+
+
+def raci_facts(cfg: dict, now: datetime, roster: list[dict]) -> tuple[dict, list[TaskPeople]]:
+    """名簿の人についてコードが数える事実: (直近の発言の数, タスクに入っている人)。"""
     try:
         activity = recent_activity(Path(cfg["discord_raw_dir"]), now, {discord_id(p["id"]) for p in roster})
     except Exception as e:  # noqa: BLE001  発言の場所を数えられなくても抽出は続ける(案の手がかりが減るだけ)
         log.warning("直近の発言を数えられませんでした: %s", type(e).__name__)
         activity = {}
-    return roster, activity, task_people(Path(cfg["task_db"]), int(cfg["guild_id"]))
+    return activity, task_people(Path(cfg["task_db"]), int(cfg["guild_id"]))
 
 
 def suggest_raci(c: Candidate, roster: list[dict], activity: dict, tasks: list[TaskPeople]) -> dict | None:
@@ -262,8 +268,42 @@ def return_items(cfg: dict, store: ScreeningStore, routes: list[Route], book: Na
             cid=c.id, route=route, tags=tuple(c.tag_list), title=c.title, deadline=c.deadline, assignee_name=c.assignee_name,
             description=strip_source_tail(c.description), purpose=c.purpose, deliverable=c.deliverable,
             completion_criteria=c.completion_criteria, open_questions=c.open_questions,
-            comment=c.comment or "", commenter=book.display(str(c.decided_by or ""), "委員"), refs=refs))
+            comment=c.comment or "", commenter=book.display(str(c.decided_by or ""), "委員"), refs=refs,
+            assignee_id=str(c.assignee_id) if c.assignee_id else None, commenter_id=str(c.decided_by or "")))
     return items
+
+
+def stored_raci(store: ScreeningStore, cid: int) -> dict | None:
+    """元の候補の RACI の案。読めなくても修正版は出す。"""
+    try:
+        return store.raci_of(cid)
+    except Exception as e:  # noqa: BLE001
+        log.warning("元の候補の RACI の案を読めませんでした: %s", type(e).__name__)
+        return None
+
+
+def revised_raci(c: Candidate, it: ReturnItem, before: dict | None, roster: list[dict], only_comment: bool,
+                 activity: dict, tasks: list[TaskPeople], aliases: dict[str, tuple[str, ...]]) -> dict | None:
+    """差し戻しのコメントを反映した RACI の案(2026-12-28)。主担当は候補(c)の担当も直す。
+
+    形が崩れていても修正版は出す(そのときは元の案を引き継ぐ)。
+    """
+    kept = (c.assignee_name, c.assignee_id)
+    try:
+        comment = ReturnComment(it.comment, it.commenter_id, aliases=aliases)
+        c.assignee_name, c.assignee_id, raw, comment, missed = settle_lead(
+            c.assignee_name, c.assignee_id, it.assignee_name, it.assignee_id, c.raci_raw, roster, comment)
+        raci = revise_raci(before, raw, comment, roster=roster, tags=c.tags, old_tags=it.tags, refs=c.refs,
+                           activity=activity, tasks=tasks, title=c.title, explicit_id=c.assignee_id,
+                           explicit_named=bool(c.assignee_name), only_comment=only_comment)
+        if missed:
+            raci = raci or {"v": 2, "R": None, **{role: [] for role in LIST_ROLES}}
+            raci["missed"] = [*missed, *(raci.get("missed") or [])]
+        return raci
+    except Exception as e:  # noqa: BLE001
+        log.warning("差し戻しの RACI を反映できませんでした: %s", type(e).__name__)
+        c.assignee_name, c.assignee_id = kept
+        return inherit_raci(before, it.tags, c.tags, c.assignee_id, bool(c.assignee_name))
 
 
 def revise_returned(cfg: dict, store: ScreeningStore, routes: list[Route], book: NameBook,
@@ -273,10 +313,15 @@ def revise_returned(cfg: dict, store: ScreeningStore, routes: list[Route], book:
     if not items:
         return 0, 0
     run_id = store.start_run()
-    # RACI の案(2026-12-27): 名簿が新しければ作り直し、無ければ元の候補の案を引き継ぐ
-    roster, activity, tasks = raci_material(cfg, now)
+    # RACI の案(2026-12-28): コメントが触れた役だけを直し、触れていない役は元の案を残す。名簿は、アプリが差し戻しに
+    # 添えたもの → 前の抽出のもの → Discord の呼び名の順(差し戻しは抽出の何時間もあとに押される)
+    roster, only_comment = return_roster(roster_path(Path(cfg["store_path"])), now, book)
+    activity, tasks = raci_facts(cfg, now, roster) if roster else ({}, [])
+    before = {it.cid: stored_raci(store, it.cid) for it in items}
+    for it in items:
+        it.raci_line = suggestion_line(before[it.cid], roster, it.assignee_name)
     block = prompt_block(roster, activity, [m for it in items for m in it.refs], tasks,
-                         known=task_lines(tasks, roster, {t for it in items for t in it.tags}))
+                         known=task_lines(tasks, roster, {t for it in items for t in it.tags})) + revision_rules(roster)
     try:
         data = extract_json_revisions(ask_claude(
             build_revision_prompt(items, routes, now, cfg.get("calendar_note", ""), raci_block=block),
@@ -287,20 +332,17 @@ def revise_returned(cfg: dict, store: ScreeningStore, routes: list[Route], book:
         store.finish_run(run_id, "error", messages=len(items), note=f"差し戻し: {str(e)[:400]}")
         return 0, 0
     revised = created = 0
-    old_tags = {it.cid: it.tags for it in items}
+    by_cid = {it.cid: it for it in items}
+    aliases = book.names_by_id()
     for cid, (cands, note) in result.items():
-        try:
-            before = store.raci_of(cid)
-        except Exception as e:  # noqa: BLE001  元の案を読めなくても修正版は出す
-            log.warning("元の候補の RACI の案を読めませんでした: %s", type(e).__name__)
-            before = None
         new_ids = []
         for c in cands:
+            # 案を先に決める(コメントで決まった主担当を、候補の担当に入れてから台帳に書くため)
+            raci = revised_raci(c, by_cid[cid], before[cid], roster, only_comment, activity, tasks, aliases)
             new_id = store.add(run_id, store_row(c, revision_of=cid))
             if new_id:
                 new_ids.append(new_id)
-                keep_raci(store, new_id, suggest_raci(c, roster, activity, tasks) or inherit_raci(
-                    before, old_tags.get(cid, ()), c.tags, c.assignee_id, bool(c.assignee_name)))
+                keep_raci(store, new_id, raci)
         if new_ids and store.mark_revised(cid, new_ids, note):
             revised += 1
             created += len(new_ids)
@@ -368,10 +410,12 @@ def raci_line(raci: dict) -> str:
         return f"{item.get('name', '?')}（{'・'.join(item.get('basis') or [])}）" if item.get("kind") == "user" \
             else str(item.get("name", "?"))
     parts = [f"R {one(raci['R']) if raci.get('R') else 'なし'}"]
+    if raci.get("H"):
+        parts.append(f"R補 {'・'.join(one(i) for i in raci['H'])}")
     for role in ("A", "C", "I"):
         parts.append(f"{role} {'・'.join(one(i) for i in raci.get(role) or []) or 'なし'}")
     alt = raci.get("alt") or {}
-    others = [f"{role} {'・'.join(str(i.get('name', '?')) for i in alt[role])}" for role in ("R", "A", "C", "I")
+    others = [f"{role} {'・'.join(str(i.get('name', '?')) for i in alt[role])}" for role in ROLES
               if alt.get(role)]
     return "／".join(parts) + (f"／ほかの候補: {'、'.join(others)}" if others else "")
 

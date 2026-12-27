@@ -254,6 +254,11 @@ export interface AssistantCandidate {
   deadline: string | null;
   departments: string[];
   assigneeName: string | null;
+  /**
+   * The Bot found the one member that assigneeName means (2026-12-28). False: 起票する leaves 主担当 unassigned, and the
+   * screen says so. Absent from an older Bot.
+   */
+  assigneeKnown?: boolean;
   sources: { label: string; excerpt: string }[];
   taskNumber: number | null;
   discordUrl: string | null;
@@ -271,11 +276,13 @@ export interface AssistantCandidate {
 /**
  * Why the AI put someone or a department on a candidate's RACI (2026-12-19). The Bot keeps only the marks its code
  * could confirm (the person's departments, the tasks they held, the RACI they were on, who spoke in the sources, a name
- * in the sources, where they spoke in the last 30 days); the AI writes no sentence about a person.
+ * in the sources, where they spoke in the last 30 days); the AI writes no sentence about a person. comment (2026-12-28):
+ * named in the comment the candidate was returned with, which needs no other mark.
  */
-export const CANDIDATE_RACI_BASES = ['post', 'named', 'talk', 'task', 'history', 'raci', 'dept', 'active', 'scope'] as const;
+export const CANDIDATE_RACI_BASES = ['comment', 'post', 'named', 'talk', 'task', 'history', 'raci', 'dept', 'active', 'scope'] as const;
 export type CandidateRaciBasis = (typeof CANDIDATE_RACI_BASES)[number];
 export const CANDIDATE_RACI_BASIS_WORDS: Record<CandidateRaciBasis, string> = {
+  comment: '差し戻しで指定',
   post: '役職',
   task: '似たタスクの経験',
   dept: '所属',
@@ -305,6 +312,8 @@ export interface CandidateRaciEntry {
 export interface CandidateRaci {
   /** R: who does it (becomes the assignee), only when the sources name nobody. */
   responsible: CandidateRaciEntry | null;
+  /** 副担当 (R補, 2026-12-28): only people named for it in the sources or in a return. Absent from an older Bot. */
+  helpers?: CandidateRaciEntry[];
   accountable: CandidateRaciEntry[];
   consulted: CandidateRaciEntry[];
   informed: CandidateRaciEntry[];
@@ -312,7 +321,17 @@ export interface CandidateRaci {
    * Others who could take each role (2026-12-27), shown unticked: the next ones for R and A, and for C and I those
    * with only a loose tie (所属・担当歴). Only what is picked on the screen goes into the task.
    */
-  alternatives?: Record<'responsible' | RaciRole, CandidateRaciEntry[]>;
+  alternatives?: Record<'responsible' | RaciRole, CandidateRaciEntry[]> & { helpers?: CandidateRaciEntry[] };
+  /** What a return asked for and the Bot could not settle on one member (2026-12-28): said on the screen, not dropped. */
+  missed?: CandidateRaciMissed[];
+}
+export const CANDIDATE_RACI_LETTERS = ['R', 'H', 'A', 'C', 'I'] as const;
+export interface CandidateRaciMissed {
+  role: (typeof CANDIDATE_RACI_LETTERS)[number];
+  /** As written in the comment; empty when the comment named nobody the Bot could take. */
+  name: string;
+  /** many: more than one member has the name (they are in alternatives); none: nobody has it. */
+  why: 'many' | 'none';
 }
 /** What 起票する sends with a suggestion: the entries taken off, and the others picked (only when some are). */
 export interface CandidateRaciChoice {
@@ -350,6 +369,8 @@ export interface AssistantScreeningStatus {
   acceptsRoster?: boolean;
   /** The roster may carry each person's posts (役職, 2026-12-27); absent from an older Bot host, which refuses them. */
   acceptsPosts?: boolean;
+  /** A return may carry the same roster, for the people its comment names (2026-12-28); absent from an older one. */
+  acceptsReturnRoster?: boolean;
 }
 
 /** Answer of GET /api/assistant/candidates. `screening` is null when the Bot host does not tell it (an older Bot). */

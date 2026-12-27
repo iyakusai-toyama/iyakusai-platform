@@ -686,7 +686,10 @@ class Assistant(commands.Cog):
         if job.op == "ok" and isinstance(job.input.get("raci"), dict):
             adapter.raci_choice = job.input["raci"]
         if job.op == "return":
-            await screening.submit_return(adapter, cid, job.input.get("comment") or "", message)
+            # 差し戻しに添えられた名簿(2026-12-28)。RACI の指定を反映するときに使う
+            roster = job.input.get("roster")
+            await screening.submit_return(adapter, cid, job.input.get("comment") or "", message,
+                                          roster if isinstance(roster, list) else None)
         else:
             # ok/ng/done/undo は TaskScreening.handle が TaskCog.authorize を通してから処理する
             await screening.handle(adapter, job.op, cid)
@@ -887,6 +890,8 @@ class Assistant(commands.Cog):
             "screeningRaci": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             # RACI の案の「ほかの候補」から選んだものも入れられる(2026-12-27)。無い Bot には出さず、選ばせない
             "screeningRaciPick": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
+            # 差し戻しの RACI(2026-12-28): 差し戻しに名簿を添えられて、案の副担当を起票で入れられる
+            "screeningRaciReturn": getattr(self.bot.get_cog("TaskScreening"), "run_trigger_path", None) is not None,
             "maxActivePerUser": self.settings.max_active_per_user,
             "reminderChannels": [{"id": str(cid), "name": getattr(self._channel(cid), "name", "不明")}
                                  for cid in self.settings.reminder_channel_ids],
