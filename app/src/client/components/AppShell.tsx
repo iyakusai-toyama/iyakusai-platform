@@ -1,18 +1,18 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { followHeadRoom } from '../headRoom';
-import type { NavBuiltItem, NavKey } from '../navLayout';
+import { OFFICE_LAYOUT, type NavBuiltItem, type NavKey, type OfficeKey } from '../navLayout';
 import { THEME_LABELS, useTheme } from '../theme';
 import { ServerBadge } from './ServerBadge';
 import { ThemeChoices } from './ThemeChoices';
 
 /**
- * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs, one tab for
- * every module (2026-12-05). The rental phone screens (src/rental-web/index.html, supplies.html) repeat the same
- * header and modules in plain HTML, so moving between modules looks and works the same everywhere
- * (../docs/ui-guidelines.md).
+ * Common frame of every screen: the navy header and the modules (../navLayout.ts) — one row of tabs (2026-12-05), and
+ * under it, while 事務 is shown, the row of its screens (OfficeNav, 2026-12-28). The rental phone screens
+ * (src/rental-web/index.html, supplies.html) repeat the same header and modules in plain HTML, so moving between modules
+ * looks and works the same everywhere (../docs/ui-guidelines.md).
  */
 
-export type { NavKey } from '../navLayout';
+export type { NavKey, OfficeKey } from '../navLayout';
 
 export interface NavTarget {
   href: string;
@@ -24,8 +24,6 @@ export type NavEntry = NavBuiltItem<NavTarget>;
 
 const ICONS: Record<NavKey, ReactNode> = {
   home: <path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" />,
-  // A notice board on a stand, with a notice's lines (2026-11-11).
-  board: <path d="M4.5 4.5h15v11h-15zM12 15.5v5M8.5 20.5h7M8 8.5h8M8 11.5h5" />,
   tasks: <path d="M10 6.5h10M10 12h10M10 17.5h10M3.5 6.5l1.5 1.5 2.5-3M3.5 12l1.5 1.5 2.5-3M3.5 17.5 5 19l2.5-3" />,
   // A wall calendar: rings at the top and a few days (カレンダー, 2026-12-07). The rental screen draws the same path.
   calendar: <path d="M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1zM4 10h16M8.5 3.5v4M15.5 3.5v4M8 13.5h.01M12 13.5h.01M16 13.5h.01M8 16.5h.01M12 16.5h.01" />,
@@ -38,14 +36,10 @@ const ICONS: Record<NavKey, ReactNode> = {
   // A receipt with a torn edge and lines (2026-11-05).
   books: <path d="M6 3.5h12v17l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5zM9 8h6M9 11.5h6M9 15h4" />,
   bot: <path d="M4.5 6.5h15a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5h-8.5L7 20.5V17h-2.5A1.5 1.5 0 0 1 3 15.5V8a1.5 1.5 0 0 1 1.5-1.5zM8 12h.01M12 12h.01M16 12h.01" />,
-  // A clock with an arrow turning back: records read back (ログ, 2026-12-08). The rental screen draws the same path.
-  logs: <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v3.5H8M12 8v4.5l3 2" />,
   // A globe (Webサイト, 2026-11-23). The rental screen draws the same path.
   site: <path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.2 2.3 3.4 5.2 3.4 8.5s-1.2 6.2-3.4 8.5M12 3.5C9.8 5.8 8.6 8.7 8.6 12s1.2 6.2 3.4 8.5" />,
-  // A padlock (パスワード帳, 2026-11-23). The rental screen draws the same path.
-  vault: <path d="M6.5 10.5h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3M12 14.5v2.5" />,
-  // A printer with a sheet coming out (印刷, 2026-11-30). The rental screen draws the same path.
-  print: <path d="M7 8.5V3.5h10v5M7 17H4.5a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1H17M7 13.5h10v7H7zM16.5 11h.01" />,
+  // A briefcase (事務, 2026-12-28). The rental screens draw the same path.
+  office: <path d="M4.5 7.5h15a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1zM8.5 7.5V5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v2.5M3.5 13h17M12 11.5v3" />,
   settings: <path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5" />,
 };
 
@@ -156,14 +150,16 @@ function ThemeToggle() {
   );
 }
 
+/** A press goes to the in-app screen; with Ctrl or the like, the browser opens the address itself. */
+const follow = (target: NavTarget) => (e: MouseEvent<HTMLAnchorElement>) => {
+  if (!target.onSelect || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  target.onSelect();
+};
+
 function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: NavKey | null }) {
-  const select = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!item.target.onSelect || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    e.preventDefault();
-    item.target.onSelect();
-  };
   return (
-    <a href={item.target.href} data-testid={`nav-${item.key}`} aria-current={item.key === current ? 'page' : undefined} onClick={select}>
+    <a href={item.target.href} data-testid={`nav-${item.key}`} aria-current={item.key === current ? 'page' : undefined} onClick={follow(item.target)}>
       <NavIcon name={item.key} />
       <span>
         {item.labelBreaks
@@ -185,7 +181,7 @@ function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: Na
  */
 export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
   const row = useRef<HTMLUListElement>(null);
-  // Again when tabs come or go (パスワード帳 and Webサイト appear once the server says so), which moves the one shown.
+  // Again when tabs come or go (Webサイト appears once the server says so), which moves the one shown.
   const shown = entries.map((entry) => entry.key).join(' ');
   // Where the row is wider than the nav (a phone), ‹ and › buttons sit at its ends and move it about a screen (2026-12-20,
   // 記帳テストの再試験 B-1: 会計 was past the right edge and the drawn › of 2026-12-19 did nothing when pressed). The one
@@ -245,6 +241,32 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
       <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.right} aria-label="次の機能を表示" title="次の機能を表示" onClick={() => more.right && page(1)} data-testid="nav-scroll-next">
         <span aria-hidden="true">›</span>
       </button>
+    </nav>
+  );
+}
+
+/**
+ * The screens of 事務 (../navLayout.ts OFFICE_LAYOUT, 2026-12-28): a row of links under the tabs while one of them is
+ * shown. A null target is left out (パスワード帳 for the people who cannot open it). It scrolls away with the page: the
+ * tabs above stay, and 事務 is one press from there.
+ */
+export function OfficeNav({ targets, current }: { targets: Record<OfficeKey, NavTarget | null>; current: OfficeKey }) {
+  return (
+    <nav className="office-nav" aria-label="事務の画面" data-testid="office-nav">
+      <ul>
+        {OFFICE_LAYOUT.map(({ key, label }) => {
+          const target = targets[key];
+          return (
+            target && (
+              <li key={key}>
+                <a href={target.href} data-testid={`office-${key}`} aria-current={key === current ? 'page' : undefined} onClick={follow(target)}>
+                  {label}
+                </a>
+              </li>
+            )
+          );
+        })}
+      </ul>
     </nav>
   );
 }

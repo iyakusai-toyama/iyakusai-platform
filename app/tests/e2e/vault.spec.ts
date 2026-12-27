@@ -162,10 +162,11 @@ test('a member opens the tab after typing the password again, copies a password,
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page, { fresh: false });
-  // The book is a tab just before 印刷 (2026-12-05), marked while it is shown.
-  const tab = page.getByTestId('nav-vault');
+  // The book is the last of the screens of 事務 (2026-12-28), marked with its tab while it is shown.
+  const tab = page.getByTestId('office-vault');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.global-nav li:has([data-testid="nav-vault"]) + li a')).toHaveAttribute('data-testid', 'nav-print');
+  await expect(page.getByTestId('nav-office')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.office-nav li').last().locator('a')).toHaveAttribute('data-testid', 'office-vault');
   await expect(tab).toBeVisible();
   // Past the window: the password first, and no list is asked for until it is typed.
   await expect(page.getByTestId('vault-reauth')).toBeVisible();
@@ -247,22 +248,24 @@ test('its first address under the settings opens the tab', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { hash: '/#/settings/vault' });
   await expect(page).toHaveURL(/#\/vault$/);
-  await expect(page.getByTestId('nav-vault')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('office-vault')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
 });
 
-test('a member on no section has no tab, and the address explains why it is empty', async ({ page }) => {
+test('a member on no section has no link to it, and the address explains why it is empty', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { canOpen: false });
-  await expect(page.getByTestId('nav-settings')).toBeVisible();
-  await expect(page.getByTestId('nav-vault')).toHaveCount(0);
+  await expect(page.getByTestId('office-logs')).toBeVisible();
+  await expect(page.getByTestId('office-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
   await expect(page.getByText('閲覧できるグループがありません。権限管理者に依頼してください。')).toBeVisible();
   // Nor from another screen: seen from 会計, there is no link to the book either.
   await page.getByTestId('nav-books').click();
   await expect(page).toHaveURL(/#\/books$/);
   await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('nav-vault')).toHaveCount(0);
+  await page.getByTestId('nav-office').click();
+  await expect(page.getByTestId('office-logs')).toBeVisible();
+  await expect(page.getByTestId('office-vault')).toHaveCount(0);
 });
 
 /** Hides or shows the page as a switch to another browser tab would. */
@@ -535,9 +538,11 @@ for (const width of [375, 320]) {
     await expect(page.getByTestId('vault-entry')).toHaveCount(1);
     expect((await page.getByTestId('vault-copy').boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The book is shown, and the row of tabs (which scrolls sideways on a phone, 2026-12-05) has brought its tab into
-    // view.
-    await expect(page.getByTestId('nav-vault')).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByTestId('nav-vault')).toBeInViewport({ ratio: 1 });
+    // The book is shown: the row of tabs (which scrolls sideways on a phone, 2026-12-05) has brought 事務 into view, and
+    // the row under it shows the book marked.
+    for (const id of ['nav-office', 'office-vault']) {
+      await expect(page.getByTestId(id)).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+    }
   });
 }

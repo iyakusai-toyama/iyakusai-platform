@@ -3,13 +3,14 @@ import { relative, resolve, sep } from 'node:path';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { Element, Node } from 'domhandler';
 import { describe, expect, it } from 'vitest';
-import { buildNav, NAV_LAYOUT, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
+import { buildNav, NAV_LAYOUT, OFFICE_LAYOUT, type NavKey, type NavLayoutItem } from '../../src/client/navLayout.js';
 import { rentalShellAssets, rentalShellCacheName } from '../../src/server/pwa/rental-shell-cache.js';
 
 // The modules are written twice: the React header (src/client/navLayout.ts, drawn by AppShell.tsx) and the plain
 // HTML of the rental screens (src/rental-web/index.html and supplies.html). Same names, same order, or they drift
 // apart (../docs/ui-guidelines.md §2). The rental screens have no route in this composition, so this is static.
-// Since 2026-12-05 every module is a tab of its own again (the groups 連絡・運営 of 2026-11-23 are gone).
+// The groups 連絡・運営 of 2026-11-23 are gone since 2026-12-05; since 2026-12-28 掲示板・印刷・ログ・パスワード帳 share 事務, whose
+// row under the tabs the app alone draws (the rental screens have the tab, which opens 掲示板).
 const ROOT = resolve(__dirname, '../..');
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8');
 const RENTAL_PAGES = ['src/rental-web/index.html', 'src/rental-web/supplies.html'];
@@ -22,13 +23,10 @@ const RENTAL_HREF: Record<NavKey, string> = {
   inbox: '/#/all',
   line: '/#/line',
   contacts: '/#/contacts',
-  board: '/#/board',
   books: '/#/books',
   rental: '/rental',
-  vault: '/#/vault',
-  print: '/#/print',
+  office: '/#/board',
   bot: '/#/bot',
-  logs: '/#/logs',
   site: '/#/site',
   settings: '/#/settings',
 };
@@ -61,11 +59,13 @@ function rentalShape(path: string): LinkShape[] {
 const markupOf = (item: NavLayoutItem) => (item.labelBreaks ? item.labelBreaks.join('<wbr>') : item.label);
 const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.label, href: RENTAL_HREF[item.key], markup: markupOf(item) }));
 
-const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', 'ログ', '設定'];
+const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
 
 describe('module tabs on every screen', () => {
-  it('every module is a tab of its own, the ways to reach people and the running of the committee each side by side (2026-12-05)', () => {
+  it('the ways to reach people and the running of the committee are each side by side, and four screens share 事務 (2026-12-28)', () => {
     expect(NAV_LAYOUT.map((item) => item.label)).toEqual(ALL);
+    // パスワード帳 last: it appears once the server says so, and moves none of the others.
+    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['掲示板', '印刷', 'ログ', 'パスワード帳']);
     // Every module appears once.
     const keys = NAV_LAYOUT.map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -114,13 +114,13 @@ describe('module tabs on every screen', () => {
     const all = Object.fromEntries(Object.keys(RENTAL_HREF).map((k) => [k, k])) as Record<NavKey, string>;
     const shown = (targets: Record<NavKey, string | null>) => buildNav(targets).map((item) => item.label);
     expect(shown(all)).toEqual(ALL);
-    expect(shown({ ...all, rental: null, vault: null, site: null })).toEqual(ALL.filter((label) => !['物品貸出', 'パスワード帳', 'Webサイト'].includes(label)));
+    expect(shown({ ...all, rental: null, site: null })).toEqual(ALL.filter((label) => !['物品貸出', 'Webサイト'].includes(label)));
     expect(buildNav(all).map((item) => item.target)).toEqual(NAV_LAYOUT.map((item) => item.key));
   });
 
-  it('the パスワード帳 link is hidden on the rental screens until the server says the person can open it', () => {
-    for (const page of RENTAL_PAGES) expect(read(page)).toContain('<li hidden data-vault-tab><a href="/#/vault" data-leave>');
-    for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).toMatch(/meta\.enabled === true && meta\.canOpen === true/);
+  it('the rental screens link to 事務 alone: none of its other screens, and no question about the password book (2026-12-28)', () => {
+    for (const page of RENTAL_PAGES) expect(read(page)).not.toMatch(/\/#\/(vault|print|logs)|data-vault-tab/);
+    for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).not.toMatch(/vault/);
   });
 
   it('the Webサイト link is hidden on the rental screens until the server says the person has a website role or gives them (2026-12-16)', () => {

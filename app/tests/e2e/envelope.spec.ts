@@ -50,7 +50,7 @@ test('not signed in, the envelope tool says to sign in and shows nothing of the 
   const res = await page.goto('/envelope/');
   expect(res!.status()).toBe(401);
   await expect(page.getByRole('heading', { name: '封筒印刷ツールを開けません' })).toBeVisible();
-  await expect(page.getByRole('link', { name: '印刷タブを開く' })).toHaveAttribute('href', '/#/print');
+  await expect(page.getByRole('link', { name: '印刷の画面を開く' })).toHaveAttribute('href', '/#/print');
   expect((await page.request.get('/envelope/fonts/ZenKakuGothicNew-Regular.ttf')).status()).toBe(401);
 });
 

@@ -7,7 +7,7 @@ test('an administrator searches the past chat logs, opens the space at the messa
   await resetSample(page);
   await loginAs(page, 'u-admin');
   await page.goto('/#/logs');
-  await expect(page.getByTestId('nav-logs')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('office-logs')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveTitle(/^ログ｜/);
   await page.getByTestId('logs-section-gchat').click();
   await expect(page).toHaveURL(/#\/logs\/gchat$/);

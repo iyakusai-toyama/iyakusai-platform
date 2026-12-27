@@ -108,8 +108,8 @@ export function registerBundledTool(app: FastifyInstance, tool: BundledTool, opt
           page(
             name,
             signedOut
-              ? `${cannot}<p>委員会のアカウントでログインした委員だけが使えます。ログインしてから、印刷タブの「${link}」から開いてください。</p><p><a href="/#/print">印刷タブを開く</a></p>`
-              : `${cannot}<p>このアカウントでは使えません。${name}は、Discord につながった委員のアカウントだけが使えます（臨時スタッフのアカウントでは開けません）。</p><p><a href="/#/print">印刷タブへ戻る</a></p>`,
+              ? `${cannot}<p>委員会のアカウントでログインした委員だけが使えます。ログインしてから、事務タブの「印刷」にある「${link}」から開いてください。</p><p><a href="/#/print">印刷の画面を開く</a></p>`
+              : `${cannot}<p>このアカウントでは使えません。${name}は、Discord につながった委員のアカウントだけが使えます（臨時スタッフのアカウントでは開けません）。</p><p><a href="/#/print">印刷の画面へ戻る</a></p>`,
           ),
         );
     }
@@ -118,7 +118,7 @@ export function registerBundledTool(app: FastifyInstance, tool: BundledTool, opt
         .code(404)
         .type('text/html; charset=utf-8')
         .header('Cache-Control', 'no-store')
-        .send(page(name, `${cannot}<p>このサーバーには${name}が入っていません。</p><p><a href="/#/print">印刷タブへ戻る</a></p>`));
+        .send(page(name, `${cannot}<p>このサーバーには${name}が入っていません。</p><p><a href="/#/print">印刷の画面へ戻る</a></p>`));
     }
     const file = files.get(rel);
     if (!file) return reply.code(404).type(PLAIN).header('Cache-Control', 'no-store').send('ファイルが見つかりません。');

@@ -9,7 +9,7 @@ import { api, ApiFailure } from './api';
 import { AccountBar } from './components/AccountBar';
 import { AccountLogin } from './components/AccountLogin';
 import { AdminPanel } from './components/AdminPanel';
-import { GlobalNav, Masthead, type NavEntry, type NavKey, type NavTarget } from './components/AppShell';
+import { GlobalNav, Masthead, OfficeNav, type NavEntry, type NavKey, type NavTarget, type OfficeKey } from './components/AppShell';
 import { buildNav } from './navLayout';
 import { DemoBar } from './components/DemoBar';
 import { DiscordBar } from './components/DiscordBar';
@@ -734,11 +734,10 @@ function AppScreens() {
     inbox: { href: '#/all', onSelect: () => navigate(EMPTY_ROUTE) },
     line: { href: '#/line', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'line' }) },
     contacts: { href: '#/contacts', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'contacts' }) },
-    board: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
     books: { href: '#/books', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'books' }) },
     rental: rentalPaused ? null : { href: '/rental' },
-    // Only for the people who can open it (see vaultTab).
-    vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
+    // 掲示板・印刷・ログ・パスワード帳 (officeTargets, below). The tab opens 掲示板.
+    office: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
     // Only for the members with a website role and the access administrators (see siteTab).
     site: siteTab
       ? {
@@ -749,18 +748,30 @@ function AppScreens() {
           },
         }
       : null,
-    // For everyone: the PDF is cut in this browser, and nothing goes to the server.
-    print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },
-    // ログ (2026-12-08): for every member (the Bot's requests are everyone's); the chat logs inside only for their readers.
-    logs: { href: '#/logs', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'logs' }) },
     settings: { href: '#/settings', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'settings' }) },
   });
+  // 事務 (2026-12-28): its screens keep their own addresses, and a row under the tabs moves between them.
+  const officeTargets: Record<OfficeKey, NavTarget | null> = {
+    board: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
+    // For everyone: the PDF is cut in this browser, and nothing goes to the server.
+    print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
+    // ログ (2026-12-08): for every member (the Bot's requests are everyone's); the chat logs inside only for their readers.
+    logs: { href: '#/logs', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'logs' }) },
+    // Only for the people who can open it (see vaultTab).
+    vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
+  };
+  const officeScreen: OfficeKey | null = route.view === 'board' || route.view === 'print' || route.view === 'logs' || route.view === 'vault' ? route.view : null;
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
-  const currentNav: NavKey = route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'board' ? 'board' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'logs' ? 'logs' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'vault' ? 'vault' : route.view === 'site' ? 'site' : route.view === 'print' ? 'print' : 'settings';
+  const currentNav: NavKey = officeScreen ? 'office' : route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'site' ? 'site' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.
   const contactsEnabled = !!committeeMail;
-  const topNav = <GlobalNav entries={navEntries} current={currentNav} />;
+  const topNav = (
+    <>
+      <GlobalNav entries={navEntries} current={currentNav} />
+      {officeScreen && <OfficeNav targets={officeTargets} current={officeScreen} />}
+    </>
+  );
 
   if (route.view === 'home') {
     return (
