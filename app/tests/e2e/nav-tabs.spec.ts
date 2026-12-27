@@ -19,7 +19,7 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
 }
 
 const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
-const OFFICE = ['掲示板', '印刷', '白パス', 'ログ', 'パスワード帳'];
+const OFFICE = ['掲示板', 'News', '印刷', '白パス', 'ログ', 'パスワード帳'];
 
 /** How far the row has scrolled, and how wide it shows. */
 async function scrollOf(page: Page) {
@@ -233,7 +233,7 @@ for (const width of [375, 320]) {
 
 // 事務 (2026-12-28): the row under the tabs.
 for (const width of [1280, 375, 320]) {
-  test(`事務 on a screen ${width}px wide: its five screens in one row under the tabs, each at its own address`, async ({ page }) => {
+  test(`事務 on a screen ${width}px wide: its six screens in one row under the tabs, each at its own address`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await start(page);
     // From another screen: the tab, then the row. Nothing else has the row.
@@ -243,9 +243,9 @@ for (const width of [1280, 375, 320]) {
     await page.getByTestId('nav-office').click();
     const row = page.getByRole('navigation', { name: '事務の画面' });
     await expect(row.getByRole('link')).toHaveText(OFFICE);
-    for (const [key, title] of [['print', '印刷'], ['pass', '白パス'], ['logs', 'ログ'], ['vault', 'パスワード帳'], ['board', '掲示板']] as const) {
+    for (const [key, title, at = key] of [['news', 'News', 'board/news'], ['print', '印刷'], ['pass', '白パス'], ['logs', 'ログ'], ['vault', 'パスワード帳'], ['board', '掲示板']] as const) {
       await page.getByTestId(`office-${key}`).click();
-      await expect(page).toHaveURL(new RegExp(`#/${key}$`));
+      await expect(page).toHaveURL(new RegExp(`#/${at}$`));
       await expect(page).toHaveTitle(`${title}｜医薬祭 委員会アプリ`);
       await expect(row.locator('a[aria-current="page"]')).toHaveText(title);
       await expect(page.getByTestId('nav-office')).toHaveAttribute('aria-current', 'page');
@@ -279,7 +279,7 @@ test('事務 by keyboard: after the tabs, in its order, with the focus drawn ins
   await page.goto('/#/board');
   await expect(page.getByTestId('office-vault')).toBeVisible();
   await page.getByTestId('nav-settings').focus();
-  for (const key of ['board', 'print', 'pass', 'logs', 'vault']) {
+  for (const key of ['board', 'news', 'print', 'pass', 'logs', 'vault']) {
     await page.keyboard.press('Tab');
     await expect(page.getByTestId(`office-${key}`)).toBeFocused();
   }

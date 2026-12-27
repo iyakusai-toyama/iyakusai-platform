@@ -50,7 +50,7 @@ export interface BulletinRouteDeps {
    * the board (push notifications, 2026-12-04). The members it is for, the writer left out.
    */
   onAnnounced?: ((row: BulletinRow, recipientIds: string[]) => void) | null;
-  /** 掲示板 › News (2026-12-28, ../news/); null: off. */
+  /** 事務 › News (2026-12-28, ../news/); null: off. */
   news?: NewsService | null;
 }
 

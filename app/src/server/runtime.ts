@@ -773,7 +773,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       status: appUpdate ? () => appUpdate.status() : null,
     });
   }
-  // 掲示板 › News (2026-12-28): in the notice board's file, about the changes of ログ › システムの更新. The Bot writes it; the
+  // 事務 › News (2026-12-28): in the notice board's file, about the changes of ログ › システムの更新. The Bot writes it; the
   // demo, without a Bot, starts with a few items and gives none of its synthetic changes out to write about.
   let news: NewsService | null = null;
   if (bulletin && updateLog) {
