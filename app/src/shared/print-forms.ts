@@ -7,7 +7,7 @@ export type PrintFormSides = 'single' | 'long' | 'short';
 
 /** [left, top, width, height] in points from the top left of the page. What is typed is set in the middle of the height. */
 export type FillBox = [number, number, number, number];
-/** [left, width] of a column of the table of days. */
+/** [left, width] of a column of a table. */
 export type FillColumn = [number, number];
 
 export const DATE_PARTS = ['reiwa', 'month', 'day', 'weekday', 'hour', 'minute'] as const;
@@ -29,6 +29,8 @@ export interface FillTextField extends FillFieldBase {
   unit: string | null;
   /** What the entry opens with; `me`: the name of the person signed in. */
   initial: string | null;
+  /** Set on every sheet of the list (`lines`), not only on the first. */
+  everySheet: boolean;
 }
 
 export interface FillDateField extends FillFieldBase {
@@ -56,11 +58,42 @@ export interface FillDays {
   purpose: FillColumn;
   count: FillColumn;
   total: FillBox;
+  /** The entries (ids) that say the same as the whole table: its first and last day, and its total. */
+  into: { first: string | null; last: string | null; count: string | null } | null;
+}
+
+/**
+ * A list with a line for each use, in the order of the days of one month. What does not fit goes on to another sheet of
+ * the same page, which is the last of the PDF.
+ */
+export interface FillLines {
+  label: string;
+  note: string | null;
+  page: number;
+  /** The top of the first line, the height of a line, and how many a sheet has. */
+  top: number;
+  row: number;
+  rows: number;
+  reiwa: FillBox;
+  month: FillBox;
+  date: FillColumn;
+  weekday: FillColumn;
+  /** Before and after the ～ of the form. */
+  start: FillColumn;
+  end: FillColumn;
+  /** 学籍番号 and 氏名, with 所属 small under them. */
+  person: FillColumn;
+  reason: FillColumn;
+  count: FillColumn;
+  /** On the first sheet only. */
+  total: FillBox;
 }
 
 export interface PrintFormFill {
   fields: FillField[];
+  /** At most one of the two tables. */
   days: FillDays | null;
+  lines: FillLines | null;
 }
 
 export interface PrintForm {

@@ -48,14 +48,26 @@
 .print-fill-when input { width: auto; min-width: 0; max-width: 100%; }
 .print-fill-when input.is-wide { width: 100%; }
 .print-fill-when input[type='number'] { width: 7em; }
-.print-fill-days { display: grid; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
-.print-fill-days > legend { font-weight: 700; padding: 0 4px; }
-.print-fill-day { display: grid; grid-template-columns: minmax(0, 10.5em) minmax(0, 1fr) 5.5em; align-items: start; gap: 8px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.print-fill-day label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 700; }
-.print-fill-day label input { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
-.print-fill-day .is-purpose { grid-column: 1 / 3; }
-.print-fill-day button { align-self: end; }
-.print-fill-days-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.print-fill-table { display: grid; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.print-fill-table > legend { font-weight: 700; padding: 0 4px; }
+.print-fill-row, .print-fill-row-entries { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
+.print-fill-row { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.print-fill-row > button { align-self: flex-end; }
+.print-fill-table label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 700; }
+.print-fill-table label input { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
+.print-fill-table .is-date { flex: 0 1 168px; }
+.print-fill-table .is-times { flex: 1 1 200px; }
+.print-fill-table .is-clock { flex: 0 1 112px; }
+.print-fill-table .is-count { flex: 0 0 72px; }
+.print-fill-table .is-number { flex: 1 1 120px; }
+.print-fill-table .is-name { flex: 1 1 130px; }
+.print-fill-table .is-group { flex: 1 1 150px; }
+.print-fill-table .is-purpose { flex: 1 1 200px; }
+.print-fill-repeat { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunken); min-width: 0; }
+.print-fill-weekdays { display: grid; gap: 4px; }
+.print-fill-label { font-size: 14px; font-weight: 700; }
+.print-fill-weekdays .filter-chip { min-width: 44px; font-size: 16px; }
+.print-fill-table-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .print-fill-side { position: sticky; top: calc(var(--tabs-h) + 8px); display: grid; gap: 8px; min-width: 0; }
 .print-fill-preview { display: grid; gap: 6px; min-width: 0; }
 .print-fill-preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -71,11 +83,6 @@
   .print-fill-columns { grid-template-columns: minmax(0, 1fr); }
   .print-fill-side { position: static; }
   .print-fill-preview img { max-height: none; width: 100%; }
-}
-@media (max-width: 480px) {
-  .print-fill-day { grid-template-columns: minmax(0, 1fr) 5.5em; }
-  .print-fill-day .is-time { grid-column: 1 / -1; grid-row: 2; }
-  .print-fill-day .is-purpose { grid-column: 1 / 2; }
 }
 @media (max-width: 700px) {
   .print-poster, .print-form { grid-template-columns: 1fr; }
