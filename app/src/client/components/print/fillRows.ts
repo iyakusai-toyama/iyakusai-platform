@@ -5,7 +5,8 @@
  */
 
 import { addDays, isDateOnly } from '../../../shared/calendar.js';
-import type { FillBox, FillColumn, FillDays, FillField, FillLines, PrintFormFill } from '../../../shared/print-forms.js';
+import { compareDepartments } from '../../../shared/departments.js';
+import type { FillBox, FillColumn, FillDays, FillField, FillLines, PrintFormFill, PrintFormMember } from '../../../shared/print-forms.js';
 import type { FillValues, Mark } from './fill.js';
 
 /** A line of either table. What the table does not ask for stays empty: `time` is of `days`, `start` to `group` of `lines`. */
@@ -87,8 +88,38 @@ export function nextRow(fill: PrintFormFill, values: FillValues): FillRow {
     const { from, month } = periodOf(fill, values);
     return { ...EMPTY_ROW, date: month ? '' : from };
   }
-  if (fill.lines) return { ...last, number: '', name: '' };
+  if (fill.lines) return { ...last, number: '', name: '', group: '' };
   return { ...last, date: isDateOnly(last.date) ? addDays(last.date, 1) : '' };
+}
+
+/** The member a line names, as a place in the list; -1: someone else, or nobody yet. */
+export const memberOf = (members: PrintFormMember[], row: FillRow) => members.findIndex((m) => m.name === row.name && (m.studentId === null || m.studentId === row.number));
+
+/**
+ * The user of a line, chosen from the members. The committee's name is not written beside its own members (the chair,
+ * 2026-12-27), so what stood there of someone else goes. Null: nobody, and what was typed by hand stays.
+ */
+export function withMember(row: FillRow, members: PrintFormMember[], chosen: PrintFormMember | null): Partial<FillRow> {
+  if (chosen) return { number: chosen.studentId ?? '', name: chosen.name, group: '' };
+  return memberOf(members, row) < 0 ? {} : { number: '', name: '' };
+}
+
+export interface MemberChoices {
+  label: string;
+  /** Places in the list of members. */
+  at: number[];
+}
+
+/** The members under the names of their departments, in each of them; those on the lines already come first. */
+export function memberChoices(members: PrintFormMember[], rows: FillRow[]): MemberChoices[] {
+  const all = members.map((_, i) => i);
+  const used = new Set(rows.map((row) => memberOf(members, row)));
+  const departments = [...new Set(members.flatMap((m) => m.departments))].sort(compareDepartments);
+  return [
+    { label: 'この用紙に入力済み', at: all.filter((i) => used.has(i)) },
+    ...departments.map((name) => ({ label: name, at: all.filter((i) => members[i]!.departments.includes(name)) })),
+    { label: '部署なし', at: all.filter((i) => members[i]!.departments.length === 0) },
+  ].filter((group) => group.at.length > 0);
 }
 
 /**

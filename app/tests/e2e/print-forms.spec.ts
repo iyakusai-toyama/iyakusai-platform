@@ -38,6 +38,11 @@ const FILLED = [
     },
   },
 ];
+const MEMBERS = [
+  { name: '合成 一郎', studentId: '10000001', departments: ['総務部', 'システム課'] },
+  { name: '合成 花子', studentId: '100A0003', departments: ['内務部'] },
+  { name: '合成 未登録', studentId: null, departments: [] },
+];
 /** The words of a PDF by its pages, read with the app's own viewer library. */
 async function wordsOf(file: string): Promise<string[]> {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -67,6 +72,7 @@ async function start(page: Page, forms: unknown[] | null) {
   doc.addPage([595, 842]);
   const body = Buffer.from(await doc.save());
   await page.route('**/api/print-forms', (route) => route.fulfill({ json: { forms, broken: false } }));
+  await page.route('**/api/print-forms/members', (route) => route.fulfill({ json: { members: MEMBERS } }));
   await page.route(/\/api\/print-forms\/(sample|list)\/file$/, (route) => route.fulfill({ body, contentType: 'application/pdf', headers: { 'content-disposition': 'attachment; filename="form.pdf"' } }));
   await page.route('**/api/print-forms/other/file', (route) => route.fulfill({ status: 404, json: { error: 'not_found', message: '用紙が見つかりません。' } }));
 }
@@ -272,12 +278,67 @@ test('a list goes on to more sheets, in the order of the days, with its total on
   expect(download.suggestedFilename()).toBe('見本の報告書_記入済み.pdf');
   const words = await wordsOf(await download.path());
   expect(words).toHaveLength(3);
-  expect(words[1]).toBe('見本の会 9 10 10/7 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/14 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/21 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/28 木 17:30 21:00 合成 二郎 見本部 定例の集まり 1 5');
+  expect(words[1]).toBe('見本の会 9 10 10/7 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/14 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/21 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/28 木 17:30 21:00 合成 二郎 定例の集まり 1 5');
   expect(words[2]).toBe('見本の会 9 10 10/28 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1');
 
   // Shorter again: the sheet that is no longer needed goes from the preview too.
   await page.getByRole('button', { name: '5 行目を削除' }).click();
   await expect(preview.getByRole('button', { name: '3 ページ目' })).toHaveCount(0, { timeout: 30_000 });
+});
+
+test('the user of a line can be chosen from the members, for one line and for every week', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await start(page, FILLED);
+  await page.goto('/#/print/list');
+  const rows = page.getByTestId('print-fill-row');
+  const add = page.getByTestId('print-fill-add-row');
+  await add.click();
+  const first = rows.nth(0);
+  const choice = first.getByLabel('委員から選択');
+  await expect(choice.locator('option:checked')).toHaveText('選択してください');
+  expect(await choice.locator('optgroup').evaluateAll((els) => els.map((el) => (el as HTMLOptGroupElement).label))).toEqual(['総務部', 'システム課', '内務部', '部署なし']);
+  await first.getByLabel('使用日').fill('2027-10-07');
+  await first.getByLabel('所属').fill('（外部業者）');
+  await choice.selectOption({ label: '合成 花子' });
+  await expect(first.getByLabel('学籍番号')).toHaveValue('100A0003');
+  await expect(first.getByLabel('氏名')).toHaveValue('合成 花子');
+  await expect(first.getByLabel('所属')).toHaveValue('');
+  await expect(choice.locator('optgroup').first()).toHaveAttribute('label', 'この用紙に入力済み');
+
+  // Someone of another group on the next line is typed by hand.
+  await add.click();
+  const second = rows.nth(1);
+  await expect(second.getByLabel('委員から選択').locator('option:checked')).toHaveText('選択してください');
+  await second.getByLabel('氏名').fill('見本レンタル');
+  await second.getByLabel('所属').fill('（外部業者）');
+  await expect(second.getByLabel('委員から選択').locator('option:checked')).toHaveText('委員以外（直接入力）');
+  // Not a member after all: what the choice filled in goes.
+  await choice.selectOption({ label: '委員以外（直接入力）' });
+  await expect(first.getByLabel('氏名')).toHaveValue('');
+  await expect(second.getByLabel('氏名')).toHaveValue('見本レンタル');
+
+  await page.getByTestId('print-fill-repeat').click();
+  const panel = page.getByTestId('print-fill-repeat-panel');
+  await panel.getByLabel('委員から選択').selectOption({ label: '合成 一郎' });
+  await panel.getByTestId('print-fill-repeat-add').click();
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(4).getByLabel('学籍番号')).toHaveValue('10000001');
+  await expect(rows.nth(4).getByLabel('所属')).toHaveValue('');
+});
+
+test('without the list of members the user is typed by hand, and the list can be asked for again', async ({ page }) => {
+  await start(page, FILLED);
+  await page.route('**/api/print-forms/members', (route) => route.fulfill({ status: 500, json: { error: 'internal', message: '失敗' } }));
+  await page.goto('/#/print/list');
+  await page.getByTestId('print-fill-add-row').click();
+  const failed = page.getByTestId('print-fill-members-error');
+  await expect(failed).toContainText('直接入力できます');
+  await expect(page.getByLabel('委員から選択')).toHaveCount(0);
+  await expect(page.getByLabel('学籍番号')).toBeVisible();
+  await page.route('**/api/print-forms/members', (route) => route.fulfill({ json: { members: MEMBERS } }));
+  await failed.getByRole('button', { name: '再試行' }).click();
+  await expect(page.getByLabel('委員から選択')).toBeVisible();
+  await expect(failed).toHaveCount(0);
 });
 
 test('a form left half typed is there to go on with; a form without entries, or no form, says so', async ({ page }) => {
@@ -316,5 +377,12 @@ test.describe('on a phone', () => {
     expect(small).toEqual([]);
     const [entries, print] = [await page.locator('.print-fill-entries').boundingBox(), await page.getByTestId('print-fill-print').boundingBox()];
     expect(print!.y).toBeGreaterThan(entries!.y + entries!.height - 1);
+
+    await page.goto('/#/print/list');
+    await page.getByTestId('print-fill-add-row').click();
+    const choice = page.getByLabel('委員から選択');
+    await expect(choice).toBeVisible();
+    expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
 });

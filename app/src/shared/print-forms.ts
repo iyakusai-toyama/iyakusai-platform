@@ -112,5 +112,17 @@ export interface PrintFormsResponse {
   broken: boolean;
 }
 
+/** A committee member to choose as the user of a line (GET /api/print-forms/members). */
+export interface PrintFormMember {
+  name: string;
+  /** null: not registered yet. */
+  studentId: string | null;
+  departments: string[];
+}
+
+export interface PrintFormMembersResponse {
+  members: PrintFormMember[];
+}
+
 export const PRINT_FORM_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const printFormFileUrl = (id: string) => `/api/print-forms/${encodeURIComponent(id)}/file`;
