@@ -214,7 +214,8 @@ docker exec <コンテナ名> node dist/server/discord-auth/cli.js restore-maste
 ```
 
 - `refreshMinutes` は Google に問い合わせる間隔（5〜120 分）、`horizonDays` は今日から何日先まで読むか（7〜60 日）。過去は設定によらず今日の 62 日前から読む（2026-12-08 から。Google には 60 日ずつ分けて聞く）。知らない項目があると、空き具合だけを無効にして起動する（理由は起動のログ。鍵の中身は出さない）。
-- 読み取りのスコープは `calendar.freebusy` だけ。Google から来るのは「予定あり」の時間帯だけで、題名・場所・メモは来ない。その時間帯はアプリのメモリにだけ置き、ファイルにもバックアップにも書かない。ファイル（`SMM_MAIL_DIR/availability.sqlite3`）にあるのは、委員ごとのカレンダー ID と、見せる相手・見せ方の選択だけ。
+- `"iphone": true` を足すと、iPhone のショートカットから「予定あり」の時刻を受け取れる（試作・2026-12-28。無ければ無効）。**この項目を知らない前の版へ戻すときは、先にこの行を消す**（残すと空き具合が無効になる）。受け取った時刻は `SMM_MAIL_DIR/availability-iphone.sqlite3` に入り、バックアップには写さない。
+- 読み取りのスコープは `calendar.freebusy` だけ。Google から来るのは「予定あり」の時間帯だけで、題名・場所・メモは来ない。Google から読んだ時間帯はアプリのメモリにだけ置き、ファイルにもバックアップにも書かない。ファイル（`SMM_MAIL_DIR/availability.sqlite3`）にあるのは、委員ごとのカレンダー ID（iPhone をつないだ委員は送信用の鍵のハッシュ）と、見せる相手・見せ方の選択だけ。
 
 銀行の連携（[app/docs/bank.md](../app/docs/bank.md)）を使うとき：
 

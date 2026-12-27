@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AvailabilityAudience, AvailabilityDetail } from '../../shared/availability.js';
 import { openWal } from '../sqlite-wal.js';
+import type { BusyPeriod, PhoneBusy } from './phone.js';
 
 // Free/busy connections (2026-11-20): one SQLite file (availability.sqlite3) next to mail.sqlite3, so the backups of
 // the mail folder carry it. It keeps each member's own choices only: which Google calendar, who may see it, how
@@ -31,6 +32,32 @@ CREATE TABLE IF NOT EXISTS challenges(
   detail TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS phones(
+  user_id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  key_issued_at TEXT NOT NULL,
+  audience_json TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  connected_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  received_at TEXT
+);
+`;
+
+/**
+ * The busy periods iPhones sent (2026-12-28), in a file of their own: a phone sends once a day, so unlike Google's they
+ * must outlive a restart. Only start and end times are in it. The backup (ops/backup.ts) does not copy this file; after
+ * a restore each member's next request fills it again.
+ */
+export const AVAILABILITY_PHONE_FILE = 'availability-iphone.sqlite3';
+const PHONE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS phone_busy(
+  user_id TEXT PRIMARY KEY,
+  received_at TEXT NOT NULL,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  busy_json TEXT NOT NULL
+);
 `;
 
 export interface ConnectionRow {
@@ -51,6 +78,27 @@ export interface ChallengeRow {
   audience: AvailabilityAudience;
   detail: AvailabilityDetail;
   createdAt: string;
+}
+
+/** A member's iPhone: its key's hash (never the key) and the member's choices. */
+export interface PhoneRow {
+  userId: string;
+  keyIssuedAt: string;
+  audience: AvailabilityAudience;
+  detail: AvailabilityDetail;
+  connectedAt: string;
+  updatedAt: string;
+  receivedAt: string | null;
+}
+
+interface RawPhone {
+  user_id: string;
+  key_issued_at: string;
+  audience_json: string;
+  detail: string;
+  connected_at: string;
+  updated_at: string;
+  received_at: string | null;
 }
 
 interface RawConnection {
@@ -81,8 +129,11 @@ const detailOf = (value: string): AvailabilityDetail => (value === 'blocks' ? 'b
 const connection = (r: RawConnection): ConnectionRow => ({ userId: r.user_id, calendarId: r.calendar_id, audience: audienceOf(r.audience_json), detail: detailOf(r.detail), connectedAt: r.connected_at, updatedAt: r.updated_at });
 const challenge = (r: RawChallenge): ChallengeRow => ({ userId: r.user_id, calendarId: r.calendar_id, slotStart: r.slot_start, slotEnd: r.slot_end, audience: audienceOf(r.audience_json), detail: detailOf(r.detail), createdAt: r.created_at });
 
+const phone = (r: RawPhone): PhoneRow => ({ userId: r.user_id, keyIssuedAt: r.key_issued_at, audience: audienceOf(r.audience_json), detail: detailOf(r.detail), connectedAt: r.connected_at, updatedAt: r.updated_at, receivedAt: r.received_at });
+
 export class AvailabilityStore {
   readonly db: DatabaseSync;
+  private readonly phoneDb: DatabaseSync;
 
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true });
@@ -97,9 +148,23 @@ export class AvailabilityStore {
       this.db.close();
       throw err;
     }
+    let phoneDb: DatabaseSync | null = null;
+    try {
+      phoneDb = new DatabaseSync(path.join(root, AVAILABILITY_PHONE_FILE));
+      openWal(phoneDb, { busyTimeoutMs: 5000 });
+      // Deleted times are overwritten in the file, not only unlinked.
+      phoneDb.exec('PRAGMA secure_delete=ON');
+      phoneDb.exec(PHONE_SCHEMA);
+    } catch (err) {
+      phoneDb?.close();
+      this.db.close();
+      throw err;
+    }
+    this.phoneDb = phoneDb;
   }
 
   close(): void {
+    this.phoneDb.close();
     this.db.close();
   }
 
@@ -165,11 +230,70 @@ export class AvailabilityStore {
     return Number(res.changes) > 0 ? this.connection(userId) : null;
   }
 
-  /** Removes the member's connection and any pending challenge. */
+  phone(userId: string): PhoneRow | null {
+    const r = this.db.prepare('SELECT * FROM phones WHERE user_id=?').get(userId) as RawPhone | undefined;
+    return r ? phone(r) : null;
+  }
+
+  phones(): PhoneRow[] {
+    return (this.db.prepare('SELECT * FROM phones ORDER BY connected_at, user_id').all() as unknown as RawPhone[]).map(phone);
+  }
+
+  /** The member whose iPhone has this key (by its hash), or null. */
+  phoneOfKey(keyHash: string): string | null {
+    const r = this.db.prepare('SELECT user_id FROM phones WHERE key_hash=?').get(keyHash) as { user_id: string } | undefined;
+    return r?.user_id ?? null;
+  }
+
+  /** Connects the member's iPhone with a new key and drops a pending Google check. The caller has seen there is no connection. */
+  connectPhone(userId: string, keyHash: string, audience: AvailabilityAudience, detail: AvailabilityDetail, now: string): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT INTO phones(user_id,key_hash,key_issued_at,audience_json,detail,connected_at,updated_at,received_at) VALUES(?,?,?,?,?,?,?,NULL)').run(userId, keyHash, now, JSON.stringify(audience), detail, now, now);
+      this.db.prepare('DELETE FROM challenges WHERE user_id=?').run(userId);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** A new key for the member's iPhone: the one before stops at once. False when there is no iPhone. */
+  replacePhoneKey(userId: string, keyHash: string, now: string): boolean {
+    return Number(this.db.prepare('UPDATE phones SET key_hash=?, key_issued_at=?, updated_at=? WHERE user_id=?').run(keyHash, now, now, userId).changes) > 0;
+  }
+
+  updatePhoneSettings(userId: string, audience: AvailabilityAudience, detail: AvailabilityDetail, now: string): boolean {
+    return Number(this.db.prepare('UPDATE phones SET audience_json=?, detail=?, updated_at=? WHERE user_id=?').run(JSON.stringify(audience), detail, now, userId).changes) > 0;
+  }
+
+  /** What the member's iPhone last sent, or null. */
+  phoneBusy(userId: string): PhoneBusy | null {
+    const r = this.phoneDb.prepare('SELECT * FROM phone_busy WHERE user_id=?').get(userId) as { received_at: string; from_date: string; to_date: string; busy_json: string } | undefined;
+    if (!r) return null;
+    return { receivedAt: r.received_at, from: r.from_date, to: r.to_date, busy: (JSON.parse(r.busy_json) as [number, number][]).map(([start, end]): BusyPeriod => ({ start, end })) };
+  }
+
+  putPhoneBusy(userId: string, kept: PhoneBusy): void {
+    this.phoneDb
+      .prepare('INSERT INTO phone_busy(user_id,received_at,from_date,to_date,busy_json) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET received_at=excluded.received_at, from_date=excluded.from_date, to_date=excluded.to_date, busy_json=excluded.busy_json')
+      .run(userId, kept.receivedAt, kept.from, kept.to, JSON.stringify(kept.busy.map((p) => [p.start, p.end])));
+    this.db.prepare('UPDATE phones SET received_at=? WHERE user_id=?').run(kept.receivedAt, userId);
+  }
+
+  /** Deletes the periods received before this instant (they are not shown any more). */
+  dropPhoneBusyBefore(receivedBefore: string): void {
+    this.phoneDb.prepare('DELETE FROM phone_busy WHERE received_at<?').run(receivedBefore);
+  }
+
+  /** Removes the member's connection (Google or iPhone), what the iPhone sent, and any pending challenge. */
   disconnect(userId: string): void {
+    // The times first: if the rest fails, the member presses 停止 again and nothing is left behind meanwhile.
+    this.phoneDb.prepare('DELETE FROM phone_busy WHERE user_id=?').run(userId);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare('DELETE FROM connections WHERE user_id=?').run(userId);
+      this.db.prepare('DELETE FROM phones WHERE user_id=?').run(userId);
       this.db.prepare('DELETE FROM challenges WHERE user_id=?').run(userId);
       this.db.exec('COMMIT');
     } catch (err) {

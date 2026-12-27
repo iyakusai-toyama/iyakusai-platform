@@ -639,8 +639,8 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     try {
       const availabilityStore = new AvailabilityStore(decisionsDir);
       availability = google
-        ? { store: availabilityStore, source: new GoogleFreeBusy(google.key), serviceAccount: google.key.clientEmail, refreshMinutes: google.refreshMinutes, horizonDays: google.horizonDays }
-        : { store: availabilityStore, source: new DemoFreeBusy(), serviceAccount: 'iyakusai-demo@demo-project.iam.gserviceaccount.com', refreshMinutes: 15, horizonDays: 42 };
+        ? { store: availabilityStore, source: new GoogleFreeBusy(google.key), serviceAccount: google.key.clientEmail, refreshMinutes: google.refreshMinutes, horizonDays: google.horizonDays, iphone: google.iphone }
+        : { store: availabilityStore, source: new DemoFreeBusy(), serviceAccount: 'iyakusai-demo@demo-project.iam.gserviceaccount.com', refreshMinutes: 15, horizonDays: 42, iphone: true };
       if (!google) seedAvailabilityDemo(availabilityStore, initial.users.filter((u) => !u.disabled && !u.roleLabel.includes('臨時')), now);
       if (!google && fullDemo) await tryDemoExtra('スケジュールの共有', () => addAvailabilityDemoExtras(availabilityStore, extrasContext));
       features?.started('availability');

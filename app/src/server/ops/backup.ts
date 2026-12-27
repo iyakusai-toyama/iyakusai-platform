@@ -490,7 +490,8 @@ async function main(): Promise<void> {
   }
 
   // Free/busy (2026-11-20): availability.sqlite3 next to mail.sqlite3 — each member's connected calendar and choices
-  // (who may see, how coarse) and pending checks. The busy periods are never in it (they stay in the app's memory).
+  // (who may see, how coarse) and pending checks. The busy periods are never in it: Google's stay in the app's memory,
+  // and what iPhones sent (availability-iphone.sqlite3) is left out on purpose — each phone sends it again within a day.
   const availabilityDb = path.join(data, 'mailbox', 'availability.sqlite3');
   if (existsSync(availabilityDb)) {
     const dest = path.join(target, 'mailbox', 'availability.sqlite3');

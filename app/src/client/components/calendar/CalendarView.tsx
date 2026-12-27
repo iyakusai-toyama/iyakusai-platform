@@ -12,7 +12,7 @@ import {
 } from '../../../shared/calendar';
 import { isAssignedTo, TASK_STATUS_LABELS, type TaskView } from '../../../shared/tasks';
 import { needsDateCheck } from '../../../shared/rollover';
-import { AVAILABILITY_STATE_LABELS, describeDay, showsBusy, type AvailabilityPerson } from '../../../shared/availability';
+import { availabilityStateLabel, describeDay, showsBusy, type AvailabilityPerson } from '../../../shared/availability';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { useAvailability, useRemembered } from '../availability/useAvailability';
@@ -130,6 +130,8 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
     if (!busyData || date < busyFrom || date > busyData.coveredTo) return { busy, free };
     for (const p of busyPeople) {
       if (!showsBusy(p.state)) continue;
+      // An iPhone's request speaks for its own days: outside them nothing is known (not free).
+      if (date < (p.coveredFrom ?? busyFrom) || date > (p.coveredTo ?? busyData.coveredTo)) continue;
       const day = p.days.find((d) => d.date === date);
       if (day) {
         const text = describeDay(day);
@@ -298,7 +300,7 @@ export function CalendarView({ tasks, tasksLoading, taskNote, userId, onOpenTask
             .filter((p) => !showsBusy(p.state))
             .map((p) => (
               <p key={p.userId} className="status warning">
-                {p.displayName}さん：{AVAILABILITY_STATE_LABELS[p.state]}（予定がないという意味ではありません）。
+                {p.displayName}さん：{availabilityStateLabel(p.state, p.source)}（予定がないという意味ではありません）。
               </p>
             ))}
         </div>

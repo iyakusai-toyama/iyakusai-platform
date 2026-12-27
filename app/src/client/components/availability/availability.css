@@ -73,6 +73,38 @@
   border-radius: 4px;
   background: var(--surface);
 }
+/* A value to paste elsewhere and its copy button: one row, the button under it on a narrow screen. */
+.avail-copy {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+  min-width: 0;
+}
+.avail-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.avail-copy-row input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.avail-key {
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.avail-shortcut summary {
+  min-height: 32px;
+  padding: 4px 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+.avail-params {
+  margin: 4px 0;
+  padding-left: 1.2em;
+}
 .avail-fieldset {
   display: grid;
   gap: 6px;
