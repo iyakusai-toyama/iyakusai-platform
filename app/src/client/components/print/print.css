@@ -51,14 +51,17 @@
 .print-fill-table { display: grid; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
 .print-fill-table > legend { font-weight: 700; padding: 0 4px; }
 .print-fill-row, .print-fill-row-entries { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
-.print-fill-row { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+/* A month has had 139 lines, each with all the members to choose from: those out of sight are not laid out. That clips
+   what stands out of a line, so the room for the focus ring is inside it. */
+.print-fill-row { content-visibility: auto; contain-intrinsic-size: auto 200px; margin: -6px -6px 0; padding: 6px 6px 10px; border-bottom: 1px solid var(--line); }
 .print-fill-row > button { align-self: flex-end; }
 .print-fill-table label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 700; }
-.print-fill-table label input { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
+.print-fill-table label input, .print-fill-table label select { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
 .print-fill-table .is-date { flex: 0 1 168px; }
 .print-fill-table .is-times { flex: 1 1 200px; }
 .print-fill-table .is-clock { flex: 0 1 112px; }
 .print-fill-table .is-count { flex: 0 0 72px; }
+.print-fill-table .is-member { flex: 1 1 200px; }
 .print-fill-table .is-number { flex: 1 1 120px; }
 .print-fill-table .is-name { flex: 1 1 130px; }
 .print-fill-table .is-group { flex: 1 1 150px; }

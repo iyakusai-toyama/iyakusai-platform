@@ -58,7 +58,7 @@ export interface FillDays {
   purpose: FillColumn;
   count: FillColumn;
   total: FillBox;
-  /** The entries (ids) that say the same as the whole table: its first and last day, and its total. */
+  /** The entries (ids) that speak for the whole table: the first and the last day of its month, and its total. */
   into: { first: string | null; last: string | null; count: string | null } | null;
 }
 
@@ -110,6 +110,18 @@ export interface PrintFormsResponse {
   forms: PrintForm[];
   /** The folder is there but its list or one of its files cannot be used: the forms that can be are still listed. */
   broken: boolean;
+}
+
+/** A committee member to choose as the user of a line (GET /api/print-forms/members). */
+export interface PrintFormMember {
+  name: string;
+  /** null: not registered yet. */
+  studentId: string | null;
+  departments: string[];
+}
+
+export interface PrintFormMembersResponse {
+  members: PrintFormMember[];
 }
 
 export const PRINT_FORM_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;

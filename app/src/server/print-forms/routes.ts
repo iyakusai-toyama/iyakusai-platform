@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import type { PrintFormsResponse } from '../../shared/print-forms.js';
+import type { PrintFormMember, PrintFormMembersResponse, PrintFormsResponse } from '../../shared/print-forms.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
 import { DomainError } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
@@ -14,6 +14,8 @@ export interface PrintFormRoutesOptions {
   /** The folder of the forms; null or missing: there are none, and the screen shows nothing about them. */
   dir: string | null;
   access: (request: FastifyRequest) => ToolAccess;
+  /** The committee's members, to choose from in 入力して印刷. None without the Discord login (nobody has a student ID). */
+  members: () => PrintFormMember[];
 }
 
 export function registerPrintFormRoutes(app: FastifyInstance, options: PrintFormRoutesOptions): void {
@@ -32,6 +34,13 @@ export function registerPrintFormRoutes(app: FastifyInstance, options: PrintForm
     if (now !== said && now) console.warn(`[print-forms] ${now}`);
     said = now;
     return { forms: forms.map(({ id, title, note, sides, fill }) => ({ id, title, note, sides, fill })), broken: problems.length > 0 };
+  });
+
+  // Names and student IDs, for every member (the chair, 2026-12-27: 氏名と学籍番号は委員全員に公開してよい); not for
+  // temporary staff. Only what a form asks for: no login ID, no Discord ID.
+  app.get('/api/print-forms/members', async (request): Promise<PrintFormMembersResponse> => {
+    requireMember(request);
+    return { members: options.members() };
   });
 
   app.get<{ Params: { id: string } }>('/api/print-forms/:id/file', async (request, reply) => {

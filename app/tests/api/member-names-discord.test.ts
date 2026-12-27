@@ -129,6 +129,29 @@ describe('委員の氏名', () => {
     ]);
   });
 
+  it('gives every member the names and student IDs to choose from in 印刷, and nothing else about them', async () => {
+    writeFileSync(rosterFile(), JSON.stringify({ version: 1, names: { [CHAIR]: '合成 委員長', [MEMBER]: '合成 総務', [NOT_REGISTERED]: '合成 未登録', [LEAVER]: '合成 退会' } }));
+    await start();
+    await register(ctx, CHAIR, '21000001', [ROLE_GENERAL_AFFAIRS]);
+    await register(ctx, MEMBER, '21000002', [ROLE_PLANNING]);
+    // An ordinary member, without a name in the roster: not among the choices, and may choose.
+    const ordinary = await register(ctx, OTHER, '21000003');
+    const leaver = await register(ctx, LEAVER, '21000005');
+    ctx.host.members.get(LEAVER)!.active = false;
+    ctx.clock.now += 600_001;
+    await expect(ctx.service.authenticate(leaver.sessionToken)).rejects.toThrow();
+
+    const res = await call(ordinary.sessionToken, 'GET', '/api/print-forms/members');
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({
+      members: [
+        { name: '合成 委員長', studentId: '21000001', departments: ['総務部'] },
+        { name: '合成 総務', studentId: '21000002', departments: ['企画部'] },
+      ],
+    });
+    expect((await call('nobody', 'GET', '/api/print-forms/members')).status).toBe(401);
+  });
+
   it('saves one name at once, copying the roster file the first time, and refuses a stale version and a name it cannot keep', async () => {
     await start();
     const chair = await register(ctx, CHAIR, '21000001');

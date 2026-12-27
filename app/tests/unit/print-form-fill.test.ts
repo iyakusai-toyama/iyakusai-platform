@@ -4,7 +4,7 @@ import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import { initialValues, marksOf, place, problemsOf, withDate, type FillValues } from '../../src/client/components/print/fill.js';
 import { fillPdf } from '../../src/client/components/print/fillPdf.js';
-import { daysLabel, EMPTY_ROW, initialRepeat, maxRows, nextRow, pageOfRow, repeatDates, repeatProblem, sheetsOf, totalCount, undoRows, withRepeat, withRepeatFrom, withRows, type FillRow } from '../../src/client/components/print/fillRows.js';
+import { daysLabel, EMPTY_ROW, initialRepeat, maxRows, memberChoices, memberOf, nextRow, pageOfRow, repeatDates, repeatProblem, sheetsOf, totalCount, undoRows, withMember, withRepeat, withRepeatFrom, withRows, type FillRow } from '../../src/client/components/print/fillRows.js';
 import { parseFill } from '../../src/server/print-forms/fill.js';
 
 // 印刷 › 入力して印刷 (2026-12-27): what is typed and where it goes on the form, and the PDF made of it. A synthetic form.
@@ -88,7 +88,7 @@ describe('what is typed', () => {
     expect(nextRow(FILL, { ...v, rows: [day('2027-10-31', { time: '9:00～', purpose: '搬入', count: '3' })] })).toEqual(day('2027-11-01', { time: '9:00～', purpose: '搬入', count: '3' }));
     expect(nextRow(FILL, start())).toEqual(day(''));
     // On the list: the same day again, for another person.
-    expect(nextRow(LIST, listed(day('2027-10-31', { start: '09:00', number: '1', name: '合成 一郎', group: '見本部', purpose: '搬入' })))).toEqual(day('2027-10-31', { start: '09:00', group: '見本部', purpose: '搬入' }));
+    expect(nextRow(LIST, listed(day('2027-10-31', { start: '09:00', number: '1', name: '合成 一郎', group: '見本部', purpose: '搬入' })))).toEqual(day('2027-10-31', { start: '09:00', purpose: '搬入' }));
   });
 
   it('says what cannot be printed, and nothing about what is left empty', () => {
@@ -142,8 +142,8 @@ describe('many lines at once (繰り返しで追加)', () => {
     expect(taken).toEqual([]);
     const v = withRepeat(FILL, start(), thursdays);
     expect(v.rows).toEqual(['07', '14', '21', '28'].map((d) => day(`2027-10-${d}`, { time: '18:00～21:00', purpose: '定例の集まり', count: '3' })));
-    // The front of the form says the same as the table.
-    expect(v.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '12' });
+    // The front of the form speaks for the whole month of the table.
+    expect(v.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '12' });
     expect(problemsOf(FILL, v).size).toBe(0);
   });
 
@@ -178,6 +178,10 @@ describe('many lines at once (繰り返しで追加)', () => {
     expect(initialRepeat(FILL, typed({}, {}, [day('2027-10-31')]), today)).toMatchObject({ from: '2027-10-31', to: '2027-10-31' });
     expect(initialRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-07' }), today)).toMatchObject({ weekdays: [4], from: '2027-10-07', to: '2027-10-31' });
     expect(initialRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-20' }), today)).toMatchObject({ to: '2027-10-20' });
+    // A whole month is not a day of use: nothing says which day of the week.
+    const month = typed({ from: '2027-10-01', until: '2027-10-31' });
+    expect(initialRepeat(FILL, month, today)).toMatchObject({ weekdays: [], from: '2027-10-01', to: '2027-10-31' });
+    expect(nextRow(FILL, month)).toEqual(day(''));
     expect(initialRepeat(FILL, start(), today)).toEqual({ weekdays: [], from: today, to: '2027-10-31', row: EMPTY_ROW });
     expect(initialRepeat(LIST, listed(), today)).toMatchObject({ from: '2027-10-01', to: '2027-10-31' });
   });
@@ -189,17 +193,53 @@ describe('many lines at once (繰り返しで追加)', () => {
   });
 
   it('the front goes with the table while nobody typed there, and 元に戻す brings both back', () => {
-    // The end was only following the beginning (withDate).
+    // The end was only following the beginning (withDate): one day, until the table has another.
     const chosen = withDate(FILL, start(), 'from', '2027-10-07');
+    expect(withRows(FILL, chosen, [day('2027-10-07')]).fields).toMatchObject({ from: '2027-10-07', until: '2027-10-07' });
     const added = withRepeat(FILL, chosen, thursdays);
-    expect(added.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '12' });
+    expect(added.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '12' });
     expect(undoRows({ ...added, fields: { ...added.fields, purpose: 'あとから' } }, chosen, added)).toEqual({ ...chosen, fields: { ...chosen.fields, purpose: 'あとから' } });
     const fewer = withRows(FILL, added, added.rows.slice(0, 2));
-    expect(fewer.fields).toMatchObject({ until: '2027-10-14', cars: '6' });
+    expect(fewer.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '6' });
+    // The table goes to another month, and the front with it: February has its own last day.
+    expect(withRows(FILL, fewer, [day('2028-02-03', { count: '1' })]).fields).toMatchObject({ from: '2028-02-01', until: '2028-02-29', cars: '1' });
     // Without lines there is nothing to say: what stands there stays.
-    expect(withRows(FILL, fewer, []).fields).toMatchObject({ from: '2027-10-07', until: '2027-10-14', cars: '6' });
-    const own = withRepeat(FILL, typed({ from: '2027-10-01', until: '2027-10-31', cars: '20' }), thursdays);
-    expect(own.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '20' });
+    expect(withRows(FILL, fewer, []).fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '6' });
+    const own = withRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-28', cars: '20' }), thursdays);
+    expect(own.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '20' });
+  });
+});
+
+describe('the user of a line, chosen from the members', () => {
+  const members = [
+    { name: '合成 一郎', studentId: '10000001', departments: ['システム課', '総務部'] },
+    { name: '合成 二郎', studentId: null, departments: [] },
+    { name: '合成 花子', studentId: '100A0003', departments: ['総務部'] },
+  ];
+
+  it('fills in the student ID and the name; the committee’s name is not written, and someone else’s group goes', () => {
+    const outsider = day('2027-10-07', { name: '見本レンタル', group: '（外部業者）', purpose: '搬入' });
+    expect(memberOf(members, outsider)).toBe(-1);
+    const chosen = { ...outsider, ...withMember(outsider, members, members[2]!) };
+    expect(chosen).toEqual(day('2027-10-07', { number: '100A0003', name: '合成 花子', purpose: '搬入' }));
+    expect(memberOf(members, chosen)).toBe(2);
+    // Someone else after all: the member goes. What was typed by hand stays.
+    expect(withMember(chosen, members, null)).toEqual({ number: '', name: '' });
+    expect(withMember(outsider, members, null)).toEqual({});
+    // The same name with another number is another person; without a number in the list, the one typed is taken.
+    expect(memberOf(members, { ...chosen, number: '10000009' })).toBe(-1);
+    expect(memberOf(members, day('', { number: '10000002', name: '合成 二郎' }))).toBe(1);
+    expect(withMember(EMPTY_ROW, members, members[1]!)).toEqual({ number: '', name: '合成 二郎', group: '' });
+  });
+
+  it('are under each of their departments, in the order of the screens, and those on the form first', () => {
+    expect(memberChoices(members, [])).toEqual([
+      { label: '総務部', at: [0, 2] },
+      { label: 'システム課', at: [0] },
+      { label: '部署なし', at: [1] },
+    ]);
+    expect(memberChoices(members, [day('', { number: '100A0003', name: '合成 花子' }), day('')])[0]).toEqual({ label: 'この用紙に入力済み', at: [2] });
+    expect(memberChoices([], [day('')])).toEqual([]);
   });
 });
 

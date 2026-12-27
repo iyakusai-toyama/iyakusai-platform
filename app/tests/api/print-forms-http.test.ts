@@ -137,6 +137,13 @@ describe('the blank forms over HTTP', () => {
     expect(await list()).toEqual({ forms: [], broken: true });
   });
 
+  it('has no members to choose from without the Discord login, and tells nobody else', async () => {
+    await build();
+    expect((await get(MEMBER, '/api/print-forms/members')).json()).toEqual({ members: [] });
+    expect((await get(TEMP, '/api/print-forms/members')).statusCode).toBe(403);
+    expect((await get(null, '/api/print-forms/members')).statusCode).toBe(401);
+  });
+
   it('is off in the demo unless a folder is given', () => {
     expect(loadConfig({}).printFormsDir).toBeNull();
     expect(loadConfig({ SMM_PRINT_FORMS_DIR: dir }).printFormsDir).toBe(path.resolve(dir));
