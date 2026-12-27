@@ -5,7 +5,7 @@
  */
 
 /** The screen an item is about; 全体: more than one, or none in particular (the login, the notifications). */
-export const NEWS_AREAS = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', 'Bot', 'ログ', '設定', '全体'] as const;
+export const NEWS_AREAS = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', 'Webサイト', '会計', '物品貸出', 'パスワード帳', '印刷', '白パス', 'Bot', 'ログ', '設定', '全体'] as const;
 export type NewsArea = (typeof NEWS_AREAS)[number];
 
 export const NEWS_KINDS = ['new', 'change', 'fix'] as const;
@@ -28,6 +28,7 @@ export const NEWS_LINKS = [
   { href: '#/site', label: 'Webサイト' },
   { href: '#/vault', label: 'パスワード帳' },
   { href: '#/print', label: '印刷' },
+  { href: '#/pass', label: '白パス' },
   { href: '#/books', label: '会計' },
   { href: '#/books/claims', label: '立替の申請' },
   { href: '#/bot', label: 'Bot' },

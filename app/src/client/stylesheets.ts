@@ -24,6 +24,7 @@ import './components/calendar/calendar.css';
 import './components/organizations/organizations.css';
 import './components/vault/vault.css';
 import './components/print/print.css';
+import './components/pass/pass.css';
 import './components/site-editor/site-editor.css';
 import './components/books/cash/cash.css';
 import './components/books/ledger/tx-form.css';

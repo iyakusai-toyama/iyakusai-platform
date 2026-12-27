@@ -14,6 +14,8 @@ export interface FillValues {
   times: Record<string, string>;
   /** The lines of the table (fillRows.ts). */
   rows: FillRow[];
+  /** 白パスの使用報告 set among the lines (their ids): one whose line was deleted since is not offered again. */
+  reports?: readonly string[];
 }
 
 /** A text to set on the form. `from`: the entry it was typed in (an id, or ROWS_FROM), for what is wrong with it. */

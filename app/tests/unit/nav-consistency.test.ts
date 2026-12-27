@@ -62,10 +62,10 @@ const layoutShape = (): LinkShape[] => NAV_LAYOUT.map((item) => ({ label: item.l
 const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
 
 describe('module tabs on every screen', () => {
-  it('the ways to reach people and the running of the committee are each side by side, and four screens share 事務 (2026-12-28)', () => {
+  it('the ways to reach people and the running of the committee are each side by side, and five screens share 事務 (2026-12-28)', () => {
     expect(NAV_LAYOUT.map((item) => item.label)).toEqual(ALL);
     // パスワード帳 last: it appears once the server says so, and moves none of the others.
-    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['掲示板', '印刷', 'ログ', 'パスワード帳']);
+    expect(OFFICE_LAYOUT.map((item) => item.label)).toEqual(['掲示板', '印刷', '白パス', 'ログ', 'パスワード帳']);
     // Every module appears once.
     const keys = NAV_LAYOUT.map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -119,7 +119,7 @@ describe('module tabs on every screen', () => {
   });
 
   it('the rental screens link to 事務 alone: none of its other screens, and no question about the password book (2026-12-28)', () => {
-    for (const page of RENTAL_PAGES) expect(read(page)).not.toMatch(/\/#\/(vault|print|logs)|data-vault-tab/);
+    for (const page of RENTAL_PAGES) expect(read(page)).not.toMatch(/\/#\/(vault|print|pass|logs)|data-vault-tab/);
     for (const script of ['src/rental-web/app.js', 'src/rental-web/supplies.js']) expect(read(script)).not.toMatch(/vault/);
   });
 

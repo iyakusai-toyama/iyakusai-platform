@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { PASS_REPORT_FORM, passHref } from '../../../shared/pass-uses';
 import { printFormFileUrl, type PrintForm, type PrintFormsResponse, type PrintFormSides } from '../../../shared/print-forms';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
@@ -74,6 +75,11 @@ export function PrintForms({ onFill }: { onFill: (formId: string) => void }) {
               <div className="print-poster-text">
                 <p className="print-form-title">{form.title}</p>
                 {form.note && <p className="hint">{form.note}</p>}
+                {form.id === PASS_REPORT_FORM && (
+                  <p className="hint">
+                    委員の使用報告を読み込んで作成するときは、<a href={passHref({ month: null, report: false })}>白パス</a>から始めてください。
+                  </p>
+                )}
                 <p className="hint">
                   印刷画面で <strong>{SIDES_LABEL[form.sides]}</strong> を選んでください。
                 </p>

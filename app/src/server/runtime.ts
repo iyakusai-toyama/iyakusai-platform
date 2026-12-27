@@ -81,6 +81,8 @@ import { AssignmentsStore } from './assignments/store.js';
 import { PushStore } from './push/store.js';
 import { PushService } from './push/service.js';
 import { seedBulletinDemo } from './bulletin/seed.js';
+import { seedPassUsesDemo } from './pass-uses/seed.js';
+import { PassUseStore } from './pass-uses/store.js';
 import { VaultCipher } from './vault/cipher.js';
 import type { VaultRuntime } from './vault/routes.js';
 import { demoVaultCipher, seedVaultDemo } from './vault/seed.js';
@@ -541,6 +543,17 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     if (bulletin && fullDemo) await tryDemoExtra('掲示板', () => seedBulletinDemoExtras(bulletin!, extrasContext));
   }
 
+  // 白パスの使用報告 (2026-12-28): pass-uses.sqlite3 beside the notice board, and off by itself in the same way.
+  let passUses: PassUseStore | null = null;
+  if (decisionsDir) {
+    try {
+      passUses = new PassUseStore(decisionsDir);
+    } catch {
+      console.error('白パスの使用報告の保存ファイル（pass-uses.sqlite3）を開けないか、形式が正しくないため、白パスの使用報告だけを止めました。ファイルは変更していません。ほかの機能は動きます。');
+    }
+    if (passUses && config.auth.mode === 'demo') seedPassUsesDemo(passUses, initial.users.filter((u) => !u.disabled).map((u) => u.id), now);
+  }
+
   // ログ tab's past chat logs (2026-12-08): imported once into archives/gchat beside the notice board (the mail folder in
   // production; not in the app's backup: the drive keeps the original, _目録/gchat). Read once here. Not there = not
   // imported yet. Logs that cannot be read turn the chat logs off only. The demo has synthetic logs in memory.
@@ -807,6 +820,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     demoMinutes,
     dayof,
     bulletin,
+    passUses,
     news,
     archives,
     assignments,
@@ -829,6 +843,10 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
   }
   if (bulletin) {
     const opened = bulletin;
+    app.addHook('onClose', async () => opened.close());
+  }
+  if (passUses) {
+    const opened = passUses;
     app.addHook('onClose', async () => opened.close());
   }
   if (assignments) {

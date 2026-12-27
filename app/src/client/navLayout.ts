@@ -6,14 +6,14 @@
  * (会計・物品貸出・事務).
  *
  * 事務 (2026-12-28, the chair's decision): 掲示板・印刷・ログ・パスワード帳 share one tab, and a row under the tabs moves
- * between them (OFFICE_LAYOUT). They keep their own addresses. Everything else stays a tab of its own: from 2026-11-23 to
+ * between them (OFFICE_LAYOUT); 白パス joined them the same day. They keep their own addresses. Everything else stays a tab of its own: from 2026-11-23 to
  * 12-05 the modules were in two groups (連絡 and 運営), and the chair found them hard to use folded away.
  */
 
 export type NavKey = 'home' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'office' | 'bot' | 'site' | 'settings';
 
 /** The screens of the 事務 tab. */
-export type OfficeKey = 'board' | 'print' | 'logs' | 'vault';
+export type OfficeKey = 'board' | 'print' | 'pass' | 'logs' | 'vault';
 
 export interface NavLayoutItem {
   key: NavKey;
@@ -41,7 +41,7 @@ export const NAV_LAYOUT: readonly NavLayoutItem[] = [
   { key: 'books', label: '会計' },
   // Absent while rental is stopped (設定 › 使う機能).
   { key: 'rental', label: '物品貸出', labelBreaks: ['物品', '貸出'] },
-  // 事務 (2026-12-28): 掲示板・印刷・ログ・パスワード帳, below. It opens 掲示板.
+  // 事務 (2026-12-28): 掲示板・印刷・白パス・ログ・パスワード帳, below. It opens 掲示板.
   { key: 'office', label: '事務' },
   { key: 'bot', label: 'Bot' },
   { key: 'settings', label: '設定' },
@@ -56,6 +56,8 @@ export const OFFICE_LAYOUT: ReadonlyArray<{ key: OfficeKey; label: string }> = [
   { key: 'board', label: '掲示板' },
   // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
   { key: 'print', label: '印刷' },
+  // 白パス (2026-12-28): the members report the use of 特別駐車券, and the month's report is made from them. For everyone.
+  { key: 'pass', label: '白パス' },
   // ログ (2026-12-08): the records to read back — the Bot's requests, the past chat logs (their readers only), the
   // system's changes and the ways to the other records.
   { key: 'logs', label: 'ログ' },
