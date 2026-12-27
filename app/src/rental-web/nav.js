@@ -1,5 +1,5 @@
 // The row of tabs on the rental screens (index.html, supplies.html), as on the common screens
-// (src/client/components/AppShell.tsx, GlobalNav; 2026-12-05): one tab for every module. Where the row is wider than
+// (src/client/components/AppShell.tsx, GlobalNav; 2026-12-05): the same tabs. Where the row is wider than
 // the screen (900px and narrower, styles.css) it scrolls sideways, and this brings this screen's tab into view with a
 // little of its neighbour, scrolling only the row. Where the row is wider than the nav, ‹ and › buttons at its ends
 // move it about a screen (2026-12-20; from 2026-12-19 a drawn ‹ › that took no tap), as GlobalNav does. They are made
@@ -76,7 +76,7 @@
     resized.observe(row);
     if (nav) resized.observe(nav);
   }
-  // パスワード帳 and Webサイト appear once the server says so (and app.js may keep 物品貸出 alone), which moves this
+  // Webサイト appears once the server says so (and app.js may keep 物品貸出 alone), which moves this
   // screen's tab along the row.
   new MutationObserver(() => {
     show();

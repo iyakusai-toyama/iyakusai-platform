@@ -34,18 +34,18 @@ async function open(page: Page, hash: string) {
   return { puts };
 }
 
-// Rental is a tab between 会計 and 印刷 (2026-12-05; this person has no password book). In use: the tab is there; the
+// Rental is a tab between 会計 and 事務. In use: the tab is there; the
 // settings are then opened again.
 async function expectRentalOffered(page: Page) {
   await expect(page.getByTestId('nav-rental')).toHaveCount(1);
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '物品貸出', '印刷', 'Bot', 'ログ', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '物品貸出', '事務', 'Bot', '設定']);
   await page.goto('/#/settings/features');
   await expect(page.getByTestId('features')).toBeVisible();
 }
 
-// Stopped: no link to rental; 会計 and 印刷 close up.
+// Stopped: no link to rental; 会計 and 事務 close up.
 async function expectRentalGone(page: Page) {
-  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '掲示板', '会計', '印刷', 'Bot', 'ログ', '設定']);
+  await expect.poll(() => tabRow(page)).toEqual(['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', '会計', '事務', 'Bot', '設定']);
   await expect(page.getByTestId('nav-rental')).toHaveCount(0);
 }
 

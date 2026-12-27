@@ -40,7 +40,7 @@ test('not signed in, GATCHAN says to sign in and shows nothing of the tool', asy
   const res = await page.goto('/gatchan/');
   expect(res!.status()).toBe(401);
   await expect(page.getByRole('heading', { name: 'GATCHAN を開けません' })).toBeVisible();
-  await expect(page.getByRole('link', { name: '印刷タブを開く' })).toHaveAttribute('href', '/#/print');
+  await expect(page.getByRole('link', { name: '印刷の画面を開く' })).toHaveAttribute('href', '/#/print');
   expect((await page.request.get('/gatchan/assets/')).status()).toBe(401);
 });
 

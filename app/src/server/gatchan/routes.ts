@@ -115,8 +115,8 @@ export function registerGatchanRoutes(app: FastifyInstance, options: GatchanRout
           page(
             'GATCHAN',
             signedOut
-              ? '<h1>GATCHAN を開けません</h1><p>委員会のアカウントでログインした委員だけが使えます。ログインしてから、印刷タブの「GATCHAN を開く」から開いてください。</p><p><a href="/#/print">印刷タブを開く</a></p>'
-              : '<h1>GATCHAN を開けません</h1><p>このアカウントでは使えません。GATCHAN は、Discord につながった委員のアカウントだけが使えます（臨時スタッフのアカウントでは開けません）。</p><p><a href="/#/print">印刷タブへ戻る</a></p>',
+              ? '<h1>GATCHAN を開けません</h1><p>委員会のアカウントでログインした委員だけが使えます。ログインしてから、事務タブの「印刷」にある「GATCHAN を開く」から開いてください。</p><p><a href="/#/print">印刷の画面を開く</a></p>'
+              : '<h1>GATCHAN を開けません</h1><p>このアカウントでは使えません。GATCHAN は、Discord につながった委員のアカウントだけが使えます（臨時スタッフのアカウントでは開けません）。</p><p><a href="/#/print">印刷の画面へ戻る</a></p>',
           ),
         );
     }
@@ -125,7 +125,7 @@ export function registerGatchanRoutes(app: FastifyInstance, options: GatchanRout
         .code(404)
         .type('text/html; charset=utf-8')
         .header('Cache-Control', 'no-store')
-        .send(page('GATCHAN', '<h1>GATCHAN を開けません</h1><p>このサーバーには GATCHAN が入っていません。</p><p><a href="/#/print">印刷タブへ戻る</a></p>'));
+        .send(page('GATCHAN', '<h1>GATCHAN を開けません</h1><p>このサーバーには GATCHAN が入っていません。</p><p><a href="/#/print">印刷の画面へ戻る</a></p>'));
     }
     const file = files.get(rel);
     if (!file) return reply.code(404).type(PLAIN).header('Cache-Control', 'no-store').send('ファイルが見つかりません。');

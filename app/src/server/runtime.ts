@@ -549,7 +549,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       try {
         gchat = GchatArchive.open(path.join(decisionsDir, GCHAT_ARCHIVE_DIR));
       } catch (err) {
-        console.error(`過去のチャットのログ（${GCHAT_ARCHIVE_DIR}）を読めないため、ログタブの Google Chat だけを止めました（${err instanceof Error ? err.message : String(err)}）。ほかの機能は動きます。`);
+        console.error(`過去のチャットのログ（${GCHAT_ARCHIVE_DIR}）を読めないため、ログの Google Chat だけを止めました（${err instanceof Error ? err.message : String(err)}）。ほかの機能は動きます。`);
       }
     }
     archives = { gchat, access: new ArchivesAccessStore(path.join(decisionsDir, ARCHIVES_ACCESS_FILE)) };
