@@ -189,13 +189,15 @@ describe('what the Bot is given, and what becomes of its answer', () => {
   it('is new for a person until they opened News, for two weeks, and never from before News began', () => {
     changes = [change('before', '2026-12-27T01:00:00.000Z'), change('after', '2026-12-28T04:00:00.000Z')];
     news.take(answer(['before']));
-    expect(news.summary('u1')).toEqual({ unread: 0, items: [] });
+    // The home screen lists the newest ones all the same, without 新着.
+    expect(news.summary('u1')).toMatchObject({ unread: 0, items: [{ unread: false }] });
     now = '2026-12-28T05:00:00.000Z';
     expect(news.take(answer(['after'], { items: [item({ title: '新しい記事' }), item({ title: '二つ目' })] }))).toBeNull();
-    expect(news.summary('u1')).toMatchObject({ unread: 2, items: [{ title: '新しい記事' }, { title: '二つ目' }] });
+    expect(news.summary('u1')).toMatchObject({ unread: 2, items: [{ title: '新しい記事', unread: true }, { title: '二つ目', unread: true }, { unread: false }] });
     store.markSeen('u1', now);
     store.markSeen('u1', NOW); // never back
     expect(news.summary('u1').unread).toBe(0);
+    expect(news.summary('u1').items.map((i) => i.unread)).toEqual([false, false, false]);
     expect(news.summary('u2').unread).toBe(2);
     now = '2027-01-12T05:00:00.000Z';
     expect(news.summary('u2').unread).toBe(0);

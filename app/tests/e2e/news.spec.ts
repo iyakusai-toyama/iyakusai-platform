@@ -6,12 +6,14 @@ import { expect, loginAs, resetSample, test } from './fixtures.js';
 
 const rows = (page: Page) => page.getByTestId('news-row');
 
-test('the home screen shows what is new, leads to the item, and is quiet after it was read', async ({ page }) => {
+test('the home screen lists the five newest, leads to the item, and keeps them without 新着 after they were read', async ({ page }) => {
   await resetSample(page);
   await loginAs(page, 'u-editor-a');
   await page.goto('/#/home');
-  await expect(rows(page)).toHaveCount(3);
-  await expect(page.locator('#home-bulletin-title')).toContainText('掲示板の新着');
+  const home = page.getByTestId('home-bulletin');
+  await expect(home.locator('.bulletin-row')).toHaveCount(5);
+  await expect(home.locator('#home-bulletin-title')).toContainText('掲示板の新着（');
+  await expect(rows(page).first().getByText('新着', { exact: true })).toBeVisible();
   const second = rows(page).nth(1);
   const title = (await second.locator('.bulletin-row-text').innerText()).trim();
   await second.click();
@@ -20,11 +22,12 @@ test('the home screen shows what is new, leads to the item, and is quiet after i
   await expect(opened).toContainText(title);
   await expect(opened).toBeInViewport();
   await expect(opened).toBeFocused();
-  // The marks of what was new stay while the page is open; the home screen no longer has it.
+  // The marks of what was new stay while the page is open; the home screen has it still, as read.
   await expect(opened.getByText('新着', { exact: true })).toBeVisible();
   await page.goto('/#/home');
-  await expect(page.getByTestId('home-tasks').or(page.locator('main')).first()).toBeVisible();
-  await expect(rows(page)).toHaveCount(0);
+  await expect(home.locator('.bulletin-row')).toHaveCount(5);
+  await expect(rows(page).filter({ hasText: title })).toHaveCount(1);
+  await expect(rows(page).getByText('新着', { exact: true })).toHaveCount(0);
 });
 
 test('News is a part of the board: the switch, the months, the way to the screen, and nothing to manage for a member', async ({ page }) => {

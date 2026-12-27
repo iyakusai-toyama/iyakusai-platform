@@ -232,7 +232,13 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     const day = today();
     const reads = store.readsOf(viewer.user.id);
     const rows = unreadRows(viewer, day);
-    return { unreadTotal: rows.length, items: rows.slice(0, BULLETIN_LIMITS.homeItems).map((row) => listItem(row, viewer, day, reads)), news: deps.news?.summary(viewer.user.id) ?? null };
+    const listed = (some: BulletinRow[]) => some.slice(0, BULLETIN_LIMITS.homeItems).map((row) => listItem(row, viewer, day, reads));
+    // Those of other departments that an administrator may open are not told about on their home screen.
+    const recent = store
+      .list('current', day)
+      .filter((row) => (targeted(viewer, row) || row.createdBy === viewer.user.id) && !isUnread(viewer, row, day, reads))
+      .sort((a, b) => Date.parse(b.announcedAt) - Date.parse(a.announcedAt));
+    return { unreadTotal: rows.length, items: listed(rows), recent: listed(recent), news: deps.news?.summary(viewer.user.id) ?? null };
   });
 
   // Everything on the board for this person is read (the button above the list).

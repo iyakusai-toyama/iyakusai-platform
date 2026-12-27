@@ -60,7 +60,8 @@ export const NEWS_LIMITS = {
   backfillDays: 14,
   /** An item is new for a person for this long, unless they opened News since. */
   freshDays: 14,
-  homeItems: 3,
+  /** The newest items given to the home screen, read or not (it shows BULLETIN_LIMITS.homeItems rows with the notices). */
+  homeItems: 5,
   page: 100,
   countMax: 1000,
 } as const;
@@ -113,10 +114,10 @@ export interface NewsListResponse {
   status: NewsStatus | null;
 }
 
-/** News' part of the home screen (GET /api/bulletin/summary). */
+/** News' part of the home screen (GET /api/bulletin/summary): how many are new, and the newest items, read or not. */
 export interface NewsSummary {
   unread: number;
-  items: Pick<NewsItem, 'id' | 'at' | 'area' | 'kind' | 'title'>[];
+  items: Pick<NewsItem, 'id' | 'at' | 'area' | 'kind' | 'title' | 'unread'>[];
 }
 
 export const newsParagraphs = (body: string): string[] =>

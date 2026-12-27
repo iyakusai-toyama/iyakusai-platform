@@ -164,12 +164,12 @@ describe('the members', () => {
     expect((await call(TEMP, 'GET', '/api/bulletin/news')).status).toBe(403);
     expect((await call(TEMP, 'POST', '/api/bulletin/news/seen', { upTo: new Date(now).toISOString() })).status).toBe(403);
     expect((await call(MEMBER, 'GET', '/api/bulletin/meta')).json).toMatchObject({ enabled: true, news: true });
-    expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, news: { unread: 1, items: [{ title: '合成の記事', area: '印刷' }] } });
+    expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, news: { unread: 1, items: [{ title: '合成の記事', area: '印刷', unread: true }] } });
     const list = (await call(MEMBER, 'GET', '/api/bulletin/news')).json;
     expect(list).toMatchObject({ total: 1, status: null, items: [{ ...ITEM, at: '2026-12-27T05:00:00.000Z', unread: true }] });
     expect(list.items[0]).not.toHaveProperty('revision');
     const { publishedAt } = list.items[0];
-    expect((await call(MEMBER, 'POST', '/api/bulletin/news/seen', { upTo: publishedAt })).json).toEqual({ unread: 0, items: [] });
+    expect((await call(MEMBER, 'POST', '/api/bulletin/news/seen', { upTo: publishedAt })).json).toMatchObject({ unread: 0, items: [{ title: '合成の記事', unread: false }] });
     expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json.news.unread).toBe(0);
     expect((await call(ADMIN, 'GET', '/api/bulletin/summary')).json.news.unread).toBe(1);
   });

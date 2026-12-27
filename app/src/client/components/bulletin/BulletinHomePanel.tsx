@@ -1,17 +1,18 @@
 import { useCallback, useEffect } from 'react';
 import { ApiFailure } from '../../api';
 import { useLoader } from '../../useLoader';
-import type { BulletinSummaryResponse } from '../../../shared/bulletin';
+import { homeBoardRows, type BulletinSummaryResponse } from '../../../shared/bulletin';
 import { BOARD_HREF, bulletinApi } from './bulletinApi';
 import { NEWS_HREF } from '../../../shared/news';
 import { BulletinRowLink } from './BulletinRowLink';
 import { NewsRowLink } from './NewsRowLink';
 
 /**
- * 掲示板の新着 on the home screen: the notices on the board this person has not opened yet (重要 first). Shown only
- * while there is one; opening a notice takes it off. Under the notices, what is new in News (2026-12-28), which
- * opening News takes off. Nothing is shown where the board is off or the person is not a committee member. The count of
- * the notices is handed up for the attention line (null: nothing to count); News asks for nothing, so it is not in it.
+ * 掲示板の新着 on the home screen: the notices this person has not opened yet (重要 first), then the newest of the board
+ * and of News, read or not, five rows in all (2026-12-28; until then only what was new). 新着 and the coloured edge are
+ * for what is new. Nothing is shown where the board is empty or off, or the person is not a committee member. The count
+ * of the new notices is handed up for the attention line (null: nothing to count); News asks for nothing, so it is not
+ * in it.
  */
 export function BulletinHomePanel({ refresh, onCount }: { refresh: number; onCount: (count: number | null) => void }) {
   const fetcher = useCallback(
@@ -44,43 +45,31 @@ export function BulletinHomePanel({ refresh, onCount }: { refresh: number; onCou
       </section>
     );
   }
-  const news = summary?.news && summary.news.unread > 0 ? summary.news : null;
-  if (!summary || (summary.unreadTotal === 0 && !news)) return null;
+  const rows = summary ? homeBoardRows(summary) : [];
+  if (!summary || rows.length === 0) return null;
+  const fresh = summary.unreadTotal + (summary.news?.unread ?? 0);
+  const more = (type: 'notice' | 'news', total: number) => total - rows.filter((r) => r.type === type && r.item.unread).length;
+  const moreNotices = more('notice', summary.unreadTotal);
+  const moreNews = more('news', summary.news?.unread ?? 0);
   return (
-    <section className="panel bulletin-home" id="home-bulletin" tabIndex={-1} aria-labelledby="home-bulletin-title" data-testid="home-bulletin">
+    <section className={`panel bulletin-home ${fresh > 0 ? 'has-new' : ''}`} id="home-bulletin" tabIndex={-1} aria-labelledby="home-bulletin-title" data-testid="home-bulletin">
       <div className="panel-head">
-        <h2 id="home-bulletin-title">掲示板の新着（{summary.unreadTotal + (news?.unread ?? 0)} 件）</h2>
-        <a className="button secondary" href={summary.unreadTotal > 0 ? BOARD_HREF : NEWS_HREF}>
+        <h2 id="home-bulletin-title">掲示板の新着{fresh > 0 && `（${fresh} 件）`}</h2>
+        <a className="button secondary" href={BOARD_HREF}>
           掲示板を開く
         </a>
       </div>
-      {news && summary.unreadTotal > 0 && <h3>お知らせ</h3>}
-      {summary.unreadTotal > 0 && (
-        <ul className="rows bulletin-rows">
-          {summary.items.map((item) => (
-            <li key={item.id}>
-              <BulletinRowLink item={item} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {summary.unreadTotal > summary.items.length && <p className="hint">ほか {summary.unreadTotal - summary.items.length} 件（掲示板で読めます）</p>}
-      {news && (
-        <>
-          <h3>News（基盤システムの変更）</h3>
-          <ul className="rows bulletin-rows" data-testid="home-news">
-            {news.items.map((item) => (
-              <li key={item.id}>
-                <NewsRowLink item={item} />
-              </li>
-            ))}
-          </ul>
-          {news.unread > news.items.length && (
-            <p className="hint">
-              ほか {news.unread - news.items.length} 件（<a href={NEWS_HREF}>News で読めます</a>）
-            </p>
-          )}
-        </>
+      <ul className="rows bulletin-rows">
+        {rows.map((r) => (
+          <li key={r.item.id}>{r.type === 'news' ? <NewsRowLink item={r.item} /> : <BulletinRowLink item={r.item} home />}</li>
+        ))}
+      </ul>
+      {moreNotices + moreNews > 0 && (
+        <p className="hint" data-testid="home-bulletin-more">
+          新着はほかに、{moreNotices > 0 && <a href={BOARD_HREF}>お知らせ {moreNotices} 件</a>}
+          {moreNotices > 0 && moreNews > 0 && '・'}
+          {moreNews > 0 && <a href={NEWS_HREF}>News {moreNews} 件</a>}
+        </p>
       )}
     </section>
   );

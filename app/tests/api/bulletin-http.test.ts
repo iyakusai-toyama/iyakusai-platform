@@ -108,7 +108,9 @@ describe('who a notice is shown to', () => {
     expect((await call(SOMU, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(0);
 
     expect((await call(NAIMU, 'POST', `/api/bulletin/${made.id}/read`, {})).json).toEqual({ unreadTotal: 0 });
-    expect((await call(NAIMU, 'GET', '/api/bulletin/summary')).json).toEqual({ unreadTotal: 0, items: [], news: null });
+    // Read (or their own): still among the home screen's rows, no longer new.
+    expect((await call(NAIMU, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, items: [], recent: [{ id: made.id, unread: false }], news: null });
+    expect((await call(SOMU, 'GET', '/api/bulletin/summary')).json.recent).toMatchObject([{ id: made.id, unread: false }]);
     expect((await call(NAIMU, 'GET', `/api/bulletin/${made.id}`)).json.post).toMatchObject({ unread: false, canEdit: false, readers: null });
     // The other member is not affected by that read.
     expect((await call(KAIKEI, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(1);
@@ -134,8 +136,10 @@ describe('who a notice is shown to', () => {
     );
     app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date((now += 1000)).toISOString(), bulletin: board });
     expect(await titles(other)).toEqual([]);
-    expect((await call(other, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(0);
+    expect((await call(other, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, recent: [] });
     expect((await call(other, 'GET', `/api/bulletin/${made.id}`)).status).toBe(404);
+    // An administrator may open it on the board, but their home screen does not tell of it.
+    expect((await call(ADMIN, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, items: [], recent: [] });
     expect((await call(other, 'POST', `/api/bulletin/${made.id}/read`, {})).status).toBe(404);
     expect((await call(other, 'PUT', `/api/bulletin/${made.id}`, { ...draft(), expectedVersion: 1, announce: false })).status).toBe(404);
 
