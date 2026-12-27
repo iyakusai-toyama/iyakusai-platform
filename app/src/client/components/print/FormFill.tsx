@@ -7,8 +7,8 @@ import { pdfPagePictures } from '../books/filebox/pdfThumb';
 import { HeldLine } from '../HeldForms';
 import { initialValues, marksOf, problemsOf, withDate, type FillValues } from './fill';
 import { FILL_FONT_URL, fillPdf, type FilledPdf } from './fillPdf';
-import { ROWS_FROM, sheetsOf, type Repeat } from './fillRows';
-import { FillTable } from './FillTable';
+import { reportsProblem, ROWS_FROM, sheetsOf, withReports, type Repeat } from './fillRows';
+import { FillTable, type Reported } from './FillTable';
 import { NO_DIALOG, usePrintFrame } from './printFrame';
 import { HELD_FORM_PREFIX, loadForms, SIDES_LABEL } from './PrintForms';
 
@@ -23,7 +23,17 @@ const REDRAW_MS = 400;
 /** The longer side of a page's picture: sharp at the size it is shown, on a dense screen too. */
 const PICTURE_PX = 1300;
 
-export function FormFill({ formId, userName, onBack }: { formId: string; userName: string; onBack: () => void }) {
+interface FormFillProps {
+  formId: string;
+  userName: string;
+  /** The screen it was opened from. */
+  from?: string;
+  /** The members' reports: a form opened anew has them on it already. */
+  reported?: Reported;
+  onBack: () => void;
+}
+
+export function FormFill({ formId, userName, from = '印刷', reported, onBack }: FormFillProps) {
   const { data, error, retry } = useLoader(loadForms);
   const [round, setRound] = useState(0);
   const openAnew = useCallback(() => setRound((n) => n + 1), []);
@@ -32,7 +42,7 @@ export function FormFill({ formId, userName, onBack }: { formId: string; userNam
     <>
       <div>
         <button type="button" className="secondary" onClick={onBack} data-testid="print-fill-back">
-          ← 印刷に戻る
+          ← {from}に戻る
         </button>
       </div>
       {error && (
@@ -50,10 +60,10 @@ export function FormFill({ formId, userName, onBack }: { formId: string; userNam
       )}
       {data && !form?.fill && (
         <p className="status warning" role="status" data-testid="print-fill-none">
-          この用紙には、画面で入力できる欄がありません。印刷に戻って選び直してください。
+          この用紙は、画面で入力できません。{from}に戻ってください。
         </p>
       )}
-      {form?.fill && <FillScreen key={round} form={form} fill={form.fill} userName={userName} onOpenAnew={openAnew} />}
+      {form?.fill && <FillScreen key={round} form={form} fill={form.fill} userName={userName} reported={reported} onOpenAnew={openAnew} />}
     </>
   );
 }
@@ -75,16 +85,20 @@ async function loadParts(formId: string, signal: AbortSignal): Promise<Parts> {
 }
 
 /** All that is typed on the screen, as it is kept while the person is on another one. */
-interface Typed {
+export interface Typed {
   values: FillValues;
   repeat: Repeat | null;
 }
 
-function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fill: PrintFormFill; userName: string; onOpenAnew: () => void }) {
+function FillScreen({ form, fill, userName, reported, onOpenAnew }: { form: PrintForm; fill: PrintFormFill; userName: string; reported: Reported | undefined; onOpenAnew: () => void }) {
   const holdKey = `${HELD_FORM_PREFIX}${form.id}`;
   const [today] = useState(() => jstDate(new Date()));
   const [left] = useState(() => heldValues<Typed>(holdKey));
-  const [values, setValues] = useState<FillValues>(() => left?.values ?? initialValues(fill, { today, me: userName }));
+  const [values, setValues] = useState<FillValues>(() => {
+    if (left) return left.values;
+    const blank = initialValues(fill, { today, me: userName });
+    return fill.lines && reported && !reportsProblem(fill, blank, reported.uses) ? withReports(fill, blank, reported.uses) : blank;
+  });
   const [repeat, setRepeat] = useState<Repeat | null>(left?.repeat ?? null);
   const held = useHeldForm(holdKey, { values, repeat } satisfies Typed, { what: '用紙', label: form.title });
   const { data: parts, error: partsError, retry } = useLoader(useCallback((signal: AbortSignal) => loadParts(form.id, signal), [form.id]));
@@ -193,7 +207,7 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
               />
             </div>
           ))}
-          {(fill.days || fill.lines) && <FillTable fill={fill} values={values} repeat={repeat} today={today} problem={problems.get(ROWS_FROM)} onChange={setValues} onRepeat={setRepeat} onPage={setPage} />}
+          {(fill.days || fill.lines) && <FillTable fill={fill} values={values} repeat={repeat} today={today} reported={reported} problem={problems.get(ROWS_FROM)} onChange={setValues} onRepeat={setRepeat} onPage={setPage} />}
         </form>
         <div className="print-fill-side">
           <div className="print-form-actions">

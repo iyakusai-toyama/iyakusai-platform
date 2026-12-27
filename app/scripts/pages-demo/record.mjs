@@ -26,6 +26,12 @@ const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 // The demo's minutes (2026-12-16): the meetings it starts with (DEMO_MINUTES_IDS in src/server/demo-extras/minutes.ts).
 const DEMO_MINUTES_IDS = ['mt_d0d0000000000001', 'mt_d0d0000000000002', 'mt_d0d0000000000003', 'mt_d0d0000000000004', 'mt_d0d0000000000005', 'mt_d0d0000000000006'];
 // 巡回の起点。画面の中のリンク（#/ で始まるもの）と応答の中の ID からも行き先を足す。
+/** 日本の先月（YYYY-MM）。 */
+function monthBefore() {
+  const now = new Date(Date.now() + 9 * 3_600_000);
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+}
+
 const SEED_ROUTES = [
   '#/home',
   '#/board',
@@ -53,6 +59,9 @@ const SEED_ROUTES = [
   // Webサイト (2026-12-16): the demo's full data answers the tab with synthetic roles.
   '#/site',
   '#/print',
+  // 白パス（2026-12-28）: 前の月へはボタンで移るので、その月も起点に置く。
+  '#/pass',
+  `#/pass/${monthBefore()}`,
   '#/books',
   ...BOOKS_SECTION_KEYS.map((s) => `#/books/${s}`),
   ...BOT_SECTIONS.map((s) => `#/bot/${s}`),

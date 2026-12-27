@@ -668,6 +668,14 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
   .office-nav ul { padding: 0; }
   .office-nav a { padding-inline: 12px; }
 }
+/* Five of them in one row on a phone (白パス, 2026-12-28); each stays 44px wide at least. */
+@media (max-width: 480px) {
+  .office-nav ul { gap: 0; }
+  .office-nav a { justify-content: center; min-width: 44px; padding-inline: 8px; }
+}
+@media (max-width: 360px) {
+  .office-nav a { padding-inline: 5px; }
+}
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }
 .banner-error { background: var(--red-bg); color: var(--red); border-left-color: var(--red); }

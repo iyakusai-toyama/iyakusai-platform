@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { BOOKS_BACKUP_TABLES } from '../books/tables.js';
+import { PASS_USES_FILE, PASS_USES_TABLES } from '../pass-uses/store.js';
 
 // Backup of the unified app's data, safe while the app runs (run inside the container):
 //   docker exec iyakusai-app node dist/server/ops/backup.js
@@ -411,6 +412,30 @@ async function main(): Promise<void> {
       copy.close();
     }
     manifest.files['mailbox/bulletin.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
+  }
+
+  // 白パスの使用報告 (2026-12-28): pass-uses.sqlite3 next to bulletin.sqlite3 (the reports and their history).
+  const passUsesDb = path.join(data, 'mailbox', PASS_USES_FILE);
+  if (existsSync(passUsesDb)) {
+    const dest = path.join(target, 'mailbox', PASS_USES_FILE);
+    mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const source = new DatabaseSync(passUsesDb, { readOnly: true });
+    try {
+      await backup(source, dest);
+    } finally {
+      source.close();
+    }
+    const copy = new DatabaseSync(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+      if (check.integrity_check !== 'ok') throw new Error('白パスの使用報告の複製の整合性を確認できませんでした。');
+      for (const table of PASS_USES_TABLES) {
+        manifest.counts[`passUses.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
+      }
+    } finally {
+      copy.close();
+    }
+    manifest.files[`mailbox/${PASS_USES_FILE}`] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
   }
 
   // 部署の割り振り (2026-12-04): assignments.sqlite3 next to bulletin.sqlite3 (the units, each member's place and

@@ -1,0 +1,46 @@
+/* 白パス (2026-12-28): the report of a use on the left, the month's reports on the right; one under the other when narrow. */
+.main.pass-main { width: 100%; max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.pass-columns { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); align-items: start; gap: 16px 28px; }
+.pass-new { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.panel.pass-new h3, .pass-new .hint, .pass-new .status, .pass-list h3, .pass-list .hint, .pass-list .status { margin: 0; }
+.panel.pass-new h3, .pass-list h3 { font-size: 1.05rem; color: inherit; }
+.pass-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pass-form-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
+.pass-form-row > .field-error, .pass-form-row > .hint { flex: 1 1 100%; margin: 0; }
+.pass-form label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 700; }
+.pass-form input, .pass-form select { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
+.pass-form [aria-invalid='true'] { border: 2px solid var(--red); }
+.pass-form .is-date { flex: 1 1 100%; }
+.pass-form .is-date input { max-width: 180px; }
+.pass-form .is-clock { flex: 0 1 130px; }
+.pass-form .is-purpose { flex: 1 1 200px; }
+.pass-form .is-count { flex: 0 0 80px; }
+.pass-form .is-who { flex: 1 1 100%; }
+.pass-form .is-name, .pass-form .is-group { flex: 1 1 140px; }
+.pass-form .is-number { flex: 1 1 100%; }
+.pass-form .is-number input { max-width: 200px; }
+.pass-form button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
+.pass-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.pass-list-head, .pass-list-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.pass-list-head h3:focus { outline: none; }
+.pass-months { display: flex; gap: 8px; }
+.pass-list-tools p { margin: 0; font-variant-numeric: tabular-nums; }
+.pass-row { display: grid; grid-template-columns: 11.5em minmax(0, 1fr) auto; align-items: start; gap: 2px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pass-row > p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pass-row-when { grid-column: 1; grid-row: 1 / span 2; font-variant-numeric: tabular-nums; }
+.pass-row-when span { display: block; }
+.pass-row-who, .pass-row-what { grid-column: 2; }
+.pass-row-actions { grid-column: 3; grid-row: 1 / span 2; display: flex; gap: 6px; align-self: center; }
+.pass-row > .status { grid-column: 1 / -1; margin: 4px 0 0; }
+.pass-row.is-editing { grid-template-columns: minmax(0, 1fr); padding: 12px; background: var(--surface-sunken); }
+
+@media (max-width: 900px) {
+  .pass-columns { grid-template-columns: minmax(0, 1fr); }
+  .pass-row-actions button.small, .pass-months button { min-height: 44px; }
+}
+@media (max-width: 560px) {
+  .pass-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pass-row-when, .pass-row-who, .pass-row-what { grid-column: 1; grid-row: auto; }
+  .pass-row-when span { display: inline; }
+  .pass-row-actions { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; }
+}
