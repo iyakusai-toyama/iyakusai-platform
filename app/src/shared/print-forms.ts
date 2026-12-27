@@ -58,7 +58,7 @@ export interface FillDays {
   purpose: FillColumn;
   count: FillColumn;
   total: FillBox;
-  /** The entries (ids) that say the same as the whole table: its first and last day, and its total. */
+  /** The entries (ids) that speak for the whole table: the first and the last day of its month, and its total. */
   into: { first: string | null; last: string | null; count: string | null } | null;
 }
 

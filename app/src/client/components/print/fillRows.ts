@@ -5,7 +5,7 @@
  */
 
 import { addDays, isDateOnly } from '../../../shared/calendar.js';
-import type { FillBox, FillColumn, FillDays, FillLines, PrintFormFill } from '../../../shared/print-forms.js';
+import type { FillBox, FillColumn, FillDays, FillField, FillLines, PrintFormFill } from '../../../shared/print-forms.js';
 import type { FillValues, Mark } from './fill.js';
 
 /** A line of either table. What the table does not ask for stays empty: `time` is of `days`, `start` to `group` of `lines`. */
@@ -69,43 +69,49 @@ const inOrder = (rows: FillRow[]) => {
   return [...rows].sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0));
 };
 
-/** The entry with the day of use, for the first line of the table. */
-const dateOfUse = (fill: PrintFormFill, values: FillValues) => {
-  const field = fill.fields.find((f) => f.type === 'date' && !f.today && f.after === null);
-  return (field && values.fields[field.id]) || '';
+/** The entries with the days of use, for the first line of the table. `month`: they say a whole month, not a day of it. */
+const periodOf = (fill: PrintFormFill, values: FillValues) => {
+  const value = (field: FillField | undefined) => (field && values.fields[field.id]) || '';
+  const from = value(fill.fields.find((f) => f.type === 'date' && !f.today && f.after === null));
+  const until = value(fill.fields.find((f) => f.type === 'date' && f.after !== null));
+  return { from, until, month: inReiwa(from) && from === monthStart(from) && until === monthEnd(from) };
 };
 
 /**
  * A new line with the words of the last one. In the table of days it is the next day; in the list, the same day for
- * another person. The first line takes the day of use.
+ * another person. The first line takes the day of use, if the form says one.
  */
 export function nextRow(fill: PrintFormFill, values: FillValues): FillRow {
   const last = values.rows.at(-1);
-  if (!last) return { ...EMPTY_ROW, date: dateOfUse(fill, values) };
+  if (!last) {
+    const { from, month } = periodOf(fill, values);
+    return { ...EMPTY_ROW, date: month ? '' : from };
+  }
   if (fill.lines) return { ...last, number: '', name: '' };
   return { ...last, date: isDateOnly(last.date) ? addDays(last.date, 1) : '' };
 }
 
 /**
- * The lines changed: the entries that say the same as the whole table (its first and last day, its total) go with them,
- * while they are empty or as the table had them. What someone typed there is kept.
+ * The lines changed: the entries that speak for the whole table (the first and the last day of its month, its total) go
+ * with them, while they are empty or as the table had them. What someone typed there is kept, but for a use of one day
+ * once the table has another: the end follows the beginning (withDate), so it is not yet a period someone chose.
  */
 export function withRows(fill: PrintFormFill, values: FillValues, rows: FillRow[]): FillValues {
   const into = fill.days?.into;
   if (!into) return { ...values, rows };
   const whole = (all: FillRow[]) => {
     const dates = all.map((row) => row.date).filter(inReiwa).sort();
-    return { first: dates[0] ?? '', last: dates.at(-1) ?? '', count: all.some((row) => isCount(row.count)) ? String(totalCount(all)) : '' };
+    const [first, last] = [dates[0], dates.at(-1)];
+    return { first: first ? monthStart(first) : '', last: last ? monthEnd(last) : '', count: all.some((row) => isCount(row.count)) ? String(totalCount(all)) : '' };
   };
   const [before, now] = [whole(values.rows), whole(rows)];
+  const said = (id: string | null) => (id !== null && values.fields[id]) || '';
+  const oneDay = said(into.first) === said(into.last) && rows.some((row) => inReiwa(row.date) && row.date !== said(into.first));
   const fields = { ...values.fields };
   for (const part of ['first', 'last', 'count'] as const) {
     const id = into[part];
     if (id === null || now[part] === '') continue;
-    const value = values.fields[id] ?? '';
-    // The end of the use follows its beginning (withDate): the same day is not yet an end someone chose.
-    const followed = part === 'last' && into.first !== null && value === values.fields[into.first];
-    if (value === '' || value === before[part] || followed) fields[id] = now[part];
+    if (said(id) === '' || said(id) === before[part] || (oneDay && part !== 'count')) fields[id] = now[part];
   }
   return { ...values, fields, rows };
 }
@@ -125,11 +131,9 @@ export function initialRepeat(fill: PrintFormFill, values: FillValues, today: st
     const from = monthOf(next) === monthOf(last.date) ? next : last.date;
     return { weekdays: [weekdayNumber(last.date)], from, to: monthEnd(from), row };
   }
-  const use = dateOfUse(fill, values);
-  if (!inReiwa(use)) return { weekdays: [], from: fill.lines ? monthStart(today) : today, to: monthEnd(today), row };
-  const until = fill.fields.find((f) => f.type === 'date' && f.after !== null);
-  const end = (until && values.fields[until.id]) || '';
-  return { weekdays: [weekdayNumber(use)], from: use, to: monthOf(end) === monthOf(use) && end > use ? end : monthEnd(use), row };
+  const { from, until, month } = periodOf(fill, values);
+  if (!inReiwa(from)) return { weekdays: [], from: fill.lines ? monthStart(today) : today, to: monthEnd(today), row };
+  return { weekdays: month ? [] : [weekdayNumber(from)], from, to: monthOf(until) === monthOf(from) && until > from ? until : monthEnd(from), row };
 }
 
 /** The first day chosen: the last one goes to the end of the same month, unless it is in it already. */

@@ -142,8 +142,8 @@ describe('many lines at once (繰り返しで追加)', () => {
     expect(taken).toEqual([]);
     const v = withRepeat(FILL, start(), thursdays);
     expect(v.rows).toEqual(['07', '14', '21', '28'].map((d) => day(`2027-10-${d}`, { time: '18:00～21:00', purpose: '定例の集まり', count: '3' })));
-    // The front of the form says the same as the table.
-    expect(v.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '12' });
+    // The front of the form speaks for the whole month of the table.
+    expect(v.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '12' });
     expect(problemsOf(FILL, v).size).toBe(0);
   });
 
@@ -178,6 +178,10 @@ describe('many lines at once (繰り返しで追加)', () => {
     expect(initialRepeat(FILL, typed({}, {}, [day('2027-10-31')]), today)).toMatchObject({ from: '2027-10-31', to: '2027-10-31' });
     expect(initialRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-07' }), today)).toMatchObject({ weekdays: [4], from: '2027-10-07', to: '2027-10-31' });
     expect(initialRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-20' }), today)).toMatchObject({ to: '2027-10-20' });
+    // A whole month is not a day of use: nothing says which day of the week.
+    const month = typed({ from: '2027-10-01', until: '2027-10-31' });
+    expect(initialRepeat(FILL, month, today)).toMatchObject({ weekdays: [], from: '2027-10-01', to: '2027-10-31' });
+    expect(nextRow(FILL, month)).toEqual(day(''));
     expect(initialRepeat(FILL, start(), today)).toEqual({ weekdays: [], from: today, to: '2027-10-31', row: EMPTY_ROW });
     expect(initialRepeat(LIST, listed(), today)).toMatchObject({ from: '2027-10-01', to: '2027-10-31' });
   });
@@ -189,17 +193,20 @@ describe('many lines at once (繰り返しで追加)', () => {
   });
 
   it('the front goes with the table while nobody typed there, and 元に戻す brings both back', () => {
-    // The end was only following the beginning (withDate).
+    // The end was only following the beginning (withDate): one day, until the table has another.
     const chosen = withDate(FILL, start(), 'from', '2027-10-07');
+    expect(withRows(FILL, chosen, [day('2027-10-07')]).fields).toMatchObject({ from: '2027-10-07', until: '2027-10-07' });
     const added = withRepeat(FILL, chosen, thursdays);
-    expect(added.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '12' });
+    expect(added.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '12' });
     expect(undoRows({ ...added, fields: { ...added.fields, purpose: 'あとから' } }, chosen, added)).toEqual({ ...chosen, fields: { ...chosen.fields, purpose: 'あとから' } });
     const fewer = withRows(FILL, added, added.rows.slice(0, 2));
-    expect(fewer.fields).toMatchObject({ until: '2027-10-14', cars: '6' });
+    expect(fewer.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '6' });
+    // The table goes to another month, and the front with it: February has its own last day.
+    expect(withRows(FILL, fewer, [day('2028-02-03', { count: '1' })]).fields).toMatchObject({ from: '2028-02-01', until: '2028-02-29', cars: '1' });
     // Without lines there is nothing to say: what stands there stays.
-    expect(withRows(FILL, fewer, []).fields).toMatchObject({ from: '2027-10-07', until: '2027-10-14', cars: '6' });
-    const own = withRepeat(FILL, typed({ from: '2027-10-01', until: '2027-10-31', cars: '20' }), thursdays);
-    expect(own.fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '20' });
+    expect(withRows(FILL, fewer, []).fields).toMatchObject({ from: '2027-10-01', until: '2027-10-31', cars: '6' });
+    const own = withRepeat(FILL, typed({ from: '2027-10-07', until: '2027-10-28', cars: '20' }), thursdays);
+    expect(own.fields).toMatchObject({ from: '2027-10-07', until: '2027-10-28', cars: '20' });
   });
 });
 

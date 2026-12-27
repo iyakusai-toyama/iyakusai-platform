@@ -150,6 +150,9 @@ test('what is typed is seen on the form, saved and printed; a mistake is said at
   await rows.nth(0).getByLabel('台数').fill('2');
   await add.click();
   await expect(rows.nth(1).getByLabel('使用日')).toHaveValue('2027-10-24');
+  // Two days in the table: the use on the front, one day until now, is the whole month.
+  await expect(page.getByLabel('開始', { exact: true })).toHaveValue('2027-10-01');
+  await expect(page.getByLabel('終了', { exact: true })).toHaveValue('2027-10-31');
   await expect(page.getByTestId('print-fill-total')).toHaveText('合計 4 台');
   await expect(preview.getByRole('img')).toHaveAttribute('alt', '2 ページ目のプレビュー');
 
@@ -159,7 +162,7 @@ test('what is typed is seen on the form, saved and printed; a mistake is said at
   await expect.poll(() => prints(page), { timeout: 20_000 }).toBe(1);
   await expect(page.getByTestId('print-fill-print')).toBeFocused();
 
-  await page.getByLabel('終了', { exact: true }).fill('2027-10-22');
+  await page.getByLabel('終了', { exact: true }).fill('2027-09-30');
   await page.getByLabel('担当者').fill('合成😀');
   await page.getByTestId('print-fill-print').click();
   await expect(page.getByTestId('print-fill-error')).toBeVisible();
@@ -203,8 +206,8 @@ test('a use that comes every week is added at once, the front follows, and it ca
   await expect(rows.nth(3).getByLabel('使用日')).toHaveValue('2027-10-28');
   await expect(rows.nth(3).getByLabel('使用目的')).toHaveValue('定例の集まり');
   await expect(page.getByTestId('print-fill-total')).toHaveText('合計 12 台');
-  await expect(page.getByLabel('開始', { exact: true })).toHaveValue('2027-10-07');
-  await expect(page.getByLabel('終了', { exact: true })).toHaveValue('2027-10-28');
+  await expect(page.getByLabel('開始', { exact: true })).toHaveValue('2027-10-01');
+  await expect(page.getByLabel('終了', { exact: true })).toHaveValue('2027-10-31');
   await expect(page.getByLabel('予定台数')).toHaveValue('12');
 
   // Another day of the week with what was typed before; a day that has a line is left as it is.

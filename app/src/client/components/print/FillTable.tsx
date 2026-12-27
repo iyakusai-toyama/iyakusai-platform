@@ -51,7 +51,8 @@ export function FillTable({ fill, values, repeat, today, problem, onChange, onRe
   };
   const shown = repeat ?? initialRepeat(fill, values, today);
   const into = fill.days?.into;
-  const filled = into ? fill.fields.filter((f) => f.id === into.first || f.id === into.last || f.id === into.count).map((f) => `「${f.label}」`) : [];
+  const says = (id: string | null | undefined, what: string) => fill.fields.filter((f) => f.id === id).map((f) => `「${f.label}」に${what}`);
+  const filled = [...says(into?.first, 'その月の 1 日'), ...says(into?.last, 'その月の末日'), ...says(into?.count, '合計')];
 
   return (
     <fieldset className="print-fill-table" onFocus={() => onPage(table.page)} data-testid="print-fill-table">
@@ -62,7 +63,12 @@ export function FillTable({ fill, values, repeat, today, problem, onChange, onRe
           使用日と開始時刻の順に並べて印刷します。用紙 1 枚に {fill.lines.rows} 行まで入り、続きは次の用紙に印刷します。
         </p>
       )}
-      {filled.length > 0 && <p className="hint">{filled.join('')}が空欄のときは、この表の内容から自動で入力します。</p>}
+      {filled.length > 0 && (
+        <p className="hint">
+          空欄のときは、{filled.join('、')}を自動で入力します。
+          {into?.first && into.last && '開始と終了が同じ日で、表に別の日があるときも、1 日と末日に変わります。'}
+        </p>
+      )}
       <div>
         <button ref={opener} type="button" className="secondary" aria-expanded={open} onClick={() => setOpen((now) => !now)} data-testid="print-fill-repeat">
           {open ? '繰り返しで追加を閉じる' : '繰り返しで追加'}
