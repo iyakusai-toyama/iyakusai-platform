@@ -87,6 +87,8 @@ import { FILEBOX_INGEST_PATH_LIST } from '../books/filebox/ingest-routes.js';
 import { DISCORD_LINE_PATHS } from '../line/discord.js';
 import { registerGatchanRoutes } from '../gatchan/routes.js';
 import { registerEnvelopeRoutes } from '../envelope/routes.js';
+import { registerPassUseRoutes } from '../pass-uses/routes.js';
+import type { PassUseStore } from '../pass-uses/store.js';
 import { printFormMembers } from '../print-forms/members.js';
 import { registerPrintFormRoutes } from '../print-forms/routes.js';
 import type { ToolAccess } from '../bundled-tool/routes.js';
@@ -188,6 +190,8 @@ export interface AppOptions {
   demoSite?: boolean;
   /** The notice board (bulletin.sqlite3). Absent: the board is off (its meta route answers enabled: false). */
   bulletin?: BulletinStore | null;
+  /** 白パスの使用報告 (pass-uses.sqlite3). Absent: the reports cannot be used, and the rest of the app is as it is. */
+  passUses?: PassUseStore | null;
   /**
    * The ログ tab's past chat logs (2026-12-08): the imported logs (null before the import) and who may read them
    * (archives-access.json). Absent: the logs are off (meta answers imported: false) and the readers cannot be chosen.
@@ -1410,6 +1414,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     dir: options.printFormsDir ?? null,
     access: memberToolAccess,
     members: () => (options.discord ? printFormMembers(options.discord.service.committeeAccounts(), options.discord.names.current().names) : []),
+  });
+  // 白パスの使用報告 (2026-12-28): the same people as the forms. Without the Discord login nobody has a student ID.
+  registerPassUseRoutes(app, options.passUses ?? null, {
+    access: memberToolAccess,
+    userOf: requireUser,
+    personOf: (user) => {
+      if (!options.discord || !discordApi) return { name: user.displayName, studentId: null, departments: [] };
+      const discordUserId = discordApi.discordUserIdOf(user.id);
+      const accounts = options.discord.service.committeeAccounts().filter((a) => a.discordUserId === discordUserId);
+      return printFormMembers(accounts, options.discord.names.current().names)[0] ?? null;
+    },
+    nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
+    clock,
+    parse,
   });
 
   if (options.staticDir && existsSync(options.staticDir)) {

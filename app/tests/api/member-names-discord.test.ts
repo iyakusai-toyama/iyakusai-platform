@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MEMBER_NAMES_FILE, NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
+import { PassUseStore } from '../../src/server/pass-uses/store.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 
@@ -43,13 +44,14 @@ async function call(token: string, method: 'GET' | 'PUT', url: string, body?: un
 const rosterFile = () => path.join(dir, 'names.json');
 const savedFile = () => path.join(dir, MEMBER_NAMES_FILE);
 
-async function start(options: { savable?: boolean; saved?: string } = {}) {
+async function start(options: { savable?: boolean; saved?: string; passUses?: PassUseStore } = {}) {
   if (options.saved !== undefined) writeFileSync(savedFile(), options.saved);
   ctx = setup();
   const mail = await seedState();
   app = await buildApp({
     store: new StateStore({ ...mail, users: [], grants: [] }, null),
     listenPort: TEST_PORT,
+    passUses: options.passUses ?? null,
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
     discord: {
       service: ctx.service,
@@ -150,6 +152,22 @@ describe('委員の氏名', () => {
       ],
     });
     expect((await call('nobody', 'GET', '/api/print-forms/members')).status).toBe(401);
+  });
+
+  it('says who the person themselves is for 白パスの使用報告, by their name and student ID', async () => {
+    const passUses = new PassUseStore(dir);
+    try {
+      await start({ passUses });
+      const member = await register(ctx, MEMBER, '21000002', [ROLE_PLANNING]);
+      const unnamed = await register(ctx, OTHER, '21000003');
+      const me = { name: '合成 総務', studentId: '21000002', departments: ['企画部'] };
+      expect((await call(member.sessionToken, 'GET', '/api/pass-uses')).json).toMatchObject({ uses: [], me });
+      expect((await call(unnamed.sessionToken, 'GET', '/api/pass-uses')).json).toMatchObject({ uses: [], me: null });
+      expect((await call('nobody', 'GET', '/api/pass-uses')).status).toBe(401);
+    } finally {
+      await app.close();
+      passUses.close();
+    }
   });
 
   it('saves one name at once, copying the roster file the first time, and refuses a stale version and a name it cannot keep', async () => {

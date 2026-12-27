@@ -6,6 +6,7 @@
 
 import { addDays, isDateOnly } from '../../../shared/calendar.js';
 import { compareDepartments } from '../../../shared/departments.js';
+import type { PassUse } from '../../../shared/pass-uses.js';
 import type { FillBox, FillColumn, FillDays, FillField, FillLines, PrintFormFill, PrintFormMember } from '../../../shared/print-forms.js';
 import type { FillValues, Mark } from './fill.js';
 
@@ -93,13 +94,13 @@ export function nextRow(fill: PrintFormFill, values: FillValues): FillRow {
 }
 
 /** The member a line names, as a place in the list; -1: someone else, or nobody yet. */
-export const memberOf = (members: PrintFormMember[], row: FillRow) => members.findIndex((m) => m.name === row.name && (m.studentId === null || m.studentId === row.number));
+export const memberOf = (members: PrintFormMember[], row: Pick<FillRow, 'number' | 'name'>) => members.findIndex((m) => m.name === row.name && (m.studentId === null || m.studentId === row.number));
 
 /**
  * The user of a line, chosen from the members. The committee's name is not written beside its own members (the chair,
  * 2026-12-27), so what stood there of someone else goes. Null: nobody, and what was typed by hand stays.
  */
-export function withMember(row: FillRow, members: PrintFormMember[], chosen: PrintFormMember | null): Partial<FillRow> {
+export function withMember(row: Pick<FillRow, 'number' | 'name'>, members: PrintFormMember[], chosen: PrintFormMember | null): Partial<FillRow> {
   if (chosen) return { number: chosen.studentId ?? '', name: chosen.name, group: '' };
   return memberOf(members, row) < 0 ? {} : { number: '', name: '' };
 }
@@ -129,7 +130,8 @@ export function memberChoices(members: PrintFormMember[], rows: FillRow[]): Memb
  */
 export function withRows(fill: PrintFormFill, values: FillValues, rows: FillRow[]): FillValues {
   const into = fill.days?.into;
-  if (!into) return { ...values, rows };
+  const reports = rows.length === 0 ? undefined : values.reports;
+  if (!into) return { ...values, rows, reports };
   const whole = (all: FillRow[]) => {
     const dates = all.map((row) => row.date).filter(inReiwa).sort();
     const [first, last] = [dates[0], dates.at(-1)];
@@ -144,13 +146,13 @@ export function withRows(fill: PrintFormFill, values: FillValues, rows: FillRow[
     if (id === null || now[part] === '') continue;
     if (said(id) === '' || said(id) === before[part] || (oneDay && part !== 'count')) fields[id] = now[part];
   }
-  return { ...values, fields, rows };
+  return { ...values, fields, rows, reports };
 }
 
 /** 元に戻す of a change to many lines: they are as before, and so are the entries that went with them. */
 export function undoRows(now: FillValues, before: FillValues, after: FillValues): FillValues {
   const fields = Object.fromEntries(Object.entries(now.fields).map(([id, value]) => [id, value === after.fields[id] ? (before.fields[id] ?? '') : value]));
-  return { ...now, fields, rows: before.rows };
+  return { ...now, fields, rows: before.rows, reports: before.reports };
 }
 
 /** What 繰り返しで追加 opens with: the last line again on the same day of the week, to the end of its month. */
@@ -182,14 +184,20 @@ export function repeatDates(fill: PrintFormFill, values: FillValues, repeat: Rep
   return { dates: all.filter((date) => !lined.has(date)), taken: all.filter((date) => lined.has(date)) };
 }
 
+/** The lines there are of another month than these: a form has room for one. */
+function otherMonth(values: FillValues, month: string): string | null {
+  const other = values.rows.find((row) => isDateOnly(row.date) && monthOf(row.date) !== month);
+  return other ? `入力済みの行は ${Number(other.date.slice(5, 7))} 月分です。用紙に書けるのは 1 か月分なので、ほかの月は別の用紙に分けてください。` : null;
+}
+
 /** Why nothing can be added. Null: the days of repeatDates can be. */
 export function repeatProblem(fill: PrintFormFill, values: FillValues, repeat: Repeat): string | null {
   if (repeat.weekdays.length === 0) return '曜日を選んでください。';
   if (!inReiwa(repeat.from) || !inReiwa(repeat.to)) return '開始日と終了日を入力してください。';
   if (repeat.to < repeat.from) return '終了日が開始日より前になっています。';
   if (monthOf(repeat.from) !== monthOf(repeat.to)) return '用紙に書けるのは 1 か月分です。開始日と終了日を同じ月にしてください。';
-  const other = values.rows.find((row) => isDateOnly(row.date) && monthOf(row.date) !== monthOf(repeat.from));
-  if (other) return `入力済みの行は ${Number(other.date.slice(5, 7))} 月分です。用紙に書けるのは 1 か月分なので、ほかの月は別の用紙に分けてください。`;
+  const other = otherMonth(values, monthOf(repeat.from));
+  if (other) return other;
   const { dates, taken } = repeatDates(fill, values, repeat);
   if (dates.length === 0) return taken.length > 0 ? '選んだ日には、すでに行があります。' : 'この期間に、選んだ曜日の日はありません。';
   if (values.rows.length + dates.length > maxRows(fill)) return `行は ${maxRows(fill)} 行までです。`;
@@ -203,6 +211,24 @@ export const daysLabel = (dates: string[]) => dates.map((date, i) => (i === 0 ? 
 export function withRepeat(fill: PrintFormFill, values: FillValues, repeat: Repeat): FillValues {
   const added = repeatDates(fill, values, repeat).dates.map((date) => ({ ...repeat.row, date }));
   return withRows(fill, values, inOrder([...values.rows.filter((row) => !isEmptyRow(row)), ...added]));
+}
+
+/** The members' reports of a month (白パスの使用報告, 2026-12-28) that are not among the lines yet. */
+export const reportsLeft = (values: FillValues, uses: PassUse[]) => uses.filter((use) => !values.reports?.includes(use.id));
+
+/** Why the reports left cannot be added, or null. */
+export function reportsProblem(fill: PrintFormFill, values: FillValues, left: PassUse[]): string | null {
+  if (left.length === 0) return null;
+  const other = otherMonth(values, monthOf(left[0]!.date));
+  if (other) return other;
+  return values.rows.length + left.length > maxRows(fill) ? `行は ${maxRows(fill)} 行までです。` : null;
+}
+
+/** The reports copied among the lines. From here on they are lines like the others: the reports stay as they are. */
+export function withReports(fill: PrintFormFill, values: FillValues, left: PassUse[]): FillValues {
+  const added = left.map(({ date, start, end, number, name, group, purpose, count }): FillRow => ({ ...EMPTY_ROW, date, start, end, number, name, group, purpose, count: String(count) }));
+  const next = withRows(fill, values, inOrder([...values.rows.filter((row) => !isEmptyRow(row)), ...added]));
+  return { ...next, reports: [...(values.reports ?? []), ...left.map((use) => use.id)] };
 }
 
 /** What is wrong with the lines, or null. A line left wholly empty is not printed. */

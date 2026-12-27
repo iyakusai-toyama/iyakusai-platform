@@ -1,14 +1,21 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { monthLabel, type PassUse } from '../../../shared/pass-uses';
 import type { PrintFormFill, PrintFormMember, PrintFormMembersResponse } from '../../../shared/print-forms';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import type { FillValues } from './fill';
-import { countWord, daysLabel, initialRepeat, maxRows, memberChoices, memberOf, nextRow, pageOfRow, repeatDates, repeatProblem, ROWS_FROM, totalCount, undoRows, WEEKDAYS, withMember, withRepeat, withRepeatFrom, withRows, type FillRow, type Repeat } from './fillRows';
+import { countWord, daysLabel, initialRepeat, maxRows, memberChoices, memberOf, nextRow, pageOfRow, repeatDates, repeatProblem, reportsLeft, reportsProblem, ROWS_FROM, totalCount, undoRows, WEEKDAYS, withMember, withRepeat, withRepeatFrom, withReports, withRows, type FillRow, type Repeat } from './fillRows';
 
 /**
  * The table of a form in 入力して印刷 (2026-12-27): its lines one by one, and 繰り返しで追加 for a use that comes every
  * week. The adding of many is above the lines, so that nothing under the pointer moves when they come.
  */
+
+/** The members' reports of a month, to copy into the lines (白パス, docs/pass-uses.md). */
+export interface Reported {
+  month: string;
+  uses: PassUse[];
+}
 
 interface FillTableProps {
   fill: PrintFormFill;
@@ -16,6 +23,7 @@ interface FillTableProps {
   /** What was typed in 繰り返しで追加; null: nothing yet, it follows the lines and the day of use. */
   repeat: Repeat | null;
   today: string;
+  reported: Reported | undefined;
   problem: string | undefined;
   onChange: (change: (values: FillValues) => FillValues) => void;
   onRepeat: (repeat: Repeat) => void;
@@ -31,7 +39,7 @@ interface Choices {
 
 const NO_MEMBERS: PrintFormMember[] = [];
 /** Only a list asks who used what. */
-const loadMembers = (signal: AbortSignal) => api<PrintFormMembersResponse>('GET', '/api/print-forms/members', undefined, signal);
+export const loadMembers = (signal: AbortSignal) => api<PrintFormMembersResponse>('GET', '/api/print-forms/members', undefined, signal);
 const loadNone = async (): Promise<PrintFormMembersResponse> => ({ members: NO_MEMBERS });
 
 function useChoices(fill: PrintFormFill, rows: FillRow[]) {
@@ -63,7 +71,7 @@ interface Done {
   after: FillValues;
 }
 
-export function FillTable({ fill, values, repeat, today, problem, onChange, onRepeat, onPage }: FillTableProps) {
+export function FillTable({ fill, values, repeat, today, reported, problem, onChange, onRepeat, onPage }: FillTableProps) {
   const table = (fill.lines ?? fill.days)!;
   const { rows } = values;
   const full = rows.length >= maxRows(fill);
@@ -109,6 +117,7 @@ export function FillTable({ fill, values, repeat, today, problem, onChange, onRe
           使用日と開始時刻の順に並べて印刷します。用紙 1 枚に {fill.lines.rows} 行まで入り、続きは次の用紙に印刷します。
         </p>
       )}
+      {reported && <ReportedLine fill={fill} values={values} reported={reported} onAdd={(left) => changeMany(withReports(fill, values, left), `使用報告の ${left.length} 件を追加しました。`)} />}
       {filled.length > 0 && (
         <p className="hint">
           空欄のときは、{filled.join('、')}を自動で入力します。
@@ -170,7 +179,7 @@ export function FillTable({ fill, values, repeat, today, problem, onChange, onRe
           行を追加
         </button>
         {rows.length > 1 && (
-          <button type="button" className="secondary" onClick={() => changeMany({ ...values, rows: [] }, `${rows.length} 行を削除しました。`)} data-testid="print-fill-clear">
+          <button type="button" className="secondary" onClick={() => changeMany(withRows(fill, values, []), `${rows.length} 行を削除しました。`)} data-testid="print-fill-clear">
             すべての行を削除
           </button>
         )}
@@ -182,6 +191,34 @@ export function FillTable({ fill, values, repeat, today, problem, onChange, onRe
         {full && <span className="hint">行は {maxRows(fill)} 行までです。</span>}
       </div>
     </fieldset>
+  );
+}
+
+/** How the lines stand to the members' reports: all of them are there, or some are still to be added. */
+function ReportedLine({ fill, values, reported, onAdd }: { fill: PrintFormFill; values: FillValues; reported: Reported; onAdd: (left: PassUse[]) => void }) {
+  const month = monthLabel(reported.month);
+  const left = reportsLeft(values, reported.uses);
+  const problem = reportsProblem(fill, values, left);
+  if (left.length === 0) {
+    return (
+      <p className="hint" data-testid="print-fill-reported">
+        {reported.uses.length === 0
+          ? `${month}の使用報告はありません。使用した分は、行を追加して入力してください。`
+          : `${month}の使用報告 ${reported.uses.length} 件を読み込みました。足りない分は行を追加してください。ここでの変更は、元の使用報告には反映されません。`}
+      </p>
+    );
+  }
+  return (
+    <p className={`status ${problem ? 'warning' : 'info'} held-line`} role="status" data-testid="print-fill-reported">
+      <span>
+        {month}の使用報告のうち {left.length} 件は、まだこの表にありません。{problem}
+      </span>
+      {!problem && (
+        <button type="button" className="secondary" onClick={() => onAdd(left)} data-testid="print-fill-reported-add">
+          {left.length} 件を追加
+        </button>
+      )}
+    </p>
   );
 }
 
