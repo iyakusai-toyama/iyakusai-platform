@@ -23,7 +23,7 @@ import type { WatchService } from '../ops/watch.js';
 //   POST /v1/bot/datasource    {"sources":["rental","mailbox","decisions"]}    (1 to 3 distinct sources, 1 KB at most)
 //   GET  /v1/bot/org           (no body; the departments for the Bot's task tags, bot-org.ts, 2026-12-10)
 //   POST /v1/bot/watch         (the Bot's AI health and posted notices → the notices due, bot-watch.ts, 2026-12-11)
-//   POST /v1/bot/news          (what the Bot wrote for 掲示板 › News → the changes to write about, bot-news.ts, 2026-12-28)
+//   POST /v1/bot/news          (what the Bot wrote for 事務 › News → the changes to write about, bot-news.ts, 2026-12-28)
 //
 // The two routes share the key, the client, the checks and the memory of nonces, but /v1/bot/org is not a source: an
 // app that has no such route answers it 404, and the Bot's other copies (sources) go on working.
@@ -53,7 +53,7 @@ export interface BotDatasourceRuntime {
   assignments?: AssignmentsStore | null;
   /** 期限と見張り (POST /v1/bot/watch, 2026-12-11); null: that route does not exist (404). */
   watch?: WatchService | null;
-  /** 掲示板 › News (POST /v1/bot/news, 2026-12-28); null: that route does not exist (404). */
+  /** 事務 › News (POST /v1/bot/news, 2026-12-28); null: that route does not exist (404). */
   news?: NewsService | null;
   now?: () => number;
 }

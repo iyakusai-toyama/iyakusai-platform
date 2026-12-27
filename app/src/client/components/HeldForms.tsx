@@ -29,9 +29,9 @@ export function HeldLine({ form, disabled = false, onReset }: { form: HeldForm; 
   );
 }
 
-/** Above a list: what was left of the forms opened from it (`prefix`: the start of their keys). */
-export function HeldList({ prefix, onResume }: { prefix: string; onResume: (entry: HeldEntry) => void }) {
-  const entries = useHeldEntries().filter((e) => e.key.startsWith(prefix));
+/** Above a list: what was left of the forms opened from it (`prefix`: the start of their keys; `of`: which of those). */
+export function HeldList({ prefix, of, onResume }: { prefix: string; of?: (rest: string) => boolean; onResume: (entry: HeldEntry) => void }) {
+  const entries = useHeldEntries().filter((e) => e.key.startsWith(prefix) && (!of || of(e.key.slice(prefix.length))));
   return entries.map((e) => (
     <p key={e.key} className="status info held-line" role="status" data-testid="held-left">
       <span>

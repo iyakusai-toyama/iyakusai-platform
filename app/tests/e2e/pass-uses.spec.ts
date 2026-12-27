@@ -18,7 +18,7 @@ const month = (back: number) => shiftMonth(THIS_MONTH, -back);
 
 const LINES = { label: '使った記録', note: null, page: 1, top: 100, row: 30, rows: 4, reiwa: [400, 10, 20, 14], month: [430, 10, 20, 14], date: [50, 30], weekday: [80, 20], start: [100, 40], end: [150, 40], person: [200, 130], reason: [340, 100], count: [450, 30], total: [450, 40, 30, 14] };
 const FORMS = [
-  { id: 'white-pass', title: '見本の申請書', note: null, sides: 'long', fill: null },
+  { id: 'white-pass', title: '見本の申請書', note: null, sides: 'long', fill: { fields: [{ id: 'org', label: '団体名', type: 'text', page: 1, box: [100, 30, 200, 14], align: 'left', multiline: false, unit: null, initial: '見本の会' }, { id: 'purpose', label: '使用目的', type: 'text', page: 1, box: [100, 60, 200, 14], align: 'left', multiline: false, unit: null, initial: null }], days: null, lines: null } },
   { id: 'white-pass-report', title: '見本の使用報告書', note: null, sides: 'single', fill: { fields: [{ id: 'org', label: '団体名', type: 'text', page: 1, box: [100, 30, 200, 14], align: 'left', multiline: false, unit: null, initial: '見本の会' }], days: null, lines: LINES } },
 ];
 const MEMBERS = [
@@ -34,7 +34,7 @@ async function start(page: Page, forms: unknown[] = FORMS) {
   const body = Buffer.from(await doc.save());
   await page.route('**/api/print-forms', (route) => route.fulfill({ json: { forms, broken: false } }));
   await page.route('**/api/print-forms/members', (route) => route.fulfill({ json: { members: MEMBERS } }));
-  await page.route(/\/api\/print-forms\/white-pass-report\/file$/, (route) => route.fulfill({ body, contentType: 'application/pdf' }));
+  await page.route(/\/api\/print-forms\/white-pass(-report)?\/file$/, (route) => route.fulfill({ body, contentType: 'application/pdf' }));
 }
 
 async function wordsOf(file: string): Promise<string> {
@@ -73,6 +73,8 @@ test('a use is reported from the tab 事務, by the person themselves, and is in
   await page.getByTestId('office-pass').click();
   await expect(page).toHaveURL(/#\/pass$/);
   await expect(page.getByRole('heading', { name: `${monthLabel(THIS_MONTH)}の使用報告` })).toBeVisible();
+  // The heading comes before the list is read.
+  await expect(rows(page).first()).toBeVisible();
   const before = await rows(page).count();
 
   const form = newForm(page);
@@ -229,6 +231,48 @@ test("the month's reports are on the form already; what is added goes on the for
   await expect(page.getByTestId('print-fill-reported-add')).toHaveCount(0);
 });
 
+test('both forms are here, and not in 印刷: the application typed in and left, the blank ones, and the addresses of before', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await start(page, [...FORMS, { id: 'other', title: '見本のほかの用紙', note: null, sides: 'single', fill: null }]);
+  await page.goto('/#/print');
+  await expect(page.getByTestId('print-form')).toHaveCount(1);
+  await expect(page.getByTestId('print-form')).toContainText('見本のほかの用紙');
+  await page.getByTestId('print-forms-pass').getByRole('link', { name: '白パス' }).click();
+  await expect(page).toHaveURL(/#\/pass$/);
+
+  // The application: from the head of the screen, back to it, and what was typed is offered there and not in 印刷.
+  await page.getByTestId('pass-application-open').click();
+  await expect(page).toHaveURL(/#\/pass\/application$/);
+  await page.getByLabel('使用目的').fill('合成の搬入');
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'PDFを保存' }).click()]);
+  expect(await wordsOf(await saved.path())).toContain('合成の搬入');
+  // Saved is done with: what is typed after it is what is left.
+  await page.getByLabel('使用目的').fill('合成の搬出');
+  await page.getByTestId('print-fill-back').click();
+  await expect(page).toHaveURL(/#\/pass$/);
+  await expect(page.getByTestId('held-left')).toHaveCount(1);
+  await page.getByTestId('office-print').click();
+  await expect(page.getByTestId('print-form')).toHaveCount(1);
+  await expect(page.getByTestId('held-left')).toHaveCount(0);
+  await page.getByTestId('office-pass').click();
+  await page.getByTestId('held-left').getByRole('button', { name: '続きを書く' }).click();
+  await expect(page.getByLabel('使用目的')).toHaveValue('合成の搬出');
+
+  // The blank forms: printed or saved, and nothing that opens them for typing beside the two buttons above.
+  await page.goto('/#/pass');
+  const blank = page.getByTestId('pass-blank');
+  await expect(blank.getByTestId('print-form')).toHaveCount(2);
+  await expect(blank.getByRole('button', { name: /白紙を印刷/ })).toHaveCount(2);
+  await expect(blank.getByRole('link', { name: /白紙のPDFを保存/ }).first()).toHaveAttribute('href', '/api/print-forms/white-pass/file');
+  await expect(blank.getByRole('button', { name: /入力して印刷/ })).toHaveCount(0);
+
+  await page.goto('/#/print/white-pass');
+  await expect(page.getByLabel('使用目的')).toBeVisible();
+  await expect(page.getByTestId('office-pass')).toHaveAttribute('aria-current', 'page');
+  await page.goto('/#/print/white-pass-report');
+  await expect(newForm(page)).toBeVisible();
+});
+
 test('without the form on the server the reports are kept all the same; a failure to load can be tried again', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await start(page, []);
@@ -238,6 +282,8 @@ test('without the form on the server the reports are kept all the same; a failur
   await expect(newForm(page)).toBeVisible();
   await expect(page.getByTestId('pass-report-none')).toBeVisible();
   await expect(page.getByTestId('pass-report-open')).toHaveCount(0);
+  await expect(page.getByTestId('pass-application-open')).toHaveCount(0);
+  await expect(page.getByTestId('pass-blank')).toHaveCount(0);
   await page.goto(`/#/pass/${THIS_MONTH}/report`);
   await expect(page.getByTestId('print-fill-none')).toContainText('白パスに戻ってください');
 });

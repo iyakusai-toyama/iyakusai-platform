@@ -668,13 +668,13 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
   .office-nav ul { padding: 0; }
   .office-nav a { padding-inline: 12px; }
 }
-/* Five of them in one row on a phone (白パス, 2026-12-28); each stays 44px wide at least. */
+/* Six of them in one row on a phone (白パス and News, 2026-12-28); each stays 44px wide at least. */
 @media (max-width: 480px) {
   .office-nav ul { gap: 0; }
-  .office-nav a { justify-content: center; min-width: 44px; padding-inline: 8px; }
+  .office-nav a { justify-content: center; min-width: 44px; padding-inline: 6px; }
 }
 @media (max-width: 360px) {
-  .office-nav a { padding-inline: 5px; }
+  .office-nav a { padding-inline: 3px; font-size: 14px; }
 }
 .banner { margin: 0; padding: 10px 16px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-left: 4px solid var(--blue); background: var(--info-bg); }
 .banner-warning { background: var(--amber-bg); color: var(--amber); border-left-color: var(--amber-line); }
@@ -2133,9 +2133,6 @@ button.quiet.signature-preset-delete { color: var(--red); }
 /* The marks run on into the title, so that a long one does not leave them on a line of their own. */
 .bulletin-home .bulletin-row-title { display: block; line-height: 1.6; }
 .bulletin-home .bulletin-row-title > .bulletin-mark { margin-right: 8px; }
-/* The board's two parts (2026-12-28), above both columns: drawn as .bot-sections, which ログ beside it has too. */
-.board-sections { grid-column: 1 / -1; padding: 0 12px; border-bottom: 1px solid var(--line); }
-.board-sections a { gap: 6px; }
 .news-layout { grid-template-columns: minmax(0, 1fr); }
 .news-layout > .news { margin: 0; max-width: 820px; min-width: 0; display: grid; gap: 14px; }
 .news > h2, .news > .hint { margin: 0; }
@@ -2171,8 +2168,7 @@ button.quiet.signature-preset-delete { color: var(--red); }
 @media (max-width: 900px) {
   .bulletin-layout { grid-template-columns: minmax(0, 1fr); }
   .bulletin-layout:not(.has-detail) .bulletin-pane { display: none; }
-  .bulletin-layout.has-detail .bulletin-list,
-  .bulletin-layout.has-detail .board-sections { display: none; }
+  .bulletin-layout.has-detail .bulletin-list { display: none; }
   .news-months button.small,
   .news-item-actions .button.small,
   .news-manage .link-button,

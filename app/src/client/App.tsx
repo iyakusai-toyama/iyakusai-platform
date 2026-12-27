@@ -33,11 +33,12 @@ import type { TaskFocus } from './components/tasks/TasksView';
 import { parseBotSection, type BotSection } from './components/bot/botSections';
 import type { ContactPrefill } from './components/contacts/ContactsView';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
+import { NEWS_HREF } from '../shared/news';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { SITE_HREF } from '../shared/site-editor';
 import { CLAIM_ID } from '../shared/books';
-import { parsePassRoute, passHref, type PassRoute } from '../shared/pass-uses';
+import { isPassForm, parsePassRoute, passHref, passRouteOfForm, type PassRoute } from '../shared/pass-uses';
 import { PRINT_FORM_ID } from '../shared/print-forms';
 import { claimHref } from '../shared/books-claims';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
@@ -120,7 +121,7 @@ export interface Route {
   /** 掲示板 (2026-11-11): an opened notice (`p=`) or the form (`new=1`). */
   boardPostId: string | null;
   boardNew: boolean;
-  /** 掲示板 › News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
+  /** News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
   boardNews: boolean;
   boardNewsId: string | null;
   /** 会計 (2026-11-05): the part of the books shown (`#/books/<section>`). */
@@ -172,7 +173,7 @@ const EMPTY_ROUTE: Route = {
   booksClaimId: null,
   settingsSection: null,
   printFormId: null,
-  pass: { month: null, report: false },
+  pass: { month: null, form: null },
 };
 
 function parseFocus(value: string | null): TaskFocus | null {
@@ -193,6 +194,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'vault' || (parts[0] === 'settings' && parts[1] === 'vault')) return { ...EMPTY_ROUTE, view: 'vault' };
   // Webサイト has its own tab too; its first address under the settings (2026-11-23) opens the tab.
   if (parts[0] === 'site' || (parts[0] === 'settings' && parts[1] === 'site')) return { ...EMPTY_ROUTE, view: 'site' };
+  if (parts[0] === 'print' && parts[1] && isPassForm(parts[1])) return { ...EMPTY_ROUTE, view: 'pass', pass: passRouteOfForm(parts[1]) };
   if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print', printFormId: parts[1] && PRINT_FORM_ID.test(parts[1]) ? parts[1] : null };
   if (parts[0] === 'pass') return { ...EMPTY_ROUTE, view: 'pass', pass: parsePassRoute(parts.slice(1)) };
   if (parts[0] === 'settings') return { ...EMPTY_ROUTE, view: 'settings', settingsSection: parseSettingsSection(parts[1]) };
@@ -708,8 +710,8 @@ function AppScreens() {
 
   useEffect(() => {
     const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', logs: 'ログ', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷', pass: '白パス' };
-    document.title = user ? `${names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
-  }, [route.view, user]);
+    document.title = user ? `${route.boardNews ? 'News' : names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
+  }, [route.view, route.boardNews, user]);
 
   if (!session.data) {
     return (
@@ -748,7 +750,7 @@ function AppScreens() {
     contacts: { href: '#/contacts', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'contacts' }) },
     books: { href: '#/books', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'books' }) },
     rental: rentalPaused ? null : { href: '/rental' },
-    // 掲示板・印刷・白パス・ログ・パスワード帳 (officeTargets, below). The tab opens 掲示板.
+    // 掲示板・News・印刷・白パス・ログ・パスワード帳 (officeTargets, below). The tab opens 掲示板.
     office: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
     // Only for the members with a website role and the access administrators (see siteTab).
     site: siteTab
@@ -766,6 +768,8 @@ function AppScreens() {
   // 事務 (2026-12-28): its screens keep their own addresses, and a row under the tabs moves between them.
   const officeTargets: Record<OfficeKey, NavTarget | null> = {
     board: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
+    // News (2026-12-28): in the board's part of the app, with its own address.
+    news: { href: NEWS_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board', boardNews: true }) },
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     // 白パス (2026-12-28): for every member; it opens this month.
@@ -775,7 +779,7 @@ function AppScreens() {
     // Only for the people who can open it (see vaultTab).
     vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
   };
-  const officeScreen: OfficeKey | null = route.view === 'board' || route.view === 'print' || route.view === 'pass' || route.view === 'logs' || route.view === 'vault' ? route.view : null;
+  const officeScreen: OfficeKey | null = route.boardNews ? 'news' : route.view === 'board' || route.view === 'print' || route.view === 'pass' || route.view === 'logs' || route.view === 'vault' ? route.view : null;
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
   const currentNav: NavKey = officeScreen ? 'office' : route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'site' ? 'site' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.

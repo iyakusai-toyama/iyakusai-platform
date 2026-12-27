@@ -191,7 +191,7 @@ export interface BulletinSummaryResponse {
   items: BulletinListItem[];
   /** The notices on the board this person has read (or wrote), the newest first (at most BULLETIN_LIMITS.homeItems). */
   recent: BulletinListItem[];
-  /** 掲示板 › News: how many are new for this person, and the newest items (2026-12-28); null where News is off. */
+  /** 事務 › News: how many are new for this person, and the newest items (2026-12-28); null where News is off. */
   news: NewsSummary | null;
 }
 
@@ -217,7 +217,7 @@ export interface BulletinMetaResponse {
   departments: string[];
   myDepartments: string[];
   today: string;
-  /** 掲示板 › News is there (2026-12-28). */
+  /** 事務 › News is there (2026-12-28). */
   news: boolean;
 }
 

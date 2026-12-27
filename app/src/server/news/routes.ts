@@ -6,7 +6,7 @@ import type { BulletinRouteDeps, BulletinViewer } from '../bulletin/routes.js';
 import type { NewsService } from './service.js';
 import type { NewsRow } from './store.js';
 
-// Browser routes of 掲示板 › News: every member the board is for reads it; the access administrators also see the hidden
+// Browser routes of 事務 › News: every member the board is for reads it; the access administrators also see the hidden
 // items and how the writing goes, correct and hide an item, stop and start the writing, and have it tried again.
 
 const listQuery = z.strictObject({ count: z.coerce.number().int().min(1).max(NEWS_LIMITS.countMax).default(NEWS_LIMITS.page) });

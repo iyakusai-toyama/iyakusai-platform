@@ -3,12 +3,11 @@ import { NEWS_LIMITS, newsDayLabel, newsLinkLabel, newsMonth, newsMonthLabel, ne
 import { fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
-import { BoardSections } from './BoardSections';
 import { bulletinApi } from './bulletinApi';
 import { NewsEditForm } from './NewsEditForm';
 import { NewsKindMark } from './NewsRowLink';
 
-// 掲示板 › News (2026-12-28, ../../../../docs/news.md): what changed in the system, by month, the newest first, each item
+// News (事務, 2026-12-28, ../../../../docs/news.md): what changed in the system, by month, the newest first, each item
 // open to read. Opening the page is reading it: the marks of what was new stay until the page is left.
 
 const monthId = (month: string) => `news-${month}`;
@@ -57,7 +56,6 @@ export function NewsView({ newsId }: { newsId: string | null }) {
 
   return (
     <div className="layout bulletin-layout news-layout">
-      <BoardSections current="news" unreadNews={0} />
       <main className="main news" aria-labelledby="news-title" data-testid="news">
         <h2 id="news-title">News</h2>
         <p className="hint">

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { NEWS_LIMITS, type NewsArea, type NewsInput, type NewsKind } from '../../shared/news.js';
 
-// 掲示板 › News (2026-12-28, ../../../docs/news.md), in the notice board's file (bulletin.sqlite3): the items, which
+// 事務 › News (2026-12-28, ../../../docs/news.md), in the notice board's file (bulletin.sqlite3): the items, which
 // changes of ログ › システムの更新 are dealt with (and how), and until when each person has seen News. The tables are added
 // to the file as it is: an app from before them opens it and leaves them alone. An item is never deleted (an
 // administrator hides it), and a correction keeps the item as it was (news_history).

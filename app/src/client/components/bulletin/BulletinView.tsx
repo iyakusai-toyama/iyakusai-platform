@@ -9,7 +9,6 @@ import {
   type BulletinInput,
   type BulletinList,
 } from '../../../shared/bulletin';
-import { BoardSections } from './BoardSections';
 import { BulletinDetail } from './BulletinDetail';
 import { BulletinForm } from './BulletinForm';
 import { BOARD_HREF, BOARD_NEW_HREF, boardPostHref, bulletinApi, useBulletinMeta } from './bulletinApi';
@@ -30,7 +29,7 @@ const EMPTY: Record<BulletinList, string> = {
 interface Props {
   postId: string | null;
   creating: boolean;
-  /** News instead of the notices (`#/board/news`, 2026-12-28), and the item it was opened at. */
+  /** News (`#/board/news`, 2026-12-28), which has its own place in the row of 事務, and the item it was opened at. */
   news: boolean;
   newsId: string | null;
 }
@@ -42,18 +41,19 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
   const changed = useCallback(() => setRevision((n) => n + 1), []);
   const [list, setList] = useState<BulletinList>('current');
 
-  if (meta === null || !meta.enabled) {
+  const name = news ? 'News' : '掲示板';
+  if (meta === null || !meta.enabled || (news && !meta.news)) {
     return (
       <div className="layout home-layout">
         <main className="main" aria-labelledby="board-title">
-          <h2 id="board-title">掲示板</h2>
+          <h2 id="board-title">{name}</h2>
           {meta === null ? (
             <p className="status loading" role="status">
               読み込み中…
             </p>
           ) : (
             <p className="status error" role="alert" data-testid="board-unavailable">
-              掲示板は使えません。
+              {name}は使えません。
             </p>
           )}
         </main>
@@ -61,13 +61,12 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
     );
   }
 
-  if (news && meta.news) return <NewsView newsId={newsId} />;
+  if (news) return <NewsView newsId={newsId} />;
 
   const blank: BulletinInput = { title: '', body: '', important: false, departments: [], startsOn: null, endsOn: defaultBulletinEndsOn(meta.today) };
   const showingDetail = creating || postId !== null;
   return (
     <div className={`layout bulletin-layout ${showingDetail ? 'has-detail' : ''}`}>
-      {meta.news && <NoticesSections revision={revision} />}
       <BulletinListPane list={list} onList={setList} selectedId={postId} canPost={meta.canPost} creating={creating} revision={revision} onChanged={changed} />
       <section className="bulletin-pane" aria-label="選んだお知らせ">
         {creating ? (
@@ -97,19 +96,6 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
       </section>
     </div>
   );
-}
-
-/** お知らせ｜News above the notices, with the count of what is new in News. */
-function NoticesSections({ revision }: { revision: number }) {
-  const load = useCallback(
-    (signal: AbortSignal) => {
-      void revision;
-      return bulletinApi.summary(signal);
-    },
-    [revision],
-  );
-  const summary = useLoader(load);
-  return <BoardSections current="notices" unreadNews={summary.data?.news?.unread ?? 0} />;
 }
 
 function BulletinListPane({
