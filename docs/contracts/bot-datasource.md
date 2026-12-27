@@ -7,6 +7,8 @@ Bot の `/ask` が、統合アプリの**物品貸出の台帳**と**メール�
 
 2026-12-11 から、期限と見張りの口 `POST /v1/bot/watch` もあります（§7）。鍵と署名は同じです。この口だけは、Bot の報告（AI の健康と投稿した知らせの印）をアプリの `watch-state.json` に書きます。ほかのデータは変えません。
 
+2026-12-28 から、掲示板の News を書くための口 `POST /v1/bot/news` もあります（§8）。鍵と署名は同じです。
+
 `/ask` の答えは Discord で委員全員に見える前提です。そのうえで、物品は**メモ欄を含めて**、メールは**対応状況（状態・担当・ラベル・メモ・タスクとのつながり）を含めて**渡します。メールの本文とアドレスは渡しません（§3）。
 
 ## 1. 経路と認証
@@ -221,13 +223,13 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
   "generatedAt": "2026-12-11T01:05:00.000Z",
   "notices": [
     { "id": "dl:ext:d-0123456789ab:2027-01-10:30", "level": "warn", "text": "【期限まで 30 日以内】…" },
-    { "id": "upd:0123456789abcdef0123456789abcdef:done", "level": "ok", "text": "【アプリの更新】…", "silent": true }
+    { "id": "upd:0123456789abcdef0123456789abcdef:failed", "level": "alert", "text": "【アプリの更新に失敗】…", "silent": true }
   ]
 }
 ```
 
 - `notices` は今出す知らせ（10 件まで。まだ投稿の報告が無いもの）。`id` は `[A-Za-z0-9:._-]` で 160 文字まで。同じ知らせは同じ ID を持つ。`level` は `ok`・`warn`・`alert`。`text` は 600 文字まで。
-- `silent`（2026-12-11 から・省略可）：`true` の知らせは、Bot が Discord のサイレントメッセージ（音とプッシュ通知を出さない）で投稿する。チャンネルには普通に残る。`true` 以外の値や省略は普通の投稿。今 `true` を付けるのはシステムの更新の結果だけ（押した人は画面で結果を見ているため・委員長）。これを知らない前の版の Bot は、印を無視して普通に投稿する（音が鳴るだけで、ほかは変わらない）。
+- `silent`（2026-12-11 から・省略可）：`true` の知らせは、Bot が Discord のサイレントメッセージ（音とプッシュ通知を出さない）で投稿する。チャンネルには普通に残る。`true` 以外の値や省略は普通の投稿。今 `true` を付けるのはシステムの更新が失敗した・断られたときだけ（押した人は画面で結果を見ているため・委員長）。これを知らない前の版の Bot は、印を無視して普通に投稿する（音が鳴るだけで、ほかは変わらない）。
 - 知らせの中身（いつ何を出すか）は [app/docs/watch.md](../../app/docs/watch.md) の「知らせ」。人・メール・Discord ID は入らない。外の期限のメモも入らない。
 
 ### 無いとき・古い版に戻したとき
@@ -236,3 +238,56 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 - Bot をこの口に対応する前の版に戻すときは、先に `config.toml` の `[kiban] watch_channel_id` を消す（前の版は知らない項目を断り、kiban の同期を止める）。
 
 実装：`app/src/server/datasource/bot-watch.ts`（口）、`app/src/server/ops/watch.ts`・`watch-checks.ts`・`watch-store.ts`（項目・知らせ・保存）、`bot/src/iyakusai_bot/kiban.py`（`fetch_watch`・`KibanSync.watch`）・`kiban_cog.py`（投稿）・`ai_health.py`（AI の健康）。
+
+## 8. 掲示板 › News `POST /v1/bot/news`（2026-12-28）
+
+統合アプリの「掲示板 › News」（[app/docs/news.md](../../app/docs/news.md)）のための口です。Bot が「まだ記事にしていない変更」を受け取り、委員向けの記事を書いて同じ口で返します。アプリは検査に通った記事をそのまま載せます。
+
+### 経路と認証
+
+- 5 分ごと（`[kiban] interval_sec`）。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/news`。本文の上限は 32 KB。形が違う本文は、署名の違いと同じ 401。
+- 書く変更が無い回は、聞くだけで終わる（AI も GitHub も使わない）。
+
+### 要求
+
+```jsonc
+{ "answer": null }              // 聞くだけ
+{ "answer": {
+    "releases": ["20261227-1200-app"],   // 受け取った変更の ID をそのまま（1〜10 件・重複なし）
+    "outcome": "written",                // written＝記事がある・none＝委員に関わる変更が無い・failed＝書けなかった
+    "items": [{ "area": "印刷", "kind": "new", "title": "…", "body": "段落1\n\n段落2", "href": "#/print" }],  // written のときだけ
+    "reason": null                       // failed の理由（300 文字まで）か null
+} }
+```
+
+- `area`・`href` は応答の `guide` の一覧から（`href` は null でもよい）。`kind` は `new`・`change`・`fix`。
+
+### 応答（200）
+
+```jsonc
+{
+  "version": 1,
+  "generatedAt": "2026-12-28T01:05:00.000Z",
+  "taken": { "ok": false, "problem": "URLが入っています。" },   // 今回の answer の結果。聞くだけのときは null
+  "batch": {                              // 次に書く変更（同じ日の分・古い日から）。無ければ null
+    "day": "2026-12-27",
+    "releases": [{ "id": "…", "at": "…", "target": "app", "title": "…", "detail": null, "prs": [{ "number": 1, "title": "…" }] }],
+    "problem": null,                      // 前の答えを断った理由。書き直しに使う
+    "recent": [{ "day": "2026-12-26", "area": "タスク", "title": "…" }]   // すでに載せた記事（30 件まで）。同じ話を書かないため
+  },
+  "guide": { "areas": ["ホーム"], "links": [{ "href": "#/home", "label": "ホーム" }], "limits": { "items": 4, "title": 60, "body": 500, "paragraphs": 3 } }
+}
+```
+
+- 変更を反映した人の名前と版の番号は入れない。人・メール・Discord ID も入らない。
+- 断った答え・`failed` は 1 回と数え、3 回で打ち切る（権限の管理者が画面からやり直せる）。扱いが決まった変更への答えは、もう一度来ても載せない。
+- 管理者が自動作成を停止している間、`batch` は null。
+
+### Bot の側
+
+- PR の本文は、公開リポジトリ `iyakusai-toyama/iyakusai-platform` から認証なしで読む（1 件ずつ・読んだものは覚えておく）。1 時間の回数の残りが 25 以下になったら、回数が戻る時刻まで待つ（同じ PC の更新の道具と分け合うため）。部品の自動更新の PR は、題だけを使う。
+- 資料の中の文は材料として渡すだけで、AI に道具は使わせない。
+- AI が答えられない（認証切れ・利用枠・混雑）ときは、答えを返さず 30 分あけてやり直す。時間切れと、読めない形の答えは `failed` で返す。
+- アプリがこの口の無い版なら 404 で、Bot は何もしない。
+
+実装：`app/src/server/datasource/bot-news.ts`（口）、`app/src/server/news/service.ts`（渡す変更・検査・掲載）、`bot/src/iyakusai_bot/news.py`・`news_cog.py`。

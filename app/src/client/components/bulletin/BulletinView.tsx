@@ -9,10 +9,12 @@ import {
   type BulletinInput,
   type BulletinList,
 } from '../../../shared/bulletin';
+import { BoardSections } from './BoardSections';
 import { BulletinDetail } from './BulletinDetail';
 import { BulletinForm } from './BulletinForm';
 import { BOARD_HREF, BOARD_NEW_HREF, boardPostHref, bulletinApi, useBulletinMeta } from './bulletinApi';
 import { BulletinRowLink } from './BulletinRowLink';
+import { NewsView } from './NewsView';
 
 // The board's screen: the list (on the board now, for later, ended) beside the notice opened or the form. On a
 // phone the list and the notice take turns, as the other two-pane screens do.
@@ -28,9 +30,12 @@ const EMPTY: Record<BulletinList, string> = {
 interface Props {
   postId: string | null;
   creating: boolean;
+  /** News instead of the notices (`#/board/news`, 2026-12-28), and the item it was opened at. */
+  news: boolean;
+  newsId: string | null;
 }
 
-export function BulletinView({ postId, creating }: Props) {
+export function BulletinView({ postId, creating, news, newsId }: Props) {
   const meta = useBulletinMeta();
   // Every read, save, withdrawal and return counts up; the list reads the board again when the count moves.
   const [revision, setRevision] = useState(0);
@@ -56,10 +61,13 @@ export function BulletinView({ postId, creating }: Props) {
     );
   }
 
+  if (news && meta.news) return <NewsView newsId={newsId} />;
+
   const blank: BulletinInput = { title: '', body: '', important: false, departments: [], startsOn: null, endsOn: defaultBulletinEndsOn(meta.today) };
   const showingDetail = creating || postId !== null;
   return (
     <div className={`layout bulletin-layout ${showingDetail ? 'has-detail' : ''}`}>
+      {meta.news && <NoticesSections revision={revision} />}
       <BulletinListPane list={list} onList={setList} selectedId={postId} canPost={meta.canPost} creating={creating} revision={revision} onChanged={changed} />
       <section className="bulletin-pane" aria-label="選んだお知らせ">
         {creating ? (
@@ -89,6 +97,19 @@ export function BulletinView({ postId, creating }: Props) {
       </section>
     </div>
   );
+}
+
+/** お知らせ｜News above the notices, with the count of what is new in News. */
+function NoticesSections({ revision }: { revision: number }) {
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      void revision;
+      return bulletinApi.summary(signal);
+    },
+    [revision],
+  );
+  const summary = useLoader(load);
+  return <BoardSections current="notices" unreadNews={summary.data?.news?.unread ?? 0} />;
 }
 
 function BulletinListPane({

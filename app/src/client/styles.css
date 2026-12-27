@@ -2100,17 +2100,58 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .bulletin-layout .pager { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .bulletin-layout .empty-state { display: grid; gap: 8px; justify-items: start; }
 .bulletin-home { margin-bottom: 16px; border-left: 4px solid var(--blue); }
+.bulletin-home h3 { margin: 12px 0 2px; font-size: 14px; color: var(--muted); }
+/* The board's two parts (2026-12-28): お知らせ and News, underlined, above both columns. */
+.board-sections { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
+.board-sections ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; }
+.board-sections a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-bottom: 3px solid transparent; margin-bottom: -1px; color: var(--navy); font-weight: 700; text-decoration: none; }
+.board-sections a:hover { background: var(--hover); }
+.board-sections a[aria-current='page'] { border-bottom-color: var(--blue); color: var(--ink); }
+.board-sections a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; box-shadow: inset 0 0 0 2px var(--focus); }
+.news-layout { grid-template-columns: minmax(0, 1fr); }
+.news-layout > .news { margin: 0; max-width: 820px; min-width: 0; display: grid; gap: 14px; }
+.news > h2, .news > .hint { margin: 0; }
+.news-months { display: flex; flex-wrap: wrap; gap: 6px; }
+.news-month { display: grid; }
+.news-month h3 { margin: 6px 0 0; padding-bottom: 6px; border-bottom: 2px solid var(--line); font-size: 18px; scroll-margin-top: 12px; }
+.news-item { padding: 16px 0 16px 12px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; display: grid; gap: 6px; scroll-margin-top: 12px; }
+.news-item:focus { outline: none; }
+.news-item.is-opened { border-left-color: var(--blue); }
+.news-item.is-hidden h4, .news-item.is-hidden .news-text { color: var(--muted); }
+.news-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 14px; color: var(--muted); }
+.news-item-head .news-area { color: var(--ink); font-weight: 700; }
+.news-item h4 { margin: 0; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+.news-text { margin: 0; line-height: 1.8; max-width: 44em; overflow-wrap: anywhere; white-space: pre-line; }
+.news-item-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-top: 4px; }
+.news-manage { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 14px; margin-left: auto; }
+.news-manage .hint { margin: 0; }
+.news-kind-new { background: var(--green-bg); color: var(--green); }
+.news-kind-change { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.news-kind-fix { background: var(--amber-bg); color: var(--amber); }
+.news-status { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--surface-sunken); }
+.news-status summary { cursor: pointer; font-weight: 700; min-height: 28px; }
+.news-status p { margin: 8px 0 0; }
+.news-status .form-actions { margin-top: 10px; }
+.bulletin-form .news-form-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bulletin-home .rows li { padding: 0; }
 @media (max-width: 900px) {
   .bulletin-layout { grid-template-columns: minmax(0, 1fr); }
   .bulletin-layout:not(.has-detail) .bulletin-pane { display: none; }
-  .bulletin-layout.has-detail .bulletin-list { display: none; }
+  .bulletin-layout.has-detail .bulletin-list,
+  .bulletin-layout.has-detail .board-sections { display: none; }
+  .news-months button.small,
+  .news-item-actions .button.small,
+  .news-manage .link-button,
+  .news-status summary,
+  .news-status button.small { min-height: 44px; }
+  .news-status summary { line-height: 44px; }
   .bulletin-tools .view-switch button,
   .bulletin-tools button.small,
   .bulletin-quick button.small { min-height: 44px; }
 }
 @media (max-width: 680px) {
-  .bulletin-form .field-row { grid-template-columns: minmax(0, 1fr); }
+  .bulletin-form .field-row,
+  .bulletin-form .news-form-row { grid-template-columns: minmax(0, 1fr); }
   .bulletin-row-excerpt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 /* Approval before sending (2026-11-11): the waiting mail's list and one request, in the mailbox's two columns. */

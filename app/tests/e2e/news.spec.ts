@@ -1,0 +1,92 @@
+import type { Page } from '@playwright/test';
+import { expect, loginAs, resetSample, test } from './fixtures.js';
+
+// 掲示板 › News (2026-12-28): inside the board's tab, on the home screen until it is opened, and an administrator's
+// corrections. The demo's own items (src/server/news/seed.ts); each test signs in as someone who has not read them yet.
+
+const rows = (page: Page) => page.getByTestId('news-row');
+
+test('the home screen shows what is new, leads to the item, and is quiet after it was read', async ({ page }) => {
+  await resetSample(page);
+  await loginAs(page, 'u-editor-a');
+  await page.goto('/#/home');
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.locator('#home-bulletin-title')).toContainText('掲示板の新着');
+  const second = rows(page).nth(1);
+  const title = (await second.locator('.bulletin-row-text').innerText()).trim();
+  await second.click();
+  await expect(page).toHaveURL(/#\/board\/news\?n=nw_[0-9a-f]{16}$/);
+  const opened = page.locator('.news-item.is-opened');
+  await expect(opened).toContainText(title);
+  await expect(opened).toBeInViewport();
+  await expect(opened).toBeFocused();
+  // The marks of what was new stay while the page is open; the home screen no longer has it.
+  await expect(opened.getByText('新着', { exact: true })).toBeVisible();
+  await page.goto('/#/home');
+  await expect(page.getByTestId('home-tasks').or(page.locator('main')).first()).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('News is a part of the board: the switch, the months, the way to the screen, and nothing to manage for a member', async ({ page }) => {
+  await loginAs(page, 'u-viewer-b');
+  await page.goto('/#/board');
+  const sections = page.getByRole('navigation', { name: '掲示板の種類' });
+  await expect(sections.getByRole('link', { name: 'お知らせ' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('board-section-news')).toContainText('4');
+  await page.getByTestId('board-section-news').click();
+  await expect(page.getByRole('heading', { name: 'News', exact: true })).toBeVisible();
+  await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('news-item')).toHaveCount(7);
+  await expect(page.getByTestId('news-status')).toHaveCount(0);
+  await expect(page.getByTestId('news-edit')).toHaveCount(0);
+  await page.getByTestId('news-item').first().getByRole('link', { name: '印刷を開く' }).click();
+  await expect(page).toHaveURL(/#\/print/);
+  await page.goBack();
+  await expect(page.getByTestId('news')).toBeVisible();
+  await sections.getByRole('link', { name: 'お知らせ' }).click();
+  await expect(page).toHaveURL(/#\/board$/);
+});
+
+test('an administrator corrects, hides and shows an item, and stops the writing; a member sees the result', async ({ page }) => {
+  await loginAs(page, 'u-admin');
+  await page.goto('/#/board/news');
+  const item = page.getByTestId('news-item').last();
+  await item.getByTestId('news-edit').click();
+  await item.getByTestId('news-form-title').fill('');
+  await item.getByTestId('news-form-save').click();
+  await expect(item.getByRole('alert')).toContainText('題がありません');
+  await item.getByTestId('news-form-title').fill('合成の直した題');
+  await item.getByTestId('news-form-save').click();
+  await expect(item.getByRole('heading')).toHaveText('合成の直した題');
+  await item.getByTestId('news-hide').click();
+  await expect(item.getByText('非表示', { exact: true })).toBeVisible();
+
+  const status = page.getByTestId('news-status');
+  await status.locator('summary').click();
+  await status.getByTestId('news-writing').click();
+  await expect(status.locator('summary')).toContainText('停止中');
+
+  await loginAs(page, 'u-editor-c');
+  await page.goto('/#/board/news');
+  await expect(page.getByTestId('news-item')).toHaveCount(6);
+  await expect(page.getByText('合成の直した題')).toHaveCount(0);
+
+  await loginAs(page, 'u-admin');
+  await page.goto('/#/board/news');
+  await page.getByTestId('news-item').last().getByTestId('news-hide').click();
+  await expect(page.getByTestId('news-item').last().getByText('非表示', { exact: true })).toHaveCount(0);
+  await status.getByTestId('news-writing').click();
+  await expect(status.locator('summary')).toContainText('オン');
+});
+
+test('on a phone: no sideways scroll, and an opened notice has the screen to itself', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await loginAs(page, 'u-editor-c');
+  await page.goto('/#/board/news');
+  await expect(page.getByTestId('news-item').first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByTestId('board-section-notices').click();
+  await page.goto('/#/board?new=1');
+  await expect(page.locator('.bulletin-form')).toBeVisible();
+  await expect(page.getByTestId('board-section-news')).toBeHidden();
+});
