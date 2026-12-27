@@ -1,31 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { printFormFileUrl, type PrintForm, type PrintFormsResponse, type PrintFormSides } from '../../../shared/print-forms';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
-import { showPrintDialog } from './printFrame';
+import { HeldList } from '../HeldForms';
+import { NO_DIALOG, usePrintFrame } from './printFrame';
 
 /**
  * 印刷 › 申請用紙 (2026-12-25): blank forms kept on the server (docs/print.md), printed with one press: the PDF is fetched
- * and the browser's print dialog opens on it. Nothing is shown while the server has no forms.
+ * and the browser's print dialog opens on it. A form that says what can be typed on it also opens 入力して印刷
+ * (FormFill.tsx, 2026-12-27). Nothing is shown while the server has no forms.
  */
 
-const SIDES_LABEL: Record<PrintFormSides, string> = { single: '片面', long: '両面印刷（長辺とじ）', short: '両面印刷（短辺とじ）' };
+export const SIDES_LABEL: Record<PrintFormSides, string> = { single: '片面', long: '両面印刷（長辺とじ）', short: '両面印刷（短辺とじ）' };
 
-const loadForms = (signal: AbortSignal) => api<PrintFormsResponse>('GET', '/api/print-forms', undefined, signal);
+/** The start of the keys of 書きかけ (heldForms.ts): the form's id follows. */
+export const HELD_FORM_PREFIX = 'print-form:';
 
-export function PrintForms() {
+export const loadForms = (signal: AbortSignal) => api<PrintFormsResponse>('GET', '/api/print-forms', undefined, signal);
+
+export function PrintForms({ onFill }: { onFill: (formId: string) => void }) {
   const { data, error, retry } = useLoader(loadForms);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
-  const frame = useRef<HTMLIFrameElement | null>(null);
-  const frameUrl = useRef<string | null>(null);
-
-  useEffect(
-    () => () => {
-      if (frameUrl.current) URL.revokeObjectURL(frameUrl.current);
-    },
-    [],
-  );
+  const { frame, print: printPdf } = usePrintFrame();
 
   const print = useCallback(
     async (form: PrintForm) => {
@@ -39,20 +36,16 @@ export function PrintForms() {
         if (!res.ok) {
           fail(res.status === 401 ? 'ログインの期限が切れました。画面を読み込み直してログインしてください。' : '用紙を読み込めませんでした。画面を読み込み直してから、もう一度押してください。');
         } else {
-          const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: 'application/pdf' }));
-          const previous = frameUrl.current;
-          frameUrl.current = url;
-          const outcome = await showPrintDialog(frame.current!, url);
-          if (previous && outcome !== 'not_loaded') URL.revokeObjectURL(previous);
+          const outcome = await printPdf(await res.arrayBuffer());
           if (outcome === 'shown') pressed?.focus();
-          else fail('印刷画面が出ませんでした。「PDFを保存」で保存したPDFを開いて印刷するか、PC の Chrome か Edge で開いてください。');
+          else fail(NO_DIALOG);
         }
       } catch {
         fail('サーバーに接続できませんでした。通信状態を確認して、もう一度押してください。');
       }
       setBusy(null);
     },
-    [busy],
+    [busy, printPdf],
   );
 
   const forms = data?.forms ?? [];
@@ -70,9 +63,10 @@ export function PrintForms() {
       )}
       {data?.broken && (
         <p className="status warning" role="status" data-testid="print-forms-broken">
-          出せない用紙があります。サーバーに置いた用紙の一覧かPDFを確認してください。
+          使えない用紙か入力欄があります。サーバーに置いた用紙の一覧かPDFを確認してください。
         </p>
       )}
+      <HeldList prefix={HELD_FORM_PREFIX} onResume={(entry) => onFill(entry.key.slice(HELD_FORM_PREFIX.length))} />
       {forms.length > 0 && (
         <ul className="print-form-list">
           {forms.map((form) => (
@@ -85,11 +79,23 @@ export function PrintForms() {
                 </p>
               </div>
               <div className="print-form-actions">
-                <button type="button" onClick={() => void print(form)} aria-disabled={busy !== null} aria-label={`${form.title}を印刷`} data-testid={`print-form-${form.id}`}>
-                  {busy === form.id ? '準備中…' : '印刷'}
+                {form.fill && (
+                  <button type="button" onClick={() => onFill(form.id)} aria-label={`${form.title}に入力して印刷`} data-testid={`print-form-fill-${form.id}`}>
+                    入力して印刷
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={form.fill ? 'secondary' : undefined}
+                  onClick={() => void print(form)}
+                  aria-disabled={busy !== null}
+                  aria-label={form.fill ? `${form.title}の白紙を印刷` : `${form.title}を印刷`}
+                  data-testid={`print-form-${form.id}`}
+                >
+                  {busy === form.id ? '準備中…' : form.fill ? '白紙を印刷' : '印刷'}
                 </button>
-                <a className="button secondary" href={printFormFileUrl(form.id)} download={`${form.title}.pdf`} aria-label={`${form.title}のPDFを保存`}>
-                  PDFを保存
+                <a className="button secondary" href={printFormFileUrl(form.id)} download={`${form.title}.pdf`} aria-label={form.fill ? `${form.title}の白紙のPDFを保存` : `${form.title}のPDFを保存`}>
+                  {form.fill ? '白紙のPDFを保存' : 'PDFを保存'}
                 </a>
               </div>
               {failed?.id === form.id && (

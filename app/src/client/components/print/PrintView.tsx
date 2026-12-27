@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { buildPlan, PlanError, type Duplex, type Order, type PrintJob, type PrintPlan } from './plan';
 import { describeJob, jobFileName, openPdf, sectionKey, SplitError, type OpenedPdf } from './split';
 import { showPrintDialog } from './printFrame';
+import { FormFill } from './FormFill';
 import { PrintForms } from './PrintForms';
 import { forgetProgress, loadProgress, progressKey, saveProgress } from './progress';
 import './print.css';
@@ -15,7 +16,8 @@ import './print.css';
  *   (src/server/gatchan/routes.ts, 2026-11-30).
  * - 封筒の宛名: the committee's envelope tool (iyakusai-envelope), served by this app at /envelope/ to signed-in
  *   members (src/server/envelope/routes.ts, 2026-11-30). The addresses stay on this device.
- * - 申請用紙: blank forms kept on the server, printed with one press (PrintForms.tsx, 2026-12-25).
+ * - 申請用紙: forms kept on the server, printed blank with one press (PrintForms.tsx, 2026-12-25) or with what is typed
+ *   on them (`#/print/<form>`, FormFill.tsx, 2026-12-27).
  */
 
 export const GATCHAN_URL = '/gatchan/';
@@ -49,13 +51,22 @@ const DUPLEX_LABEL: Record<Duplex, string> = { simplex: '片面', long: '両面�
 const toInt = (value: string) => (/^\s*\d+\s*$/.test(value) ? Number(value) : NaN);
 const formatCount = (n: number) => n.toLocaleString('ja-JP');
 
-export function PrintView() {
+/** `formId`: the form being filled in, or null for the tools. */
+export function PrintView({ formId, userName, onForm }: { formId: string | null; userName: string; onForm: (formId: string | null) => void }) {
   return (
-    <main className="main print-main" aria-label="印刷">
+    <main className={formId === null ? 'main print-main' : 'main print-main is-fill'} aria-label="印刷">
       <div className="pane-title">
         <h2>印刷</h2>
       </div>
-      <PrintForms />
+      {formId === null ? <PrintTools onForm={onForm} /> : <FormFill key={formId} formId={formId} userName={userName} onBack={() => onForm(null)} />}
+    </main>
+  );
+}
+
+function PrintTools({ onForm }: { onForm: (formId: string) => void }) {
+  return (
+    <>
+      <PrintForms onFill={onForm} />
       <section className="print-tool print-poster" aria-labelledby="print-poster-title">
         <div className="print-poster-text">
           <h3 id="print-poster-title">大判ポスターを分けて印刷</h3>
@@ -77,7 +88,7 @@ export function PrintView() {
         </a>
       </section>
       <SplitPrint />
-    </main>
+    </>
   );
 }
 

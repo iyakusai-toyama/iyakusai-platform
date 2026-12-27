@@ -102,15 +102,16 @@ const PAGE_PICTURE_PX = 320;
 /**
  * Every page as a small picture (a data: address: the app's CSP allows images from data:, not blob:), handed out one
  * by one as each is drawn (`onPage`, null for a page that could not be drawn). False when the PDF cannot be drawn here
- * at all. Stops when `stop` aborts (the screen was left).
+ * at all. Stops when `stop` aborts (the screen was left). `px`: the longer side of a picture (印刷 › 入力して印刷 shows a
+ * page large, 2026-12-27).
  */
-export async function pdfPagePictures(data: ArrayBuffer, onPage: (pageNumber: number, url: string | null) => void, stop: AbortSignal): Promise<boolean> {
+export async function pdfPagePictures(data: ArrayBuffer, onPage: (pageNumber: number, url: string | null) => void, stop: AbortSignal, px = PAGE_PICTURE_PX): Promise<boolean> {
   const done = await withPdf(
     data,
     async (doc) => {
       for (let n = 1; n <= doc.numPages; n += 1) {
         if (stop.aborted) return true;
-        const url = await drawPage(doc, n, PAGE_PICTURE_PX).then(
+        const url = await drawPage(doc, n, px).then(
           (drawn) => (drawn ? drawn.canvas.toDataURL('image/jpeg', 0.75) : null),
           () => null,
         );

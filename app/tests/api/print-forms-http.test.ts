@@ -51,7 +51,7 @@ afterEach(async () => {
 describe('the blank forms over HTTP', () => {
   it('lists the forms and gives a member the PDF under its title', async () => {
     await build();
-    expect(await list()).toEqual({ forms: [{ id: 'sample', title: '見本の申請書', note: '表と裏', sides: 'long' }], broken: false });
+    expect(await list()).toEqual({ forms: [{ id: 'sample', title: '見本の申請書', note: '表と裏', sides: 'long', fill: null }], broken: false });
     const res = await get(MEMBER, '/api/print-forms/sample/file');
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('application/pdf');
@@ -100,6 +100,19 @@ describe('the blank forms over HTTP', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toContain('missing.pdf');
     for (const id of ['escape', 'escape-2', 'missing', 'text', 'sides']) expect((await get(MEMBER, `/api/print-forms/${id}/file`)).statusCode, id).toBe(404);
+  });
+
+  it('gives what can be typed on a form; when that is wrong, the form is still there to print blank', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fill = { fields: [{ id: 'org', label: '団体名', type: 'text', page: 1, box: [100, 30, 100, 14] }] };
+    put([{ ...FORM, fill }, { ...FORM, id: 'wrong', fill: { fields: [{ ...fill.fields[0], box: '100,30' }] } }]);
+    await build();
+    const res = await list();
+    expect(res.forms[0]!.fill).toEqual({ fields: [{ ...fill.fields[0], align: 'left', multiline: false, unit: null, initial: null }], days: null });
+    expect(res.forms[1]).toMatchObject({ id: 'wrong', fill: null });
+    expect(res.broken).toBe(true);
+    expect(String(warn.mock.calls[0]![0])).toContain('wrong');
+    expect((await get(MEMBER, '/api/print-forms/wrong/file')).statusCode).toBe(200);
   });
 
   it('shows a form added or replaced without a restart', async () => {

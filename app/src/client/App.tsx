@@ -37,6 +37,7 @@ import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { SITE_HREF } from '../shared/site-editor';
 import { CLAIM_ID } from '../shared/books';
+import { PRINT_FORM_ID } from '../shared/print-forms';
 import { claimHref } from '../shared/books-claims';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
 import { ThreadDetail } from './components/ThreadDetail';
@@ -123,6 +124,8 @@ export interface Route {
   booksClaimId: string | null;
   /** 設定 (2026-11-06): the part of the settings shown (`#/settings/<section>`); none is the list on a phone. */
   settingsSection: SettingsSection | null;
+  /** 印刷 (2026-12-27): the form being filled in (`#/print/<form>`). */
+  printFormId: string | null;
 }
 
 const EMPTY_ROUTE: Route = {
@@ -159,6 +162,7 @@ const EMPTY_ROUTE: Route = {
   booksSection: null,
   booksClaimId: null,
   settingsSection: null,
+  printFormId: null,
 };
 
 function parseFocus(value: string | null): TaskFocus | null {
@@ -179,7 +183,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'vault' || (parts[0] === 'settings' && parts[1] === 'vault')) return { ...EMPTY_ROUTE, view: 'vault' };
   // Webサイト has its own tab too; its first address under the settings (2026-11-23) opens the tab.
   if (parts[0] === 'site' || (parts[0] === 'settings' && parts[1] === 'site')) return { ...EMPTY_ROUTE, view: 'site' };
-  if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print' };
+  if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print', printFormId: parts[1] && PRINT_FORM_ID.test(parts[1]) ? parts[1] : null };
   if (parts[0] === 'settings') return { ...EMPTY_ROUTE, view: 'settings', settingsSection: parseSettingsSection(parts[1]) };
   if (parts[0] === 'contacts') {
     const contactId = params.get('c');
@@ -233,7 +237,7 @@ export function toHash(route: Route): string {
   if (route.view === 'admin') return '#/admin';
   if (route.view === 'vault') return VAULT_HREF;
   if (route.view === 'site') return SITE_HREF;
-  if (route.view === 'print') return '#/print';
+  if (route.view === 'print') return route.printFormId ? `#/print/${route.printFormId}` : '#/print';
   if (route.view === 'settings') return route.settingsSection ? `#/settings/${route.settingsSection}` : '#/settings';
   if (route.view === 'contacts') {
     const q = new URLSearchParams();
@@ -1067,7 +1071,7 @@ function AppScreens() {
         {topNav}
         <ScreenSlot key="print" screen={printScreen}>
           {(PrintView) => (
-            <PrintView />
+            <PrintView formId={route.printFormId} userName={user.displayName} onForm={(printFormId) => navigate({ ...EMPTY_ROUTE, view: 'print', printFormId })} />
           )}
         </ScreenSlot>
       </div>

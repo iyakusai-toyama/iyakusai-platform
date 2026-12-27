@@ -35,11 +35,48 @@
 .print-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .print-form-actions .button { text-decoration: none; }
 .print-form .status { grid-column: 1 / -1; margin: 0; }
+/* 入力して印刷 (2026-12-27): the entries on the left, the form with them on the right; one under the other when narrow. */
+.main.print-main.is-fill { max-width: 1240px; }
+.print-fill { display: grid; gap: 10px; min-width: 0; }
+.print-fill h3, .print-fill .hint, .print-fill .status { margin: 0; }
+.print-fill-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px 28px; }
+.print-fill-entries { display: grid; gap: 14px; min-width: 0; }
+.print-fill-entry { display: grid; gap: 4px; min-width: 0; }
+.print-fill-entry > label { font-size: 14px; font-weight: 700; }
+.print-fill-entry textarea { width: 100%; }
+.print-fill-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.print-fill-when input { width: auto; min-width: 0; max-width: 100%; }
+.print-fill-when input.is-wide { width: 100%; }
+.print-fill-when input[type='number'] { width: 7em; }
+.print-fill-days { display: grid; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.print-fill-days > legend { font-weight: 700; padding: 0 4px; }
+.print-fill-day { display: grid; grid-template-columns: minmax(0, 10.5em) minmax(0, 1fr) 5.5em; align-items: start; gap: 8px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.print-fill-day label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 700; }
+.print-fill-day label input { width: 100%; min-width: 0; font-size: 16px; font-weight: 400; }
+.print-fill-day .is-purpose { grid-column: 1 / 3; }
+.print-fill-day button { align-self: end; }
+.print-fill-days-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.print-fill-side { position: sticky; top: calc(var(--tabs-h) + 8px); display: grid; gap: 8px; min-width: 0; }
+.print-fill-preview { display: grid; gap: 6px; min-width: 0; }
+.print-fill-preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.print-fill-preview-head button[aria-pressed='true'] { background: var(--selected); font-weight: 700; }
+.print-fill-preview img { display: block; max-width: 100%; max-height: max(420px, calc(100dvh - var(--tabs-h) - 150px)); object-fit: contain; object-position: left top; border: 1px solid var(--line); background: #fff; }
+.print-fill button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
 /* While a job is made: the buttons keep the focus (Enter goes on to the next job), so they are not disabled. */
 .print-tool button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
 /* Out of sight but loaded: the browser's PDF viewer prints from it. */
 .print-frame { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 
+@media (max-width: 900px) {
+  .print-fill-columns { grid-template-columns: minmax(0, 1fr); }
+  .print-fill-side { position: static; }
+  .print-fill-preview img { max-height: none; width: 100%; }
+}
+@media (max-width: 480px) {
+  .print-fill-day { grid-template-columns: minmax(0, 1fr) 5.5em; }
+  .print-fill-day .is-time { grid-column: 1 / -1; grid-row: 2; }
+  .print-fill-day .is-purpose { grid-column: 1 / 2; }
+}
 @media (max-width: 700px) {
   .print-poster, .print-form { grid-template-columns: 1fr; }
   .print-poster .print-external { justify-self: start; }

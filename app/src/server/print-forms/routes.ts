@@ -31,7 +31,7 @@ export function registerPrintFormRoutes(app: FastifyInstance, options: PrintForm
     const now = problems.join(' ');
     if (now !== said && now) console.warn(`[print-forms] ${now}`);
     said = now;
-    return { forms: forms.map(({ id, title, note, sides }) => ({ id, title, note, sides })), broken: problems.length > 0 };
+    return { forms: forms.map(({ id, title, note, sides, fill }) => ({ id, title, note, sides, fill })), broken: problems.length > 0 };
   });
 
   app.get<{ Params: { id: string } }>('/api/print-forms/:id/file', async (request, reply) => {
