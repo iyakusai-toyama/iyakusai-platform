@@ -202,7 +202,7 @@ export function HomeView({
 
   // The attention line: only counts above zero, each with the place it opens.
   const items: { key: string; label: string; n: number; tone: 'error' | 'warning' | 'info'; onOpen: () => void; testId: string }[] = [];
-  if (boardNew !== null && boardNew > 0) items.push({ key: 'board', label: '掲示板の新着', n: boardNew, tone: 'info', onOpen: onOpenBoard, testId: 'attention-board' });
+  if (boardNew !== null && boardNew > 0) items.push({ key: 'board', label: '掲示板のお知らせ', n: boardNew, tone: 'info', onOpen: onOpenBoard, testId: 'attention-board' });
   if (t) {
     if (t.deadlines.overdue > 0) items.push({ key: 'overdue', label: 'タスクの期限超過', n: t.deadlines.overdue, tone: 'error', onOpen: scrollTo('home-tasks'), testId: 'attention-task-overdue' });
     if (t.deadlines.today > 0) items.push({ key: 'today', label: '今日が期限のタスク', n: t.deadlines.today, tone: 'warning', onOpen: scrollTo('home-tasks'), testId: 'attention-task-today' });

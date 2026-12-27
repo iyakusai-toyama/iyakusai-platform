@@ -32,7 +32,7 @@ import type { WatchNotice } from './watch-checks.js';
 // it never runs the update, never writes status.json or available.json, and never creates the folder (the host
 // does; without it the screen says the feature is not set up). Every condition is checked again on the server, from
 // the files read at that moment, and the files are read and the request written without a pause in between (no
-// await), so two presses cannot both write. The result of a run is posted to #システム課only through the Bot, once
+// await), so two presses cannot both write. A run that failed or was refused is posted to #システム課only through the Bot, once
 // (ops/watch.ts adds it to the notices of 期限と見張り).
 // 取り消し (2026-12-11, §14 of the contract): a request the host has not taken is withdrawn by removing request.json,
 // in one operation. A host whose available.json says cancellable takes a request by renaming it in one operation too,
@@ -511,15 +511,16 @@ export function writeInFolder(dir: string, name: string, text: string): void {
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /**
- * The notice of a finished run: once per request (its id carries the request's), while the run is younger than
- * noticeDays (status.json stays until the next run, and the record of posted notices forgets after 120 days). Posted
- * silently (2026-12-11, 委員長): it stays in #システム課only as the record, but rings no one, since the one who pressed
- * the button sees the result on the screen.
+ * The notice of a run that failed or was refused: once per request (its id carries the request's), while the run is
+ * younger than noticeDays (status.json stays until the next run, and the record of posted notices forgets after 120
+ * days). Posted silently (2026-12-11, 委員長): it stays in #システム課only as the record, but rings no one, since the one
+ * who pressed the button sees the result on the screen. A run that went well gives none (2026-12-28, 委員長): 掲示板 ›
+ * News tells the members what it brought, and ログ › システムの更新 keeps it.
  */
 export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, delivered: Readonly<Record<string, string>>, now: number, link: string | null): WatchNotice[] {
   if (status.state !== 'ok') return [];
   const s = status.value;
-  if (s.phase !== 'done' && s.phase !== 'failed' && s.phase !== 'refused') return [];
+  if (s.phase !== 'failed' && s.phase !== 'refused') return [];
   const ended = Date.parse(s.finishedAt ?? s.updatedAt);
   if (!Number.isFinite(ended) || now - ended > APP_UPDATE_LIMITS.noticeDays * DAY_MS) return [];
   // A request refused without a readable id is told apart by when it ended.
@@ -528,10 +529,6 @@ export function appUpdateNotices(status: AppUpdateFile<AppUpdateStatus>, deliver
   const name = clip(s.requestedBy.name, 40) || '不明';
   const why = clip(s.message, 200) || '理由は書かれていません';
   const tail = link ? ` 画面：${link}` : '';
-  if (s.phase === 'done') {
-    const to = s.to ? shortCommit(s.to.commit) : '不明';
-    return [{ id, level: 'ok', text: `【アプリの更新】アプリを更新しました（${shortCommit(s.from.commit)} → ${to}・${name}）。${tail}`, silent: true }];
-  }
   if (s.phase === 'failed') {
     // Whether the app was left as it was, went back, or could not be checked is the host's message (§7).
     return [{ id, level: 'alert', text: `【アプリの更新に失敗】アプリの更新に失敗しました（${why}・${name}）。更新前の版は ${shortCommit(s.from.commit)}。${tail}`, silent: true }];

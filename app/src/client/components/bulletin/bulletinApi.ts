@@ -9,6 +9,7 @@ import type {
   BulletinReadResponse,
   BulletinSummaryResponse,
 } from '../../../shared/bulletin';
+import type { NewsInput, NewsItem, NewsListResponse, NewsStatus, NewsSummary } from '../../../shared/news';
 
 // The notice board's calls to the server (its addresses inside the app are in shared/bulletin.ts). The meta answer (is the board on, the
 // departments to choose from, today in Japan) is read once per page load and shared; a failure reads as "off".
@@ -27,9 +28,15 @@ export const bulletinApi = {
   restore: (id: string, expectedVersion: number) => api<BulletinDetailResponse>('POST', `${post(id)}/restore`, { expectedVersion }),
   read: (id: string) => api<BulletinReadResponse>('POST', `${post(id)}/read`, {}),
   readAll: () => api<BulletinReadResponse>('POST', '/api/bulletin/read-all', {}),
+  // News (2026-12-28)
+  news: (count: number, signal?: AbortSignal) => api<NewsListResponse>('GET', `/api/bulletin/news?count=${count}`, undefined, signal),
+  seenNews: (upTo: string) => api<NewsSummary>('POST', '/api/bulletin/news/seen', { upTo }),
+  editNews: (id: string, body: NewsInput & { hidden: boolean; expectedRevision: number }) => api<{ item: NewsItem }>('PUT', `/api/bulletin/news/${encodeURIComponent(id)}`, body),
+  setNewsWriting: (on: boolean) => api<{ status: NewsStatus }>('POST', '/api/bulletin/news/writing', { on }),
+  retryNews: () => api<{ status: NewsStatus }>('POST', '/api/bulletin/news/retry', {}),
 };
 
-const OFF: BulletinMetaResponse = { enabled: false, canPost: false, departments: [], myDepartments: [], today: '' };
+const OFF: BulletinMetaResponse = { enabled: false, canPost: false, departments: [], myDepartments: [], today: '', news: false };
 
 let metaRequest: Promise<BulletinMetaResponse> | null = null;
 

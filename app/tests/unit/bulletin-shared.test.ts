@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BulletinStore } from '../../src/server/bulletin/store.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
+import { seedNewsDemo } from '../../src/server/news/seed.js';
+import { NewsStore } from '../../src/server/news/store.js';
 import { boardHash, bulletinAudienceLabel, bulletinExcerpt, bulletinPeriodLabel, bulletinPeriodProblem, bulletinPhase, bulletinTargets, defaultBulletinEndsOn, parseBoardQuery } from '../../src/shared/bulletin.js';
 
 // The notice board's shared rules (the days, who it is for, the words on screen), its address in the app, and its
@@ -60,10 +62,10 @@ describe('who a notice is for, and the words on screen', () => {
 describe('the board in the address bar', () => {
   it('reads and writes the list, an opened notice and the form', () => {
     const read = (query: string) => parseBoardQuery(new URLSearchParams(query));
-    expect(read('')).toEqual({ postId: null, creating: false });
-    expect(read('new=1')).toEqual({ postId: null, creating: true });
+    expect(read('')).toEqual({ postId: null, creating: false, news: false, newsId: null });
+    expect(read('new=1')).toEqual({ postId: null, creating: true, news: false, newsId: null });
     const open = read('p=bb_0123456789abcdef&new=1');
-    expect(open).toEqual({ postId: 'bb_0123456789abcdef', creating: false });
+    expect(open).toEqual({ postId: 'bb_0123456789abcdef', creating: false, news: false, newsId: null });
     expect(boardHash(open)).toBe('#/board?p=bb_0123456789abcdef');
     expect(boardHash(read('new=1'))).toBe('#/board?new=1');
     // Anything that is not a notice's ID is dropped, never sent to the server.
@@ -87,6 +89,7 @@ describe('the backup', () => {
     const { row } = board.create({ title: '合成のお知らせ', body: '', important: false, departments: [], startsOn: null, endsOn: null }, 'u1', at, null);
     board.markRead([row.id], 'u2', at);
     board.withdraw(row.id, 1, 'u1', at);
+    seedNewsDemo(new NewsStore(board.db, { now: at }), at); // News is in the same file
     board.close();
 
     execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', 'tsx', path.resolve('src/server/ops/backup.ts')], {
@@ -96,6 +99,7 @@ describe('the backup', () => {
     const [folder] = readdirSync(out);
     const manifest = JSON.parse(readFileSync(path.join(out, folder!, 'manifest.json'), 'utf8')) as { files: Record<string, unknown>; counts: Record<string, number> };
     expect(Object.keys(manifest.files)).toContain('mailbox/bulletin.sqlite3');
-    expect(manifest.counts).toMatchObject({ 'bulletin.posts': 1, 'bulletin.reads': 2, 'bulletin.post_history': 2 });
+    expect(manifest.counts).toMatchObject({ 'bulletin.posts': 1, 'bulletin.reads': 2, 'bulletin.post_history': 2, 'bulletin.news_seen': 0 });
+    expect(manifest.counts['bulletin.news']).toBeGreaterThan(0);
   }, 30_000);
 });
