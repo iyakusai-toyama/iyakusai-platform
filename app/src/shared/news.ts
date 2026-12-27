@@ -24,7 +24,7 @@ export const NEWS_LINKS = [
   { href: '#/line', label: '公式LINE' },
   { href: '#/contacts', label: '連絡先' },
   { href: '#/decisions', label: '決定の記録' },
-  { href: '#/board', label: '掲示板' },
+  { href: '#/board', label: 'お知らせ' },
   { href: '#/site', label: 'Webサイト' },
   { href: '#/vault', label: 'パスワード帳' },
   { href: '#/print', label: '印刷' },
@@ -33,7 +33,7 @@ export const NEWS_LINKS = [
   { href: '#/books/claims', label: '立替の申請' },
   { href: '#/bot', label: 'Bot' },
   { href: '#/bot/minutes', label: '議事録' },
-  { href: '#/logs', label: 'ログ' },
+  { href: '#/logs', label: 'Bot の依頼' },
   { href: '#/settings', label: '設定' },
   { href: '/rental', label: '物品貸出' },
 ] as const;

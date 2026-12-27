@@ -40,7 +40,7 @@ const OFF: BulletinMetaResponse = { enabled: false, canPost: false, departments:
 
 let metaRequest: Promise<BulletinMetaResponse> | null = null;
 
-function loadBulletinMeta(): Promise<BulletinMetaResponse> {
+export function loadBulletinMeta(): Promise<BulletinMetaResponse> {
   if (!metaRequest) {
     metaRequest = api<BulletinMetaResponse>('GET', '/api/bulletin/meta').catch(() => {
       metaRequest = null;

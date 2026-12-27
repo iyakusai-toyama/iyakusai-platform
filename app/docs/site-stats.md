@@ -1,6 +1,6 @@
 # Webサイトの閲覧数（ログ、2026-12-25）
 
-公開している Webサイトがどれだけ見られたかを、アプリの中で読む場所。事務 › ログ の小タブ「Webサイトの閲覧数」（`#/logs/site`）。数字は Google アナリティクス 4（GA4）から読む。書き換えはできない。
+公開している Webサイトがどれだけ見られたかを、アプリの中で読む場所。上のタブ「事務」の行の「Webサイトの閲覧数」（`#/logs/site`）。数字は Google アナリティクス 4（GA4）から読む。書き換えはできない。
 
 Webサイト（WebGenEngine で作っているサイト）は Google タグ マネージャー（GTM）のコンテナを読み込み、その中の GA4 のタグが閲覧を記録する。GTM 自体は数字を持たないので、読む先は GA4 になる。アプリ自身の計測（[tag-manager.md](tag-manager.md)）は、同じプロパティに入っていてもここには出さない（`siteHost` のページだけを数えるため）。
 
@@ -20,7 +20,7 @@ Webサイト（WebGenEngine で作っているサイト）は Google タグ マ�
 
 ## 設定
 
-`mailbox.json` と同じフォルダの `site-stats.json`。無ければ機能ごと無効（小タブを出さない）。誤りがあるとこの機能だけ止まり、理由は 設定 › 期限と見張り に出る。置き方と Google 側の準備は [deployment.md](../../docs/deployment.md) の「Webサイトの閲覧数」。
+`mailbox.json` と同じフォルダの `site-stats.json`。無ければ機能ごと無効（行に出さない）。誤りがあるとこの機能だけ止まり、理由は 設定 › 期限と見張り に出る。置き方と Google 側の準備は [deployment.md](../../docs/deployment.md) の「Webサイトの閲覧数」。
 
 ```json
 { "version": 1, "serviceAccountKeyFile": "/config/site-stats-key.json", "propertyId": "123456789", "siteHost": "www.example.jp" }

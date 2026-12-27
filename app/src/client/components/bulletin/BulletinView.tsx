@@ -9,7 +9,6 @@ import {
   type BulletinInput,
   type BulletinList,
 } from '../../../shared/bulletin';
-import { BoardSections } from './BoardSections';
 import { BulletinDetail } from './BulletinDetail';
 import { BulletinForm } from './BulletinForm';
 import { BOARD_HREF, BOARD_NEW_HREF, boardPostHref, bulletinApi, useBulletinMeta } from './bulletinApi';
@@ -46,7 +45,7 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
     return (
       <div className="layout home-layout">
         <main className="main" aria-labelledby="board-title">
-          <h2 id="board-title">掲示板</h2>
+          <h2 id="board-title">{news ? 'News' : 'お知らせ'}</h2>
           {meta === null ? (
             <p className="status loading" role="status">
               読み込み中…
@@ -67,7 +66,6 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
   const showingDetail = creating || postId !== null;
   return (
     <div className={`layout bulletin-layout ${showingDetail ? 'has-detail' : ''}`}>
-      {meta.news && <NoticesSections revision={revision} />}
       <BulletinListPane list={list} onList={setList} selectedId={postId} canPost={meta.canPost} creating={creating} revision={revision} onChanged={changed} />
       <section className="bulletin-pane" aria-label="選んだお知らせ">
         {creating ? (
@@ -97,19 +95,6 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
       </section>
     </div>
   );
-}
-
-/** お知らせ｜News above the notices, with the count of what is new in News. */
-function NoticesSections({ revision }: { revision: number }) {
-  const load = useCallback(
-    (signal: AbortSignal) => {
-      void revision;
-      return bulletinApi.summary(signal);
-    },
-    [revision],
-  );
-  const summary = useLoader(load);
-  return <BoardSections current="notices" unreadNews={summary.data?.news?.unread ?? 0} />;
 }
 
 function BulletinListPane({
@@ -166,7 +151,7 @@ function BulletinListPane({
   return (
     <section className="panel bulletin-list" aria-labelledby="board-title">
       <div className="panel-head">
-        <h2 id="board-title">掲示板</h2>
+        <h2 id="board-title">お知らせ</h2>
         {canPost && (
           <a className="button" href={BOARD_NEW_HREF} aria-current={creating ? 'page' : undefined} data-testid="bulletin-new">
             お知らせを作成
@@ -199,7 +184,7 @@ function BulletinListPane({
         </p>
       )}
 
-      <LoadStatus loader={loader} what="掲示板" />
+      <LoadStatus loader={loader} what="お知らせ" />
       {data && data.total === 0 && (
         <div className="empty-state" data-testid="bulletin-empty">
           <p>{EMPTY[list]}</p>
