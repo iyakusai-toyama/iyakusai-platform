@@ -2119,8 +2119,12 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .bulletin-form .hint { margin: 0; }
 .bulletin-layout .pager { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .bulletin-layout .empty-state { display: grid; gap: 8px; justify-items: start; }
-.bulletin-home { margin-bottom: 16px; border-left: 4px solid var(--blue); }
-.bulletin-home h3 { margin: 12px 0 2px; font-size: 14px; color: var(--muted); }
+.bulletin-home { margin-bottom: 16px; }
+.bulletin-home.has-new { border-left: 4px solid var(--blue); }
+.bulletin-home > .hint { margin: 8px 0 0; }
+/* The marks run on into the title, so that a long one does not leave them on a line of their own. */
+.bulletin-home .bulletin-row-title { display: block; line-height: 1.6; }
+.bulletin-home .bulletin-row-title > .bulletin-mark { margin-right: 8px; }
 /* The board's two parts (2026-12-28), above both columns: drawn as .bot-sections, which ログ beside it has too. */
 .board-sections { grid-column: 1 / -1; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .board-sections a { gap: 6px; }
@@ -2150,6 +2154,12 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .news-status .form-actions { margin-top: 10px; }
 .bulletin-form .news-form-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bulletin-home .rows li { padding: 0; }
+/* The home screen's five rows take one line each where there is the width (the tasks are below them). */
+@media (min-width: 901px) {
+  .bulletin-home .bulletin-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 7px 8px; }
+  .bulletin-home .bulletin-row .facts-line { margin: 0; justify-content: flex-end; grid-area: 1 / 2; }
+  .bulletin-home .bulletin-row-excerpt { grid-column: 1 / -1; }
+}
 @media (max-width: 900px) {
   .bulletin-layout { grid-template-columns: minmax(0, 1fr); }
   .bulletin-layout:not(.has-detail) .bulletin-pane { display: none; }

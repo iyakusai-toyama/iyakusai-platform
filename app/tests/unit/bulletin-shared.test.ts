@@ -7,10 +7,32 @@ import { BulletinStore } from '../../src/server/bulletin/store.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { seedNewsDemo } from '../../src/server/news/seed.js';
 import { NewsStore } from '../../src/server/news/store.js';
-import { boardHash, bulletinAudienceLabel, bulletinExcerpt, bulletinPeriodLabel, bulletinPeriodProblem, bulletinPhase, bulletinTargets, defaultBulletinEndsOn, parseBoardQuery } from '../../src/shared/bulletin.js';
+import { boardHash, bulletinAudienceLabel, bulletinExcerpt, bulletinPeriodLabel, bulletinPeriodProblem, bulletinPhase, bulletinTargets, defaultBulletinEndsOn, homeBoardRows, parseBoardQuery, type BulletinListItem, type BulletinSummaryResponse } from '../../src/shared/bulletin.js';
 
 // The notice board's shared rules (the days, who it is for, the words on screen), its address in the app, and its
 // place in the backup. Synthetic text only.
+
+describe('the rows of the home screen', () => {
+  const notice = (id: string, announcedAt: string, unread = false): BulletinListItem => ({
+    id, announcedAt, unread, title: id, excerpt: '', important: false, departments: [], startsOn: null, endsOn: null, phase: 'current', authorName: '合成 総務',
+  });
+  const news = (id: string, at: string, unread = false) => ({ id, at, unread, area: '印刷' as const, kind: 'new' as const, title: id });
+  const ids = (s: Partial<BulletinSummaryResponse>) => homeBoardRows({ unreadTotal: 0, items: [], recent: [], news: null, ...s }).map((r) => r.item.id);
+
+  it('are the notices not opened yet, then the newest of the rest and of News by day, five in all', () => {
+    const recent = [notice('read-27', '2026-12-27T03:00:00.000Z'), notice('read-20', '2026-12-20T03:00:00.000Z')];
+    // 12/27 11:00 in Japan is before 12/27 12:00 (03:00Z): the days are compared as times, not as text.
+    const items = [news('news-28', '2026-12-28T02:00:00+09:00', true), news('news-27', '2026-12-27T11:00:00+09:00'), news('news-26', '2026-12-26T11:00:00+09:00')];
+    expect(ids({ items: [notice('new-old', '2026-12-01T00:00:00.000Z', true)], recent, news: { unread: 1, items } })).toEqual(['new-old', 'news-28', 'read-27', 'news-27', 'news-26']);
+    expect(ids({ recent, news: null })).toEqual(['read-27', 'read-20']);
+    expect(ids({})).toEqual([]);
+  });
+
+  it('are the notices alone while there are five to open', () => {
+    const items = [1, 2, 3, 4, 5].map((n) => notice(`n${n}`, '2026-12-01T00:00:00.000Z', true));
+    expect(ids({ unreadTotal: 7, items, news: { unread: 1, items: [news('news', '2026-12-28T02:00:00Z', true)] } })).toEqual(['n1', 'n2', 'n3', 'n4', 'n5']);
+  });
+});
 
 describe('the days of a notice', () => {
   const open = { status: 'open' as const, startsOn: '2026-11-15', endsOn: '2026-11-20' };

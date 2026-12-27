@@ -135,7 +135,11 @@ export class NewsService {
   }
 
   summary(userId: string): NewsSummary {
-    const unread = this.store.list(NEWS_LIMITS.page, false).filter(this.unreadFor(userId));
-    return { unread: unread.length, items: unread.slice(0, NEWS_LIMITS.homeItems).map(({ id, at, area, kind, title }) => ({ id, at, area, kind, title })) };
+    const isUnread = this.unreadFor(userId);
+    const items = this.store.list(NEWS_LIMITS.page, false).map((row) => ({ ...row, unread: isUnread(row) }));
+    return {
+      unread: items.filter((i) => i.unread).length,
+      items: items.slice(0, NEWS_LIMITS.homeItems).map(({ id, at, area, kind, title, unread }) => ({ id, at, area, kind, title, unread })),
+    };
   }
 }
