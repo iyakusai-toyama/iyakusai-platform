@@ -1,9 +1,11 @@
-import { DATE_PARTS, type DatePart, type FillBox, type FillColumn, type FillDays, type FillField, type PrintFormFill } from '../../shared/print-forms.js';
+import { DATE_PARTS, type DatePart, type FillBox, type FillColumn, type FillDays, type FillField, type FillLines, type PrintFormFill } from '../../shared/print-forms.js';
 
 /** `fill` of a form in forms.json (docs/print.md): the entries of 入力して印刷 and where each is set. Null: its shape is wrong. */
 
 const FIELD_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_FIELDS = 60;
+/** On a sheet. */
+const MAX_LINES = 60;
 /** Larger than A0 in points: a place beyond it is a mistake. */
 const MAX_POINT = 4000;
 
@@ -56,10 +58,22 @@ function field(v: unknown): FillField {
   if (o.type !== 'text' && o.type !== 'tel' && o.type !== 'number') throw new Wrong();
   const align = o.align ?? 'left';
   if (align !== 'left' && align !== 'center' && align !== 'right') throw new Wrong();
-  return { ...base, type: o.type, box: box(o.box), align, multiline: flag(o.multiline), unit: optionalText(o.unit, 20), initial: optionalText(o.initial, 200) };
+  return { ...base, type: o.type, box: box(o.box), align, multiline: flag(o.multiline), unit: optionalText(o.unit, 20), initial: optionalText(o.initial, 200), everySheet: flag(o.everySheet) };
 }
 
-function days(v: unknown): FillDays {
+/** `into` of a table: ids of entries above it, of the kind each part needs. */
+function into(v: unknown, fields: FillField[]): FillDays['into'] {
+  if (v === undefined) return null;
+  const o = object(v);
+  const id = (part: unknown, type: FillField['type']) => {
+    if (part === undefined) return null;
+    if (!fields.some((f) => f.id === part && f.type === type)) throw new Wrong();
+    return part as string;
+  };
+  return { first: id(o.first, 'date'), last: id(o.last, 'date'), count: id(o.count, 'number') };
+}
+
+function days(v: unknown, fields: FillField[]): FillDays {
   const o = object(v);
   return {
     label: text(o.label, 60),
@@ -71,6 +85,30 @@ function days(v: unknown): FillDays {
     weekday: column(o.weekday),
     time: column(o.time),
     purpose: column(o.purpose),
+    count: column(o.count),
+    total: box(o.total),
+    into: into(o.into, fields),
+  };
+}
+
+function lines(v: unknown): FillLines {
+  const o = object(v);
+  if (typeof o.rows !== 'number' || !Number.isInteger(o.rows) || o.rows < 1 || o.rows > MAX_LINES) throw new Wrong();
+  return {
+    label: text(o.label, 60),
+    note: optionalText(o.note, 200),
+    page: page(o.page),
+    top: point(o.top),
+    row: point(o.row),
+    rows: o.rows,
+    reiwa: box(o.reiwa),
+    month: box(o.month),
+    date: column(o.date),
+    weekday: column(o.weekday),
+    start: column(o.start),
+    end: column(o.end),
+    person: column(o.person),
+    reason: column(o.reason),
     count: column(o.count),
     total: box(o.total),
   };
@@ -89,7 +127,8 @@ export function parseFill(v: unknown): PrintFormFill | null {
       ids.add(f.id);
       if (f.type === 'date') dates.add(f.id);
     }
-    return { fields, days: o.days === undefined ? null : days(o.days) };
+    if (o.days !== undefined && o.lines !== undefined) return null;
+    return { fields, days: o.days === undefined ? null : days(o.days, fields), lines: o.lines === undefined ? null : lines(o.lines) };
   } catch (error) {
     if (error instanceof Wrong) return null;
     throw error;

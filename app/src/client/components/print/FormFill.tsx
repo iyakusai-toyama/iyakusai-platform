@@ -5,8 +5,10 @@ import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
 import { pdfPagePictures } from '../books/filebox/pdfThumb';
 import { HeldLine } from '../HeldForms';
-import { DAYS_FROM, initialValues, marksOf, MAX_DAYS, nextDay, problemsOf, totalCount, withDate, type FillDay, type FillValues } from './fill';
+import { initialValues, marksOf, problemsOf, withDate, type FillValues } from './fill';
 import { FILL_FONT_URL, fillPdf, type FilledPdf } from './fillPdf';
+import { ROWS_FROM, sheetsOf, type Repeat } from './fillRows';
+import { FillTable } from './FillTable';
 import { NO_DIALOG, usePrintFrame } from './printFrame';
 import { HELD_FORM_PREFIX, loadForms, SIDES_LABEL } from './PrintForms';
 
@@ -72,10 +74,19 @@ async function loadParts(formId: string, signal: AbortSignal): Promise<Parts> {
   return { blank: blank!, font: font! };
 }
 
+/** All that is typed on the screen, as it is kept while the person is on another one. */
+interface Typed {
+  values: FillValues;
+  repeat: Repeat | null;
+}
+
 function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fill: PrintFormFill; userName: string; onOpenAnew: () => void }) {
   const holdKey = `${HELD_FORM_PREFIX}${form.id}`;
-  const [values, setValues] = useState<FillValues>(() => heldValues<FillValues>(holdKey) ?? initialValues(fill, { today: jstDate(new Date()), me: userName }));
-  const held = useHeldForm(holdKey, values, { what: '申請用紙', label: form.title });
+  const [today] = useState(() => jstDate(new Date()));
+  const [left] = useState(() => heldValues<Typed>(holdKey));
+  const [values, setValues] = useState<FillValues>(() => left?.values ?? initialValues(fill, { today, me: userName }));
+  const [repeat, setRepeat] = useState<Repeat | null>(left?.repeat ?? null);
+  const held = useHeldForm(holdKey, { values, repeat } satisfies Typed, { what: '用紙', label: form.title });
   const { data: parts, error: partsError, retry } = useLoader(useCallback((signal: AbortSignal) => loadParts(form.id, signal), [form.id]));
 
   // The PDF of these values, made once for the picture, the printing and the saving.
@@ -83,7 +94,7 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
   const make = useCallback(
     (now: FillValues): Promise<FilledPdf> | null => {
       if (!parts) return null;
-      if (made.current?.values !== now) made.current = { values: now, pdf: fillPdf(parts.blank, parts.font, marksOf(fill, now)) };
+      if (made.current?.values !== now) made.current = { values: now, pdf: fillPdf(parts.blank, parts.font, marksOf(fill, now), sheetsOf(fill, now)) };
       return made.current.pdf;
     },
     [fill, parts],
@@ -102,7 +113,8 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
         // A copy: pdf.js takes the buffer it is given for itself.
         const shown = await pdfPagePictures(pdf.bytes.slice().buffer, (page, url) => setPictures((all) => ({ ...all, [page]: url })), stop.signal, PICTURE_PX);
         if (!stop.signal.aborted) {
-          if (!shown) setPictures({ 1: null });
+          // A list that got shorter has fewer sheets than before.
+          setPictures((all) => (shown ? Object.fromEntries(Object.entries(all).filter(([n]) => Number(n) <= pdf.pages)) : { 1: null }));
           setDrawn(values);
         }
       } catch {
@@ -117,8 +129,9 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
 
   const problems = useMemo(() => new Map([...(unset?.values === values ? unset.problems : []), ...problemsOf(fill, values)]), [fill, unset, values]);
   // The page of the entry being typed is the one shown beside it.
-  const [page, setPage] = useState(1);
+  const [asked, setPage] = useState(1);
   const pages = Object.keys(pictures).map(Number);
+  const page = Math.min(asked, Math.max(1, ...pages));
 
   const { frame, print } = usePrintFrame();
   const [busy, setBusy] = useState<'print' | 'save' | null>(null);
@@ -137,7 +150,7 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
         const wrong = new Set([...pdf.problems.keys(), ...problemsOf(fill, values).keys()]);
         if (wrong.size > 0) {
           setFailed('入力を修正してください。修正する欄の下に、理由を書いています。');
-          const first = fill.fields.find((f) => wrong.has(f.id))?.id ?? DAYS_FROM;
+          const first = fill.fields.find((f) => wrong.has(f.id))?.id ?? ROWS_FROM;
           document.getElementById(`print-fill-${first}`)?.focus();
         } else if (what === 'save') {
           saveAs(pdf.bytes, `${form.title}_記入済み.pdf`);
@@ -160,13 +173,6 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
   };
 
   const setField = (id: string, value: string) => setValues((v) => ({ ...v, fields: { ...v.fields, [id]: value } }));
-  const addDay = useRef<HTMLButtonElement | null>(null);
-  const removeDay = (index: number) => {
-    setValues((v) => ({ ...v, days: v.days.filter((_, i) => i !== index) }));
-    // The button pressed goes with its line: the focus goes to the one that is always there.
-    addDay.current?.focus();
-  };
-  const setDay = (index: number, change: Partial<FillDay>) => setValues((v) => ({ ...v, days: v.days.map((day, i) => (i === index ? { ...day, ...change } : day)) }));
 
   return (
     <section className="print-fill" aria-labelledby="print-fill-title" data-testid="print-fill">
@@ -187,37 +193,7 @@ function FillScreen({ form, fill, userName, onOpenAnew }: { form: PrintForm; fil
               />
             </div>
           ))}
-          {fill.days && (
-            <fieldset className="print-fill-days" onFocus={() => setPage(fill.days!.page)} data-testid="print-fill-days">
-              <legend>{fill.days.label}</legend>
-              {fill.days.note && <p className="hint">{fill.days.note}</p>}
-              {values.days.map((day, i) => (
-                <DayRow key={i} index={i} day={day} onChange={(change) => setDay(i, change)} onRemove={() => removeDay(i)} />
-              ))}
-              {problems.has(DAYS_FROM) && (
-                <p className="field-error" role="alert" data-testid="print-fill-days-error">
-                  {problems.get(DAYS_FROM)}
-                </p>
-              )}
-              <div className="print-fill-days-foot">
-                <button
-                  ref={addDay}
-                  type="button"
-                  className="secondary"
-                  aria-disabled={values.days.length >= MAX_DAYS}
-                  onClick={() => setValues((v) => (v.days.length < MAX_DAYS ? { ...v, days: [...v.days, nextDay(fill, v)] } : v))}
-                  data-testid="print-fill-add-day"
-                >
-                  行を追加
-                </button>
-                {values.days.length > 0 && (
-                  <span data-testid="print-fill-total">
-                    合計 <strong className="num">{totalCount(values.days)}</strong> 台
-                  </span>
-                )}
-              </div>
-            </fieldset>
-          )}
+          {(fill.days || fill.lines) && <FillTable fill={fill} values={values} repeat={repeat} today={today} problem={problems.get(ROWS_FROM)} onChange={setValues} onRepeat={setRepeat} onPage={setPage} />}
         </form>
         <div className="print-fill-side">
           <div className="print-form-actions">
@@ -295,32 +271,6 @@ function Entry({ field, value, time, problem, onChange, onTime }: { field: FillF
         </p>
       )}
     </>
-  );
-}
-
-function DayRow({ index, day, onChange, onRemove }: { index: number; day: FillDay; onChange: (change: Partial<FillDay>) => void; onRemove: () => void }) {
-  return (
-    <div className="print-fill-day" role="group" aria-label={`${index + 1} 行目`} data-testid="print-fill-day">
-      <label>
-        使用日
-        <input id={index === 0 ? `print-fill-${DAYS_FROM}` : undefined} type="date" value={day.date} onChange={(e) => onChange({ date: e.target.value })} />
-      </label>
-      <label className="is-time">
-        使用時間（例 13:00～17:00）
-        <input type="text" maxLength={60} value={day.time} onChange={(e) => onChange({ time: e.target.value })} />
-      </label>
-      <label>
-        台数
-        <input type="number" inputMode="numeric" min={0} value={day.count} onChange={(e) => onChange({ count: e.target.value })} />
-      </label>
-      <label className="is-purpose">
-        使用目的
-        <input type="text" maxLength={100} value={day.purpose} onChange={(e) => onChange({ purpose: e.target.value })} />
-      </label>
-      <button type="button" className="secondary" aria-label={`${index + 1} 行目を削除`} onClick={onRemove}>
-        削除
-      </button>
-    </div>
   );
 }
 

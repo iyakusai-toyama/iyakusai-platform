@@ -52,7 +52,7 @@ export function PrintForms({ onFill }: { onFill: (formId: string) => void }) {
   if (!error && forms.length === 0 && !data?.broken) return null;
   return (
     <section className="print-tool" aria-labelledby="print-forms-title" data-testid="print-forms">
-      <h3 id="print-forms-title">申請用紙を印刷</h3>
+      <h3 id="print-forms-title">申請・報告の用紙を印刷</h3>
       {error && (
         <div className="status error" role="alert">
           <span>用紙の一覧を読み込めませんでした。</span>

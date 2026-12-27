@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { expect, loginAs, resetSample, test } from './fixtures.js';
@@ -15,15 +16,38 @@ const FORMS = [
 // 入力して印刷 (2026-12-27): a form with entries, as the server gives them (tests/unit/print-form-fill.test.ts).
 const text = (id: string, label: string, top: number, more: object = {}) => ({ id, label, type: 'text', page: 1, box: [100, top, 200, 14], align: 'left', multiline: false, unit: null, initial: null, ...more });
 const date = (id: string, label: string, top: number, more: object = {}) => ({ id, label, type: 'date', page: 1, at: { month: [100, top, 20, 14], day: [130, top, 20, 14], hour: [160, top, 20, 14] }, today: false, after: null, ...more });
+const number = (id: string, label: string, top: number, unit: string) => text(id, label, top, { type: 'number', box: [300, top, 40, 14], unit });
 const FILLED = [
   {
     ...FORMS[0],
     fill: {
-      fields: [text('org', '団体名', 30, { initial: '見本の会' }), date('from', '開始', 50), date('until', '終了', 70, { after: 'from' }), text('purpose', '目的', 90, { multiline: true }), text('person', '担当者', 160, { initial: 'me' })],
-      days: { label: '裏面', note: null, page: 2, top: 100, row: 20, month: [50, 80, 20, 14], weekday: [70, 30], time: [100, 90], purpose: [190, 200], count: [390, 60], total: [390, 720, 60, 14] },
+      fields: [text('org', '団体名', 30, { initial: '見本の会' }), date('from', '開始', 50), date('until', '終了', 70, { after: 'from' }), text('purpose', '目的', 90, { multiline: true }), text('person', '担当者', 160, { initial: 'me' }), number('cars', '予定台数', 180, '台')],
+      days: { label: '裏面', note: null, page: 2, top: 100, row: 20, month: [50, 80, 20, 14], weekday: [70, 30], time: [100, 90], purpose: [190, 200], count: [390, 60], total: [390, 720, 60, 14], into: { first: 'from', last: 'until', count: 'cars' } },
+      lines: null,
+    },
+  },
+  {
+    ...FORMS[0],
+    id: 'list',
+    title: '見本の報告書',
+    sides: 'single',
+    fill: {
+      fields: [text('org', '団体名', 30, { page: 2, initial: '見本の会', everySheet: true }), number('back', '返却数', 50, '枚')],
+      days: null,
+      lines: { label: '使った記録', note: null, page: 2, top: 100, row: 30, rows: 4, reiwa: [400, 10, 20, 14], month: [430, 10, 20, 14], date: [50, 30], weekday: [80, 20], start: [100, 40], end: [150, 40], person: [200, 130], reason: [340, 100], count: [450, 30], total: [450, 40, 30, 14] },
     },
   },
 ];
+/** The words of a PDF by its pages, read with the app's own viewer library. */
+async function wordsOf(file: string): Promise<string[]> {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({ data: new Uint8Array(await readFile(file)), useSystemFonts: false });
+  const doc = await task.promise;
+  const pages: string[] = [];
+  for (let n = 1; n <= doc.numPages; n += 1) pages.push((await (await doc.getPage(n)).getTextContent()).items.map((item) => ('str' in item ? item.str : '')).filter((word) => word.trim() !== '').join(' '));
+  await task.destroy();
+  return pages;
+}
 const prints = (page: Page) => page.evaluate(() => (window as Window & { __prints?: number }).__prints ?? 0);
 
 async function start(page: Page, forms: unknown[] | null) {
@@ -43,7 +67,7 @@ async function start(page: Page, forms: unknown[] | null) {
   doc.addPage([595, 842]);
   const body = Buffer.from(await doc.save());
   await page.route('**/api/print-forms', (route) => route.fulfill({ json: { forms, broken: false } }));
-  await page.route('**/api/print-forms/sample/file', (route) => route.fulfill({ body, contentType: 'application/pdf', headers: { 'content-disposition': 'attachment; filename="form.pdf"' } }));
+  await page.route(/\/api\/print-forms\/(sample|list)\/file$/, (route) => route.fulfill({ body, contentType: 'application/pdf', headers: { 'content-disposition': 'attachment; filename="form.pdf"' } }));
   await page.route('**/api/print-forms/other/file', (route) => route.fulfill({ status: 404, json: { error: 'not_found', message: '用紙が見つかりません。' } }));
 }
 
@@ -119,9 +143,9 @@ test('what is typed is seen on the form, saved and printed; a mistake is said at
   expect(await preview.getByRole('img').getAttribute('src')).not.toBe(first);
 
   // The table on the back: the next line is the next day with the same words, and its page is the one shown.
-  const add = page.getByTestId('print-fill-add-day');
+  const add = page.getByTestId('print-fill-add-row');
   await add.click();
-  const rows = page.getByTestId('print-fill-day');
+  const rows = page.getByTestId('print-fill-row');
   await rows.nth(0).getByLabel(/使用時間/).fill('13:00～17:00');
   await rows.nth(0).getByLabel('台数').fill('2');
   await add.click();
@@ -150,6 +174,109 @@ test('what is typed is seen on the form, saved and printed; a mistake is said at
   expect(sent, 'nothing typed goes to the server').toEqual([]);
 });
 
+test('a use that comes every week is added at once, the front follows, and it can be taken back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await start(page, FILLED);
+  await page.goto('/#/print/sample');
+  const rows = page.getByTestId('print-fill-row');
+  const opener = page.getByTestId('print-fill-repeat');
+  const panel = page.getByTestId('print-fill-repeat-panel');
+  const day = (name: string) => panel.getByRole('button', { name: `${name}曜日` });
+
+  await opener.click();
+  await expect(panel.getByTestId('print-fill-repeat-problem')).toHaveText('曜日を選んでください。');
+  await panel.getByTestId('print-fill-repeat-add').click();
+  await expect(panel.getByRole('alert')).toHaveText('曜日を選んでください。');
+  await expect(rows).toHaveCount(0);
+
+  await day('木').click();
+  await panel.getByLabel('開始日').fill('2027-10-01');
+  await expect(panel.getByLabel('終了日')).toHaveValue('2027-10-31');
+  await panel.getByLabel(/使用時間/).fill('18:00～21:00');
+  await panel.getByLabel('台数').fill('3');
+  await panel.getByLabel('使用目的').fill('定例の集まり');
+  await expect(panel.getByTestId('print-fill-repeat-days')).toHaveText('10月7日・14日・21日・28日の 4 行を追加します。');
+  await panel.getByRole('button', { name: '4 行を追加' }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(panel).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(rows.nth(3).getByLabel('使用日')).toHaveValue('2027-10-28');
+  await expect(rows.nth(3).getByLabel('使用目的')).toHaveValue('定例の集まり');
+  await expect(page.getByTestId('print-fill-total')).toHaveText('合計 12 台');
+  await expect(page.getByLabel('開始', { exact: true })).toHaveValue('2027-10-07');
+  await expect(page.getByLabel('終了', { exact: true })).toHaveValue('2027-10-28');
+  await expect(page.getByLabel('予定台数')).toHaveValue('12');
+
+  // Another day of the week with what was typed before; a day that has a line is left as it is.
+  await opener.click();
+  await expect(day('木')).toHaveAttribute('aria-pressed', 'true');
+  await day('金').click();
+  await expect(panel.getByTestId('print-fill-repeat-days')).toContainText('10月1日・8日・15日・22日・29日の 5 行を追加します。10月7日・14日・21日・28日は、すでに行があるので追加しません。');
+  await panel.getByTestId('print-fill-repeat-add').click();
+  await expect(rows).toHaveCount(9);
+  await expect(rows.nth(0).getByLabel('使用日')).toHaveValue('2027-10-01');
+  const done = page.getByTestId('print-fill-done');
+  await done.getByRole('button', { name: '元に戻す' }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(page.getByLabel('予定台数')).toHaveValue('12');
+  await expect(done).toHaveCount(0);
+
+  await page.getByTestId('print-fill-clear').click();
+  await expect(rows).toHaveCount(0);
+  await expect(done).toContainText('4 行を削除しました。');
+  await done.getByRole('button', { name: '元に戻す' }).click();
+  await expect(rows).toHaveCount(4);
+  // Once a line is changed, taking back would lose the change: it is no longer offered.
+  await page.getByTestId('print-fill-clear').click();
+  await page.getByTestId('print-fill-add-row').click();
+  await expect(done).toHaveCount(0);
+});
+
+test('a list goes on to more sheets, in the order of the days, with its total on the first', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await start(page, FILLED);
+  await page.goto('/#/print/list');
+  const rows = page.getByTestId('print-fill-row');
+  await page.getByTestId('print-fill-add-row').click();
+  const first = rows.nth(0);
+  await first.getByLabel('使用日').fill('2027-10-07');
+  await first.getByLabel('開始時刻').fill('18:00');
+  await first.getByLabel('終了時刻').fill('21:00');
+  await first.getByLabel('枚数').fill('1');
+  await first.getByLabel('学籍番号').fill('10000001');
+  await first.getByLabel('氏名').fill('合成 一郎');
+  await first.getByLabel('所属').fill('見本部');
+  await first.getByLabel('使用理由').fill('定例の集まり');
+  // The same person every week from here: two presses.
+  await page.getByTestId('print-fill-repeat').click();
+  await expect(page.getByTestId('print-fill-repeat-days')).toHaveText('10月14日・21日・28日の 3 行を追加します。');
+  await page.getByTestId('print-fill-repeat-add').click();
+  // Another person on the last day; typed at the end, and earlier in the day.
+  await page.getByTestId('print-fill-add-row').click();
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(4).getByLabel('使用日')).toHaveValue('2027-10-28');
+  await expect(rows.nth(4).getByLabel('氏名')).toHaveValue('');
+  await rows.nth(4).getByLabel('開始時刻').fill('17:30');
+  await rows.nth(4).getByLabel('氏名').fill('合成 二郎');
+  await expect(page.getByTestId('print-fill-total')).toHaveText('合計 5 枚');
+
+  // The last in the order of the days is the first person's: it is on the next sheet, and that is the one shown.
+  const preview = page.getByTestId('print-fill-preview');
+  await rows.nth(3).getByLabel('氏名').focus();
+  await expect(preview.getByRole('img')).toHaveAttribute('alt', '3 ページ目のプレビュー', { timeout: 30_000 });
+  await expect(preview).toHaveAttribute('data-drawn', 'true', { timeout: 30_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('print-fill-save').click()]);
+  expect(download.suggestedFilename()).toBe('見本の報告書_記入済み.pdf');
+  const words = await wordsOf(await download.path());
+  expect(words).toHaveLength(3);
+  expect(words[1]).toBe('見本の会 9 10 10/7 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/14 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/21 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1 10/28 木 17:30 21:00 合成 二郎 見本部 定例の集まり 1 5');
+  expect(words[2]).toBe('見本の会 9 10 10/28 木 18:00 21:00 10000001 合成 一郎 見本部 定例の集まり 1');
+
+  // Shorter again: the sheet that is no longer needed goes from the preview too.
+  await page.getByRole('button', { name: '5 行目を削除' }).click();
+  await expect(preview.getByRole('button', { name: '3 ページ目' })).toHaveCount(0, { timeout: 30_000 });
+});
+
 test('a form left half typed is there to go on with; a form without entries, or no form, says so', async ({ page }) => {
   await start(page, FILLED);
   await page.goto('/#/print/sample');
@@ -176,7 +303,8 @@ test.describe('on a phone', () => {
   test('the entries and the form are one under the other, fit the width, and are large enough for a finger', async ({ page }) => {
     await start(page, FILLED);
     await page.goto('/#/print/sample');
-    await page.getByTestId('print-fill-add-day').click();
+    await page.getByTestId('print-fill-add-row').click();
+    await page.getByTestId('print-fill-repeat').click();
     await expect(page.getByTestId('print-fill-preview').getByRole('img')).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     const low = await page.locator('main button, main input, main textarea').evaluateAll((els) => els.map((el) => ({ what: el.id || el.textContent, height: el.getBoundingClientRect().height, font: parseFloat(getComputedStyle(el).fontSize) })).filter((x) => x.height < 44));

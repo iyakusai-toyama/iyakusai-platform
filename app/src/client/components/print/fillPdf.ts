@@ -17,6 +17,7 @@ const SAME_LOOK: Record<string, string> = { '～': '〜', '－': '−', '―': '
 
 export interface FilledPdf {
   bytes: Uint8Array;
+  pages: number;
   /** Entries that could not be set, and why. The rest is on the form. */
   problems: Map<string, string>;
 }
@@ -28,9 +29,13 @@ async function openForm(blank: ArrayBuffer): Promise<PdfDocument> {
   return doc;
 }
 
-export async function fillPdf(blank: ArrayBuffer, fontFile: ArrayBuffer, marks: Mark[]): Promise<FilledPdf> {
+/** `sheets`: how many times the last page is there, for a list that goes on (fillRows.ts). */
+export async function fillPdf(blank: ArrayBuffer, fontFile: ArrayBuffer, marks: Mark[], sheets = 1): Promise<FilledPdf> {
   const problems = new Map<string, string>();
   const doc = await openForm(blank);
+  const last = doc.getPageCount() - 1;
+  // One at a time: pages copied together share what is written on them.
+  for (let i = 1; i < sheets; i += 1) doc.addPage((await doc.copyPages(doc, [last]))[0]);
   if (marks.length > 0) {
     // The whole font: pdf-lib's own cutting down (subset) breaks this one (as vendor/envelope/js/pdfout.js says).
     const font = await doc.embedFont(fontFile, { subset: false });
@@ -56,5 +61,5 @@ export async function fillPdf(blank: ArrayBuffer, fontFile: ArrayBuffer, marks: 
       for (const line of lines) page.drawText(line.text, { x: line.x, y: page.getHeight() - line.base, size: line.size, font });
     }
   }
-  return { bytes: await doc.save(), problems };
+  return { bytes: await doc.save(), pages: doc.getPageCount(), problems };
 }

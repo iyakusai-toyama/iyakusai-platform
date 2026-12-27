@@ -108,7 +108,7 @@ describe('the blank forms over HTTP', () => {
     put([{ ...FORM, fill }, { ...FORM, id: 'wrong', fill: { fields: [{ ...fill.fields[0], box: '100,30' }] } }]);
     await build();
     const res = await list();
-    expect(res.forms[0]!.fill).toEqual({ fields: [{ ...fill.fields[0], align: 'left', multiline: false, unit: null, initial: null }], days: null });
+    expect(res.forms[0]!.fill).toEqual({ fields: [{ ...fill.fields[0], align: 'left', multiline: false, unit: null, initial: null, everySheet: false }], days: null, lines: null });
     expect(res.forms[1]).toMatchObject({ id: 'wrong', fill: null });
     expect(res.broken).toBe(true);
     expect(String(warn.mock.calls[0]![0])).toContain('wrong');
