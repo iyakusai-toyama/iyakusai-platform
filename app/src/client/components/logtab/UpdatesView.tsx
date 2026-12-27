@@ -12,6 +12,7 @@ import {
   type UpdateLogResponse,
   type UpdateTarget,
 } from '../../../shared/update-log';
+import { NEWS_HREF } from '../../../shared/news';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
@@ -129,7 +130,7 @@ export function UpdatesView({ refresh }: { refresh: number }) {
   return (
     <div className="updates" data-testid="updates">
       <p className="hint">
-        本番の基盤システム（アプリ・Bot・Web サイト・サーバー）に入った変更です。画面のボタンでのアプリの更新は自動で載ります。そのほかは、担当者が記録を足したときに載ります。
+        本番の基盤システム（アプリ・Bot・Web サイト・サーバー）に入った変更です。画面のボタンでのアプリの更新は自動で載ります。そのほかは、担当者が記録を足したときに載ります。委員の使い方に関わるものは、<a href={NEWS_HREF}>掲示板 › News</a> に短くまとめています。
       </p>
       {data.record.state === 'unreadable' && (
         <p className="status error" role="alert" data-testid="updates-record-unreadable">

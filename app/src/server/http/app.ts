@@ -24,6 +24,7 @@ import type { AssignmentsStore } from '../assignments/store.js';
 import { registerBulletinRoutes } from '../bulletin/routes.js';
 import type { ClaimNotifier } from '../books/claims/notice.js';
 import type { BulletinStore } from '../bulletin/store.js';
+import type { NewsService } from '../news/service.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
 import { registerArchiveRoutes } from '../archives/routes.js';
 import type { GchatArchive } from '../archives/gchat.js';
@@ -80,6 +81,7 @@ import { registerFeatureSettingsRoutes } from '../ops/feature-settings-routes.js
 import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
 import { registerUpdateLogRoutes, type UpdateLogService } from '../ops/update-log.js';
 import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
+import { BOT_NEWS_PATH } from '../datasource/bot-news.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
 import type { MailFiles } from '../books/filebox/from-mail.js';
@@ -192,6 +194,8 @@ export interface AppOptions {
   bulletin?: BulletinStore | null;
   /** 白パスの使用報告 (pass-uses.sqlite3). Absent: the reports cannot be used, and the rest of the app is as it is. */
   passUses?: PassUseStore | null;
+  /** 掲示板 › News (2026-12-28, news/): the board shows it and the Bot writes it. Absent: the board without News. */
+  news?: NewsService | null;
   /**
    * The ログ tab's past chat logs (2026-12-08): the imported logs (null before the import) and who may read them
    * (archives-access.json). Absent: the logs are off (meta answers imported: false) and the readers cannot be chosen.
@@ -538,6 +542,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       BOT_DATASOURCE_PATH,
       // 期限と見張り (2026-12-11): the Bot's signed report, exempt like the data source (404 without the key).
       BOT_WATCH_PATH,
+      // 掲示板 › News (2026-12-28): what the Bot writes, exempt like the data source (404 without the key).
+      BOT_NEWS_PATH,
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
       // The sign-in provider's token and userinfo (2026-12-12): from a client's server, authenticated there; 404 while off.
@@ -834,6 +840,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clock,
     parse,
     onAnnounced: push ? (row, recipientIds) => void push.notify(recipientIds, 'bulletin', bulletinPush(row)) : null,
+    news: options.news ?? null,
   });
   // Push notifications (2026-12-04): committee members as for the notice board. The kinds a person can turn on are the
   // ones their permissions let them receive now. The service exists with the Discord login only (runtime.ts), or a test's.
@@ -1190,6 +1197,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       assignments: options.assignments ?? null,
       // POST /v1/bot/watch (2026-12-11): the Bot's AI health and the notices of 期限と見張り; none without it (404).
       watch: options.watch ?? null,
+      // POST /v1/bot/news (2026-12-28): what the Bot writes for 掲示板 › News; none without it (404).
+      news: options.news ?? null,
       now: () => Date.parse(clock()),
     });
   }

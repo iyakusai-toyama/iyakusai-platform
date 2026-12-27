@@ -120,6 +120,9 @@ export interface Route {
   /** 掲示板 (2026-11-11): an opened notice (`p=`) or the form (`new=1`). */
   boardPostId: string | null;
   boardNew: boolean;
+  /** 掲示板 › News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
+  boardNews: boolean;
+  boardNewsId: string | null;
   /** 会計 (2026-11-05): the part of the books shown (`#/books/<section>`). */
   booksSection: BooksSection | null;
   /** One of the person's own 立替 opened in 立替の申請 (`c=`, from a notification; read once, 2026-12-26). */
@@ -163,6 +166,8 @@ const EMPTY_ROUTE: Route = {
   decisionPrefill: null,
   boardPostId: null,
   boardNew: false,
+  boardNews: false,
+  boardNewsId: null,
   booksSection: null,
   booksClaimId: null,
   settingsSection: null,
@@ -200,8 +205,8 @@ export function parseHash(hash: string): Route {
     return { ...EMPTY_ROUTE, view: 'decisions', decisionId: decisionId && /^dc_[0-9a-f]{16}$/.test(decisionId) ? decisionId : null, decisionNew: params.get('new') === '1', decisionPrefill: parseDecisionPrefill(params) };
   }
   if (parts[0] === 'board') {
-    const board = parseBoardQuery(params);
-    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating };
+    const board = parseBoardQuery(params, parts[1]);
+    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating, boardNews: board.news, boardNewsId: board.newsId };
   }
   if (parts[0] === 'books') {
     const booksSection = parseBooksSection(parts[1]);
@@ -257,7 +262,7 @@ export function toHash(route: Route): string {
     if (route.decisionNew) return decisionNewHref(route.decisionPrefill);
     return route.decisionId ? decisionHref(route.decisionId) : '#/decisions';
   }
-  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew });
+  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew, news: route.boardNews, newsId: route.boardNewsId });
   if (route.view === 'books' && route.booksClaimId) return claimHref(route.booksClaimId);
   if (route.view === 'books') return route.booksSection ? `#/books/${route.booksSection}` : '#/books';
   if (route.view === 'bot') {
@@ -945,7 +950,7 @@ function AppScreens() {
         {topNav}
         <ScreenSlot key="board" screen={boardScreen}>
           {(BulletinView) => (
-            <BulletinView postId={route.boardPostId} creating={route.boardNew} />
+            <BulletinView postId={route.boardPostId} creating={route.boardNew} news={route.boardNews} newsId={route.boardNewsId} />
           )}
         </ScreenSlot>
       </div>

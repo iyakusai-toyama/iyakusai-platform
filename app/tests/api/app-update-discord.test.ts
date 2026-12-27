@@ -313,10 +313,10 @@ describe('取り消し: withdrawing a waiting request (§14)', () => {
 });
 
 describe('the notice', () => {
-  it('posts the result of a run once through the Bot', async () => {
+  it('posts a failed run once through the Bot, and nothing for a run that went well', async () => {
     await start();
     mkdirSync(dir);
-    put('status', {
+    const run = {
       version: 1,
       requestId: 'fedcba9876543210fedcba9876543210',
       phase: 'done',
@@ -327,14 +327,19 @@ describe('the notice', () => {
       startedAt: iso(-120_000),
       updatedAt: iso(-60_000),
       finishedAt: iso(-60_000),
-    });
+    };
+    put('status', run);
+    const well = await bot();
+    expect(well.status).toBe(200);
+    expect(well.json.notices).toEqual([]);
+    put('status', { ...run, phase: 'failed', to: null, message: '合成：前の版に戻しました。' });
     const first = await bot();
     expect(first.status).toBe(200);
     expect(first.json.notices).toEqual([
-      { id: 'upd:fedcba9876543210fedcba9876543210:done', level: 'ok', text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update', silent: true },
+      { id: 'upd:fedcba9876543210fedcba9876543210:failed', level: 'alert', text: '【アプリの更新に失敗】アプリの更新に失敗しました（合成：前の版に戻しました。・合成 委員長）。更新前の版は aaaaaaa。 画面：https://app.example.invalid/#/settings/update', silent: true },
     ]);
     expect((await bot()).json.notices).toHaveLength(1);
-    expect((await bot(['upd:fedcba9876543210fedcba9876543210:done'])).json.notices).toEqual([]);
+    expect((await bot(['upd:fedcba9876543210fedcba9876543210:failed'])).json.notices).toEqual([]);
     expect((await bot()).json.notices).toEqual([]);
   });
 });

@@ -88,6 +88,8 @@ for (const [name, viewport] of [
       await fingers(page, 'a new contact', ['.contact-multi-row .quiet', '.contact-multi > .quiet']);
       await open(page, '#/board');
       await fingers(page, 'the board', ['.bulletin-tools .view-switch button']);
+      await open(page, '#/board/news');
+      await fingers(page, 'News', ['.news-months button', '.news-item-actions a.button']);
       await open(page, wide ? '#/settings/theme' : '#/settings');
       await fingers(page, 'the settings', ['.help-toggle']);
     });

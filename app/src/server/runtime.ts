@@ -71,6 +71,9 @@ import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
 import { BulletinStore } from './bulletin/store.js';
+import { seedNewsDemo } from './news/seed.js';
+import { NewsService } from './news/service.js';
+import { NewsStore } from './news/store.js';
 import { GCHAT_ARCHIVE_DIR, GchatArchive } from './archives/gchat.js';
 import { ARCHIVES_ACCESS_FILE, ArchivesAccessStore } from './archives/access.js';
 import { demoArchiveSeed } from './archives/seed.js';
@@ -770,6 +773,19 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       status: appUpdate ? () => appUpdate.status() : null,
     });
   }
+  // 掲示板 › News (2026-12-28): in the notice board's file, about the changes of ログ › システムの更新. The Bot writes it; the
+  // demo, without a Bot, starts with a few items and gives none of its synthetic changes out to write about.
+  let news: NewsService | null = null;
+  if (bulletin && updateLog) {
+    const log = updateLog;
+    try {
+      const store = new NewsStore(bulletin.db, config.auth.mode === 'demo' ? { now: new Date(Date.parse(now) - 30 * 86_400_000).toISOString(), since: now } : { now });
+      if (config.auth.mode === 'demo') seedNewsDemo(store, now);
+      news = new NewsService(store, { items: () => log.view().items, aliasOf: (id) => log.aliasOf(id) }, () => new Date().toISOString());
+    } catch {
+      console.error('掲示板の News の保存先を用意できないため、News だけを止めました。掲示板のお知らせは使えます。');
+    }
+  }
   // 設定 › Bot の AI（Claude）(2026-12-11): the folder the host's claude-token tool prepares (~/app/state/claude-token/,
   // under the /data mount). Never created here: without its host.json the part is not shown and nothing is written.
   const claudeToken = discord ? new ClaudeTokenService({ dir: process.env.SMM_CLAUDE_TOKEN_DIR || DEFAULT_CLAUDE_TOKEN_DIR }) : null;
@@ -805,6 +821,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     dayof,
     bulletin,
     passUses,
+    news,
     archives,
     assignments,
     vault,
