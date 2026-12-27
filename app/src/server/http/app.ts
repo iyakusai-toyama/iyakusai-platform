@@ -21,9 +21,10 @@ import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
 import type { AssignmentsStore } from '../assignments/store.js';
-import { registerBulletinRoutes } from '../bulletin/routes.js';
+import { boardDepartments, registerBulletinRoutes } from '../bulletin/routes.js';
 import type { ClaimNotifier } from '../books/claims/notice.js';
 import type { BulletinStore } from '../bulletin/store.js';
+import type { BoardCandidates } from '../bulletin/candidates.js';
 import type { NewsService } from '../news/service.js';
 import { registerVaultRoutes, type VaultRuntime } from '../vault/routes.js';
 import { registerArchiveRoutes } from '../archives/routes.js';
@@ -81,6 +82,7 @@ import { registerFeatureSettingsRoutes } from '../ops/feature-settings-routes.js
 import { registerAppUpdateRoutes, type AppUpdateService } from '../ops/app-update.js';
 import { registerUpdateLogRoutes, type UpdateLogService } from '../ops/update-log.js';
 import { registerClaudeTokenRoutes, type ClaudeTokenService } from '../ops/claude-token.js';
+import { BOT_BOARD_PATH } from '../datasource/bot-board.js';
 import { BOT_NEWS_PATH } from '../datasource/bot-news.js';
 import { BOT_WATCH_PATH } from '../datasource/bot-watch.js';
 import type { OrganizationsStore } from '../organizations/store.js';
@@ -196,6 +198,8 @@ export interface AppOptions {
   passUses?: PassUseStore | null;
   /** 掲示板 › News (2026-12-28, news/): the board shows it and the Bot writes it. Absent: the board without News. */
   news?: NewsService | null;
+  /** 掲示板の候補 (2026-12-28, bulletin/candidates.ts): the board shows them and the Bot finds them. Absent: the board without them. */
+  boardCandidates?: BoardCandidates | null;
   /**
    * The ログ tab's past chat logs (2026-12-08): the imported logs (null before the import) and who may read them
    * (archives-access.json). Absent: the logs are off (meta answers imported: false) and the readers cannot be chosen.
@@ -544,6 +548,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       BOT_WATCH_PATH,
       // 掲示板 › News (2026-12-28): what the Bot writes, exempt like the data source (404 without the key).
       BOT_NEWS_PATH,
+      // 掲示板の候補 (2026-12-28): what the Bot found, exempt like the data source (404 without the key).
+      BOT_BOARD_PATH,
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
       // The sign-in provider's token and userinfo (2026-12-12): from a client's server, authenticated there; 404 while off.
@@ -824,6 +830,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   // Notice board (2026-11-11): committee members as for the decision register. A notice for chosen departments is shown to their members only.
   const isBoardMember = (u: User) => !u.disabled && !isTemporaryStaffLoginId(u.id) && !departmentsOfLabel(u.roleLabel).includes(TEMPORARY_STAFF_DEPARTMENT);
+  const boardMembers = () =>
+    (discordApi ? discordApi.listUsers() : store.current.users)
+      .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
+      .map((u) => ({ id: u.id, departments: departmentsOfLabel(u.roleLabel) }));
   registerBulletinRoutes(app, options.bulletin ?? null, {
     viewer: (request) => {
       const user = requireUser(request);
@@ -832,15 +842,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (discordApi && (discordApi.discordUserIdOf(user.id) === null || session?.temporaryStaff === true || session?.discordUserId.startsWith('staff:'))) return null;
       return { user, departments: departmentsOfLabel(user.roleLabel) };
     },
-    members: () =>
-      (discordApi ? discordApi.listUsers() : store.current.users)
-        .filter((u) => isBoardMember(u) && (!discordApi || discordApi.discordUserIdOf(u.id) !== null))
-        .map((u) => ({ id: u.id, departments: departmentsOfLabel(u.roleLabel) })),
+    members: boardMembers,
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,
     onAnnounced: push ? (row, recipientIds) => void push.notify(recipientIds, 'bulletin', bulletinPush(row)) : null,
     news: options.news ?? null,
+    candidates: options.boardCandidates ?? null,
+    botConnected: !!botDatasourceKey && !!discordApi,
   });
   // Push notifications (2026-12-04): committee members as for the notice board. The kinds a person can turn on are the
   // ones their permissions let them receive now. The service exists with the Discord login only (runtime.ts), or a test's.
@@ -1199,6 +1208,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       watch: options.watch ?? null,
       // POST /v1/bot/news (2026-12-28): what the Bot writes for 掲示板 › News; none without it (404).
       news: options.news ?? null,
+      // POST /v1/bot/board (2026-12-28): what the Bot found for 掲示板の候補; none without them (404).
+      board: options.boardCandidates ? { candidates: options.boardCandidates, departments: () => boardDepartments(boardMembers()) } : null,
       now: () => Date.parse(clock()),
     });
   }

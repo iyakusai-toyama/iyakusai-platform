@@ -70,6 +70,7 @@ import { CommitteeAddresses } from './mailbox/addresses.js';
 import type { MailboxRuntime } from './mailbox/routes.js';
 import { MailboxStore } from './mailbox/store.js';
 import { smtpTransport } from './mailbox/smtp.js';
+import { BoardCandidates } from './bulletin/candidates.js';
 import { BulletinStore } from './bulletin/store.js';
 import { seedNewsDemo } from './news/seed.js';
 import { NewsService } from './news/service.js';
@@ -80,7 +81,7 @@ import { demoArchiveSeed } from './archives/seed.js';
 import { AssignmentsStore } from './assignments/store.js';
 import { PushStore } from './push/store.js';
 import { PushService } from './push/service.js';
-import { seedBulletinDemo } from './bulletin/seed.js';
+import { seedBulletinDemo, seedCandidatesDemo } from './bulletin/seed.js';
 import { seedPassUsesDemo } from './pass-uses/seed.js';
 import { PassUseStore } from './pass-uses/store.js';
 import { VaultCipher } from './vault/cipher.js';
@@ -786,6 +787,17 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
       console.error('掲示板の News の保存先を用意できないため、News だけを止めました。掲示板のお知らせは使えます。');
     }
   }
+  // 掲示板の候補 (2026-12-28): in the notice board's file. The Bot finds them when a member asks; the demo, without a Bot,
+  // starts with a few.
+  let boardCandidates: BoardCandidates | null = null;
+  if (bulletin) {
+    try {
+      boardCandidates = new BoardCandidates(bulletin, () => new Date().toISOString());
+      if (config.auth.mode === 'demo') seedCandidatesDemo(boardCandidates, initial.users.find((u) => u.canManageAccess)?.id ?? initial.users[0]?.id ?? 'system', now);
+    } catch {
+      console.error('掲示板の候補の保存先を用意できないため、候補だけを止めました。掲示板のお知らせは使えます。');
+    }
+  }
   // 設定 › Bot の AI（Claude）(2026-12-11): the folder the host's claude-token tool prepares (~/app/state/claude-token/,
   // under the /data mount). Never created here: without its host.json the part is not shown and nothing is written.
   const claudeToken = discord ? new ClaudeTokenService({ dir: process.env.SMM_CLAUDE_TOKEN_DIR || DEFAULT_CLAUDE_TOKEN_DIR }) : null;
@@ -822,6 +834,7 @@ export async function composeServer(config: ServerConfig, overrides: ComposeOver
     bulletin,
     passUses,
     news,
+    boardCandidates,
     archives,
     assignments,
     vault,

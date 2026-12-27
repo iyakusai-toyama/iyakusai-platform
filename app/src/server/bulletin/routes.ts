@@ -18,11 +18,14 @@ import {
   type BulletinSummaryResponse,
   type BulletinView,
 } from '../../shared/bulletin.js';
+import { BOARD_CANDIDATE_ID } from '../../shared/board-candidates.js';
 import { jstDate } from '../../shared/calendar.js';
 import { compareDepartments } from '../../shared/departments.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { registerNewsRoutes } from '../news/routes.js';
 import type { NewsService } from '../news/service.js';
+import { registerCandidateRoutes } from './candidate-routes.js';
+import type { BoardCandidates } from './candidates.js';
 import { BulletinStore, type BulletinOutcome, type BulletinRow } from './store.js';
 
 // Browser routes of the notice board. Every committee member reads the notices that are for them and writes
@@ -52,6 +55,10 @@ export interface BulletinRouteDeps {
   onAnnounced?: ((row: BulletinRow, recipientIds: string[]) => void) | null;
   /** 掲示板 › News (2026-12-28, ../news/); null: off. */
   news?: NewsService | null;
+  /** 掲示板の候補 (2026-12-28, candidates.ts); null: off. */
+  candidates?: BoardCandidates | null;
+  /** The Bot can reach this app, so a search can be asked for. */
+  botConnected?: boolean;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -70,7 +77,8 @@ const inputShape = {
   endsOn: z.string().regex(DATE).nullable(),
 };
 type RawInput = z.infer<z.ZodObject<typeof inputShape>>;
-const createBody = z.strictObject({ ...inputShape, clientToken: z.string().regex(BULLETIN_TOKEN) });
+/** `candidateId`: the draft of 掲示板の候補 the notice is made of. */
+const createBody = z.strictObject({ ...inputShape, clientToken: z.string().regex(BULLETIN_TOKEN), candidateId: z.string().regex(BOARD_CANDIDATE_ID).optional() });
 const updateBody = z.strictObject({ ...inputShape, expectedVersion: z.number().int().min(1), announce: z.boolean() });
 const versionBody = z.strictObject({ expectedVersion: z.number().int().min(1) });
 const listQuery = z.strictObject({
@@ -105,15 +113,18 @@ function settled(outcome: BulletinOutcome): BulletinRow {
   return outcome;
 }
 
+/** The departments a notice can be for: those of the members, in the organisation's order. */
+export const boardDepartments = (members: { departments: string[] }[]): string[] => [...new Set(members.flatMap((m) => m.departments))].sort(compareDepartments);
+
 /** The board's routes. A null store answers the meta route only (enabled: false); the rest do not exist. */
 export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStore | null, deps: BulletinRouteDeps): void {
   const today = () => jstDate(new Date(deps.clock()));
-  const choices = () => [...new Set(deps.members().flatMap((m) => m.departments))].sort(compareDepartments);
+  const choices = () => boardDepartments(deps.members());
 
   app.get('/api/bulletin/meta', async (request): Promise<BulletinMetaResponse> => {
     const viewer = deps.viewer(request);
     const on = store !== null && viewer !== null;
-    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today(), news: on && !!deps.news };
+    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today(), news: on && !!deps.news, candidates: on && deps.candidates ? { open: deps.candidates.openTotal() } : null };
   });
   if (!store) return;
   if (deps.news) registerNewsRoutes(app, deps.news, deps);
@@ -194,6 +205,17 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     };
   };
 
+  if (deps.candidates) {
+    registerCandidateRoutes(app, deps.candidates, {
+      ...deps,
+      botConnected: deps.botConnected === true,
+      mayOpen: (v, postId) => {
+        const row = store.get(postId);
+        return row !== null && canSee(v, row, today());
+      },
+    });
+  }
+
   /** The notice, for a person who may open it; otherwise 404 (a notice for other departments is not revealed). */
   const visible = (request: FastifyRequest): { viewer: BulletinViewer; row: BulletinRow; day: string } => {
     const viewer = member(request);
@@ -252,9 +274,16 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
 
   app.post('/api/bulletin', async (request, reply) => {
     const viewer = member(request);
-    const { clientToken, ...rest } = deps.parse(createBody, request.body);
+    const { clientToken, candidateId, ...rest } = deps.parse(createBody, request.body);
     const day = today();
-    const result = store.create(normalizeBulletinInput(rest, day), viewer.user.id, deps.clock(), clientToken);
+    const input = normalizeBulletinInput(rest, day);
+    if (candidateId && !store.tokenUsed(clientToken)) {
+      const candidate = deps.candidates?.get(candidateId);
+      if (!candidate) throw new DomainError('conflict', '元の候補が見つかりません。掲示板の「お知らせを作成」から作成してください。');
+      if (candidate.state === 'posted') throw new DomainError('conflict', `この候補は、${deps.nameOf(candidate.decidedBy ?? '')}さんがすでにお知らせにしました。`);
+    }
+    const result = store.create(input, viewer.user.id, deps.clock(), clientToken);
+    if (candidateId && !result.replayed) deps.candidates?.posted(candidateId, result.row.id, viewer.user.id);
     if (!result.replayed) announced(result.row, viewer.user.id, day);
     return reply.code(result.replayed ? 200 : 201).send({ post: view(result.row, viewer, day), replayed: result.replayed } satisfies BulletinDetailResponse);
   });

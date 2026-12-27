@@ -219,6 +219,8 @@ export interface BulletinMetaResponse {
   today: string;
   /** 掲示板 › News is there (2026-12-28). */
   news: boolean;
+  /** 掲示板の候補 (2026-12-28): how many wait; null where they are off. */
+  candidates: { open: number } | null;
 }
 
 export interface BulletinReadResponse {

@@ -52,14 +52,14 @@ def _opener(settings: KibanSettings | None = None):
     return urllib.request.build_opener(*handlers)
 
 
-def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict | None:
-    """書いた記事(無ければ None)を渡し、次に書く変更を受け取る。アプリが未対応(404)なら None。
+def post_signed(settings: KibanSettings, key: bytes, path: str, payload: dict) -> dict | None:
+    """署名を付けてアプリの口に JSON を送り、JSON の答えを返す。アプリが未対応(404)なら None。失敗は KibanFetchError。
 
-    返すのは {"taken": {"ok", "problem"} | None, "batch": dict | None, "guide": dict}。失敗は KibanFetchError。
+    News と掲示板の候補(board.py)が使う。答えの形は呼ぶ側が確かめる。
     """
-    body = json.dumps({"answer": answer}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    headers = {**signed_headers(key, body, path=NEWS_PATH), "Content-Type": "application/json", "Accept": "application/json"}
-    req = urllib.request.Request(settings.app_url + NEWS_PATH, data=body, method="POST", headers=headers)
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    headers = {**signed_headers(key, body, path=path), "Content-Type": "application/json", "Accept": "application/json"}
+    req = urllib.request.Request(settings.app_url + path, data=body, method="POST", headers=headers)
     try:
         with _opener(settings).open(req, timeout=settings.timeout_sec) as resp:
             if resp.status != 200:
@@ -81,7 +81,16 @@ def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict |
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise KibanFetchError("応答が JSON ではない") from None
-    return _check(data)
+    return data
+
+
+def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict | None:
+    """書いた記事(無ければ None)を渡し、次に書く変更を受け取る。アプリが未対応(404)なら None。
+
+    返すのは {"taken": {"ok", "problem"} | None, "batch": dict | None, "guide": dict}。失敗は KibanFetchError。
+    """
+    data = post_signed(settings, key, NEWS_PATH, {"answer": answer})
+    return None if data is None else _check(data)
 
 
 def _check(data) -> dict:

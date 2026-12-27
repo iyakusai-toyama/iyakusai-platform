@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+"""統合アプリの「掲示板 › 候補」を作る常駐ループ(2026-12-28)。本体は board.py。
+
+30 秒ごとにアプリへ「抽出の依頼があるか」を聞き、あれば 1 回分だけ読んで候補を渡す。依頼が無ければ AI は使わない。
+アプリがこの口を持たない版なら何もしない。Discord には何も投稿しない。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from discord.ext import commands, tasks
+
+from . import ai_health
+from . import board as B
+from .ai_provider import AIError
+from .kiban import KibanFetchError, KibanSettings
+
+log = logging.getLogger("iyakusai.board")
+
+POLL_SEC = 30
+OLD_APP_PAUSE_SEC = 10 * 60     # アプリがこの口を持たないとき、次に聞くまで
+
+
+class BoardCandidatesCog(commands.Cog):
+    def __init__(self, bot: commands.Bot, settings: KibanSettings, key: bytes, *, mirror: Path, knowledge_dir: Path,
+                 guild_id: int | None = None, exchange=B.exchange):
+        self.bot = bot
+        self.settings = settings
+        self.key = key
+        self.discord_dir = Path(mirror) / "discord" / "raw"
+        self.mail_dir = Path(knowledge_dir) / "mail" / "raw"
+        self.guild_id = guild_id
+        self.exchange = exchange
+        self._paused_until = 0.0
+        self._warned: str | None = None
+
+    async def cog_load(self):
+        self.loop.start()
+
+    async def cog_unload(self):
+        self.loop.cancel()
+
+    @tasks.loop(seconds=POLL_SEC)
+    async def loop(self):
+        # tasks.Loop は未捕捉の例外で無言停止するので、必ず握る(collector.py と同じ)
+        try:
+            await self.search_once()
+        except Exception:
+            log.error("掲示板の候補の抽出で想定外の例外(次回に再試行)", exc_info=True)
+
+    @loop.before_loop
+    async def before_loop(self):
+        await self.bot.wait_until_ready()
+
+    def _warn(self, message: str) -> None:
+        if message != self._warned:
+            log.warning("掲示板の候補: %s", message)
+            self._warned = message
+
+    async def search_once(self) -> str:
+        """1 回分。何をしたかを返す(ログと試験のため)。"""
+        if time.monotonic() < self._paused_until:
+            return "paused"
+        try:
+            got = await asyncio.to_thread(self.exchange, self.settings, self.key, None)
+        except KibanFetchError as e:
+            self._warn(f"アプリに聞けません({e})")
+            return "unreachable"
+        if got is None:
+            self._paused_until = time.monotonic() + OLD_APP_PAUSE_SEC
+            return "old-app"
+        self._warned = None
+        if got["search"] is None:
+            return "nothing"
+        result = await self._answer(got["search"], got["limits"])
+        try:
+            after = await asyncio.to_thread(self.exchange, self.settings, self.key, result)
+        except KibanFetchError as e:
+            # 渡せなかった依頼は、アプリが次の問い合わせでもう一度渡す
+            self._warn(f"候補をアプリに渡せません({e})")
+            return "not-handed"
+        taken = (after or {}).get("taken") or {}
+        if taken.get("ok") is not True:
+            self._warn(f"候補が受け取られませんでした({taken.get('problem') or '理由なし'})")
+            return "refused"
+        log.info("掲示板の候補: 新着 %d 件 → 候補 %d 件(%s)", result["messages"], len(result["items"]), result["outcome"])
+        return result["outcome"]
+
+    async def _answer(self, search: dict, limits: dict) -> dict:
+        try:
+            return await self._search(search, limits)
+        except Exception as e:  # noqa: BLE001  答えないと、アプリは「抽出中」のまま待つ
+            log.error("掲示板の候補の抽出に失敗", exc_info=True)
+            return B.answer(search, "failed", reason=f"Bot の中でエラーが起きました({type(e).__name__})。")
+
+    async def _search(self, search: dict, limits: dict) -> dict:
+        # /doc と同じ AI と記帳(Documents の provider・usage_log)
+        documents = self.bot.get_cog("Documents")
+        provider = getattr(documents, "provider", None)
+        if provider is None:
+            return B.answer(search, "failed", reason="Bot の AI が使えません。")
+        now = datetime.now(timezone.utc)
+        cursor = search["cursor"]
+        own_id = str(getattr(self.bot.user, "id", "") or "")
+        messages = await asyncio.to_thread(B.read_discord, self.discord_dir, cursor, now, self.guild_id, own_id)
+        messages += await asyncio.to_thread(B.read_mail, self.mail_dir, cursor, now)
+        batches, backlog = B.rounds(messages)
+        known, items, read = list(search["known"]), [], 0
+        problem = None
+        for i, batch in enumerate(batches):
+            fresh = sum(not m.context for m in batch)
+            if problem is None and len(items) < limits["items"]:
+                found, problem = await self._ask(documents, provider, batch, search, limits, known, now)
+            else:
+                found = None
+            if found is None:
+                backlog += fresh        # 読めなかった分は、次の依頼で続きから読む
+                continue
+            items, known = B.add_found(items, known, found, limits["items"])
+            cursor = B.advance(cursor, batch)
+            read += fresh
+        if problem is not None and read == 0:
+            return B.answer(search, "failed", backlog=backlog, reason=problem)
+        return B.answer(search, "done", items=items, cursor=cursor, messages=read, backlog=backlog)
+
+    async def _ask(self, documents, provider, batch, search, limits, known, now) -> tuple[list[dict] | None, str | None]:
+        """AI に 1 回聞く。戻り値: (候補, None) か (None, 画面に出す理由)。"""
+        prompt = B.build_prompt(batch, search, limits, known, now)
+        try:
+            res = await provider.complete(prompt, provider.choose_model(""))
+        except AIError as e:
+            if ai_health.classify(e) == "timeout":
+                return None, "Bot の AI が時間内に答えませんでした。"
+            return None, "Bot の AI が、いま答えられません。"
+        usage_log = getattr(documents, "usage_log", None)
+        if usage_log is not None:
+            try:        # 記帳は落ちてよい(/doc と同じ)
+                await asyncio.to_thread(usage_log.record, "board", "(掲示板の候補)", res)
+            except Exception as e:  # noqa: BLE001
+                log.warning("使用量の記帳に失敗(候補は渡す): %s", type(e).__name__)
+        try:
+            return B.parse_items(res.text, batch, search, limits, known, now), None
+        except ValueError:
+            return None, "Bot の AI の答えを読み取れませんでした。"
+
+    @loop.error
+    async def loop_error(self, exc: Exception):
+        log.error("掲示板の候補のループが停止しました → 再起動します", exc_info=exc)
+        try:
+            self.loop.restart()
+        except Exception:
+            log.error("掲示板の候補のループの再起動に失敗(Bot の再起動が必要)", exc_info=True)

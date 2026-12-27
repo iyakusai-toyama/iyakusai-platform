@@ -404,8 +404,8 @@ async function main(): Promise<void> {
       for (const table of ['posts', 'reads', 'post_history']) {
         manifest.counts[`bulletin.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
       }
-      // 掲示板 › News (2026-12-28) shares the file; its tables are there once an app with News has opened it.
-      for (const table of ['news', 'news_releases', 'news_seen', 'news_history']) {
+      // 掲示板 › News and 掲示板の候補 (2026-12-28) share the file; their tables are there once an app with them has opened it.
+      for (const table of ['news', 'news_releases', 'news_seen', 'news_history', 'board_candidates', 'board_searches']) {
         if (copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) manifest.counts[`bulletin.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
       }
     } finally {

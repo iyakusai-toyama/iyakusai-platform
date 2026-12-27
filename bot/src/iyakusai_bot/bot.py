@@ -241,6 +241,12 @@ class IyakusaiBot(commands.Bot):
         if settings.app_url and key is not None:
             from .news_cog import NewsWriterCog
             await self.add_cog(NewsWriterCog(self, settings, key))
+        # 統合アプリの「掲示板 › 候補」を作る(2026-12-28)。口と鍵は News と同じ。依頼があったときだけ AI を使う
+        if settings.app_url and key is not None and knowledge_dir:
+            from .board_cog import BoardCandidatesCog
+            guild_id = task_settings.guild_ids[0] if task_settings is not None and task_settings.guild_ids else None
+            await self.add_cog(BoardCandidatesCog(self, settings, key, mirror=mirror, knowledge_dir=knowledge_dir,
+                                                  guild_id=guild_id))
 
     async def _setup_line_reply(self) -> None:
         """/line返信(#公式line転送 のスレッドから公式LINE へ返信・2026-11-02)。
