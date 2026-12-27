@@ -376,21 +376,13 @@ describe('取り消し: withdrawing a request the host has not taken (§14)', ()
 describe('the notice of a finished run', () => {
   const read = () => readContractFile(path.join(dir, APP_UPDATE_FILES.status), parseStatus);
 
-  it('is given once per request, for done, failed and refused, while the run is recent, always silent', () => {
-    put('status', status());
-    const [done] = appUpdateNotices(read(), {}, NOW, 'https://app.example.invalid/#/settings/update');
-    expect(done).toEqual({
-      id: `upd:${REQUEST_ID}:done`,
-      level: 'ok',
-      text: '【アプリの更新】アプリを更新しました（aaaaaaa → bbbbbbb・合成 委員長）。 画面：https://app.example.invalid/#/settings/update',
-      silent: true,
-    });
-    expect(appUpdateNotices(read(), { [done!.id]: iso(0) }, NOW, null)).toEqual([]);
-
+  it('is given once per request, for failed and refused, while the run is recent, always silent', () => {
     put('status', status({ phase: 'failed', to: null, message: '合成：起動の確認が通りませんでした。\n前の版に戻しました。' }));
     const [failed] = appUpdateNotices(read(), {}, NOW, null);
     expect(failed).toMatchObject({ id: `upd:${REQUEST_ID}:failed`, level: 'alert', silent: true });
     expect(failed!.text).toBe('【アプリの更新に失敗】アプリの更新に失敗しました（合成：起動の確認が通りませんでした。 前の版に戻しました。・合成 委員長）。更新前の版は aaaaaaa。');
+    expect(appUpdateNotices(read(), {}, NOW, 'https://app.example.invalid/#/settings/update')[0]!.text).toMatch(/ 画面：https:\/\/app\.example\.invalid\/#\/settings\/update$/);
+    expect(appUpdateNotices(read(), { [failed!.id]: iso(0) }, NOW, null)).toEqual([]);
 
     put('status', status({ phase: 'refused', to: null, message: '合成：CI が通っていません。' }));
     expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([{ id: `upd:${REQUEST_ID}:refused`, level: 'warn', text: '【アプリの更新】更新の依頼は断られました（合成：CI が通っていません。・合成 委員長）。', silent: true }]);
@@ -402,10 +394,15 @@ describe('the notice of a finished run', () => {
     expect(unknown!.id).toMatch(/^[A-Za-z0-9:._-]{1,160}$/);
   });
 
+  it('is not given for a run that went well (掲示板 › News tells of it, 2026-12-28)', () => {
+    put('status', status());
+    expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
+  });
+
   it('is not given while a run goes on, for an old run, or for a file that cannot be read', () => {
     put('status', status({ phase: 'deploying', finishedAt: null }));
     expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
-    put('status', status({ finishedAt: iso(-8 * 24 * HOUR) }));
+    put('status', status({ phase: 'failed', to: null, finishedAt: iso(-8 * 24 * HOUR) }));
     expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
     put('status', '{"version":1}');
     expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);

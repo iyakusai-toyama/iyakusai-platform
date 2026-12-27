@@ -21,6 +21,8 @@ import {
 import { jstDate } from '../../shared/calendar.js';
 import { compareDepartments } from '../../shared/departments.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
+import { registerNewsRoutes } from '../news/routes.js';
+import type { NewsService } from '../news/service.js';
 import { BulletinStore, type BulletinOutcome, type BulletinRow } from './store.js';
 
 // Browser routes of the notice board. Every committee member reads the notices that are for them and writes
@@ -48,6 +50,8 @@ export interface BulletinRouteDeps {
    * the board (push notifications, 2026-12-04). The members it is for, the writer left out.
    */
   onAnnounced?: ((row: BulletinRow, recipientIds: string[]) => void) | null;
+  /** 掲示板 › News (2026-12-28, ../news/); null: off. */
+  news?: NewsService | null;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -109,9 +113,10 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
   app.get('/api/bulletin/meta', async (request): Promise<BulletinMetaResponse> => {
     const viewer = deps.viewer(request);
     const on = store !== null && viewer !== null;
-    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today() };
+    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today(), news: on && !!deps.news };
   });
   if (!store) return;
+  if (deps.news) registerNewsRoutes(app, deps.news, deps);
 
   const member = (request: FastifyRequest): BulletinViewer => {
     const viewer = deps.viewer(request);
@@ -227,7 +232,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     const day = today();
     const reads = store.readsOf(viewer.user.id);
     const rows = unreadRows(viewer, day);
-    return { unreadTotal: rows.length, items: rows.slice(0, BULLETIN_LIMITS.homeItems).map((row) => listItem(row, viewer, day, reads)) };
+    return { unreadTotal: rows.length, items: rows.slice(0, BULLETIN_LIMITS.homeItems).map((row) => listItem(row, viewer, day, reads)), news: deps.news?.summary(viewer.user.id) ?? null };
   });
 
   // Everything on the board for this person is read (the button above the list).

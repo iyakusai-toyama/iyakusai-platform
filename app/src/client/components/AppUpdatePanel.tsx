@@ -279,7 +279,7 @@ export function AppUpdatePanel({ onAvailable }: { onAvailable?: (available: bool
     <section className="admin app-update" aria-labelledby="app-update-title" data-testid="app-update">
       <h3 id="app-update-title">システムの更新</h3>
       <p className="hint">
-        統合アプリを、GitHub の main にある新しい版に更新します。押すと、サーバーの道具が版を確かめてから新しい版を作って入れ替えます（入れ替えの間、アプリは{OUTAGE}止まります）。結果は Discord の #システム課only にも送信されます。
+        統合アプリを、GitHub の main にある新しい版に更新します。押すと、サーバーの道具が版を確かめてから新しい版を作って入れ替えます（入れ替えの間、アプリは{OUTAGE}止まります）。委員に関わる変更は、更新のあとに Bot が書いて掲示板 › News に載せます。失敗したときは Discord の #システム課only にも送信されます。
       </p>
       {(!inFlight || !data) && <LoadStatus loader={loader} what="システムの更新" compact />}
       {inFlight && loader.error && !offline && (

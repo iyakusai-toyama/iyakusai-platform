@@ -108,7 +108,7 @@ describe('who a notice is shown to', () => {
     expect((await call(SOMU, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(0);
 
     expect((await call(NAIMU, 'POST', `/api/bulletin/${made.id}/read`, {})).json).toEqual({ unreadTotal: 0 });
-    expect((await call(NAIMU, 'GET', '/api/bulletin/summary')).json).toEqual({ unreadTotal: 0, items: [] });
+    expect((await call(NAIMU, 'GET', '/api/bulletin/summary')).json).toEqual({ unreadTotal: 0, items: [], news: null });
     expect((await call(NAIMU, 'GET', `/api/bulletin/${made.id}`)).json.post).toMatchObject({ unread: false, canEdit: false, readers: null });
     // The other member is not affected by that read.
     expect((await call(KAIKEI, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(1);

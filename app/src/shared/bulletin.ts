@@ -1,4 +1,5 @@
 import { addDays, isDateOnly } from './calendar.js';
+import { NEWS_HREF, NEWS_ID, newsItemHref, type NewsSummary } from './news.js';
 
 // Notice board (掲示板, 2026-11-11): notices of the committee for its members. A notice has the people it is shown
 // to (everyone, or the members of chosen departments) and the days it is on the board (Japan time). What a person
@@ -43,14 +44,27 @@ export const BOARD_HREF = '#/board';
 export const BOARD_NEW_HREF = '#/board?new=1';
 export const boardPostHref = (id: string) => `#/board?p=${encodeURIComponent(id)}`;
 
-/** What the query of `#/board` names. Anything that is not a notice's ID is dropped (never sent to the server). */
-export function parseBoardQuery(params: URLSearchParams): { postId: string | null; creating: boolean } {
-  const p = params.get('p');
-  const postId = p !== null && BULLETIN_ID.test(p) ? p : null;
-  return { postId, creating: postId === null && params.get('new') === '1' };
+export interface BoardRoute {
+  postId: string | null;
+  creating: boolean;
+  /** News (`#/board/news`, 2026-12-28), and the item it was opened at (`n=`). */
+  news: boolean;
+  newsId: string | null;
 }
 
-export function boardHash(route: { postId: string | null; creating: boolean }): string {
+/** What `#/board` and its query name. Anything that is not a notice's or an item's ID is dropped (never sent to the server). */
+export function parseBoardQuery(params: URLSearchParams, section?: string): BoardRoute {
+  if (section === 'news') {
+    const n = params.get('n');
+    return { postId: null, creating: false, news: true, newsId: n !== null && NEWS_ID.test(n) ? n : null };
+  }
+  const p = params.get('p');
+  const postId = p !== null && BULLETIN_ID.test(p) ? p : null;
+  return { postId, creating: postId === null && params.get('new') === '1', news: false, newsId: null };
+}
+
+export function boardHash(route: BoardRoute): string {
+  if (route.news) return route.newsId ? newsItemHref(route.newsId) : NEWS_HREF;
   return route.postId ? boardPostHref(route.postId) : route.creating ? BOARD_NEW_HREF : BOARD_HREF;
 }
 
@@ -175,6 +189,8 @@ export interface BulletinSummaryResponse {
   unreadTotal: number;
   /** The new notices, 重要 first, then the newest (at most BULLETIN_LIMITS.homeItems). */
   items: BulletinListItem[];
+  /** 掲示板 › News: what is new for this person (2026-12-28); null where News is off. */
+  news: NewsSummary | null;
 }
 
 export interface BulletinMetaResponse {
@@ -185,6 +201,8 @@ export interface BulletinMetaResponse {
   departments: string[];
   myDepartments: string[];
   today: string;
+  /** 掲示板 › News is there (2026-12-28). */
+  news: boolean;
 }
 
 export interface BulletinReadResponse {
