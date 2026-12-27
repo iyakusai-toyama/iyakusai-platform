@@ -65,7 +65,8 @@ export const OFFICE_LAYOUT: readonly OfficeLayoutItem[] = [
   { key: 'news', label: 'News' },
   // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
   { key: 'print', label: '印刷' },
-  // 白パス (2026-12-28): the members report the use of 特別駐車券, and the month's report is made from them. For everyone.
+  // 白パス (2026-12-28): the members report the use of 特別駐車券, and the month's report is made from them; the form
+  // that applies for them is here too. For everyone.
   { key: 'pass', label: '白パス' },
   // The records to read back (ログ, 2026-12-08): the Bot's requests and the changes in production, for every member.
   { key: 'bot', label: 'Bot の依頼' },

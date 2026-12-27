@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""統合アプリの「掲示板 › News」を書く部分(news.py・news_cog.py・2026-12-28)の試験。合成データのみ。
+"""統合アプリの「事務 › News」を書く部分(news.py・news_cog.py・2026-12-28)の試験。合成データのみ。
 cog の試験は discord.py が無ければ飛ばす。"""
 
 from __future__ import annotations

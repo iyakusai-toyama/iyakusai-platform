@@ -194,7 +194,7 @@ export interface AppOptions {
   bulletin?: BulletinStore | null;
   /** 白パスの使用報告 (pass-uses.sqlite3). Absent: the reports cannot be used, and the rest of the app is as it is. */
   passUses?: PassUseStore | null;
-  /** 掲示板 › News (2026-12-28, news/): the board shows it and the Bot writes it. Absent: the board without News. */
+  /** 事務 › News (2026-12-28, news/): the board shows it and the Bot writes it. Absent: the board without News. */
   news?: NewsService | null;
   /**
    * The ログ tab's past chat logs (2026-12-08): the imported logs (null before the import) and who may read them
@@ -542,7 +542,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       BOT_DATASOURCE_PATH,
       // 期限と見張り (2026-12-11): the Bot's signed report, exempt like the data source (404 without the key).
       BOT_WATCH_PATH,
-      // 掲示板 › News (2026-12-28): what the Bot writes, exempt like the data source (404 without the key).
+      // 事務 › News (2026-12-28): what the Bot writes, exempt like the data source (404 without the key).
       BOT_NEWS_PATH,
       // The minutes worker (α 2026-11-02): exempt like the Bot data source, so without minutes.json it answers 404.
       ...Object.values(MINUTES_WORKER_PATHS),
@@ -1197,7 +1197,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       assignments: options.assignments ?? null,
       // POST /v1/bot/watch (2026-12-11): the Bot's AI health and the notices of 期限と見張り; none without it (404).
       watch: options.watch ?? null,
-      // POST /v1/bot/news (2026-12-28): what the Bot writes for 掲示板 › News; none without it (404).
+      // POST /v1/bot/news (2026-12-28): what the Bot writes for 事務 › News; none without it (404).
       news: options.news ?? null,
       now: () => Date.parse(clock()),
     });

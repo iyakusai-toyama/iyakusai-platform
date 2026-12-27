@@ -16,7 +16,7 @@ import type { UpdateLogItem } from '../../src/shared/update-log.js';
 import { setup } from '../discord-auth/helpers.js';
 import { ADMIN, seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 
-// 掲示板 › News over HTTP: the members read it, only an access administrator corrects, hides, stops or retries (the demo
+// 事務 › News over HTTP: the members read it, only an access administrator corrects, hides, stops or retries (the demo
 // composition, persona cookie), and the Bot's signed route gives the changes and takes the items (the Discord
 // composition: the Bot's routes exist only there). Synthetic people, keys, changes and texts only.
 

@@ -394,7 +394,7 @@ describe('the notice of a finished run', () => {
     expect(unknown!.id).toMatch(/^[A-Za-z0-9:._-]{1,160}$/);
   });
 
-  it('is not given for a run that went well (掲示板 › News tells of it, 2026-12-28)', () => {
+  it('is not given for a run that went well (事務 › News tells of it, 2026-12-28)', () => {
     put('status', status());
     expect(appUpdateNotices(read(), {}, NOW, null)).toEqual([]);
   });

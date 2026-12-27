@@ -1,5 +1,5 @@
 /**
- * 掲示板 › News (2026-12-28; ../../docs/news.md): what changed in the system, in words for the committee members. The Bot
+ * 事務 › News (2026-12-28; ../../docs/news.md): what changed in the system, in words for the committee members. The Bot
  * writes an item after a change reached production (it reads ログ › システムの更新's records through POST /v1/bot/news); an
  * access administrator may correct or hide one. ログ › システムの更新 stays the full record, with versions and pull requests.
  */

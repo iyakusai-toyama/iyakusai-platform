@@ -3,7 +3,7 @@ import { NEWS_AREAS, NEWS_KINDS, NEWS_LIMITS, type NewsArea, type NewsInput, typ
 import { NEWS_GUIDE, type NewsAnswer, type NewsBatch, type NewsService } from '../news/service.js';
 import type { BotRequestVerifier } from './bot-datasource.js';
 
-// 掲示板 › News (2026-12-28, ../../../../docs/contracts/bot-datasource.md §8): the Bot asks which changes in production it is
+// 事務 › News (2026-12-28, ../../../../docs/contracts/bot-datasource.md §8): the Bot asks which changes in production it is
 // to write about, and hands in what it wrote. Signed like the data source (same key and client), a route of its own.
 // What it hands in is checked again here (news/service.ts) and put on for the members. No person, mail or Discord ID
 // goes either way.
