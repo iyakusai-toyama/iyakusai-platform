@@ -126,6 +126,18 @@ describe('POST /api/assistant/taskdraft', () => {
     expect(runs().at(-1)?.body).not.toHaveProperty('roster');
   });
 
+  // A return names people for the roles (2026-12-28): the same roster goes with it, only when asked and only with 差し戻す.
+  it('adds the roster to a return when asked, and refuses it with the other actions', async () => {
+    const act = (action: string, body: Record<string, unknown>) => call(EDITOR_A, 'POST', `/api/assistant/candidates/3/${action}`, { clientOperationId: randomUUID(), ...body });
+    const sent = () => fake.calls.filter((c) => c.path.endsWith('/candidates/3/return')).at(-1)?.body;
+    expect((await act('return', { comment: '副担当は編集担当Aさん', withRoster: true, withPosts: true })).status).toBe(200);
+    expect((sent()?.roster as unknown[]).length).toBeGreaterThan(0);
+    expect(sent()).not.toHaveProperty('withRoster');
+    expect((await act('return', { comment: '題名を短く' })).status).toBe(200);
+    expect(sent()).not.toHaveProperty('roster');
+    expect((await act('ng', { withRoster: true })).status).toBe(400);
+  });
+
   it('checks the outline and the parent before anything is sent', async () => {
     const empty = await call(EDITOR_A, 'POST', '/api/assistant/taskdraft', { clientOperationId: randomUUID(), overview: '   ' });
     expect(empty.status).toBe(400);

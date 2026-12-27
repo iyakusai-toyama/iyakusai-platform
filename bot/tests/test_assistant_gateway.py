@@ -1318,6 +1318,46 @@ class CandidateRaciTests(Harness):
         self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-9", "raci": {
             "skip": [], "pick": ["R:user:discord-1000000000000000003"]}}).status, 400)
 
+    RETURNED = {"v": 2, "R": None, "H": [{"kind": "user", "ref": "discord-1000000000000000002", "name": "合成 太郎",
+                                          "basis": ["comment"], "details": ["差し戻しで指定"]}],
+                "A": [], "C": [], "I": [], "missed": [{"role": "A", "name": "不明", "why": "none"}, {"role": "X"}, 3]}
+
+    def test_helpers_and_unmatched_names_are_shown_when_the_bot_can_take_them(self):
+        self.make_ledger().put_raci(self.posted, self.RETURNED)
+        self.open_gateway(screeningRaci=True, screeningRaciPick=True, screeningRaciReturn=True)
+        body, items = self.listed()
+        raci = items[self.posted]["raci"]
+        self.assertEqual([e["key"] for e in raci["helpers"]], ["H:user:discord-1000000000000000002"])
+        self.assertEqual(raci["missed"], [{"role": "A", "name": "不明", "why": "none"}])
+        self.assertIs(items[self.posted]["assigneeKnown"], False)
+        self.assertIs(body["screening"]["acceptsReturnRoster"], True)
+        path = self.jobs_path("candidates", str(self.posted), "ok")
+        choice = {"skip": ["H:user:discord-1000000000000000002"]}
+        self.assertEqual(self.request("POST", path, body={"clientOperationId": "ui-r-20", "raci": choice}).status, 202)
+
+    def test_a_return_takes_the_roster(self):
+        person = {"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 0,
+                  "helper": 0, "overdue": 0, "history": []}
+        self.open_gateway(screeningRaci=True, screeningRaciReturn=True)
+        path = self.jobs_path("candidates", str(self.posted), "return")
+        body = {"clientOperationId": "ui-r-21", "comment": "副担当は花子さん", "roster": [person]}
+        reply = self.request("POST", path, body=body)
+        self.assertEqual(reply.status, 202)
+        self.assertEqual(reply.json()["job"]["input"]["roster"], [person])
+        self.assertEqual(self.request("POST", path, body={**body, "clientOperationId": "ui-r-22",
+                                                          "roster": [{**person, "email": "x"}]}).status, 400)
+        self.assertEqual(self.request("POST", self.jobs_path("candidates", str(self.posted), "ng"),
+                                      body={"clientOperationId": "ui-r-23", "roster": [person]}).status, 400)
+
+    def test_an_older_bot_is_not_offered_helpers_or_a_roster_with_a_return(self):
+        self.make_ledger().put_raci(self.posted, self.RETURNED)
+        self.open_gateway(screeningRaci=True, screeningRaciPick=True)
+        body, items = self.listed()
+        self.assertNotIn("raci", items[self.posted])        # 出しても入れられないものだけの案は出さない
+        self.assertIs(body["screening"]["acceptsReturnRoster"], False)
+        self.assertEqual(self.request("POST", self.jobs_path("candidates", str(self.posted), "return"), body={
+            "clientOperationId": "ui-r-24", "comment": "直して", "roster": []}).status, 400)
+
     def test_run_takes_the_posts(self):
         self.open_gateway(screeningRaci=True)
         person = {"id": "discord-1000000000000000001", "name": "合成 花子", "departments": ["kaikei"], "lead": 0,

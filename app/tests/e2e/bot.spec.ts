@@ -315,6 +315,55 @@ test('candidates: the others of the RACI suggestion replace or join it only when
   await expect.poll(() => fake.bodies['POST /screening/run']).toEqual({ clientOperationId: expect.any(String), withRoster: true, withPosts: true });
 });
 
+// 副担当 and what a return asked for (2026-12-28): the settled 主担当 is shown without a tick, 副担当 has its own row, a
+// name two members share opens the others to choose from, and a return carries the roster when the Bot takes it.
+test('candidates: 副担当 and the names of a return are shown, and a return asks for the roster', async ({ page }) => {
+  const fake = await start(page);
+  const person = (role: string, n: number, name: string) => ({ key: `${role}:user:discord-100000000000000000${n}`, kind: 'user', id: `discord-100000000000000000${n}`, name, facts: '会場課', basis: ['comment'], details: ['差し戻しで指定'] });
+  const raciOf = { responsible: null, helpers: [person('H', 1, '編集担当A')], accountable: [], consulted: [], informed: [] };
+  const patch = (over: Record<string, unknown>) => {
+    fake.candidates = fake.candidates.map((c) => (c.id === 3 ? { ...c, ...over } : c));
+  };
+  patch({ assigneeName: '委員D', assigneeKnown: true, raci: { ...raciOf, alternatives: { responsible: [], helpers: [], accountable: [{ ...person('A', 3, '編集担当C'), basis: [], details: [] }, person('A', 4, '委員E')], consulted: [], informed: [] }, missed: [{ role: 'A', name: '編集', why: 'many' }, { role: 'I', name: '不明', why: 'none' }] } });
+  fake.screening = { ...fake.screening, acceptsRoster: true, acceptsPosts: true, acceptsReturnRoster: true };
+  await page.goto('/#/tasks/candidates');
+  const row = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  const raci = row.getByTestId('candidate-raci');
+  await expect(raci.locator('.bot-raci-lead')).toContainText('主担当（R）委員D');
+  await expect(raci.getByRole('checkbox', { name: /副担当（R補） 編集担当A/ })).toBeChecked();
+  await expect(raci).toContainText('差し戻しで指定｜会場課');
+  await expect(raci.getByTestId('candidate-raci-missed').getByRole('listitem')).toHaveText([/承認：「編集」に当てはまる委員が複数います/, /報告：「不明」に当てはまる委員が見つかりませんでした/]);
+  await expect(raci.getByRole('checkbox', { name: /承認（A） 委員E/ })).toBeVisible();
+  await expect(raci.getByText('主担当も選んでください')).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await row.getByRole('button', { name: 'コメントして差し戻す' }).click();
+  await expect(row.getByLabel(/差し戻しの理由/)).toHaveAccessibleDescription(/担当や RACI も直せます/);
+  await row.getByLabel(/差し戻しの理由/).fill('副担当は委員Eさんで');
+  await row.locator('.bot-return').getByRole('button', { name: '差し戻す', exact: true }).click();
+  await expect(page.getByTestId('candidate-notice')).toHaveText('差し戻しました。');
+  expect(fake.bodies['POST /candidates/3/return']).toEqual({ clientOperationId: expect.any(String), comment: '副担当は委員Eさんで', withRoster: true, withPosts: true });
+});
+
+// A 副担当 goes in only beside a 主担当 (2026-12-28): the screen says so before 起票する, not after.
+test('candidates: a 副担当 without a 主担当 is pointed out', async ({ page }) => {
+  const fake = await start(page);
+  const person = (role: string, n: number, name: string) => ({ key: `${role}:user:discord-100000000000000000${n}`, kind: 'user', id: `discord-100000000000000000${n}`, name, facts: null, basis: ['comment'], details: ['差し戻しで指定'] });
+  fake.candidates = fake.candidates.map((c) => (c.id === 3 ? { ...c, assigneeName: '知らない人', assigneeKnown: false, raci: { responsible: null, helpers: [person('H', 1, '編集担当A')], accountable: [], consulted: [], informed: [], missed: [{ role: 'R', name: '知らない人', why: 'none' }] } } : c));
+  await page.goto('/#/tasks/candidates');
+  const row = page.getByTestId('candidate').filter({ hasText: '会場の備品を確認する' });
+  await expect(row).toContainText('起票しても主担当は未割当です');
+  await expect(row.getByTestId('candidate-raci-missed')).toHaveCount(0);
+  const helper = row.getByRole('checkbox', { name: /副担当（R補） 編集担当A/ });
+  await expect(row.getByText('主担当も選んでください')).toBeVisible();
+  await helper.uncheck();
+  await expect(row.getByText('主担当も選んでください')).toHaveCount(0);
+  // An older Bot says nothing about the roster: the return is sent as before.
+  await row.getByRole('button', { name: 'コメントして差し戻す' }).click();
+  await expect(row.getByText('担当や RACI も直せます')).toHaveCount(0);
+});
+
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
 // The list opens with it (2026-12-19).
 test('candidates: 未起票のもの shows only the waiting candidates, and says so when none is left', async ({ page }) => {

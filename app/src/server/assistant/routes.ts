@@ -7,6 +7,7 @@ import {
   ASSISTANT_LIMITS,
   CANDIDATE_ACTIONS,
   CANDIDATE_RACI_BASES,
+  CANDIDATE_RACI_LETTERS,
   CANDIDATE_RACI_SKIP_MAX,
   cleanText,
   DOC_FORMATS,
@@ -121,13 +122,14 @@ const operationOnly = z.strictObject({ clientOperationId: operationId });
 const screeningRunBody = z.strictObject({ clientOperationId: operationId, withRoster: z.boolean().optional(), withPosts: z.boolean().optional() });
 /**
  * The RACI suggestion's entries taken off before 起票する (2026-12-19), and the others picked (2026-12-27); the Bot adds
- * only what is in its own suggestion.
+ * only what is in its own suggestion. H is 副担当 (2026-12-28).
  */
-const raciKey = z.string().regex(/^[RACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})$/);
+const raciKey = z.string().regex(/^[RHACI]:(user:[a-z0-9-]{1,64}|dept:[a-z]{2,16})$/);
 const raciKeys = z.array(raciKey).max(CANDIDATE_RACI_SKIP_MAX);
 const raciChoice = z.strictObject({ skip: raciKeys, pick: raciKeys.optional() });
 const candidatePlainBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax, 0).optional(), raci: raciChoice.optional() });
-const candidateReturnBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax) });
+/** A return with withRoster (2026-12-28) carries the roster too, so the people its comment names go into the suggestion. */
+const candidateReturnBody = z.strictObject({ clientOperationId: operationId, comment: text(ASSISTANT_LIMITS.returnCommentMax), withRoster: z.boolean().optional(), withPosts: z.boolean().optional() });
 const taskDraftBody = z.strictObject({
   clientOperationId: operationId,
   overview: z.string().max(TASK_DRAFT_LIMITS.overviewMax * 4).transform(cleanText).pipe(z.string().min(1).max(TASK_DRAFT_LIMITS.overviewMax)),
@@ -195,17 +197,19 @@ const raciEntry = z.object({
   name: z.string().max(80),
   facts: z.string().max(200).nullable().catch(null),
   // A mark this version does not know is left out (its words would be missing), the entry stays.
-  basis: z.array(z.string()).max(8).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
+  basis: z.array(z.string()).max(12).transform((marks) => marks.filter((m): m is (typeof CANDIDATE_RACI_BASES)[number] => (CANDIDATE_RACI_BASES as readonly string[]).includes(m))),
   details: z.array(z.string().max(160)).max(8).optional().catch(undefined),
 });
 const raciOthers = z.array(raciEntry).max(5);
 const candidateRaci = z.object({
   responsible: raciEntry.nullable(),
+  helpers: z.array(raciEntry).max(10).optional(),
   accountable: z.array(raciEntry).max(10),
   consulted: z.array(raciEntry).max(10),
   informed: z.array(raciEntry).max(10),
   // Odd: the others are left out, the suggestion itself stays (2026-12-27).
-  alternatives: z.object({ responsible: raciOthers, accountable: raciOthers, consulted: raciOthers, informed: raciOthers }).optional().catch(undefined),
+  alternatives: z.object({ responsible: raciOthers, helpers: raciOthers.optional(), accountable: raciOthers, consulted: raciOthers, informed: raciOthers }).optional().catch(undefined),
+  missed: z.array(z.object({ role: z.enum(CANDIDATE_RACI_LETTERS), name: z.string().max(80), why: z.enum(['many', 'none']) })).max(5).optional().catch(undefined),
 });
 
 function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
@@ -214,13 +218,14 @@ function browserCandidate(candidate: AssistantCandidate): AssistantCandidate {
   const actions = Array.isArray(candidate.actions) ? candidate.actions.filter((a) => (CANDIDATE_ACTIONS as readonly string[]).includes(a)) : [];
   // The RACI suggestion (2026-12-19) only in the known shape; anything else is left out, never half shown.
   const raci = candidate.raci === undefined ? null : candidateRaci.safeParse(candidate.raci);
-  const { raci: _raw, ...rest } = candidate;
+  const { raci: _raw, assigneeKnown, ...rest } = candidate;
   void _raw;
   return {
     ...rest,
     actions,
     closedAs: candidate.closedAs === 'done' ? 'done' : null,
     discordUrl: safeDiscordUrl(candidate.discordUrl),
+    ...(typeof assigneeKnown === 'boolean' ? { assigneeKnown } : {}),
     ...(raci?.success ? { raci: raci.data as CandidateRaci } : {}),
   };
 }
@@ -254,6 +259,7 @@ const screeningStatus = z.object({
   // Absent or odd from an older Bot: the roster is not offered (2026-12-19).
   acceptsRoster: z.boolean().optional().catch(undefined),
   acceptsPosts: z.boolean().optional().catch(undefined),
+  acceptsReturnRoster: z.boolean().optional().catch(undefined),
 });
 
 /** The Bot's word on finding candidates (2026-12-07), passed only in the known shape; anything else hides the section. */
@@ -493,17 +499,20 @@ export function registerAssistantRoutes(app: FastifyInstance, ctx: AssistantRout
     const { actor, rt } = actorOf(request);
     const params = parse(z.strictObject({ candidateId: numericId, action: z.enum(CANDIDATE_ACTIONS) }), request.params);
     // Returning a candidate needs the comment that the task owner reads; the other actions take none.
-    const body: { clientOperationId: string; comment?: string; raci?: { skip: string[]; pick?: string[] } } =
+    const body: { clientOperationId: string; comment?: string; raci?: { skip: string[]; pick?: string[] }; withRoster?: boolean; withPosts?: boolean } =
       params.action === 'return'
         ? parse(candidateReturnBody, request.body)
         : parse(candidatePlainBody, request.body);
     // The RACI suggestion goes in only with 起票する (2026-12-19).
     if (body.raci !== undefined && params.action !== 'ok') throw new HttpError(400, { error: 'VALIDATION', message: 'RACI の案は起票のときだけ指定できます。' });
+    // Without a readable roster the return goes on: the Bot falls back to the one of the last run (2026-12-28).
+    const roster = body.withRoster ? await screeningRoster(request, body.withPosts === true) : null;
     const answer = await rt.client
       .candidateAction(actor, params.candidateId, params.action, {
         clientOperationId: `ui-${body.clientOperationId}`,
         ...(body.comment !== undefined ? { comment: body.comment } : {}),
         ...(body.raci !== undefined ? { raci: body.raci } : {}),
+        ...(roster && roster.length > 0 ? { roster } : {}),
       })
       .catch(toHttp);
     return sendJob(reply, answer);

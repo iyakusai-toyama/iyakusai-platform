@@ -421,6 +421,16 @@ describe('reminders and candidates', () => {
       expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].raci).toEqual({ ...suggested, alternatives: others });
       fake.candidatePatch = { raci: { ...suggested, alternatives: { responsible: 'x' } } };
       expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0].raci).toEqual(suggested);
+      // 副担当, and what a return asked for that could not be settled (2026-12-28).
+      const returned = { ...suggested, helpers: [entry('H:user:discord-1000000000000000002', ['comment'])], missed: [{ role: 'A', name: '不明', why: 'none' }] };
+      fake.candidatePatch = { raci: returned, assigneeKnown: false };
+      const back = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0];
+      expect(back.raci).toEqual(returned);
+      expect(back.assigneeKnown).toBe(false);
+      fake.candidatePatch = { raci: { ...suggested, missed: [{ role: 'X', name: '', why: 'none' }] }, assigneeKnown: 'no' };
+      const odd = (await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0];
+      expect(odd.raci).toEqual(suggested);
+      expect(odd).not.toHaveProperty('assigneeKnown');
       // A shape this version does not know is left out whole, never half shown.
       fake.candidatePatch = { raci: { responsible: entry('R:user:<b>', ['dept']), accountable: [], consulted: [], informed: [] } };
       expect((await call(EDITOR_A, 'GET', '/api/assistant/candidates')).json.candidates[0]).not.toHaveProperty('raci');
@@ -432,6 +442,8 @@ describe('reminders and candidates', () => {
     const act = (action: string, body: Record<string, unknown>) => call(EDITOR_A, 'POST', `/api/assistant/candidates/3/${action}`, { clientOperationId: randomUUID(), ...body });
     expect((await act('ok', { raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } })).status).toBe(200);
     expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: ['C:dept:kaikei', 'R:user:discord-1000000000000000001'] } });
+    // 副担当 (2026-12-28) has its own letter.
+    expect((await act('ok', { raci: { skip: ['H:user:discord-1000000000000000001'] } })).status).toBe(200);
     // The others picked (2026-12-27) go with them, in the same keys.
     expect((await act('ok', { raci: { skip: [], pick: ['C:dept:kaikei'] } })).status).toBe(200);
     expect(fake.calls.at(-1)?.body).toMatchObject({ raci: { skip: [], pick: ['C:dept:kaikei'] } });

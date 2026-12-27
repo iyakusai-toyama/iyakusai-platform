@@ -15,7 +15,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -158,6 +158,31 @@ class RaciApprove(unittest.TestCase):
         task = self.task(1)
         self.assertEqual(task.assignee_id, OTHER)
 
+    HELPER = {"kind": "user", "ref": f"discord-{USER}", "name": "合成 花子", "basis": ["comment"]}
+
+    def test_a_helper_goes_in_beside_the_lead(self):
+        """差し戻しで指定した副担当(2026-12-28)がタスクの副担当に入る。"""
+        cid = self.posted("r9", "追加で連絡する", assignee_id=OTHER, assignee_name="太郎君")
+        self.store.put_raci(cid, {**SUGGESTION, "R": None, "H": [self.HELPER], "C": [], "I": []})
+        text = self.approve(cid, {"skip": []})
+        task = self.task(1)
+        self.assertEqual((task.assignee_id, task.helpers), (OTHER, (USER,)))
+        self.assertIn("副担当 合成 花子", text)
+
+    def test_a_helper_needs_a_lead(self):
+        cid = self.posted("r10", "追加で電話する")
+        self.store.put_raci(cid, {**SUGGESTION, "R": None, "H": [self.HELPER], "C": [], "I": []})
+        text = self.approve(cid, {"skip": []})
+        task = self.task(1)
+        self.assertEqual((task.assignee_id, task.helpers), (None, ()))
+        self.assertIn("主担当がいないため入れなかった副担当 合成 花子", text)
+        absent = {**self.HELPER, "ref": f"discord-{ABSENT}", "name": "合成 次郎"}
+        cid = self.posted("r11", "追加で訪ねる", assignee_id=OTHER)
+        self.store.put_raci(cid, {**SUGGESTION, "R": None, "H": [absent, self.HELPER], "C": [], "I": []})
+        text = self.approve(cid, {"skip": [f"H:user:discord-{USER}"]})
+        self.assertEqual(self.task(2).helpers, ())
+        self.assertIn("サーバーにいないため入れなかった 合成 次郎", text)
+
 
 class RosterOnRun(unittest.TestCase):
     def setUp(self):
@@ -245,27 +270,52 @@ class RaciOnScreening(unittest.TestCase):
         self.assertIn("- [会計課] 領収書を集めて渡す（タスク・未着手）", self.prompts[0])
         self.assertNotIn("RACI", self.prompts[0])
 
-    def returned(self):
+    def returned(self, comment="題名を短く"):
         self.roster()
         cid = self.screen()
         self.store.claim_new(10)
         self.store.transition(cid, "publishing", "posted")
-        self.store.transition(cid, "posted", "returned", decided_by=USER, comment="題名を短く",
-                              log=("return", USER, "題名を短く", None, ""))
+        self.store.transition(cid, "posted", "returned", decided_by=USER, comment=comment,
+                              log=("return", USER, comment, None, ""))
         return cid
 
-    def revise(self, cid, **item):
+    def revise(self, cid, book=None, **item):
         with self.answer({"revisions": [{"candidate": f"C{cid}", "note": "短くした", "items": [
                 {"title": "証憑を集める", "tags": ["kaikei"], "assignee": None, "deadline": None, **item}]}]}):
-            R.revise_returned(self.cfg, self.store, R.routes_from(self.cfg), L.NameBook(None), datetime.now(timezone.utc))
+            R.revise_returned(self.cfg, self.store, R.routes_from(self.cfg), L.NameBook(book), datetime.now(timezone.utc))
         return next(c.id for c in self.store.recent(1) if c.id != cid)
 
-    def test_a_revision_makes_the_suggestion_again_from_the_roster(self):
+    def test_a_revision_changes_only_the_roles_the_comment_is_about(self):
+        """RACI に触れていないコメントでは、AI が別の案を書いても元の案のまま(2026-12-28)。"""
         cid = self.returned()
-        raci = self.store.raci_of(self.revise(cid, raci={"A": [{"who": "P1", "basis": ["talk"]}]}))
+        raci = self.store.raci_of(self.revise(cid, raci={"touched": [], "A": [{"who": "yakuin", "basis": ["scope"]}]}))
         self.assertIn("- T1 [会計課] 領収書を集めて渡す（主担当 P2・承認 P1）", self.prompts[-1])
+        self.assertIn("今の RACI の案: 主担当(R) P2 合成 太郎(案)／副担当(H) なし／承認(A) P1 合成 花子", self.prompts[-1])
+        self.assertEqual(raci, self.store.raci_of(cid))
+
+    def test_a_revision_puts_in_the_people_the_comment_names(self):
+        """翌日の差し戻し(名簿は前の抽出のもの): 主担当・副担当・報告の指定が、候補と案の両方に入る。"""
+        cid = self.returned("主担当は花子さん、副担当は太郎君で。報告は広報課に")
+        path = roster_path(self.store.path)
+        old = json.loads(path.read_text(encoding="utf-8"))
+        old["at"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        new = self.revise(cid, assignee="花子さん", raci={"touched": ["R", "H", "I"], "H": [{"who": "P2", "basis": ["comment"]}],
+                                                       "I": [{"who": "koho", "basis": ["comment"]}]})
+        found, raci = self.store.get(new), self.store.raci_of(new)
+        self.assertEqual((found.assignee_name, found.assignee_id), ("花子さん", USER))
         self.assertIsNone(raci["R"])
-        self.assertIn("talk", raci["A"][0]["basis"])       # 台帳に残した発言者で確かめる
+        self.assertEqual([e["name"] for e in raci["H"]], ["合成 太郎"])
+        self.assertEqual([e["name"] for e in raci["I"]], ["広報課"])
+        self.assertEqual(raci["A"], [])                     # 承認の案だった花子さんは主担当になった
+
+    def test_a_revision_without_any_roster_reads_the_names_of_discord(self):
+        cid = self.returned("副担当は太郎君で")
+        roster_path(self.store.path).unlink()
+        book = {"people": {str(USER): {"nick": "合成 花子"}, str(OTHER): {"nick": "合成 太郎"}}}
+        raci = self.store.raci_of(self.revise(cid, book, raci={"touched": ["H"], "H": [{"who": "P2", "basis": ["comment"]}]}))
+        self.assertEqual([e["name"] for e in raci["H"]], ["合成 太郎"])
+        self.assertIsNone(raci["R"])                        # 主担当の案だった人は副担当に移る
 
     def test_a_revision_without_a_roster_keeps_the_earlier_suggestion(self):
         cid = self.returned()
