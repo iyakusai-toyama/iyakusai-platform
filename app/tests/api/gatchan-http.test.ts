@@ -56,7 +56,7 @@ describe('GATCHAN over HTTP', () => {
   it('shows nothing, not even whether a file exists, to someone who is not signed in or is temporary staff', async () => {
     await build();
     const cases = [
-      { who: null, status: 401, page: 'ログインしてから、印刷タブの', file: 'ログインしてください。' },
+      { who: null, status: 401, page: 'ログインしてから、事務タブの「印刷」にある', file: 'ログインしてください。' },
       // Signed in but not a member: told so, not asked to sign in again.
       { who: TEMP, status: 403, page: 'このアカウントでは使えません。', file: 'このアカウントでは使えません。' },
     ];

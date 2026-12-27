@@ -57,7 +57,7 @@ test('a long PDF in small jobs: the plan, the next job to print, a saved job and
   await openTab(page, 'print');
   await expect(page).toHaveURL(/#\/print$/);
   await expect(page).toHaveTitle('印刷｜医薬祭 委員会アプリ');
-  await expect(page.getByTestId('nav-print')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('office-print')).toHaveAttribute('aria-current', 'page');
 
   // The poster and envelope tools are served by this app (gatchan.spec.ts, envelope.spec.ts); the Windows app is a link to
   // its own site. All in a new tab.

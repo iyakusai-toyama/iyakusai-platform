@@ -63,10 +63,10 @@ const role = (r: SiteRole | null, more: Partial<Access> = {}): Access => ({ ...E
 test('an editor with a second factor opens WebGenEngine and the site, reads their role, and nothing of the old editor is asked', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { calls } = await open(page);
-  // A tab after 掲示板 (2026-12-05), marked while the site is shown.
+  // A tab after 連絡先 (2026-12-28; 掲示板 was between them), marked while the site is shown.
   const tab = page.getByTestId('nav-site');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.global-nav li:has([data-testid="nav-board"]) + li a')).toHaveAttribute('data-testid', 'nav-site');
+  await expect(page.locator('.global-nav li:has([data-testid="nav-contacts"]) + li a')).toHaveAttribute('data-testid', 'nav-site');
   // One main button: open WebGenEngine, in a tab of its own; the site beside it.
   const launch = page.getByTestId('site-launch');
   await expect(launch).toHaveText('合成の WebGenEngineを開く');

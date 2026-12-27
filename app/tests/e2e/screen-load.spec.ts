@@ -7,7 +7,9 @@ import { expect, loginAs, resetSample, test } from './fixtures.js';
 const PRINT_FILE = /\/assets\/PrintView-[^/]+\.js$/;
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '機能' });
-const openTab = (page: Page, name: string) => nav(page).getByRole('link', { name, exact: true }).click();
+// 印刷 is inside 事務 (2026-12-28), whose tab opens 掲示板 first: its address opens it alone, so the waits counted are its own.
+const openTab = (page: Page, name: string) =>
+  name === '印刷' ? page.evaluate(() => void (window.location.hash = '#/print')) : nav(page).getByRole('link', { name, exact: true }).click();
 
 /** Counts the times the wait or the failure of a screen was put on the page (watched from the first paint). */
 async function watchScreenStates(page: Page) {

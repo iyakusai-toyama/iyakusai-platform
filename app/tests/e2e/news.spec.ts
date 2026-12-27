@@ -35,7 +35,7 @@ test('News is a part of the board: the switch, the months, the way to the screen
   await expect(page.getByTestId('board-section-news')).toContainText('4');
   await page.getByTestId('board-section-news').click();
   await expect(page.getByRole('heading', { name: 'News', exact: true })).toBeVisible();
-  await expect(page.getByTestId('nav-board')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('office-board')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('news-item')).toHaveCount(7);
   await expect(page.getByTestId('news-status')).toHaveCount(0);
   await expect(page.getByTestId('news-edit')).toHaveCount(0);

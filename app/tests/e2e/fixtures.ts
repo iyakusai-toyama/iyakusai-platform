@@ -51,11 +51,13 @@ export const test = base.extend<{ external: string[]; dialogs: string[]; server:
 export { expect };
 
 /**
- * Opens a module from the tabs: every module is a tab of its own (src/client/navLayout.ts, 2026-12-05). On a narrow
- * screen the row scrolls sideways, and the click brings the tab into view first.
+ * Opens a module from the tabs (src/client/navLayout.ts). 掲示板・印刷・ログ・パスワード帳 are inside 事務 (2026-12-28): the tab,
+ * then the row under it. On a narrow screen the tabs scroll sideways, and the click brings the tab into view first.
  */
 export async function openTab(page: Page, key: string): Promise<void> {
-  await page.getByTestId(`nav-${key}`).click();
+  const inOffice = ['board', 'print', 'logs', 'vault'].includes(key);
+  await page.getByTestId(inOffice ? 'nav-office' : `nav-${key}`).click();
+  if (inOffice) await page.getByTestId(`office-${key}`).click();
 }
 
 /**
