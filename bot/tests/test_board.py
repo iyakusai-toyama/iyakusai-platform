@@ -1,18 +1,29 @@
 # -*- coding: utf-8 -*-
-"""統合アプリの「掲示板 › 候補」を作る部分(board.py・2026-12-28)の試験。合成データのみ。"""
+"""統合アプリの「お知らせの候補」を作る部分(board.py・board_cog.py・2026-12-28)の試験。合成データのみ。
+cog の試験は discord.py が無ければ飛ばす。"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from iyakusai_bot import board as B  # noqa: E402
+from iyakusai_bot import kiban as K  # noqa: E402
+from iyakusai_bot.ai_provider import AIError  # noqa: E402
+
+try:
+    from iyakusai_bot.board_cog import BoardCandidatesCog
+except ModuleNotFoundError:  # discord.py 未導入
+    BoardCandidatesCog = None
 
 NOW = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)
 SEARCH = {"id": 1, "cursor": {}, "known": [], "departments": ["総務部", "会計課"]}
@@ -103,6 +114,102 @@ class BoardTests(unittest.TestCase):
         text = B.build_prompt(self.batch, SEARCH, LIMITS, [{"title": "前のお知らせ", "state": "掲載中"}], NOW)
         for part in ("前のお知らせ(掲載中)", "総務部、会計課", "[D1]", '{"items": [{"title"'):
             self.assertIn(part, text)
+
+
+class ExchangeTests(unittest.TestCase):
+    """署名と通信は post_signed(test_news.py)。ここは受け取った形の確かめだけ。"""
+
+    def exchange(self, data):
+        with mock.patch.object(B, "post_signed", return_value=data) as sent:
+            got = B.exchange(None, b"", None)
+        self.assertEqual(sent.call_args.args[2:], ("/v1/bot/board", {"answer": None}))
+        return got
+
+    def test_reads_the_search_and_refuses_other_shapes(self):
+        good = {"version": 1, "taken": None, "search": SEARCH, "limits": LIMITS}
+        self.assertEqual(self.exchange(good), {"search": SEARCH, "limits": LIMITS, "taken": None})
+        self.assertIsNone(self.exchange(None))
+        self.assertIsNone(self.exchange({**good, "search": None})["search"])
+        for bad in ([], {**good, "version": 2}, {**good, "limits": {}}, {**good, "limits": {**LIMITS, "items": True}},
+                    {**good, "search": {**SEARCH, "id": "1"}}, {**good, "search": {**SEARCH, "cursor": {"mail": 1}}},
+                    {**good, "search": {**SEARCH, "known": [{"id": 3, "title": "t", "state": "s"}]}}):
+            with self.assertRaises(K.KibanFetchError):
+                self.exchange(bad)
+
+
+@unittest.skipIf(BoardCandidatesCog is None, "discord.py が無い")
+class CogTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.now = datetime.now(timezone.utc)
+
+    def post(self, text: str, cid: str = CHANNEL, hours: float = 1.0) -> None:
+        ts = (self.now - timedelta(hours=hours)).isoformat()
+        _write(self.root / "discord" / "raw" / f"合成__{cid}.jsonl", [{"id": "5", "ts": ts, "author": "合成の委員", "author_id": "1", "content": text}])
+
+    def run_once(self, results, *, search=SEARCH, ai=True):
+        """results: AI の答え(文字列か例外)を呼ばれた順に。"""
+        self.answers, self.prompts, self.records = [], [], []
+        queue = list(results)
+
+        def exchange(settings, key, answer):
+            self.answers.append(answer)
+            if isinstance(search, Exception):
+                raise search
+            if search == "old":
+                return None
+            return {"search": search if answer is None else None, "limits": LIMITS,
+                    "taken": None if answer is None else {"ok": True, "problem": None}}
+
+        async def complete(prompt, model):
+            self.prompts.append(prompt)
+            result = queue.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return SimpleNamespace(text=result)
+
+        provider = SimpleNamespace(choose_model=lambda text: "synthetic", complete=complete)
+        documents = SimpleNamespace(provider=provider, usage_log=SimpleNamespace(record=lambda *a: self.records.append(a[:2]))) if ai else None
+        bot = SimpleNamespace(get_cog=lambda name: documents, user=SimpleNamespace(id=77))
+        cog = BoardCandidatesCog(bot, None, b"", mirror=self.root, knowledge_dir=self.root, guild_id=9, exchange=exchange)
+        with self.assertLogs("iyakusai.board", level="DEBUG"):
+            B.log.debug("-")
+            outcome = asyncio.run(cog.search_once())
+        return outcome, cog
+
+    def test_hands_in_what_it_found_and_how_far_it_read(self):
+        self.post("総会は来月です")
+        item = {"title": "総会は来月です", "body": "本文", "refs": ["D1"], "reason": "r"}
+        outcome, _ = self.run_once([json.dumps({"items": [item]}, ensure_ascii=False)])
+        self.assertEqual((outcome, self.records), ("done", [("board", "(掲示板の候補)")]))
+        got = self.answers[1]
+        self.assertEqual((got["search"], got["messages"], got["backlog"], [x["title"] for x in got["items"]]), (1, 1, 0, ["総会は来月です"]))
+        self.assertEqual(list(got["cursor"]), [CHANNEL])
+        self.assertEqual(set(got["items"][0]), {"title", "body", "important", "departments", "endsOn", "reason", "replaces", "sources"})
+
+    def test_uses_no_ai_without_a_search_or_anything_new(self):
+        for search, expected in ((None, "nothing"), ("old", "old-app"), (K.KibanFetchError("x"), "unreachable"), (SEARCH, "done")):
+            outcome, _ = self.run_once([], search=search)
+            self.assertEqual((outcome, self.prompts), (expected, []))
+        self.assertEqual(self.answers[1]["messages"], 0)
+
+    def test_says_why_it_failed_and_does_not_move_on(self):
+        self.post("総会は来月です")
+        for results, ai, words in (([AIError("使えない", kind="limit")], True, "いま答えられません"), ([AIError("タイムアウトしました", kind="other")], True, "時間内"),
+                                   (["すみません"], True, "読み取れません"), ([], False, "使えません")):
+            outcome, _ = self.run_once(results, ai=ai)
+            self.assertEqual((outcome, self.answers[1]["cursor"], self.answers[1]["items"]), ("failed", {}, []))
+            self.assertIn(words, self.answers[1]["reason"])
+
+    def test_keeps_the_rounds_before_a_failure(self):
+        self.post("一つ目", CHANNEL, 2)
+        self.post("二つ目", "223456789012345678", 1)
+        with mock.patch.object(B, "ROUND_CHARS", 10):
+            outcome, _ = self.run_once(['{"items": []}', AIError("使えない", kind="limit")])
+        self.assertEqual((outcome, self.answers[1]["messages"], self.answers[1]["backlog"]), ("done", 1, 1))
+        self.assertEqual(list(self.answers[1]["cursor"]), [CHANNEL])
 
 
 if __name__ == "__main__":

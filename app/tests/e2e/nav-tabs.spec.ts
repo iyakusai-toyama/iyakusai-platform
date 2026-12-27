@@ -4,9 +4,9 @@ import { expect, loginAs, resetSample, tabRow, test } from './fixtures.js';
 
 // Where the modules sit (src/client/navLayout.ts, 2026-12-05): a row of tabs, on one line at every width.
 // Narrower screens close the gaps, then drop the icons, then (900px and narrower) put the label under its icon and
-// let the row scroll sideways. Every tab is a plain link; nothing opens or closes. Nine screens share the tab 事務, and a
+// let the row scroll sideways. Every tab is a plain link; nothing opens or closes. Ten screens share the tab 事務, and a
 // row under the tabs moves between them (2026-12-28). The password book's, the chat logs' and the site's answers are
-// stand-ins, so the rows hold all twelve and all nine.
+// stand-ins, so the rows hold all twelve and all ten.
 // Where the row is wider than the nav, ‹ and › buttons at its ends move it about a screen (2026-12-20, 記帳テストの再試験
 // B-1: the drawn › of 2026-12-19 did nothing when pressed); where every tab fits there are none.
 
@@ -20,8 +20,8 @@ async function start(page: Page, o: { rentalStopped?: boolean } = {}) {
 }
 
 const ALL = ['ホーム', 'タスク', 'カレンダー', 'メール', '公式LINE', '連絡先', 'Webサイト', '会計', '物品貸出', '事務', 'Bot', '設定'];
-const OFFICE = ['お知らせ', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳'];
-/** The links of the row of 事務 by their names (News without its count). */
+const OFFICE = ['お知らせ', 'お知らせの候補', 'News', '印刷', '白パス', 'Bot の依頼', 'システムの更新', 'Webサイトの閲覧数', 'Google Chat', 'パスワード帳'];
+/** The links of the row of 事務 by their names (without their counts). */
 const officeRow = (page: Page) => page.locator('.office-nav a').evaluateAll((els) => els.map((el) => el.firstChild!.textContent));
 
 /** How far the row has scrolled, and how wide it shows. */
@@ -237,6 +237,7 @@ for (const width of [375, 320]) {
 // 事務 (2026-12-28): the row under the tabs. On a computer everything fits; on a phone it scrolls sideways as the tabs do.
 const SCREENS = [
   ['news', 'board/news', 'News'],
+  ['candidates', 'board/candidates', 'お知らせの候補'],
   ['print', 'print', '印刷'],
   ['pass', 'pass', '白パス'],
   ['bot', 'logs', 'Bot の依頼'],
@@ -247,8 +248,8 @@ const SCREENS = [
   ['board', 'board', 'お知らせ'],
 ] as const;
 for (const width of [1440, 1024, 920, 375, 320]) {
-  test(`事務 on a screen ${width}px wide: its nine screens in one row under the tabs, each at its own address`, async ({ page }) => {
-    const fits = width >= 920;
+  test(`事務 on a screen ${width}px wide: its ten screens in one row under the tabs, each at its own address`, async ({ page }) => {
+    const fits = width >= 1024;
     await page.setViewportSize({ width, height: 800 });
     await start(page);
     // From another screen: the tab, then the row. Nothing else has the row.
@@ -328,8 +329,8 @@ test('事務: the screens not everyone has come together, last, once the server 
   await page.goto('/#/board');
   await expect(page.getByTestId('bulletin-list-current')).toBeVisible();
   await page.waitForTimeout(500);
-  expect(await officeRow(page)).toEqual(OFFICE.slice(0, 6));
-  const at = () => page.locator('.office-nav a').evaluateAll((els) => els.slice(0, 6).map((el) => el.getBoundingClientRect().left));
+  expect(await officeRow(page)).toEqual(OFFICE.slice(0, 7));
+  const at = () => page.locator('.office-nav a').evaluateAll((els) => els.slice(0, 7).map((el) => el.getBoundingClientRect().left));
   const before = await at();
   answer();
   await expect.poll(() => officeRow(page)).toEqual(OFFICE);
@@ -366,7 +367,7 @@ test('事務 by keyboard: after the tabs, in its order, with the focus drawn ins
   await page.goto('/#/board');
   await expect(page.getByTestId('office-vault')).toBeVisible();
   await page.getByTestId('nav-settings').focus();
-  for (const key of ['board', 'news', 'print', 'pass', 'bot', 'updates', 'site', 'gchat', 'vault']) {
+  for (const key of ['board', 'candidates', 'news', 'print', 'pass', 'bot', 'updates', 'site', 'gchat', 'vault']) {
     await page.keyboard.press('Tab');
     await expect(page.getByTestId(`office-${key}`)).toBeFocused();
   }

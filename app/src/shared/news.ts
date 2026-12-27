@@ -25,6 +25,7 @@ export const NEWS_LINKS = [
   { href: '#/contacts', label: '連絡先' },
   { href: '#/decisions', label: '決定の記録' },
   { href: '#/board', label: 'お知らせ' },
+  { href: '#/board/candidates', label: 'お知らせの候補' },
   { href: '#/site', label: 'Webサイト' },
   { href: '#/vault', label: 'パスワード帳' },
   { href: '#/print', label: '印刷' },

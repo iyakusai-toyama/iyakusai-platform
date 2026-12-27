@@ -7,7 +7,7 @@ Bot の `/ask` が、統合アプリの**物品貸出の台帳**と**メール�
 
 2026-12-11 から、期限と見張りの口 `POST /v1/bot/watch` もあります（§7）。鍵と署名は同じです。この口だけは、Bot の報告（AI の健康と投稿した知らせの印）をアプリの `watch-state.json` に書きます。ほかのデータは変えません。
 
-2026-12-28 から、掲示板の News を書くための口 `POST /v1/bot/news` もあります（§8）。鍵と署名は同じです。
+2026-12-28 から、掲示板の News を書くための口 `POST /v1/bot/news`（§8）と、お知らせの候補を渡す口 `POST /v1/bot/board`（§9）もあります。鍵と署名は同じです。
 
 `/ask` の答えは Discord で委員全員に見える前提です。そのうえで、物品は**メモ欄を含めて**、メールは**対応状況（状態・担当・ラベル・メモ・タスクとのつながり）を含めて**渡します。メールの本文とアドレスは渡しません（§3）。
 
@@ -291,3 +291,62 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 - アプリがこの口の無い版なら 404 で、Bot は何もしない。
 
 実装：`app/src/server/datasource/bot-news.ts`（口）、`app/src/server/news/service.ts`（渡す変更・検査・掲載）、`bot/src/iyakusai_bot/news.py`・`news_cog.py`。
+
+## 9. お知らせの候補 `POST /v1/bot/board`（2026-12-28）
+
+統合アプリの「事務 › お知らせの候補」（[app/docs/bulletin.md](../../app/docs/bulletin.md)）のための口です。委員が［今すぐ抽出する］を押すと、Bot がこの口で依頼を受け取り、Discord と委員会メールから周知したほうがよいことを拾って、お知らせの下書きを同じ口で返します。アプリは候補として保存するだけで、掲示板には載せません。
+
+### 経路と認証
+
+- 30 秒ごと。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/board`。本文の上限は 512 KB。形が違う本文は、署名の違いと同じ 401。
+- 依頼が無い回は、聞くだけで終わる（記録も AI も使わない）。
+
+### 要求
+
+```jsonc
+{ "answer": null }              // 聞くだけ
+{ "answer": {
+    "search": 12,                        // 受け取った依頼の id
+    "outcome": "done",                   // done＝読み終えた（候補 0 件も done）・failed＝できなかった
+    "items": [{                          // 12 件まで。大事な順
+      "title": "…", "body": "…", "important": false,
+      "departments": ["会計課"],          // 応答の departments から。空＝委員全員
+      "endsOn": "2027-01-14",            // 掲載期限。決まらなければ null
+      "reason": "…",                     // 選んだ理由（1 文）
+      "replaces": null,                  // 置き換える候補の id（known にある、まだ未処理のもの）か null
+      "sources": [{ "kind": "discord", "label": "#…", "author": "…", "at": "2026-12-27T00:00:00+00:00", "excerpt": "…", "url": "https://discord.com/channels/…" }]   // kind は discord か mail。mail の url は null
+    }],
+    "cursor": { "mail": "2026-12-28T02:00:00+00:00", "123456789012345678": "…" },   // ここまで読んだ。キーは mail かチャンネル・スレッドの ID
+    "messages": 40, "backlog": 0,        // 読んだ新着の数・読み残した数
+    "reason": null                       // failed の理由（画面に出る）か null
+} }
+```
+
+### 応答（200）
+
+```jsonc
+{
+  "version": 1,
+  "generatedAt": "2026-12-28T01:05:00.000Z",
+  "taken": { "ok": true, "problem": null },   // 今回の answer の結果。聞くだけのときは null
+  "search": {                                 // 抽出の依頼。無ければ null。answer を送った回は必ず null
+    "id": 12, "cursor": {},                   // 前回までに読んだところ（初めは空）
+    "departments": ["総務部", "会計課"],
+    "known": [{ "id": "bc_…", "title": "…", "state": "候補" }]   // すでにあるもの（60 日・100 件まで）。id が付くのは未処理の候補だけ
+  },
+  "limits": { "items": 12, "title": 80, "body": 1500, "reason": 120 }
+}
+```
+
+- 部局を選んだお知らせの件名は `known` に入れない（候補は委員全員に見えるため）。
+- 依頼を渡したあと、答えが来ないまま次の問い合わせが来たら（Bot の再起動など）、同じ依頼をもう一度渡す。3 回渡しても答えが無ければ失敗にする。
+- `cursor` は `done` を受け取ったときだけ進む。長すぎる文は切り、件名か出典の無い候補・一覧に無い部局・過ぎた期限・Discord の発言でない `url` は落とす。
+
+### Bot の側
+
+- Discord は無害化ミラーの写しだけを読み、メールにも同じ無害化（認証情報を含むものは読まない・電話番号やアドレスを伏せる）を掛ける。転送されたメールは、引用の中（元の文）も読む。
+- 資料の中の文は材料として渡すだけで、AI に道具は使わせない。1 回の依頼で AI を呼ぶのは 4 回まで。途中で AI が答えられなくなったら、読めたところまでを渡す。
+- 候補の根拠は、その回に渡した番号だけを認める。抜粋・日時・リンクは記録から作り、根拠の文に無い URL は本文から除く。
+- アプリがこの口の無い版なら 404 で、Bot は 10 分おきに聞き直すだけにする。
+
+実装：`app/src/server/datasource/bot-board.ts`（口）、`app/src/server/bulletin/candidates.ts`（依頼・候補・続きの位置）、`bot/src/iyakusai_bot/board.py`・`board_cog.py`。

@@ -1,0 +1,221 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BulletinStore } from '../../src/server/bulletin/store.js';
+import { BoardCandidates } from '../../src/server/bulletin/candidates.js';
+import { BOT_BOARD_PATH, parseBotBoard } from '../../src/server/datasource/bot-board.js';
+import { StateStore } from '../../src/server/domain/store.js';
+import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
+import { NameRoster } from '../../src/server/discord-auth/names.js';
+import { signRequest } from '../../src/server/tasks/signing.js';
+import { setup } from '../discord-auth/helpers.js';
+import { ADMIN, seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
+
+// お知らせの候補 over HTTP: every member sees the drafts, marks one as not needed and makes a notice of it (the demo
+// composition, persona cookie), and the Bot's signed route gives the search and takes the drafts (the Discord
+// composition: the Bot's routes exist only there). Synthetic people, keys and texts only.
+
+const MEMBER = 'u-somu';
+const TEMP = 'u-temp-staff';
+const CLIENT = 'iyakusai-bot-datasource';
+const KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1));
+const NOW = Date.parse('2026-12-28T03:00:00.000Z');
+const ITEM = {
+  title: '合成の会議は1月14日です',
+  body: '合成の本文です。',
+  important: true,
+  departments: [],
+  endsOn: '2027-01-14',
+  reason: '全員に関わるため。',
+  replaces: null,
+  sources: [{ kind: 'discord', label: '#全体連絡', author: '合成 太郎', at: '2026-12-27T09:00:00+09:00', excerpt: '元の文', url: 'https://discord.com/channels/1/2/3' }],
+};
+const answer = (over: Record<string, unknown> = {}) => ({ search: 1, outcome: 'done', items: [ITEM], cursor: { mail: '2026-12-28T11:00:00+09:00', '123456789012345678': '2026-12-28T10:00:00+09:00' }, messages: 5, backlog: 0, reason: null, ...over });
+
+let dir: string;
+let board: BulletinStore;
+let candidates: BoardCandidates;
+let app: FastifyInstance;
+let now: number;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Res = { status: number; json: any };
+
+async function build(o: { candidates?: boolean } = {}) {
+  const seed = await seedState();
+  seed.users.push(
+    { id: MEMBER, displayName: '合成 総務', roleLabel: '総務部', email: 'somu@example.invalid', canManageAccess: false },
+    { id: TEMP, displayName: '合成 臨時', roleLabel: '臨時スタッフ', email: 'temp@example.invalid', canManageAccess: false },
+  );
+  app = await buildApp({
+    store: new StateStore(seed, null),
+    listenPort: TEST_PORT,
+    clock: () => new Date(now).toISOString(),
+    bulletin: board,
+    ...(o.candidates === false ? {} : { boardCandidates: candidates }),
+  });
+}
+
+async function buildForBot(o: { candidates?: boolean; key?: boolean } = {}) {
+  const ctx = setup();
+  ctx.clock.now = now;
+  app = await buildApp({
+    store: new StateStore({ ...(await seedState()), users: [], grants: [] }, null),
+    listenPort: TEST_PORT,
+    clock: () => new Date(now).toISOString(),
+    auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: new Set() },
+    discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: null, publicHost: null, trustedProxies: new Set() },
+    bulletin: board,
+    ...(o.candidates === false ? {} : { boardCandidates: candidates }),
+    ...(o.key === false ? {} : { botDatasourceKey: KEY }),
+  });
+}
+
+async function call(userId: string | null, method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown): Promise<Res> {
+  const res = await app.inject({
+    method,
+    url,
+    headers: { host: TEST_HOST, ...(method !== 'GET' ? { origin: `http://${TEST_HOST}`, 'x-smm-csrf': '1' } : {}), ...(userId ? { cookie: `${SESSION_COOKIE}=${userId}` } : {}) },
+    ...(body !== undefined ? { payload: body as object } : {}),
+  });
+  return { status: res.statusCode, json: res.headers['content-type']?.includes('json') ? res.json() : null };
+}
+
+async function bot(answer: unknown = null, o: { key?: Buffer; path?: string; body?: string } = {}): Promise<Res & { cache: unknown }> {
+  const body = o.body ?? JSON.stringify({ answer });
+  const timestamp = String(now);
+  const nonce = randomBytes(18).toString('base64url');
+  const signature = signRequest(o.key ?? KEY, { client: CLIENT, method: 'POST', path: o.path ?? BOT_BOARD_PATH, timestamp, nonce, actor: '', body });
+  const res = await app.inject({
+    method: 'POST',
+    url: BOT_BOARD_PATH,
+    headers: { host: TEST_HOST, 'content-type': 'application/json', 'x-svc-client': CLIENT, 'x-svc-timestamp': timestamp, 'x-svc-nonce': nonce, 'x-svc-signature': signature },
+    payload: body,
+  });
+  return { status: res.statusCode, json: res.json(), cache: res.headers['cache-control'] };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'iyakusai-board-candidates-http-'));
+  board = new BulletinStore(dir);
+  now = NOW;
+  candidates = new BoardCandidates(board, () => new Date(now).toISOString());
+});
+afterEach(async () => {
+  await app?.close();
+  board.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('the Bot', () => {
+  it('is given the search a member asked for, and what it hands in waits for a member', async () => {
+    await buildForBot();
+    const idle = await bot();
+    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, search: null, limits: { items: 12, title: 80, body: 1500 } } });
+    candidates.request(MEMBER);
+    expect((await bot()).json.search).toEqual({ id: 1, cursor: {}, departments: [], known: [] });
+    // Another search asked for meanwhile is not lost in the answer to this one.
+    expect((await bot(answer())).json).toMatchObject({ taken: { ok: true, problem: null }, search: null });
+    expect((await bot(answer())).json).toMatchObject({ taken: { ok: false }, search: null });
+    expect(candidates.list('open')).toMatchObject([{ title: ITEM.title, important: true, sources: [{ at: '2026-12-27T00:00:00.000Z', url: 'https://discord.com/channels/1/2/3' }] }]);
+    expect(board.count()).toBe(0);
+    candidates.request(MEMBER);
+    expect((await bot()).json.search.cursor).toEqual({ mail: '2026-12-28T02:00:00.000Z', '123456789012345678': '2026-12-28T01:00:00.000Z' });
+  });
+
+  it('is refused with a wrong key, a signature for another route, or a body out of shape, and 404 without the key or the candidates', async () => {
+    await buildForBot();
+    expect(await bot(null, { key: Buffer.alloc(32, 9) })).toMatchObject({ status: 401, json: { error: 'rejected' } });
+    expect((await bot(null, { path: '/v1/bot/news' })).status).toBe(401);
+    for (const body of ['', '{}', '[]', '{"answer":1}', '{"answer":null,"x":1}']) expect((await bot(null, { body })).status, body).toBe(401);
+    for (const bad of [
+      answer({ outcome: 'x' }),
+      answer({ search: '1' }),
+      answer({ outcome: 'failed' }),
+      answer({ cursor: { 'state.json': '2026-12-28T00:00:00Z' } }),
+      answer({ cursor: { mail: 'いつか' } }),
+      answer({ items: [{ ...ITEM, extra: 1 }] }),
+      answer({ items: [{ ...ITEM, replaces: 'bb_0123456789abcdef' }] }),
+      answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], kind: 'line' }] }] }),
+    ]) expect((await bot(bad)).status, JSON.stringify(bad)).toBe(401);
+    await app.close();
+    await buildForBot({ candidates: false });
+    expect((await bot()).status).toBe(404);
+    await app.close();
+    await buildForBot({ key: false });
+    expect((await bot()).status).toBe(404);
+  });
+
+  it('cannot place a link that is not a message of Discord', () => {
+    const url = (value: string) => parseBotBoard(JSON.stringify({ answer: answer({ items: [{ ...ITEM, sources: [{ ...ITEM.sources[0], url: value }] }] }) }))!.items[0]!.sources[0]!.url;
+    expect(url('https://discord.com/channels/1/2/3')).toBe('https://discord.com/channels/1/2/3');
+    for (const bad of ['https://discord.com.example.invalid/channels/1/2/3', 'javascript:alert(1)', 'https://discord.com/channels/1/2/3?x=1']) expect(url(bad), bad).toBeNull();
+  });
+});
+
+describe('the members', () => {
+  const notice = (over: Record<string, unknown> = {}) => ({ title: '直した件名', body: '本文', important: false, departments: [], startsOn: null, endsOn: null, clientToken: 'token-0123456789abcdef', ...over });
+  const found = () => {
+    candidates.request(ADMIN);
+    const order = candidates.next([])!;
+    candidates.take(parseBotBoard(JSON.stringify({ answer: answer({ search: order.id, items: [ITEM, { ...ITEM, title: '二つ目' }] }) }))!, []);
+    return candidates.list('open').map((c) => c.id) as [string, string];
+  };
+
+  it('see the drafts, and mark one as not needed and back', async () => {
+    await build();
+    const [one] = found();
+    expect((await call(MEMBER, 'GET', '/api/bulletin/meta')).json).toMatchObject({ candidates: true });
+    expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json).toMatchObject({ candidates: 2 });
+    const list = await call(MEMBER, 'GET', '/api/bulletin/candidates');
+    expect(list.json).toMatchObject({ list: 'open', openTotal: 2, search: { available: false, state: 'done', messages: 5, found: 2 } });
+    expect(list.json.items[0]).toMatchObject({ id: one, status: 'open', title: ITEM.title, decidedByName: null, postId: null });
+
+    const url = `/api/bulletin/candidates/${one}`;
+    expect((await call(MEMBER, 'POST', `${url}/dismiss`, {})).json.candidate).toMatchObject({ status: 'dismissed', decidedByName: '合成 総務' });
+    expect((await call(MEMBER, 'GET', '/api/bulletin/candidates?list=handled')).json).toMatchObject({ openTotal: 1, items: [{ id: one }] });
+    expect((await call(MEMBER, 'POST', `${url}/reopen`, {})).json.candidate).toMatchObject({ status: 'open', decidedByName: null });
+    expect((await call(MEMBER, 'POST', '/api/bulletin/candidates/bc_ffffffffffffffff/dismiss', {})).status).toBe(404);
+    // No Bot in this composition.
+    expect((await call(MEMBER, 'POST', '/api/bulletin/candidates/search', {})).status).toBe(409);
+  });
+
+  it('make a notice of one, once', async () => {
+    await build();
+    const [one] = found();
+    const first = await call(MEMBER, 'POST', '/api/bulletin', notice({ candidateId: one }));
+    expect(first.status).toBe(201);
+    // The same save again (its answer was lost) is the same notice; another one is told who made it.
+    expect(await call(MEMBER, 'POST', '/api/bulletin', notice({ candidateId: one }))).toMatchObject({ status: 200, json: { replayed: true } });
+    expect(await call(ADMIN, 'POST', '/api/bulletin', notice({ candidateId: one, clientToken: 'token-ffffffffffffffff' }))).toMatchObject({ status: 409, json: { message: 'この候補は、合成 総務さんがすでにお知らせにしました。' } });
+    expect((await call(ADMIN, 'POST', '/api/bulletin', notice({ candidateId: 'bc_ffffffffffffffff', clientToken: 'token-ffffffffffffffff' }))).status).toBe(409);
+    expect(board.count()).toBe(1);
+    expect((await call(ADMIN, 'GET', `/api/bulletin/candidates/${one}`)).json.candidate).toMatchObject({ status: 'posted', postId: first.json.post.id });
+  });
+
+  it('are not told of the notice when it is for other departments', async () => {
+    await build();
+    const [one] = found();
+    await call(ADMIN, 'POST', '/api/bulletin', notice({ candidateId: one, departments: ['役員会'] }));
+    expect((await call(MEMBER, 'GET', `/api/bulletin/candidates/${one}`)).json.candidate).toMatchObject({ status: 'posted', postId: null });
+  });
+
+  it('are the only ones: temporary staff and people who are not signed in are refused, and there is nothing without the candidates', async () => {
+    await build();
+    const [one] = found();
+    for (const [method, url] of [['GET', ''], ['GET', `/${one}`], ['POST', `/${one}/dismiss`], ['POST', '/search']] as const) {
+      const body = method === 'POST' ? {} : undefined;
+      expect((await call(TEMP, method, `/api/bulletin/candidates${url}`, body)).status, url).toBe(403);
+      expect((await call(null, method, `/api/bulletin/candidates${url}`, body)).status, url).toBe(401);
+    }
+    await app.close();
+    await build({ candidates: false });
+    expect((await call(MEMBER, 'GET', '/api/bulletin/meta')).json).toMatchObject({ enabled: true, candidates: false });
+    // The address is then one of a notice, and it is none.
+    expect((await call(MEMBER, 'GET', '/api/bulletin/candidates')).status).toBe(400);
+    expect((await call(MEMBER, 'POST', '/api/bulletin', notice({ candidateId: one }))).status).toBe(409);
+  });
+});

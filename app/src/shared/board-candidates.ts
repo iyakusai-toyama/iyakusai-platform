@@ -1,5 +1,3 @@
-import { bulletinPhase } from './bulletin.js';
-
 // 掲示板の候補 (2026-12-28, ../../docs/bulletin.md): what the Bot found in the committee's Discord and mail that the members
 // should be told, as a draft of a notice. Someone presses 今すぐ抽出する, the Bot reads what came in since the last time and
 // hands the drafts in; a member corrects one and puts it on the board, or marks it as not needed. Nothing goes on the
@@ -102,5 +100,5 @@ export interface BoardCandidateResponse {
 export function boardCandidateStatus(c: { state: BoardCandidateState; endsOn: string | null; foundAt: string }, today: string, now: string): BoardCandidateStatus {
   if (c.state !== 'open') return c.state;
   const old = Date.parse(now) - Date.parse(c.foundAt) > BOARD_CANDIDATE_LIMITS.openDays * 86_400_000;
-  return old || bulletinPhase({ status: 'open', startsOn: null, endsOn: c.endsOn }, today) === 'ended' ? 'expired' : 'open';
+  return old || (c.endsOn !== null && c.endsOn < today) ? 'expired' : 'open';
 }

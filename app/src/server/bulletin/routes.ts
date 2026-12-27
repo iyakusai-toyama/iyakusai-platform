@@ -124,7 +124,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
   app.get('/api/bulletin/meta', async (request): Promise<BulletinMetaResponse> => {
     const viewer = deps.viewer(request);
     const on = store !== null && viewer !== null;
-    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today(), news: on && !!deps.news, candidates: on && deps.candidates ? { open: deps.candidates.openTotal() } : null };
+    return { enabled: on, canPost: on, departments: on ? choices() : [], myDepartments: on ? viewer.departments : [], today: today(), news: on && !!deps.news, candidates: on && !!deps.candidates };
   });
   if (!store) return;
   if (deps.news) registerNewsRoutes(app, deps.news, deps);
@@ -260,7 +260,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
       .list('current', day)
       .filter((row) => (targeted(viewer, row) || row.createdBy === viewer.user.id) && !isUnread(viewer, row, day, reads))
       .sort((a, b) => Date.parse(b.announcedAt) - Date.parse(a.announcedAt));
-    return { unreadTotal: rows.length, items: listed(rows), recent: listed(recent), news: deps.news?.summary(viewer.user.id) ?? null };
+    return { unreadTotal: rows.length, items: listed(rows), recent: listed(recent), news: deps.news?.summary(viewer.user.id) ?? null, candidates: deps.candidates?.openTotal() ?? null };
   });
 
   // Everything on the board for this person is read (the button above the list).

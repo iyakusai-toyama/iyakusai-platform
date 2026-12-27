@@ -6,6 +6,7 @@ import {
   BULLETIN_LIST_LABELS,
   BULLETIN_LISTS,
   defaultBulletinEndsOn,
+  type BulletinDetailResponse,
   type BulletinInput,
   type BulletinList,
 } from '../../../shared/bulletin';
@@ -13,6 +14,7 @@ import { BulletinDetail } from './BulletinDetail';
 import { BulletinForm } from './BulletinForm';
 import { BOARD_HREF, BOARD_NEW_HREF, boardPostHref, bulletinApi, useBulletinMeta } from './bulletinApi';
 import { BulletinRowLink } from './BulletinRowLink';
+import { CandidateDrafts, CandidateForm } from './CandidateDrafts';
 import { NewsView } from './NewsView';
 
 // The board's screen: the list (on the board now, for later, ended) beside the notice opened or the form. On a
@@ -32,9 +34,12 @@ interface Props {
   /** News instead of the notices (`#/board/news`, 2026-12-28), and the item it was opened at. */
   news: boolean;
   newsId: string | null;
+  /** お知らせの候補 (`#/board/candidates`, 2026-12-28), and the draft the form of a new notice is filled in from. */
+  candidates: boolean;
+  fromId: string | null;
 }
 
-export function BulletinView({ postId, creating, news, newsId }: Props) {
+export function BulletinView({ postId, creating, news, newsId, candidates, fromId }: Props) {
   const meta = useBulletinMeta();
   // Every read, save, withdrawal and return counts up; the list reads the board again when the count moves.
   const [revision, setRevision] = useState(0);
@@ -45,7 +50,7 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
     return (
       <div className="layout home-layout">
         <main className="main" aria-labelledby="board-title">
-          <h2 id="board-title">{news ? 'News' : 'お知らせ'}</h2>
+          <h2 id="board-title">{news ? 'News' : candidates ? 'お知らせの候補' : 'お知らせ'}</h2>
           {meta === null ? (
             <p className="status loading" role="status">
               読み込み中…
@@ -61,14 +66,23 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
   }
 
   if (news && meta.news) return <NewsView newsId={newsId} />;
+  if (candidates && meta.candidates) return <CandidateDrafts />;
 
   const blank: BulletinInput = { title: '', body: '', important: false, departments: [], startsOn: null, endsOn: defaultBulletinEndsOn(meta.today) };
+  const saved = (detail: BulletinDetailResponse) => {
+    // The list shows where the new notice went: for later, or on the board.
+    setList(detail.post.phase === 'scheduled' ? 'scheduled' : 'current');
+    changed();
+    window.location.hash = boardPostHref(detail.post.id);
+  };
   const showingDetail = creating || postId !== null;
   return (
     <div className={`layout bulletin-layout ${showingDetail ? 'has-detail' : ''}`}>
       <BulletinListPane list={list} onList={setList} selectedId={postId} canPost={meta.canPost} creating={creating} revision={revision} onChanged={changed} />
       <section className="bulletin-pane" aria-label="選んだお知らせ">
-        {creating ? (
+        {creating && fromId && meta.candidates ? (
+          <CandidateForm key={fromId} id={fromId} departments={meta.departments} today={meta.today} onSaved={saved} />
+        ) : creating ? (
           <BulletinForm
             mode="new"
             initial={blank}
@@ -77,12 +91,7 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
             onCancel={() => {
               window.location.hash = BOARD_HREF;
             }}
-            onSaved={(detail) => {
-              // The list shows where the new notice went: for later, or on the board.
-              setList(detail.post.phase === 'scheduled' ? 'scheduled' : 'current');
-              changed();
-              window.location.hash = boardPostHref(detail.post.id);
-            }}
+            onSaved={saved}
           />
         ) : postId ? (
           <BulletinDetail key={postId} id={postId} departments={meta.departments} today={meta.today} onChanged={changed} />

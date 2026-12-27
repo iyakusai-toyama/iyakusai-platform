@@ -13,7 +13,7 @@
 export type NavKey = 'home' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'office' | 'bot' | 'site' | 'settings';
 
 /** The screens of the 事務 tab. */
-export type OfficeKey = 'board' | 'news' | 'print' | 'pass' | 'bot' | 'updates' | 'site' | 'gchat' | 'vault';
+export type OfficeKey = 'board' | 'candidates' | 'news' | 'print' | 'pass' | 'bot' | 'updates' | 'site' | 'gchat' | 'vault';
 
 export interface NavLayoutItem {
   key: NavKey;
@@ -55,13 +55,15 @@ export interface OfficeLayoutItem {
 }
 
 /**
- * The row under the tabs while 事務 is shown, one level (2026-12-28, the chair): the board's お知らせ and News, and the four
+ * The row under the tabs while 事務 is shown, one level (2026-12-28, the chair): the board's お知らせ, their drafts and News, and the four
  * records that were inside ログ, stand beside 印刷 instead of in a second row of their own. The late ones come last and
  * together, once the server has answered about all of them, so that none of the others moves.
  */
 export const OFFICE_LAYOUT: readonly OfficeLayoutItem[] = [
   // The board (2026-11-11): the members' notices (what is new also shows on home), then what changed in the system.
   { key: 'board', label: 'お知らせ' },
+  // What the Bot found to tell the members (2026-12-28), waiting for someone to make a notice of it. For every member.
+  { key: 'candidates', label: 'お知らせの候補' },
   { key: 'news', label: 'News' },
   // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
   { key: 'print', label: '印刷' },

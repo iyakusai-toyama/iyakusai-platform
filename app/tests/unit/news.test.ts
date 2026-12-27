@@ -78,7 +78,7 @@ describe('News in the address bar', () => {
   it('is a part of the board, with the item it was opened at', () => {
     const read = (query: string) => parseBoardQuery(new URLSearchParams(query), 'news');
     expect(boardHash(read(''))).toBe('#/board/news');
-    expect(read('n=nw_0123456789abcdef')).toEqual({ postId: null, creating: false, news: true, newsId: 'nw_0123456789abcdef' });
+    expect(read('n=nw_0123456789abcdef')).toMatchObject({ postId: null, creating: false, news: true, newsId: 'nw_0123456789abcdef' });
     expect(boardHash(read('n=nw_0123456789abcdef'))).toBe('#/board/news?n=nw_0123456789abcdef');
     expect(boardHash(read('n=../../etc&p=bb_0123456789abcdef'))).toBe('#/board/news');
   });

@@ -37,6 +37,7 @@ const SEED_ROUTES = [
   '#/board',
   '#/board?new=1',
   '#/board/news',
+  '#/board/candidates',
   '#/tasks',
   '#/tasks?new=1',
   '#/tasks/candidates',
