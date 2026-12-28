@@ -6,17 +6,22 @@ import { expect, loginAs, resetSample, test } from './fixtures.js';
 
 const rows = (page: Page) => page.getByTestId('news-row');
 
-test('the home screen lists the five newest, leads to the item, and keeps them without 新着 after they were read', async ({ page }) => {
+test('the home screen lists 重要 and three more, leads to the item, and keeps them without 新着 after they were read', async ({ page }) => {
   await resetSample(page);
   await loginAs(page, 'u-editor-a');
   await page.goto('/#/home');
   const home = page.getByTestId('home-bulletin');
-  await expect(home.locator('.bulletin-row')).toHaveCount(5);
+  await expect(rows(page).first()).toBeVisible();
+  // Every 重要 on the board (another file's tests may have posted one on this server), and three rows under them.
+  const important = home.locator('.bulletin-row').filter({ has: page.locator('.bulletin-mark-important') });
+  const pinned = await important.count();
+  expect(pinned).toBeGreaterThan(0);
+  await expect(home.locator('.bulletin-row')).toHaveCount(pinned + 3);
   await expect(home.locator('#home-bulletin-title')).toContainText('掲示板の新着（');
   await expect(rows(page).first().getByText('新着', { exact: true })).toBeVisible();
-  const second = rows(page).nth(1);
-  const title = (await second.locator('.bulletin-row-text').innerText()).trim();
-  await second.click();
+  const last = rows(page).last();
+  const title = (await last.locator('.bulletin-row-text').innerText()).trim();
+  await last.click();
   await expect(page).toHaveURL(/#\/board\/news\?n=nw_[0-9a-f]{16}$/);
   const opened = page.locator('.news-item.is-opened');
   await expect(opened).toContainText(title);
@@ -25,9 +30,21 @@ test('the home screen lists the five newest, leads to the item, and keeps them w
   // The marks of what was new stay while the page is open; the home screen has it still, as read.
   await expect(opened.getByText('新着', { exact: true })).toBeVisible();
   await page.goto('/#/home');
-  await expect(home.locator('.bulletin-row')).toHaveCount(5);
+  await expect(home.locator('.bulletin-row')).toHaveCount(pinned + 3);
   await expect(rows(page).filter({ hasText: title })).toHaveCount(1);
   await expect(rows(page).getByText('新着', { exact: true })).toHaveCount(0);
+  // 重要 stays over the three after it was opened, though they have what is still new.
+  const isNew = page.locator('.bulletin-mark-new');
+  const opening = important.filter({ has: isNew }).first();
+  const notice = (await opening.locator('.bulletin-row-text').innerText()).trim();
+  await opening.click();
+  await expect(page.locator('.bulletin-pane')).toContainText(notice);
+  await page.goto('/#/home');
+  await expect(home.locator('.bulletin-row')).toHaveCount(pinned + 3);
+  await expect(important.filter({ hasText: notice })).toHaveCount(1);
+  await expect(important.filter({ hasText: notice }).locator('.bulletin-mark-new')).toHaveCount(0);
+  for (let n = 0; n < pinned; n += 1) await expect(home.locator('.bulletin-row').nth(n).locator('.bulletin-mark-important')).toBeVisible();
+  await expect(home.locator('.bulletin-row').nth(pinned).locator('.bulletin-mark-new')).toBeVisible();
 });
 
 test('News is beside お知らせ in the row of 事務: the count, the months, the way to the screen, and nothing to manage for a member', async ({ page }) => {

@@ -254,7 +254,9 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     const day = today();
     const reads = store.readsOf(viewer.user.id);
     const rows = unreadRows(viewer, day);
-    const listed = (some: BulletinRow[]) => some.slice(0, BULLETIN_LIMITS.homeItems).map((row) => listItem(row, viewer, day, reads));
+    // Every 重要 is given (the home screen pins them all), and as many of the others as it has rows for.
+    const listed = (some: BulletinRow[]) =>
+      [...some.filter((row) => row.input.important), ...some.filter((row) => !row.input.important).slice(0, BULLETIN_LIMITS.homeItems)].map((row) => listItem(row, viewer, day, reads));
     // Those of other departments that an administrator may open are not told about on their home screen.
     const recent = store
       .list('current', day)

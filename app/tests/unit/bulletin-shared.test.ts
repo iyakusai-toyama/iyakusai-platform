@@ -13,24 +13,33 @@ import { boardHash, bulletinAudienceLabel, bulletinExcerpt, bulletinPeriodLabel,
 // place in the backup. Synthetic text only.
 
 describe('the rows of the home screen', () => {
-  const notice = (id: string, announcedAt: string, unread = false): BulletinListItem => ({
-    id, announcedAt, unread, title: id, excerpt: '', important: false, departments: [], startsOn: null, endsOn: null, phase: 'current', authorName: '合成 総務',
+  const notice = (id: string, announcedAt: string, unread = false, important = false): BulletinListItem => ({
+    id, announcedAt, unread, title: id, excerpt: '', important, departments: [], startsOn: null, endsOn: null, phase: 'current', authorName: '合成 総務',
   });
   const news = (id: string, at: string, unread = false) => ({ id, at, unread, area: '印刷' as const, kind: 'new' as const, title: id });
   const ids = (s: Partial<BulletinSummaryResponse>) => homeBoardRows({ unreadTotal: 0, items: [], recent: [], news: null, candidates: null, ...s }).map((r) => r.item.id);
 
-  it('are the notices not opened yet, then the newest of the rest and of News by day, five in all', () => {
+  it('are the notices not opened yet, then the newest of the rest and of News by day, three in all', () => {
     const recent = [notice('read-27', '2026-12-27T03:00:00.000Z'), notice('read-20', '2026-12-20T03:00:00.000Z')];
     // 12/27 11:00 in Japan is before 12/27 12:00 (03:00Z): the days are compared as times, not as text.
     const items = [news('news-28', '2026-12-28T02:00:00+09:00', true), news('news-27', '2026-12-27T11:00:00+09:00'), news('news-26', '2026-12-26T11:00:00+09:00')];
-    expect(ids({ items: [notice('new-old', '2026-12-01T00:00:00.000Z', true)], recent, news: { unread: 1, items } })).toEqual(['new-old', 'news-28', 'read-27', 'news-27', 'news-26']);
+    expect(ids({ items: [notice('new-old', '2026-12-01T00:00:00.000Z', true)], recent, news: { unread: 1, items } })).toEqual(['new-old', 'news-28', 'read-27']);
+    expect(ids({ recent, news: { unread: 1, items } })).toEqual(['news-28', 'read-27', 'news-27']);
     expect(ids({ recent, news: null })).toEqual(['read-27', 'read-20']);
     expect(ids({})).toEqual([]);
   });
 
-  it('are the notices alone while there are five to open', () => {
-    const items = [1, 2, 3, 4, 5].map((n) => notice(`n${n}`, '2026-12-01T00:00:00.000Z', true));
-    expect(ids({ unreadTotal: 7, items, news: { unread: 1, items: [news('news', '2026-12-28T02:00:00Z', true)] } })).toEqual(['n1', 'n2', 'n3', 'n4', 'n5']);
+  it('have every 重要 pinned over those three, opened or not, the newest first', () => {
+    const items = [notice('important-new', '2026-12-02T00:00:00.000Z', true, true), ...[1, 2, 3].map((n) => notice(`n${n}`, '2026-12-20T00:00:00.000Z', true))];
+    const recent = [notice('important-read', '2026-12-10T00:00:00.000Z', false, true), notice('important-old', '2026-11-20T00:00:00.000Z', false, true), notice('read', '2026-12-27T00:00:00.000Z')];
+    expect(ids({ unreadTotal: 4, items, recent })).toEqual(['important-read', 'important-new', 'important-old', 'n1', 'n2', 'n3']);
+    expect(ids({ recent, news: { unread: 0, items: [news('news', '2026-12-28T02:00:00Z')] } })).toEqual(['important-read', 'important-old', 'news', 'read']);
+    expect(ids({ recent: recent.slice(0, 1) })).toEqual(['important-read']);
+  });
+
+  it('are the notices alone while there are three to open', () => {
+    const items = [1, 2, 3].map((n) => notice(`n${n}`, '2026-12-01T00:00:00.000Z', true));
+    expect(ids({ unreadTotal: 7, items, news: { unread: 1, items: [news('news', '2026-12-28T02:00:00Z', true)] } })).toEqual(['n1', 'n2', 'n3']);
   });
 });
 

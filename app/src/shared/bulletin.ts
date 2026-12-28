@@ -27,8 +27,8 @@ export const BULLETIN_LIMITS = {
   departments: 12,
   department: 40,
   pageSizeMax: 50,
-  /** Rows of 掲示板の新着 on the home screen, the notices and News together. */
-  homeItems: 5,
+  /** Rows of 掲示板の新着 on the home screen under the pinned 重要, the other notices and News together. */
+  homeItems: 3,
   /** Letters of the body shown in a list row. */
   excerpt: 90,
 } as const;
@@ -196,9 +196,9 @@ export interface BulletinDetailResponse {
 /** GET /api/bulletin/summary: the home screen's part. */
 export interface BulletinSummaryResponse {
   unreadTotal: number;
-  /** The new notices, 重要 first, then the newest (at most BULLETIN_LIMITS.homeItems). */
+  /** The new notices: every 重要, then the newest of the others (at most BULLETIN_LIMITS.homeItems). */
   items: BulletinListItem[];
-  /** The notices on the board this person has read (or wrote), the newest first (at most BULLETIN_LIMITS.homeItems). */
+  /** The notices on the board this person has read (or wrote): every 重要, then the newest of the others (as many). */
   recent: BulletinListItem[];
   /** 事務 › News: how many are new for this person, and the newest items (2026-12-28); null where News is off. */
   news: NewsSummary | null;
@@ -209,15 +209,19 @@ export interface BulletinSummaryResponse {
 export type HomeBoardRow = { type: 'notice'; item: BulletinListItem } | { type: 'news'; item: NewsSummary['items'][number] };
 
 /**
- * The rows of 掲示板の新着 on the home screen (2026-12-28): the notices not opened yet, in the board's order, then the
- * newest of the other notices and of News by day, read or not, up to BULLETIN_LIMITS.homeItems in all.
+ * The rows of 掲示板の新着 on the home screen (2026-12-28): every 重要 on the board, pinned to the top whether it was
+ * opened or not, then BULLETIN_LIMITS.homeItems more: the other notices not opened yet, then the newest of the rest and
+ * of News by day, read or not.
  */
 export function homeBoardRows(summary: BulletinSummaryResponse): HomeBoardRow[] {
+  const notice = (item: BulletinListItem): HomeBoardRow => ({ type: 'notice', item });
+  const pinned = sortBulletinCurrent([...summary.items, ...summary.recent].filter((item) => item.important));
+  const others = (items: BulletinListItem[]) => items.filter((item) => !item.important);
   const dated = [
-    ...summary.recent.map((item) => ({ at: Date.parse(item.announcedAt), row: { type: 'notice', item } as HomeBoardRow })),
+    ...others(summary.recent).map((item) => ({ at: Date.parse(item.announcedAt), row: notice(item) })),
     ...(summary.news?.items ?? []).map((item) => ({ at: Date.parse(item.at), row: { type: 'news', item } as HomeBoardRow })),
   ].sort((a, b) => b.at - a.at);
-  return [...summary.items.map((item): HomeBoardRow => ({ type: 'notice', item })), ...dated.map((d) => d.row)].slice(0, BULLETIN_LIMITS.homeItems);
+  return [...pinned.map(notice), ...[...others(summary.items).map(notice), ...dated.map((d) => d.row)].slice(0, BULLETIN_LIMITS.homeItems)];
 }
 
 export interface BulletinMetaResponse {
