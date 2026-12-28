@@ -386,3 +386,52 @@ test.describe('on a phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
 });
+
+const FONT = '**/envelope/fonts/ZenKakuGothicNew-Regular.ttf';
+
+test('pressed while the letters are still coming, it goes on by itself, and coming back does not start them over', async ({ page }) => {
+  await start(page, FILLED);
+  let asked = 0;
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route(FONT, async (route) => {
+    asked += 1;
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/print/sample');
+  await expect(page.getByTestId('print-fill-preview')).toContainText('用紙と文字のデータを読み込み中… 0%');
+  await page.getByLabel('目的', { exact: true }).fill('機材の搬入');
+  await page.getByTestId('print-fill-back').click();
+  await page.getByRole('button', { name: '見本の申請書に入力して印刷' }).click();
+  await expect(page.getByLabel('目的', { exact: true })).toHaveValue('機材の搬入');
+  const save = page.getByTestId('print-fill-save');
+  await save.click();
+  await expect(save).toHaveText('準備中…');
+  await expect(page.getByTestId('print-fill-error')).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  come();
+  expect((await wordsOf(await (await download).path())).join(' ')).toContain('機材の搬入');
+  await expect(save).toHaveText('PDFを保存');
+  await expect(page.getByTestId('print-fill-preview').getByRole('img')).toBeVisible({ timeout: 30_000 });
+  expect(asked).toBe(1);
+});
+
+test('letters that do not come are said to have failed, and pressing again tries again', async ({ page }) => {
+  await page.clock.install();
+  await start(page, FILLED);
+  let stuck = true;
+  await page.route(FONT, (route) => (stuck ? undefined : route.continue()));
+  await page.goto('/#/print/sample');
+  const save = page.getByTestId('print-fill-save');
+  await save.click();
+  await expect(save).toHaveText('準備中…');
+  await page.clock.runFor(21_000);
+  await expect(page.getByRole('alert')).toContainText('用紙か文字のデータを読み込めませんでした。');
+  await expect(save).toHaveText('PDFを保存');
+  stuck = false;
+  const download = page.waitForEvent('download');
+  await save.click();
+  expect((await download).suggestedFilename()).toBe('見本の申請書_記入済み.pdf');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
