@@ -11,5 +11,13 @@
 .books-refund-for button { min-height: 44px; }
 .books-refund-for .hint { margin: 0; flex: 1 1 240px; }
 .books-transfer .books-transfer-out { flex-basis: 100%; }
+/* 返金待ち (2026-12-28): the day, the account and the bank's file under the list; the bar kept in view is one row. */
+.books-payback-how { display: grid; gap: 8px; margin: 16px 0 12px; padding: 12px; border-top: 1px solid var(--line); }
+.books-payback-how p { margin: 0; }
+.books-payback-how label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.books-payback-how input, .books-payback-how select, .books-payback-how button { min-height: 44px; }
+.pay-sum.books-payback-sum { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.books-payback-sum .status { flex: 1 1 100%; }
+.books-payback-sum .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 /* A claim's 返金先 with its button (代わりに登録) beside the line. */
 .claim-refund-fact { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }

@@ -1,4 +1,4 @@
-import { LEDGER_LIMITS } from '../../../shared/books-ledger.js';
+import { LEDGER_LIMITS, type Tx } from '../../../shared/books-ledger.js';
 import {
   STATEMENT_RECONCILE_STATES,
   type StatementReconcileDay,
@@ -106,6 +106,8 @@ function dayEnds(lines: readonly StatementLineRow[]): DayEnd[] {
 interface Item {
   date: string;
   yen: number;
+  /** Of the part `book`: the transaction. */
+  tx?: Tx;
 }
 
 /** The parts of a difference (StatementReconcileDay), each a list of items by day. */
@@ -136,7 +138,7 @@ function prepare(input: ReconcileInput): Prepared {
   const book = txList(ledger, { from, accountId })
     .map((t) => ({ t, flow: flowOn(t, accountId) }))
     .filter(({ t, flow }) => flow !== 0 && ledger.liveLinkOfTx(t.id) === null)
-    .map(({ t, flow }) => ({ date: t.date, yen: -flow }));
+    .map(({ t, flow }) => ({ date: t.date, yen: -flow, tx: t }));
   return { ends, items: { open: linesIn('open'), excluded: linesIn('excluded'), book } };
 }
 
@@ -164,15 +166,18 @@ const stateOf = (d: StatementReconcileDay): StatementReconcileState => (d.unexpl
 /** Whether a day compared differs (a difference, or a part none of the items accounts for). */
 export const differs = (d: StatementReconcileDay) => stateOf(d) !== 'ok';
 
-/** Every day of the account's statement against its book (残高照合's list). */
-export function reconcileAccount(input: ReconcileInput): Omit<StatementReconcileResponse, 'accountId'> {
+/**
+ * Every day of the account's statement against its book (残高照合's list). `titleOf`: the 科目 or the accounts of a
+ * transaction in words, for the list of those tied to no bank line.
+ */
+export function reconcileAccount(input: ReconcileInput, titleOf: (t: Tx) => string = () => ''): Omit<StatementReconcileResponse, 'accountId'> {
   const { ledger, accountId, lines, start } = input;
   const counts = Object.fromEntries(STATEMENT_RECONCILE_STATES.map((s) => [s, 0])) as Record<StatementReconcileState, number>;
   const p = prepare(input);
   const first = lines[0]?.date;
   const last = lines[lines.length - 1]?.date;
   const beforeBook = start === null ? p.ends.length : p.ends.filter((e) => e.date < start).length;
-  const none = { bookStart: start, from: null, to: null, runs: [], counts, beforeBook, last: null };
+  const none = { bookStart: start, from: null, to: null, runs: [], counts, beforeBook, last: null, bookOnly: [] };
   if (start === null || first === undefined || last === undefined || last < start) return none;
   const from = first > start ? first : start;
   const to = last;
@@ -232,7 +237,9 @@ export function reconcileAccount(input: ReconcileInput): Omit<StatementReconcile
     before = day.unexplainedYen;
     lastDay = day;
   }
-  return { bookStart: start, from, to, runs, counts, beforeBook, last: lastDay };
+  const upTo = lastDay?.date ?? null;
+  const bookOnly = p.items.book.flatMap((i) => (i.tx && upTo !== null && i.date <= upTo ? [{ id: i.tx.id, number: i.tx.number, date: i.date, flowYen: -i.yen, title: titleOf(i.tx), counterparty: i.tx.counterparty, memo: i.tx.memo }] : []));
+  return { bookStart: start, from, to, runs, counts, beforeBook, last: lastDay, bookOnly };
 }
 
 /** The statement against the book at the end of one day (月の締め: the month's last day). */

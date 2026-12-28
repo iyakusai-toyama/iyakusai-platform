@@ -85,6 +85,8 @@ export function AccountsSection({
     .filter((x): x is { b: LedgerReport['balances'][number]; s: StatementAccountView } => x.s !== undefined);
 
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The parts of the difference pressed on the bar: 残高照合 below shows them. */
+  const [askParts, setAskParts] = useState(0);
   const selectedEntry = banks.find((x) => x.s.accountId === chosen) ?? banks.find((x) => x.s.counts.open > 0) ?? banks[0] ?? null;
   const selected = selectedEntry?.s ?? null;
   const selectedBalance = selectedEntry?.b ?? null;
@@ -97,6 +99,10 @@ export function AccountsSection({
     panelRef.current?.scrollIntoView?.({ block: 'start' });
   }, [focus, selected]);
 
+  const openTx = (txId: string) => {
+    openLedgerWith({ txId });
+    onSection('ledger');
+  };
   const openCashbook = (accountId: string) => {
     openLedgerWith({ accountId });
     onSection('ledger-view');
@@ -193,9 +199,10 @@ export function AccountsSection({
                 </div>
               )}
               {parts.length > 0 && (
-                <span className="pay-badge partial" data-testid="money-accounts-diff-parts">
+                <button type="button" className="pay-badge partial" onClick={() => setAskParts((n) => n + 1)} data-testid="money-accounts-diff-parts">
                   {parts.join('・')}
-                </span>
+                  <span aria-hidden="true"> ›</span>
+                </button>
               )}
               <button type="button" className="link-button pay-link" onClick={() => openCashbook(selected.accountId)}>
                 この口座の出納帳 ›
@@ -215,6 +222,8 @@ export function AccountsSection({
               me={me}
               closedThrough={r?.closedThrough ?? null}
               onChanged={changed}
+              onTx={openTx}
+              askParts={askParts}
               onCashbook={(day) => {
                 openCashbookOf(selected.accountId, day ? { from: day, to: day } : undefined);
                 onSection('reports');

@@ -42,6 +42,12 @@
 .books-close-reopen { max-width: 520px; margin: 0; }
 .books-close-reopen .hint { font-weight: 400; }
 
+/* 月次の報告 (2026-12-28): the sheet first, the checks of the next close under it. */
+.books-close.is-report .books-close-done { margin: 0 0 24px; padding: 0 0 16px; border-top: 0; border-bottom: 1px solid var(--line); }
+.books-close.is-report .books-close-sheet { margin: 0; }
+.books-close-next { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; min-height: 44px; font-size: 14px; }
+.books-close h3 { scroll-margin-top: calc(var(--tabs-h, 53px) + 8px); }
+
 /* The sheet on screen. */
 .books-close-sheet { display: grid; gap: 12px; margin: 16px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); max-width: 960px; min-width: 0; }
 .books-close-sheet-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }

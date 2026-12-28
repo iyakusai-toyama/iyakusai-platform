@@ -322,6 +322,31 @@ describe('口座：明細から記帳 A-2a（候補と登録・照合）', () =>
     expect((await call(VIEWER, 'GET', `/api/books/ledger/statements/candidates?accountId=${bank}`)).json.lines.map((l: { lineId: string }) => l.lineId)).toEqual([printLine.id]);
   });
 
+  it('starts a line at 移動 when the latest one of its 摘要 was a move, with the same other account', async () => {
+    const { books, call, importInto, candidatesOf, fresh, ledger, bank, cash } = await demoApp();
+    const [first, second, back] = (await importInto(bank, [
+      ['2026/09/05', 'ATM ﾋｷﾀﾞｼ', '', '30,000', '770,000'],
+      ['2026/09/06', 'ATM ﾋｷﾀﾞｼ', '', '12,000', '758,000'],
+      ['2026/09/07', 'ATM ｱｽﾞｹｲﾚ', '5,000', '', '763,000'],
+    ])) as [StatementLineRow, StatementLineRow, StatementLineRow];
+    // Nothing registered yet: nothing to go by.
+    expect((await candidatesOf(bank, second.id)).draft.move).toBeNull();
+    const register = async (line: StatementLineRow, over: object) =>
+      (await call(EDITOR, 'POST', '/api/books/ledger/statements/register', { items: [{ lineId: line.id, expectedVersion: fresh(line).version, counterparty: '', memo: '小口現金', department: '', ...over }] })).json.registered[0].txId as string;
+    const moved = ledger.tx(await register(first, { otherAccountId: cash }))!;
+    const c = await candidatesOf(bank, second.id);
+    expect(c.draft).toMatchObject({ kind: 'expense', categoryId: null, move: { otherAccountId: cash, fromNumber: moved.number, fromDate: '2026-09-05' } });
+    expect(c.candidates.some((x: { kind: string }) => x.kind === 'precedent')).toBe(false);
+    // Another 摘要: not this one's.
+    expect((await candidatesOf(bank, back.id)).draft.move).toBeNull();
+    // Taken back: no longer a line registered before.
+    expect((await call(EDITOR, 'POST', '/api/books/ledger/statements/unlink', { lineId: first.id, expectedVersion: fresh(first).version, reason: '合成の試験' })).status).toBe(200);
+    expect((await candidatesOf(bank, second.id)).draft.move).toBeNull();
+    // Registered as a 支出 instead: the 前例 gives its 科目, and no move.
+    await register(first, { categoryId: idOf(books, '消耗品費') });
+    expect((await candidatesOf(bank, second.id)).draft).toMatchObject({ categoryId: idOf(books, '消耗品費'), move: null });
+  });
+
   it('keeps the tie when the withdrawal of its transaction is refused (a closed period): all or nothing', async () => {
     const { call, importInto, lineView, fresh, books, ledger, bank } = await demoApp();
     const [line] = (await importInto(bank, [['2026/09/11', 'ﾃｽｳﾘｮｳ', '', '440', '799,560']])) as [StatementLineRow];

@@ -63,7 +63,7 @@ const kb = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).t
  * The receipts of a claim or a journal: each opens in a new tab; who may change them adds a photo or a PDF (on a phone
  * the picker offers the camera) and takes one off. Nothing is deleted: a receipt taken off stays in the history.
  */
-export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receipts: ReceiptView[]; uploadUrl: string; canChange: boolean; onChanged: () => void }) {
+export function Receipts({ receipts, uploadUrl, canChange, onChanged, title = '領収書' }: { receipts: ReceiptView[]; uploadUrl: string; canChange: boolean; onChanged: () => void; /** A transaction's: bills go on it too. */ title?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -105,8 +105,8 @@ export function Receipts({ receipts, uploadUrl, canChange, onChanged }: { receip
   };
 
   return (
-    <section className="pay-section" aria-label="領収書">
-      <h3>領収書</h3>
+    <section className="pay-section" aria-label={title}>
+      <h3>{title}</h3>
       {receipts.length === 0 ? (
         <p className="hint">{canChange ? 'まだ付いていません。' : '付いていません。'}</p>
       ) : (
@@ -170,7 +170,7 @@ export function ReceiptPicker({ files, onFiles, max, hint, testId }: { files: Fi
   const full = files.length >= max;
   return (
     <fieldset className="books-picker">
-      <legend>領収書（写真か PDF）</legend>
+      <legend>領収書・請求書（写真か PDF）</legend>
       {files.length > 0 && (
         <ul className="books-receipts">
           {files.map((f, i) => (

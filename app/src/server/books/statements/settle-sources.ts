@@ -186,6 +186,10 @@ export function itemCandidates(s: SettleSources, line: StatementLineRow): Statem
  * The invoices a line of money in can be the payment of. None when 入金確認's deposit of the same bank line is set aside
  * there (照合の対象外: its decision stands).
  */
+/** Whether an invoice still owing more than the line can be chosen for it by hand (the opened line's 請求を選んで結び付ける). */
+export const canPickInvoice = (s: SettleSources, line: StatementLineRow): boolean =>
+  line.direction === 'in' && invoiceBlock(s, line) === null && s.invoices.some((i) => i.remainingYen > line.amountYen && stateOf(i.row) !== 'void');
+
 export function invoiceCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
   if (line.direction !== 'in' || invoiceBlock(s, line)) return [];
   const deposit = s.depositsByKey.get(line.lineKey) ?? apartDeposit(s, line);

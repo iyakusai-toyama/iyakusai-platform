@@ -202,7 +202,7 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
   );
 }
 
-export function MonthCloseSheetView({ month, onClose }: { month: string; onClose: () => void }) {
+export function MonthCloseSheetView({ month, onClose }: { month: string; /** Without it the sheet stays (月次の報告). */ onClose?: () => void }) {
   const load = useCallback((signal: AbortSignal) => api<MonthCloseSheet>('GET', `/api/books/ledger/month-close/sheet?month=${encodeURIComponent(month)}`, undefined, signal), [month]);
   const loader = useLoader(load);
   const s = loader.data;
@@ -212,9 +212,11 @@ export function MonthCloseSheetView({ month, onClose }: { month: string; onClose
         <button type="button" className="secondary" onClick={() => window.print()} disabled={!s} data-testid="books-close-sheet-print">
           印刷する
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
-          閉じる
-        </button>
+        {onClose && (
+          <button type="button" className="secondary" onClick={onClose}>
+            閉じる
+          </button>
+        )}
         <span className="hint">印刷の画面で「PDF に保存」を選ぶと PDF になります。</span>
       </div>
       <LoadStatus loader={loader} what="月の報告" />

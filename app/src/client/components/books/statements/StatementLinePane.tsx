@@ -35,6 +35,9 @@ import { candidateText, dayInJapan, excludeLines, invoiceBookedWords, lineWords,
 // for the registration.
 // 移動 (2026-12-20, 記帳テストの再試験): the side of a move the line is not on starts at the cash account when there is one
 // (ATM の預け入れ: 現金 → this account, 引き出し: this account → 現金); before, it was left to be chosen either way.
+// 続けて登録 (2026-12-28, 練習場の試し): after one ATM line the next started again at 支出, and was nearly registered so. A line
+// whose 摘要 was registered as a move before starts at 移動 with the same account (draft.move), and the button, always in
+// view at the foot, says the 区分 it registers (「移動」で登録).
 
 export interface PaneOutcome {
   text: string;
@@ -75,7 +78,9 @@ export function StatementLinePane({
   const [depositCategory, setDepositCategory] = useState('');
   const [makeRule, setMakeRule] = useState(false);
   const hasMatchCand = Boolean(cands?.candidates.some((c) => c.source === 'match' || c.source === 'notice'));
-  const [paneTab, setPaneTab] = useState<'match' | 'new' | 'other'>(() => (hasMatchCand || line.direction === 'in' ? 'match' : 'new'));
+  const move = cands?.draft.move ?? null;
+  // ① while something can be tied there: a candidate, or an invoice to choose (money in that no candidate is of).
+  const [paneTab, setPaneTab] = useState<'match' | 'new' | 'other'>(() => (hasMatchCand || (cands?.pickInvoice === true && !move) ? 'match' : 'new'));
   const [openInvoices, setOpenInvoices] = useState<StatementOpenInvoice[]>([]);
   const [pickedInvId, setPickedInvId] = useState('');
   const [invMode, setInvMode] = useState<'short' | 'partial'>('short');
@@ -149,7 +154,8 @@ export function StatementLinePane({
 
   const amount = `${line.direction === 'in' ? '入金' : '出金'} ${yen(line.amountYen)}`;
   // A move's other side: money in came from the cash (移す元), money out went to it (移す先). Only a move reads it.
-  const moveOther = cashAccountId && cashAccountId !== line.accountId ? (line.direction === 'in' ? { accountId: cashAccountId } : { toAccountId: cashAccountId }) : {};
+  const otherId = move?.otherAccountId ?? cashAccountId;
+  const moveOther = { ...(move ? { kind: 'move' as const } : {}), ...(otherId && otherId !== line.accountId ? (line.direction === 'in' ? { accountId: otherId } : { toAccountId: otherId }) : {}) };
   return (
     <section className="ledger-tx-pane stmt-pane" aria-labelledby="stmt-pane-head" data-testid="stmt-pane">
       <button type="button" className="back-link" onClick={onClose}>
@@ -510,7 +516,8 @@ export function StatementLinePane({
                 accounts={accounts}
                 editing={null}
                 heading="明細の行から登録"
-                submitLabel="登録する"
+                submitLabel={(kind) => `「${kind === 'move' ? '移動' : kind === 'income' ? '収入' : '支出'}」で登録`}
+                kindNote={move ? `前回の同じ摘要の行（${move.fromDate}・${move.fromNumber}）が「移動」だったので、「移動」から始めています。` : undefined}
                 filebox={fileboxOn}
                 line={{ date: line.date, amountYen: line.amountYen, accountId: line.accountId, direction: line.direction }}
                 initial={cands ? { categoryId: cands.draft.categoryId, counterparty: cands.draft.counterparty, memo: cands.draft.memo, department: cands.draft.department, ...moveOther } : { memo: line.description, ...moveOther }}

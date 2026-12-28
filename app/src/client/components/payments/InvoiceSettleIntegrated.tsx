@@ -164,7 +164,7 @@ export function InvoiceSettleIntegrated({
 
   return (
     <section className="pay-section" aria-labelledby="inv-integrated-head" data-testid="invoice-integrated-settle">
-      <h3 id="inv-integrated-head">銀行の入金との結び付け・現金受領（確定と同時に帳簿へ記帳）</h3>
+      <h3 id="inv-integrated-head">{statementsOn ? '入金の確定：銀行の入金か、現金での受け取りか' : '入金の確定'}（確定と同時に帳簿へ記帳）</h3>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -173,7 +173,7 @@ export function InvoiceSettleIntegrated({
 
       {statementsOn && (
         <form className="pay-form books-v2-surface" onSubmit={(e) => void submitBank(e)} data-testid="invoice-bank-match-form">
-          <h4 style={{ margin: '0 0 8px' }}>① 取り込み済みの銀行入金と結び付ける</h4>
+          <h4 style={{ margin: '0 0 8px' }}>銀行に入金があったとき：取り込み済みの銀行入金と結び付ける</h4>
           {deposits.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
               未処理の銀行入金はありません。「銀行明細」で明細を取り込むとここに表示されます。
@@ -272,7 +272,7 @@ export function InvoiceSettleIntegrated({
 
       <div className="books-v2-surface" data-testid="invoice-cash-receive-box">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <h4 style={{ margin: 0 }}>② 現金で直接受領（手渡し等）</h4>
+          <h4 style={{ margin: 0 }}>現金で受け取ったとき（手渡しなど）</h4>
           <button type="button" className="secondary" onClick={() => setCashOpen((v) => !v)} data-testid="invoice-cash-toggle">
             {cashOpen ? '閉じる' : '現金受領を入力'}
           </button>

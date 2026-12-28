@@ -7,6 +7,7 @@ import type { BooksSection } from '../BooksView';
 import { openSettingsAt } from '../settingsHandoff';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { CashbookPane } from './CashbookPane';
+import { openLedgerWith } from './ledgerHandoff';
 import { FinancialReportPane } from './FinancialReportPane';
 import { GeneralLedgerPane } from './GeneralLedgerPane';
 import { JournalPane } from './JournalPane';
@@ -169,7 +170,16 @@ export function LedgerReportSection({
           {doc === 'sheet' && <ReportBalanceSheet key={year} year={year} />}
           {doc === 'journal' && <JournalPane key={year} year={year} />}
           {doc === 'general' && <GeneralLedgerPane key={year} year={year} />}
-          {doc === 'cashbook' && <CashbookPane key={year} year={year} />}
+          {doc === 'cashbook' && (
+            <CashbookPane
+              key={year}
+              year={year}
+              onTx={(txId) => {
+                openLedgerWith({ txId });
+                onSection('ledger-view');
+              }}
+            />
+          )}
         </div>
       )}
     </div>

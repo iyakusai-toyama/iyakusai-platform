@@ -272,10 +272,15 @@ describe('残高照合 (A-4a)', () => {
     );
     for (const l of d.statements.linesOf(d.bank)) await d.register(l, '支払手数料');
     expect((await d.reconcile()).counts).toEqual({ ok: 5, explained: 0, unexplained: 0, unknown: 0 });
+    expect((await d.reconcile()).bookOnly).toEqual([]);
     // A transaction by hand on a day the bank has no line (not in the bank): the difference starts that day, as a
     // transaction of the book tied to no bank line.
-    await d.handTx('reconcile-c4-hand-0001', 'expense', '2026-08-12', 3_300, '消耗品費');
+    const id = await d.handTx('reconcile-c4-hand-0001', 'expense', '2026-08-12', 3_300, '消耗品費');
+    // After the statement's last day: nothing the last day compares, so not listed.
+    await d.handTx('reconcile-c4-hand-0002', 'expense', '2026-08-15', 100, '消耗品費');
     const r = await d.reconcile();
+    // Named, so that one entered twice can be opened (2026-12-28).
+    expect(r.bookOnly).toEqual([{ id, number: d.ledger.tx(id)!.number, date: '2026-08-12', flowYen: -3_300, title: '消耗品費', counterparty: '合成商店', memo: '手入力' }]);
     expect(r.runs.map((x) => [x.from, x.to, x.state])).toEqual([
       ['2026-08-10', '2026-08-11', 'ok'],
       ['2026-08-12', '2026-08-14', 'explained'],

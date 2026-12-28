@@ -4,8 +4,8 @@ import { MonthCloseBlock } from './MonthCloseBlock';
 import { BooksPageHeader } from './ui/BooksPageHeader';
 
 const REPORT_HELP = [
-  'どの月まで締めたかと、締めるまでに残っている項目を見られます。締めと解除は会計課が「月次締め」でします。',
-  '締めた月は「役員会に出す 1 枚」をそのまま印刷できます。',
+  '締めた月の「役員会に出す 1 枚」が開きます。月を選ぶと、その月の 1 枚に変わります。そのまま印刷できます。',
+  'その下に、次に締める月の進み具合（締めるまでに残っている項目）があります。締めと解除は会計課が「月次締め」でします。',
 ];
 
 const HELP = [
@@ -34,11 +34,11 @@ export function MonthCloseSection({
   return (
     <div className="pay-view" data-testid={readOnly ? 'books-month-report-page' : 'books-month-close-page'}>
       {readOnly ? (
-        <BooksPageHeader title="月次の報告" purpose="どの月まで締めたかと、締めた月の役員会に出す 1 枚を見ます" help={REPORT_HELP} />
+        <BooksPageHeader title="月次の報告" purpose="締めた月の役員会に出す 1 枚と、次の締めの進み具合を見ます" help={REPORT_HELP} />
       ) : (
         <BooksPageHeader title="月次締め" purpose="毎月の残高と未処理を確認して月を締め、役員会資料を出します" help={HELP} />
       )}
-      <MonthCloseBlock me={readOnly ? { ...me, canEdit: false } : me} sections={sections} onSection={onSection} onChanged={onChanged} />
+      <MonthCloseBlock me={readOnly ? { ...me, canEdit: false } : me} sections={sections} onSection={onSection} onChanged={onChanged} report={readOnly} />
     </div>
   );
 }

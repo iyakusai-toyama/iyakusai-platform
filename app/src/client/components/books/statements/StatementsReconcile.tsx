@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { yen } from '../../../../shared/books';
 import { differenceText, diffWords, reconcileParts, signedYen, STATEMENT_RECONCILE_STATE_LABELS, type StatementReconcileResponse, type StatementReconcileRun, type StatementReconcileState } from '../../../../shared/books-statements';
-import { md, missingWords, reconcileLead, type NotInBooks } from './reconcileWords';
+import { md, missingWords, reconcileLead, type NotInBooks, type OnlyInBooks } from './reconcileWords';
 
 // 残高照合 (A-4a, 2026-12-12; 要件 v5 C): at the top of a bank account's statement, one line saying whether the
 // statement's balance and the book's agree day by day, and, opened, the days that differ — consecutive days of the same
@@ -13,6 +13,8 @@ import { md, missingWords, reconcileLead, type NotInBooks } from './reconcileWor
 // The difference is said with the books as the subject (diffWords, 2026-12-20), as on 口座's bar.
 // Its words took 214px above the lines, and the first line was under the end of a laptop's window (2026-12-26): one line
 // says the state and what to do (reconcileWords.ts), the rest opens with 説明を見る.
+// 明細と結び付いていない帳簿の取引 are listed, each opened in 帳簿 by its number (2026-12-28, 練習場の試し): one entered
+// twice was only counted (「1 件」), and nothing on the way led to it. The parts on the bar above open the list too (`ask`).
 
 const BADGE: Record<StatementReconcileState, string> = { ok: 'paid', explained: 'partial', unexplained: 'short', unknown: '' };
 const REASONS = { no_balance: '明細に残高が無い日', order: 'その日の行の並びが残高とつながらない日' } as const;
@@ -30,6 +32,9 @@ export function StatementsReconcile({
   notInBooks,
   showingNotInBooks = false,
   onShowNotInBooks,
+  waiting,
+  onTx,
+  ask = 0,
 }: {
   data: StatementReconcileResponse;
   day: string | null;
@@ -38,9 +43,27 @@ export function StatementsReconcile({
   notInBooks?: NotInBooks | null;
   showingNotInBooks?: boolean;
   onShowNotInBooks?: () => void;
+  /** The transactions a 未処理 line has as its candidate (reconcileWords.ts txsWaiting): said so in the list. */
+  waiting?: ReadonlySet<string>;
+  /** Opens a transaction in 帳簿. */
+  onTx?: (txId: string) => void;
+  /** Grows each time the parts of the difference are pressed on the bar above: they are shown here. */
+  ask?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
+  const [showTxs, setShowTxs] = useState(false);
+  const ref = useRef<HTMLElement>(null);
+  const [asked, setAsked] = useState(ask);
+  if (ask !== asked) {
+    setAsked(ask);
+    if (data.bookOnly.length > 0) setShowTxs(true);
+    else setFull(true);
+  }
+  const first = useRef(ask);
+  useEffect(() => {
+    if (ask !== first.current) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [ask]);
   const rows = reconcileRows(data);
   const c = data.counts;
   const compared = c.ok + c.explained + c.unexplained;
@@ -49,7 +72,11 @@ export function StatementsReconcile({
   // The last day's difference in the card's words, unless the lines the books lack say it already (missingWords).
   const lastWords = last && last.diffYen !== 0 && !(missing && last.diffYen === missing.inYen - missing.outYen) ? `${md(last.date)} は${diffWords(last.diffYen)}。` : '';
 
-  const lead = reconcileLead(data, missing);
+  const only = data.bookOnly.filter((t) => !waiting?.has(t.id));
+  const onlyInBooks: OnlyInBooks = { count: only.length, yen: only.reduce((s, t) => s - t.flowYen, 0) };
+  // Those to look at first, then those a 未処理 line waits to be tied to.
+  const txs = [...only, ...data.bookOnly.filter((t) => waiting?.has(t.id))];
+  const lead = reconcileLead(data, missing, onlyInBooks);
   if (!lead) return null;
   // What 説明を見る opens: how many days were compared, the parts of the difference, and the next step in full.
   let more: { text: string; next?: string } | null = null;
@@ -60,17 +87,19 @@ export function StatementsReconcile({
     };
   else if (c.explained > 0)
     more = {
-      text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。${lastWords}どれも、未処理・帳簿に入れない明細と、明細と結び付いていない帳簿の取引で説明がつきます（内訳は一覧で見られます）。`,
+      text: `照らした ${compared} 日のうち ${c.explained} 日に差があります。${lastWords}差は、未処理の明細・帳簿に入れない明細・明細と結び付いていない帳簿の取引のぶんです（内訳は一覧で見られます）。`,
       next: missing
         ? '「その行だけを表示」で行を出し、帳簿の記録と結び付けるか登録してください。帳簿に入れないお金（利息の端数など）なら「帳簿に入れない」にします。'
-        : last && last.open > 0
-          ? '下の「未処理」の行を片付けると（帳簿の記録と結び付ける・登録する）、この差は小さくなります。'
-          : undefined,
+        : last && last.diffYen !== 0 && only.length > 0
+          ? '明細と結び付いていない取引を開き、二重に記帳していたら片方を取り消します。日付・金額・口座が違っていたら直します。銀行にあとから出る取引なら、その明細を取り込んで結び付けると差はなくなります。'
+          : last && last.open > 0
+            ? '下の「未処理」の行を片付けると（帳簿の記録と結び付ける・登録する）、この差は小さくなります。'
+            : undefined,
     };
   const notes = [c.unknown > 0 ? `比べられない日が ${c.unknown} 日あります（明細に残高が無い、またはその日の行の並びが残高とつながらない）。` : '', data.beforeBook > 0 && data.from ? `帳簿の始まりより前の明細 ${data.beforeBook} 日は照らしていません。` : ''].filter(Boolean);
 
   return (
-    <section className="stmt-rec" aria-labelledby="stmt-rec-head" data-testid="stmt-rec">
+    <section className="stmt-rec" aria-labelledby="stmt-rec-head" data-testid="stmt-rec" ref={ref}>
       <div className="stmt-rec-head">
         <div>
           <h4 id="stmt-rec-head">銀行と帳簿の残高の比較</h4>
@@ -91,12 +120,44 @@ export function StatementsReconcile({
             {showingNotInBooks ? 'すべての行を表示' : `その ${missing.count} 行だけを表示`}
           </button>
         )}
+        {(showTxs || (last !== null && last.diffYen !== 0 && only.length > 0)) && txs.length > 0 && (
+          <button type="button" className="secondary" aria-expanded={showTxs} aria-controls="stmt-rec-txs" onClick={() => setShowTxs((s) => !s)} data-testid="stmt-rec-txs-toggle">
+            {showTxs ? '取引の一覧を閉じる' : `結び付いていない取引を表示（${only.length > 0 ? only.length : txs.length} 件）`}
+          </button>
+        )}
         {(more || notes.length > 0) && (
           <button type="button" className="link-button" aria-expanded={full} aria-controls="stmt-rec-more" onClick={() => setFull((f) => !f)} data-testid="stmt-rec-more-toggle">
             {full ? '説明を閉じる' : '説明を見る'}
           </button>
         )}
       </div>
+      {showTxs && txs.length > 0 && (
+        <div className="stmt-rec-more" id="stmt-rec-txs" data-testid="stmt-rec-txs">
+          <p>
+            <strong>{`明細と結び付いていない帳簿の取引（${txs.length} 件）`}</strong>
+            {onTx && '：番号を押すと、帳簿でその取引を開きます。'}
+          </p>
+          <ul className="stmt-rec-txlist">
+            {txs.map((t) => (
+              <li key={t.id} data-testid="stmt-rec-tx">
+                <span className="stmt-rec-txdate">{t.date}</span>
+                {onTx ? (
+                  <button type="button" className="ledger-tx-rowbtn" onClick={() => onTx(t.id)} aria-label={`${t.number} を帳簿で開く`} data-testid="stmt-rec-tx-open">
+                    {t.number}
+                  </button>
+                ) : (
+                  <span>{t.number}</span>
+                )}
+                <span className="num">{`${t.flowYen > 0 ? '入金' : '出金'} ${yen(Math.abs(t.flowYen))}`}</span>
+                <span className="stmt-rec-txwhat">
+                  {[t.title, t.counterparty, t.memo].filter(Boolean).join('・')}
+                  {waiting?.has(t.id) && <span className="hint stmt-rec-note">下の「未処理」の行の候補です。結び付けると、この一覧から消えます。</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {full && (more || notes.length > 0) && (
         <div className="stmt-rec-more" id="stmt-rec-more" data-testid="stmt-rec-more">
           {more && <p>{more.text}</p>}
