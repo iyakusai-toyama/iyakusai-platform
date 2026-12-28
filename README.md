@@ -29,7 +29,7 @@ npm run build
 npm start
 ```
 
-<http://127.0.0.1:5178/> を開き、デモ用のペルソナを選びます。タスクと物品貸出も合成データで試す方法、Bot と収集の試験の回し方は [docs/getting-started.md](docs/getting-started.md) にあります。
+<http://127.0.0.1:5178/> を開き、入口の画面で「すべての機能を見る」か、機能・見る人を選びます。タスクと物品貸出も合成データで試す方法、Bot と収集の試験の回し方は [docs/getting-started.md](docs/getting-started.md) にあります。
 
 ## 文書
 

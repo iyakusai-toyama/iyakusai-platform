@@ -352,7 +352,7 @@ function AccountSection({ session, user, tasks, onChanged }: { session: SessionR
           パスワードは、ログアウトして「初回登録・パスワード再設定」から再設定してください。再設定すると、ほかの端末もすべてログアウトします。
         </p>
       ) : session.demoAuthentication ? (
-        <p className="hint">デモ用モック認証です。ペルソナは画面上部で切り替えます。</p>
+        <p className="hint">デモです。見る人は、画面の上の「見る人を切り替える」で変更します。</p>
       ) : (
         <p className="hint">利用者はリバースプロキシの認証で識別しています。</p>
       )}

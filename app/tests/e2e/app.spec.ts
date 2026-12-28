@@ -345,7 +345,7 @@ test('sample reset and fault simulation are offered only to the demo administrat
   await expect(page.getByText('障害シミュレーションを解除しました。')).toBeVisible();
   await page.getByRole('button', { name: 'サンプルをリセット' }).click();
   await page.getByRole('button', { name: 'リセットする' }).click();
-  await expect(page.getByText('合成サンプルを初期化しました。')).toBeVisible();
+  await expect(page.getByText('見本のデータを初期状態に戻しました。')).toBeVisible();
 
   await loginAs(page, 'u-editor-a');
   await expect(rowMarks(page, '見積もりの依頼')).toContainText('未対応');

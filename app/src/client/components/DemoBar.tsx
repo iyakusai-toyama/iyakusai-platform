@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { FaultState, SessionUser } from '../../shared/api';
 import { api, toFailure } from '../api';
+import { isPagesDemo } from '../demoEntrance';
 
 /**
- * Always-visible demo banner: mock authentication label and persona switch.
+ * Always-visible demo banner (choosing a person is not a login, and the data is made up) and the switch to another person.
+ * The published pages say the same in the line that build.mjs puts above the header, so the banner is left out there.
  * Sample reset and fault simulation affect every persona, so only the demo administrator gets them.
  */
 export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChanged: () => void }) {
@@ -44,9 +46,11 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
 
   return (
     <header className="demo-bar">
-      <div className="demo-banner" role="note" data-testid="demo-auth-banner">
-        <strong>デモ用モック認証</strong>：ペルソナの切り替えは本番の認証ではありません。表示されるメール・人物・アドレスはすべて合成データです。
-      </div>
+      {!isPagesDemo() && (
+        <div className="demo-banner" role="note" data-testid="demo-auth-banner">
+          <strong>デモ</strong>：人・団体・メール・金額はすべて架空の見本です。人を選ぶだけで入れる、本番とは別のログインです。
+        </div>
+      )}
       {user && (
         <div className="demo-controls">
           <span className="current-user" data-testid="current-user">
@@ -58,10 +62,10 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
             onClick={() => void run(async () => {
               await api('DELETE', '/api/session');
               onChanged();
-              return 'ペルソナ選択に戻りました。';
+              return 'デモの最初の画面に戻りました。';
             })}
           >
-            ペルソナを切り替える
+            見る人を切り替える
           </button>
           {!user.canManageAccess && (
             <span className="hint" data-testid="demo-controls-policy">
@@ -70,7 +74,7 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
           )}
           {user.canManageAccess && (confirmReset ? (
             <span className="confirm">
-              合成サンプルを初期状態に戻しますか？（全ペルソナの変更が消えます）
+              見本のデータを初期状態に戻しますか？（全員の変更が消えます）
               <button
                 type="button"
                 className="danger"
@@ -79,7 +83,7 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
                   await api('POST', '/api/demo/reset');
                   setConfirmReset(false);
                   onChanged();
-                  return '合成サンプルを初期化しました。';
+                  return '見本のデータを初期状態に戻しました。';
                 })}
               >
                 リセットする
@@ -96,7 +100,7 @@ export function DemoBar({ user, onChanged }: { user: SessionUser | null; onChang
           {user.canManageAccess && (
             <details className="fault-panel">
               <summary>障害シミュレーション（デモ）</summary>
-              <p className="hint">失敗・遅延・キャンセル・再試行の動作確認用です。設定は全ペルソナの次の要求に適用されます（ペルソナ選択とこの操作自体を除く）。</p>
+              <p className="hint">失敗・遅延・キャンセル・再試行の動作確認用です。設定は、デモの全員の次の要求に適用されます（見る人の選択とこの操作自体を除く）。</p>
               <label>
                 失敗させる件数
                 <input

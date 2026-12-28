@@ -12,6 +12,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { GlobalNav, Masthead, OfficeNav, type NavEntry, type NavKey, type NavTarget, type OfficeKey } from './components/AppShell';
 import { buildNav, OFFICE_LAYOUT } from './navLayout';
 import { DemoBar } from './components/DemoBar';
+import { DemoEntrance } from './components/DemoEntrance';
 import { DiscordBar } from './components/DiscordBar';
 import { DiscordLogin } from './components/DiscordLogin';
 import { HeldUndo } from './components/HeldForms';
@@ -25,7 +26,6 @@ import { ComposeDockRoot, useComposeDock } from './components/ComposeDock';
 import { MailDraftList } from './components/MailDraftList';
 import { ConfirmGate } from './components/ConfirmGate';
 import { MailReauth } from './components/MailReauth';
-import { Login } from './components/Login';
 import { ProxyBar } from './components/ProxyBar';
 import { SessionUnavailableBar } from './components/SessionUnavailableBar';
 import { parseSettingsSection, type SettingsSection } from './components/settingsSections';
@@ -764,7 +764,14 @@ function AppScreens() {
         ) : accountSession ? (
           <AccountLogin session={accountSession} onLoggedIn={bump} />
         ) : (
-          <Login onLoggedIn={() => { navigate(EMPTY_ROUTE); bump(); }} />
+          <DemoEntrance
+            onEntered={(href) => {
+              // The rental screens are pages of their own.
+              if (!href.startsWith('#')) return window.location.assign(href);
+              navigate(parseHash(href));
+              bump();
+            }}
+          />
         )}
       </div>
     );
