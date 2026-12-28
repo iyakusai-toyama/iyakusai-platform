@@ -426,10 +426,35 @@ html { scroll-padding-top: calc(var(--tabs-h) + 11px); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .login { max-width: 720px; margin: 24px auto; background: var(--surface); padding: 16px 24px; border: 1px solid var(--border); border-radius: 8px; }
-.persona-list { list-style: none; padding: 0; display: grid; gap: 8px; }
-.persona-list button { width: 100%; text-align: left; display: flex; justify-content: space-between; background: var(--surface); color: var(--fg); border-color: var(--border); padding: 10px; }
-.persona-list button:hover { border-color: var(--accent); }
-.persona-name { font-weight: 600; }
+/* The demo's first screen (2026-12-28, DemoEntrance.tsx): what the app is and the way in, then its features with the
+   other people beside them, so that a PC shows all of it at once. */
+.demo-entrance { width: min(1120px, 100% - 24px); margin: 24px auto; padding: 24px 32px 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 28px 40px; align-items: start; }
+.demo-intro, .demo-entrance > section:last-child:nth-child(2) { grid-column: 1 / -1; }
+.demo-entrance h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.4; }
+.demo-entrance h2 { margin: 0 0 4px; font-size: 18px; }
+.demo-intro p { margin: 0; }
+.demo-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; }
+.demo-start button { min-height: 48px; padding: 10px 28px; font-size: 16px; }
+.demo-features, .demo-people { list-style: none; margin: 8px 0 0; padding: 0; }
+.demo-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.demo-features li, .demo-people li { border-top: 1px solid var(--line-soft); }
+.demo-entrance li button { width: 100%; height: 100%; min-height: 56px; padding: 8px; justify-content: flex-start; text-align: left; font-weight: 400; background: transparent; color: var(--ink); border-color: transparent; }
+.demo-entrance li button:hover:not(:disabled) { background: var(--hover-strong); border-color: transparent; }
+.demo-entrance li strong { color: var(--blue); font-size: 16px; }
+.demo-features button { gap: 12px; }
+.demo-features .nav-icon { flex: none; width: 26px; height: 26px; color: var(--blue); }
+.demo-features strong { display: block; }
+.demo-about { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.demo-people button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-content: center; align-items: baseline; }
+.demo-people .demo-about { grid-column: 1 / -1; grid-row: 2; }
+.demo-name { color: var(--muted); font-size: 14px; }
+@media (max-width: 960px) { .demo-entrance { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .demo-entrance { margin: 12px auto; padding: 16px; }
+  .demo-entrance h1 { font-size: 22px; }
+  .demo-start button { width: 100%; }
+  .demo-features { grid-template-columns: minmax(0, 1fr); }
+}
 .persona-role { color: var(--muted); font-size: 14px; display: block; }
 .center { padding: 24px; }
 

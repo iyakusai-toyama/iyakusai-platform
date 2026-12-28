@@ -49,7 +49,7 @@ if (!/<script type="module"/.test(html) || !/<body[^>]*>/.test(html)) throw new 
 html = html.replace(/<script type="module"/, '<script src="./demo-boot.js"></script>\n    <script type="module"');
 const note = [
   '<div class="pages-demo-note" role="note" style="padding:6px 16px;background:#fff4d6;color:#3d2e00;border-bottom:1px solid #e6cf8f;font:13px/1.6 system-ui,sans-serif">',
-  `公開デモ：${today}時点の合成データを表示しています。保存・送信・ダウンロードはできません。`,
+  `<strong>公開デモ</strong>：人・団体・メール・金額はすべて架空の見本です（${today}時点）。保存・送信・ダウンロードはできません。`,
   '</div>',
 ].join('');
 html = html.replace(/<body([^>]*)>/, (m) => `${m}\n    ${note}`);

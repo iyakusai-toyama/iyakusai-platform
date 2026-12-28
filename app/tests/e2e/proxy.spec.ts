@@ -9,7 +9,7 @@ const as = (identity: string | null): { extraHTTPHeaders: Record<string, string>
 async function expectNoDemoControls(page: import('@playwright/test').Page) {
   await expect(page.getByTestId('demo-auth-banner')).toHaveCount(0);
   await expect(page.locator('button[data-persona]')).toHaveCount(0);
-  for (const name of ['ペルソナを切り替える', 'サンプルをリセット', 'リセットする']) {
+  for (const name of ['見る人を切り替える', 'サンプルをリセット', 'リセットする']) {
     await expect(page.getByRole('button', { name })).toHaveCount(0);
   }
   await expect(page.getByText('障害シミュレーション')).toHaveCount(0);
@@ -84,7 +84,7 @@ test.describe('session mode not confirmed', () => {
       await expect(banner).toContainText('送信もできません');
       await expect(page.getByRole('alert')).toContainText('セッションを読み込めませんでした');
       await expect(page.getByTestId('proxy-auth-banner')).toHaveCount(0);
-      await expect(page.getByText('モック認証')).toHaveCount(0);
+      await expect(page.getByTestId('demo-auth-banner')).toHaveCount(0);
       await expect(page.getByTestId('current-user')).toHaveCount(0);
       await expect(page.getByRole('navigation', { name: '受信箱' })).toHaveCount(0);
       await expectNoDemoControls(page);

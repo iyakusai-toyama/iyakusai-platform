@@ -101,12 +101,13 @@ export async function injectFaults(admin: APIRequestContext, faults: Partial<{ f
   expect((await admin.put('/api/demo/faults', { data: { ...current, ...faults } })).ok()).toBe(true);
 }
 
+/** Enters the demo as someone, at the mail. The first screen itself opens home; demo-entrance.spec.ts tries it. */
 export async function loginAs(page: Page, personaId: string): Promise<void> {
   await page.context().clearCookies();
   await page.goto('about:blank'); // force a full reload even if only the hash would change
+  expect((await page.request.post('/api/session', { data: { userId: personaId } })).ok()).toBe(true);
   await page.goto('/#/all');
-  await expect(page.getByTestId('demo-auth-banner')).toContainText('デモ用モック認証');
-  await page.locator(`button[data-persona="${personaId}"]`).click();
+  await expect(page.getByTestId('demo-auth-banner')).toContainText('架空の見本');
   await expect(page.getByTestId('current-user')).toBeVisible();
 }
 

@@ -350,7 +350,7 @@ test('事務: another person in the same tab gets their own row', async ({ page 
   await page.goto('/#/logs/updates');
   await expect(page.getByTestId('office-gchat')).toBeVisible();
   mine = false;
-  await page.getByRole('button', { name: 'ペルソナを切り替える' }).click();
+  await page.getByRole('button', { name: '見る人を切り替える' }).click();
   await expect(page.getByTestId('current-user')).toHaveCount(0);
   await page.locator('button[data-persona="u-editor-c"]').click();
   await expect(page.getByTestId('current-user')).toBeVisible();

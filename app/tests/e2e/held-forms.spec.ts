@@ -149,7 +149,7 @@ test.describe('会計', () => {
     await noSidewaysScroll(page);
 
     // Another person signs in on the same page.
-    await page.getByRole('button', { name: 'ペルソナを切り替える' }).click();
+    await page.getByRole('button', { name: '見る人を切り替える' }).click();
     await page.locator('button[data-persona="u-viewer-b"]').click();
     await expect(page.getByTestId('current-user')).toBeVisible();
     await openTab(page, 'books');
