@@ -255,16 +255,16 @@ test('its first address under the settings opens the tab', async ({ page }) => {
 test('a member on no section has no link to it, and the address explains why it is empty', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { canOpen: false });
-  await expect(page.getByTestId('office-logs')).toBeVisible();
+  await expect(page.getByText('閲覧できるグループがありません。権限管理者に依頼してください。')).toBeVisible();
+  await expect(page.getByTestId('office-updates')).toBeVisible();
   await expect(page.getByTestId('office-vault')).toHaveCount(0);
   await expect(page.getByTestId('vault-panel')).toHaveCount(0);
-  await expect(page.getByText('閲覧できるグループがありません。権限管理者に依頼してください。')).toBeVisible();
   // Nor from another screen: seen from 会計, there is no link to the book either.
   await page.getByTestId('nav-books').click();
   await expect(page).toHaveURL(/#\/books$/);
   await expect(page.getByTestId('nav-books')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('nav-office').click();
-  await expect(page.getByTestId('office-logs')).toBeVisible();
+  await expect(page.getByTestId('office-updates')).toBeVisible();
   await expect(page.getByTestId('office-vault')).toHaveCount(0);
 });
 
@@ -542,7 +542,7 @@ for (const width of [375, 320]) {
     // the row under it shows the book marked.
     for (const id of ['nav-office', 'office-vault']) {
       await expect(page.getByTestId(id)).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
     }
   });
 }

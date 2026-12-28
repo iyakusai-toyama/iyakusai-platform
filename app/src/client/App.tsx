@@ -10,7 +10,7 @@ import { AccountBar } from './components/AccountBar';
 import { AccountLogin } from './components/AccountLogin';
 import { AdminPanel } from './components/AdminPanel';
 import { GlobalNav, Masthead, OfficeNav, type NavEntry, type NavKey, type NavTarget, type OfficeKey } from './components/AppShell';
-import { buildNav } from './navLayout';
+import { buildNav, OFFICE_LAYOUT } from './navLayout';
 import { DemoBar } from './components/DemoBar';
 import { DiscordBar } from './components/DiscordBar';
 import { DiscordLogin } from './components/DiscordLogin';
@@ -32,12 +32,14 @@ import { parseSettingsSection, type SettingsSection } from './components/setting
 import type { TaskFocus } from './components/tasks/TasksView';
 import { parseBotSection, type BotSection } from './components/bot/botSections';
 import type { ContactPrefill } from './components/contacts/ContactsView';
+import { BOARD_CANDIDATES_HREF } from '../shared/board-candidates';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
+import { NEWS_HREF } from '../shared/news';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
 import type { OidcLaunchersResponse } from '../shared/oidc';
 import { SITE_HREF } from '../shared/site-editor';
 import { CLAIM_ID } from '../shared/books';
-import { parsePassRoute, passHref, type PassRoute } from '../shared/pass-uses';
+import { isPassForm, parsePassRoute, passHref, passRouteOfForm, type PassRoute } from '../shared/pass-uses';
 import { PRINT_FORM_ID } from '../shared/print-forms';
 import { claimHref } from '../shared/books-claims';
 import { decisionHref, decisionNewHref, parseDecisionPrefill, type DecisionPrefill } from './components/decisions/decisionLinks';
@@ -45,10 +47,11 @@ import { ThreadDetail } from './components/ThreadDetail';
 import { ThreadList, type InboxFilter } from './components/ThreadList';
 import { MailIcon } from './components/MailIcons';
 import { useLoader } from './useLoader';
+import { useOffice } from './useOffice';
 import { checkThisDevice } from './push';
 import { parseBooksSection, type BooksSection } from './components/books/booksSections';
 import { openSettingsAt } from './components/books/settingsHandoff';
-import { DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, type LogsRoute } from './components/logtab/logsRoute';
+import { archivesOffered, DEFAULT_LOGS_ROUTE, logsHash, parseLogsRoute, shownLogsSection, type LogsRoute } from './components/logtab/logsRoute';
 import { lazyScreen, ScreenSlot } from './lazyScreen';
 
 // The tabs other than the home and the mail come as files of their own, when first opened (2026-12-18, #315; ScreenSlot).
@@ -120,9 +123,12 @@ export interface Route {
   /** 掲示板 (2026-11-11): an opened notice (`p=`) or the form (`new=1`). */
   boardPostId: string | null;
   boardNew: boolean;
-  /** 掲示板 › News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
+  /** News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
   boardNews: boolean;
   boardNewsId: string | null;
+  /** お知らせの候補 (2026-12-28, `#/board/candidates`), and the draft the form is filled in from (`new=1&from=`). */
+  boardCandidates: boolean;
+  boardFromId: string | null;
   /** 会計 (2026-11-05): the part of the books shown (`#/books/<section>`). */
   booksSection: BooksSection | null;
   /** One of the person's own 立替 opened in 立替の申請 (`c=`, from a notification; read once, 2026-12-26). */
@@ -168,11 +174,13 @@ const EMPTY_ROUTE: Route = {
   boardNew: false,
   boardNews: false,
   boardNewsId: null,
+  boardCandidates: false,
+  boardFromId: null,
   booksSection: null,
   booksClaimId: null,
   settingsSection: null,
   printFormId: null,
-  pass: { month: null, report: false },
+  pass: { month: null, form: null },
 };
 
 function parseFocus(value: string | null): TaskFocus | null {
@@ -193,6 +201,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'vault' || (parts[0] === 'settings' && parts[1] === 'vault')) return { ...EMPTY_ROUTE, view: 'vault' };
   // Webサイト has its own tab too; its first address under the settings (2026-11-23) opens the tab.
   if (parts[0] === 'site' || (parts[0] === 'settings' && parts[1] === 'site')) return { ...EMPTY_ROUTE, view: 'site' };
+  if (parts[0] === 'print' && parts[1] && isPassForm(parts[1])) return { ...EMPTY_ROUTE, view: 'pass', pass: passRouteOfForm(parts[1]) };
   if (parts[0] === 'print') return { ...EMPTY_ROUTE, view: 'print', printFormId: parts[1] && PRINT_FORM_ID.test(parts[1]) ? parts[1] : null };
   if (parts[0] === 'pass') return { ...EMPTY_ROUTE, view: 'pass', pass: parsePassRoute(parts.slice(1)) };
   if (parts[0] === 'settings') return { ...EMPTY_ROUTE, view: 'settings', settingsSection: parseSettingsSection(parts[1]) };
@@ -206,7 +215,7 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'board') {
     const board = parseBoardQuery(params, parts[1]);
-    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating, boardNews: board.news, boardNewsId: board.newsId };
+    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating, boardNews: board.news, boardNewsId: board.newsId, boardCandidates: board.candidates, boardFromId: board.fromId };
   }
   if (parts[0] === 'books') {
     const booksSection = parseBooksSection(parts[1]);
@@ -262,7 +271,7 @@ export function toHash(route: Route): string {
     if (route.decisionNew) return decisionNewHref(route.decisionPrefill);
     return route.decisionId ? decisionHref(route.decisionId) : '#/decisions';
   }
-  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew, news: route.boardNews, newsId: route.boardNewsId });
+  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew, news: route.boardNews, newsId: route.boardNewsId, candidates: route.boardCandidates, fromId: route.boardFromId });
   if (route.view === 'books' && route.booksClaimId) return claimHref(route.booksClaimId);
   if (route.view === 'books') return route.booksSection ? `#/books/${route.booksSection}` : '#/books';
   if (route.view === 'bot') {
@@ -485,6 +494,28 @@ function AppScreens() {
   );
   const vaultMeta = useLoader(loadVaultMeta);
   const vaultTab = !!vaultMeta.data?.enabled && vaultMeta.data.canOpen;
+  // 事務 (2026-12-28): the screens under it, one row of them, each with its own address. Which one is shown:
+  const office = useOffice({
+    who: user?.id ?? null,
+    shown: ['board', 'print', 'pass', 'logs', 'vault'].includes(route.view),
+    onNews: route.view === 'board' && route.boardNews,
+    // Also while a notice is made of one: saved, there is one less.
+    onCandidates: route.view === 'board' && (route.boardCandidates || route.boardFromId !== null),
+    refresh,
+    vaultAnswered: !vaultMeta.loading,
+  });
+  const officeScreen: OfficeKey | null =
+    route.view === 'board'
+      ? route.boardNews
+        ? 'news'
+        : route.boardCandidates && office.candidates
+          ? 'candidates'
+          : 'board'
+      : route.view === 'logs'
+        ? shownLogsSection(route.logs ?? DEFAULT_LOGS_ROUTE, office.archives.data)
+        : route.view === 'print' || route.view === 'pass' || route.view === 'vault'
+          ? route.view
+          : null;
 
   // Webサイト (2026-11-23; rebuilt 2026-12-16): the sites a member opens with the app's sign-in (WebGenEngine, a client of
   // the sign-in provider with a launch URL), this member's website role and what the tab says about it. None until the
@@ -707,9 +738,11 @@ function AppScreens() {
           : null;
 
   useEffect(() => {
-    const names: Record<Route['view'], string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', logs: 'ログ', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', board: '掲示板', vault: 'パスワード帳', site: 'Webサイト', print: '印刷', pass: '白パス' };
-    document.title = user ? `${names[route.view]}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
-  }, [route.view, user]);
+    const names: Record<Exclude<Route['view'], 'board' | 'logs' | 'print' | 'pass' | 'vault'>, string> = { home: 'ホーム', tasks: 'タスク', calendar: 'カレンダー', bot: 'Bot', mail: 'メール', line: '公式LINE', admin: '設定', settings: '設定', contacts: '連絡先', decisions: '決定事項', books: '会計', site: 'Webサイト' };
+    // The screens of 事務 by their names in its row.
+    const name = officeScreen ? OFFICE_LAYOUT.find((item) => item.key === officeScreen)!.label : names[route.view as keyof typeof names];
+    document.title = user ? `${name}｜医薬祭 委員会アプリ` : '医薬祭 委員会アプリ';
+  }, [route.view, officeScreen, user]);
 
   if (!session.data) {
     return (
@@ -748,7 +781,7 @@ function AppScreens() {
     contacts: { href: '#/contacts', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'contacts' }) },
     books: { href: '#/books', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'books' }) },
     rental: rentalPaused ? null : { href: '/rental' },
-    // 掲示板・印刷・白パス・ログ・パスワード帳 (officeTargets, below). The tab opens 掲示板.
+    // Its screens are in officeTargets, below. The tab opens お知らせ.
     office: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
     // Only for the members with a website role and the access administrators (see siteTab).
     site: siteTab
@@ -763,19 +796,27 @@ function AppScreens() {
     bot: { href: '#/bot', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: 'ask' }) },
     settings: { href: '#/settings', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'settings' }) },
   });
-  // 事務 (2026-12-28): its screens keep their own addresses, and a row under the tabs moves between them.
+  // The row of 事務. A late screen (navLayout.ts) is left out until the server has answered about all of them.
+  const logsTarget = (section: LogsRoute['section']): NavTarget => {
+    const logs = { ...DEFAULT_LOGS_ROUTE, section };
+    return { href: logsHash(logs), onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'logs', logs }) };
+  };
   const officeTargets: Record<OfficeKey, NavTarget | null> = {
     board: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
+    news: office.news ? { href: NEWS_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board', boardNews: true }) } : null,
+    candidates: office.candidates ? { href: BOARD_CANDIDATES_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board', boardCandidates: true }) } : null,
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     // 白パス (2026-12-28): for every member; it opens this month.
     pass: { href: '#/pass', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'pass' }) },
-    // ログ (2026-12-08): for every member (the Bot's requests are everyone's); the chat logs inside only for their readers.
-    logs: { href: '#/logs', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'logs' }) },
+    // The Bot's requests are everyone's, and every member reads the changes in production.
+    bot: logsTarget('bot'),
+    updates: logsTarget('updates'),
+    site: office.site.data?.enabled ? logsTarget('site') : null,
+    gchat: archivesOffered(office.archives.data) ? logsTarget('gchat') : null,
     // Only for the people who can open it (see vaultTab).
-    vault: vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
+    vault: office.answered && vaultTab ? { href: VAULT_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'vault' }) } : null,
   };
-  const officeScreen: OfficeKey | null = route.view === 'board' || route.view === 'print' || route.view === 'pass' || route.view === 'logs' || route.view === 'vault' ? route.view : null;
   // The decision register has no tab of its own (the tabs stay as they are): it is reached from home, so home stays marked.
   const currentNav: NavKey = officeScreen ? 'office' : route.view === 'home' || route.view === 'decisions' ? 'home' : route.view === 'tasks' ? 'tasks' : route.view === 'calendar' ? 'calendar' : route.view === 'bot' ? 'bot' : route.view === 'contacts' ? 'contacts' : route.view === 'books' ? 'books' : route.view === 'line' ? 'line' : route.view === 'mail' ? 'inbox' : route.view === 'site' ? 'site' : 'settings';
   // Contacts exist with the committee mailbox (Discord login), for every committee member.
@@ -783,7 +824,7 @@ function AppScreens() {
   const topNav = (
     <>
       <GlobalNav entries={navEntries} current={currentNav} />
-      {officeScreen && <OfficeNav targets={officeTargets} current={officeScreen} />}
+      {officeScreen && <OfficeNav targets={officeTargets} current={officeScreen} unreadNews={office.unreadNews} openCandidates={office.openCandidates} />}
     </>
   );
 
@@ -929,6 +970,7 @@ function AppScreens() {
               <LogsView
                 route={route.logs ?? DEFAULT_LOGS_ROUTE}
                 refresh={refresh}
+                office={office}
                 onNavigate={(logs) => navigate({ ...EMPTY_ROUTE, view: 'logs', logs })}
                 onOpenBotJob={(section, jobId) => navigate({ ...EMPTY_ROUTE, view: 'bot', botSection: section, botJobId: jobId })}
                 elsewhere={{
@@ -950,7 +992,7 @@ function AppScreens() {
         {topNav}
         <ScreenSlot key="board" screen={boardScreen}>
           {(BulletinView) => (
-            <BulletinView postId={route.boardPostId} creating={route.boardNew} news={route.boardNews} newsId={route.boardNewsId} />
+            <BulletinView postId={route.boardPostId} creating={route.boardNew} news={route.boardNews} newsId={route.boardNewsId} candidates={route.boardCandidates} fromId={route.boardFromId} />
           )}
         </ScreenSlot>
       </div>

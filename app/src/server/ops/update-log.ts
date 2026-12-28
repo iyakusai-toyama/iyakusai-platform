@@ -302,7 +302,7 @@ export class UpdateLogService {
     }
   }
 
-  /** The id a record's change had as a run of the button before the record took it over (掲示板 › News, 2026-12-28), or null. */
+  /** The id a record's change had as a run of the button before the record took it over (事務 › News, 2026-12-28), or null. */
   aliasOf(id: string): string | null {
     const requestId = this.curated().file?.entries.find((e) => e.id === id)?.requestId;
     return requestId ? `run:${requestId}` : null;

@@ -1,4 +1,7 @@
-// ログ's address (2026-12-18, #315): apart from its screens, so the app's routes read it without loading the tab's code.
+import type { ArchivesMeta } from '../../../shared/archives';
+
+// The addresses of the records under 事務 (`#/logs…`, 2026-12-18, #315): apart from their screens, so the app's routes read
+// them without loading the screens' code.
 
 export type LogsSection = 'bot' | 'gchat' | 'updates' | 'site';
 
@@ -9,6 +12,17 @@ export interface LogsRoute {
   at: number | null;
   q: string | null;
 }
+
+/**
+ * The screen shown at an address: the past chats only for the people they are offered to (their readers, and the
+ * administrators, who choose the readers), the Bot's requests otherwise. Until the server has answered, as asked.
+ */
+export function shownLogsSection(route: LogsRoute, archives: ArchivesMeta | null): LogsSection {
+  if (route.section !== 'gchat') return route.section;
+  return !archives || archivesOffered(archives) ? 'gchat' : 'bot';
+}
+
+export const archivesOffered = (archives: ArchivesMeta | null): boolean => !!archives && (archives.canRead || archives.canManage);
 
 export const DEFAULT_LOGS_ROUTE: LogsRoute = { section: 'bot', space: null, at: null, q: null };
 

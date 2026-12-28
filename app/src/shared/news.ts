@@ -1,5 +1,5 @@
 /**
- * 掲示板 › News (2026-12-28; ../../docs/news.md): what changed in the system, in words for the committee members. The Bot
+ * 事務 › News (2026-12-28; ../../docs/news.md): what changed in the system, in words for the committee members. The Bot
  * writes an item after a change reached production (it reads ログ › システムの更新's records through POST /v1/bot/news); an
  * access administrator may correct or hide one. ログ › システムの更新 stays the full record, with versions and pull requests.
  */
@@ -24,7 +24,8 @@ export const NEWS_LINKS = [
   { href: '#/line', label: '公式LINE' },
   { href: '#/contacts', label: '連絡先' },
   { href: '#/decisions', label: '決定の記録' },
-  { href: '#/board', label: '掲示板' },
+  { href: '#/board', label: 'お知らせ' },
+  { href: '#/board/candidates', label: 'お知らせの候補' },
   { href: '#/site', label: 'Webサイト' },
   { href: '#/vault', label: 'パスワード帳' },
   { href: '#/print', label: '印刷' },
@@ -33,7 +34,7 @@ export const NEWS_LINKS = [
   { href: '#/books/claims', label: '立替の申請' },
   { href: '#/bot', label: 'Bot' },
   { href: '#/bot/minutes', label: '議事録' },
-  { href: '#/logs', label: 'ログ' },
+  { href: '#/logs', label: 'Bot の依頼' },
   { href: '#/settings', label: '設定' },
   { href: '/rental', label: '物品貸出' },
 ] as const;
@@ -45,13 +46,11 @@ export const NEWS_LIMITS = {
   /** The whole text, its paragraphs together. */
   body: 500,
   paragraphs: 3,
-  /** Items the Bot may write for one batch of changes. */
-  batchItems: 4,
   /** Changes and pull requests given to the Bot at a time (one day's, the oldest first). */
   batchReleases: 10,
   batchPrs: 30,
   /** Earlier items told to the Bot, so that it does not write the same again. */
-  recent: 30,
+  recent: 60,
   /** A change is given to the Bot this long after it went in: a second one right after it is then told together. */
   quietMinutes: 10,
   /** Answers that cannot be used before the batch is given up (an administrator can have it tried again). */
@@ -60,7 +59,8 @@ export const NEWS_LIMITS = {
   backfillDays: 14,
   /** An item is new for a person for this long, unless they opened News since. */
   freshDays: 14,
-  homeItems: 3,
+  /** The newest items given to the home screen, read or not (it shows BULLETIN_LIMITS.homeItems rows with the notices). */
+  homeItems: 5,
   page: 100,
   countMax: 1000,
 } as const;
@@ -113,10 +113,10 @@ export interface NewsListResponse {
   status: NewsStatus | null;
 }
 
-/** News' part of the home screen (GET /api/bulletin/summary). */
+/** News' part of the home screen (GET /api/bulletin/summary): how many are new, and the newest items, read or not. */
 export interface NewsSummary {
   unread: number;
-  items: Pick<NewsItem, 'id' | 'at' | 'area' | 'kind' | 'title'>[];
+  items: Pick<NewsItem, 'id' | 'at' | 'area' | 'kind' | 'title' | 'unread'>[];
 }
 
 export const newsParagraphs = (body: string): string[] =>

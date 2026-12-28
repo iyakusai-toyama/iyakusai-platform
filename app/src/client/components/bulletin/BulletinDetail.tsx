@@ -12,7 +12,7 @@ import { BOARD_HREF, bulletinApi } from './bulletinApi';
 const URL_IN_TEXT = /(https?:\/\/[^\s<>"'）」』】]+)/g;
 
 /** The body with its line breaks kept and http(s) addresses as links. Nothing else is interpreted. */
-function BodyText({ text }: { text: string }) {
+export function BodyText({ text }: { text: string }) {
   return (
     <p className="bulletin-body" data-testid="bulletin-body-text">
       {text.split(URL_IN_TEXT).map((part, i) =>

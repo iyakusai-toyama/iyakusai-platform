@@ -1,4 +1,5 @@
 import { addDays, isDateOnly } from './calendar.js';
+import { BOARD_CANDIDATE_ID, BOARD_CANDIDATES_HREF, boardFromCandidateHref } from './board-candidates.js';
 import { NEWS_HREF, NEWS_ID, newsItemHref, type NewsSummary } from './news.js';
 
 // Notice board (掲示板, 2026-11-11): notices of the committee for its members. A notice has the people it is shown
@@ -26,7 +27,7 @@ export const BULLETIN_LIMITS = {
   departments: 12,
   department: 40,
   pageSizeMax: 50,
-  /** New notices listed on the home screen. */
+  /** Rows of 掲示板の新着 on the home screen, the notices and News together. */
   homeItems: 5,
   /** Letters of the body shown in a list row. */
   excerpt: 90,
@@ -50,21 +51,29 @@ export interface BoardRoute {
   /** News (`#/board/news`, 2026-12-28), and the item it was opened at (`n=`). */
   news: boolean;
   newsId: string | null;
+  /** お知らせの候補 (`#/board/candidates`, 2026-12-28), and the draft the form is filled in from (`new=1&from=`). */
+  candidates: boolean;
+  fromId: string | null;
 }
 
 /** What `#/board` and its query name. Anything that is not a notice's or an item's ID is dropped (never sent to the server). */
 export function parseBoardQuery(params: URLSearchParams, section?: string): BoardRoute {
   if (section === 'news') {
     const n = params.get('n');
-    return { postId: null, creating: false, news: true, newsId: n !== null && NEWS_ID.test(n) ? n : null };
+    return { postId: null, creating: false, news: true, newsId: n !== null && NEWS_ID.test(n) ? n : null, candidates: false, fromId: null };
   }
+  if (section === 'candidates') return { postId: null, creating: false, news: false, newsId: null, candidates: true, fromId: null };
   const p = params.get('p');
   const postId = p !== null && BULLETIN_ID.test(p) ? p : null;
-  return { postId, creating: postId === null && params.get('new') === '1', news: false, newsId: null };
+  const creating = postId === null && params.get('new') === '1';
+  const from = params.get('from');
+  return { postId, creating, news: false, newsId: null, candidates: false, fromId: creating && from !== null && BOARD_CANDIDATE_ID.test(from) ? from : null };
 }
 
 export function boardHash(route: BoardRoute): string {
   if (route.news) return route.newsId ? newsItemHref(route.newsId) : NEWS_HREF;
+  if (route.candidates) return BOARD_CANDIDATES_HREF;
+  if (route.creating && route.fromId) return boardFromCandidateHref(route.fromId);
   return route.postId ? boardPostHref(route.postId) : route.creating ? BOARD_NEW_HREF : BOARD_HREF;
 }
 
@@ -189,8 +198,26 @@ export interface BulletinSummaryResponse {
   unreadTotal: number;
   /** The new notices, 重要 first, then the newest (at most BULLETIN_LIMITS.homeItems). */
   items: BulletinListItem[];
-  /** 掲示板 › News: what is new for this person (2026-12-28); null where News is off. */
+  /** The notices on the board this person has read (or wrote), the newest first (at most BULLETIN_LIMITS.homeItems). */
+  recent: BulletinListItem[];
+  /** 事務 › News: how many are new for this person, and the newest items (2026-12-28); null where News is off. */
   news: NewsSummary | null;
+  /** How many お知らせの候補 nobody has dealt with (2026-12-28); null where they are off. */
+  candidates: number | null;
+}
+
+export type HomeBoardRow = { type: 'notice'; item: BulletinListItem } | { type: 'news'; item: NewsSummary['items'][number] };
+
+/**
+ * The rows of 掲示板の新着 on the home screen (2026-12-28): the notices not opened yet, in the board's order, then the
+ * newest of the other notices and of News by day, read or not, up to BULLETIN_LIMITS.homeItems in all.
+ */
+export function homeBoardRows(summary: BulletinSummaryResponse): HomeBoardRow[] {
+  const dated = [
+    ...summary.recent.map((item) => ({ at: Date.parse(item.announcedAt), row: { type: 'notice', item } as HomeBoardRow })),
+    ...(summary.news?.items ?? []).map((item) => ({ at: Date.parse(item.at), row: { type: 'news', item } as HomeBoardRow })),
+  ].sort((a, b) => b.at - a.at);
+  return [...summary.items.map((item): HomeBoardRow => ({ type: 'notice', item })), ...dated.map((d) => d.row)].slice(0, BULLETIN_LIMITS.homeItems);
 }
 
 export interface BulletinMetaResponse {
@@ -201,8 +228,10 @@ export interface BulletinMetaResponse {
   departments: string[];
   myDepartments: string[];
   today: string;
-  /** 掲示板 › News is there (2026-12-28). */
+  /** 事務 › News is there (2026-12-28). */
   news: boolean;
+  /** お知らせの候補 are there (2026-12-28). */
+  candidates: boolean;
 }
 
 export interface BulletinReadResponse {

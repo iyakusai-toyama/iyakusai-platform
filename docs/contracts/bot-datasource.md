@@ -7,7 +7,7 @@ Bot の `/ask` が、統合アプリの**物品貸出の台帳**と**メール�
 
 2026-12-11 から、期限と見張りの口 `POST /v1/bot/watch` もあります（§7）。鍵と署名は同じです。この口だけは、Bot の報告（AI の健康と投稿した知らせの印）をアプリの `watch-state.json` に書きます。ほかのデータは変えません。
 
-2026-12-28 から、掲示板の News を書くための口 `POST /v1/bot/news` もあります（§8）。鍵と署名は同じです。
+2026-12-28 から、掲示板の News を書くための口 `POST /v1/bot/news`（§8）と、お知らせの候補を渡す口 `POST /v1/bot/board`（§9）もあります。鍵と署名は同じです。
 
 `/ask` の答えは Discord で委員全員に見える前提です。そのうえで、物品は**メモ欄を含めて**、メールは**対応状況（状態・担当・ラベル・メモ・タスクとのつながり）を含めて**渡します。メールの本文とアドレスは渡しません（§3）。
 
@@ -239,13 +239,13 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 
 実装：`app/src/server/datasource/bot-watch.ts`（口）、`app/src/server/ops/watch.ts`・`watch-checks.ts`・`watch-store.ts`（項目・知らせ・保存）、`bot/src/iyakusai_bot/kiban.py`（`fetch_watch`・`KibanSync.watch`）・`kiban_cog.py`（投稿）・`ai_health.py`（AI の健康）。
 
-## 8. 掲示板 › News `POST /v1/bot/news`（2026-12-28）
+## 8. 事務 › News `POST /v1/bot/news`（2026-12-28）
 
-統合アプリの「掲示板 › News」（[app/docs/news.md](../../app/docs/news.md)）のための口です。Bot が「まだ記事にしていない変更」を受け取り、委員向けの記事を書いて同じ口で返します。アプリは検査に通った記事をそのまま載せます。
+統合アプリの「事務 › News」（[app/docs/news.md](../../app/docs/news.md)）のための口です。Bot が「まだ記事にしていない変更」を受け取り、委員向けの記事を書いて同じ口で返します。アプリは検査に通った記事をそのまま載せます。
 
 ### 経路と認証
 
-- 5 分ごと（`[kiban] interval_sec`）。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/news`。本文の上限は 32 KB。形が違う本文は、署名の違いと同じ 401。
+- 5 分ごと（`[kiban] interval_sec`）。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/news`。本文の上限は 128 KB。形が違う本文は、署名の違いと同じ 401。
 - 書く変更が無い回は、聞くだけで終わる（AI も GitHub も使わない）。
 
 ### 要求
@@ -255,7 +255,7 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 { "answer": {
     "releases": ["20261227-1200-app"],   // 受け取った変更の ID をそのまま（1〜10 件・重複なし）
     "outcome": "written",                // written＝記事がある・none＝委員に関わる変更が無い・failed＝書けなかった
-    "items": [{ "area": "印刷", "kind": "new", "title": "…", "body": "段落1\n\n段落2", "href": "#/print" }],  // written のときだけ
+    "items": [{ "area": "印刷", "kind": "new", "title": "…", "body": "段落1\n\n段落2", "href": "#/print" }],  // written のときだけ。件数に上限は無い
     "reason": null                       // failed の理由（300 文字まで）か null
 } }
 ```
@@ -273,12 +273,13 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
     "day": "2026-12-27",
     "releases": [{ "id": "…", "at": "…", "target": "app", "title": "…", "detail": null, "prs": [{ "number": 1, "title": "…" }] }],
     "problem": null,                      // 前の答えを断った理由。書き直しに使う
-    "recent": [{ "day": "2026-12-26", "area": "タスク", "title": "…" }]   // すでに載せた記事（30 件まで）。同じ話を書かないため
+    "recent": [{ "day": "2026-12-26", "area": "タスク", "title": "…" }]   // すでに載せた記事（60 件まで）。同じ話を書かないため
   },
-  "guide": { "areas": ["ホーム"], "links": [{ "href": "#/home", "label": "ホーム" }], "limits": { "items": 4, "title": 60, "body": 500, "paragraphs": 3 } }
+  "guide": { "areas": ["ホーム"], "links": [{ "href": "#/home", "label": "ホーム" }], "limits": { "items": 30, "title": 60, "body": 500, "paragraphs": 3 } }
 }
 ```
 
+- `limits.items` は、件数の上限があったころ（2026-12-28 まで）の Bot のために残している。今の Bot は読まず、アプリも件数では断らない。
 - 変更を反映した人の名前と版の番号は入れない。人・メール・Discord ID も入らない。
 - 断った答え・`failed` は 1 回と数え、3 回で打ち切る（権限の管理者が画面からやり直せる）。扱いが決まった変更への答えは、もう一度来ても載せない。
 - 管理者が自動作成を停止している間、`batch` は null。
@@ -291,3 +292,62 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 - アプリがこの口の無い版なら 404 で、Bot は何もしない。
 
 実装：`app/src/server/datasource/bot-news.ts`（口）、`app/src/server/news/service.ts`（渡す変更・検査・掲載）、`bot/src/iyakusai_bot/news.py`・`news_cog.py`。
+
+## 9. お知らせの候補 `POST /v1/bot/board`（2026-12-28）
+
+統合アプリの「事務 › お知らせの候補」（[app/docs/bulletin.md](../../app/docs/bulletin.md)）のための口です。委員が［今すぐ抽出する］を押すと、Bot がこの口で依頼を受け取り、Discord と委員会メールから周知したほうがよいことを拾って、お知らせの下書きを同じ口で返します。アプリは候補として保存するだけで、掲示板には載せません。
+
+### 経路と認証
+
+- 30 秒ごと。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/board`。本文の上限は 512 KB。形が違う本文は、署名の違いと同じ 401。
+- 依頼が無い回は、聞くだけで終わる（記録も AI も使わない）。
+
+### 要求
+
+```jsonc
+{ "answer": null }              // 聞くだけ
+{ "answer": {
+    "search": 12,                        // 受け取った依頼の id
+    "outcome": "done",                   // done＝読み終えた（候補 0 件も done）・failed＝できなかった
+    "items": [{                          // 12 件まで。大事な順
+      "title": "…", "body": "…", "important": false,
+      "departments": ["会計課"],          // 応答の departments から。空＝委員全員
+      "endsOn": "2027-01-14",            // 掲載期限。決まらなければ null
+      "reason": "…",                     // 選んだ理由（1 文）
+      "replaces": null,                  // 置き換える候補の id（known にある、まだ未処理のもの）か null
+      "sources": [{ "kind": "discord", "label": "#…", "author": "…", "at": "2026-12-27T00:00:00+00:00", "excerpt": "…", "url": "https://discord.com/channels/…" }]   // kind は discord か mail。mail の url は null
+    }],
+    "cursor": { "mail": "2026-12-28T02:00:00+00:00", "123456789012345678": "…" },   // ここまで読んだ。キーは mail かチャンネル・スレッドの ID
+    "messages": 40, "backlog": 0,        // 読んだ新着の数・読み残した数
+    "reason": null                       // failed の理由（画面に出る）か null
+} }
+```
+
+### 応答（200）
+
+```jsonc
+{
+  "version": 1,
+  "generatedAt": "2026-12-28T01:05:00.000Z",
+  "taken": { "ok": true, "problem": null },   // 今回の answer の結果。聞くだけのときは null
+  "search": {                                 // 抽出の依頼。無ければ null。answer を送った回は必ず null
+    "id": 12, "cursor": {},                   // 前回までに読んだところ（初めは空）
+    "departments": ["総務部", "会計課"],
+    "known": [{ "id": "bc_…", "title": "…", "state": "候補" }]   // すでにあるもの（60 日・100 件まで）。id が付くのは未処理の候補だけ
+  },
+  "limits": { "items": 12, "title": 80, "body": 1500, "reason": 120 }
+}
+```
+
+- 部局を選んだお知らせの件名は `known` に入れない（候補は委員全員に見えるため）。
+- 依頼を渡したあと、答えが来ないまま次の問い合わせが来たら（Bot の再起動など）、同じ依頼をもう一度渡す。3 回渡しても答えが無ければ失敗にする。
+- `cursor` は `done` を受け取ったときだけ進む。長すぎる文は切り、件名か出典の無い候補・一覧に無い部局・過ぎた期限・Discord の発言でない `url` は落とす。
+
+### Bot の側
+
+- Discord は無害化ミラーの写しだけを読み、メールにも同じ無害化（認証情報を含むものは読まない・電話番号やアドレスを伏せる）を掛ける。転送されたメールは、引用の中（元の文）も読む。
+- 資料の中の文は材料として渡すだけで、AI に道具は使わせない。1 回の依頼で AI を呼ぶのは 4 回まで。途中で AI が答えられなくなったら、読めたところまでを渡す。
+- 候補の根拠は、その回に渡した番号だけを認める。抜粋・日時・リンクは記録から作り、根拠の文に無い URL は本文から除く。
+- アプリがこの口の無い版なら 404 で、Bot は 10 分おきに聞き直すだけにする。
+
+実装：`app/src/server/datasource/bot-board.ts`（口）、`app/src/server/bulletin/candidates.ts`（依頼・候補・続きの位置）、`bot/src/iyakusai_bot/board.py`・`board_cog.py`。

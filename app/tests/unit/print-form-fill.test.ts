@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import { initialValues, marksOf, place, problemsOf, withDate, type FillValues } from '../../src/client/components/print/fill.js';
+import { FILL_FONT_BYTES } from '../../src/client/components/print/fillParts.js';
 import { fillPdf } from '../../src/client/components/print/fillPdf.js';
 import { daysLabel, EMPTY_ROW, initialRepeat, maxRows, memberChoices, memberOf, nextRow, pageOfRow, repeatDates, repeatProblem, sheetsOf, totalCount, undoRows, withMember, withRepeat, withRepeatFrom, withRows, type FillRow } from '../../src/client/components/print/fillRows.js';
 import { parseFill } from '../../src/server/print-forms/fill.js';
@@ -292,6 +293,10 @@ describe('a text in its box', () => {
 
 describe('the PDF', () => {
   const fontFile = readFileSync(path.resolve('vendor/envelope/fonts/ZenKakuGothicNew-Regular.ttf'));
+
+  it('knows how large the font is, to say how much of it has come', () => {
+    expect(FILL_FONT_BYTES).toBe(fontFile.length);
+  });
   const font = () => fontFile.buffer.slice(fontFile.byteOffset, fontFile.byteOffset + fontFile.byteLength) as ArrayBuffer;
   const blank = async () => {
     const doc = await PDFDocument.create();

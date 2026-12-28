@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { followHeadRoom } from '../headRoom';
 import { OFFICE_LAYOUT, type NavBuiltItem, type NavKey, type OfficeKey } from '../navLayout';
 import { THEME_LABELS, useTheme } from '../theme';
@@ -176,33 +176,38 @@ function NavLink({ item, current }: { item: NavBuiltItem<NavTarget>; current: Na
 }
 
 /**
- * The modules of every screen: one row of tabs, each a plain link (data-testid nav-<module>). Where the row is wider
- * than the screen (a phone), it scrolls sideways, and the module shown is brought into the row's view.
+ * A row of links on one line. Where it is wider than the nav (a phone), it scrolls sideways, and the link of the screen
+ * shown is brought into the row's view.
  */
-export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
+function LinkRow({ className, label, what, buttons, testId, current, shown, nav, children }: {
+  className: string;
+  label: string;
+  /** What ‹ and › show more of. */
+  what: string;
+  /** The buttons' data-testid, before -prev and -next. */
+  buttons: string;
+  testId?: string;
+  current: string | null;
+  /** The links in the row: read again when they come or go, which moves the one shown. */
+  shown: string;
+  nav?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
   const row = useRef<HTMLUListElement>(null);
-  // Again when tabs come or go (Webサイト appears once the server says so), which moves the one shown.
-  const shown = entries.map((entry) => entry.key).join(' ');
   // Where the row is wider than the nav (a phone), ‹ and › buttons sit at its ends and move it about a screen (2026-12-20,
   // 記帳テストの再試験 B-1: 会計 was past the right edge and the drawn › of 2026-12-19 did nothing when pressed). The one
   // at the row's end stays, marked aria-disabled, so that a keyboard's focus is not lost on it. Read again as the row
   // scrolls or resizes.
   const [more, setMore] = useState({ over: false, left: false, right: false });
-  // After the buttons come (the row narrows by their width), the module shown is brought into view again.
+  // After the buttons come (the row narrows by their width), the link shown is brought into view again.
   useEffect(() => {
     const ul = row.current;
-    const tab = ul?.querySelector<HTMLElement>('a[aria-current="page"]');
-    if (ul && tab) showInRow(ul, tab);
+    const link = ul?.querySelector<HTMLElement>('a[aria-current="page"]');
+    if (ul && link) showInRow(ul, link);
   }, [current, shown, more.over]);
-  // Room under the end of the panes that scroll on their own, on every screen that has the tabs (../headRoom.ts).
-  const nav = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const screen = nav.current?.parentElement;
-    return screen ? followHeadRoom(screen) : undefined;
-  }, []);
   useEffect(() => {
     const ul = row.current;
-    const box = nav.current;
+    const box = ul?.parentElement;
     if (!ul || !box) return;
     const read = () => {
       // Wider than the nav itself (not the row, which the buttons narrow): the buttons come and go at one width.
@@ -227,47 +232,69 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
   };
 
   return (
-    <nav ref={nav} className="global-nav" aria-label="機能" data-scrolls={more.over ? '' : undefined} data-more-left={more.left ? '' : undefined} data-more-right={more.right ? '' : undefined}>
-      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.left} aria-label="前の機能を表示" title="前の機能を表示" onClick={() => more.left && page(-1)} data-testid="nav-scroll-prev">
+    <nav ref={nav} className={className} aria-label={label} data-testid={testId} data-scrolls={more.over ? '' : undefined} data-more-left={more.left ? '' : undefined} data-more-right={more.right ? '' : undefined}>
+      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.left} aria-label={`前の${what}を表示`} title={`前の${what}を表示`} onClick={() => more.left && page(-1)} data-testid={`${buttons}-prev`}>
         <span aria-hidden="true">‹</span>
       </button>
-      <ul ref={row}>
-        {entries.map((entry) => (
-          <li key={entry.key}>
-            <NavLink item={entry} current={current} />
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.right} aria-label="次の機能を表示" title="次の機能を表示" onClick={() => more.right && page(1)} data-testid="nav-scroll-next">
+      <ul ref={row}>{children}</ul>
+      <button type="button" className="nav-scroll-btn" hidden={!more.over} aria-disabled={!more.right} aria-label={`次の${what}を表示`} title={`次の${what}を表示`} onClick={() => more.right && page(1)} data-testid={`${buttons}-next`}>
         <span aria-hidden="true">›</span>
       </button>
     </nav>
   );
 }
 
+/** The modules of every screen: one row of tabs, each a plain link (data-testid nav-<module>). */
+export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: NavKey | null }) {
+  // Room under the end of the panes that scroll on their own, on every screen that has the tabs (../headRoom.ts).
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const screen = nav.current?.parentElement;
+    return screen ? followHeadRoom(screen) : undefined;
+  }, []);
+  return (
+    <LinkRow nav={nav} className="global-nav" label="機能" what="機能" buttons="nav-scroll" current={current} shown={entries.map((entry) => entry.key).join(' ')}>
+      {entries.map((entry) => (
+        <li key={entry.key}>
+          <NavLink item={entry} current={current} />
+        </li>
+      ))}
+    </LinkRow>
+  );
+}
+
 /**
  * The screens of 事務 (../navLayout.ts OFFICE_LAYOUT, 2026-12-28): a row of links under the tabs while one of them is
- * shown. A null target is left out (パスワード帳 for the people who cannot open it). It scrolls away with the page: the
- * tabs above stay, and 事務 is one press from there.
+ * shown (data-testid office-<screen>). A null target is left out (not this person's, or not known yet). It scrolls away
+ * with the page: the tabs above stay, and 事務 is one press from there. The counts (what is new in News, the
+ * drafts of お知らせの候補 nobody has dealt with) are drawn over the corner of the link, so that they move none of the
+ * others when they come and go.
  */
-export function OfficeNav({ targets, current }: { targets: Record<OfficeKey, NavTarget | null>; current: OfficeKey }) {
+export function OfficeNav({ targets, current, unreadNews, openCandidates }: { targets: Record<OfficeKey, NavTarget | null>; current: OfficeKey; unreadNews: number; openCandidates: number }) {
+  const items = OFFICE_LAYOUT.flatMap(({ key, label }) => {
+    const target = targets[key];
+    return target ? [{ key, label, target }] : [];
+  });
   return (
-    <nav className="office-nav" aria-label="事務の画面" data-testid="office-nav">
-      <ul>
-        {OFFICE_LAYOUT.map(({ key, label }) => {
-          const target = targets[key];
-          return (
-            target && (
-              <li key={key}>
-                <a href={target.href} data-testid={`office-${key}`} aria-current={key === current ? 'page' : undefined} onClick={follow(target)}>
-                  {label}
-                </a>
-              </li>
-            )
-          );
-        })}
-      </ul>
-    </nav>
+    <LinkRow className="office-nav" label="事務の画面" what="画面" buttons="office-scroll" testId="office-nav" current={current} shown={items.map((item) => item.key).join(' ')}>
+      {items.map(({ key, label, target }) => (
+        <li key={key}>
+          <a href={target.href} data-testid={`office-${key}`} aria-current={key === current ? 'page' : undefined} onClick={follow(target)}>
+            {label}
+            {key === 'news' && unreadNews > 0 && (
+              <span className="count-badge" aria-label={`新着 ${unreadNews} 件`}>
+                {unreadNews}
+              </span>
+            )}
+            {key === 'candidates' && openCandidates > 0 && (
+              <span className="count-badge" aria-label={`未処理 ${openCandidates} 件`}>
+                {openCandidates}
+              </span>
+            )}
+          </a>
+        </li>
+      ))}
+    </LinkRow>
   );
 }
 

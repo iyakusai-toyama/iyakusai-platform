@@ -3,7 +3,7 @@ import { NEWS_AREAS, NEWS_KINDS, NEWS_LIMITS, type NewsArea, type NewsInput, typ
 import { NEWS_GUIDE, type NewsAnswer, type NewsBatch, type NewsService } from '../news/service.js';
 import type { BotRequestVerifier } from './bot-datasource.js';
 
-// 掲示板 › News (2026-12-28, ../../../../docs/contracts/bot-datasource.md §8): the Bot asks which changes in production it is
+// 事務 › News (2026-12-28, ../../../../docs/contracts/bot-datasource.md §8): the Bot asks which changes in production it is
 // to write about, and hands in what it wrote. Signed like the data source (same key and client), a route of its own.
 // What it hands in is checked again here (news/service.ts) and put on for the members. No person, mail or Discord ID
 // goes either way.
@@ -11,7 +11,8 @@ import type { BotRequestVerifier } from './bot-datasource.js';
 //   POST /v1/bot/news    {"answer": null | {"releases": [...], "outcome": "written"|"none"|"failed", "items": [...], "reason": string|null}}
 
 export const BOT_NEWS_PATH = '/v1/bot/news';
-export const BOT_NEWS_MAX_BYTES = 32 * 1024;
+/** Room for some 60 items at their longest: far more than one day's changes give. */
+export const BOT_NEWS_MAX_BYTES = 128 * 1024;
 const RELEASE_ID = /^[a-z0-9][a-z0-9._:-]{0,99}$/;
 const REJECTED = { error: 'rejected' };
 
@@ -46,7 +47,7 @@ export function parseBotNews(text: string): NewsAnswer | null {
   if (keys(a) !== 'items,outcome,reason,releases') throw new Error('REJECTED');
   const { releases, outcome, items, reason } = a;
   if (!Array.isArray(releases) || releases.length < 1 || releases.length > NEWS_LIMITS.batchReleases || releases.some((r) => typeof r !== 'string' || !RELEASE_ID.test(r)) || new Set(releases).size !== releases.length) throw new Error('REJECTED');
-  if ((outcome !== 'written' && outcome !== 'none' && outcome !== 'failed') || !Array.isArray(items) || items.length > 20 || (outcome !== 'written' && items.length > 0)) throw new Error('REJECTED');
+  if ((outcome !== 'written' && outcome !== 'none' && outcome !== 'failed') || !Array.isArray(items) || (outcome !== 'written' && items.length > 0)) throw new Error('REJECTED');
   if (reason !== null && (typeof reason !== 'string' || reason.length > 300)) throw new Error('REJECTED');
   return { releases: releases as string[], outcome, items: items.map(parseItem), reason };
 }

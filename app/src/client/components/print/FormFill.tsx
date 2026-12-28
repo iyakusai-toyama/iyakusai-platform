@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { jstDate } from '../../../shared/calendar';
-import { printFormFileUrl, type FillField, type PrintForm, type PrintFormFill } from '../../../shared/print-forms';
+import type { FillField, PrintForm, PrintFormFill } from '../../../shared/print-forms';
 import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
 import { pdfPagePictures } from '../books/filebox/pdfThumb';
 import { HeldLine } from '../HeldForms';
 import { initialValues, marksOf, problemsOf, withDate, type FillValues } from './fill';
-import { FILL_FONT_URL, fillPdf, type FilledPdf } from './fillPdf';
+import { fontPercent, loadParts, watchFont } from './fillParts';
+import { fillPdf, type FilledPdf } from './fillPdf';
 import { reportsProblem, ROWS_FROM, sheetsOf, withReports, type Repeat } from './fillRows';
 import { FillTable, type Reported } from './FillTable';
 import { NO_DIALOG, usePrintFrame } from './printFrame';
@@ -66,22 +67,6 @@ export function FormFill({ formId, userName, from = '印刷', reported, onBack }
       {form?.fill && <FillScreen key={round} form={form} fill={form.fill} userName={userName} reported={reported} onOpenAnew={openAnew} />}
     </>
   );
-}
-
-interface Parts {
-  blank: ArrayBuffer;
-  font: ArrayBuffer;
-}
-
-async function loadParts(formId: string, signal: AbortSignal): Promise<Parts> {
-  const [blank, font] = await Promise.all(
-    [printFormFileUrl(formId), FILL_FONT_URL].map(async (url) => {
-      const res = await fetch(url, { credentials: 'same-origin', signal });
-      if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      return res.arrayBuffer();
-    }),
-  );
-  return { blank: blank!, font: font! };
 }
 
 /** All that is typed on the screen, as it is kept while the person is on another one. */
@@ -148,18 +133,25 @@ function FillScreen({ form, fill, userName, reported, onOpenAnew }: { form: Prin
   const page = Math.min(asked, Math.max(1, ...pages));
 
   const { frame, print } = usePrintFrame();
-  const [busy, setBusy] = useState<'print' | 'save' | null>(null);
+  const [doing, setDoing] = useState<'print' | 'save' | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const finish = async (what: 'print' | 'save') => {
+  // Pressed before the form and the letters were here: it goes on by itself once they are. While they cannot be loaded
+  // (said below the buttons, with 再試行) nothing is going on, and pressing tries again.
+  const waiting = useRef<'print' | 'save' | null>(null);
+  const busy = partsError ? null : doing;
+  const press = (what: 'print' | 'save') => {
     if (busy) return;
-    const pressed = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setBusy(what);
+    setDoing(what);
     setFailed(null);
+    if (parts) return void finish(what);
+    waiting.current = what;
+    if (partsError) retry();
+  };
+  const finish = async (what: 'print' | 'save') => {
+    const pressed = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     try {
       const pdf = await make(values);
-      if (!pdf) {
-        setFailed('用紙を読み込んでいます。少し待ってから、もう一度押してください。');
-      } else {
+      if (pdf) {
         setUnset({ values, problems: pdf.problems });
         const wrong = new Set([...pdf.problems.keys(), ...problemsOf(fill, values).keys()]);
         if (wrong.size > 0) {
@@ -183,8 +175,14 @@ function FillScreen({ form, fill, userName, reported, onOpenAnew }: { form: Prin
     } catch {
       setFailed('PDF を作成できませんでした。画面を再読み込みして、もう一度入力してください。');
     }
-    setBusy(null);
+    setDoing(null);
   };
+  const goOn = useEffectEvent((what: 'print' | 'save') => void finish(what));
+  useEffect(() => {
+    if (!parts || !waiting.current) return;
+    goOn(waiting.current);
+    waiting.current = null;
+  }, [parts]);
 
   const setField = (id: string, value: string) => setValues((v) => ({ ...v, fields: { ...v.fields, [id]: value } }));
 
@@ -211,10 +209,10 @@ function FillScreen({ form, fill, userName, reported, onOpenAnew }: { form: Prin
         </form>
         <div className="print-fill-side">
           <div className="print-form-actions">
-            <button type="button" onClick={() => void finish('print')} aria-disabled={busy !== null} data-testid="print-fill-print">
+            <button type="button" onClick={() => press('print')} aria-disabled={busy !== null} data-testid="print-fill-print">
               {busy === 'print' ? '準備中…' : '印刷'}
             </button>
-            <button type="button" className="secondary" onClick={() => void finish('save')} aria-disabled={busy !== null} data-testid="print-fill-save">
+            <button type="button" className="secondary" onClick={() => press('save')} aria-disabled={busy !== null} data-testid="print-fill-save">
               {busy === 'save' ? '準備中…' : 'PDFを保存'}
             </button>
           </div>
@@ -234,7 +232,7 @@ function FillScreen({ form, fill, userName, reported, onOpenAnew }: { form: Prin
               </button>
             </div>
           ) : (
-            <Preview picture={pictures[page]} page={page} pages={pages} old={drawn !== values} onPage={setPage} />
+            <Preview loading={!parts} picture={pictures[page]} page={page} pages={pages} old={drawn !== values} onPage={setPage} />
           )}
         </div>
       </div>
@@ -288,7 +286,9 @@ function Entry({ field, value, time, problem, onChange, onTime }: { field: FillF
   );
 }
 
-function Preview({ picture, page, pages, old, onPage }: { picture: string | null | undefined; page: number; pages: number[]; old: boolean; onPage: (page: number) => void }) {
+function Preview({ loading, picture, page, pages, old, onPage }: { loading: boolean; picture: string | null | undefined; page: number; pages: number[]; old: boolean; onPage: (page: number) => void }) {
+  const percent = useSyncExternalStore(watchFont, fontPercent);
+  const none = picture === null ? 'プレビューを表示できませんでした。印刷画面で確認してください。' : loading ? `用紙と文字のデータを読み込み中… ${percent}%` : 'プレビューを作成中…';
   return (
     <div className="print-fill-preview" data-testid="print-fill-preview" data-drawn={!old}>
       <div className="print-fill-preview-head">
@@ -303,7 +303,7 @@ function Preview({ picture, page, pages, old, onPage }: { picture: string | null
       {picture ? (
         <img src={picture} alt={`${page} ページ目のプレビュー`} />
       ) : (
-        <p className="hint">{picture === null ? 'プレビューを表示できませんでした。印刷画面で確認してください。' : 'プレビューを作成中…'}</p>
+        <p className="hint">{none}</p>
       )}
     </div>
   );

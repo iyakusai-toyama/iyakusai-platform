@@ -16,7 +16,7 @@ import type { UpdateLogItem } from '../../src/shared/update-log.js';
 import { setup } from '../discord-auth/helpers.js';
 import { ADMIN, seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 
-// 掲示板 › News over HTTP: the members read it, only an access administrator corrects, hides, stops or retries (the demo
+// 事務 › News over HTTP: the members read it, only an access administrator corrects, hides, stops or retries (the demo
 // composition, persona cookie), and the Bot's signed route gives the changes and takes the items (the Discord
 // composition: the Bot's routes exist only there). Synthetic people, keys, changes and texts only.
 
@@ -114,7 +114,7 @@ describe('the Bot', () => {
     const first = await bot();
     expect(first.status).toBe(200);
     expect(first.cache).toBe('no-store');
-    expect(first.json).toMatchObject({ version: 1, taken: null, batch: { day: '2026-12-27', problem: null, recent: [] }, guide: { limits: { items: 4 } } });
+    expect(first.json).toMatchObject({ version: 1, taken: null, batch: { day: '2026-12-27', problem: null, recent: [] }, guide: { limits: { title: 60, body: 500, paragraphs: 3 } } });
     expect(first.json.batch.releases).toEqual([{ id: '20261227-app', at: '2026-12-27T05:00:00.000Z', target: 'app', title: '合成の変更', detail: '合成の説明', prs: [{ number: 7, title: '合成の PR' }] }]);
 
     const second = await bot(answer(['20261227-app']));
@@ -122,6 +122,13 @@ describe('the Bot', () => {
     expect((await bot(answer(['20261228-app'], { outcome: 'none', items: [] }))).json).toMatchObject({ taken: { ok: true }, batch: null });
 
     expect(news.store.list(10, true)).toMatchObject([{ ...ITEM, at: '2026-12-27T05:00:00.000Z' }]);
+  });
+
+  it('may hand in as many items as a day gives, at their longest', async () => {
+    await buildForBot();
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...ITEM, title: `${i + 1} 件目${'題'.repeat(50)}`, body: '文'.repeat(500) }));
+    expect((await bot(answer(['20261227-app'], { items }))).json).toMatchObject({ taken: { ok: true, problem: null } });
+    expect(news.store.count(false)).toBe(40);
   });
 
   it('is told why a text was refused, and nothing is put on', async () => {
@@ -164,12 +171,12 @@ describe('the members', () => {
     expect((await call(TEMP, 'GET', '/api/bulletin/news')).status).toBe(403);
     expect((await call(TEMP, 'POST', '/api/bulletin/news/seen', { upTo: new Date(now).toISOString() })).status).toBe(403);
     expect((await call(MEMBER, 'GET', '/api/bulletin/meta')).json).toMatchObject({ enabled: true, news: true });
-    expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, news: { unread: 1, items: [{ title: '合成の記事', area: '印刷' }] } });
+    expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json).toMatchObject({ unreadTotal: 0, news: { unread: 1, items: [{ title: '合成の記事', area: '印刷', unread: true }] } });
     const list = (await call(MEMBER, 'GET', '/api/bulletin/news')).json;
     expect(list).toMatchObject({ total: 1, status: null, items: [{ ...ITEM, at: '2026-12-27T05:00:00.000Z', unread: true }] });
     expect(list.items[0]).not.toHaveProperty('revision');
     const { publishedAt } = list.items[0];
-    expect((await call(MEMBER, 'POST', '/api/bulletin/news/seen', { upTo: publishedAt })).json).toEqual({ unread: 0, items: [] });
+    expect((await call(MEMBER, 'POST', '/api/bulletin/news/seen', { upTo: publishedAt })).json).toMatchObject({ unread: 0, items: [{ title: '合成の記事', unread: false }] });
     expect((await call(MEMBER, 'GET', '/api/bulletin/summary')).json.news.unread).toBe(0);
     expect((await call(ADMIN, 'GET', '/api/bulletin/summary')).json.news.unread).toBe(1);
   });

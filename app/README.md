@@ -97,12 +97,12 @@ npm run test:e2e    # ブラウザの試験（Playwright の Chromium。ビル�
 - 物品貸出：`docs/unified/rental-workflow.md` など
 - 決定事項の台帳：[docs/decisions.md](docs/decisions.md)（決めたことの登録・変更・取り消し、Bot の読み取り）
 - 当日の画面：[docs/dayof.md](docs/dayof.md)（当日の欄の期間・本部からの連絡・その場で決めたこと・臨時スタッフに見せる範囲）
-- 掲示板：[docs/bulletin.md](docs/bulletin.md)（委員へのお知らせ・表示対象の部局・掲載期間・ホームの新着）
-- 掲示板 › News：[docs/news.md](docs/news.md)（基盤システムの変更を Bot が委員向けに書いて載せる）
+- 掲示板：[docs/bulletin.md](docs/bulletin.md)（委員へのお知らせ・表示対象の部局・掲載期間・ホームの新着・Bot が拾うお知らせの候補）
+- 事務 › News：[docs/news.md](docs/news.md)（基盤システムの変更を Bot が委員向けに書いて載せる）
 - パスワード帳：[docs/vault.md](docs/vault.md)（委員会のアカウントの ID とパスワード。区分ごとに部局と人で見られる人を決める・パスワードの入れ直し・記録・紙の控え）
 - 会計・連絡先を開くときの本人確認：[docs/confirm.md](docs/confirm.md)（12 時間ごとにパスワードかパスキー。メールの画面とパスワード帳もパスキーで開ける）
 - 印刷：[docs/print.md](docs/print.md)（長いPDFを小分けに印刷・大判ポスターの分割（GATCHAN を `/gatchan/`）・封筒の宛名印刷（封筒印刷ツールを `/envelope/`）。どちらもログインした委員に配る。PDF と宛名はブラウザの中だけで扱う）
-- 白パス：[docs/pass-uses.md](docs/pass-uses.md)（特別駐車券の使用を委員が報告し、月末に大学の使用報告書の用紙へ読み込んで印刷する）
+- 白パス：[docs/pass-uses.md](docs/pass-uses.md)（特別駐車券の申請用紙・使用の報告・使用報告書。使用を委員が報告し、月末に大学の用紙へ読み込んで印刷する）
 - ロールと部署：[docs/department-roles.md](docs/department-roles.md)（Discord のロールをどの部署として扱うか。マスター管理者が画面で決める・保存前に部署が変わる委員を出す・前の版に戻すときの注意）。部署の割り振り（アプリの中の名簿）は [docs/assignments.md](docs/assignments.md)
 - 委員の氏名：[docs/member-names.md](docs/member-names.md)（アプリと Bot に出す委員の氏名。マスター管理者が画面で入れる・名前のない委員から入れる・前の版に戻すときの注意）
 - 登録と臨時スタッフ：[docs/auth-settings.md](docs/auth-settings.md)（一括登録の受付・共用アカウント・臨時スタッフの番号帯をマスター管理者が画面で決める・権限設定者の救済のコマンド・前の版に戻すときの注意）

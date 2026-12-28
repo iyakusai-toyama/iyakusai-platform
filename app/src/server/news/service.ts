@@ -3,7 +3,7 @@ import { NEWS_AREAS, NEWS_LIMITS, NEWS_LINKS, newsTextProblem, type NewsInput, t
 import type { UpdateLogItem, UpdateTarget } from '../../shared/update-log.js';
 import type { NewsReleaseRow, NewsRow, NewsStore } from './store.js';
 
-// 掲示板 › News (2026-12-28, ../../../docs/news.md): which changes in production the Bot is still to write about, and what
+// 事務 › News (2026-12-28, ../../../docs/news.md): which changes in production the Bot is still to write about, and what
 // becomes of its answer. The changes are those of ログ › システムの更新 (the button's runs and the record placed by hand); a
 // change that failed or was taken back gives nothing. The Bot is given one day's changes at a time, the oldest first.
 
@@ -24,11 +24,14 @@ export interface NewsBatch {
   recent: { day: string; area: string; title: string }[];
 }
 
-/** The choices the Bot writes within. */
+/**
+ * The choices the Bot writes within. How many items a day's changes give has no limit (2026-12-28, the chair): with one,
+ * the changes past it were left out without a word. `items` stays for a Bot from before that, which reads it as "at most".
+ */
 export const NEWS_GUIDE = {
   areas: NEWS_AREAS,
   links: NEWS_LINKS,
-  limits: { items: NEWS_LIMITS.batchItems, title: NEWS_LIMITS.title, body: NEWS_LIMITS.body, paragraphs: NEWS_LIMITS.paragraphs },
+  limits: { items: NEWS_LIMITS.batchPrs, title: NEWS_LIMITS.title, body: NEWS_LIMITS.body, paragraphs: NEWS_LIMITS.paragraphs },
 } as const;
 
 export interface NewsAnswer {
@@ -106,9 +109,7 @@ export class NewsService {
         ? (answer.reason ?? 'Bot が文章を作れませんでした。')
         : answer.items.length === 0
           ? '記事がありません。'
-          : answer.items.length > NEWS_LIMITS.batchItems
-            ? `記事が多すぎます（${NEWS_LIMITS.batchItems}件まで）。`
-            : (answer.items.map((i) => newsTextProblem(i)).find((p) => p !== null) ?? null);
+          : (answer.items.map((i) => newsTextProblem(i)).find((p) => p !== null) ?? null);
     if (problem) {
       this.store.refuse(answer.releases, problem, now);
       return problem;
@@ -135,7 +136,11 @@ export class NewsService {
   }
 
   summary(userId: string): NewsSummary {
-    const unread = this.store.list(NEWS_LIMITS.page, false).filter(this.unreadFor(userId));
-    return { unread: unread.length, items: unread.slice(0, NEWS_LIMITS.homeItems).map(({ id, at, area, kind, title }) => ({ id, at, area, kind, title })) };
+    const isUnread = this.unreadFor(userId);
+    const items = this.store.list(NEWS_LIMITS.page, false).map((row) => ({ ...row, unread: isUnread(row) }));
+    return {
+      unread: items.filter((i) => i.unread).length,
+      items: items.slice(0, NEWS_LIMITS.homeItems).map(({ id, at, area, kind, title, unread }) => ({ id, at, area, kind, title, unread })),
+    };
   }
 }

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""統合アプリの「掲示板 › News」を書く部分(news.py・news_cog.py・2026-12-28)の試験。合成データのみ。
+"""統合アプリの「事務 › News」を書く部分(news.py・news_cog.py・2026-12-28)の試験。合成データのみ。
 cog の試験は discord.py が無ければ飛ばす。"""
 
 from __future__ import annotations
@@ -169,14 +169,21 @@ class PullTests(_HttpTests):
 class PromptTests(unittest.TestCase):
     def test_holds_the_choices_the_material_and_what_was_wrong(self):
         text = N.build_prompt({**BATCH, "problem": "URLが入っています。"}, GUIDE, {7: "七の本文", 8: ""})
-        for part in ("印刷／タスク／全体", "#/print … 印刷", "60 字まで", "多くても 4 件", "2026-12-26 [タスク] 前の記事", "URLが入っています。",
+        for part in ("印刷／タスク／全体", "#/print … 印刷", "60 字まで", "件数に上限は無い", "2026-12-26 [タスク] 前の記事", "URLが入っています。",
                      "## 変更 1(統合アプリ): 合成の変更", "記録の説明: 合成の説明", "## 変更 2(Discord の Bot): Bot の変更", '{"items": [{"area"'):
             self.assertIn(part, text)
         self.assertEqual(text.count("七の本文"), 1)     # 二つの変更に出る PR は 1 回だけ
         self.assertNotIn("20261227-app", text)
 
     def test_the_material_has_a_limit(self):
-        self.assertLess(len(N.material(BATCH, {7: "あ" * 90_000})), N.MATERIAL_MAX + 20)
+        self.assertLess(len(N.material(BATCH, {7: "あ" * 200_000})), N.MATERIAL_MAX + 20)
+
+    def test_a_full_batch_is_given_whole(self):
+        prs = [{"number": n, "title": f"合成の PR {n}"} for n in range(1, 31)]
+        batch = {**BATCH, "releases": [{"id": f"r{i}", "at": "x", "target": "app", "title": "合成", "detail": "あ" * 2000, "prs": prs[i * 3:i * 3 + 3]} for i in range(10)]}
+        text = N.material(batch, {p["number"]: N.clean_pull_body("い" * 9000) for p in prs})
+        self.assertIn("合成の PR 30", text)
+        self.assertLess(len(text), N.MATERIAL_MAX)
 
     def test_lists_each_pull_once(self):
         self.assertEqual(N.pull_numbers(BATCH), [7, 8])
@@ -190,6 +197,10 @@ class AnswerTests(unittest.TestCase):
         got = self.parse("説明です。\n```json\n" + json.dumps({"items": [{**ITEM, "title": "**合成**の\n記事", "body": "`一つ目`\n\n\n\n二つ目", "href": "https://example.com/", "x": 1}]}, ensure_ascii=False) + "\n```")
         self.assertEqual(got, {"releases": ["20261227-app", "20261227-bot"], "outcome": "written", "reason": None,
                                "items": [{**ITEM, "title": "合成の 記事", "href": None}]})
+
+    def test_leaves_no_item_out_however_many_there_are(self):
+        got = self.parse({"items": [{**ITEM, "title": f"合成の記事 {i}"} for i in range(45)]})
+        self.assertEqual([i["title"] for i in got["items"]], [f"合成の記事 {i}" for i in range(45)])
 
     def test_nothing_to_tell(self):
         self.assertEqual(self.parse({"items": []})["outcome"], "none")

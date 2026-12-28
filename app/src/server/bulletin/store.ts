@@ -160,6 +160,11 @@ export class BulletinStore {
     return raw ? BulletinStore.row(raw) : null;
   }
 
+  /** A save with this token made a notice already (this one is that save, sent again). */
+  tokenUsed(token: string): boolean {
+    return this.byToken(token) !== null;
+  }
+
   /**
    * The notices of one list on `today` (Japan date), whoever they are for; the caller keeps those the person may see.
    * current: 重要 first, then the newest announcement. scheduled: the nearest first day first. ended: the latest to

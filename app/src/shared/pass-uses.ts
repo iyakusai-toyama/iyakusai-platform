@@ -1,6 +1,6 @@
 // 白パス (2026-12-28, ../../docs/pass-uses.md): who used a 特別駐車券, reported by the members themselves as they use it. At the
-// end of the month someone sets the month's reports on the university's form (印刷 › 入力して印刷), adds what is missing and
-// prints it. Applying for the passes is another form, and has nothing to do with these reports.
+// end of the month someone sets the month's reports on the university's form, adds what is missing and prints it. Applying
+// for the passes is another form, on the same screen, and has nothing to do with these reports.
 
 import { isDateOnly } from './calendar.js';
 import type { PrintFormMember } from './print-forms.js';
@@ -8,6 +8,8 @@ import type { PrintFormMember } from './print-forms.js';
 /** The two forms, by the ids they have in the server's list (print-forms.ts). A server without them has no way to them. */
 export const PASS_REPORT_FORM = 'white-pass-report';
 export const PASS_APPLICATION_FORM = 'white-pass';
+/** 白パス has these; 印刷 leaves them out and says where they are (2026-12-28, the chair). */
+export const isPassForm = (id: string) => id === PASS_REPORT_FORM || id === PASS_APPLICATION_FORM;
 
 export const PASS_USE_ID = /^pu_[0-9a-f]{16}$/;
 /** One saving, so that sending it again does not make a second report. */
@@ -60,16 +62,25 @@ export function shiftMonth(month: string, by: number): string {
   return new Date(Date.UTC(year, n - 1 + by, 1)).toISOString().slice(0, 7);
 }
 
-/** `#/pass`, `#/pass/2026-12` and `#/pass/2026-12/report`. `month` null: this month. */
+/**
+ * `#/pass`, `#/pass/2026-12`, and the forms being filled in: `#/pass/application` and `#/pass/2026-12/report`. `month`
+ * null: this month.
+ */
 export interface PassRoute {
   month: string | null;
-  report: boolean;
+  form: 'application' | 'report' | null;
 }
 export function parsePassRoute(parts: string[]): PassRoute {
+  if (parts[0] === 'application') return { month: null, form: 'application' };
   const month = parts[0] && isMonth(parts[0]) ? parts[0] : null;
-  return { month, report: month !== null && parts[1] === 'report' };
+  return { month, form: month !== null && parts[1] === 'report' ? 'report' : null };
 }
-export const passHref = ({ month, report }: PassRoute) => ['#/pass', month, month && report ? 'report' : null].filter(Boolean).join('/');
+export function passHref({ month, form }: PassRoute): string {
+  if (form === 'application') return '#/pass/application';
+  return ['#/pass', month, month && form].filter(Boolean).join('/');
+}
+/** Where 印刷 had the two forms until 2026-12-28 (`#/print/<form>`): the links kept from then open them here. */
+export const passRouteOfForm = (formId: string): PassRoute => ({ month: null, form: formId === PASS_APPLICATION_FORM ? 'application' : null });
 
 /** 令和 began on this day; the form has no other era. */
 const FIRST_DAY = '2019-05-01';

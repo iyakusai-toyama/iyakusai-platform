@@ -11,7 +11,7 @@ import { boardHash, parseBoardQuery } from '../../src/shared/bulletin.js';
 import { NEWS_LIMITS, NEWS_LINKS, newsDayLabel, newsFormProblem, newsMonth, newsMonthLabel, newsParagraphs, newsTextProblem, type NewsInput } from '../../src/shared/news.js';
 import type { UpdateLogItem } from '../../src/shared/update-log.js';
 
-// 掲示板 › News: the rules for a text, which changes the Bot is given and what becomes of its answers, and what is new for
+// 事務 › News: the rules for a text, which changes the Bot is given and what becomes of its answers, and what is new for
 // whom. Synthetic changes, people and texts only.
 
 const NOW = '2026-12-28T03:00:00.000Z';
@@ -75,10 +75,10 @@ describe('the rules for a text', () => {
 });
 
 describe('News in the address bar', () => {
-  it('is a part of the board, with the item it was opened at', () => {
+  it('is under the address of the board, with the item it was opened at', () => {
     const read = (query: string) => parseBoardQuery(new URLSearchParams(query), 'news');
     expect(boardHash(read(''))).toBe('#/board/news');
-    expect(read('n=nw_0123456789abcdef')).toEqual({ postId: null, creating: false, news: true, newsId: 'nw_0123456789abcdef' });
+    expect(read('n=nw_0123456789abcdef')).toMatchObject({ postId: null, creating: false, news: true, newsId: 'nw_0123456789abcdef' });
     expect(boardHash(read('n=nw_0123456789abcdef'))).toBe('#/board/news?n=nw_0123456789abcdef');
     expect(boardHash(read('n=../../etc&p=bb_0123456789abcdef'))).toBe('#/board/news');
   });
@@ -163,7 +163,13 @@ describe('what the Bot is given, and what becomes of its answer', () => {
     expect(news.status()).toMatchObject({ waiting: 0, failed: 1, problem: '合成の理由' });
     expect(store.retryFailed(now)).toBe(1);
     expect(next()).toEqual(['a']);
-    expect(news.take(answer(['a'], { items: Array.from({ length: 5 }, () => item()) }))).toContain('多すぎ');
+  });
+
+  it('puts on every item of a day, however many there are, in the order given', () => {
+    changes = [change('a', '2026-12-27T01:00:00.000Z')];
+    const titles = Array.from({ length: 24 }, (_, i) => `合成の記事 その ${i + 1}`);
+    expect(news.take(answer(['a'], { items: titles.map((title) => item({ title })) }))).toBeNull();
+    expect(store.list(100, false).map((n) => n.title)).toEqual(titles);
   });
 
   it('does not take an answer twice, for a change it does not know, or while the writing is off', () => {
@@ -189,13 +195,15 @@ describe('what the Bot is given, and what becomes of its answer', () => {
   it('is new for a person until they opened News, for two weeks, and never from before News began', () => {
     changes = [change('before', '2026-12-27T01:00:00.000Z'), change('after', '2026-12-28T04:00:00.000Z')];
     news.take(answer(['before']));
-    expect(news.summary('u1')).toEqual({ unread: 0, items: [] });
+    // The home screen lists the newest ones all the same, without 新着.
+    expect(news.summary('u1')).toMatchObject({ unread: 0, items: [{ unread: false }] });
     now = '2026-12-28T05:00:00.000Z';
     expect(news.take(answer(['after'], { items: [item({ title: '新しい記事' }), item({ title: '二つ目' })] }))).toBeNull();
-    expect(news.summary('u1')).toMatchObject({ unread: 2, items: [{ title: '新しい記事' }, { title: '二つ目' }] });
+    expect(news.summary('u1')).toMatchObject({ unread: 2, items: [{ title: '新しい記事', unread: true }, { title: '二つ目', unread: true }, { unread: false }] });
     store.markSeen('u1', now);
     store.markSeen('u1', NOW); // never back
     expect(news.summary('u1').unread).toBe(0);
+    expect(news.summary('u1').items.map((i) => i.unread)).toEqual([false, false, false]);
     expect(news.summary('u2').unread).toBe(2);
     now = '2027-01-12T05:00:00.000Z';
     expect(news.summary('u2').unread).toBe(0);
