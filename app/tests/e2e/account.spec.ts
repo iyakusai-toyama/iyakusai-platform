@@ -93,7 +93,7 @@ test('nested-group member logs in and reads every shared mailbox, as every curre
   // A current member reads every approved shared mailbox, granted or not; editing still follows the grants
   // (app/docs/requirements.md R13, the same policy tests/api/account-http.test.ts checks since #139).
   for (const id of ['mbx-support', 'mbx-billing', 'mbx-sales']) await expect(page.locator(`[data-mailbox-id="${id}"]`)).toBeVisible();
-  await expect(page.getByText('デモ用ペルソナ')).toHaveCount(0);
+  await expect(page.getByTestId('demo-entrance')).toHaveCount(0);
   expect((await page.request.get('/api/personas')).status()).toBe(404);
   await logout(page);
 });
