@@ -36,7 +36,7 @@ PULL_MAX_BYTES = 2 * 1024 * 1024
 # 認証なしの GitHub API は 1 時間 60 回まで、同じ PC の「アプリの更新」の道具と分け合う。これだけ残して止める
 RATE_RESERVE = 25
 PULL_BODY_MAX = 2500           # 1 件の本文として AI に渡す長さ
-MATERIAL_MAX = 45_000          # 資料全体の長さ
+MATERIAL_MAX = 100_000         # 資料全体の長さ。1 回分(変更 10 件・PR 30 件)が全部入る
 
 TARGET_LABELS = {"app": "統合アプリ", "bot": "Discord の Bot", "site": "Web サイト", "server": "サーバー"}
 
@@ -98,7 +98,7 @@ def _check(data) -> dict:
         raise KibanFetchError("応答の形式が契約と違う(news)")
     batch, guide, taken = data.get("batch"), data.get("guide"), data.get("taken")
     limits = guide.get("limits") if isinstance(guide, dict) else None
-    ok = (isinstance(limits, dict) and all(type(limits.get(k)) is int for k in ("items", "title", "body", "paragraphs"))
+    ok = (isinstance(limits, dict) and all(type(limits.get(k)) is int for k in ("title", "body", "paragraphs"))
           and isinstance(guide.get("areas"), list) and all(isinstance(a, str) for a in guide["areas"])
           and isinstance(guide.get("links"), list)
           and all(isinstance(x, dict) and isinstance(x.get("href"), str) and isinstance(x.get("label"), str) for x in guide["links"]))
@@ -186,7 +186,8 @@ INSTRUCTIONS = """\
 「自分に関係あるか・どこで使えるか」をすぐに分かる記事にしてください。確認なしでそのまま載ります。
 
 # 記事にするもの
-- 委員が画面や使い方で気づく変更だけ。関係する変更は 1 件にまとめる。多くても {items} 件で、大事な順に並べる
+- 委員が画面や使い方で気づく変更だけ。件数に上限は無いので、当てはまる変更は省かずに全部書き、大事な順に並べる
+- 1 件に書くのは 1 つの話。同じ機能についての変更は 1 件にまとめ、別の機能の変更は、同じ画面の話でも別の記事にする
 - 記事にしないもの: 試験、CI、部品の更新、サーバーの作業、開発の文書、反映や保守の道具、公開デモ、見た目に出ない準備、
   委員が気づかないほど小さい直し、システムの管理者だけが使う細かい設定
 - 「既定は無効」「設定するまで動かない」「まだ使えない」と書かれた機能は、使えるようにしたと資料から分かるときだけ書く
@@ -227,7 +228,7 @@ INSTRUCTIONS = """\
 def build_prompt(batch: dict, guide: dict, bodies: dict[int, str]) -> str:
     limits = guide["limits"]
     head = INSTRUCTIONS.format(
-        items=limits["items"], title=limits["title"], body=limits["body"], paragraphs=limits["paragraphs"],
+        title=limits["title"], body=limits["body"], paragraphs=limits["paragraphs"],
         areas="／".join(guide["areas"]), links="\n".join(f"  {x['href']} … {x['label']}" for x in guide["links"]))
     parts = [head]
     if batch.get("problem"):
@@ -280,7 +281,7 @@ def parse_answer(text: str, batch: dict, guide: dict) -> dict:
         return failed("答えが決めた形(JSON)になっていませんでした。")
     links = {x["href"] for x in guide["links"]}
     items = []
-    for raw in raw_items[:20]:
+    for raw in raw_items:
         if not isinstance(raw, dict):
             return failed("答えの記事の形が違いました。")
         if raw.get("area") not in guide["areas"]:

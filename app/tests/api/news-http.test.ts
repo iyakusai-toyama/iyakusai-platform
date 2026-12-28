@@ -114,7 +114,7 @@ describe('the Bot', () => {
     const first = await bot();
     expect(first.status).toBe(200);
     expect(first.cache).toBe('no-store');
-    expect(first.json).toMatchObject({ version: 1, taken: null, batch: { day: '2026-12-27', problem: null, recent: [] }, guide: { limits: { items: 4 } } });
+    expect(first.json).toMatchObject({ version: 1, taken: null, batch: { day: '2026-12-27', problem: null, recent: [] }, guide: { limits: { title: 60, body: 500, paragraphs: 3 } } });
     expect(first.json.batch.releases).toEqual([{ id: '20261227-app', at: '2026-12-27T05:00:00.000Z', target: 'app', title: '合成の変更', detail: '合成の説明', prs: [{ number: 7, title: '合成の PR' }] }]);
 
     const second = await bot(answer(['20261227-app']));
@@ -122,6 +122,13 @@ describe('the Bot', () => {
     expect((await bot(answer(['20261228-app'], { outcome: 'none', items: [] }))).json).toMatchObject({ taken: { ok: true }, batch: null });
 
     expect(news.store.list(10, true)).toMatchObject([{ ...ITEM, at: '2026-12-27T05:00:00.000Z' }]);
+  });
+
+  it('may hand in as many items as a day gives, at their longest', async () => {
+    await buildForBot();
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...ITEM, title: `${i + 1} 件目${'題'.repeat(50)}`, body: '文'.repeat(500) }));
+    expect((await bot(answer(['20261227-app'], { items }))).json).toMatchObject({ taken: { ok: true, problem: null } });
+    expect(news.store.count(false)).toBe(40);
   });
 
   it('is told why a text was refused, and nothing is put on', async () => {
