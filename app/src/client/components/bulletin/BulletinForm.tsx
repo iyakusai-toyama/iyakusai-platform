@@ -15,6 +15,9 @@ interface Props {
   initial: BulletinInput;
   /** Edit: the notice and the version the form was opened from. */
   base?: { id: string; version: number };
+  /** New: the draft of お知らせの候補 it is made of (2026-12-28), and what to look at before it goes on the board. */
+  candidateId?: string;
+  note?: string;
   /** Department names offered as 表示対象. */
   departments: string[];
   /** Today in Japan time (YYYY-MM-DD): the quick choices of the last day count from it. */
@@ -31,7 +34,7 @@ const QUICK_DAYS: { label: string; days: number }[] = [
   { label: '1 か月', days: 30 },
 ];
 
-export function BulletinForm({ mode, initial, base, departments, today, onSaved, onCancel, onReload }: Props) {
+export function BulletinForm({ mode, initial, base, candidateId, note, departments, today, onSaved, onCancel, onReload }: Props) {
   const id = useId();
   const [token] = useState(() => newOperationId());
   const [title, setTitle] = useState(initial.title);
@@ -71,7 +74,7 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
     setError(null);
     setConflict(false);
     try {
-      onSaved(mode === 'new' ? await bulletinApi.create({ ...input, clientToken: token }) : await bulletinApi.update(base!.id, { ...input, expectedVersion: base!.version, announce }));
+      onSaved(mode === 'new' ? await bulletinApi.create({ ...input, clientToken: token, ...(candidateId ? { candidateId } : {}) }) : await bulletinApi.update(base!.id, { ...input, expectedVersion: base!.version, announce }));
     } catch (err) {
       setError(toFailure(err).message);
       setConflict(err instanceof ApiFailure && err.status === 409 && mode === 'edit');
@@ -83,6 +86,7 @@ export function BulletinForm({ mode, initial, base, departments, today, onSaved,
   return (
     <form className="panel bulletin-form" onSubmit={submit} aria-labelledby={`${id}-title`} noValidate data-testid="bulletin-form">
       <h2 id={`${id}-title`}>{mode === 'new' ? 'お知らせを作成' : 'お知らせを編集'}</h2>
+      {note && <p className="hint">{note}</p>}
       {error && (
         <div className="status error" role="alert" data-testid="bulletin-form-error">
           <p>{error}</p>

@@ -15,12 +15,12 @@ interface AnswerFor<T> {
 const ownAnswer = <T, L extends { data: AnswerFor<T> | null }>(loader: L, who: string | null): Omit<L, 'data'> & { data: T | null } => ({ ...loader, data: loader.data && loader.data.who === who ? loader.data.value : null });
 
 /**
- * What the row of 事務 needs from the server (2026-12-28): which of its screens this person has (News, the past chats, the
- * website's figures) and how much of News is new. Asked for once the person (`who`, null: signed out) first opens 事務,
+ * What the row of 事務 needs from the server (2026-12-28): which of its screens this person has (News, お知らせの候補,
+ * the past chats, the website's figures), how much of News is new and how many of those drafts wait. Asked for once the person (`who`, null: signed out) first opens 事務,
  * not at the start of the app, and kept while they move about. The screens of the records read the same two answers
  * (LogsView.tsx). `vaultAnswered`: the password book's answer, which App.tsx asks for itself, is in too.
  */
-export function useOffice({ who, shown, onNews, refresh, vaultAnswered }: { who: string | null; shown: boolean; onNews: boolean; refresh: number; vaultAnswered: boolean }) {
+export function useOffice({ who, shown, onNews, onCandidates, refresh, vaultAnswered }: { who: string | null; shown: boolean; onNews: boolean; onCandidates: boolean; refresh: number; vaultAnswered: boolean }) {
   const [openedBy, setOpenedBy] = useState<string | null>(null);
   if (shown && who !== null && openedBy !== who) setOpenedBy(who);
   /** The person to ask for: null until they open 事務. */
@@ -43,14 +43,18 @@ export function useOffice({ who, shown, onNews, refresh, vaultAnswered }: { who:
   const board = useLoader(loadBoard);
   // Not while News is shown: opening it is reading it, so the count is asked for again when the person leaves it.
   const counting = shown && !onNews ? reader : null;
-  const loadUnread = useCallback(
-    async (signal: AbortSignal): Promise<number> => {
+  const loadCounts = useCallback(
+    async (signal: AbortSignal): Promise<{ news: number; candidates: number }> => {
       void refresh;
-      return counting === null ? 0 : ((await bulletinApi.summary(signal)).news?.unread ?? 0);
+      // Asked for again on leaving お知らせの候補, where they are dealt with.
+      void onCandidates;
+      if (counting === null) return { news: 0, candidates: 0 };
+      const summary = await bulletinApi.summary(signal);
+      return { news: summary.news?.unread ?? 0, candidates: summary.candidates ?? 0 };
     },
-    [counting, refresh],
+    [counting, refresh, onCandidates],
   );
-  const unread = useLoader(loadUnread);
+  const counts = useLoader(loadCounts);
 
   // Once all have answered (or failed to), the row keeps its late screens, also while they are asked again.
   const [answeredFor, setAnsweredFor] = useState<string | null>(null);
@@ -63,7 +67,10 @@ export function useOffice({ who, shown, onNews, refresh, vaultAnswered }: { who:
     site: ownAnswer<SiteStatsMeta, typeof siteLoader>(siteLoader, seenBy),
     /** News is there unless the server says it is off: it stands in the middle of the row, so it does not come late. */
     news: board.data === null || board.data.news,
-    unreadNews: onNews ? 0 : (unread.data ?? 0),
+    unreadNews: onNews ? 0 : (counts.data?.news ?? 0),
+    /** Likewise in the middle of the row. The screen itself says how many there are. */
+    candidates: board.data === null || board.data.candidates,
+    openCandidates: onCandidates ? 0 : (counts.data?.candidates ?? 0),
     /** The row's late screens (navLayout.ts) are known. */
     answered,
   };

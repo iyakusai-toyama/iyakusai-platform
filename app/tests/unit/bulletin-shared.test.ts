@@ -17,7 +17,7 @@ describe('the rows of the home screen', () => {
     id, announcedAt, unread, title: id, excerpt: '', important: false, departments: [], startsOn: null, endsOn: null, phase: 'current', authorName: '合成 総務',
   });
   const news = (id: string, at: string, unread = false) => ({ id, at, unread, area: '印刷' as const, kind: 'new' as const, title: id });
-  const ids = (s: Partial<BulletinSummaryResponse>) => homeBoardRows({ unreadTotal: 0, items: [], recent: [], news: null, ...s }).map((r) => r.item.id);
+  const ids = (s: Partial<BulletinSummaryResponse>) => homeBoardRows({ unreadTotal: 0, items: [], recent: [], news: null, candidates: null, ...s }).map((r) => r.item.id);
 
   it('are the notices not opened yet, then the newest of the rest and of News by day, five in all', () => {
     const recent = [notice('read-27', '2026-12-27T03:00:00.000Z'), notice('read-20', '2026-12-20T03:00:00.000Z')];
@@ -84,10 +84,10 @@ describe('who a notice is for, and the words on screen', () => {
 describe('the board in the address bar', () => {
   it('reads and writes the list, an opened notice and the form', () => {
     const read = (query: string) => parseBoardQuery(new URLSearchParams(query));
-    expect(read('')).toEqual({ postId: null, creating: false, news: false, newsId: null });
-    expect(read('new=1')).toEqual({ postId: null, creating: true, news: false, newsId: null });
+    expect(read('')).toEqual({ postId: null, creating: false, news: false, newsId: null, candidates: false, fromId: null });
+    expect(read('new=1')).toEqual({ postId: null, creating: true, news: false, newsId: null, candidates: false, fromId: null });
     const open = read('p=bb_0123456789abcdef&new=1');
-    expect(open).toEqual({ postId: 'bb_0123456789abcdef', creating: false, news: false, newsId: null });
+    expect(open).toEqual({ postId: 'bb_0123456789abcdef', creating: false, news: false, newsId: null, candidates: false, fromId: null });
     expect(boardHash(open)).toBe('#/board?p=bb_0123456789abcdef');
     expect(boardHash(read('new=1'))).toBe('#/board?new=1');
     // Anything that is not a notice's ID is dropped, never sent to the server.

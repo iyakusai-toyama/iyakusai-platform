@@ -53,7 +53,7 @@ test('News is beside お知らせ in the row of 事務: the count, the months, t
   await expect(page).toHaveURL(/#\/print/);
   await page.goBack();
   await expect(page.getByTestId('news')).toBeVisible();
-  await row.getByRole('link', { name: 'お知らせ' }).click();
+  await row.getByRole('link', { name: 'お知らせ', exact: true }).click();
   await expect(page).toHaveURL(/#\/board$/);
   // Read by opening it: no count any more.
   await expect(page.getByTestId('bulletin-list-current')).toBeVisible();

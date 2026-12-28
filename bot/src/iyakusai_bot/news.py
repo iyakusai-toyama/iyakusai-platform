@@ -52,14 +52,14 @@ def _opener(settings: KibanSettings | None = None):
     return urllib.request.build_opener(*handlers)
 
 
-def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict | None:
-    """書いた記事(無ければ None)を渡し、次に書く変更を受け取る。アプリが未対応(404)なら None。
+def post_signed(settings: KibanSettings, key: bytes, path: str, payload: dict) -> dict | None:
+    """署名を付けてアプリの口に JSON を送り、JSON の答えを返す。アプリが未対応(404)なら None。失敗は KibanFetchError。
 
-    返すのは {"taken": {"ok", "problem"} | None, "batch": dict | None, "guide": dict}。失敗は KibanFetchError。
+    News とお知らせの候補(board.py)が使う。答えの形は呼ぶ側が確かめる。
     """
-    body = json.dumps({"answer": answer}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    headers = {**signed_headers(key, body, path=NEWS_PATH), "Content-Type": "application/json", "Accept": "application/json"}
-    req = urllib.request.Request(settings.app_url + NEWS_PATH, data=body, method="POST", headers=headers)
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    headers = {**signed_headers(key, body, path=path), "Content-Type": "application/json", "Accept": "application/json"}
+    req = urllib.request.Request(settings.app_url + path, data=body, method="POST", headers=headers)
     try:
         with _opener(settings).open(req, timeout=settings.timeout_sec) as resp:
             if resp.status != 200:
@@ -81,7 +81,16 @@ def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict |
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise KibanFetchError("応答が JSON ではない") from None
-    return _check(data)
+    return data
+
+
+def exchange(settings: KibanSettings, key: bytes, answer: dict | None) -> dict | None:
+    """書いた記事(無ければ None)を渡し、次に書く変更を受け取る。アプリが未対応(404)なら None。
+
+    返すのは {"taken": {"ok", "problem"} | None, "batch": dict | None, "guide": dict}。失敗は KibanFetchError。
+    """
+    data = post_signed(settings, key, NEWS_PATH, {"answer": answer})
+    return None if data is None else _check(data)
 
 
 def _check(data) -> dict:
@@ -188,7 +197,7 @@ INSTRUCTIONS = """\
 - title: {title} 字まで(40 字前後がよい)。委員から見て何ができる・どう変わったかを文で書く。機能の内部の名前で終わらせない
 - body: 1〜{paragraphs} 段落、合計 80〜250 字くらい({body} 字を超えない)。段落の間は空の行。
   ① 何ができる・どう変わったか ② どこを開くか(「会計 › 帳簿」のように) ③ 使える人が限られるならその範囲や注意
-  お知らせ・News・印刷・白パス・Bot の依頼・システムの更新・Webサイトの閲覧数・Google Chat・パスワード帳は、上のタブ「事務」の中に並んでいる。
+  お知らせ・お知らせの候補・News・印刷・白パス・Bot の依頼・システムの更新・Webサイトの閲覧数・Google Chat・パスワード帳は、上のタブ「事務」の中に並んでいる。
   資料に「印刷タブ」「掲示板 › News」「ログ › システムの更新」などとあっても「事務 › 印刷」「事務 › News」「事務 › システムの更新」のように書く
 - area: どの画面の話か。次から 1 つ選ぶ: {areas}
   (「全体」は、ログイン・見た目・通知・AI の接続など、1 つの画面に収まらないもの)

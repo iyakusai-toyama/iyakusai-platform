@@ -25,6 +25,7 @@
 | 統合アプリの Bot タブ | アプリから受けた依頼（ジョブ）を実行して結果を返す（[取り決め](../docs/contracts/bot-front.md)） | `assistant_*.py` |
 | 基盤のデータ | 統合アプリの物品と受信箱の状態を `/ask` の資料に加える（[取り決め](../docs/contracts/bot-datasource.md)） | `kiban.py`・`kiban_cog.py` |
 | 掲示板の News | 統合アプリに入った変更を、委員向けの短い記事にして「事務 › News」に載せる（[説明](../app/docs/news.md)） | `news.py`・`news_cog.py` |
+| お知らせの候補 | アプリで［今すぐ抽出する］が押されたら、Discord と委員会メールから周知したほうがよいことを拾い、お知らせの下書きにして渡す（[説明](../app/docs/bulletin.md)） | `board.py`・`board_cog.py` |
 | 部局の表 | タスクの部局（役員会・部・課）の表を、統合アプリの部署の割り振りから受け取る。効くのは次の起動から（[説明](docs/org-departments.md)） | `org_departments.py`・`kiban.py` |
 | 収集 | Discord の記録の収集（`collectors/discord/`）を定期的に動かす | `collector.py` |
 | `/roles` | Discord のロールごとの人数・そのロールの人・その人のロールを表示する。同じ内容を約 10 分ごとに `/ask` の資料へ写す。メンバーは REST で読むので、Server Members Intent の許可が要る（Gateway では要求しない） | `roles.py`・`role_logic.py` |

@@ -32,6 +32,7 @@ import { parseSettingsSection, type SettingsSection } from './components/setting
 import type { TaskFocus } from './components/tasks/TasksView';
 import { parseBotSection, type BotSection } from './components/bot/botSections';
 import type { ContactPrefill } from './components/contacts/ContactsView';
+import { BOARD_CANDIDATES_HREF } from '../shared/board-candidates';
 import { BOARD_HREF, boardHash, parseBoardQuery } from '../shared/bulletin';
 import { NEWS_HREF } from '../shared/news';
 import { VAULT_HREF, type VaultMetaResponse } from '../shared/vault';
@@ -125,6 +126,9 @@ export interface Route {
   /** News (2026-12-28, `#/board/news`), and the item it was opened at (`n=`). */
   boardNews: boolean;
   boardNewsId: string | null;
+  /** お知らせの候補 (2026-12-28, `#/board/candidates`), and the draft the form is filled in from (`new=1&from=`). */
+  boardCandidates: boolean;
+  boardFromId: string | null;
   /** 会計 (2026-11-05): the part of the books shown (`#/books/<section>`). */
   booksSection: BooksSection | null;
   /** One of the person's own 立替 opened in 立替の申請 (`c=`, from a notification; read once, 2026-12-26). */
@@ -170,6 +174,8 @@ const EMPTY_ROUTE: Route = {
   boardNew: false,
   boardNews: false,
   boardNewsId: null,
+  boardCandidates: false,
+  boardFromId: null,
   booksSection: null,
   booksClaimId: null,
   settingsSection: null,
@@ -209,7 +215,7 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'board') {
     const board = parseBoardQuery(params, parts[1]);
-    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating, boardNews: board.news, boardNewsId: board.newsId };
+    return { ...EMPTY_ROUTE, view: 'board', boardPostId: board.postId, boardNew: board.creating, boardNews: board.news, boardNewsId: board.newsId, boardCandidates: board.candidates, boardFromId: board.fromId };
   }
   if (parts[0] === 'books') {
     const booksSection = parseBooksSection(parts[1]);
@@ -265,7 +271,7 @@ export function toHash(route: Route): string {
     if (route.decisionNew) return decisionNewHref(route.decisionPrefill);
     return route.decisionId ? decisionHref(route.decisionId) : '#/decisions';
   }
-  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew, news: route.boardNews, newsId: route.boardNewsId });
+  if (route.view === 'board') return boardHash({ postId: route.boardPostId, creating: route.boardNew, news: route.boardNews, newsId: route.boardNewsId, candidates: route.boardCandidates, fromId: route.boardFromId });
   if (route.view === 'books' && route.booksClaimId) return claimHref(route.booksClaimId);
   if (route.view === 'books') return route.booksSection ? `#/books/${route.booksSection}` : '#/books';
   if (route.view === 'bot') {
@@ -493,6 +499,8 @@ function AppScreens() {
     who: user?.id ?? null,
     shown: ['board', 'print', 'pass', 'logs', 'vault'].includes(route.view),
     onNews: route.view === 'board' && route.boardNews,
+    // Also while a notice is made of one: saved, there is one less.
+    onCandidates: route.view === 'board' && (route.boardCandidates || route.boardFromId !== null),
     refresh,
     vaultAnswered: !vaultMeta.loading,
   });
@@ -500,7 +508,9 @@ function AppScreens() {
     route.view === 'board'
       ? route.boardNews
         ? 'news'
-        : 'board'
+        : route.boardCandidates && office.candidates
+          ? 'candidates'
+          : 'board'
       : route.view === 'logs'
         ? shownLogsSection(route.logs ?? DEFAULT_LOGS_ROUTE, office.archives.data)
         : route.view === 'print' || route.view === 'pass' || route.view === 'vault'
@@ -794,6 +804,7 @@ function AppScreens() {
   const officeTargets: Record<OfficeKey, NavTarget | null> = {
     board: { href: BOARD_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board' }) },
     news: office.news ? { href: NEWS_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board', boardNews: true }) } : null,
+    candidates: office.candidates ? { href: BOARD_CANDIDATES_HREF, onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'board', boardCandidates: true }) } : null,
     // For everyone: the PDF is cut in this browser, and nothing goes to the server.
     print: { href: '#/print', onSelect: () => navigate({ ...EMPTY_ROUTE, view: 'print' }) },
     // 白パス (2026-12-28): for every member; it opens this month.
@@ -813,7 +824,7 @@ function AppScreens() {
   const topNav = (
     <>
       <GlobalNav entries={navEntries} current={currentNav} />
-      {officeScreen && <OfficeNav targets={officeTargets} current={officeScreen} unreadNews={office.unreadNews} />}
+      {officeScreen && <OfficeNav targets={officeTargets} current={officeScreen} unreadNews={office.unreadNews} openCandidates={office.openCandidates} />}
     </>
   );
 
@@ -981,7 +992,7 @@ function AppScreens() {
         {topNav}
         <ScreenSlot key="board" screen={boardScreen}>
           {(BulletinView) => (
-            <BulletinView postId={route.boardPostId} creating={route.boardNew} news={route.boardNews} newsId={route.boardNewsId} />
+            <BulletinView postId={route.boardPostId} creating={route.boardNew} news={route.boardNews} newsId={route.boardNewsId} candidates={route.boardCandidates} fromId={route.boardFromId} />
           )}
         </ScreenSlot>
       </div>

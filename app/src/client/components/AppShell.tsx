@@ -266,10 +266,11 @@ export function GlobalNav({ entries, current }: { entries: NavEntry[]; current: 
 /**
  * The screens of 事務 (../navLayout.ts OFFICE_LAYOUT, 2026-12-28): a row of links under the tabs while one of them is
  * shown (data-testid office-<screen>). A null target is left out (not this person's, or not known yet). It scrolls away
- * with the page: the tabs above stay, and 事務 is one press from there. The count of what is new in News is drawn over
- * the corner of its link, so that it moves none of the others when it comes and goes.
+ * with the page: the tabs above stay, and 事務 is one press from there. The counts (what is new in News, the
+ * drafts of お知らせの候補 nobody has dealt with) are drawn over the corner of the link, so that they move none of the
+ * others when they come and go.
  */
-export function OfficeNav({ targets, current, unreadNews }: { targets: Record<OfficeKey, NavTarget | null>; current: OfficeKey; unreadNews: number }) {
+export function OfficeNav({ targets, current, unreadNews, openCandidates }: { targets: Record<OfficeKey, NavTarget | null>; current: OfficeKey; unreadNews: number; openCandidates: number }) {
   const items = OFFICE_LAYOUT.flatMap(({ key, label }) => {
     const target = targets[key];
     return target ? [{ key, label, target }] : [];
@@ -283,6 +284,11 @@ export function OfficeNav({ targets, current, unreadNews }: { targets: Record<Of
             {key === 'news' && unreadNews > 0 && (
               <span className="count-badge" aria-label={`新着 ${unreadNews} 件`}>
                 {unreadNews}
+              </span>
+            )}
+            {key === 'candidates' && openCandidates > 0 && (
+              <span className="count-badge" aria-label={`未処理 ${openCandidates} 件`}>
+                {openCandidates}
               </span>
             )}
           </a>

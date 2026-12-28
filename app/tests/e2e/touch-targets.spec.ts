@@ -88,6 +88,9 @@ for (const [name, viewport] of [
       await fingers(page, 'a new contact', ['.contact-multi-row .quiet', '.contact-multi > .quiet']);
       await open(page, '#/board');
       await fingers(page, 'the board', ['.bulletin-tools .view-switch button']);
+      await open(page, '#/board/candidates');
+      await expect(page.getByTestId('board-candidate').first()).toBeVisible();
+      await fingers(page, 'the drafts of notices', ['.bulletin-tools .view-switch button', '.board-candidate .bot-actions > *', '.board-candidate summary']);
       await open(page, '#/board/news');
       await fingers(page, 'News', ['.news-months button', '.news-item-actions a.button']);
       await open(page, wide ? '#/settings/theme' : '#/settings');
