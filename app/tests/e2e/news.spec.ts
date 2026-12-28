@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, loginAs, resetSample, test } from './fixtures.js';
 
-// 事務 › News (2026-12-28): beside the board in 事務, on the home screen until it is opened, and an administrator's
+// News (2026-12-28): a screen of 事務 beside お知らせ, on the home screen until it is opened, and an administrator's
 // corrections. The demo's own items (src/server/news/seed.ts); each test signs in as someone who has not read them yet.
 
 const rows = (page: Page) => page.getByTestId('news-row');
@@ -30,16 +30,22 @@ test('the home screen lists the five newest, leads to the item, and keeps them w
   await expect(rows(page).getByText('新着', { exact: true })).toHaveCount(0);
 });
 
-test('News has its own place beside the board in 事務: the months, the way to the screen, and nothing to manage for a member', async ({ page }) => {
+test('News is beside お知らせ in the row of 事務: the count, the months, the way to the screen, and nothing to manage for a member', async ({ page }) => {
   await loginAs(page, 'u-viewer-b');
   await page.goto('/#/board');
-  await expect(page.getByRole('heading', { name: '掲示板', exact: true })).toBeVisible();
+  const row = page.getByRole('navigation', { name: '事務の画面' });
+  await expect(page.getByTestId('office-board')).toHaveAttribute('aria-current', 'page');
+  // The count is drawn over the corner: the next link stands where it stands without it.
+  await expect(page.getByTestId('office-news')).toContainText('4');
+  await expect(page.getByTestId('office-vault').or(page.getByTestId('office-site')).first()).toBeVisible();
+  const left = async () => (await page.getByTestId('office-print').boundingBox())!.x;
+  const before = await left();
   await page.getByTestId('office-news').click();
-  await expect(page).toHaveURL(/#\/board\/news$/);
-  await expect(page).toHaveTitle('News｜医薬祭 委員会アプリ');
   await expect(page.getByRole('heading', { name: 'News', exact: true })).toBeVisible();
+  await expect(page).toHaveTitle(/^News｜/);
   await expect(page.getByTestId('office-news')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('office-board')).not.toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('office-news')).toHaveText('News');
+  expect(await left()).toBe(before);
   await expect(page.getByTestId('news-item')).toHaveCount(7);
   await expect(page.getByTestId('news-status')).toHaveCount(0);
   await expect(page.getByTestId('news-edit')).toHaveCount(0);
@@ -47,8 +53,11 @@ test('News has its own place beside the board in 事務: the months, the way to 
   await expect(page).toHaveURL(/#\/print/);
   await page.goBack();
   await expect(page.getByTestId('news')).toBeVisible();
-  await page.getByTestId('office-board').click();
+  await row.getByRole('link', { name: 'お知らせ' }).click();
   await expect(page).toHaveURL(/#\/board$/);
+  // Read by opening it: no count any more.
+  await expect(page.getByTestId('bulletin-list-current')).toBeVisible();
+  await expect(page.getByTestId('office-news')).toHaveText('News');
 });
 
 test('an administrator corrects, hides and shows an item, and stops the writing; a member sees the result', async ({ page }) => {
@@ -89,6 +98,7 @@ test('on a phone: no sideways scroll, and an opened notice has the screen to its
   await page.goto('/#/board/news');
   await expect(page.getByTestId('news-item').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByTestId('office-board').click();
   await page.goto('/#/board?new=1');
   await expect(page.locator('.bulletin-form')).toBeVisible();
   await expect(page.locator('.bulletin-list')).toBeHidden();

@@ -5,16 +5,15 @@
  * Neighbours stay together: the ways to reach people (公式LINE・連絡先・Webサイト), then the committee's running
  * (会計・物品貸出・事務).
  *
- * 事務 (2026-12-28, the chair's decision): 掲示板・印刷・ログ・パスワード帳 share one tab, and a row under the tabs moves
- * between them (OFFICE_LAYOUT); 白パス and News joined them the same day. They keep their own addresses. Everything else
- * stays a tab of its own: from 2026-11-23 to 12-05 the modules were in two groups (連絡 and 運営), and the chair found them
- * hard to use folded away.
+ * 事務 (2026-12-28, the chair's decision): the board, 印刷, 白パス, the logs and パスワード帳 share one tab, and a row under the
+ * tabs moves between their screens (OFFICE_LAYOUT). Everything else stays a tab of its own: from 2026-11-23 to 12-05 the
+ * modules were in two groups (連絡 and 運営), and the chair found them hard to use folded away.
  */
 
 export type NavKey = 'home' | 'tasks' | 'calendar' | 'rental' | 'inbox' | 'line' | 'contacts' | 'books' | 'office' | 'bot' | 'site' | 'settings';
 
 /** The screens of the 事務 tab. */
-export type OfficeKey = 'board' | 'news' | 'print' | 'pass' | 'logs' | 'vault';
+export type OfficeKey = 'board' | 'news' | 'print' | 'pass' | 'bot' | 'updates' | 'site' | 'gchat' | 'vault';
 
 export interface NavLayoutItem {
   key: NavKey;
@@ -42,31 +41,42 @@ export const NAV_LAYOUT: readonly NavLayoutItem[] = [
   { key: 'books', label: '会計' },
   // Absent while rental is stopped (設定 › 使う機能).
   { key: 'rental', label: '物品貸出', labelBreaks: ['物品', '貸出'] },
-  // 事務 (2026-12-28): 掲示板・News・印刷・白パス・ログ・パスワード帳, below. It opens 掲示板.
+  // 事務 (2026-12-28): the screens of OFFICE_LAYOUT, below. It opens お知らせ.
   { key: 'office', label: '事務' },
   { key: 'bot', label: 'Bot' },
   { key: 'settings', label: '設定' },
 ];
 
+export interface OfficeLayoutItem {
+  key: OfficeKey;
+  label: string;
+  /** Not everyone has it, and only the server knows: see OFFICE_LAYOUT. */
+  late?: true;
+}
+
 /**
- * The row under the tabs while 事務 is shown. パスワード帳 comes last: it appears only once the server says the person can
- * open it, and at the end it moves none of the others.
+ * The row under the tabs while 事務 is shown, one level (2026-12-28, the chair): the board's お知らせ and News, and the four
+ * records that were inside ログ, stand beside 印刷 instead of in a second row of their own. The late ones come last and
+ * together, once the server has answered about all of them, so that none of the others moves.
  */
-export const OFFICE_LAYOUT: ReadonlyArray<{ key: OfficeKey; label: string }> = [
-  // 掲示板 (2026-11-11): the committee's notices (what is new on it also shows on home).
-  { key: 'board', label: '掲示板' },
-  // News (2026-12-28): what changed in the system. It was a part of 掲示板 for its first hours (the chair, the same day).
+export const OFFICE_LAYOUT: readonly OfficeLayoutItem[] = [
+  // The board (2026-11-11): the members' notices (what is new also shows on home), then what changed in the system.
+  { key: 'board', label: 'お知らせ' },
   { key: 'news', label: 'News' },
   // 印刷 (2026-11-30): a long PDF in small jobs, and the poster tool. For everyone; the PDF stays in the browser.
   { key: 'print', label: '印刷' },
   // 白パス (2026-12-28): the members report the use of 特別駐車券, and the month's report is made from them; the form
   // that applies for them is here too. For everyone.
   { key: 'pass', label: '白パス' },
-  // ログ (2026-12-08): the records to read back — the Bot's requests, the past chat logs (their readers only), the
-  // system's changes and the ways to the other records.
-  { key: 'logs', label: 'ログ' },
+  // The records to read back (ログ, 2026-12-08): the Bot's requests and the changes in production, for every member.
+  { key: 'bot', label: 'Bot の依頼' },
+  { key: 'updates', label: 'システムの更新' },
+  // Where the server reads the website's figures (site-stats.json).
+  { key: 'site', label: 'Webサイトの閲覧数', late: true },
+  // The past chats: their readers, and the administrators who choose them.
+  { key: 'gchat', label: 'Google Chat', late: true },
   // パスワード帳 (2026-11-23): only for the people who can open it.
-  { key: 'vault', label: 'パスワード帳' },
+  { key: 'vault', label: 'パスワード帳', late: true },
 ];
 
 /** Fills the layout with what each tab opens; a key mapped to null is left out (rental stopped, no website role). */

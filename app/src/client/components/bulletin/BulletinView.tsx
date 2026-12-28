@@ -41,7 +41,7 @@ export function BulletinView({ postId, creating, news, newsId }: Props) {
   const changed = useCallback(() => setRevision((n) => n + 1), []);
   const [list, setList] = useState<BulletinList>('current');
 
-  const name = news ? 'News' : '掲示板';
+  const name = news ? 'News' : 'お知らせ';
   if (meta === null || !meta.enabled || (news && !meta.news)) {
     return (
       <div className="layout home-layout">
@@ -152,7 +152,7 @@ function BulletinListPane({
   return (
     <section className="panel bulletin-list" aria-labelledby="board-title">
       <div className="panel-head">
-        <h2 id="board-title">掲示板</h2>
+        <h2 id="board-title">お知らせ</h2>
         {canPost && (
           <a className="button" href={BOARD_NEW_HREF} aria-current={creating ? 'page' : undefined} data-testid="bulletin-new">
             お知らせを作成
@@ -185,7 +185,7 @@ function BulletinListPane({
         </p>
       )}
 
-      <LoadStatus loader={loader} what="掲示板" />
+      <LoadStatus loader={loader} what="お知らせ" />
       {data && data.total === 0 && (
         <div className="empty-state" data-testid="bulletin-empty">
           <p>{EMPTY[list]}</p>

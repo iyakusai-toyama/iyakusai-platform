@@ -18,7 +18,7 @@ import { useLoader } from '../../useLoader';
 import { niceTicks } from '../books/ledger/chartScale';
 import { LoadStatus } from '../LoadStatus';
 
-// ログ › Webサイトの閲覧数 (2026-12-25; ../../../../docs/site-stats.md): the public website's figures from Google Analytics:
+// 事務 › Webサイトの閲覧数 (2026-12-25; ../../../../docs/site-stats.md): the public website's figures from Google Analytics:
 // three numbers, the views of each day (a line, with its table), the pages, where the visits came from and the devices.
 // One measure is drawn, so one colour (the data-visualisation palette's first slot, checked on every theme's ground).
 

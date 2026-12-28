@@ -131,8 +131,5 @@
 
 @media (max-width: 640px) {
   .site-stats-totals, .site-stats-pair { grid-template-columns: minmax(0, 1fr); }
-  /* Up to four parts (2026-12-25): two on a line, so that a name stays on one. */
-  .logs .bot-sections ul { flex-wrap: wrap; }
-  .logs .bot-sections li { flex: 1 1 calc((100% - 6px) / 2); }
   .site-stats-name a { min-height: 44px; }
 }

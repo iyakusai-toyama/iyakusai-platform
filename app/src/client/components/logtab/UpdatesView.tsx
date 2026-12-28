@@ -17,7 +17,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 
-// ログ › システムの更新 (2026-12-12; ../../../../docs/update-log.md): what changed in production, newest first. A search
+// 事務 › システムの更新 (2026-12-12; ../../../../docs/update-log.md): what changed in production, newest first. A search
 // (every word, as the chat logs') and the target narrow the list on this screen; 100 rows at a time.
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
