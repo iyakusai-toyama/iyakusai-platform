@@ -7,6 +7,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { AccountingView } from '../payments/AccountingView';
+import { errorsInView } from './errorsInView';
 import { AccountsSection } from './accounts/AccountsSection';
 import { BackupImportSection } from './backup/BackupImportSection';
 import { CashSection } from './cash/CashSection';
@@ -759,7 +760,7 @@ export function BooksView({
 
   return (
     <CurrentYearContext.Provider value={who.fiscalYear}>
-      <main className="main books-view" data-testid="books">
+      <main className="main books-view" data-testid="books" ref={errorsInView}>
         {useSideNav ? (
           <div className={`books-v2-shell ${collapsed ? 'is-collapsed' : ''}`} data-testid="books-v2-shell">
             {showSideNav && (

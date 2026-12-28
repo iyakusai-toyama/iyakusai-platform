@@ -7,6 +7,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import type { BooksSection } from '../booksSections';
 import { Facts, failureOf, Receipts } from '../common';
+import { SettleTxForm } from './OpenItemActions';
 import { UpcomingBadge } from './TxTable';
 import { accountsLine, categoriesLine, txAmount } from './txText';
 
@@ -16,10 +17,11 @@ import { accountsLine, categoriesLine, txAmount } from './txText';
 // buttons shown but not pressable. 科目を直す is for any transaction but a 移動. Every change asks for its reason.
 // 複製 (2026-12-11, R5) opens a new entry with its kind, amount, accounts, 科目, 相手先, 摘要 and 部局 (today's date,
 // no receipts), for any transaction, a withdrawn one too.
+// 清算済にする (2026-12-28): a 収入・支出 whose day has not come is put on the day it was paid (OpenItemActions SettleTxForm).
 // 2026-12-20 (記帳テスト U3): the note of a transaction of another screen links to that screen (when this person has
 // it), and an empty reason is asked for by the field before anything is sent.
 
-type Asking = null | 'void' | 'restore' | 'recategorize';
+type Asking = null | 'void' | 'restore' | 'recategorize' | 'settle';
 
 /** The 会計 screens where a transaction of another screen is changed or withdrawn (the server's editElsewhere names them). */
 const CHANGED_ON: Partial<Record<TxSource, { key: BooksSection; label: string }[]>> = {
@@ -175,7 +177,27 @@ export function TxPane({
   const elsewhere = blockedNote && onSection ? (CHANGED_ON[t.source] ?? []).filter((s) => sections?.some((x) => x.key === s.key)) : [];
   const closed = data.closedThrough && (t.date <= data.closedThrough || t.accrualDate <= data.closedThrough) ? data.closedThrough : null;
 
+  // Its money has not moved yet (the server says so), and this screen may change it.
+  const unpaid = t.upcoming !== undefined && (t.kind === 'income' || t.kind === 'expense') && t.editableHere && !t.voided;
+  const paidWord = t.kind === 'income' ? '受け取った' : '払った';
+
   const actions = () => {
+    if (asking === 'settle' && unpaid) {
+      return (
+        <SettleTxForm
+          key={t.version}
+          id="tx-settle"
+          tx={{ id: t.id, number: t.number, version: t.version, income: t.kind === 'income', amountYen: t.amountYen, name: t.counterparty || t.memo || t.categoryTitle || t.number, plannedDate: t.date, accountId: t.accountId }}
+          accounts={accounts.filter((a) => a.money && (a.active || a.id === t.accountId)).map((a) => ({ id: a.id, title: a.title }))}
+          onDone={(notice) => {
+            setAsking(null);
+            onChanged(notice);
+          }}
+          onCancel={() => setAsking(null)}
+          onReload={() => loader.retry()}
+        />
+      );
+    }
     if (asking === 'void') {
       return (
         <div className="ledger-tx-ask" data-testid="tx-ask">
@@ -263,8 +285,15 @@ export function TxPane({
       );
     }
     return (
+      <>
+      {unpaid && <p className="hint" id="tx-unpaid">{`まだ${t.kind === 'income' ? '受け取って' : '払って'}いない取引です。${paidWord}ら「清算済にする」で${paidWord}日を入れます。`}</p>}
       <div className="actions">
-        <button type="button" disabled={!t.editableHere} aria-describedby={blockedNote ? 'tx-blocked' : undefined} onClick={() => onEdit(data)} data-testid="tx-edit">
+        {unpaid && (
+          <button type="button" aria-describedby="tx-unpaid" onClick={() => ask('settle')} data-testid="tx-settle">
+            清算済にする…
+          </button>
+        )}
+        <button type="button" className={unpaid ? 'secondary' : undefined} disabled={!t.editableHere} aria-describedby={blockedNote ? 'tx-blocked' : undefined} onClick={() => onEdit(data)} data-testid="tx-edit">
           編集
         </button>
         {t.recategorizable && (
@@ -284,6 +313,7 @@ export function TxPane({
         </button>
         {duplicate}
       </div>
+      </>
     );
   };
 

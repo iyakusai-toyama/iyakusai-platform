@@ -18,7 +18,8 @@ import { depositFee } from '../../payments/fee.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { returnToFilebox } from '../filebox/routes.js';
 import { fileboxStore } from '../filebox/store.js';
-import { createTx, linkLine, unlinkLine, voidTx } from '../ledger/index.js';
+import { createTx, linkLine, unlinkLine, updateTx, voidTx } from '../ledger/index.js';
+import { settlableTx } from '../ledger-screens/tx-routes.js';
 import { openStatements } from './access.js';
 import { bookDepositIncome, bookDepositWithFee, conflict, feeAccountOf, openLineOf } from './line-writes.js';
 import { apartFits, candidateSources, lineCandidates } from './candidates.js';
@@ -65,7 +66,7 @@ const registerBody = z.strictObject({
     .min(1)
     .max(STATEMENT_CANDIDATE_LIMITS.register),
 });
-const matchBody = z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax) });
+const matchBody = z.strictObject({ ...lineRef, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax), settleAhead: z.boolean().optional() });
 const depositBody = z.strictObject({
   ...lineRef,
   depositId: z.string().regex(/^dp_[0-9a-f]{16}$/),
@@ -185,6 +186,15 @@ export function registerStatementBookRoutes(app: FastifyInstance, ctx: BooksRout
     const txs = ctx.checked(() =>
       ctx.store.tx(() => {
         const row = openLine(ledger, body.lineId, body.expectedVersion);
+        // Chosen from the book's list (2026-12-28, UntiedPick): one entered as まだ払っていない is paid by this line, so its
+        // day is moved to the line's, as 照合 with a 支払予定 does. The AI connection's 照合 does not ask for it.
+        if (body.settleAhead) {
+          for (const id of body.txIds) {
+            const t = ledger.tx(id);
+            if (!t || t.accountId !== row.accountId || ledger.liveLinkOfTx(id) || !settlableTx(t, ctx.today())) continue;
+            updateTx(ledger, id, t.version, { ...t, date: row.date }, `銀行の明細の行（${row.date}）に合わせて、お金が動いた日を ${t.date} から直しました`, { ...opts, by: 'manual' });
+          }
+        }
         linkLine(ledger, statementLineRef(row), body.txIds, '', opts);
         statements.touch(row.id);
         const tied = body.txIds.map((id) => ledger.tx(id)!);

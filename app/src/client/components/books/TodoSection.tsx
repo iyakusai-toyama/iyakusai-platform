@@ -6,6 +6,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksGroup, BooksSection, BooksSectionDef, BooksSummaryState } from './BooksView';
 import { YearSelect } from './common';
+import { movesWords } from './ledger/balancesWords';
 import { openLedgerWith } from './ledger/ledgerHandoff';
 import { openSettingsAt } from './settingsHandoff';
 import { BooksPageHeader } from './ui/BooksPageHeader';
@@ -26,6 +27,22 @@ const HOME_HELP = [
   '上から順に「いま対応が必要なもの」を片付けると、月末の締めがスムーズに進みます。',
   '口座名を押すと、その口座の出納帳（残高列つきの帳簿）が開きます。',
 ];
+
+/** The day the balances of the summary are of: today, or the year's last (first) day for a year that is over (to come). */
+const balancesDay = (d: BooksSummary) => (d.today < d.from ? d.from : d.today > d.to ? d.to : d.today);
+
+/**
+ * Why the year's 収入・支出 and the balances do not meet (2026-12-28, 練習場の声「1兆円がホームで正しく反映されない」: a
+ * 収入 dated next week is in the year's 収入, and in the balance only when its day comes).
+ */
+function AheadNote({ data }: { data: BooksSummary }) {
+  if (!data.ahead || data.ahead.count === 0) return null;
+  return (
+    <p className="hint" data-testid="books-home-ahead">
+      {`これからの日付の取引 ${movesWords(data.ahead)} は、口座の残高にはまだ入っていません。その日が来ると入ります。`}
+    </p>
+  );
+}
 
 function MonthCloseSummaryBar({ onOpen, label }: { onOpen: () => void; label: string }) {
   const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', '/api/books/ledger/month-close', undefined, signal), []);
@@ -154,6 +171,9 @@ export function TodoSection({
                 <h3 id="todo-balances" style={{ margin: 0 }}>
                   口座ごとの現在残高
                 </h3>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }} data-testid="books-home-through">
+                  {`${balancesDay(data)} の時点`}
+                </span>
                 <span style={{ fontSize: 14, color: 'var(--muted)' }}>合計 {yen(balance)}</span>
               </div>
               {data.balances.length === 0 ? (
@@ -210,6 +230,7 @@ export function TodoSection({
                   </div>
                 )}
               </dl>
+              <AheadNote data={data} />
               {has('reports') && (
                 <p className="books-todo-more">
                   <a href="#/books/reports" onClick={go('reports')}>

@@ -5,6 +5,8 @@ import { api, apiForm } from '../../api';
 import type { FileboxItemView } from '../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from './common';
 import { attachPicked, fieldsOf, FileboxPick, type AfterSave } from './filebox/FileboxPick';
+import { YenInput } from './YenInput';
+import { yenProblem } from './yenText';
 
 // 記帳 (2026-11-05): the plain forms the accounting section enters without double entry — 支出 (an account paid
 // something), 収入 (money came into an account), 口座の移動 (cash to the bank and back) — and 振替 (both sides chosen,
@@ -129,7 +131,7 @@ export function EntryForm({
     if (busy) return;
     const amountYen = parseYen(amount);
     if (amountYen === null) {
-      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
+      setError({ message: yenProblem(amount, '3300'), field: 'amountYen' });
       return;
     }
     const entry: EntryInput = {
@@ -237,7 +239,7 @@ export function EntryForm({
       {fieldError('date')}
       <label>
         金額（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} data-testid="entry-amount" />
+        <YenInput value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} data-testid="entry-amount" />
       </label>
       {fieldError('amountYen')}
       {form === 'expense' && (

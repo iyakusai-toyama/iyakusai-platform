@@ -1,8 +1,11 @@
+import { useEffect, useRef } from 'react';
 import { yen } from '../../../../shared/payments';
 import type { StatementImportResponse, StatementPlanLine } from '../../../../shared/books-statements';
 
 // The preview of 明細を取り込む (from a CSV or from the bank) and its 取り込む: the new lines and those that cannot be read
 // in the open, the ones the account has already folded, with the lines whose 摘要 only is written another way said apart.
+// 取り込む is under the counts, above the lines, and the heading says that nothing is imported yet (2026-12-28, 練習場:
+// under the lines it was below the end of the window, and the preview was made three times and never imported).
 
 const ACTION_LABEL: Record<StatementPlanLine['action'], string> = { new: '新しい行', duplicate: '取り込み済み', unreadable: '読めない行' };
 
@@ -23,11 +26,15 @@ export function StatementsPlan({
   backLabel: string;
 }) {
   const c = plan.counts;
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    actions.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   const listed = plan.rows.filter((r) => r.action !== 'duplicate');
   const folded = plan.rows.filter((r) => r.action === 'duplicate');
   return (
     <section className="pay-section" aria-labelledby="stmt-plan-title" data-testid="stmt-plan">
-      <h3 id="stmt-plan-title">プレビューの結果</h3>
+      <h3 id="stmt-plan-title">プレビュー（まだ取り込んでいません）</h3>
       <p className="status info" role="status" data-testid="stmt-plan-counts">
         新しい行 {c.new} 件（入金 {c.newIn}・出金 {c.newOut}）· 取り込み済み {c.duplicate} 件 · 読めない行 {c.unreadable} 件
       </p>
@@ -42,6 +49,15 @@ export function StatementsPlan({
           新しい行のうち {c.otherAccount} 件は、ほかの口座の明細にも同じ行があります。取り込む口座を間違えていないか確かめてください。
         </p>
       )}
+      <div className="actions" ref={actions}>
+        <button type="button" disabled={busy || c.new === 0} onClick={onCommit} data-testid="stmt-import-commit">
+          {busy ? '取り込み中…' : `新しい行 ${c.new} 件を取り込む`}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={onBack}>
+          {backLabel}
+        </button>
+      </div>
+      {c.new === 0 && <p className="hint">{plan.rows.length === 0 ? 'この期間の明細はありません。' : '新しい行がないため、取り込むものがありません。'}</p>}
       {listed.length > 0 && (
         <ul className="pay-plan" aria-label="新しい行と読めない行">
           {listed.map((r) => (
@@ -82,15 +98,6 @@ export function StatementsPlan({
           </ul>
         </details>
       )}
-      <div className="actions">
-        <button type="button" disabled={busy || c.new === 0} onClick={onCommit} data-testid="stmt-import-commit">
-          {busy ? '取り込み中…' : `新しい行 ${c.new} 件を取り込む`}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onBack}>
-          {backLabel}
-        </button>
-      </div>
-      {c.new === 0 && <p className="hint">{plan.rows.length === 0 ? 'この期間の明細はありません。' : '新しい行がないため、取り込むものがありません。'}</p>}
     </section>
   );
 }

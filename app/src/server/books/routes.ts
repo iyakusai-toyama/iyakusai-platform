@@ -83,7 +83,7 @@ import { bookMode } from './ledger/mode.js';
 import { registerBackupImportRoutes } from './backup-import/routes.js';
 import { registerBooksHomeRoutes } from './home.js';
 import { registerMasterRoutes } from './master/routes.js';
-import { budgetStatus, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
+import { budgetStatus, moneyMoves, surplus as ledgerSurplus, yearMoney } from './ledger/read.js';
 import { LEDGER_REFUSALS, LedgerRefused } from './ledger/refusals.js';
 import { LedgerStore } from './ledger/store.js';
 import { TX_ID } from '../../shared/books-ledger.js';
@@ -443,7 +443,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
    * the year, income and spending by 発生日 with what is left of the year's 未収・未払. Until then the summary counted
    * the journals in both, so after the switch やること showed figures that stopped at the switch.
    */
-  const yearFigures = (fiscalYear: number, from: string, to: string): Pick<BooksSummary, 'balances' | 'incomeYen' | 'expenseYen' | 'budget'> => {
+  const yearFigures = (fiscalYear: number, from: string, to: string): Pick<BooksSummary, 'balances' | 'incomeYen' | 'expenseYen' | 'budget' | 'ahead'> => {
     if (bookMode(store) === 'ledger') {
       const ledger = LedgerStore.of(store);
       const day = today();
@@ -453,6 +453,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
         balances: yearMoney(ledger, fiscalYear, through).map((m) => ({ accountId: m.accountId, title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, balanceYen: m.closingYen })),
         incomeYen,
         expenseYen,
+        ahead: moneyMoves(ledger, through, to),
         budget: budgetStatus(ledger, fiscalYear).map((r) => ({
           accountName: r.accountName,
           kind: r.kind,

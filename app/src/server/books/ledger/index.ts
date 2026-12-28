@@ -50,6 +50,7 @@ export {
   lineLinks,
   moneyBalance,
   moneyBalances,
+  moneyMoves,
   openAt,
   periodMoney,
   prepaidAt,

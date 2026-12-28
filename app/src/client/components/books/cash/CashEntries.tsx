@@ -4,6 +4,8 @@ import { CASH_KIND_LABELS, type CashEntryKind, type CashEntryView, type CashScre
 import { api } from '../../../api';
 import { failureOf, newClientToken, parseYen, type Failure } from '../common';
 import { CashStateBadge, FieldName, ReasonAction, signedCash, WitnessSelect } from './cashParts';
+import { YenInput } from '../YenInput';
+import { yenProblem } from '../yenText';
 
 // 出し入れ: what waits for a check (the person named checks it here), the form to put a movement in on the spot (a
 // phone at the safe: one column, the kind first, the amount, the 科目, who watched), 預かっているお金, and the year's
@@ -266,7 +268,7 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
     ev.preventDefault();
     if (busy) return;
     if (amountYen === null) {
-      setError({ message: '金額を数字で入力してください（例：1200）。', field: 'amountYen', conflict: false, status: 0, details: null });
+      setError({ message: yenProblem(amount, '1200'), field: 'amountYen', conflict: false, status: 0, details: null });
       return;
     }
     setBusy(true);
@@ -381,7 +383,7 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
       )}
       <label>
         金額（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} aria-describedby="cash-amount-line" autoFocus={initial !== null} data-testid="cash-amount" />
+        <YenInput value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} aria-describedby="cash-amount-line" autoFocus={initial !== null} data-testid="cash-amount" />
         <span id="cash-amount-line" className={needsCheck ? 'cash-line cash-line-on' : 'hint'}>
           {needsCheck ? `${yen(screen.settings.checkYen)}以上です。立ち会った人がアプリで確認するまで「確認待ち」になります。` : `${yen(screen.settings.checkYen)}以上は、立ち会った人の確認が要ります。`}
         </span>

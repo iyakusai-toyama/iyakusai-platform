@@ -13,7 +13,7 @@ import {
   type TxView,
 } from '../../../shared/books-ledger-tx.js';
 import { compareDepartments } from '../../../shared/departments.js';
-import { notFound } from '../../domain/types.js';
+import { DomainError, notFound } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { balancesAfter, bookMode, createTx, LedgerRefused, LedgerStore, listTotals, recategorizeTx, restoreTx, txList, updateTx, voidTx, type RevisionRow } from '../ledger/index.js';
 import { attachMadeIn, fileboxRefs } from '../filebox/routes.js';
@@ -92,6 +92,12 @@ export function upcomingOf(t: Pick<Tx, 'kind' | 'date' | 'accrualDate' | 'catego
   if (t.kind === 'move' || (t.categoryId !== null && suspense.has(t.categoryId))) return 'planned';
   return t.accrualDate <= today ? 'open' : 'planned';
 }
+
+/**
+ * A 収入・支出 whose money has not moved yet (its day is after today) and that this screen may change: 清算済にする puts it
+ * on the day it was paid or received (2026-12-28).
+ */
+export const settlableTx = (t: Pick<Tx, 'kind' | 'date' | 'voided' | 'source'>, today: string): boolean => (t.kind === 'income' || t.kind === 'expense') && !t.voided && t.date > today && !CHANGED_ELSEWHERE[t.source];
 
 /**
  * The entry form's fields (TxDraft). Each is checked by the write (validateTxInput: the fields of another kind, the
@@ -300,6 +306,35 @@ export function registerLedgerTxRoutes(app: FastifyInstance, ctx: BooksRouteCont
     const body = deps.parse(z.strictObject({ expectedVersion: version, reason, tx: draft }), request.body);
     existing(txId);
     ctx.checked(() => updateTx(ledger(), txId, body.expectedVersion, byHand(body.tx), body.reason ?? '', { by: 'manual', actor: user.id, now: deps.clock() }));
+    ctx.changed();
+    return detail(txId);
+  });
+
+  // 清算済にする of a まだ払っていない・まだ受け取っていない transaction (2026-12-28, 練習場の声「後で払うで払ったあとに完了の
+  // チェックボックスなりがほしい」): before, its day was to be corrected by hand, with a reason. The day (up to today) and
+  // the account it was paid from are put on it with the reason written here; no second transaction is made.
+  app.post('/api/books/ledger/tx/:txId/settle', async (request): Promise<TxDetailResponse> => {
+    const user = ctx.editor(request);
+    switched();
+    const { txId } = deps.parse(txParams, request.params);
+    const body = deps.parse(z.strictObject({ expectedVersion: version, date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), accountId: accountRef }), request.body);
+    existing(txId);
+    ctx.checked(() =>
+      store.tx(() => {
+        const l = ledger();
+        const t = l.tx(txId)!;
+        const did = t.kind === 'income' ? '受け取った' : '払った';
+        // A change of someone else first (updateTx says so), so that an old screen is not told about its day.
+        if (t.version === body.expectedVersion) {
+          if (!settlableTx(t, ctx.today())) throw new DomainError('validation', `清算済にできるのは、まだ${t.kind === 'income' ? '受け取って' : '払って'}いない（日付がこれからの）収入・支出だけです。`);
+          if (body.date > ctx.today()) throw new DomainError('validation', `${did}日は、今日（${ctx.today()}）までの日付にしてください。`, { field: 'date' });
+        }
+        const from = titleOf(ctx.books(), t.accountId);
+        const to = titleOf(ctx.books(), body.accountId);
+        const reason = `清算済にしました：${did}日を ${body.date} にしました（予定は ${t.date}）${body.accountId === t.accountId ? '' : `。口座を「${from}」から「${to}」にしました`}`;
+        updateTx(l, txId, body.expectedVersion, { ...t, date: body.date, accountId: body.accountId }, reason.slice(0, LEDGER_LIMITS.reason), { by: 'manual', actor: user.id, now: deps.clock() });
+      }),
+    );
     ctx.changed();
     return detail(txId);
   });

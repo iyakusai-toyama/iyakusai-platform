@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { PAYMENT_LIMITS, yen, type InvoiceableOrg, type InvoiceDetailResponse, type InvoiceView } from '../../../shared/payments';
 import { api } from '../../api';
 import { failureOf, newClientToken } from './common';
+import { YenInput } from '../books/YenInput';
+import { yenProblem } from '../books/yenText';
 
 // 請求を作る (from an organization of the year that has none yet, with its amount and the payer's name filled in) and
 // 請求を編集. The day a mail went to the organization is offered for 請求日 as a button; nothing is set by itself.
@@ -56,7 +58,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
     }
     const amountYen = parseYen(amount);
     if (amountYen === null || amountYen < 1) {
-      setError({ message: '請求額を円の整数で入力してください（例: 300000）。', field: 'amountYen' });
+      setError({ message: yenProblem(amount, '300000'), field: 'amountYen' });
       return;
     }
     setBusy(true);
@@ -135,7 +137,7 @@ export function InvoiceForm({ mode, onSaved, onCancel }: { mode: Mode; onSaved: 
 
       <label>
         請求額（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} />
+        <YenInput value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} />
         {fieldError('amountYen')}
       </label>
 

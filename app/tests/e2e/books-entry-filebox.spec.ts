@@ -68,7 +68,7 @@ test.describe('before the switch (版 1)', () => {
     await page.getByTestId('ledger-new').click();
     await pick(page, file);
     await expect(page.getByTestId('filebox-pick-filled')).toContainText('日付・金額・取引先・摘要');
-    await expect(page.getByTestId('entry-amount')).toHaveValue(String(file.amount));
+    await expect(page.getByTestId('entry-amount')).toHaveValue(file.amount.toLocaleString('en-US'));
     await expect(page.getByTestId('entry-memo')).toHaveValue(file.memo);
     await page.getByTestId('entry-money').selectOption({ label: '普通預金' });
     await page.getByTestId('entry-account').selectOption({ label: '消耗品費' });
@@ -85,7 +85,7 @@ test.describe('before the switch (版 1)', () => {
     await page.getByTestId('ledger-new').click();
     await page.getByTestId('entry-amount').fill('1234');
     await pick(page, file);
-    await expect(page.getByTestId('entry-amount')).toHaveValue('1234');
+    await expect(page.getByTestId('entry-amount')).toHaveValue('1,234');
     await expect(page.getByTestId('filebox-pick-filled')).not.toContainText('金額');
     // Taking the file off keeps the values it gave.
     await page.getByTestId('filebox-pick-clear').click();
@@ -135,7 +135,7 @@ test.describe('after the switch (版 2, the ledger demo)', () => {
     await page.getByTestId('ledger-tx-new').click();
     await pick(page, file);
     const form = page.getByTestId('tx-form');
-    await expect(form.getByTestId('tx-amount')).toHaveValue(String(file.amount));
+    await expect(form.getByTestId('tx-amount')).toHaveValue(file.amount.toLocaleString('en-US'));
     await form.getByTestId('tx-account').selectOption({ label: '現金' });
     await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });
     await page.getByTestId('tx-submit').click();
@@ -153,7 +153,7 @@ test.describe('after the switch (版 2, the ledger demo)', () => {
     await expect(page.getByTestId('filebox-how-new')).toHaveAttribute('aria-pressed', 'true');
     const form = page.getByTestId('tx-form');
     await expect(form.getByRole('heading', { name: '記帳して、この証憑を添付する' })).toBeVisible();
-    await expect(form.getByTestId('tx-amount')).toHaveValue(String(file.amount));
+    await expect(form.getByTestId('tx-amount')).toHaveValue(file.amount.toLocaleString('en-US'));
     await expect(form.getByTestId('tx-files')).toHaveCount(0);
     await form.getByTestId('tx-account').selectOption({ label: '現金' });
     await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });

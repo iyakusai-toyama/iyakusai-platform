@@ -115,7 +115,7 @@ A-2b（§14）で、照合に「請求の入金」（`invoice`）と「立替の
 | 経路 | 中身 |
 |---|---|
 | `POST …/statements/register` | `{ items: [{ lineId, expectedVersion, categoryId? , otherAccountId?, counterparty, memo, department, accrualDate?, fileboxId?, fileboxVersion? }] }`（50 行まで）。行から取引を作り、同じ書き込みで行に結ぶ（`createTx`・出どころ `statement`・元の番号は行の id）。区分は、`otherAccountId` があれば口座の移動（出金の行はこの口座から相手へ、入金の行は相手からこの口座へ）、無ければ入金の行は収入・出金の行は支出。全部か何もしないか。証憑は登録が通ったあとに添付し（帳簿の記帳のフォームと同じ）、添付だけ失敗したら `fileboxFailed` に理由を返す（登録は残る） |
-| `POST …/statements/match` | `{ lineId, expectedVersion, txIds }`。すでにある取引に結ぶ（合計が行の金額と同じこと・向き・まだどの行にも結び付いていないこと・取り消されていないことは書き込み口が確かめる） |
+| `POST …/statements/match` | `{ lineId, expectedVersion, txIds, settleAhead? }`（`settleAhead` は §21.2）。すでにある取引に結ぶ（合計が行の金額と同じこと・向き・まだどの行にも結び付いていないこと・取り消されていないことは書き込み口が確かめる） |
 | `POST …/statements/match-deposit` | `{ lineId, expectedVersion, depositId, categoryId }`。入金確認の確定済みの入金を、入金から記帳と同じ形の収入（出どころ `payments`・元の番号は入金の id・相手先は団体名・摘要は「入金 団体名（請求 番号）」・部局は空）にして、この行に結ぶ。口座はこの行の口座 |
 | `POST …/statements/mark` | `{ lineId, expectedVersion, note? }`。取引に結ばずに「帳簿に別に記帳済み」の印（`note` が空なら「弥生で記帳済み」）。入金確認の「別に記帳済み」と同じ扱い |
 | `POST …/statements/unlink` | `{ lineId, expectedVersion, reason }`（理由は必須）。**この行自身の結び付けだけ**を解除する。この行から作った取引（出どころ `statement`）と、口座から記帳した入金（出どころ `payments`）は一緒に取り消す（理由つき）。照合しただけのすでにある取引は残す。結び付けの解除と取引の取り消しは 1 つのトランザクションで、取り消しが断られたら（締めた期間など）解除もしない。取り消した取引に添付していた証憑は、そのあとで証憑の箱（未処理）に戻す（`fileboxReturned` に件数）。入金確認の入金から記帳の結び付けは、入金から記帳の画面で取り消す（409 で案内） |
@@ -707,3 +707,24 @@ A-2b（§14）で、照合に「請求の入金」（`invoice`）と「立替の
 ### 20.4 試験
 
 - `tests/unit/books-statements-reconcile-words.test.ts`・`tests/contacts/books-c4-statements-reconcile.test.ts`（`bookOnly`）・`books-c2-statements-book.test.ts`（`draft.move`）・`books-c6-statements-settle.test.ts`（`pickInvoice`）・`tests/e2e/books-practice-findings.spec.ts`（続けて登録・二重の記帳を開くまで・タブの字の濃さ）。
+
+## 21. 練習場の参加者の声で直した点（2026-12-28）
+
+練習場を通した委員から届いた声のうち、銀行明細の分です。ほかの画面の分は [books-p1tx.md](books-p1tx.md) と [books-p1-reports.md](books-p1-reports.md) の同じ日付の節にあります。
+
+### 21.1 取り込み：ファイルを選んだらプレビューまで進む
+
+- CSV を選んだあと、列の対応の下にある［プレビュー］を押し、さらに下の［取り込む］まで送る必要があり、「1 行目に戻らないといけないのがわかりにくい」と言われました。
+- ファイルを選ぶと、列の対応が分かるかぎりそのままプレビューを出します。列の対応は「列の対応」に畳み、必要な列が足りないときだけ開いた形で出して、足りない列の名前を書きます。直すとプレビューも読み直します。
+- ［取り込む］は件数のすぐ下、行の一覧の上に置きます。見出しは「プレビュー（まだ取り込んでいません）」。取り込みの中身（重なりの見分け・計画の札）は変えていません。
+
+### 21.2 候補に無い取引を、帳簿から探して結び付ける
+
+- 候補は「同じ金額で日付が近い」取引だけなので、違うものしか出ないときに選ぶ所がありませんでした。行を開いた①のタブの最後に「候補に無い・候補が違うとき：帳簿の取引から探す」を足しました（`UntiedPick.tsx`。開いたときに読む）。
+- `GET …/statements/untied?lineId=…`（会計を見る）：その口座の同じ向きの取引で、どの明細とも結び付いていないものを全部。金額が同じもの、日付が近いものの順。件数の上限はありません（画面は 20 件ずつ出し、［さらに表示］で続きを出す）。
+- 1 件以上を選び、合計が行の金額と同じなら結び付けられます（書き込みは今までの `match`。合計・向き・二重の結び付けは書き込み口が確かめる）。違うときは差額を出します。
+- まだ払っていない取引（日付が明日以降）を選んだときは、結び付けるのと同時に、その取引の日付を明細の日に直します（`match` の `settleAhead: true`。支払予定への照合 §15.2 と同じ理由の文が履歴に残る）。送らなければ今までどおり日付は変わりません（MCP の道具は送らない）。
+
+### 21.3 試験
+
+- `tests/contacts/books-playtest.test.ts`（`untied` の並び・向き・口座・結び付いたものは出ない・`settleAhead`・権限）、`tests/e2e/books-playtest.spec.ts`（選ぶだけでプレビュー・［取り込む］が画面の中・探して結び付ける）。

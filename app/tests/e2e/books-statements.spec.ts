@@ -106,8 +106,8 @@ test('PC: import, 照合 and 登録 in one press, 登録 from the form, まと�
       [compact('11-09'), `ﾃｽｳﾘｮｳ${RUN}`, '', '440', '901459'],
     ]),
   });
+  // Read as soon as it is chosen (2026-12-28): the columns are folded under 列の対応, and nothing is to be pressed.
   await expect(page.getByTestId('stmt-map-withdrawal')).toHaveValue('3');
-  await page.getByTestId('stmt-import-check').click();
   await expect(page.getByTestId('stmt-plan-counts')).toContainText('新しい行 8 件（入金 2・出金 6）');
   await page.screenshot({ path: `${SHOTS}/a3-e2e-pc-1-import.png`, fullPage: true });
   await page.getByTestId('stmt-import-commit').click();

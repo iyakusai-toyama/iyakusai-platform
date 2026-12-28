@@ -6,6 +6,7 @@ import { api } from '../../api';
 import { FeeChoice } from '../books/statements/FeeChoice';
 import { invoiceBookedWords, orgWords } from '../books/statements/statementActions';
 import { failureOf } from './common';
+import { YenInput } from '../books/YenInput';
 
 export interface IntegratedBooksOptions {
   statementsOn: boolean;
@@ -186,7 +187,7 @@ export function InvoiceSettleIntegrated({
               <div className="pay-filter-row" role="group" aria-label="銀行入金の絞り込み">
                 <label>
                   金額で絞り込む（円）
-                  <input type="text" inputMode="numeric" value={amountFilter} onChange={(e) => setAmountFilter(e.target.value)} placeholder={String(remainingYen)} data-testid="invoice-bank-filter-amount" />
+                  <YenInput value={amountFilter} onValue={setAmountFilter} placeholder={remainingYen.toLocaleString('en-US')} data-testid="invoice-bank-filter-amount" />
                 </label>
                 <label>
                   振込人・摘要で絞り込む

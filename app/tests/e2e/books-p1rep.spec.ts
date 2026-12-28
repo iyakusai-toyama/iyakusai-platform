@@ -119,7 +119,7 @@ test('版 2 の期首: changed with a reason (refused without one), recorded, an
   await expect(cash).toHaveCount(1);
   await cash.getByTestId('ledger-rep-opening-edit').click();
   const amount = cash.getByTestId('ledger-rep-opening-yen');
-  const before = Number(await amount.inputValue());
+  const before = Number((await amount.inputValue()).replace(/,/g, ''));
   await amount.fill(String(before + 1));
   // Without a reason: said next to the field, nothing sent.
   await cash.getByTestId('ledger-rep-opening-save').click();

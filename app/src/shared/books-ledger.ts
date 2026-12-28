@@ -242,7 +242,7 @@ export function validateTxInput(input: unknown): TxInput {
     if (!none(o[field])) fail(field, `${TX_KIND_LABELS[kind]}には${label}を入力しません。`);
   };
   if (kind === 'income' || kind === 'expense') {
-    out.accountId = accountRef(o.accountId, 'accountId', kind === 'income' ? '入金した口座を選んでください。' : '支払った口座を選んでください。');
+    out.accountId = accountRef(o.accountId, 'accountId', kind === 'income' ? '入った口座を選んでください。' : '払った口座を選んでください。');
     out.categoryId = accountRef(o.categoryId, 'categoryId', '科目を選んでください。');
     absent('toAccountId', '先の口座');
     absent('toCategoryId', '先の科目');

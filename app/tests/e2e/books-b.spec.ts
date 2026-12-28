@@ -252,7 +252,7 @@ test('現金: 預り金 is taken in as 預かる and given back from 預かっ�
   await expect(page.getByTestId('cash-kind-expense')).toBeChecked();
   await expect(page.getByTestId('cash-kind-words-expense')).toHaveText('返す（出金）');
   await expect(page.getByTestId('cash-category')).toHaveValue(held.id);
-  await expect(page.getByTestId('cash-amount')).toHaveValue(String(amount));
+  await expect(page.getByTestId('cash-amount')).toHaveValue(amount.toLocaleString('en-US'));
   await expect(page.getByTestId('cash-counterparty')).toHaveValue(who);
   await page.getByTestId('cash-submit').click();
   await expect(page.getByTestId('cash-saved')).toContainText(`${money(amount)}を登録しました`);

@@ -34,6 +34,7 @@ import {
   LedgerRefused,
   LedgerStore,
   moneyBalances,
+  moneyMoves,
   openAt,
   prepaidAt,
   setClosedThrough,
@@ -46,6 +47,7 @@ import {
 } from '../ledger/index.js';
 import type { AccountRow } from '../store.js';
 import { closedItems, itemNow } from './item-routes.js';
+import { settlableTx } from './tx-routes.js';
 
 // 残高と予算・出納帳・期首 after the switch to the single-entry book (版 '2', 担当 P1-5, 2026-12-04). Everything is
 // counted by ledger/read.ts (数え方の定義); these routes only add the names the screens show (口座・科目, who keeps an
@@ -204,6 +206,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
         closedThrough: ledger.closedThrough(),
         balances,
         balancesTotalYen: balanceSheet(ledger, asOf).moneyYen,
+        balancesMoves: { sinceThen: moneyMoves(ledger, asOf, today), aheadIn: moneyMoves(ledger, today, asOf), aheadLeft: moneyMoves(ledger, asOf > today ? asOf : today) },
         yearMoney: yearMoney(ledger, year),
         surplus: surplus(ledger, year),
         categories: categoryTotals(ledger, year).map((c) => ({ categoryId: c.categoryId, title: c.title, kind: c.kind, group: c.group, fromTxYen: c.fromTxYen, fromItemsYen: c.fromItemsYen, actualYen: c.actualYen })),
@@ -269,7 +272,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     ctx.viewer(request);
     const ledger = ledgerOf();
     const q = deps.parse(dayQuery, request.query);
-    const { year, day: date } = yearAndDay(ledger, { fiscalYear: q.fiscalYear, day: q.date });
+    const { year, day: date, today } = yearAndDay(ledger, { fiscalYear: q.fiscalYear, day: q.date });
     return ctx.checked(() => {
       const accounts = accountsById();
       const lines: OpenItemLine[] = openAt(ledger, date).map((r) => {
@@ -289,6 +292,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
           memo: r.memo,
           department: r.department,
           now: item ? itemNow(ledger, item) : null,
+          tx: t && settlableTx(t, today) ? { version: t.version, number: t.number, plannedDate: t.date, accountId: t.accountId } : null,
         };
       });
       const order = (x: OpenItemLine, y: OpenItemLine) => x.accrualDate.localeCompare(y.accrualDate) || x.counterparty.localeCompare(y.counterparty, 'ja');

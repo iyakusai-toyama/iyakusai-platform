@@ -20,7 +20,7 @@ const BASE = '/api/books/ledger/statements';
 
 export type RowAction =
   /** `what`: the transactions in words (番号・科目・相手先), said after the 照合 (N3). */
-  | { kind: 'match'; label: string; txIds: string[]; what?: string }
+  | { kind: 'match'; label: string; txIds: string[]; what?: string; settleAhead?: boolean }
   /** `feeAsExpense` (N11): the difference the payer took off booked as 支払手数料 with the 収入 (from the open line only). */
   | { kind: 'deposit'; label: string; depositId: string; categoryId: string; feeAsExpense?: boolean }
   | { kind: 'mark'; label: string; note: string }
@@ -120,9 +120,9 @@ export function candidateText(c: StatementCandidate, titleOf: (id: string | null
  */
 export function noMatchText(direction: 'in' | 'out', invoiceForm: boolean): string {
   if (direction === 'out') {
-    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結び付けられるものはありませんでした。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「未収・未払」で清算済にしてから、この行をその取引と結び付けます。`;
+    return `帳簿の取引（同じ金額で前後 1 日。払う予定の取引は前後 ${STATEMENT_CANDIDATE_LIMITS.plannedDays} 日）・承認済みの立替・同じ金額の未払の中に、この出金と結び付けられるものはありませんでした。日付が離れた取引は、下の「帳簿の取引から探す」で選べます。新しい支出なら「② 新しく登録」で登録します。ATM の引き出しや口座の間の振替なら、② で区分「移動」を選びます。金額の違う未払（一部だけ払ったなど）は、「未収・未払」で清算済にしてから、この行をその取引と結び付けます。`;
   }
-  return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結び付けられるものはありませんでした。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで結び付ける」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
+  return `帳簿の取引（同じ金額で前後 1 日）・残りが同じ金額の請求・同じ金額の未収の中に、この入金と結び付けられるものはありませんでした。日付が離れた取引は、下の「帳簿の取引から探す」で選べます。${invoiceForm ? '手数料が引かれた請求の入金や一部だけの入金は、下の「請求を選んで結び付ける」から確定します。' : ''}新しい収入なら「② 新しく登録」で登録します。ATM の預け入れや口座の間の振替なら、② で区分「移動」を選びます。`;
 }
 
 const one = (line: StatementLineView) => ({ lineId: line.id, expectedVersion: line.version });
@@ -139,7 +139,7 @@ export async function runRowAction(line: StatementLineView, action: RowAction): 
   const which = `${lineWords(line)} の行`;
   switch (action.kind) {
     case 'match': {
-      await api('POST', `${BASE}/match`, { ...one(line), txIds: action.txIds });
+      await api('POST', `${BASE}/match`, { ...one(line), txIds: action.txIds, ...(action.settleAhead ? { settleAhead: true } : {}) });
       return `${which}を、帳簿の${action.what ?? 'すでにある取引'}と結び付けました（新しい取引は作っていません）。`;
     }
     case 'deposit': {

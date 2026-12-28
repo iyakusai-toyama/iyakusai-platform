@@ -10,6 +10,8 @@ import { FileboxPick } from '../filebox/FileboxPick';
 import { bundleFields, numbersOf } from '../filebox/parts';
 import { claimDepartmentOptions, defaultDepartment } from './claimDepartment';
 import { ClaimReceiptPicker } from './ClaimReceiptPicker';
+import { YenInput } from '../YenInput';
+import { yenProblem } from '../yenText';
 import './claim-form.css';
 
 // 代わりに登録 (2026-12-19): 会計の確定 records a claim for the member who spent, from a receipt handed over without a
@@ -139,7 +141,7 @@ function Form({
       return;
     }
     if (amountYen === null) {
-      setError({ message: '金額を数字で入力してください（例: 1980）。', field: 'amountYen' });
+      setError({ message: yenProblem(amount, '1980'), field: 'amountYen' });
       return;
     }
     if (spot && !accountId) {
@@ -237,7 +239,7 @@ function Form({
       )}
       <label>
         金額（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={error?.field === 'amountYen'} data-testid="claim-onbehalf-amount" />
+        <YenInput value={amount} onValue={setAmount} required aria-invalid={error?.field === 'amountYen'} data-testid="claim-onbehalf-amount" />
       </label>
       {fieldError('amountYen')}
       <label>

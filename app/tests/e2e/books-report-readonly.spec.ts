@@ -159,7 +159,7 @@ test('会計設定 › 予算: 会計の確定 changes the budget (put back afte
     await budget.getByTestId('books-budget-edit').click();
     const form = budget.getByTestId('books-budget-form');
     const field = form.getByRole('textbox', { name, exact: true });
-    await expect(field).toHaveValue(was === null ? '' : String(was));
+    await expect(field).toHaveValue(was === null ? '' : was.toLocaleString('en-US'));
     // Not a number: said above the buttons, nothing sent.
     await field.fill('十円');
     await form.getByTestId('books-budget-save').click();

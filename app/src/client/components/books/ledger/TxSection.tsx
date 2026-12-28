@@ -16,6 +16,7 @@ import type { BooksSection } from '../booksSections';
 import { BooksPageHeader } from '../ui/BooksPageHeader';
 import { saveText, txCsv } from './txCsv';
 import { clearLedgerFilter, openLedgerWith, readLedgerFilter } from './ledgerHandoff';
+import { YenInput } from '../YenInput';
 import './tx.css';
 
 // 帳簿 after the switch (版 '2', the single-entry book, 担当 P1-4, 2026-12-04): the year's transactions (by 発生日),
@@ -519,7 +520,7 @@ export function TxSection({
             </div>
             <label className="books-inline-field">
               金額（この額以上）
-              <input type="text" inputMode="numeric" value={minTyped} maxLength={14} onChange={(e) => setMinTyped(e.target.value)} data-testid="ledger-tx-min" />
+              <YenInput value={minTyped} maxLength={14} onValue={setMinTyped} data-testid="ledger-tx-min" />
             </label>
             <label className="ledger-tx-check">
               <input type="checkbox" checked={filters.upcoming} onChange={(e) => set('upcoming', e.target.checked)} data-testid="ledger-tx-upcoming-only" />

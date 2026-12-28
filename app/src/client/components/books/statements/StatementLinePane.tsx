@@ -21,6 +21,7 @@ import { failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
 import { TxForm, type TxOffer } from '../ledger/TxForm';
 import { FeeChoice } from './FeeChoice';
+import { UntiedPick } from './UntiedPick';
 import { candidateText, dayInJapan, excludeLines, invoiceBookedWords, lineWords, markYayoi, noMatchText, orgWords, registerDraft, restoreLines, runRowAction, unlinkLine, type RowAction } from './statementActions';
 
 // A statement line opened at the right of 口座's list (A-3, 見直し_v1 §5.3 (a)): the line, then what can be done with
@@ -54,6 +55,7 @@ export function StatementLinePane({
   closedThrough,
   fileboxOn,
   cashAccountId = null,
+  onTx,
   onDone,
   onConflict,
   onClose,
@@ -66,6 +68,8 @@ export function StatementLinePane({
   fileboxOn: boolean;
   /** The one cash account in use (null: none, or more than one): the other side of a move from this line. */
   cashAccountId?: string | null;
+  /** Opens a transaction in 帳簿. */
+  onTx?: (txId: string) => void;
   onDone: (o: PaneOutcome) => void;
   onConflict: (message: string) => void;
   onClose: () => void;
@@ -493,6 +497,11 @@ export function StatementLinePane({
                   </form>
                 );
               })()}
+              {canEdit && !closed && (
+                <div className="stmt-pc-only">
+                  <UntiedPick line={line} busy={busy} onMatch={(txIds, settleAhead) => void run({ kind: 'match', label: '結び付ける', txIds, settleAhead })} onTx={onTx} />
+                </div>
+              )}
             </section>
           )}
           {canEdit && !line.conflict && !closed && (
