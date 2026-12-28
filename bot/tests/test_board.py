@@ -29,6 +29,10 @@ NOW = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)
 SEARCH = {"id": 1, "cursor": {}, "known": [], "departments": ["総務部", "会計課"]}
 LIMITS = {"items": 12, "title": 80, "body": 1500, "reason": 120}
 CHANNEL = "123456789012345678"
+DRAFT = {"title": "総会は1月14日です", "body": "総会は1月14日です。", "important": False, "departments": [], "endsOn": "2027-01-14", "reason": "全員に関わる",
+         "sources": [{"kind": "discord", "label": "#全体連絡", "author": "合成の委員", "at": (NOW - timedelta(days=2)).isoformat(),
+                      "excerpt": "総会は1月14日です(抜粋)", "url": f"https://discord.com/channels/9/{CHANNEL}/4"}]}
+REVISE = {"id": 5, "comment": "場所も入れて", "by": "合成 花子", "earlier": ["短くして"], "draft": DRAFT, "departments": ["総務部", "会計課"]}
 
 
 def _write(path: Path, rows: list[dict]) -> None:
@@ -116,6 +120,75 @@ class BoardTests(unittest.TestCase):
             self.assertIn(part, text)
 
 
+class ReviseTests(unittest.TestCase):
+    """差し戻し: 元の記録の読み直しと、書き直した下書きの確かめ。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def origin(self, sources):
+        return B.read_origin(self.root / "d", self.root / "m", sources, NOW, 9, "77")
+
+    def test_reads_the_whole_post_again_with_what_came_before_and_after(self):
+        long = "総会は1月14日です。" + "あ" * 3000 + "場所は集会室"
+        rows = [_post(i, 6 - i, long if i == 4 else f"発言{i}") for i in range(6)] + [_post(9, 0.1, "Bot の投稿", "77")]
+        _write(self.root / "d" / f"全体連絡__{CHANNEL}.jsonl", rows)
+        _write(self.root / "d" / "全体連絡__スレッド_総会__4.jsonl", [_post(20, 1, "スレッドの返事")])
+        _write(self.root / "d" / "ほか__223456789012345678.jsonl", [_post(21, 1, "関係のない発言")])
+        got = self.origin(DRAFT["sources"])
+        self.assertEqual([(m.text[:5], m.context) for m in got],
+                         [("発言1", True), ("発言2", True), ("発言3", True), ("総会は1月", False), ("発言5", True), ("スレッドの", True)])
+        self.assertTrue(next(m for m in got if not m.context).text.endswith("場所は集会室"))
+        self.assertEqual([m.ref for m in got], [f"D{i}" for i in range(1, 7)])
+
+    def test_a_mail_brings_the_later_mails_of_its_subject(self):
+        base = {"from": "窓口 <a@example.com>", "attachments": []}
+        at = NOW - timedelta(days=3)
+        _write(self.root / "m" / "mail_2026-12.jsonl", [
+            {**base, "id": "m1", "date": at.isoformat(), "subject": "立入禁止のお知らせ", "body": "1月15日からです。"},
+            {**base, "id": "m2", "date": (at + timedelta(days=1)).isoformat(), "subject": "Re: 立入禁止のお知らせ", "body": "1月16日からに変わりました。"},
+            {**base, "id": "m3", "date": (at + timedelta(days=1)).isoformat(), "subject": "別の件", "body": "別です。"}])
+        got = self.origin([{"kind": "mail", "label": "委員会メール", "author": "窓口", "at": at.isoformat(), "excerpt": "抜粋", "url": None}])
+        self.assertEqual([(m.ref, m.context) for m in got], [("M1", False), ("M2", True)])
+        self.assertIn("1月16日", got[1].text)
+
+    def test_uses_the_excerpt_when_the_record_is_gone(self):
+        got = self.origin(DRAFT["sources"])
+        self.assertEqual([(m.text, m.ref, m.link) for m in got], [("総会は1月14日です(抜粋)", "D1", DRAFT["sources"][0]["url"])])
+
+    def revision(self, raw, **order):
+        self.batch = self.origin(DRAFT["sources"])
+        return B.parse_revision(json.dumps(raw, ensure_ascii=False), self.batch, {**REVISE, **order}, LIMITS, NOW)
+
+    def test_keeps_what_the_ai_left_out_and_the_reason(self):
+        items, note = self.revision({"items": [{"body": "場所は集会室です。", "departments": ["会計課", "無い課"], "refs": ["D1"], "reason": "別の理由"}], "note": "場所を入れました。"})
+        self.assertEqual(note, "場所を入れました。")
+        self.assertEqual({k: items[0][k] for k in ("title", "body", "departments", "endsOn", "reason", "replaces")},
+                         {"title": DRAFT["title"], "body": "場所は集会室です。", "departments": ["会計課"], "endsOn": "2027-01-14", "reason": "全員に関わる", "replaces": None})
+        self.assertEqual(items[0]["sources"], DRAFT["sources"])
+
+    def test_takes_links_from_the_comment_and_no_others(self):
+        items, _ = self.revision({"items": [{"body": "https://example.com/form と https://example.org/made-up", "refs": []}], "note": ""},
+                                 comment="申込先 https://example.com/form を入れて")
+        self.assertEqual(items[0]["body"], "https://example.com/form と (リンクは元の投稿を確認)")
+        self.assertEqual(items[0]["sources"], DRAFT["sources"])
+
+    def test_may_divide_a_draft_or_leave_it(self):
+        items, _ = self.revision({"items": [{"title": "一つ目"}, {"title": "二つ目", "reason": "別の用件"}, {"body": "件名なし"}], "note": "分けました。"})
+        self.assertEqual([(x["title"], x["body"], x["reason"]) for x in items], [("一つ目", DRAFT["body"], "全員に関わる"), ("二つ目", "", "別の用件")])
+        self.assertEqual(self.revision({"items": [], "note": "記録に見つかりませんでした。"}), ([], "記録に見つかりませんでした。"))
+        for bad in ({"note": "x"}, {"items": ["x"]}):
+            with self.assertRaises(ValueError):
+                self.revision(bad)
+
+    def test_the_prompt_has_the_draft_the_comments_and_the_records(self):
+        text = B.build_revise_prompt(self.origin(DRAFT["sources"]), {**REVISE, "comment": "{場所}も入れて"}, LIMITS, NOW)
+        for part in (DRAFT["title"], "(合成 花子さん)\n{場所}も入れて", "- 短くして", "総務部、会計課", "[D1]", '{"items": [{"title"'):
+            self.assertIn(part, text)
+
+
 class ExchangeTests(unittest.TestCase):
     """署名と通信は post_signed(test_news.py)。ここは受け取った形の確かめだけ。"""
 
@@ -127,12 +200,14 @@ class ExchangeTests(unittest.TestCase):
 
     def test_reads_the_search_and_refuses_other_shapes(self):
         good = {"version": 1, "taken": None, "search": SEARCH, "limits": LIMITS}
-        self.assertEqual(self.exchange(good), {"search": SEARCH, "limits": LIMITS, "taken": None})
+        self.assertEqual(self.exchange(good), {"revise": None, "search": SEARCH, "limits": LIMITS, "taken": None})
+        self.assertEqual(self.exchange({**good, "search": None, "revise": REVISE})["revise"], REVISE)
         self.assertIsNone(self.exchange(None))
         self.assertIsNone(self.exchange({**good, "search": None})["search"])
         for bad in ([], {**good, "version": 2}, {**good, "limits": {}}, {**good, "limits": {**LIMITS, "items": True}},
                     {**good, "search": {**SEARCH, "id": "1"}}, {**good, "search": {**SEARCH, "cursor": {"mail": 1}}},
-                    {**good, "search": {**SEARCH, "known": [{"id": 3, "title": "t", "state": "s"}]}}):
+                    {**good, "search": {**SEARCH, "known": [{"id": 3, "title": "t", "state": "s"}]}},
+                    {**good, "revise": {**REVISE, "comment": None}}, {**good, "revise": {**REVISE, "draft": {**DRAFT, "sources": [{"kind": "line"}]}}}):
             with self.assertRaises(K.KibanFetchError):
                 self.exchange(bad)
 
@@ -149,7 +224,7 @@ class CogTests(unittest.TestCase):
         ts = (self.now - timedelta(hours=hours)).isoformat()
         _write(self.root / "discord" / "raw" / f"合成__{cid}.jsonl", [{"id": "5", "ts": ts, "author": "合成の委員", "author_id": "1", "content": text}])
 
-    def run_once(self, results, *, search=SEARCH, ai=True):
+    def run_once(self, results, *, search=SEARCH, revise=None, ai=True):
         """results: AI の答え(文字列か例外)を呼ばれた順に。"""
         self.answers, self.prompts, self.records = [], [], []
         queue = list(results)
@@ -160,7 +235,7 @@ class CogTests(unittest.TestCase):
                 raise search
             if search == "old":
                 return None
-            return {"search": search if answer is None else None, "limits": LIMITS,
+            return {"revise": revise if answer is None else None, "search": search if answer is None else None, "limits": LIMITS,
                     "taken": None if answer is None else {"ok": True, "problem": None}}
 
         async def complete(prompt, model):
@@ -176,7 +251,7 @@ class CogTests(unittest.TestCase):
         cog = BoardCandidatesCog(bot, None, b"", mirror=self.root, knowledge_dir=self.root, guild_id=9, exchange=exchange)
         with self.assertLogs("iyakusai.board", level="DEBUG"):
             B.log.debug("-")
-            outcome = asyncio.run(cog.search_once())
+            outcome = asyncio.run(cog.run_once())
         return outcome, cog
 
     def test_hands_in_what_it_found_and_how_far_it_read(self):
@@ -201,6 +276,21 @@ class CogTests(unittest.TestCase):
                                    (["すみません"], True, "読み取れません"), ([], False, "使えません")):
             outcome, _ = self.run_once(results, ai=ai)
             self.assertEqual((outcome, self.answers[1]["cursor"], self.answers[1]["items"]), ("failed", {}, []))
+            self.assertIn(words, self.answers[1]["reason"])
+
+    def test_corrects_a_draft_given_back_before_it_searches(self):
+        self.post("総会は来月です")
+        outcome, _ = self.run_once(['{"items": [{"title": "直した件名", "refs": ["D1"]}], "note": "直しました。"}'], revise=REVISE)
+        self.assertEqual((outcome, self.records), ("revised", [("board", "(お知らせの候補の差し戻し)")]))
+        got = self.answers[1]
+        self.assertEqual((got["revise"], got["outcome"], got["note"], got["reason"], got["items"][0]["title"]), (5, "done", "直しました。", None, "直した件名"))
+        self.assertEqual(set(got["items"][0]), {"title", "body", "important", "departments", "endsOn", "reason", "replaces", "sources"})
+        self.assertIn("場所も入れて", self.prompts[0])
+
+    def test_says_why_a_draft_was_not_corrected(self):
+        for results, ai, words in (([AIError("使えない", kind="limit")], True, "いま答えられません"), (["すみません"], True, "読み取れません"), ([], False, "使えません")):
+            outcome, _ = self.run_once(results, revise=REVISE, ai=ai)
+            self.assertEqual((outcome, self.answers[1]["outcome"], self.answers[1]["items"]), ("revised", "failed", []))
             self.assertIn(words, self.answers[1]["reason"])
 
     def test_keeps_the_rounds_before_a_failure(self):

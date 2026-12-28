@@ -155,6 +155,78 @@ describe('a draft', () => {
     ]);
   });
 
+  it('stays where it is when it is corrected, with what it was before', () => {
+    searched([draft(), draft({ title: '二つ目' })]);
+    const [one, two] = candidates.list('open');
+    expect(candidates.returned(one!.id)).toBeNull();
+    expect(candidates.giveBack(one!.id, ' 場所も\r\n入れて ', 'u-a')).toMatchObject({ id: one!.id });
+    expect(candidates.returned(one!.id)).toMatchObject({ state: 'waiting', comment: '場所も\n入れて', by: 'u-a', note: null, before: null });
+    // Pressed twice it is the same one; another comment waits for this one to end.
+    expect(candidates.giveBack(one!.id, '場所も\n入れて', 'u-a')).toMatchObject({ id: one!.id });
+    expect(candidates.giveBack(one!.id, '短くして', 'u-b')).toBe('pending');
+
+    expect(candidates.nextReturn(DEPARTMENTS)).toEqual({ id: 1, comment: '場所も\n入れて', by: 'u-a', earlier: [], departments: DEPARTMENTS, draft: { ...draft(), replaces: undefined } });
+    expect(candidates.returned(one!.id)!.state).toBe('running');
+    now += MINUTE;
+    const corrected = draft({ title: '合成の会議は集会室です', departments: ['会計課'] });
+    expect(candidates.takeReturn({ revise: 1, outcome: 'done', items: [corrected, draft({ title: '分けた件' })], note: '場所を入れました。', reason: null }, DEPARTMENTS)).toBeNull();
+    expect(candidates.list('open').map((c) => c.title)).toEqual(['合成の会議は集会室です', '分けた件', '二つ目']);
+    expect(candidates.get(one!.id)).toMatchObject({ foundAt: one!.foundAt, departments: ['会計課'] });
+    expect(candidates.returned(one!.id)).toMatchObject({ state: 'done', note: '場所を入れました。', before: { title: '合成の会議は1月14日です', departments: [] } });
+    expect(candidates.returned(two!.id)).toBeNull();
+    expect(candidates.takeReturn({ revise: 1, outcome: 'done', items: [corrected], note: null, reason: null }, DEPARTMENTS)).toContain('終わっています');
+
+    // The next one is told of the comment before it. Nothing changed: there is no draft from before to show.
+    candidates.giveBack(one!.id, '電話番号も入れて', 'u-b');
+    expect(candidates.nextReturn(DEPARTMENTS)).toMatchObject({ id: 2, earlier: ['場所も\n入れて'] });
+    candidates.takeReturn({ revise: 2, outcome: 'done', items: [], note: '電話番号は載せられません。', reason: null }, DEPARTMENTS);
+    expect(candidates.returned(one!.id)).toMatchObject({ state: 'done', by: 'u-b', note: '電話番号は載せられません。', before: null });
+    expect(candidates.get(one!.id)!.title).toBe('合成の会議は集会室です');
+  });
+
+  it('is not corrected once it was dealt with, and says why it could not be', () => {
+    searched([draft(), draft({ title: '二つ目' }), draft({ title: '三つ目' })]);
+    const [one, two, three] = candidates.list('open').map((c) => c.id) as [string, string, string];
+    for (const id of [one, two, three]) candidates.giveBack(id, '直して', 'u-a');
+    candidates.decide(one, 'dismissed', 'u-a');
+    expect(candidates.giveBack(one, '直して', 'u-a')).toBe('not_open');
+    expect(candidates.giveBack('bc_ffffffffffffffff', '直して', 'u-a')).toBeNull();
+    // The first was dealt with before the Bot took it, the second while the Bot was at it.
+    expect(candidates.nextReturn(DEPARTMENTS)).toMatchObject({ id: 2 });
+    candidates.posted(two, 'bb_0000000000000000', 'u-b');
+    expect(candidates.takeReturn({ revise: 2, outcome: 'done', items: [draft({ title: '直した件名' })], note: null, reason: null }, DEPARTMENTS)).toBeNull();
+    expect(candidates.get(two)!.title).toBe('二つ目');
+    for (const id of [one, two]) expect(candidates.returned(id)).toMatchObject({ state: 'failed', problem: '書き直す前に、この候補が処理済みになりました。' });
+    // Given three times without an answer, it ends; and it can be given back again.
+    for (let i = 0; i < 3; i++) expect(candidates.nextReturn(DEPARTMENTS)).toMatchObject({ id: 3 });
+    expect(candidates.nextReturn(DEPARTMENTS)).toBeNull();
+    expect(candidates.returned(three)).toMatchObject({ state: 'failed', problem: 'Bot が書き直しの途中で止まりました。' });
+    candidates.giveBack(three, '直して', 'u-a');
+    candidates.nextReturn(DEPARTMENTS);
+    candidates.takeReturn({ revise: 4, outcome: 'failed', items: [], note: null, reason: '合成の理由です。' }, DEPARTMENTS);
+    expect(candidates.returned(three)).toMatchObject({ state: 'failed', problem: '合成の理由です。' });
+  });
+
+  it('waits its turn while the Bot is at something else, and is told of when the Bot does not come', () => {
+    searched([draft(), draft({ title: '二つ目' })]);
+    const [one, two] = candidates.list('open').map((c) => c.id) as [string, string];
+    candidates.request('u-a');
+    candidates.next(DEPARTMENTS);
+    candidates.giveBack(one, '直して', 'u-a');
+    candidates.giveBack(two, '直して', 'u-a');
+    now += 10 * MINUTE;
+    expect(candidates.returned(one)!.state).toBe('waiting');
+    candidates.take(answer({ search: 2, items: [] }), DEPARTMENTS);
+    now += 2 * MINUTE;
+    expect(candidates.returned(two)!.state).toBe('waiting');
+    now += 2 * MINUTE;
+    expect(candidates.returned(two)!.state).toBe('stalled');
+    // Given back again, the one that was stuck is over.
+    candidates.giveBack(two, 'もう一度', 'u-b');
+    expect(candidates.returned(two)).toMatchObject({ state: 'waiting', comment: 'もう一度' });
+    expect([candidates.nextReturn(DEPARTMENTS)!.comment, candidates.nextReturn(DEPARTMENTS)!.comment]).toEqual(['直して', '直して']);
+  });
+
   it('has an address, and so has the form filled in from it', () => {
     const at = (hash: string) => {
       const [route, query = ''] = hash.slice(2).split('?');

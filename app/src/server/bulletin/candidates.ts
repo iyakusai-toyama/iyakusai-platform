@@ -3,11 +3,13 @@ import { isDateOnly, jstDate } from '../../shared/calendar.js';
 import {
   BOARD_CANDIDATE_LIMITS,
   boardCandidateStatus,
+  type BoardCandidateBefore,
   type BoardCandidateDraft,
   type BoardCandidateList,
   type BoardCandidateSource,
   type BoardCandidateState,
   type BoardCandidateStatus,
+  type BoardReturnState,
   type BoardSearchState,
 } from '../../shared/board-candidates.js';
 import { BULLETIN_LISTS, bulletinPhase, BULLETIN_PHASE_LABELS } from '../../shared/bulletin.js';
@@ -15,7 +17,8 @@ import type { BulletinStore } from './store.js';
 
 // お知らせの候補 (2026-12-28, ../../../docs/bulletin.md), in the notice board's file (bulletin.sqlite3): the searches a member
 // asked for, the drafts the Bot handed in, and how far it has read (the cursor, kept here so that what it could not hand
-// in is read again). The tables are added to the file as it is: an app from before them leaves them alone.
+// in is read again), and the drafts given back with a comment, each with what the Bot made of it. The tables are added to
+// the file as it is: an app from before them leaves them alone.
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS board_candidates(
@@ -49,6 +52,21 @@ CREATE TABLE IF NOT EXISTS board_searches(
   backlog INTEGER NOT NULL DEFAULT 0,
   problem TEXT
 );
+CREATE TABLE IF NOT EXISTS board_returns(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id TEXT NOT NULL,
+  state TEXT NOT NULL,
+  comment TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  given_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  finished_at TEXT,
+  note TEXT,
+  problem TEXT,
+  before_json TEXT
+);
+CREATE INDEX IF NOT EXISTS board_returns_candidate ON board_returns(candidate_id, id);
 `;
 const CURSOR = 'board_candidates_cursor';
 
@@ -56,8 +74,10 @@ const CURSOR = 'board_candidates_cursor';
 const WAIT_MS = 3 * 60_000;
 /** Four rounds of the AI and the reading fit in here. */
 const RUN_MS = 20 * 60_000;
-/** A search is given again when the Bot comes back without an answer (it was restarted), up to this many times. */
+/** A search, or a draft given back, is given again when the Bot comes back without an answer (it was restarted), up to this many times. */
 const ATTEMPTS = 3;
+/** Why a draft given back was not corrected: someone dealt with it first. */
+const SETTLED = '書き直す前に、この候補が処理済みになりました。';
 /** How far back the Bot is told what there already is. */
 const KNOWN_DAYS = 60;
 const KNOWN_MAX = 100;
@@ -147,6 +167,52 @@ export interface BoardSearchAnswer {
   reason: string | null;
 }
 
+interface RawReturn {
+  id: number;
+  candidate_id: string;
+  state: 'requested' | 'running' | 'done' | 'failed';
+  comment: string;
+  requested_at: string;
+  requested_by: string;
+  given_at: string | null;
+  attempts: number;
+  finished_at: string | null;
+  note: string | null;
+  problem: string | null;
+  before_json: string | null;
+}
+
+export interface CandidateReturn {
+  state: BoardReturnState;
+  comment: string;
+  by: string;
+  at: string;
+  note: string | null;
+  problem: string | null;
+  before: BoardCandidateBefore | null;
+}
+
+/** What the Bot is given to correct a draft with. */
+export interface BoardReviseOrder {
+  id: number;
+  comment: string;
+  /** The user id of who gave it back (the route tells the Bot the name). */
+  by: string;
+  /** The comments it was corrected by before, oldest first. */
+  earlier: string[];
+  draft: BoardCandidateDraft;
+  departments: string[];
+}
+
+export interface BoardReviseAnswer {
+  revise: number;
+  outcome: 'done' | 'failed';
+  /** The draft as corrected; any after the first are new ones (a draft divided by its matters). None: it stays as it is. */
+  items: BoardCandidateDraft[];
+  note: string | null;
+  reason: string | null;
+}
+
 /** At most `max` UTF-16 units (the unit of the notice's own limits), no half of a pair at the end. */
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\ud800-\udbff]$/, '')}…`);
 // eslint-disable-next-line no-control-regex
@@ -190,7 +256,7 @@ export class BoardCandidates {
   }
 
   private opened(): CandidateRow[] {
-    return (this.board.db.prepare("SELECT * FROM board_candidates WHERE state='open' ORDER BY found_at DESC, seq").all() as unknown as RawCandidate[]).map(row);
+    return (this.board.db.prepare("SELECT * FROM board_candidates WHERE state='open' ORDER BY found_at DESC, seq, rowid").all() as unknown as RawCandidate[]).map(row);
   }
 
   /** open: the newest search first, in the Bot's order. handled: the latest dealt with first, the expired ones by when they were found. */
@@ -224,11 +290,23 @@ export class BoardCandidates {
     return (this.board.db.prepare('SELECT * FROM board_searches ORDER BY id DESC LIMIT 1').get() as unknown as RawSearch | undefined) ?? null;
   }
 
-  private stateOf(s: RawSearch): BoardSearchState {
-    const since = (at: string | null) => Date.parse(this.clock()) - Date.parse(at ?? s.requested_at);
-    if (s.state === 'requested') return since(s.requested_at) > WAIT_MS ? 'stalled' : 'waiting';
-    if (s.state === 'running') return since(s.given_at) > RUN_MS ? 'stalled' : 'running';
+  private stateOf<S extends 'done' | 'failed'>(s: { state: S | 'requested' | 'running'; requested_at: string; given_at: string | null }): S | 'waiting' | 'running' | 'stalled' {
+    const since = (at: string) => Date.parse(this.clock()) - Date.parse(at);
+    if (s.state === 'requested') return this.botAtWork() || since(this.lastTaken(s.requested_at)) <= WAIT_MS ? 'waiting' : 'stalled';
+    if (s.state === 'running') return since(s.given_at ?? s.requested_at) > RUN_MS ? 'stalled' : 'running';
     return s.state;
+  }
+
+  /** The Bot does one thing at a time: while it is at one (and not for too long), the others wait their turn. */
+  private botAtWork(): boolean {
+    const from = new Date(Date.parse(this.clock()) - RUN_MS).toISOString();
+    return this.board.db.prepare("SELECT 1 FROM board_searches WHERE state='running' AND given_at>=? UNION ALL SELECT 1 FROM board_returns WHERE state='running' AND given_at>=? LIMIT 1").get(from, from) !== undefined;
+  }
+
+  /** `from`, or when the Bot last ended something, whichever is later: what waits is counted from there. */
+  private lastTaken(from: string): string {
+    const last = this.board.db.prepare('SELECT max(at) AS at FROM (SELECT max(finished_at) AS at FROM board_searches WHERE given_at IS NOT NULL UNION ALL SELECT max(finished_at) FROM board_returns WHERE given_at IS NOT NULL)').get() as { at: string | null };
+    return last.at !== null && last.at > from ? last.at : from;
   }
 
   search(): CandidateSearch {
@@ -306,6 +384,89 @@ export class BoardCandidates {
       }
       this.board.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(CURSOR, JSON.stringify(answer.cursor));
       this.finish(s.id, 'done', { messages: answer.messages, found, backlog: answer.backlog });
+      return null;
+    });
+  }
+
+  // ---- given back with a comment
+
+  /** The last time this draft was given back; null: never. */
+  returned(id: string): CandidateReturn | null {
+    const r = this.board.db.prepare('SELECT * FROM board_returns WHERE candidate_id=? ORDER BY id DESC LIMIT 1').get(id) as unknown as RawReturn | undefined;
+    if (!r) return null;
+    return { state: this.stateOf(r), comment: r.comment, by: r.requested_by, at: r.finished_at ?? r.requested_at, note: r.note, problem: r.problem, before: r.before_json === null ? null : (JSON.parse(r.before_json) as BoardCandidateBefore) };
+  }
+
+  /**
+   * コメントして差し戻す. not_open: it was dealt with meanwhile; pending: it is already with the Bot (the same comment of the
+   * same person again, a button pressed twice, is that one).
+   */
+  giveBack(id: string, comment: string, actorId: string): CandidateRow | 'not_open' | 'pending' | null {
+    return this.tx(() => {
+      const c = this.get(id);
+      if (!c) return null;
+      if (this.status(c) !== 'open') return 'not_open';
+      const text = block(comment, BOARD_CANDIDATE_LIMITS.comment);
+      const last = this.returned(id);
+      if (last?.state === 'waiting' || last?.state === 'running') return last.by === actorId && last.comment === text ? c : 'pending';
+      this.board.db.prepare("UPDATE board_returns SET state='failed', finished_at=?, problem='Bot が受け取らないまま時間が過ぎました。' WHERE candidate_id=? AND state IN ('requested','running')").run(this.clock(), id);
+      this.board.db.prepare("INSERT INTO board_returns(candidate_id,state,comment,requested_at,requested_by) VALUES(?,'requested',?,?,?)").run(id, text, this.clock(), actorId);
+      return c;
+    });
+  }
+
+  private endReturn(id: number, state: 'done' | 'failed', o: { note?: string | null; problem?: string | null; before?: BoardCandidateBefore | null }): void {
+    this.board.db
+      .prepare('UPDATE board_returns SET state=?, finished_at=?, note=?, problem=?, before_json=? WHERE id=?')
+      .run(state, this.clock(), o.note ?? null, o.problem ?? null, o.before ? JSON.stringify(o.before) : null, id);
+  }
+
+  /** The draft for the Bot to correct now, the longest waiting first, or null. One it did not answer is given again, like a search. */
+  nextReturn(departments: string[]): BoardReviseOrder | null {
+    return this.tx(() => {
+      const waiting = this.board.db.prepare("SELECT * FROM board_returns WHERE state IN ('requested','running') ORDER BY id").all() as unknown as RawReturn[];
+      for (const r of waiting) {
+        const c = this.get(r.candidate_id);
+        if (!c || c.state !== 'open') this.endReturn(r.id, 'failed', { problem: SETTLED });
+        else if (Number(r.attempts) >= ATTEMPTS) this.endReturn(r.id, 'failed', { problem: 'Bot が書き直しの途中で止まりました。' });
+        else {
+          this.board.db.prepare("UPDATE board_returns SET state='running', given_at=?, attempts=attempts+1 WHERE id=?").run(this.clock(), r.id);
+          const earlier = (this.board.db.prepare("SELECT comment FROM board_returns WHERE candidate_id=? AND id<? AND state='done' ORDER BY id").all(c.id, r.id) as { comment: string }[]).map((e) => e.comment);
+          const { title, body, important, departments: to, endsOn, reason, sources } = c;
+          return { id: Number(r.id), comment: r.comment, by: r.requested_by, earlier, draft: { title, body, important, departments: to, endsOn, reason, sources }, departments };
+        }
+      }
+      return null;
+    });
+  }
+
+  /** The Bot's correction: null when it was taken, else why it was not. The draft keeps its place, its id and when it was found. */
+  takeReturn(answer: BoardReviseAnswer, departments: string[]): string | null {
+    return this.tx(() => {
+      const r = this.board.db.prepare("SELECT * FROM board_returns WHERE id=? AND state='running'").get(answer.revise) as unknown as RawReturn | undefined;
+      if (!r) return 'この差し戻しは、もう終わっています。';
+      const place = this.board.db.prepare("SELECT * FROM board_candidates WHERE id=? AND state='open'").get(r.candidate_id) as unknown as (RawCandidate & { seq: number; search_id: number }) | undefined;
+      if (!place) {
+        this.endReturn(r.id, 'failed', { problem: SETTLED });
+        return null;
+      }
+      if (answer.outcome === 'failed') {
+        this.endReturn(r.id, 'failed', { problem: line(answer.reason ?? '', 200) || 'Bot が書き直せませんでした。' });
+        return null;
+      }
+      const [first, ...more] = answer.items.slice(0, BOARD_CANDIDATE_LIMITS.items).flatMap((item) => this.cleaned(item, departments) ?? []);
+      const old = row(place);
+      const before = { title: old.title, body: old.body, important: old.important, departments: old.departments, endsOn: old.endsOn };
+      let changed = false;
+      if (first) {
+        const { title, body, important, departments: to, endsOn } = first;
+        changed = more.length > 0 || JSON.stringify({ title, body, important, departments: to, endsOn }) !== JSON.stringify(before);
+        this.board.db
+          .prepare('UPDATE board_candidates SET title=?, body=?, important=?, departments_json=?, ends_on=?, reason=?, sources_json=? WHERE id=?')
+          .run(title, body, important ? 1 : 0, JSON.stringify(to), endsOn, first.reason, JSON.stringify(first.sources), old.id);
+        for (const item of more) this.add(item, old.foundAt, Number(place.seq), Number(place.search_id));
+      }
+      this.endReturn(r.id, 'done', { note: line(answer.note ?? '', BOARD_CANDIDATE_LIMITS.note) || null, before: changed ? before : null });
       return null;
     });
   }

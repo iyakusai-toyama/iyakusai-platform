@@ -1,7 +1,8 @@
 // お知らせの候補 (2026-12-28, ../../docs/bulletin.md): what the Bot found in the committee's Discord and mail that the members
 // should be told, as a draft of a notice. Someone presses 今すぐ抽出する, the Bot reads what came in since the last time and
 // hands the drafts in; a member corrects one and puts it on the board, or marks it as not needed. Nothing goes on the
-// board by itself. Shared by the server and the screen.
+// board by itself. A member may also give a draft back with a comment: the Bot then corrects it by what the comment says,
+// in its place on the list. Shared by the server and the screen.
 
 export const BOARD_CANDIDATE_ID = /^bc_[0-9a-f]{16}$/;
 export const BOARD_CANDIDATES_HREF = '#/board/candidates';
@@ -21,6 +22,9 @@ export const BOARD_CANDIDATE_LIMITS = {
   openDays: 30,
   /** 処理済み shows at most this many. */
   handled: 100,
+  /** The comment a draft is given back with, and what the Bot says it did with it. */
+  comment: 10_000,
+  note: 400,
 } as const;
 
 /** open: to be dealt with; posted: a notice was made of it; dismissed: 不要; replaced: a later search gave a newer draft. */
@@ -55,6 +59,31 @@ export interface BoardCandidateDraft {
   sources: BoardCandidateSource[];
 }
 
+/** What a draft was before the Bot corrected it. */
+export type BoardCandidateBefore = Pick<BoardCandidateDraft, 'title' | 'body' | 'important' | 'departments' | 'endsOn'>;
+
+/**
+ * waiting: the Bot has not taken it yet; stalled: it has not for too long (it can be given back again); running: the Bot is
+ * writing; done / failed: how it ended.
+ */
+export type BoardReturnState = 'waiting' | 'stalled' | 'running' | 'done' | 'failed';
+
+/** The last time a draft was given back with a comment (差し戻し). */
+export interface BoardCandidateReturn {
+  state: BoardReturnState;
+  comment: string;
+  byName: string;
+  /** When it ended, or was given back while it has not. */
+  at: string;
+  /** What the Bot says it did, or could not do. */
+  note: string | null;
+  problem: string | null;
+  /** The draft before this correction; null while there is none, or when nothing changed. */
+  before: BoardCandidateBefore | null;
+}
+
+export const isBoardReturnPending = (r: BoardCandidateReturn | null): boolean => r?.state === 'waiting' || r?.state === 'running';
+
 export interface BoardCandidate extends BoardCandidateDraft {
   id: string;
   status: BoardCandidateStatus;
@@ -64,6 +93,7 @@ export interface BoardCandidate extends BoardCandidateDraft {
   decidedByName: string | null;
   /** The notice made of it, for a person who may open that notice. */
   postId: string | null;
+  returned: BoardCandidateReturn | null;
 }
 
 /**

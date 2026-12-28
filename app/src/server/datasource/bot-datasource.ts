@@ -10,10 +10,9 @@ import type { TaskRuntime } from '../tasks/routes.js';
 import { botDecisions, type BotDecisionsResponse } from '../decisions/bot.js';
 import type { DecisionsStore } from '../decisions/store.js';
 import { attachBotOrg } from './bot-org.js';
-import { attachBotBoard } from './bot-board.js';
+import { attachBotBoard, type BotBoardDeps } from './bot-board.js';
 import { attachBotNews } from './bot-news.js';
 import { attachBotWatch } from './bot-watch.js';
-import type { BoardCandidates } from '../bulletin/candidates.js';
 import type { NewsService } from '../news/service.js';
 import type { WatchService } from '../ops/watch.js';
 
@@ -58,8 +57,8 @@ export interface BotDatasourceRuntime {
   watch?: WatchService | null;
   /** 事務 › News (POST /v1/bot/news, 2026-12-28); null: that route does not exist (404). */
   news?: NewsService | null;
-  /** お知らせの候補 (POST /v1/bot/board, 2026-12-28), with the departments a notice can be for; null: that route does not exist (404). */
-  board?: { candidates: BoardCandidates; departments: () => string[] } | null;
+  /** お知らせの候補 (POST /v1/bot/board, 2026-12-28); null: that route does not exist (404). */
+  board?: BotBoardDeps | null;
   now?: () => number;
 }
 

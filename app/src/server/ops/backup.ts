@@ -405,7 +405,7 @@ async function main(): Promise<void> {
         manifest.counts[`bulletin.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
       }
       // 事務 › News and お知らせの候補 (2026-12-28) share the file; their tables are there once an app with them has opened it.
-      for (const table of ['news', 'news_releases', 'news_seen', 'news_history', 'board_candidates', 'board_searches']) {
+      for (const table of ['news', 'news_releases', 'news_seen', 'news_history', 'board_candidates', 'board_searches', 'board_returns']) {
         if (copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) manifest.counts[`bulletin.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
       }
     } finally {

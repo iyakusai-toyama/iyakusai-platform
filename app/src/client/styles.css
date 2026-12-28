@@ -2170,6 +2170,11 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .board-candidate-from [open] summary::before { content: '▾' / ''; }
 .board-candidate .bot-actions > * { flex: 0 1 auto; min-width: 8em; }
 .board-candidate .link-button { justify-self: start; min-height: 32px; }
+/* 差し戻し (2026-12-28): how the last one stands, over the buttons it was asked for with. */
+.board-returned { display: grid; gap: 4px; padding: 8px 12px; border-left: 3px solid var(--line); background: var(--surface-sunken); }
+.board-returned[data-state='failed'], .board-returned[data-state='stalled'] { border-left-color: var(--amber-line); background: var(--amber-bg); color: var(--amber); }
+.board-returned-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-candidate .bot-actions[hidden] { display: none; }
 .board-candidate-fold { max-height: 12.6em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .news-layout > .news { margin: 0; max-width: 820px; min-width: 0; display: grid; gap: 14px; }
 .news > h2, .news > .hint { margin: 0; }
