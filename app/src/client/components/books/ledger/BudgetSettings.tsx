@@ -5,6 +5,7 @@ import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
+import { YenInput } from '../YenInput';
 
 // 会計設定 › 予算 (版 '2', 2026-12-21): the budget of each 科目 for the year shown. The chair made 分析・レポート a screen
 // to read only, so its 予算を編集 (予算と実績, until then) moved here. Viewers read the budget; 会計の確定 changes it.
@@ -163,7 +164,7 @@ function BudgetEditor({ report, onCancel, onSaved }: { report: LedgerReport; onC
         .map((a) => (
           <label key={a.name} className="books-budget-line">
             <span>{a.name}</span>
-            <input type="text" inputMode="numeric" autoComplete="off" value={values.get(a.name) ?? ''} placeholder="予算なし" onChange={(e) => setValues(new Map(values).set(a.name, e.target.value))} />
+            <YenInput value={values.get(a.name) ?? ''} placeholder="予算なし" onValue={(text) => setValues(new Map(values).set(a.name, text))} />
             <span aria-hidden="true">円</span>
           </label>
         ))}

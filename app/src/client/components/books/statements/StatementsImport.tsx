@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CsvError, decodeCsvBytes, parseCsvRecords } from '../../../../shared/organizations';
 import { guessHeaderRow, guessStatementMapping, PAYMENT_LIMITS, STATEMENT_FIELD_LABELS, STATEMENT_FIELDS, type StatementField, type StatementMapping } from '../../../../shared/payments';
 import { STATEMENT_LIMITS, type StatementBankAvailability, type StatementImportResponse, type StatementImportView } from '../../../../shared/books-statements';
@@ -16,8 +16,31 @@ import { StatementsPlan } from './StatementsPlan';
 // From the bank (2026-12-24): where the bank connection is set up, 銀行から（API） comes first and is chosen when this
 // account can be read; when it cannot, the reason is said and the CSV is as before.
 // The import made, and the one taken back, are named to the list (2026-12-20): it shows the last import's lines only.
+// Choosing the file makes the preview (2026-12-28, 練習場の声「明細を取り込むとき、１行目に戻らないといけないのがわかりにくかった」):
+// the header row and the columns are found by themselves nearly always, so they are folded (open when a column was not
+// found), and [取り込む] is under the counts, above the lines — it was below the end of a laptop's window, and a preview
+// was taken for the import.
 
 const FIELD_LABEL: Record<StatementField, string> = { ...STATEMENT_FIELD_LABELS, deposit: '入金額（入金と出金が 1 列なら、その列）', withdrawal: '出金額' };
+
+/** The columns that must be chosen before a preview: 日付・摘要 and one of 入金・出金. */
+const missingOf = (m: StatementMapping): StatementField[] => {
+  const has = (f: StatementField) => m[f] !== undefined && m[f] !== null;
+  return [...(['date', 'description'] as const).filter((f) => !has(f)), ...(!has('deposit') && !has('withdrawal') ? (['deposit'] as const) : [])];
+};
+const missingWords = (fields: StatementField[]) => fields.map((f) => (f === 'deposit' ? '入金額か出金額' : FIELD_LABEL[f].replace(/（.*$/, ''))).join('・');
+
+/** The rows after the header with only the columns chosen (nothing else leaves the browser). */
+function rowsOf(sheet: Sheet, headerRow: number, mapping: StatementMapping) {
+  const cell = (cells: string[], field: StatementField) => {
+    const i = mapping[field];
+    return i === undefined || i === null ? '' : (cells[i] ?? '').slice(0, PAYMENT_LIMITS.statementCell * 2);
+  };
+  return sheet.records
+    .slice(headerRow + 1)
+    .map((r) => ({ line: r.line, date: cell(r.cells, 'date'), description: cell(r.cells, 'description'), deposit: cell(r.cells, 'deposit'), withdrawal: cell(r.cells, 'withdrawal'), balance: cell(r.cells, 'balance') }))
+    .filter((r) => `${r.date}${r.description}${r.deposit}${r.withdrawal}${r.balance}`.trim() !== '');
+}
 
 interface Sheet {
   fileName: string;
@@ -34,17 +57,64 @@ function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  /** Counts the previews asked for: the answer of one overtaken by another choice is not shown. */
+  const turn = useRef(0);
+
+  const send = async (dryRun: boolean, of: { sheet: Sheet; headerRow: number; mapping: StatementMapping }) => {
+    const missing = missingOf(of.mapping);
+    if (missing.length > 0) {
+      setColumnsOpen(true);
+      setError(`${missingWords(missing)}の列が見つかりません。「列の対応」で選んでください。`);
+      return;
+    }
+    const rows = rowsOf(of.sheet, of.headerRow, of.mapping);
+    if (rows.length === 0 || rows.length > STATEMENT_LIMITS.rows) {
+      setColumnsOpen(rows.length === 0);
+      setError(rows.length > 0 ? `一度に取り込めるのは ${STATEMENT_LIMITS.rows} 行までです。期間を分けて保存してください。` : '取り込む行がありません。「列の対応」の見出しの行を確認してください。');
+      return;
+    }
+    const mine = ++turn.current;
+    setBusy(true);
+    onBusy(true);
+    setError(null);
+    try {
+      const answer = await api<StatementImportResponse>('POST', '/api/books/ledger/statements/import', { accountId, dryRun, label: of.sheet.fileName, rows, ...(dryRun ? {} : { planToken: plan?.planToken }) });
+      if (!dryRun) onDone(answer);
+      else if (mine === turn.current) setPlan(answer);
+    } catch (err) {
+      if (mine !== turn.current) return;
+      // Refused: the account's statement or the books changed since the preview. It is made again.
+      if (!dryRun) setPlan(null);
+      setError(failureOf(err).message);
+    } finally {
+      if (mine === turn.current) {
+        setBusy(false);
+        onBusy(false);
+      }
+    }
+  };
+
+  /** The header row or a column chosen: the preview is made again with it. */
+  const choose = (of: Sheet, row: number, columns: StatementMapping) => {
+    setHeaderRow(row);
+    setMapping(columns);
+    setPlan(null);
+    void send(true, { sheet: of, headerRow: row, mapping: columns });
+  };
+
   const readFile = async (file: File) => {
     setPlan(null);
     setError(null);
+    setColumnsOpen(false);
     try {
       const { text, encoding } = decodeCsvBytes(new Uint8Array(await file.arrayBuffer()));
       const records = parseCsvRecords(text).map((r) => ({ line: r.line, cells: r.cells.slice(0, 40) }));
       if (records.length < 2) throw new CsvError('見出しの行のほかに、取り込む行が 1 行以上必要です。');
       const head = guessHeaderRow(records.map((r) => r.cells));
-      setSheet({ fileName: file.name, encoding, records });
-      setHeaderRow(head);
-      setMapping(guessStatementMapping(records[head]?.cells ?? []));
+      const read: Sheet = { fileName: file.name, encoding, records };
+      setSheet(read);
+      choose(read, head, guessStatementMapping(records[head]?.cells ?? []));
     } catch (err) {
       setSheet(null);
       setError(err instanceof CsvError ? err.message : 'CSV を読めませんでした。銀行の画面から「CSV」で保存したファイルか確認してください。');
@@ -52,48 +122,12 @@ function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string;
   };
 
   const headers = sheet?.records[headerRow]?.cells ?? [];
-  const body = sheet ? sheet.records.slice(headerRow + 1) : [];
   const chosen = (f: StatementField) => mapping[f] !== undefined && mapping[f] !== null;
-  const missing = [...(['date', 'description'] as const).filter((f) => !chosen(f)), ...(!chosen('deposit') && !chosen('withdrawal') ? (['deposit'] as const) : [])];
-  const cell = (cells: string[], field: StatementField) => {
-    const i = mapping[field];
-    return i === undefined || i === null ? '' : (cells[i] ?? '').slice(0, PAYMENT_LIMITS.statementCell * 2);
-  };
-  const rows = body
-    .map((r) => ({ line: r.line, date: cell(r.cells, 'date'), description: cell(r.cells, 'description'), deposit: cell(r.cells, 'deposit'), withdrawal: cell(r.cells, 'withdrawal'), balance: cell(r.cells, 'balance') }))
-    .filter((r) => `${r.date}${r.description}${r.deposit}${r.withdrawal}${r.balance}`.trim() !== '');
-  const tooMany = rows.length > STATEMENT_LIMITS.rows;
-
-  const send = async (dryRun: boolean) => {
-    if (!sheet || busy) return;
-    if (missing.length > 0) {
-      setError(`${missing.map((f) => (f === 'deposit' ? '入金額か出金額' : FIELD_LABEL[f].replace(/（.*$/, ''))).join('・')}の列を選んでください。`);
-      return;
-    }
-    if (rows.length === 0 || tooMany) {
-      setError(tooMany ? `一度に取り込めるのは ${STATEMENT_LIMITS.rows} 行までです。期間を分けて保存してください。` : '取り込む行がありません。見出しの行を確認してください。');
-      return;
-    }
-    setBusy(true);
-    onBusy(true);
-    setError(null);
-    try {
-      const answer = await api<StatementImportResponse>('POST', '/api/books/ledger/statements/import', { accountId, dryRun, label: sheet.fileName, rows, ...(dryRun ? {} : { planToken: plan?.planToken }) });
-      if (dryRun) setPlan(answer);
-      else onDone(answer);
-    } catch (err) {
-      // Refused: the account's statement or the books changed since the preview. It is made again.
-      if (!dryRun) setPlan(null);
-      setError(failureOf(err).message);
-    } finally {
-      setBusy(false);
-      onBusy(false);
-    }
-  };
+  const rowCount = sheet ? rowsOf(sheet, headerRow, mapping).length : 0;
 
   return (
     <div className="stmt-import" data-testid="stmt-csv">
-      <p className="hint">ネットバンキングの入出金明細を CSV で保存して選んでください。入金も出金も取り込みます。同じ行は 2 回取り込まれません。</p>
+      <p className="hint">ネットバンキングの入出金明細を CSV で保存して選んでください。選ぶとプレビューが出ます（まだ取り込みません）。入金も出金も取り込みます。同じ行は 2 回取り込まれません。</p>
       {error && (
         <p className="status error" role="alert">
           {error}
@@ -104,6 +138,7 @@ function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string;
         <input
           type="file"
           accept=".csv,text/csv"
+          disabled={busy && plan !== null}
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void readFile(f);
@@ -113,58 +148,15 @@ function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string;
       </label>
       {sheet && (
         <>
-          <p className="status info" role="status">
-            {sheet.fileName}（{sheet.encoding === 'utf-8' ? 'UTF-8' : 'Shift_JIS'}）· 見出しのあと {rows.length} 行
+          <p className="hint" role="status" data-testid="stmt-import-read">
+            {sheet.fileName}（{sheet.encoding === 'utf-8' ? 'UTF-8' : 'Shift_JIS'}）· 見出しのあと {rowCount} 行{busy && !plan ? ' · プレビューを作成中…' : ''}
           </p>
-          <label>
-            見出しの行（銀行によっては上に口座の情報の行があります）
-            <select
-              value={headerRow}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setHeaderRow(next);
-                setMapping(guessStatementMapping(sheet.records[next]?.cells ?? []));
-                setPlan(null);
-              }}
-            >
-              {sheet.records.slice(0, 10).map((r, i) => (
-                <option key={r.line} value={i}>
-                  {r.line} 行目: {r.cells.filter(Boolean).slice(0, 4).join('・').slice(0, 40) || '（空）'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <fieldset className="stmt-mapping">
-            <legend>列の対応（どの列をどの項目に使うか）</legend>
-            <div className="orgs-mapping">
-              {STATEMENT_FIELDS.map((field) => (
-                <label key={field}>
-                  {FIELD_LABEL[field]}
-                  <select
-                    value={chosen(field) ? String(mapping[field]) : ''}
-                    onChange={(e) => {
-                      setMapping((m) => ({ ...m, [field]: e.target.value === '' ? null : Number(e.target.value) }));
-                      setPlan(null);
-                    }}
-                    data-testid={`stmt-map-${field}`}
-                  >
-                    <option value="">使わない</option>
-                    {headers.map((h, i) => (
-                      <option key={i} value={i}>
-                        {i + 1}列目: {h || '（見出しなし）'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {!plan && (
+          {!plan && !busy && (
             <div className="actions">
-              <button type="button" disabled={busy} onClick={() => void send(true)} data-testid="stmt-import-check">
-                {busy ? 'プレビューを作成中…' : 'プレビューを表示（まだ取り込みません）'}
+              <button type="button" onClick={() => void send(true, { sheet, headerRow, mapping })} data-testid="stmt-import-check">
+                プレビューを表示（まだ取り込みません）
               </button>
-              <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+              <button type="button" className="secondary" onClick={onCancel}>
                 キャンセル
               </button>
             </div>
@@ -178,7 +170,40 @@ function CsvImport({ accountId, onBusy, onDone, onCancel }: { accountId: string;
           </button>
         </div>
       )}
-      {plan && <StatementsPlan plan={plan} unit="行目" busy={busy} onCommit={() => void send(false)} onBack={() => setPlan(null)} backLabel="列の対応を修正" />}
+      {sheet && plan && <StatementsPlan plan={plan} unit="行目" busy={busy} onCommit={() => void send(false, { sheet, headerRow, mapping })} onBack={onCancel} backLabel="キャンセル" />}
+      {sheet && (
+        <details className="stmt-columns" open={columnsOpen} onToggle={(e) => setColumnsOpen(e.currentTarget.open)} data-testid="stmt-columns">
+          <summary>列の対応（{missingOf(mapping).length > 0 ? '選んでください' : '自動で見つけました。違うときだけ直します'}）</summary>
+          <label>
+            見出しの行（銀行によっては上に口座の情報の行があります）
+            <select value={headerRow} disabled={busy} onChange={(e) => choose(sheet, Number(e.target.value), guessStatementMapping(sheet.records[Number(e.target.value)]?.cells ?? []))} data-testid="stmt-import-header">
+              {sheet.records.slice(0, 10).map((r, i) => (
+                <option key={r.line} value={i}>
+                  {r.line} 行目: {r.cells.filter(Boolean).slice(0, 4).join('・').slice(0, 40) || '（空）'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset className="stmt-mapping" disabled={busy}>
+            <legend>どの列をどの項目に使うか</legend>
+            <div className="orgs-mapping">
+              {STATEMENT_FIELDS.map((field) => (
+                <label key={field}>
+                  {FIELD_LABEL[field]}
+                  <select value={chosen(field) ? String(mapping[field]) : ''} onChange={(e) => choose(sheet, headerRow, { ...mapping, [field]: e.target.value === '' ? null : Number(e.target.value) })} data-testid={`stmt-map-${field}`}>
+                    <option value="">使わない</option>
+                    {headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {i + 1}列目: {h || '（見出しなし）'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </details>
+      )}
     </div>
   );
 }

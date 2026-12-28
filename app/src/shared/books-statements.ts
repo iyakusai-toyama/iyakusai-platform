@@ -297,6 +297,28 @@ export interface StatementReconcileTx {
   memo: string;
 }
 
+/** A transaction that a line can be tied to by hand (2026-12-28): of the line's account, money the same way, tied to no line. */
+export interface StatementUntiedTx {
+  id: string;
+  number: string;
+  date: string;
+  /** Days from the line's day (− before it). */
+  days: number;
+  amountYen: number;
+  /** The 科目, or the two accounts of a move. */
+  title: string;
+  counterparty: string;
+  memo: string;
+  /** Not paid (received) yet in the book: its day is moved to the line's when it is tied (settleAhead). */
+  ahead: boolean;
+}
+
+/** GET /api/books/ledger/statements/untied?lineId=…: the same amount first, then the nearest day. */
+export interface StatementUntiedResponse {
+  lineId: string;
+  txs: StatementUntiedTx[];
+}
+
 /** GET /api/books/ledger/statements/reconcile?accountId=…: one account, day by day, oldest first. */
 export interface StatementReconcileResponse {
   accountId: string;

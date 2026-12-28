@@ -4,6 +4,7 @@ import { api } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf, YearSelect } from './common';
+import { YenInput } from './YenInput';
 
 // 残高と予算 (2026-11-05): the money in each account (期首 + 入金 − 出金), and the budget against what was spent and
 // received, by account (予算と実績の対比). The accounting section's editor writes the budget here, per account name
@@ -239,7 +240,7 @@ function BudgetEditor({ budget, onCancel, onSaved }: { budget: Budget; onCancel:
         .map((a) => (
           <label key={a.name} className="books-budget-line">
             <span>{a.name}</span>
-            <input type="text" inputMode="numeric" autoComplete="off" value={values.get(a.name) ?? ''} placeholder="予算なし" onChange={(e) => setValues(new Map(values).set(a.name, e.target.value))} />
+            <YenInput value={values.get(a.name) ?? ''} placeholder="予算なし" onValue={(text) => setValues(new Map(values).set(a.name, text))} />
             <span aria-hidden="true">円</span>
           </label>
         ))}

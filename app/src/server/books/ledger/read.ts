@@ -127,6 +127,18 @@ export function moneyBalances(ledger: LedgerStore, asOf: string): MoneyBalanceRo
     .map((a) => ({ accountId: a.id, title: accountTitle(a), balanceYen: sums.get(a.id) ?? 0 }));
 }
 
+/** The transactions that move money after `after`, up to `to` (no `to`: every later day), withdrawn ones left out. */
+export function moneyMoves(ledger: LedgerStore, after: string, to?: string): { count: number; inYen: number; outYen: number } {
+  let inYen = 0;
+  let outYen = 0;
+  const txs = ledger.txs(`voided=0 AND account_id IS NOT NULL AND date>?${to ? ' AND date<=?' : ''}`, ...(to ? [after, to] : [after]));
+  for (const t of txs) {
+    if (t.kind === 'income') inYen += t.amountYen;
+    if (t.kind === 'expense') outYen += t.amountYen;
+  }
+  return { count: txs.length, inYen, outYen };
+}
+
 export interface YearMoneyRow {
   accountId: string;
   title: string;

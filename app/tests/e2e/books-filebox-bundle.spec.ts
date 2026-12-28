@@ -67,7 +67,7 @@ test('まとめて記帳: several receipts become one journal with every file on
   const bundle = page.getByTestId('filebox-bundle');
   await expect(bundle.getByTestId('filebox-bundle-sum')).toContainText('3,300');
   await expect(bundle.getByTestId('filebox-bundle-missing')).toBeVisible();
-  await expect(bundle.getByTestId('entry-amount')).toHaveValue('3300');
+  await expect(bundle.getByTestId('entry-amount')).toHaveValue('3,300');
   await bundle.getByTestId('entry-amount').fill('3500');
   await bundle.getByTestId('entry-money').selectOption({ label: '普通預金' });
   await bundle.getByTestId('entry-account').selectOption({ label: '消耗品費' });
@@ -111,7 +111,7 @@ test('まとめて立替として登録: several receipts become one claim of th
 
   const form = page.getByTestId('claim-onbehalf-form');
   await expect(form.getByTestId('claim-onbehalf-file')).toContainText('（2 件）');
-  await expect(form.getByTestId('claim-onbehalf-amount')).toHaveValue('5555');
+  await expect(form.getByTestId('claim-onbehalf-amount')).toHaveValue('5,555');
   await form.getByTestId('claim-onbehalf-claimant').selectOption('u-viewer-b');
   await form.getByTestId('claim-onbehalf-submit').click();
   await expect(page.getByRole('status').filter({ hasText: 'さんの立替 TK-' })).toBeVisible();
@@ -150,7 +150,7 @@ test.describe('after the switch (版 2, the ledger demo)', () => {
     await page.getByTestId('filebox-pick-bar').getByTestId('filebox-bundle-new').click();
     const form = page.getByTestId('tx-form');
     await expect(form.getByRole('heading', { name: '記帳して、選んだ証憑 2 件を添付する' })).toBeVisible();
-    await expect(form.getByTestId('tx-amount')).toHaveValue('1500');
+    await expect(form.getByTestId('tx-amount')).toHaveValue('1,500');
     await form.getByTestId('tx-account').selectOption({ label: '現金' });
     await form.getByTestId('tx-category').selectOption({ label: '消耗品費' });
     await form.getByTestId('tx-submit').click();

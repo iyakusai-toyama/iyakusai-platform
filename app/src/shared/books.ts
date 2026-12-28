@@ -354,7 +354,7 @@ export function validateEntry(input: unknown): EntryInput {
     department: oneLine(o.department, BOOKS_LIMITS.department, '部局', 'department'),
   };
   if (form === 'income' || form === 'expense') {
-    out.moneyAccountId = id(o.moneyAccountId, ACCOUNT_ID, 'moneyAccountId', form === 'income' ? '入金した口座を選んでください。' : '支払った口座を選んでください。');
+    out.moneyAccountId = id(o.moneyAccountId, ACCOUNT_ID, 'moneyAccountId', form === 'income' ? '入った口座を選んでください。' : '払った口座を選んでください。');
     out.accountId = id(o.accountId, ACCOUNT_ID, 'accountId', '科目を選んでください。');
   } else if (form === 'transfer') {
     out.moneyAccountId = id(o.moneyAccountId, ACCOUNT_ID, 'moneyAccountId', '移す元の口座を選んでください。');
@@ -676,6 +676,11 @@ export interface BooksSummary {
   yayoi: { unexported: number; changedAfterExport: number; lastExportAt: string | null };
   sheets: SheetsStatus;
   today: string;
+  /**
+   * The single-entry book's transactions of days still to come within the year (2026-12-28, 練習場の声「1兆円がホームで
+   * 正しく反映されない」: a 収入 of next week is in the year's 収入 and not in the balances of today). Absent in 版 '1'.
+   */
+  ahead?: { count: number; inYen: number; outYen: number };
   /** The counts the parts put on their sections' switches, by the section's key (context.ts addSummaryCount). */
   sectionCounts: Record<string, number>;
 }

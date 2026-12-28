@@ -708,6 +708,7 @@ export function StatementsPanel({
                 closedThrough={closedThrough}
                 fileboxOn={fileboxOn}
                 cashAccountId={cashAccountId}
+                onTx={onTx}
                 onDone={(o) => done(o, opened.id)}
                 onConflict={conflict}
                 onClose={closePane}

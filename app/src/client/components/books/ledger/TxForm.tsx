@@ -9,6 +9,8 @@ import type { FileboxItemView } from '../../../../shared/books-filebox';
 import { heldValues, useHeldForm } from '../../../heldForms';
 import { HeldLine } from '../../HeldForms';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from '../common';
+import { YenInput } from '../YenInput';
+import { yenProblem } from '../yenText';
 import { afterError, attachPicked, fieldsOf, FileboxPick, savedWords, type AfterSave } from '../filebox/FileboxPick';
 import './tx-form.css';
 
@@ -22,6 +24,9 @@ import './tx-form.css';
 // 口座・科目・部局 not touched yet from its last transaction of the same kind (as 証憑から選ぶ does); the 科目 says what
 // it is for (its 説明); 記帳して続ける keeps the kind, the day and the account for the next one; Ctrl+Enter (⌘+Enter)
 // saves.
+// 練習場の声 (2026-12-28): a missing account is asked for by its field's own name (払う口座 when it is paid later, not
+// 「支払った口座」); 相手先 and 部局 say whom and what they are for, and that they may stay empty; a day still to come says
+// that the balance waits for it (収入・移動 too); a move does not offer the same account on both sides.
 
 const KINDS: { key: TxKind; label: string; hint: string }[] = [
   { key: 'expense', label: '支出', hint: '口座からお金を払った' },
@@ -31,6 +36,14 @@ const KINDS: { key: TxKind; label: string; hint: string }[] = [
 ];
 
 const DATE_LABELS: Record<TxKind, string> = { expense: '払った日', income: '入った日', move: '移した日', reclass: '付け替える日' };
+
+/** Whom 相手先 is, by the kind. */
+const COUNTERPARTY_HINTS: Record<TxKind, string> = {
+  expense: '払った相手（店・会社・人）。',
+  income: 'お金をくれた相手（会社・人。利息なら銀行）。分からなければ空のままで構いません。',
+  move: '口座の間の移動では、空のままで構いません。',
+  reclass: '付け替えでは、空のままで構いません。',
+};
 
 /** The fields a 相手先 written before fills (when not touched yet). */
 type Fillable = 'accountId' | 'categoryId' | 'department';
@@ -422,7 +435,7 @@ export function TxForm({
     if (busy) return;
     const amountYen = parseYen(amount);
     if (amountYen === null) {
-      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
+      setError({ message: yenProblem(amount, '3300'), field: 'amountYen' });
       return;
     }
     if (isLater) {
@@ -436,6 +449,10 @@ export function TxForm({
       }
     } else if (flows && ownAccrual && !heldChosen && !accrualDate) {
       setError({ message: '発生日を入力してください（日付と同じなら「発生日が日付と違う」を外します）。', field: 'accrualDate' });
+      return;
+    }
+    if (isLater && !formAccountId) {
+      setError({ message: '払う口座を選んでください（決まっていなければ、払うつもりの口座で構いません。あとで直せます）。', field: 'accountId' });
       return;
     }
     const tx: TxDraft = {
@@ -533,11 +550,15 @@ export function TxForm({
     setCategoryId(v);
     touch('categoryId');
   };
-  const moneyOptions = money.map((a) => (
-    <option key={a.id} value={a.id}>
-      {a.title}
-    </option>
-  ));
+  /** The accounts of a select; a move's two sides each leave out the other's. */
+  const moneyOptions = (except = '') =>
+    money
+      .filter((a) => a.id !== except)
+      .map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.title}
+        </option>
+      ));
   // The 相手先 written before, those of this kind first (a datalist filters them by what is typed).
   const counterpartyChoices = useMemo(() => {
     const first = suggestions.filter((s) => s.kind === kind);
@@ -629,7 +650,7 @@ export function TxForm({
           </div>
           <p className="hint" id={`${ids}-later-hint`} data-testid="tx-later-hint">
             {later
-              ? '届いた請求書など、費用は立ったがまだ払っていないもの。払う予定の日までは「未払」として数え、その日が来ると口座から払ったものとして数えます。払ったら、銀行明細を使っているなら明細の行とこの取引を結び付けると払った日に直ります（使っていなければ、この取引の日付を払った日に直します）。'
+              ? '届いた請求書など、費用は立ったがまだ払っていないもの。払う予定の日までは「未払」として数え、その日が来ると口座から払ったものとして数えます。払ったら、この取引を開いて「清算済にする」を押し、払った日を入れます（銀行明細を使っているなら、明細の行と結び付けるだけで払った日に直ります）。'
               : 'もう口座や現金から払ったもの。届いた請求書をまだ払っていないなら「まだ払っていない」を選びます。'}
           </p>
           {!later && (fromInvoice || picked?.kind === 'invoice') && (
@@ -661,12 +682,17 @@ export function TxForm({
               未来の日付です。まだ払っていないなら、上で「まだ払っていない」を選びます。
             </p>
           )}
+          {!isLater && !line && !moneyLocked && kind !== 'reclass' && date > today && (
+            <p className="hint" data-testid="tx-future-balance">
+              口座の残高には、この日が来てから入ります（今日の残高は変わりません）。
+            </p>
+          )}
           {fieldError('date')}
         </div>
         <div className="ledger-tx-cell">
           <label>
             金額（円）
-            <input ref={amountRef} type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} disabled={itemLocked || moneyLocked || line !== undefined} data-testid="tx-amount" />
+            <YenInput ref={amountRef} value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} disabled={itemLocked || moneyLocked || line !== undefined} data-testid="tx-amount" />
           </label>
           {fieldError('amountYen')}
         </div>
@@ -721,6 +747,7 @@ export function TxForm({
             value={counterparty}
             maxLength={BOOKS_LIMITS.counterparty}
             onChange={(e) => setCounterparty(e.target.value)}
+            aria-invalid={error?.field === 'counterparty'}
             list={counterpartyChoices.length > 0 ? `${ids}-counterparties` : undefined}
             autoComplete="off"
             aria-describedby={`${ids}-counterparty-note`}
@@ -733,6 +760,7 @@ export function TxForm({
               ))}
             </datalist>
           )}
+          <span className="hint">{COUNTERPARTY_HINTS[kind]}</span>
         </label>
         {/* What the 相手先 written before put in (read out when it changes), or that it was written with the other kind. */}
         <p className="hint ledger-tx-note" id={`${ids}-counterparty-note`} aria-live="polite" data-testid="tx-suggested">
@@ -746,20 +774,20 @@ export function TxForm({
       </div>
       {kind === 'expense' && (
         <>
-          {select(isLater ? '払う口座' : '払った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
+          {select(isLater ? '払う口座' : '払った口座', formAccountId, chooseAccount, 'accountId', moneyOptions(), 'tx-account', moneyLocked || fixedFrom)}
           {select('科目', shownCategoryId, chooseCategory, 'categoryId', <CategoryOptions categories={categories} first="expense" />, 'tx-category', false, noteOf(shownCategoryId))}
         </>
       )}
       {kind === 'income' && (
         <>
-          {select('入った口座', formAccountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
+          {select('入った口座', formAccountId, chooseAccount, 'accountId', moneyOptions(), 'tx-account', moneyLocked || fixedFrom)}
           {select('科目', shownCategoryId, chooseCategory, 'categoryId', <CategoryOptions categories={categories} first="income" />, 'tx-category', false, noteOf(shownCategoryId))}
         </>
       )}
       {kind === 'move' && (
         <>
-          {select('移す元の口座', line ? formAccountId : accountId, chooseAccount, 'accountId', moneyOptions, 'tx-account', moneyLocked || fixedFrom)}
-          {select('移す先の口座', formToAccountId, setToAccountId, 'toAccountId', moneyOptions, 'tx-to-account', moneyLocked || fixedTo)}
+          {select('移す元の口座', line ? formAccountId : accountId, chooseAccount, 'accountId', moneyOptions(formToAccountId), 'tx-account', moneyLocked || fixedFrom)}
+          {select('移す先の口座', formToAccountId, setToAccountId, 'toAccountId', moneyOptions(line ? formAccountId : accountId), 'tx-to-account', moneyLocked || fixedTo)}
           {moveWay && (
             <p className="hint" data-testid="tx-move-way">
               {moveWay}
@@ -798,7 +826,7 @@ export function TxForm({
       )}
       <label>
         摘要
-        <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} data-testid="tx-memo" />
+        <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="tx-memo" />
         <span className="hint">何のお金か</span>
       </label>
       {fieldError('memo')}
@@ -814,6 +842,7 @@ export function TxForm({
           }}
           list="ledger-tx-departments"
           autoComplete="off"
+          aria-invalid={error?.field === 'department'}
           data-testid="tx-department"
         />
         <datalist id="ledger-tx-departments">
@@ -821,6 +850,7 @@ export function TxForm({
             <option key={d} value={d} />
           ))}
         </datalist>
+        <span className="hint">どの部局・課のお金か。利息や手数料のような委員会全体のお金は、空のままで構いません。</span>
       </label>
       {fieldError('department')}
       {picks && <FileboxPick picked={picked} onPick={pick} filled={filled} />}
@@ -844,7 +874,7 @@ export function TxForm({
           {pending === 'open' ? (takesFiles && (files.length > 0 || picked) ? '保存して領収書を添付中…' : '保存中…') : submitWord}
         </button>
         {onContinue && !editing && (
-          <button type="button" className="secondary" disabled={busy} onClick={() => void save('continue')} data-testid="tx-submit-continue">
+          <button type="button" className="secondary" disabled={busy} onClick={() => void save('continue')} data-submits data-testid="tx-submit-continue">
             {pending === 'continue' ? '保存中…' : '記帳して続ける'}
           </button>
         )}

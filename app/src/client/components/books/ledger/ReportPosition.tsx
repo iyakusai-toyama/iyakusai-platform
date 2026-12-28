@@ -3,7 +3,7 @@ import type { LedgerBalanceSheet, LedgerOpenItems, OpenInvoices, OpenItemActionR
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
-import { ClosedItems, lineName, SettleItemForm, VoidItemForm, type OpenItemAction } from './OpenItemActions';
+import { ClosedItems, lineName, SettleItemForm, SettleTxForm, VoidItemForm, type OpenItemAction } from './OpenItemActions';
 import { money, Num, ReportDayField } from './ReportParts';
 
 // What is owed on a day (未収・未払) and the balance sheet of a day (貸借対照表), single-entry (版 '2'). The words follow
@@ -13,6 +13,7 @@ import { money, Num, ReportDayField } from './ReportParts';
 // 会計の確定 settles or withdraws an item of 移行・弥生 on its line (清算済にする・取り消す, P1-9, 2026-12-07); an item of
 // another feature says where it is settled. A line shows what became of its item since the day (清算済, 今の残り).
 // Since 2026-12-21 that is on 未収・未払 only (OpenItemsSection); 分析・レポート shows the same list read only.
+// A transaction entered as まだ払っていない has 清算済にする too (2026-12-28): it puts the day paid on the transaction.
 // Under 未収, 請求管理's invoices not paid yet (2026-12-20, 記帳テスト K7), apart from 未収 and 貸借対照表.
 
 /** The words of the balance sheet's lines, said where the figures are (no 借方・貸方). */
@@ -47,7 +48,7 @@ interface TableActions {
   accounts: { id: string; title: string }[];
   onOpen: (id: string, what: OpenItemAction) => void;
   onClose: () => void;
-  onDone: (result: OpenItemActionResult) => void;
+  onDone: (result: Pick<OpenItemActionResult, 'notice'>) => void;
   onReload: () => void;
   /** The row's buttons, to give the focus back when a form closes. */
   buttonRef: (key: string) => (el: HTMLButtonElement | null) => void;
@@ -88,7 +89,7 @@ function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable'
           <tbody>
             {rows.map((r) => {
               const now = r.now;
-              const open = actions && now && actions.acting?.id === r.id ? actions.acting : null;
+              const open = actions && (now || r.tx) && actions.acting?.id === r.id ? actions.acting : null;
               const operable = actions !== null && now !== null && now.state === 'open';
               const button = (what: OpenItemAction, text: string) => (
                 <button
@@ -97,7 +98,7 @@ function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable'
                   ref={actions!.buttonRef(`${r.id}:${what}`)}
                   aria-expanded={open?.what === what}
                   aria-controls={open?.what === what ? formId(open) : undefined}
-                  aria-label={`${text}（${lineName(r)}・${label} ${money(now!.openYen)}）`}
+                  aria-label={`${text}（${lineName(r)}・${label} ${money(now ? now.openYen : r.openYen)}）`}
                   onClick={() => (open?.what === what ? actions!.onClose() : actions!.onOpen(r.id, what))}
                   data-testid={`ledger-rep-${what}`}
                 >
@@ -115,7 +116,7 @@ function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable'
                     <td data-label="科目">{r.categoryTitle}</td>
                     <td data-label="記録のある所">
                       {r.ownerLabel}
-                      {r.moneyDate && <span className="ledger-rep-sub">{`お金が動いたのは ${r.moneyDate}`}</span>}
+                      {r.moneyDate && <span className="ledger-rep-sub">{r.tx ? `${kind === 'payable' ? '払う' : '入る'}予定の日 ${r.moneyDate}` : `お金が動いたのは ${r.moneyDate}`}</span>}
                       {now && <NowNote line={r} now={now} />}
                     </td>
                     <Num label={`${label}の額`}>{money(r.openYen)}</Num>
@@ -127,10 +128,26 @@ function OpenTable({ kind, rows, totalYen, date, actions }: { kind: 'receivable'
                             {button('void', '取り消す…')}
                           </div>
                         )}
+                        {r.tx && <div className="ledger-rep-open-ops">{button('settle', '清算済にする…')}</div>}
                         {operable && !now!.here && now!.elsewhere && <span className="ledger-rep-sub">{now!.elsewhere}</span>}
                       </td>
                     )}
                   </tr>
+                  {open && actions && r.tx && (
+                    <tr className="ledger-rep-open-act">
+                      <td colSpan={columns}>
+                        <SettleTxForm
+                          key={`${formId(open)}:${r.tx.version}`}
+                          id={formId(open)}
+                          tx={{ id: r.id, number: r.tx.number, version: r.tx.version, income: kind === 'receivable', amountYen: r.openYen, name: lineName(r), plannedDate: r.tx.plannedDate, accountId: r.tx.accountId }}
+                          accounts={actions.accounts}
+                          onDone={(notice) => actions.onDone({ notice })}
+                          onCancel={actions.onClose}
+                          onReload={actions.onReload}
+                        />
+                      </td>
+                    </tr>
+                  )}
                   {/* Only while it can still be done (read again after someone else settled it: the form closes). */}
                   {open && actions && now && operable && now.here && (
                     <tr className="ledger-rep-open-act">
@@ -165,7 +182,7 @@ function OpenInvoicesTable({ invoices, onOpen }: { invoices: OpenInvoices; onOpe
   return (
     <section className="books-report" aria-labelledby="rep-open-invoices" data-testid="ledger-rep-open-invoices">
       <h3 id="rep-open-invoices">{`請求管理の未入金の請求（${invoices.fiscalYear}年度・${rows.length} 件・${money(invoices.totalYen)}）`}</h3>
-      <p className="ledger-rep-note">帳簿には入金のときに収入として入るため、上の未収の合計と貸借対照表には入れていません。請求管理の今日の状態です（「この日の終わり」を変えても変わりません）。</p>
+      <p className="ledger-rep-note">帳簿には入金のときに収入として入るため、上の未収の合計と貸借対照表には入れていません。請求管理の今日の状態です（上の「いつの時点か」を変えても変わりません）。</p>
       {rows.length === 0 ? (
         <p className="hint">{`${invoices.fiscalYear}年度の未入金の請求はありません。`}</p>
       ) : (
@@ -297,7 +314,7 @@ export function ReportOpenItems({
     <div data-testid="ledger-rep-open">
       {o && (
         <div className="ledger-rep-tools">
-          <ReportDayField label="この日の終わり" value={o.date} onChange={setDate} testId="ledger-rep-open-date" />
+          <ReportDayField label="いつの時点か（その日の終わり）" value={o.date} onChange={setDate} testId="ledger-rep-open-date" />
         </div>
       )}
       <LoadStatus loader={loader} what="未収・未払" />
@@ -401,7 +418,7 @@ export function ReportBalanceSheet({ year }: { year: number }) {
     <div data-testid="ledger-rep-sheet">
       {s && (
         <div className="ledger-rep-tools">
-          <ReportDayField label="この日の終わり" value={s.date} onChange={setDate} testId="ledger-rep-sheet-date" />
+          <ReportDayField label="いつの時点か（その日の終わり）" value={s.date} onChange={setDate} testId="ledger-rep-sheet-date" />
         </div>
       )}
       <LoadStatus loader={loader} what="貸借対照表" />

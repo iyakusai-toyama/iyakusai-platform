@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import { BOOKS_LIMITS, yen, type BooksHistoryView, type ClaimView, type ReceiptView } from '../../../shared/books';
 import { api, apiForm, fmtDate } from '../../api';
 import { failureOf, yearChoices, yearLabel } from '../payments/common';
+import { yenDigits } from './yenText';
 
 // Small pieces the 会計 screens share: amounts, badges, the receipts of a claim or a journal, the history, a year.
 
@@ -232,7 +233,7 @@ export const todayInJapan = () => new Date().toLocaleDateString('sv-SE', { timeZ
 
 /** A yen amount typed by a person: digits, with or without commas and a full-width form; null when it is not one. */
 export function parseYen(text: string): number | null {
-  const t = text.normalize('NFKC').replace(/[,円\s]/g, '');
+  const t = yenDigits(text);
   if (!/^\d{1,9}$/.test(t)) return null;
   const n = Number(t);
   return n >= 1 ? n : null;

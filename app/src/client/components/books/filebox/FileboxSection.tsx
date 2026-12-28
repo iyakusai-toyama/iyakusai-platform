@@ -28,6 +28,8 @@ import { Candidates } from './Candidates';
 import { FileboxBundle, type BundleHow } from './FileboxBundle';
 import { NewEntryFromFiles } from './NewEntryFromFiles';
 import { SplitPane } from './SplitPane';
+import { YenInput } from '../YenInput';
+import { yenProblem } from '../yenText';
 
 // 証憑 (2026-12-04, freee会計 の「ファイルボックス」に寄せる). The list: the states as tabs with their counts, the files as
 // a grid of pictures (No., the state, the day, amount and partner). A file opened: its picture on the left, what it is
@@ -977,7 +979,7 @@ function FieldsForm({ item, onSaved, onChanged }: { item: FileboxItemView; onSav
   const save = async () => {
     const amountYen = amount.trim() === '' ? null : parseYen(amount);
     if (amount.trim() !== '' && amountYen === null) {
-      setError({ message: '金額を数字で入力してください（例: 3300）。', field: 'amountYen' });
+      setError({ message: yenProblem(amount, '3300'), field: 'amountYen' });
       return;
     }
     const fields: FileboxFields = { kind: (kind || null) as FileboxFields['kind'], docDate: docDate || null, amountYen, partner, memo };
@@ -1030,7 +1032,7 @@ function FieldsForm({ item, onSaved, onChanged }: { item: FileboxItemView; onSav
         </label>
         <label>
           金額（円）
-          <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={error?.field === 'amountYen'} data-testid="filebox-amount" />
+          <YenInput value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} data-testid="filebox-amount" />
         </label>
       </div>
       {fieldError('kind')}

@@ -6,6 +6,7 @@ import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
 import { money } from './ReportParts';
+import { YenInput } from '../YenInput';
 
 // 期首と締め (版 '2'): each money account's starting balance (the balance at the start of a day; the account's
 // transactions are on or after it) and the day the books are closed through (締めの日: nothing on or before it can be
@@ -224,7 +225,7 @@ function OpeningForm({ account, year, startMonth, onCancel, onSaved, onConflict 
       {fieldError('onDate')}
       <label>
         残高（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="例：120000" data-testid="ledger-rep-opening-yen" />
+        <YenInput value={amount} onValue={setAmount} placeholder="例：120,000" data-testid="ledger-rep-opening-yen" />
       </label>
       {fieldError('amountYen')}
       <label>

@@ -59,6 +59,13 @@ export interface ReportBudgetRow {
   remainingYen: number | null;
 }
 
+/** The transactions that move money within some days: how many, and the 収入 and 支出 among them (a 移動 is counted only). */
+export interface MoneyMoves {
+  count: number;
+  inYen: number;
+  outYen: number;
+}
+
 export interface LedgerReport {
   fiscalYear: number;
   from: string;
@@ -69,6 +76,12 @@ export interface LedgerReport {
   closedThrough: string | null;
   balances: ReportBalanceRow[];
   balancesTotalYen: number;
+  /**
+   * Why the balances are, or are not, today's (2026-12-28, 練習場の声「日付を変えても残高が変わらない」): the money that
+   * moved from the day asked for to today (left out), that is still to move by the day asked for (counted in, a day to
+   * come), and that is to move after both (left out).
+   */
+  balancesMoves: { sinceThen: MoneyMoves; aheadIn: MoneyMoves; aheadLeft: MoneyMoves };
   yearMoney: ReportYearMoneyRow[];
   surplus: { incomeYen: number; expenseYen: number; surplusYen: number };
   categories: ReportCategoryRow[];
@@ -196,6 +209,13 @@ export interface OpenItemActionResult {
   tx: { id: string; number: string } | null;
 }
 
+export interface OpenTxNow {
+  version: number;
+  number: string;
+  plannedDate: string;
+  accountId: string | null;
+}
+
 export interface OpenItemLine {
   kind: OpenItemKind;
   kindLabel: string;
@@ -213,6 +233,11 @@ export interface OpenItemLine {
   department: string;
   /** An item's state now (null for a transaction's line). */
   now: OpenItemNow | null;
+  /**
+   * A transaction whose money has not moved yet, that 清算済にする can move to the day it was paid (2026-12-28): its
+   * version, the planned day and account. null: an item's line, one paid since the day of the list, or another screen's.
+   */
+  tx: OpenTxNow | null;
 }
 
 export interface PrepaidLine {

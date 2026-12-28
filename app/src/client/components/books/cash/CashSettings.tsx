@@ -3,6 +3,7 @@ import { yen } from '../../../../shared/books';
 import { CASH_CLOSE_RULES, type CashCloseRule, type CashScreen, type CashSettings as Settings } from '../../../../shared/books-cash';
 import { api } from '../../../api';
 import { failureOf, parseYen, type Failure } from '../common';
+import { YenInput } from '../YenInput';
 
 // 設定 of the 現金 section (会計の確定): the line from which a movement needs the second person's check (要件 §4 B: 10
 // 万円以上; a setting, not in the code), and which money accounts are cash (the safe, the change…). Kept with a version
@@ -51,7 +52,7 @@ export function CashSettings({ screen, onSaved }: { screen: CashScreen; onSaved:
       <h3 id="cash-settings-head">現金の設定</h3>
       <label>
         2 人目の確認が要る金額（円以上）
-        <input type="text" inputMode="numeric" autoComplete="off" value={checkYen} onChange={(e) => setCheckYen(e.target.value)} aria-invalid={error?.field === 'checkYen'} data-testid="cash-settings-check" />
+        <YenInput value={checkYen} onValue={setCheckYen} aria-invalid={error?.field === 'checkYen'} data-testid="cash-settings-check" />
         <span className="hint">この金額以上の出し入れは、立ち会った人がアプリで確認するまで「確認待ち」になります。変えても、すでに登録した出し入れはそのときの金額のままです。</span>
       </label>
       {error?.field === 'checkYen' && (

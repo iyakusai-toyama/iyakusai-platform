@@ -17,6 +17,7 @@ import { MasterFilesPanel } from './MasterFilesPanel';
 import { clearSettingsHandoff, readSettingsCat } from './settingsHandoff';
 import { StatementRulesSection } from './statements/StatementRulesSection';
 import { BooksPageHeader } from './ui/BooksPageHeader';
+import { YenInput } from './YenInput';
 
 // 設定 (2026-11-05, 科目と設定 until 2026-12-11): the spreadsheet the books are copied to (its state, and a write now),
 // the settings that decide how claims and deposits are booked, the accounts (弥生's 勘定科目 and 補助科目, by the same
@@ -780,7 +781,7 @@ function Openings({ year, accounts, editing, onCancel, onSaved }: { year: number
             .map((a) => (
               <label key={a.id} className="books-budget-line">
                 <span>{a.title}</span>
-                <input type="text" inputMode="numeric" autoComplete="off" value={current.get(a.id) ?? ''} placeholder="0" onChange={(e) => setValues(new Map(current).set(a.id, e.target.value))} />
+                <YenInput value={current.get(a.id) ?? ''} placeholder="0" onValue={(text) => setValues(new Map(current).set(a.id, text))} />
                 <span aria-hidden="true">円</span>
               </label>
             ))}

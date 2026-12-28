@@ -4,10 +4,12 @@ import type { LedgerReport, ReportBudgetRow } from '../../../../shared/books-led
 import { api } from '../../../api';
 import { useLoader } from '../../../useLoader';
 import { LoadStatus } from '../../LoadStatus';
+import { balancesWords } from './balancesWords';
 import { money, Num, ReportDayField } from './ReportParts';
 import { openLedgerWith, type LedgerFilterHandoff } from './ledgerHandoff';
 import type { BooksSection } from '../BooksView';
 
+// Under the balances, whether they are today's and why (2026-12-28, 練習場の声「この日の終わりとは？日付を変えても残高が変わらない」).
 // 残高と予算 (版 '2'): the money in each account at the end of a day (today, within the year shown), the year's money in
 // and out of each account, the year's income and spending (収支), and the budget of each 科目 against its 実績 with
 // what is left. 実績 is counted by 発生日: the year's transactions and what is still owed of the year's 未収・未払
@@ -40,7 +42,7 @@ export function ReportBalances({ me, year, onSection, onBudget }: { me: BooksMe;
           <section className="books-report" aria-labelledby="rep-balances-head">
             <div className="books-report-head">
               <h3 id="rep-balances-head">口座の残高</h3>
-              <ReportDayField label="この日の終わり" value={r.asOf} onChange={setAsOf} testId="ledger-rep-asof" />
+              <ReportDayField label="いつの残高か（その日の終わり）" value={r.asOf} onChange={setAsOf} testId="ledger-rep-asof" />
             </div>
             {r.balances.length === 0 ? (
               <p className="hint">口座（現金・預金）の科目がまだありません。「設定」で口座の印を付けた科目を追加してください。</p>
@@ -78,7 +80,9 @@ export function ReportBalances({ me, year, onSection, onBudget }: { me: BooksMe;
                 )}
               </table>
             )}
-            <p className="ledger-rep-note">取引の「日付」（お金が動いた日）で数えています。</p>
+            <p className="ledger-rep-note" data-testid="ledger-rep-balances-words">
+              {balancesWords(r)}取引の「日付」（お金が動いた日）で数えています。
+            </p>
           </section>
 
           <section className="books-report" aria-labelledby="rep-surplus-head">

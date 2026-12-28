@@ -56,12 +56,12 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   await page.getByTestId('filebox-memo').fill(`e2e ${RUN} 文具`);
   await page.getByTestId('filebox-save').click();
   await expect(page.getByTestId('filebox-detail').getByRole('status')).toHaveText('保存しました。');
-  await expect(page.getByTestId('filebox-amount')).toHaveValue(String(AMOUNT));
+  await expect(page.getByTestId('filebox-amount')).toHaveValue(AMOUNT.toLocaleString('en-US'));
 
   await page.getByTestId('filebox-pane-attach').click();
   await page.getByTestId('filebox-how-new').click();
   const form = page.getByTestId('entry-form');
-  await expect(page.getByTestId('entry-amount')).toHaveValue(String(AMOUNT));
+  await expect(page.getByTestId('entry-amount')).toHaveValue(AMOUNT.toLocaleString('en-US'));
   await expect(page.getByTestId('entry-memo')).toHaveValue(`e2e ${RUN} 文具`);
   // One of the two ways on this screen: no やめる that would do nothing.
   await expect(form.getByRole('button', { name: 'キャンセル' })).toHaveCount(0);

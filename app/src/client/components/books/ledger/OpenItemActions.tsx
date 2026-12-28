@@ -9,6 +9,9 @@ import { failureOf, newClientToken, todayInJapan } from '../common';
 // the transaction's 取り消す open theirs. The chair's word is 清算済 (not 返金). 清算済にする makes the transaction of
 // the money (支出 for 未払, 収入 for 未収) on the day and account chosen, for all that is left; 取り消す (with a reason)
 // takes the item off the list without money, or only its rest when something was paid on it. Esc or やめる closes.
+// A transaction entered as まだ払っていない (2026-12-28, 練習場の声「後で払うで払ったあとに完了のチェックボックスなりがほしい」):
+// SettleTxForm puts the day it was paid, and the account, on that same transaction (no second one), from the list here
+// and from the opened transaction in 帳簿 (TxPane).
 
 export type OpenItemAction = 'settle' | 'void';
 
@@ -137,6 +140,93 @@ export function SettleItemForm({ line, id, accounts, onDone, onCancel, onReload 
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="ledger-rep-settle-confirm">
           {busy ? '記帳しています…' : '清算済にする'}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+          キャンセル
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A 収入・支出 of 帳簿 whose money has not moved yet: what 清算済にする needs of it. */
+export interface UnpaidTx {
+  id: string;
+  number: string;
+  version: number;
+  income: boolean;
+  amountYen: number;
+  name: string;
+  plannedDate: string;
+  accountId: string | null;
+}
+
+export function SettleTxForm({ tx, id, accounts, onDone, onCancel, onReload }: { tx: UnpaidTx; id: string; accounts: { id: string; title: string }[]; onDone: (notice: string) => void; onCancel: () => void; onReload: () => void }) {
+  const did = tx.income ? '受け取った' : '払った';
+  const [date, setDate] = useState(todayInJapan);
+  // The account of the entry (払う口座) stands until it is changed here.
+  const [accountId, setAccountId] = useState(accounts.some((a) => a.id === tx.accountId) ? tx.accountId! : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FormError | null>(null);
+
+  const send = async () => {
+    if (busy) return;
+    if (!date) {
+      setError({ message: `${did}日を入力してください。`, field: 'date', conflict: false });
+      return;
+    }
+    if (!accountId) {
+      setError({ message: `${did}口座を選んでください。`, field: 'accountId', conflict: false });
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', `/api/books/ledger/tx/${encodeURIComponent(tx.id)}/settle`, { expectedVersion: tx.version, date, accountId });
+      onDone(`${tx.number}（${tx.name}・${yen(tx.amountYen)}）を清算済にしました。${did}日は ${date} です。`);
+    } catch (err) {
+      const f = failureOf(err);
+      setError({ message: f.message, field: f.field, conflict: f.conflict });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      id={id}
+      className="pay-form ledger-rep-open-form"
+      aria-label={`清算済にする：${tx.number}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+      onKeyDown={closeOnEsc(onCancel, busy)}
+      data-testid="tx-settle-form"
+    >
+      <p className="ledger-rep-open-ask">{`「${tx.name}」${yen(tx.amountYen)} を${did}ことにします。`}</p>
+      <p className="hint">{`取引 ${tx.number} の日付を、予定の日（${tx.plannedDate}）から${did}日に直します。新しい取引は作りません。`}</p>
+      <label>
+        {did}日
+        <input type="date" value={date} max={todayInJapan()} onChange={(e) => setDate(e.target.value)} required aria-invalid={error?.field === 'date'} autoFocus data-testid="tx-settle-date" />
+      </label>
+      <FieldError error={error} field="date" />
+      <label>
+        {tx.income ? '入った口座' : '払った口座'}
+        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-invalid={error?.field === 'accountId'} data-testid="tx-settle-account">
+          <option value="">選んでください</option>
+          {accounts.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <FieldError error={error} field="accountId" />
+      <FormFailure error={error} fields={['date', 'accountId']} onReload={onReload} />
+      <div className="actions">
+        <button type="submit" disabled={busy} data-testid="tx-settle-confirm">
+          {busy ? '保存中…' : '清算済にする'}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
           キャンセル

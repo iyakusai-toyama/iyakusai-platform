@@ -16,6 +16,8 @@ import { ClaimRefund } from './claims/ClaimRefund';
 import { claimRuleText, daysText, daysToClaim, lateClaim, noReceiptText } from './claims/claimRule';
 import { RefundAccountForm, refundText } from './claims/RefundAccount';
 import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
+import { YenInput } from './YenInput';
+import { yenProblem } from './yenText';
 
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
 // 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
@@ -547,7 +549,7 @@ function ClaimForm({
     e.preventDefault();
     if (busy) return;
     if (amountYen === null) {
-      refuse('金額を数字で入力してください（例: 1980）。', 'amountYen');
+      refuse(yenProblem(amount, '1980'), 'amountYen');
       return;
     }
     setBusy(true);
@@ -614,7 +616,7 @@ function ClaimForm({
       />
       <label>
         金額（円）
-        <input type="text" inputMode="numeric" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={error?.field === 'amountYen'} data-testid="claim-amount" />
+        <YenInput value={amount} onValue={setAmount} required aria-invalid={error?.field === 'amountYen'} data-testid="claim-amount" />
       </label>
       {fieldError('amountYen')}
       <label>
@@ -788,12 +790,22 @@ function ClaimPane({
     }
   };
 
-  const reasonForm = (label: string, button: string, path: string, done: string, required: boolean) => (
+  // Where the claimant reads it and what comes back (2026-12-28, 練習場の声「差し戻しを受けた人はどこで確認？」).
+  const rejectHint = recorded
+    ? `${c.claimantName}さんの「立替の申請」に、この理由が出ます。代わりに登録した立替なので、直すときは会計課が取り下げて、もう一度登録します。`
+    : `${c.claimantName}さんのホームに「差し戻し」と出て、「立替の申請」で開くとこの理由が読めます。直して再提出されると、ここの確認待ちに戻ります。`;
+
+  const reasonForm = (label: string, button: string, path: string, done: string, required: boolean, hint?: string) => (
     <div className="pay-row-extra">
       <label>
         {label}
-        <input type="text" value={note} maxLength={BOOKS_LIMITS.note} onChange={(e) => setNote(e.target.value)} autoFocus />
+        <input type="text" value={note} maxLength={BOOKS_LIMITS.note} onChange={(e) => setNote(e.target.value)} aria-describedby={hint ? 'claim-reason-hint' : undefined} autoFocus />
       </label>
+      {hint && (
+        <p className="hint" id="claim-reason-hint" data-testid="claim-reason-hint">
+          {hint}
+        </p>
+      )}
       <div className="actions">
         <button type="button" className="danger" disabled={busy || (required && note.trim() === '')} onClick={() => void act(path, { expectedVersion: c.version, note }, done)}>
           {button}
@@ -912,7 +924,7 @@ function ClaimPane({
             </p>
           )}
           {asking === 'reject' ? (
-            reasonForm('差し戻しの理由（申請した人に見えます）', '差し戻す', 'reject', `${c.number} を差し戻しました。`, true)
+            reasonForm('差し戻しの理由（申請した人に見えます）', '差し戻す', 'reject', `${c.number} を差し戻しました。`, true, rejectHint)
           ) : (
             <div className="actions">
               <button type="button" disabled={busy || held || !chosenAccount} onClick={() => void act('approve', { expectedVersion: c.version, accountId: chosenAccount }, `${c.number} を承認して帳簿に登録しました。`)} data-testid="claim-approve">

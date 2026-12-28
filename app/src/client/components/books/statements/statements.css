@@ -52,8 +52,26 @@
 .stmt-import h3 { margin: 0; font-size: 17px; }
 .stmt-mapping { border: 0; padding: 0; margin: 0; min-width: 0; }
 .stmt-mapping legend { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
-.stmt-imports summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.stmt-columns { min-width: 0; }
+.stmt-columns[open] { display: grid; gap: 10px; }
+.stmt-columns summary, .stmt-imports summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .stmt-imports li { display: grid; gap: 4px; }
+
+/* 帳簿の取引から探して結び付ける (2026-12-28), under the candidates of a line. */
+.stmt-untied { margin-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.stmt-untied-body { display: grid; gap: 10px; padding-bottom: 8px; min-width: 0; }
+.stmt-untied-body > label { display: grid; gap: 4px; font-size: 14px; font-weight: 700; }
+.stmt-untied-body > label input { width: 100%; min-width: 0; font-weight: 400; }
+.stmt-untied p { margin: 0; }
+.stmt-untied summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.stmt-untied-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.stmt-untied-list > li { display: flex; gap: 8px; align-items: start; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line-soft, var(--line)); min-width: 0; }
+.stmt-untied-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: start; flex: 1; min-width: 0; margin: 0; font-weight: 400; cursor: pointer; }
+.stmt-untied-list input { width: 20px; height: 20px; margin: 2px 0 0; }
+.stmt-untied-main { display: grid; gap: 2px; min-width: 0; }
+.stmt-untied-head { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.stmt-untied-what { overflow-wrap: anywhere; font-size: 14px; }
+.stmt-untied-list .ledger-tx-rowbtn { flex: none; white-space: nowrap; }
 
 /* 口座's cards with a statement (A-3): the card selects the account (its statement opens below); 出納帳 is a link of its own. */
 .money-accounts-card.has-stmt { display: grid; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }

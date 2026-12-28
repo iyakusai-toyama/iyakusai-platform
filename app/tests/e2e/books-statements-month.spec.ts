@@ -113,7 +113,6 @@ test('PC: 月と最後に取り込んだ分で絞る・タブの件数・解除�
       [compact('11-23'), `ATM-OUT-${RUN}`, '', '20093', '682978'],
     ]),
   });
-  await page.getByTestId('stmt-import-check').click();
   await expect(page.getByTestId('stmt-plan-counts')).toContainText('新しい行 3 件（入金 1・出金 2）');
   await page.getByTestId('stmt-import-commit').click();
   await expect(page.getByTestId('stmt-notice')).toContainText('明細を 3 行取り込みました');
