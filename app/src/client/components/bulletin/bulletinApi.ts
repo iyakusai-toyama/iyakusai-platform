@@ -33,6 +33,7 @@ export const bulletinApi = {
   candidates: (list: BoardCandidateList, signal?: AbortSignal) => api<BoardCandidatesResponse>('GET', `/api/bulletin/candidates?list=${list}`, undefined, signal),
   candidate: (id: string, signal?: AbortSignal) => api<BoardCandidateResponse>('GET', `/api/bulletin/candidates/${encodeURIComponent(id)}`, undefined, signal),
   decideCandidate: (id: string, action: 'dismiss' | 'reopen') => api<BoardCandidateResponse>('POST', `/api/bulletin/candidates/${encodeURIComponent(id)}/${action}`, {}),
+  returnCandidate: (id: string, comment: string) => api<BoardCandidateResponse>('POST', `/api/bulletin/candidates/${encodeURIComponent(id)}/return`, { comment }),
   searchCandidates: () => api<BoardSearchStatus>('POST', '/api/bulletin/candidates/search', {}),
   // News (2026-12-28)
   news: (count: number, signal?: AbortSignal) => api<NewsListResponse>('GET', `/api/bulletin/news?count=${count}`, undefined, signal),

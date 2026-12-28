@@ -36,7 +36,7 @@ export function seedBulletinDemo(store: BulletinStore, actorId: string, at: stri
   );
 }
 
-/** The drafts a search would have found, once: as if a member had asked and the Bot had answered. Nothing after that. */
+/** The drafts a search would have found, once: as if a member had asked and the Bot had answered, and had given the last one back. Nothing after that. */
 export function seedCandidatesDemo(candidates: BoardCandidates, actorId: string, at: string): void {
   if (candidates.search().state !== 'none') return;
   const today = jstDate(new Date(at));
@@ -65,8 +65,8 @@ export function seedCandidatesDemo(candidates: BoardCandidates, actorId: string,
       sources: [{ kind: 'mail', label: '委員会メール', author: '合成 施設窓口', at: ago(31), excerpt: '件名: 【お知らせ】設備点検に伴う立入制限について\n合成データです。設備の点検のため、第2講義棟への立ち入りを制限します。', url: null }],
     },
     {
-      title: '備品を借りるときは、先に貸出の表へ書いてください',
-      body: '合成データです。\n備品を持ち出すときは、先に貸出の表へ名前と返す日を書いてください。',
+      title: '備品の貸出の決まりが変わります',
+      body: '合成データです。\n備品を借りるときの手続きが変わります。詳しくは物品のチャンネルを見てください。',
       important: false,
       departments: [],
       endsOn: null,
@@ -77,4 +77,11 @@ export function seedCandidatesDemo(candidates: BoardCandidates, actorId: string,
   candidates.request(actorId);
   const order = candidates.next([]);
   if (order) candidates.take({ search: order.id, outcome: 'done', items: drafts.map((d) => ({ ...d, replaces: null })), cursor: {}, messages: 42, backlog: 0, reason: null }, []);
+  const last = candidates.list('open').at(-1);
+  if (!last) return;
+  candidates.giveBack(last.id, '何をすればよいのかが件名で分かるようにしてください。本文にも、書くことを入れてください。', actorId);
+  const revise = candidates.nextReturn([]);
+  if (!revise) return;
+  const corrected = { ...revise.draft, title: '備品を借りるときは、先に貸出の表へ書いてください', body: '合成データです。\n備品を持ち出すときは、先に貸出の表へ名前と返す日を書いてください。' };
+  candidates.takeReturn({ revise: revise.id, outcome: 'done', items: [corrected], note: '件名を、することが分かる形にしました。本文に、表へ書くこと（名前と返す日）を入れました。', reason: null }, []);
 }

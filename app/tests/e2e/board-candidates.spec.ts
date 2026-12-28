@@ -89,6 +89,64 @@ test('a search: the button waits while the Bot reads, and the list is read again
   expect(looks).toBeGreaterThan(seen + 1);
 });
 
+test('a draft is given back with a comment, and corrected where it is', async ({ page }) => {
+  await loginAs(page, 'u-viewer-b');
+  const search = { available: true, state: 'done', at: '2026-12-27T00:00:00.000Z', byName: '合成 太郎', messages: 12, found: 3, backlog: 0, problem: null };
+  // The draft as the stand-in for the server has it now, over what the demo answers.
+  let now: Record<string, unknown> = {};
+  let sent: unknown = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let first: any = null;
+  await page.route('**/api/bulletin/candidates?list=*', async (route) => {
+    const json = await (await route.fetch()).json();
+    first ??= json.items[0];
+    await route.fulfill({ json: { ...json, items: json.items.map((c: { id: string }) => (c.id === first.id ? { ...c, ...now } : c)), search } });
+  });
+  const returned = { state: 'waiting', comment: '場所も入れて', byName: '合成 花子', at: '2026-12-28T00:00:00.000Z', note: null, problem: null, before: null };
+  await page.route('**/api/bulletin/candidates/*/return', async (route) => {
+    sent = route.request().postDataJSON();
+    now = { returned };
+    await route.fulfill({ json: { candidate: { ...first, ...now } } });
+  });
+  await page.clock.install();
+  await page.goto('/#/board/candidates');
+  const card = drafts(page).first();
+  const field = card.getByTestId('candidate-comment');
+  await card.getByTestId('candidate-return').click();
+  await expect(field).toBeFocused();
+  await card.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(card.getByTestId('candidate-return')).toBeFocused();
+  await card.getByTestId('candidate-return').click();
+  await card.getByTestId('candidate-return-send').click();
+  await expect(card.getByRole('alert')).toContainText('どう直してほしいか');
+  await field.fill('場所も入れて');
+  await card.getByTestId('candidate-return-send').click();
+  const told = card.getByTestId('candidate-returned');
+  await expect(told).toContainText('合成 花子さんが差し戻しました');
+  await expect(told).toBeFocused();
+  expect(sent).toEqual({ comment: '場所も入れて' });
+  await expect(card.getByTestId('candidate-return')).toHaveCount(0);
+
+  // Another row dealt with meanwhile stays when the correction comes.
+  await drafts(page).nth(1).getByTestId('candidate-dismiss').click();
+  await expect(drafts(page).nth(1)).toHaveAttribute('data-status', 'dismissed');
+  now = { title: '直した件名です', returned: { ...returned, state: 'done', note: '場所を入れました。', before: { title: first.title, body: first.body, important: true, departments: [], endsOn: null } } };
+  await page.clock.runFor(10_500);
+  await expect(card.getByRole('heading')).toHaveText('直した件名です');
+  await expect(told).toContainText('Bot から：場所を入れました。');
+  await card.getByText('書き直す前の下書き').click();
+  await expect(told).toContainText(first.title);
+  await expect(drafts(page).nth(1)).toHaveAttribute('data-status', 'dismissed');
+  await drafts(page).nth(1).getByTestId('candidate-reopen').click();
+
+  // One that failed: the comment is there to send again.
+  now = { returned: { ...returned, state: 'failed', problem: 'Bot の AI が、いま答えられません。' } };
+  await page.reload();
+  await expect(told).toContainText('Bot の AI が、いま答えられません。下書きは前のままです。');
+  await card.getByTestId('candidate-return').click();
+  await expect(field).toHaveValue('場所も入れて');
+});
+
 for (const width of [1280, 375]) {
   test(`the drafts and the form at ${width}px: nothing runs out of the screen, and a long text folds`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -97,6 +155,8 @@ for (const width of [1280, 375]) {
     await page.route('**/api/bulletin/candidates?list=*', async (route) => {
       const json = await (await route.fetch()).json();
       json.items[0].body = `${long}https://example.invalid/${'a'.repeat(200)}`;
+      json.items[0].returned = { state: 'done', comment: `https://example.invalid/${'b'.repeat(200)}`, byName: '合成 花子', at: '2026-12-28T00:00:00.000Z', note: '直しました。', problem: null, before: { ...json.items[0] } };
+      json.search.available = true;
       await route.fulfill({ json });
     });
     await page.goto('/#/board/candidates');
@@ -108,6 +168,10 @@ for (const width of [1280, 375]) {
     await first.getByRole('button', { name: '本文をすべて表示' }).click();
     expect(await height()).toBeGreaterThan(folded);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await first.getByText('書き直す前の下書き').click();
+    await first.getByTestId('candidate-return').click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await first.getByRole('button', { name: 'キャンセル' }).click();
     await first.getByTestId('candidate-use').click();
     await expect(page.getByTestId('bulletin-form')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

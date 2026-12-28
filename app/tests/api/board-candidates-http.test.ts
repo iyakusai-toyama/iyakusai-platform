@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BulletinStore } from '../../src/server/bulletin/store.js';
-import { BoardCandidates } from '../../src/server/bulletin/candidates.js';
+import { BoardCandidates, type BoardSearchAnswer } from '../../src/server/bulletin/candidates.js';
 import { BOT_BOARD_PATH, parseBotBoard } from '../../src/server/datasource/bot-board.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
@@ -114,7 +114,7 @@ describe('the Bot', () => {
   it('is given the search a member asked for, and what it hands in waits for a member', async () => {
     await buildForBot();
     const idle = await bot();
-    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, search: null, limits: { items: 12, title: 80, body: 1500 } } });
+    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, revise: null, search: null, limits: { items: 12, title: 80, body: 1500 } } });
     candidates.request(MEMBER);
     expect((await bot()).json.search).toEqual({ id: 1, cursor: {}, departments: [], known: [] });
     // Another search asked for meanwhile is not lost in the answer to this one.
@@ -124,6 +124,25 @@ describe('the Bot', () => {
     expect(board.count()).toBe(0);
     candidates.request(MEMBER);
     expect((await bot()).json.search.cursor).toEqual({ mail: '2026-12-28T02:00:00.000Z', '123456789012345678': '2026-12-28T01:00:00.000Z' });
+  });
+
+  it('is given a draft a member gave back before any search, and its correction takes the draft\'s place', async () => {
+    await buildForBot();
+    candidates.request(MEMBER);
+    await bot();
+    await bot(answer());
+    const { id } = candidates.list('open')[0]!;
+    candidates.giveBack(id, '場所も入れて', MEMBER);
+    candidates.request(MEMBER);
+    const got = (await bot()).json;
+    expect(got).toMatchObject({ search: null, revise: { id: 1, comment: '場所も入れて', by: '委員', earlier: [], departments: [], draft: { title: ITEM.title, sources: [{ label: '#全体連絡' }] } } });
+    const corrected = { revise: 1, outcome: 'done', items: [{ ...ITEM, title: '合成の会議は集会室です' }], note: '場所を入れました。', reason: null };
+    for (const bad of [{ ...corrected, revise: '1' }, { ...corrected, outcome: 'failed' }, { ...corrected, note: 1 }, { ...corrected, cursor: {} }, { ...corrected, items: [{ ...ITEM, sources: null }] }]) expect((await bot(bad)).status, JSON.stringify(bad)).toBe(401);
+    expect((await bot(corrected)).json).toMatchObject({ taken: { ok: true, problem: null }, revise: null, search: null });
+    expect((await bot(corrected)).json.taken.ok).toBe(false);
+    expect(candidates.list('open')).toMatchObject([{ id, title: '合成の会議は集会室です' }]);
+    // The search asked for meanwhile comes after it.
+    expect((await bot()).json).toMatchObject({ revise: null, search: { id: 2 } });
   });
 
   it('is refused with a wrong key, a signature for another route, or a body out of shape, and 404 without the key or the candidates', async () => {
@@ -161,7 +180,7 @@ describe('the members', () => {
   const found = () => {
     candidates.request(ADMIN);
     const order = candidates.next([])!;
-    candidates.take(parseBotBoard(JSON.stringify({ answer: answer({ search: order.id, items: [ITEM, { ...ITEM, title: '二つ目' }] }) }))!, []);
+    candidates.take(parseBotBoard(JSON.stringify({ answer: answer({ search: order.id, items: [ITEM, { ...ITEM, title: '二つ目' }] }) })) as BoardSearchAnswer, []);
     return candidates.list('open').map((c) => c.id) as [string, string];
   };
 
@@ -181,6 +200,20 @@ describe('the members', () => {
     expect((await call(MEMBER, 'POST', '/api/bulletin/candidates/bc_ffffffffffffffff/dismiss', {})).status).toBe(404);
     // No Bot in this composition.
     expect((await call(MEMBER, 'POST', '/api/bulletin/candidates/search', {})).status).toBe(409);
+  });
+
+  it('give one back with a comment where the Bot is connected', async () => {
+    await build();
+    const [one] = found();
+    const url = `/api/bulletin/candidates/${one}/return`;
+    expect(await call(MEMBER, 'POST', url, { comment: '直して' })).toMatchObject({ status: 409, json: { message: 'この環境では、Bot がつながっていないため差し戻せません。' } });
+    for (const comment of [' \n', 'あ'.repeat(10_001)]) expect((await call(MEMBER, 'POST', url, { comment })).status).toBe(422);
+    expect((await call(MEMBER, 'POST', url, {})).status).toBe(400);
+    expect((await call(TEMP, 'POST', url, { comment: '直して' })).status).toBe(403);
+    // As the list tells it.
+    candidates.giveBack(one, '場所も入れて', MEMBER);
+    expect((await call(ADMIN, 'GET', '/api/bulletin/candidates')).json.items[0].returned).toEqual({ state: 'waiting', comment: '場所も入れて', byName: '合成 総務', at: new Date(NOW).toISOString(), note: null, problem: null, before: null });
+    expect((await call(ADMIN, 'GET', '/api/bulletin/candidates')).json.items[1].returned).toBeNull();
   });
 
   it('make a notice of one, once', async () => {

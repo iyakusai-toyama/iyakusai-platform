@@ -1209,7 +1209,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // POST /v1/bot/news (2026-12-28): what the Bot writes for 事務 › News; none without it (404).
       news: options.news ?? null,
       // POST /v1/bot/board (2026-12-28): what the Bot found for お知らせの候補; none without them (404).
-      board: options.boardCandidates ? { candidates: options.boardCandidates, departments: () => boardDepartments(boardMembers()) } : null,
+      board: options.boardCandidates ? { candidates: options.boardCandidates, departments: () => boardDepartments(boardMembers()), nameOf: (userId) => discordApi!.rosterNameOf(userId) ?? '委員' } : null,
       now: () => Date.parse(clock()),
     });
   }
