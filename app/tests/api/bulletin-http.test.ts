@@ -116,6 +116,22 @@ describe('who a notice is shown to', () => {
     expect((await call(KAIKEI, 'GET', '/api/bulletin/summary')).json.unreadTotal).toBe(1);
   });
 
+  it('gives the home screen every 重要, read or not, and the three newest of the others', async () => {
+    await build();
+    const ids: Record<string, string> = {};
+    for (const [n, title] of ['重要1', '重要2', '重要3', '重要4', 'ほか1', 'ほか2', 'ほか3', 'ほか4'].entries()) {
+      ids[title] = (await post(SOMU, { title, important: title.startsWith('重要'), endsOn: null }, `token-home-screen-${n}`)).id;
+    }
+    await call(NAIMU, 'POST', `/api/bulletin/${ids['重要2']}/read`, {});
+    const names = (items: { title: string }[]) => items.map((i) => i.title);
+    const summary = (await call(NAIMU, 'GET', '/api/bulletin/summary')).json;
+    expect(summary.unreadTotal).toBe(7);
+    expect(names(summary.items)).toEqual(['重要4', '重要3', '重要1', 'ほか4', 'ほか3', 'ほか2']);
+    expect(names(summary.recent)).toEqual(['重要2']);
+    // The writer has nothing new, and has them all the same.
+    expect(names((await call(SOMU, 'GET', '/api/bulletin/summary')).json.recent)).toEqual(['重要4', '重要3', '重要2', '重要1', 'ほか4', 'ほか3', 'ほか2']);
+  });
+
   it('a notice for chosen departments is shown to their members, its writer and the access administrators only', async () => {
     await build();
     const made = await post(NAIMU, { title: '総務部向け', departments: ['総務部'] });

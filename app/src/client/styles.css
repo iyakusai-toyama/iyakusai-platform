@@ -2196,7 +2196,7 @@ button.quiet.signature-preset-delete { color: var(--red); }
 .news-status .form-actions { margin-top: 10px; }
 .bulletin-form .news-form-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bulletin-home .rows li { padding: 0; }
-/* The home screen's five rows take one line each where there is the width (the tasks are below them). */
+/* The home screen's rows take one line each where there is the width (the tasks are below them). */
 @media (min-width: 901px) {
   .bulletin-home .bulletin-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 7px 8px; }
   .bulletin-home .bulletin-row .facts-line { margin: 0; justify-content: flex-end; grid-area: 1 / 2; }

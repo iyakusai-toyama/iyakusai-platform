@@ -8,9 +8,9 @@ import { BulletinRowLink } from './BulletinRowLink';
 import { NewsRowLink } from './NewsRowLink';
 
 /**
- * 掲示板の新着 on the home screen: the notices this person has not opened yet (重要 first), then the newest of the board
- * and of News, read or not, five rows in all (2026-12-28; until then only what was new). 新着 and the coloured edge are
- * for what is new. Nothing is shown where the board is empty or off, or the person is not a committee member. The count
+ * 掲示板の新着 on the home screen: the notices marked 重要, pinned to the top for as long as they are on the board, then
+ * three rows: the other notices this person has not opened yet, and the newest of the board and of News, read or not
+ * (2026-12-28; until then only what was new). 新着 and the coloured edge are for what is new. Nothing is shown where the board is empty or off, or the person is not a committee member. The count
  * of the new notices is handed up for the attention line (null: nothing to count); News asks for nothing, so it is not
  * in it.
  */

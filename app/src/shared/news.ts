@@ -60,7 +60,7 @@ export const NEWS_LIMITS = {
   /** An item is new for a person for this long, unless they opened News since. */
   freshDays: 14,
   /** The newest items given to the home screen, read or not (it shows BULLETIN_LIMITS.homeItems rows with the notices). */
-  homeItems: 5,
+  homeItems: 3,
   page: 100,
   countMax: 1000,
 } as const;
