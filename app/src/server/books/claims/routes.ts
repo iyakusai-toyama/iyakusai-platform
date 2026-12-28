@@ -62,6 +62,8 @@ export function claimHistoryText(h: HistoryRow): string | null {
       return '取り下げました';
     case 'claim_rejected':
       return withNote('差し戻しました');
+    case 'claim_unrejected':
+      return '差し戻しを取り消しました';
     case 'claim_approved':
       return h.detail?.journal !== undefined ? `承認して帳簿に登録しました（${journalNumber(n('journal'))}）` : '承認して返金待ち（未払）に載せました';
     case 'claim_unapproved':
@@ -264,6 +266,17 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     if (!row) throw notFound();
     ctx.changed();
     tellClaimants(ctx, 'returned', [row], user.id);
+    return { claim: claimOf(row, user.id) };
+  });
+
+  /** 差し戻しを取り消す (2026-12-28): a claim sent back by mistake waits for its check again, as it was. The reason stays in the history. */
+  app.post('/api/books/claims/:claimId/unreject', async (request) => {
+    const user = ctx.editor(request);
+    const { claimId } = deps.parse(claimParams, request.params);
+    const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
+    const row = ctx.checked(() => claims.setClaimState(claimId, body.expectedVersion, ['rejected'], 'submitted', '', user.id, deps.clock(), 'claim_unrejected'));
+    if (!row) throw notFound();
+    ctx.changed();
     return { claim: claimOf(row, user.id) };
   });
 

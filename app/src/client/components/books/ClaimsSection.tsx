@@ -18,7 +18,8 @@ import { RefundAccountForm, refundText } from './claims/RefundAccount';
 import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
 
 // 立替精算 (2026-11-05). A member files what they paid for the committee, with the receipt's photo, and follows it:
-// 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again). The accounting section checks each
+// 確認待ち → 返金待ち → 返金済み (or 差し戻し with the reason, fixed and sent again;
+// one sent back by mistake: 会計課 takes that back, 2026-12-28). The accounting section checks each
 // claim (the account, then 承認: the spending goes into the books), and pays back several together (返金済みにする).
 // 2026-12-20 (記帳テスト B-4): [代わりに登録] says what it is for under its name (a receipt handed over, paid back on the
 // spot too); 現金（金庫） opens it with その場で返金した chosen (claims/claimsHandoff.ts).
@@ -372,6 +373,12 @@ export function ClaimsSection({
             setAdvanced(null);
             if (text) setNotice(text);
           }}
+          onWaiting={(text) => {
+            reload();
+            setAdvanced(null);
+            setTab('submitted');
+            setNotice(text);
+          }}
           onDecided={(text, short) => decided(pane.id, text, short)}
           onEdit={(claim) => open({ kind: 'edit', claim })}
         />
@@ -717,6 +724,7 @@ function ClaimPane({
   onRefundFor,
   onChanged,
   onDecided,
+  onWaiting,
   onEdit,
 }: {
   id: string;
@@ -734,6 +742,8 @@ function ClaimPane({
   onChanged: (notice: string | null) => void;
   /** Approved or sent back (the section opens the next claim waiting). */
   onDecided: (notice: string, short: string) => void;
+  /** 差し戻し taken back: the claim waits for its check again (the list goes to 確認待ち with it). */
+  onWaiting: (notice: string) => void;
   onEdit: (claim: ClaimView) => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api<{ claim: ClaimView; history: BooksHistoryView[] } & Partial<ClaimsRefundExtra>>('GET', `/api/books/claims/${encodeURIComponent(id)}`, undefined, signal), [id]);
@@ -778,6 +788,7 @@ function ClaimPane({
       // Approved or sent back: the next claim waiting opens, under a short line of what was done to this one.
       if (path === 'approve') onDecided(done, `${c.number} を承認して帳簿に登録しました。`);
       else if (path === 'reject') onDecided(done, `${c.number} を差し戻しました。`);
+      else if (path === 'unreject') onWaiting(done);
       else onChanged(done);
     } catch (err) {
       const f = failureOf(err);
@@ -944,6 +955,18 @@ function ClaimPane({
               その場で返金した立替です。ほかの「会計の確定」の人が承認するまで、その月は締められません。
             </p>
           )}
+        </section>
+      )}
+
+      {/* Sent back by mistake (2026-12-28): it waits for its check again, without its member filing it anew. */}
+      {me.canEdit && !c.mine && c.state === 'rejected' && (
+        <section className="pay-section" aria-label="差し戻しの取り消し">
+          <p className="hint">間違えて差し戻したときは、取り消すと「確認待ち」に戻ります。申請した人が再提出する必要はありません。</p>
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => void act('unreject', { expectedVersion: c.version }, `${c.number} の差し戻しを取り消し、確認待ちに戻しました。`)} data-testid="claim-unreject">
+              差し戻しを取り消す
+            </button>
+          </div>
         </section>
       )}
 

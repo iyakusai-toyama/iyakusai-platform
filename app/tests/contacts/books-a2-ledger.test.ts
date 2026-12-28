@@ -156,6 +156,45 @@ describe('books a-2: 立替精算 in the single-entry book', () => {
     expect(texts).toContain('返金を取り消しました（返金先を間違えた）');
   });
 
+  it('takes back a claim sent back by mistake: it waits again as it was, and can be approved', async () => {
+    const { call, id, file, claimOf } = await demoApp();
+    const claim = await file(MEMBER, { spentOn: '2027-01-05', amountYen: 1_280, purpose: '合成のバス代' });
+    const unreject = (persona: string, expectedVersion: number) => call(persona, 'POST', `/api/books/claims/${claim.id}/unreject`, { expectedVersion });
+    // Nothing to take back while it waits.
+    expect((await unreject(EDITOR, claim.version)).status).toBe(409);
+
+    const { submittedAt } = (await call(EDITOR, 'GET', `/api/books/claims/${claim.id}`)).json.claim;
+    expect(submittedAt).toBeTruthy();
+    const rejected = (await call(EDITOR, 'POST', `/api/books/claims/${claim.id}/reject`, { expectedVersion: claim.version, note: '合成の理由：押し間違い' })).json.claim;
+    expect(rejected).toMatchObject({ state: 'rejected', note: '合成の理由：押し間違い' });
+    // 会計の確定 only, and not over a change made since the screen was read.
+    expect((await unreject(MEMBER, rejected.version)).status).toBe(403);
+    expect((await unreject(EDITOR, claim.version)).status).toBe(409);
+    expect((await claimOf(claim.id)).claim.state).toBe('rejected');
+
+    const back = await unreject(EDITOR, rejected.version);
+    expect(back.status).toBe(200);
+    // As it was before (number, amount, the day filed…), without the reason: that stays in the history.
+    const seen = (await call(MEMBER, 'GET', `/api/books/claims/${claim.id}`)).json;
+    expect(seen.claim).toMatchObject({ state: 'submitted', note: '', number: claim.number, amountYen: 1_280, spentOn: '2027-01-05', submittedAt });
+    expect(seen.history.slice(0, 2).map((h: { text: string }) => h.text)).toEqual(['差し戻しを取り消しました', '差し戻しました（合成の理由：押し間違い）']);
+
+    const approved = await call(EDITOR, 'POST', `/api/books/claims/${claim.id}/approve`, { expectedVersion: back.json.claim.version, accountId: id('消耗品費') });
+    expect(approved.status).toBe(200);
+    expect(approved.json.claim.state).toBe('approved');
+    expect((await unreject(EDITOR, approved.json.claim.version)).status).toBe(409);
+  });
+
+  it('leaves a claim its member sent again after 差し戻し alone', async () => {
+    const { call, file } = await demoApp();
+    const claim = await file(MEMBER, { spentOn: '2027-01-05', amountYen: 640, purpose: '合成の付箋' });
+    const rejected = (await call(EDITOR, 'POST', `/api/books/claims/${claim.id}/reject`, { expectedVersion: claim.version, note: '合成の理由' })).json.claim;
+    const again = await call(MEMBER, 'PUT', `/api/books/claims/${claim.id}`, { expectedVersion: rejected.version, claim: { spentOn: '2027-01-05', amountYen: 650, payee: '合成商店', purpose: '合成の付箋', department: '', accountId: null, preapproval: '' } });
+    expect(again.status).toBe(200);
+    expect((await call(EDITOR, 'POST', `/api/books/claims/${claim.id}/unreject`, { expectedVersion: rejected.version })).status).toBe(409);
+    expect((await call(EDITOR, 'GET', `/api/books/claims/${claim.id}`)).json.claim).toMatchObject({ state: 'submitted', amountYen: 650 });
+  });
+
   it('keeps the own-claim rule, refuses a claim owed before the switch, and fits the longest words', async () => {
     const { books, call, id, file } = await demoApp('1');
     // Approved in version '1' (a journal), then the switch: it has no item until it is moved (A-3).

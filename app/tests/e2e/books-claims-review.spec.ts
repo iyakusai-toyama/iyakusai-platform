@@ -71,6 +71,53 @@ test('checking claims: the days from the day paid and the committee’s rule, an
   await expect(reject).toBeEnabled();
 });
 
+test('差し戻しを取り消す: a claim sent back by mistake goes back to 確認待ち and is approved there', async ({ page, playwright, baseURL }) => {
+  const member = await as(playwright, baseURL!, 'u-noaccess-d');
+  const wrong = `合成の押し間違い ${RUN}`;
+  const claim = await fileClaim(member, wrong, dayInJapan());
+  // Another one waits: after 差し戻す the next claim opens in its place, with the way back above it.
+  const second = `合成の次の申請 ${RUN}`;
+  await fileClaim(member, second, dayInJapan());
+
+  await loginAs(page, 'u-editor-c');
+  await openTab(page, 'books');
+  await openBooksSection(page, 'claims-review');
+  await page.locator('.pay-list li', { hasText: wrong }).getByRole('button').click();
+  const pane = page.getByTestId('claim-pane');
+  await expect(pane.getByTestId('claim-unreject')).toHaveCount(0);
+  await pane.getByTestId('claim-reject').click();
+  await pane.getByLabel('差し戻しの理由（申請した人に見えます）').fill('合成の理由');
+  await pane.getByRole('button', { name: '差し戻す', exact: true }).click();
+  await page.getByRole('button', { name: '前の申請に戻る' }).click();
+  await expect(pane.locator('h2')).toHaveText(wrong);
+  await expect(pane.getByText('差し戻しの理由: 合成の理由')).toBeVisible();
+
+  await pane.getByTestId('claim-unreject').click();
+  await expect(page.getByTestId('claims-notice')).toHaveText(`${claim.number} の差し戻しを取り消し、確認待ちに戻しました。`);
+  await expect(page.locator('.pay-list li', { hasText: wrong })).toContainText('確認待ち');
+  await expect(pane.getByTestId('claim-unreject')).toHaveCount(0);
+  await expect(pane.getByText('差し戻しの理由: 合成の理由')).toHaveCount(0);
+  // Its member has nothing to send again.
+  expect((await (await member.get(`/api/books/claims/${claim.id}`)).json()).claim).toMatchObject({ state: 'submitted', note: '' });
+  await member.dispose();
+
+  await pane.getByTestId('claim-approve-account').selectOption({ label: '消耗品費' });
+  await pane.getByTestId('claim-approve').click();
+  await expect(page.locator('.books-advanced')).toContainText(`${claim.number} を承認して`);
+
+  // Found later in 返金済み・差し戻し: taken back, the list goes to 確認待ち with the claim.
+  await page.locator('.pay-list li', { hasText: second }).getByRole('button').click();
+  await pane.getByTestId('claim-reject').click();
+  await pane.getByLabel('差し戻しの理由（申請した人に見えます）').fill('合成の理由');
+  await pane.getByRole('button', { name: '差し戻す', exact: true }).click();
+  await expect(page.locator('.pay-list li', { hasText: second })).toHaveCount(0);
+  await page.getByRole('button', { name: /^返金済み・差し戻し/ }).click();
+  await page.locator('.pay-list li', { hasText: second }).getByRole('button').click();
+  await pane.getByTestId('claim-unreject').click();
+  await expect(page.getByRole('button', { name: /^確認待ち/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.pay-list li', { hasText: second })).toContainText('確認待ち');
+});
+
 test('会計設定: 立替の確認の決まり changes the claim form’s line and what the check says of a claim without a receipt', async ({ page, playwright, baseURL }) => {
   const member = await as(playwright, baseURL!, 'u-noaccess-d');
   const bare = `合成の領収書なし ${RUN}`;
