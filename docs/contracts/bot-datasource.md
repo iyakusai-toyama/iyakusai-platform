@@ -245,7 +245,7 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 
 ### 経路と認証
 
-- 5 分ごと（`[kiban] interval_sec`）。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/news`。本文の上限は 32 KB。形が違う本文は、署名の違いと同じ 401。
+- 5 分ごと（`[kiban] interval_sec`）。鍵・client・actor（空）・時刻のずれ・nonce・`Origin` の扱いは §1 と同じで、パスが `/v1/bot/news`。本文の上限は 128 KB。形が違う本文は、署名の違いと同じ 401。
 - 書く変更が無い回は、聞くだけで終わる（AI も GitHub も使わない）。
 
 ### 要求
@@ -255,7 +255,7 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
 { "answer": {
     "releases": ["20261227-1200-app"],   // 受け取った変更の ID をそのまま（1〜10 件・重複なし）
     "outcome": "written",                // written＝記事がある・none＝委員に関わる変更が無い・failed＝書けなかった
-    "items": [{ "area": "印刷", "kind": "new", "title": "…", "body": "段落1\n\n段落2", "href": "#/print" }],  // written のときだけ
+    "items": [{ "area": "印刷", "kind": "new", "title": "…", "body": "段落1\n\n段落2", "href": "#/print" }],  // written のときだけ。件数に上限は無い
     "reason": null                       // failed の理由（300 文字まで）か null
 } }
 ```
@@ -273,12 +273,13 @@ Bot は送り先（[kiban] watch_channel_id）があれば 1 通ずつ投稿し�
     "day": "2026-12-27",
     "releases": [{ "id": "…", "at": "…", "target": "app", "title": "…", "detail": null, "prs": [{ "number": 1, "title": "…" }] }],
     "problem": null,                      // 前の答えを断った理由。書き直しに使う
-    "recent": [{ "day": "2026-12-26", "area": "タスク", "title": "…" }]   // すでに載せた記事（30 件まで）。同じ話を書かないため
+    "recent": [{ "day": "2026-12-26", "area": "タスク", "title": "…" }]   // すでに載せた記事（60 件まで）。同じ話を書かないため
   },
-  "guide": { "areas": ["ホーム"], "links": [{ "href": "#/home", "label": "ホーム" }], "limits": { "items": 4, "title": 60, "body": 500, "paragraphs": 3 } }
+  "guide": { "areas": ["ホーム"], "links": [{ "href": "#/home", "label": "ホーム" }], "limits": { "items": 30, "title": 60, "body": 500, "paragraphs": 3 } }
 }
 ```
 
+- `limits.items` は、件数の上限があったころ（2026-12-28 まで）の Bot のために残している。今の Bot は読まず、アプリも件数では断らない。
 - 変更を反映した人の名前と版の番号は入れない。人・メール・Discord ID も入らない。
 - 断った答え・`failed` は 1 回と数え、3 回で打ち切る（権限の管理者が画面からやり直せる）。扱いが決まった変更への答えは、もう一度来ても載せない。
 - 管理者が自動作成を停止している間、`batch` は null。

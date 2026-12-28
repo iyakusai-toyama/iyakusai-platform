@@ -46,13 +46,11 @@ export const NEWS_LIMITS = {
   /** The whole text, its paragraphs together. */
   body: 500,
   paragraphs: 3,
-  /** Items the Bot may write for one batch of changes. */
-  batchItems: 4,
   /** Changes and pull requests given to the Bot at a time (one day's, the oldest first). */
   batchReleases: 10,
   batchPrs: 30,
   /** Earlier items told to the Bot, so that it does not write the same again. */
-  recent: 30,
+  recent: 60,
   /** A change is given to the Bot this long after it went in: a second one right after it is then told together. */
   quietMinutes: 10,
   /** Answers that cannot be used before the batch is given up (an administrator can have it tried again). */

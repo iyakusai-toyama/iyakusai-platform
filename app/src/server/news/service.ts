@@ -24,11 +24,14 @@ export interface NewsBatch {
   recent: { day: string; area: string; title: string }[];
 }
 
-/** The choices the Bot writes within. */
+/**
+ * The choices the Bot writes within. How many items a day's changes give has no limit (2026-12-28, the chair): with one,
+ * the changes past it were left out without a word. `items` stays for a Bot from before that, which reads it as "at most".
+ */
 export const NEWS_GUIDE = {
   areas: NEWS_AREAS,
   links: NEWS_LINKS,
-  limits: { items: NEWS_LIMITS.batchItems, title: NEWS_LIMITS.title, body: NEWS_LIMITS.body, paragraphs: NEWS_LIMITS.paragraphs },
+  limits: { items: NEWS_LIMITS.batchPrs, title: NEWS_LIMITS.title, body: NEWS_LIMITS.body, paragraphs: NEWS_LIMITS.paragraphs },
 } as const;
 
 export interface NewsAnswer {
@@ -106,9 +109,7 @@ export class NewsService {
         ? (answer.reason ?? 'Bot が文章を作れませんでした。')
         : answer.items.length === 0
           ? '記事がありません。'
-          : answer.items.length > NEWS_LIMITS.batchItems
-            ? `記事が多すぎます（${NEWS_LIMITS.batchItems}件まで）。`
-            : (answer.items.map((i) => newsTextProblem(i)).find((p) => p !== null) ?? null);
+          : (answer.items.map((i) => newsTextProblem(i)).find((p) => p !== null) ?? null);
     if (problem) {
       this.store.refuse(answer.releases, problem, now);
       return problem;

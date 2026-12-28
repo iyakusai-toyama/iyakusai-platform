@@ -163,7 +163,13 @@ describe('what the Bot is given, and what becomes of its answer', () => {
     expect(news.status()).toMatchObject({ waiting: 0, failed: 1, problem: '合成の理由' });
     expect(store.retryFailed(now)).toBe(1);
     expect(next()).toEqual(['a']);
-    expect(news.take(answer(['a'], { items: Array.from({ length: 5 }, () => item()) }))).toContain('多すぎ');
+  });
+
+  it('puts on every item of a day, however many there are, in the order given', () => {
+    changes = [change('a', '2026-12-27T01:00:00.000Z')];
+    const titles = Array.from({ length: 24 }, (_, i) => `合成の記事 その ${i + 1}`);
+    expect(news.take(answer(['a'], { items: titles.map((title) => item({ title })) }))).toBeNull();
+    expect(store.list(100, false).map((n) => n.title)).toEqual(titles);
   });
 
   it('does not take an answer twice, for a change it does not know, or while the writing is off', () => {
