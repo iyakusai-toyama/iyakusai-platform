@@ -77,8 +77,11 @@
   cursor: pointer;
 }
 
-.books-v2-collapse-btn:hover {
+/* :not(:disabled) as in the global button:hover:not(:disabled) (styles.css), which outranked a bare :hover here and
+   painted the button in the button colour, its words unreadable (2026-12-28: the tabs, this button, 帳票's cards, 会計設定's menu). */
+.books-v2-collapse-btn:hover:not(:disabled) {
   background: var(--hover);
+  border-color: var(--line);
   color: var(--ink);
 }
 
@@ -349,6 +352,23 @@
   line-height: 1.4;
 }
 
+/* The parts of the difference, pressed to see them below (2026-12-28). */
+.books-v2-status-bar button.pay-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.books-v2-status-bar button.pay-badge:hover:not(:disabled) {
+  background: var(--amber-bg);
+  border-color: var(--amber);
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .books-v2-metrics {
   display: flex;
   align-items: baseline;
@@ -400,13 +420,16 @@
   white-space: nowrap;
 }
 
-.books-v2-utab:hover {
+.books-v2-utab:hover:not(:disabled) {
   color: var(--ink);
   background: var(--hover);
+  border-color: transparent;
 }
 
 .books-v2-utab[aria-selected='true'],
-.books-v2-utab[aria-pressed='true'] {
+.books-v2-utab[aria-pressed='true'],
+.books-v2-utab[aria-selected='true']:hover:not(:disabled),
+.books-v2-utab[aria-pressed='true']:hover:not(:disabled) {
   color: var(--blue);
   border-bottom-color: var(--blue);
 }
@@ -496,7 +519,7 @@
   cursor: pointer;
 }
 
-.books-v2-report-card:hover {
+.books-v2-report-card:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--blue);
 }
@@ -600,11 +623,12 @@
   }
 }
 
-.books-v2-settings-btn:hover {
+.books-v2-settings-btn:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.books-v2-settings-btn[aria-current='true'] {
+.books-v2-settings-btn[aria-current='true'],
+.books-v2-settings-btn[aria-current='true']:hover:not(:disabled) {
   background: var(--selected);
   color: var(--blue);
   font-weight: 700;
@@ -651,6 +675,7 @@
   .books-v2-acc-pill,
   .books-v2-settings-btn,
   .books-v2-status-bar button,
+  .books-v2-status-bar button.pay-badge,
   .books-v2-status-bar a,
   .books-v2-closebar button,
   .books-v2-report-card {

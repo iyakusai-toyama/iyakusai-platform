@@ -228,10 +228,10 @@ export interface StatementReconcileDay {
   unexplainedYen: number;
 }
 
-/** A day compared: 一致 (no difference), 説明がつく差 (all of it explained), 説明のつかない差, or not comparable. */
+/** A day compared: 一致 (no difference), 内訳が分かる差 (all of it in the parts above), 説明のつかない差, or not comparable. */
 export const STATEMENT_RECONCILE_STATES = ['ok', 'explained', 'unexplained', 'unknown'] as const;
 export type StatementReconcileState = (typeof STATEMENT_RECONCILE_STATES)[number];
-export const STATEMENT_RECONCILE_STATE_LABELS: Record<StatementReconcileState, string> = { ok: '一致', explained: '説明がつく差', unexplained: '説明のつかない差', unknown: '比べられない日' };
+export const STATEMENT_RECONCILE_STATE_LABELS: Record<StatementReconcileState, string> = { ok: '一致', explained: '内訳が分かる差', unexplained: '説明のつかない差', unknown: '比べられない日' };
 
 /** An amount with its sign: +1,000円, −440円. */
 export const signedYen = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${yen(Math.abs(n))}`;
@@ -284,6 +284,19 @@ export interface StatementReconcileRun {
   reason: StatementReconcileUnknown | null;
 }
 
+/** A transaction of the book tied to no bank line (one of bookOnlyYen's): listed so that it can be opened and checked (2026-12-28). */
+export interface StatementReconcileTx {
+  id: string;
+  number: string;
+  date: string;
+  /** Money in − out of the account. */
+  flowYen: number;
+  /** The 科目, or the two accounts of a move. */
+  title: string;
+  counterparty: string;
+  memo: string;
+}
+
 /** GET /api/books/ledger/statements/reconcile?accountId=…: one account, day by day, oldest first. */
 export interface StatementReconcileResponse {
   accountId: string;
@@ -299,6 +312,8 @@ export interface StatementReconcileResponse {
   beforeBook: number;
   /** The last day compared (the card's 差). */
   last: StatementReconcileDay | null;
+  /** The transactions `last` counts as bookOnly, oldest first. */
+  bookOnly: StatementReconcileTx[];
 }
 
 export interface StatementImportView {
@@ -510,6 +525,11 @@ export interface StatementDraft {
   memo: string;
   department: string;
   fileboxId: string | null;
+  /**
+   * The latest line of the same 摘要 registered before was a move (ATM の引き出し・口座の間の振替, 2026-12-28): the form
+   * starts at 移動 with the same other account. null: it was not one, or a 前例 or a rule gives the 科目.
+   */
+  move: { otherAccountId: string; fromNumber: string; fromDate: string } | null;
 }
 
 export interface StatementLineCandidates {
@@ -517,6 +537,8 @@ export interface StatementLineCandidates {
   version: number;
   candidates: StatementCandidate[];
   draft: StatementDraft;
+  /** Money in that an invoice still owing more can be chosen for by hand in the opened line (a fee taken off, a part paid). */
+  pickInvoice: boolean;
 }
 
 /** GET /api/books/ledger/statements/candidates?accountId=…(&lineId=…): the open lines' candidates, oldest first. */

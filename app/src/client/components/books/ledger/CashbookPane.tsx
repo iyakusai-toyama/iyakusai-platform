@@ -13,9 +13,10 @@ import { saveText } from './txCsv';
 // the order the transactions were put in, with the money in or out and the balance after each row, from the balance
 // at the end of the day before. A transaction that arose in an earlier year (a claim paid back in January) is on the
 // day its money moved. 印刷する prints the same rows on paper, nothing else of the app (a sheet under <body>); CSV に
-// 書き出す saves them as a file (2026-12-12: the cash account's is the 現金出納帳 to hand in).
+// 書き出す saves them as a file (2026-12-12: the cash account's is the 現金出納帳 to hand in). A row's number opens its
+// transaction in 帳簿 (2026-12-28: 残高照合 sends here to find a transaction entered twice, and none could be opened).
 
-export function CashbookPane({ year }: { year: number }) {
+export function CashbookPane({ year, onTx }: { year: number; onTx?: (txId: string) => void }) {
   // The account a card of 口座 asked for (once); else the server's first account. The days 残高照合 asked for (once).
   const [accountId, setAccountId] = useState<string | null>(takeCashbookAccount);
   const [range, setRange] = useState<{ from: string; to: string } | null>(takeCashbookRange);
@@ -102,7 +103,13 @@ export function CashbookPane({ year }: { year: number }) {
                 <tr key={r.txId} data-testid="ledger-rep-cashbook-row">
                   <td className="cb-date">
                     {r.date}
-                    <span className="ledger-rep-sub">{r.number}</span>
+                    {onTx ? (
+                      <button type="button" className="ledger-tx-rowbtn cb-open" onClick={() => onTx(r.txId)} aria-label={`${r.number} を帳簿で開く`} data-testid="ledger-rep-cashbook-open">
+                        {r.number}
+                      </button>
+                    ) : (
+                      <span className="ledger-rep-sub">{r.number}</span>
+                    )}
                   </td>
                   <td className="cb-what">
                     {[r.counterparty, r.memo].filter(Boolean).join('　') || r.kindLabel}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { yen, type AccountView, type ClaimView } from '../../../../shared/books';
 import type { RefundSummary } from '../../../../shared/books-claims';
 import type { ApiError } from '../../../../shared/api';
@@ -16,14 +16,47 @@ import './claims-refund.css';
 // - The transfer file is fetched here, not by a link: a refusal is said on the screen, and once made the screen says
 //   how many, the sum and for whom, and the next step (振り込んだら［返金済みにする］). The claims chosen become those
 //   in the file, so 返金済みにする marks paid back what was transferred (not a claim left out of it).
-// - The footer stays low (it is sticky over the list, 記帳テスト H2): a hint only while it is needed, one line of what
-//   was made in place of the hints.
+// - The footer stays low (it is sticky over the list, 記帳テスト H2): the sum and 返金済みにする only. The day, the account
+//   and the bank's file are under the list, not in it (2026-12-28, 練習場の試し: with them it hid the second member on a
+//   laptop); while the account is still to be chosen, a button in the footer goes to it.
 // - Members whose claims are not in the file are named beside it with the reason (現金・未登録・コード未入力・あなたが
 //   代わりに登録した): they are left out of it, not refused all at once.
 // - A member without an account (or without its codes) has 返金先を代わりに登録 (会計の確定, refund-routes.ts); a member
 //   whose account the person asking saved is paid back by another member (not chosen here, the server refuses too).
 // - Above the list (2026-12-20, 記帳テスト B-3), one line of how many members' claims the person may mark paid back and
 //   who pays back the rest (payBackReach.ts): it was found out after pressing.
+
+/**
+ * Keeps the bar at the foot of what is seen. On a wide screen the list scrolls on its own and reaches below the window
+ * until the page has scrolled (headRoom.ts): stuck to the list's own foot, a low bar was not seen while choosing.
+ */
+function useBarInView(shown: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = ref.current;
+    const pane = bar?.closest<HTMLElement>('.pay-list');
+    if (!shown || !bar || !pane) return;
+    const place = () => {
+      // On a phone the page itself scrolls: the bar sticks to the window as it is. In a list that scrolls on its own,
+      // `bottom` is counted from inside the list's padding: without taking it off, rows showed below the bar.
+      const style = getComputedStyle(pane);
+      const own = style.overflowY !== 'visible';
+      bar.style.bottom = own ? `${Math.max(0, Math.round(pane.getBoundingClientRect().bottom - document.documentElement.clientHeight)) - Math.round(parseFloat(style.paddingBottom) || 0)}px` : '';
+    };
+    const sizes = new ResizeObserver(place);
+    sizes.observe(pane);
+    sizes.observe(document.body);
+    window.addEventListener('scroll', place, { passive: true });
+    window.addEventListener('resize', place);
+    place();
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener('scroll', place);
+      window.removeEventListener('resize', place);
+    };
+  }, [shown]);
+  return ref;
+}
 
 export interface PayBackData {
   approved: ClaimView[] | null;
@@ -99,6 +132,8 @@ export function ClaimPayBack({
   const [paidOn, setPaidOn] = useState(todayInJapan());
   const money = data.moneyAccounts ?? [];
   const [moneyId, setMoneyId] = useState('');
+  const moneyRef = useRef<HTMLSelectElement>(null);
+  const barRef = useBarInView(approved.length > 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<Made | null>(null);
@@ -252,10 +287,7 @@ export function ClaimPayBack({
           </section>
         );
       })}
-      <div className="pay-sum" aria-label="返金">
-        <p>
-          選んだ申請 {chosen.length} 件・合計 <strong className="pay-amount">{yen(total)}</strong>
-        </p>
+      <section className="books-payback-how" aria-label="返金した日と口座" data-testid="claims-pay-how">
         <div className="books-sum-fields">
           <label>
             返金した日
@@ -263,7 +295,7 @@ export function ClaimPayBack({
           </label>
           <label>
             返金した口座
-            <select value={moneyId} onChange={(e) => setMoneyId(e.target.value)} aria-describedby={moneyId ? undefined : 'claims-pay-money-hint'} data-testid="claims-pay-money">
+            <select ref={moneyRef} value={moneyId} onChange={(e) => setMoneyId(e.target.value)} aria-describedby={moneyId ? undefined : 'claims-pay-money-hint'} data-testid="claims-pay-money">
               <option value="">{money.length === 0 ? '口座の科目がありません' : '選んでください'}</option>
               {money.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -304,12 +336,30 @@ export function ClaimPayBack({
             総合振込のファイルを作成しました（{made.people.length} 人・{made.count} 件・{yen(made.totalYen)}：{peopleText(made.people)}）。{made.narrowed ? `選んだ申請を、ファイルに入れた ${made.count} 件だけにしました。` : ''}銀行で振り込んだら［返金済みにする］を押します{moneyTitle ? `（返金した口座は「${moneyTitle}」）` : '（返金した口座を選んでから）'}。
           </p>
         )}
+      </section>
+      <div className="pay-sum books-payback-sum" aria-label="返金" ref={barRef} data-testid="claims-pay-bar">
         {error && (
           <p className="status error" role="alert">
             {error}
           </p>
         )}
+        <p>
+          選んだ申請 {chosen.length} 件・合計 <strong className="pay-amount">{yen(total)}</strong>
+        </p>
         <div className="actions">
+          {chosen.length > 0 && !moneyId && money.length > 0 && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                moneyRef.current?.scrollIntoView?.({ block: 'center' });
+                moneyRef.current?.focus({ preventScroll: true });
+              }}
+              data-testid="claims-pay-to-money"
+            >
+              口座の欄へ
+            </button>
+          )}
           <button type="button" disabled={busy || chosen.length === 0 || !moneyId} onClick={() => void pay()} data-testid="claims-pay">
             {chosen.length === 0 ? '返金した申請を選んでください' : !moneyId ? '返金した口座を選んでください' : `${chosen.length} 件を返金済みにする`}
           </button>

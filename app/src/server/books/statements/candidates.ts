@@ -8,7 +8,7 @@ import { addDays, flowOn, txList, type LedgerStore } from '../ledger/index.js';
 import { depositLineRef } from '../ledger/payments-links.js';
 import { ledgerDeposits } from '../ledger-screens/deposit-routes.js';
 import { ruleSuggestions, StatementRulesStore, type StatementRuleRow } from './rules.js';
-import { claimCandidates, invoiceCandidates, itemCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
+import { canPickInvoice, claimCandidates, invoiceCandidates, itemCandidates, looseKey, settleSources, type SettleSources } from './settle-sources.js';
 import { lineStatuses } from './state.js';
 import type { StatementLineRow, StatementsStore } from './store.js';
 
@@ -27,7 +27,9 @@ import type { StatementLineRow, StatementsStore } from './store.js';
 //    does not have under that key — very likely this very line read by 入金確認 without the balance column: it is
 //    marked as in the books rather than registered again (the hole A-2a left, docs/books-statements.md §9).
 // 2. 証憑 (filebox): an open 証憑 of the same amount within a week (when 証憑 is on).
-// 3. 前例 (precedent): the 科目・相手先・部局 of the latest line of the same 摘要 and way registered from 口座.
+// 3. 前例 (precedent): the 科目・相手先・部局 of the latest line of the same 摘要 and way registered from 口座. When that
+//    latest one was a move (ATM の引き出し), there is no 科目 to offer: the form starts at 移動 with the same other account
+//    (draft.move, 2026-12-28: after one ATM line the next one started again at 支出, and was nearly registered so).
 // 4. ルール (rule): the rules of the settings (rules.ts, A-4b). Where a 前例 and a rule differ, the 前例 starts the form and
 //    the row's 登録 (the order of strength, 見直し_v1 §5.3 (a)); the rule is still offered as a candidate.
 // Read only: nothing here is written, and the screen sends the values the person chose (Q4: no registration by itself).
@@ -214,7 +216,7 @@ function plannedCandidates(ledger: LedgerStore, line: StatementLineRow, txView: 
     }));
 }
 
-export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, statements: StatementsStore, sources: CandidateSources, line: StatementLineRow): { candidates: StatementCandidate[]; draft: StatementDraft } {
+export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, statements: StatementsStore, sources: CandidateSources, line: StatementLineRow): { candidates: StatementCandidate[]; draft: StatementDraft; pickInvoice: boolean } {
   const titleOf = (id: string | null) => {
     const a = id ? ctx.store.account(id) : null;
     return a ? accountTitle(a) : '';
@@ -336,10 +338,19 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   const kind = line.direction === 'in' ? 'income' : 'expense';
   const earlier = statements.sameDescription(line.description, line.direction, line.id, LIMITS.precedentLines);
   const statuses = lineStatuses(ledger, statements, earlier);
+  let moved: StatementDraft['move'] = null;
   for (const e of earlier) {
     const status = statuses.get(e.id)!;
     if (!status.own || status.link?.txIds.length !== 1) continue;
     const t = ledger.tx(status.link.txIds[0]!);
+    if (t && !t.voided && t.kind === 'move') {
+      // A move: the account on its other side, while it is still one to move to or from.
+      const other = line.direction === 'in' ? t.accountId : t.toAccountId;
+      const account = other && other !== line.accountId ? ctx.store.account(other) : null;
+      if (!account || account.active !== 1 || account.money !== 1) continue;
+      moved = { otherAccountId: account.id, fromNumber: t.number, fromDate: t.date };
+      break;
+    }
     const category = t?.categoryId ? ctx.store.account(t.categoryId) : null;
     if (!t || t.voided || t.kind !== kind || !category || category.active !== 1) continue;
     out.push({ kind: 'precedent', source: 'precedent', categoryId: category.id, categoryName: accountTitle(category), counterparty: t.counterparty, department: t.department, fromNumber: t.number, fromDate: t.date });
@@ -352,7 +363,7 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
   // A line its 前例 or a rule already says what it is (a fee that comes back each month) keeps that: a set of claims
   // adding up to it is not offered, and a claim or an invoice found by its amount alone is offered but opened, not
   // pressed from the row (an invoice in the payer's name still is) (AI の案).
-  if (out.some((c) => c.kind === 'precedent' || c.kind === 'rule')) {
+  if (moved || out.some((c) => c.kind === 'precedent' || c.kind === 'rule')) {
     const kept = out
       .filter((c) => !(c.kind === 'claims' && c.claims.length > 1))
       .map((c) => (c.kind === 'claims' || (c.kind === 'invoice' && !c.reasons.includes('振込人の名前が一致')) ? { ...c, onePress: false } : c));
@@ -377,6 +388,8 @@ export function lineCandidates(ctx: BooksRouteContext, ledger: LedgerStore, stat
     memo: line.description,
     department: ruled ? ruled.department : '',
     fileboxId: box?.kind === 'filebox' ? box.fileboxId : null,
+    // A rule was written by a person for this 摘要: it starts the form, as before.
+    move: rule ? null : moved,
   };
-  return { candidates: out, draft };
+  return { candidates: out, draft, pickInvoice: canPickInvoice(sources.settle, line) };
 }

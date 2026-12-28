@@ -352,6 +352,17 @@ test.describe('on a computer', () => {
     await expect(money).toHaveValue('');
     await expect(pay).toHaveText('返金した口座を選んでください');
     await expect(pay).toBeDisabled();
+    // The bar kept in view is low (the sum, then the buttons; 2026-12-28: with the day, the account and the bank's file in it, it hid the
+    // second member); a button in it goes to the account under the list.
+    const bar = page.getByTestId('claims-pay-bar');
+    expect((await bar.boundingBox())!.height, 'the bar over the list').toBeLessThanOrEqual(100);
+    await expect(bar).toBeInViewport({ ratio: 0.99 });
+    // At the very foot of the window: no row shows below it.
+    await expect.poll(async () => { const b = (await bar.boundingBox())!; return page.viewportSize()!.height - b.y - b.height; }).toBeLessThanOrEqual(2);
+    await page.getByTestId('claims-pay-to-money').click();
+    await expect(money).toBeFocused();
+    await expect(money).toBeInViewport();
+    expect((await money.boundingBox())!.y + (await money.boundingBox())!.height, 'the account above the bar').toBeLessThanOrEqual((await bar.boundingBox())!.y);
     await expect(page.getByTestId('claims-transfer-file')).toHaveText(`総合振込のファイルを作成（1 人・${shown}）`);
     const download = page.waitForEvent('download');
     await page.getByTestId('claims-transfer-file').click();
@@ -360,6 +371,7 @@ test.describe('on a computer', () => {
     await expect(made).toHaveText(`総合振込のファイルを作成しました（1 人・1 件・${shown}：委員Dさん ${shown}）。銀行で振り込んだら［返金済みにする］を押します（返金した口座は「普通預金」）。`);
     await expect(money.locator('option:checked')).toContainText('普通預金');
     await expect(pay).toHaveText('1 件を返金済みにする');
+    await expect(page.getByTestId('claims-pay-to-money')).toHaveCount(0);
     await pay.click();
     await expect(page.getByTestId('claims-notice')).toContainText(`1 件（${shown}）を返金済みにして、帳簿に登録しました。`);
   });

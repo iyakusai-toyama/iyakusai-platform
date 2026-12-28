@@ -228,8 +228,16 @@ test('今月の締め: shown while switched on, the month closed in order, the s
     await expect(page.getByTestId('books-close-submit')).toHaveCount(0);
     await expect(page.getByTestId('books-close')).toContainText('締めるのは「会計の確定」の権限がある人です。');
     await expect(page.getByTestId('books-close-reopen')).toHaveCount(0);
-    await page.getByTestId('books-close-sheet-open').click();
-    await expect(page.getByTestId('books-close-sheet')).toBeVisible();
+    // The 1 枚 of the latest month closed is open already, above the checks of the next close (2026-12-28).
+    await expect(page.getByTestId('books-close-sheet-open')).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(page.getByTestId('books-close-sheet-meta')).toContainText(`締めの日 ${t.to}`);
+    expect((await sheet.boundingBox())!.y, 'the sheet above the checks').toBeLessThan((await page.getByTestId('books-close-list').boundingBox())!.y);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.getByTestId('books-close-sheet-meta')).toBeInViewport();
+    await page.screenshot({ path: `${SHOTS}/pc-report.png` });
+    await page.getByTestId('books-close-to-progress').click();
+    await expect(page.getByTestId('books-close-list')).toBeInViewport();
 
     // 会計の確定 in 閲覧 › 月次の報告: the same, read only (its buttons are on 月次締め).
     await openTodo(page, 'u-editor-c');

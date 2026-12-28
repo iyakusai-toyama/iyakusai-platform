@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID } from '../../../shared/books.js';
+import { ACCOUNT_ID, accountTitle } from '../../../shared/books.js';
 import type { StatementReconcileResponse } from '../../../shared/books-statements.js';
 import { DomainError } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
@@ -26,10 +26,14 @@ export function registerStatementReconcileRoutes(app: FastifyInstance, ctx: Book
     const q = ctx.deps.parse(query, request.query);
     const account = ctx.store.account(q.accountId);
     if (!account || account.money !== 1) throw new DomainError('validation', '口座には「口座（現金・預金）」の印がある科目を選んでください。', { field: 'accountId' });
+    const titleOf = (id: string | null) => {
+      const a = id ? ctx.store.account(id) : null;
+      return a ? accountTitle(a) : '';
+    };
     return ctx.checked(() => {
       const lines = statements.linesOf(account.id);
       const statuses = lineStatuses(ledger, statements, lines);
-      return { accountId: account.id, ...reconcileAccount({ ledger, accountId: account.id, lines, statuses, start: bookStarts(ledger)(account.id) }) };
+      return { accountId: account.id, ...reconcileAccount({ ledger, accountId: account.id, lines, statuses, start: bookStarts(ledger)(account.id) }, (t) => (t.kind === 'move' ? `${titleOf(t.accountId)} → ${titleOf(t.toAccountId)}` : titleOf(t.categoryId))) };
     });
   });
 }

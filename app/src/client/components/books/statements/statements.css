@@ -30,6 +30,8 @@
 .stmt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .stmt-bulk button { min-height: 44px; }
 
+/* Opened from the foot of the line before it, the pane comes in under the tabs kept at the top (StatementsPanel). */
+.stmt .pay-detail { scroll-margin-top: calc(var(--tabs-h, 53px) + 8px); }
 .stmt-pane .pane-title { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
 .stmt-pane .pane-title h3 { margin: 0; font-size: 17px; }
 .stmt-pane-block { margin: 12px 0; display: grid; gap: 8px; }
@@ -175,6 +177,16 @@
 .stmt-rec-line button { min-height: 32px; padding-top: 2px; padding-bottom: 2px; }
 .stmt-rec-more { display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 14px; }
 .stmt-rec-more p { margin: 0; overflow-wrap: anywhere; }
+/* 明細と結び付いていない帳簿の取引 (2026-12-28): one a line, the number opens it; the words go under it on a phone. */
+.stmt-rec-txlist { list-style: none; margin: 0; padding: 0; max-height: 26rem; overflow: auto; border-top: 1px solid var(--line-soft); }
+.stmt-rec-txlist > li { display: grid; grid-template-columns: max-content max-content 9em minmax(0, 1fr); gap: 2px 16px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.stmt-rec-txdate { font-variant-numeric: tabular-nums; }
+.stmt-rec-txlist .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stmt-rec-txwhat { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .stmt-rec-txlist > li { grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 2px 10px; align-items: center; }
+  .stmt-rec-txwhat { grid-column: 1 / -1; }
+}
 @media (pointer: coarse) {
   .stmt-row-act button, .stmt-pane-close { min-height: 44px; }
 }

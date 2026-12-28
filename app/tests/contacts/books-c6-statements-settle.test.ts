@@ -260,6 +260,24 @@ describe('立替の返金への照合 (A-2b)', () => {
   });
 });
 
+describe('an invoice chosen by hand (pickInvoice, 2026-12-28)', () => {
+  it('says so for money in smaller than an invoice still owing, not for money out or more than any owes', async () => {
+    const d = await demoApp();
+    const open = d.demo.payments.openInvoices();
+    const most = Math.max(...open.map((i) => i.amount_yen - i.paid_yen));
+    const [short, out, more] = (await d.importInto(
+      statementFrom(moneyBalance(d.ledger, d.bank, '2026-10-09'), [
+        ['2026/10/10', 'ﾌﾘｺﾐ ﾄﾞｺｶﾉﾋﾄ', most - 440],
+        ['2026/10/11', 'ﾌﾘｺﾐ ﾄﾞｺｶﾉﾋﾄ', -440],
+        ['2026/10/12', 'ﾌﾘｺﾐ ﾄﾞｺｶﾉﾋﾄ', most + 1],
+      ]),
+    )) as [StatementLineRow, StatementLineRow, StatementLineRow];
+    expect((await d.candidatesOf(short)).pickInvoice).toBe(true);
+    expect((await d.candidatesOf(out)).pickInvoice).toBe(false);
+    expect((await d.candidatesOf(more)).pickInvoice).toBe(false);
+  });
+});
+
 describe('注意 and まとめて照合 (A-2b)', () => {
   it('warns of 入金から記帳’s 収入 of the same bank line under another key; marked, 残高照合’s first stage is gone', async () => {
     const d = await demoApp();

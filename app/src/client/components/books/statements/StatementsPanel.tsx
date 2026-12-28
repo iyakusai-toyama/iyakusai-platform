@@ -37,7 +37,7 @@ import {
 import { countsByState, inLinesView, lastImportOf, monthsOfLines, type LinesView } from './linesView';
 import { StatementLinePane, type PaneOutcome } from './StatementLinePane';
 import { StatementsImport } from './StatementsImport';
-import { notInBooksWords } from './reconcileWords';
+import { notInBooksWords, txsWaiting } from './reconcileWords';
 import { reconcileDayText, StatementsReconcile } from './StatementsReconcile';
 import './statements.css';
 
@@ -77,6 +77,8 @@ export function StatementsPanel({
   closedThrough,
   onChanged,
   onCashbook,
+  onTx,
+  askParts = 0,
   cashAccountId = null,
 }: {
   account: StatementAccountView;
@@ -90,6 +92,10 @@ export function StatementsPanel({
   onChanged: () => void;
   /** Opens レポート › 出納帳 of this account at a day (残高照合). */
   onCashbook?: (day: string) => void;
+  /** Opens a transaction in 帳簿 (残高照合's 明細と結び付いていない帳簿の取引). */
+  onTx?: (txId: string) => void;
+  /** Grows with each press on the parts of the difference on the bar above (StatementsReconcile's `ask`). */
+  askParts?: number;
 }) {
   const [tab, setTab] = useState<Tab>('open');
   const [pane, setPane] = useState<Pane>({ kind: 'none' });
@@ -132,8 +138,15 @@ export function StatementsPanel({
   );
   const loader = useLoader(load);
   const data = loader.data;
+  /**
+   * What was read before the line just registered, while it is read again: the next line waits for its own candidates
+   * (its 前例 is very often the line just registered, 2026-12-28), a moment, and opens with the old ones if that fails.
+   */
+  const [stale, setStale] = useState<typeof data>(null);
+  const rereading = stale !== null && stale === data && loader.loading;
   const byLine = useMemo(() => new Map((data?.cands.lines ?? []).map((c) => [c.lineId, c])), [data]);
   const lines = useMemo(() => data?.lines.lines ?? [], [data]);
+  const waiting = useMemo(() => txsWaiting(byLine), [byLine]);
   const isClosed = (l: StatementLineView) => closedThrough !== null && l.date <= closedThrough;
   // N2: the 未処理 lines up to 残高照合's last day whose money the books lack.
   const missing = useMemo(() => {
@@ -160,10 +173,15 @@ export function StatementsPanel({
   const compact = pane.kind !== 'none';
 
   // Another account starts again at its 未処理 lines: 口座 keys the panel by the account.
-  // A line opened from the list: its pane comes into view (on a phone it replaces the list).
+  // A line opened from the list: its pane comes into view (on a phone it replaces the list). When its top is above what is
+  // seen — the next line opened by registering one, from the foot of its form — it is brought to its top (2026-12-28: the
+  // screen stayed at the foot, where neither the line nor its 区分 is seen, and the next one was nearly registered as it was).
   useEffect(() => {
-    if (pane.kind !== 'none') detailRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [pane]);
+    const el = detailRef.current;
+    if (pane.kind === 'none' || !el) return;
+    const tabs = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tabs-h')) || 0;
+    el.scrollIntoView?.({ block: el.getBoundingClientRect().top < tabs ? 'start' : 'nearest' });
+  }, [pane, rereading]);
 
   const reload = () => {
     setRefresh((n) => n + 1);
@@ -180,6 +198,7 @@ export function StatementsPanel({
     if (o.next && fromId) {
       const next = nextOpenLine(shown, fromId, (l) => l.state === 'open' && !l.conflict && !isClosed(l) && l.id !== fromId);
       setPane(next ? { kind: 'line', id: next.id } : { kind: 'none' });
+      setStale(data);
     }
     reload();
   };
@@ -326,6 +345,9 @@ export function StatementsPanel({
             if (pane.kind === 'line') setPane({ kind: 'none' });
           }}
           notInBooks={missing}
+          waiting={waiting}
+          onTx={onTx}
+          ask={askParts}
           showingNotInBooks={onlyMissing}
           onShowNotInBooks={() => {
             if (onlyMissing) {
@@ -601,7 +623,11 @@ export function StatementsPanel({
                                 <span className="stmt-cand-text" data-testid="stmt-row-register-what">{`登録：${registerText(action.c, titleOf, action.filebox)}`}</span>
                               </>
                             )}
-                            {l.state === 'open' && !l.conflict && !isClosed(l) && !top && <span className="hint">結び付ける候補なし（開いて登録）</span>}
+                            {l.state === 'open' && !l.conflict && !isClosed(l) && !top && (
+                              <span className="hint" data-testid="stmt-row-none">
+                                {c?.draft.move ? '前回の同じ摘要は口座の「移動」（開いて登録）' : c?.pickInvoice ? '同じ金額の候補なし（開くと、請求を選ぶか新しく登録できます）' : '結び付ける候補なし（開いて登録）'}
+                              </span>
+                            )}
                             {l.state !== 'open' && <span className={`pay-badge ${l.state === 'booked' ? 'paid' : ''}`}>{STATEMENT_LINE_STATE_LABELS[l.state]}</span>}
                             {l.state === 'booked' && l.booked && <span className="stmt-cand-text">{l.booked.txs.length > 0 ? l.booked.txs.map((t) => t.number).join('・') : l.booked.note}</span>}
                             {l.state === 'excluded' && l.excluded?.note && <span className="stmt-cand-text">{l.excluded.note}</span>}
@@ -616,7 +642,7 @@ export function StatementsPanel({
                             )}
                             {l.state === 'open' && !action && (
                               <button type="button" className="secondary" onClick={() => setPane({ kind: 'line', id: l.id })} data-testid="stmt-row-open">
-                                {rowNeedsConfirm(c) ? '開いて結び付ける' : top?.kind === 'notice' ? '開いて確かめる' : '開いて登録'}
+                                {rowNeedsConfirm(c) ? '開いて結び付ける' : top?.kind === 'notice' || (!top && c?.pickInvoice && !c.draft.move) ? '開いて確かめる' : '開いて登録'}
                               </button>
                             )}
                             {l.state === 'open' && (
@@ -667,7 +693,12 @@ export function StatementsPanel({
                 }}
               />
             )}
-            {pane.kind === 'line' && opened && (
+            {pane.kind === 'line' && rereading && (
+              <p className="hint" role="status">
+                次の行を読み込んでいます…
+              </p>
+            )}
+            {pane.kind === 'line' && opened && !rereading && (
               <StatementLinePane
                 key={`${opened.id}:${opened.version}`}
                 line={opened}
@@ -682,7 +713,7 @@ export function StatementsPanel({
                 onClose={closePane}
               />
             )}
-            {pane.kind === 'line' && !opened && data && <p className="hint">この行は一覧にありません（取り込みが取り消されたなど）。</p>}
+            {pane.kind === 'line' && !opened && data && !rereading && <p className="hint">この行は一覧にありません（取り込みが取り消されたなど）。</p>}
           </div>
         )}
       </div>

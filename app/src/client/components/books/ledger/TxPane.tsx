@@ -396,7 +396,7 @@ export function TxPane({
         </section>
       )}
       {/* Its receipts (2026-12-05), as on a journal: added and taken off here by 会計の確定 while it stands. */}
-      <Receipts receipts={data.receipts} uploadUrl={`/api/books/ledger/tx/${encodeURIComponent(t.id)}/receipts`} canChange={canEdit && !t.voided} onChanged={() => { loader.retry(); onChanged(''); }} />
+      <Receipts title="領収書・請求書" receipts={data.receipts} uploadUrl={`/api/books/ledger/tx/${encodeURIComponent(t.id)}/receipts`} canChange={canEdit && !t.voided} onChanged={() => { loader.retry(); onChanged(''); }} />
       <Revisions items={data.revisions} />
     </div>
   );

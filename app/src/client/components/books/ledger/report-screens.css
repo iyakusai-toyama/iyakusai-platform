@@ -28,6 +28,9 @@
 .ledger-rep-bad { color: var(--red); font-weight: 700; }
 .ledger-rep-sub { display: block; color: var(--muted); font-size: 14px; }
 .ledger-rep .books-table td .ledger-rep-sub { font-size: 14px; }
+/* 出納帳's number, pressed to open the transaction: as high as the line of words it stands on (44px on a touch screen). */
+.ledger-rep .cb-open { display: block; min-height: 24px; font-size: 14px; white-space: nowrap; }
+@media (pointer: coarse) { .ledger-rep .cb-open { min-height: 44px; } }
 .ledger-rep .ledger-rep-indent { padding-left: 20px; }
 .ledger-rep .ledger-rep-indent-2 { padding-left: 36px; color: var(--muted); }
 .ledger-rep .books-table tr.ledger-rep-group th { padding-top: 12px; font-weight: 700; }

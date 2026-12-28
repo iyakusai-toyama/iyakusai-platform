@@ -7,6 +7,7 @@ import {
   FILEBOX_STATE_LABELS,
   FILEBOX_STATES,
   pagesLabel,
+  type FileboxCandidates,
   type FileboxFields,
   type FileboxFilter,
   type FileboxItemView,
@@ -819,6 +820,7 @@ function FileboxDetail({
               )}
               {shown === 'attach' ? (
                 <AttachPane
+                  key={item.id}
                   item={item}
                   busy={busy}
                   onAttach={attach}
@@ -878,6 +880,9 @@ function FileboxDetail({
  * 記帳して添付, 立替として登録 or 既存の仕訳（取引）・立替に添付. 立替として登録 (2026-12-19): a receipt handed over by a member
  * who spent for the committee, recorded as their claim (claims/ClaimOnBehalfForm.tsx); a claim filed without its
  * receipt is among the candidates of 既存に添付.
+ * Which one is shown first (2026-12-28, 練習場の試し): a file whose amount a record without a receipt has already (the
+ * bank's line registered before the receipt came) starts at 既存に添付, else at 記帳して添付 as before; a record of the
+ * same amount is said on the other two as well. 記帳して添付 first made the same spending twice. Every way stays open.
  */
 function AttachPane({
   item,
@@ -895,8 +900,16 @@ function AttachPane({
   ledger: boolean;
   onRecorded: (claim: ClaimView, problem: string | null) => void;
 }) {
-  const [how, setHow] = useState<'new' | 'claim' | 'existing'>('new');
+  const [chosen, setHow] = useState<'new' | 'claim' | 'existing' | null>(null);
   const thing = ledger ? '取引' : '仕訳';
+  const base = `/api/books/filebox/${encodeURIComponent(item.id)}/candidates`;
+  const hasAmount = item.amountYen !== null;
+  const load = useCallback((signal: AbortSignal) => (hasAmount ? api<FileboxCandidates>('GET', base, undefined, signal) : Promise.resolve(null)), [base, hasAmount]);
+  const found = useLoader(load);
+  const same = found.data?.basis === 'amount' ? found.data.candidates : [];
+  const bare = same.filter((c) => c.receipts === 0);
+  const how = chosen ?? (found.loading ? null : bare.length > 0 ? 'existing' : 'new');
+  const named = (list: typeof same) => `${list.slice(0, 3).map((c) => `${c.number}（${c.date}）`).join('・')}${list.length > 3 ? `・ほか ${list.length - 3} 件` : ''}`;
   return (
     <div className="filebox-attach" data-testid="filebox-attach">
       <div className="filebox-segment" role="group" aria-label="付け方">
@@ -910,12 +923,26 @@ function AttachPane({
           既存の{thing}・立替に添付
         </button>
       </div>
-      {how === 'new' ? (
+      {how === 'existing' && chosen === null && (
+        <p className="status info" role="status" data-testid="filebox-same">
+          {`同じ金額で、まだ領収書の付いていない記録が帳簿にあります：${named(bare)}。この証憑のものなら、下の［添付］で付けます。別の買い物なら「記帳して添付」を選びます。`}
+        </p>
+      )}
+      {(how === 'new' || how === 'claim') && same.length > 0 && (
+        <p className="status warning" role="status" data-testid="filebox-same">
+          {`同じ金額の記録が帳簿にあります：${named(bare.length > 0 ? bare : same)}${bare.length > 0 ? '' : '（領収書は付いています）'}。同じ買い物なら、二重になるので登録しません${bare.length > 0 ? `（「既存の${thing}・立替に添付」で付けます）` : ''}。`}
+        </p>
+      )}
+      {how === null ? (
+        <p className="hint" role="status">
+          帳簿に同じ金額の記録がないか調べています…
+        </p>
+      ) : how === 'new' ? (
         <NewEntryFromFiles items={[item]} ledger={ledger} onSaved={onMade} />
       ) : how === 'claim' ? (
         <ClaimOnBehalfForm files={[item]} withFilebox={false} onSaved={onRecorded} />
       ) : (
-        <Candidates base={`/api/books/filebox/${encodeURIComponent(item.id)}/candidates`} amountYen={item.amountYen} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
+        <Candidates base={base} amountYen={item.amountYen} busy={busy} onAttach={onAttach} thing={`${thing}・立替精算`} />
       )}
     </div>
   );

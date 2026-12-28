@@ -150,6 +150,7 @@ export function TxForm({
   copiedFrom,
   heading,
   submitLabel,
+  kindNote,
   withReceipts = true,
   filebox = false,
   attachFiles,
@@ -175,7 +176,10 @@ export function TxForm({
   /** The number of the transaction copied (複製): said at the head of the form. */
   copiedFrom?: string;
   heading?: string;
-  submitLabel?: string;
+  /** The button's words; from the 区分 chosen when it is a function (a statement line's: 「移動」で登録). */
+  submitLabel?: string | ((kind: TxKind) => string);
+  /** Why the form starts at the 区分 it does, under the choices (a statement line whose 摘要 was a move before). */
+  kindNote?: string;
   /** The receipts' photos chosen in the form (帳簿's 記帳する); not in 証憑's own 記帳して添付. */
   withReceipts?: boolean;
   /** 証憑から選ぶ (2026-12-05): the part 証憑 is on and this person attaches (会計の確定). */
@@ -184,7 +188,8 @@ export function TxForm({
   attachFiles?: { id: string; expectedVersion: number }[];
   /**
    * 明細の行から登録 (口座, 2026-12-12 A-3): the day, the amount and this account are the line's and stay; the kind is
-   * the line's way (収入 for money in, 支出 for money out) or a move to or from another account.
+   * the line's way (収入 for money in, 支出 for money out) or a move to or from another account (`initial.kind` 'move'
+   * starts it there).
    */
   line?: StatementLineFixed;
   /** Sends the form instead of 帳簿's 記帳 (口座 registers the line): answers the saved transaction. */
@@ -201,7 +206,7 @@ export function TxForm({
 }) {
   const [left] = useState(() => heldValues<TxHeld>(hold?.key));
   const lineKind: TxKind | null = line ? (line.direction === 'in' ? 'income' : 'expense') : null;
-  const [kind, setKind] = useState<TxKind>(left?.kind ?? editing?.kind ?? lineKind ?? initial?.kind ?? 'expense');
+  const [kind, setKind] = useState<TxKind>(left?.kind ?? editing?.kind ?? (initial?.kind === 'move' ? 'move' : null) ?? lineKind ?? initial?.kind ?? 'expense');
   const [date, setDate] = useState(left?.date ?? editing?.date ?? line?.date ?? initial?.date ?? todayInJapan());
   const [ownAccrual, setOwnAccrual] = useState(left?.ownAccrual ?? (editing ? editing.accrualDate !== editing.date : false));
   const [accrualDate, setAccrualDate] = useState(left?.accrualDate ?? editing?.accrualDate ?? '');
@@ -426,7 +431,7 @@ export function TxForm({
         return;
       }
       if (!accrualDate || accrualDate >= date) {
-        setError({ message: '費用が立った日（請求日・納品日など）を、払う予定の日より前の日付で入力してください。', field: 'accrualDate' });
+        setError({ message: '費用が立った日（品物が届いた日・利用した日。分からなければ請求書の日付）を、払う予定の日より前の日付で入力してください。', field: 'accrualDate' });
         return;
       }
     } else if (flows && ownAccrual && !heldChosen && !accrualDate) {
@@ -547,7 +552,7 @@ export function TxForm({
   // The fields shown for this kind; an error of another field is shown above the buttons.
   const shownErrorFields = ['kind', 'date', 'amountYen', 'counterparty', 'memo', 'department', ...(flows ? ['accrualDate', 'accountId', 'categoryId'] : kind === 'move' ? ['accountId', 'toAccountId'] : ['categoryId', 'toCategoryId']), ...(editing ? ['reason'] : [])];
   const kindHint = KINDS.find((k) => k.key === kind)?.hint ?? '';
-  const submitWord = editing ? '変更を保存' : (submitLabel ?? '記帳する');
+  const submitWord = editing ? '変更を保存' : ((typeof submitLabel === 'function' ? submitLabel(kind) : submitLabel) ?? '記帳する');
 
   return (
     <form
@@ -602,6 +607,11 @@ export function TxForm({
         <p className="hint" id={`${ids}-kind-hint`} data-testid="tx-kind-hint">
           {kindHint}
         </p>
+        {kindNote && (
+          <p className="hint" data-testid="tx-kind-note">
+            {kindNote}
+          </p>
+        )}
       </fieldset>
       {fieldError('kind')}
       {laterAsked && (
@@ -624,7 +634,7 @@ export function TxForm({
           </p>
           {!later && (fromInvoice || picked?.kind === 'invoice') && (
             <p className="hint" data-testid="tx-invoice-later">
-              証憑は請求書です。まだ払っていないなら「まだ払っていない」を選びます（請求書の日付が、費用が立った日に入ります）。
+              証憑は請求書です。まだ払っていないなら「まだ払っていない」を選びます（請求書の日付が、費用が立った日に入ります。品物が届いた日が違うときは、その日に直します）。
             </p>
           )}
         </fieldset>
@@ -671,9 +681,9 @@ export function TxForm({
       {isLater && (
         <>
           <label>
-            費用が立った日（請求日・納品日など）
+            費用が立った日（品物が届いた日・利用した日）
             <input type="date" value={accrualDate} onChange={(e) => setAccrualDate(e.target.value)} aria-invalid={error?.field === 'accrualDate'} data-testid="tx-accrual" />
-            <span className="hint">年度と番号はこの日で決まります。</span>
+            <span className="hint">分からなければ、請求書の日付を入力します。年度と番号はこの日で決まります。</span>
           </label>
           {fieldError('accrualDate')}
         </>
