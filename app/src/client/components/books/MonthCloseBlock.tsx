@@ -3,6 +3,7 @@ import type { BooksMe } from '../../../shared/books';
 import { CLOSE_STATE_LABELS, monthLabel, monthOf, monthRange, type CloseCheck, type CloseCheckState, type MonthCloseView } from '../../../shared/books-month-close';
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import type { BooksSection, BooksSectionDef } from './BooksView';
 import { failureOf, type Failure } from './common';
@@ -324,7 +325,7 @@ export function MonthCloseBlock({
                   {me.canEdit && v.canEdit && v.last && !reopening && (
                     <button
                       type="button"
-                      className="secondary"
+                      className="secondary major"
                       onClick={() => {
                         setNotice(null);
                         setClosedNow(null);
@@ -347,11 +348,15 @@ export function MonthCloseBlock({
                   }}
                   data-testid="books-close-reopen-form"
                 >
+                  <ImpactNote
+                    affects={`${v.last.rangeLabel}の取引・未収・未払と期首（「会計の確定」の権限がある人が、作成・修正・取り消しできるようになります）`}
+                    undo="修正したあとで、もう一度ここで締めます。"
+                  />
                   <label>
                     解除する理由（必須）
                     <input type="text" autoComplete="off" value={reason} maxLength={150} onChange={(e) => setReason(e.target.value)} placeholder="例：11月の領収書の入れ忘れを登録するため" data-testid="books-close-reopen-reason" />
                     <span className="hint" data-testid="books-close-reopen-hint">
-                      {`${v.last.reopensTo === null ? '解除すると、締めていない状態に戻ります' : `解除すると、締めの日は ${v.last.reopensTo} に戻ります`}${v.last.rangeLabel !== v.last.label ? `（${v.last.rangeLabel}をまとめて締めたので、まとめて外れます）` : ''}。修正したら、もう一度ここで締めます。`}
+                      {`${v.last.reopensTo === null ? '解除すると、締めていない状態に戻ります' : `解除すると、締めの日は ${v.last.reopensTo} に戻ります`}${v.last.rangeLabel !== v.last.label ? `（${v.last.rangeLabel}をまとめて締めたので、まとめて外れます）` : ''}。`}
                     </span>
                   </label>
                   <div className="actions">

@@ -16,6 +16,7 @@ import {
 } from '../../shared/feature-settings';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { ImpactNote } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 import './feature-settings.css';
 
@@ -247,12 +248,16 @@ function LineGroupsPart({ data, line, disabled, busy, error, done, save }: PartP
       {!g.file ? (
         <p className="hint">設定ファイルで停止しているため、画面からは変更できません。</p>
       ) : (
-        <p className="hint">停止すると、公式LINE が入っているグループ・トークルームへは、アプリと Discord のどちらからも送信できなくなります（1 対 1 のトークはそのまま送信できます）。</p>
+        <ImpactNote
+          quiet
+          affects="停止すると、公式LINE が入っているすべてのグループ・トークルームへ、アプリと Discord のどちらからも送信できなくなります（1 対 1 のトークはそのまま送信できます）。"
+          undo="この画面の［停止を解除］で、いつでも送信できる状態に戻せます。"
+        />
       )}
       {data.canEdit && g.file && (
         <div className="feature-row">
           {g.allowed ? (
-            <button type="button" disabled={disabled} onClick={() => void save('groups', 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: data.version }, 'グループ・トークルームへの送信を停止しました。')}>
+            <button type="button" className="secondary major" disabled={disabled} onClick={() => void save('groups', 'PUT', '/api/feature-settings/line-groups', { stopped: true, expectedVersion: data.version }, 'グループ・トークルームへの送信を停止しました。')}>
               {busy ? '保存中…' : 'グループへの送信を停止'}
             </button>
           ) : (
@@ -334,11 +339,11 @@ function MinutesPart({ data, minutes, disabled, busy, error, done, setError, sav
       {problem && <p className="field-failed">{problem}</p>}
       {confirm && (
         <div className="feature-confirm" role="group" aria-label="録音を残す日数の変更の確認" data-testid="feature-minutes-confirm">
-          <p>
-            {confirm.deleted > 0
-              ? `確定から ${confirm.days} 日を過ぎた録音 ${confirm.deleted} 件が、1 時間以内に削除されます。削除した録音は元に戻せません。`
-              : `今ある録音で、すぐに削除されるものはありません。これからは確定から ${confirm.days} 日で削除します。`}
-          </p>
+          {confirm.deleted > 0 ? (
+            <ImpactNote affects={`確定から ${confirm.days} 日を過ぎた録音 ${confirm.deleted} 件（1 時間以内に削除されます）`} undo="削除した録音は元に戻せません。文字起こしと議事録は残ります。" />
+          ) : (
+            <p>{`今ある録音で、すぐに削除されるものはありません。これからは確定から ${confirm.days} 日で削除します。`}</p>
+          )}
           <div className="feature-row">
             <button type="button" className={confirm.deleted > 0 ? 'danger' : undefined} disabled={disabled} onClick={() => void store(confirm.days)}>
               {busy ? '保存中…' : '変更する'}
@@ -418,9 +423,11 @@ function SendersPart({ data, disabled, busy, error, done, setError, save }: Part
       )}
       {confirm && (
         <div className="feature-confirm" role="group" aria-label="送信元の追加の確認" data-testid="feature-senders-confirm">
-          <p>
-            「{confirm.domain}」から届いたメールを、権限管理者だけに表示します。今あるメールのうち {confirm.messages} 通も、ほかの委員には件名・本文・添付が表示されなくなります。この画面からは削除できません。
-          </p>
+          <p>「{confirm.domain}」から届いたメールを、権限管理者だけに表示します。</p>
+          <ImpactNote
+            affects={`権限管理者でない委員全員（${confirm.messages > 0 ? `今あるメール ${confirm.messages} 通も含めて、` : ''}件名・本文・添付が表示されなくなります）`}
+            undo="この画面からは削除できません。サーバーの設定ファイルの変更が必要です。"
+          />
           <div className="feature-row">
             <button type="button" disabled={disabled} onClick={() => void add(confirm.domain)}>
               {busy ? '保存中…' : '追加する'}

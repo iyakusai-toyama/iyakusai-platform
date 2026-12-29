@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { VAULT_AWAY_MINUTES, type VaultSettingsResponse } from '../../../shared/vault';
 import { vaultApi } from './vaultApi';
@@ -66,17 +67,19 @@ export function VaultSettings({ onChanged, onFail }: { onChanged: (required: boo
                 </p>
               )
             ) : confirm ? (
-              <span className="confirm">
-                ログインのパスワードだけで開けるようになります。
-                <button type="button" className="danger" disabled={busy} onClick={() => void change(false)} data-testid="vault-settings-off-go">
-                  {busy ? '変更中…' : '必須をやめる'}
-                </button>
-                <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm(false)}>
-                  キャンセル
-                </button>
-              </span>
+              <div role="group" aria-label="2段階認証の必須をやめる確認">
+                <ImpactNote affects={`パスワード帳を使える ${data.openers} 人（ログインのパスワードだけで開けるようになります）`} undo="［2段階認証を必須にする］で、いつでも必須に戻せます。" />
+                <div className="admin-actions">
+                  <button type="button" className="danger" disabled={busy} onClick={() => void change(false)} data-testid="vault-settings-off-go">
+                    {busy ? '変更中…' : '必須をやめる'}
+                  </button>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm(false)}>
+                    キャンセル
+                  </button>
+                </div>
+              </div>
             ) : (
-              <button type="button" className="secondary" onClick={() => setConfirm(true)} data-testid="vault-settings-off">
+              <button type="button" className="secondary major" onClick={() => setConfirm(true)} data-testid="vault-settings-off">
                 必須をやめる
               </button>
             )}

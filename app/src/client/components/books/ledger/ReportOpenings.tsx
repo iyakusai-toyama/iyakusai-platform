@@ -3,6 +3,7 @@ import { fiscalRange, type BooksMe } from '../../../../shared/books';
 import type { LedgerChangeView, LedgerOpenings, OpeningView } from '../../../../shared/books-ledger-reports';
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
+import { ImpactNote } from '../../ImpactNote';
 import { LoadStatus } from '../../LoadStatus';
 import { failureOf } from '../common';
 import { money } from './ReportParts';
@@ -305,12 +306,13 @@ function ClosingForm({ current, suggested, onCancel, onSaved, onConflict }: { cu
           )}
         </div>
       )}
+      {current && <ImpactNote quiet affects={`締めを解除すると、${current} までの取引・未収・未払と期首を、「会計の確定」の権限がある人が変えられるようになります。`} undo="もう一度、締めの日を入れて締めます。" />}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="ledger-rep-closed-save">
           {busy ? '保存中…' : `${through} まで締める`}
         </button>
         {current && (
-          <button type="button" className="secondary" disabled={busy} onClick={() => void send(null)} data-testid="ledger-rep-closed-open">
+          <button type="button" className="secondary major" disabled={busy} onClick={() => void send(null)} data-testid="ledger-rep-closed-open">
             締めを解除
           </button>
         )}

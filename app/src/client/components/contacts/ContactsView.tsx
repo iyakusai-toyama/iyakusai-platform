@@ -22,6 +22,7 @@ import {
 import { isMailAddress } from '../../../shared/mailbox';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { OrganizationsPanel } from '../organizations/OrganizationsPanel';
 
@@ -553,14 +554,15 @@ function ContactDetail({
           編集する
         </button>
         {canAdminister && !confirmDelete && (
-          <button type="button" className="secondary" onClick={() => setConfirmDelete(true)} data-testid="contact-delete">
+          <button type="button" className="secondary major" onClick={() => setConfirmDelete(true)} data-testid="contact-delete">
             削除…
           </button>
         )}
       </div>
       {confirmDelete && (
         <div className="contact-delete-confirm" role="group" aria-label="削除の確認">
-          <p>「{contactTitle(c)}」を連絡先から削除します。削除した内容は記録に残り、権限管理者が記録から戻せます。</p>
+          <p>「{contactTitle(c)}」を連絡先から削除します。</p>
+          <ImpactNote affects="連絡先を使う全員（一覧・検索・宛先の候補に出なくなります）" undo="画面からは元に戻せません。必要になったら、もう一度登録します。" />
           <div className="actions">
             <button type="button" className="danger" disabled={busy} onClick={() => void remove()} data-testid="contact-delete-confirm">
               削除する

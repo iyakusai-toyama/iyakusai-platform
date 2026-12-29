@@ -3,6 +3,7 @@ import type { BankCheckResponse, BankConnectionState, BankStartResponse, BankSta
 import { api, fmtDate, toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
 import { Facts } from '../books/common';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { BankConnectionTest } from './BankConnectionTest';
 import { takeBankReturnResult } from './return-flow';
@@ -196,10 +197,14 @@ export function BankPanel({ onAvailable }: { onAvailable?: (available: boolean) 
           {!demo && <p className="hint">サーバーを復元したときは、再接続してください。</p>}
           {s.canConnect && connected && (
             <div className="bank-disconnect">
-              <button type="button" className="secondary" disabled={busy !== null} onClick={() => void disconnect()}>
+              <ImpactNote
+                quiet
+                affects="銀行から明細・入金を取り込む全員（切ると、接続し直すまで取り込めません。取り込み済みの記録は残ります）"
+                undo="［銀行と接続する］を押し、銀行の画面でもう一度許可します。"
+              />
+              <button type="button" className="secondary major" disabled={busy !== null} onClick={() => void disconnect()}>
                 {busy === 'disconnect' ? '切っています…' : '接続を切る'}
               </button>
-              <p className="hint">再接続するには、銀行の画面でもう一度許可が必要です。</p>
             </div>
           )}
           {s.environment === 'development' && s.canConnect && (s.canCheck ? <BankConnectionTest connected={connected} refresh={refresh} onRan={() => setRefresh((n) => n + 1)} /> : <p className="hint">銀行の接続試験を行うには、「会計を見る」の権限も必要です。</p>)}
