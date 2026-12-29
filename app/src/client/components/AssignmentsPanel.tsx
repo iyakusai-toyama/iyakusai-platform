@@ -17,6 +17,7 @@ import {
 } from '../../shared/assignments';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { ImpactNote } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 
 type Filter = 'all' | 'none' | 'differs';
@@ -189,14 +190,17 @@ function PresetBox({ data, locked, busy, write }: { data: AssignmentsResponse; l
       <p className="hint">その年度の部署と役職をまとめて作成します。一覧にない部署・役職は無効になり、あとで有効に戻せます。</p>
       <div className="assignments-actions">
         {data.presets.map((p) => (
-          <button key={p.key} type="button" className="secondary" disabled={locked} onClick={() => (empty ? apply(p.key) : setAsking(p.key))}>
+          <button key={p.key} type="button" className={empty ? 'secondary' : 'secondary major'} disabled={locked} onClick={() => (empty ? apply(p.key) : setAsking(p.key))}>
             {busy === `preset-${p.key}` ? '切り替え中…' : `${p.label}の組織にする`}
           </button>
         ))}
       </div>
       {asking && (
         <div className="status warning assignments-confirm" role="alert">
-          <p>{label(asking)}の一覧にない部署と役職は「無効」になります。よろしいですか？</p>
+          <ImpactNote
+            affects={`部署と役職の全体（${label(asking)}の一覧にないものは「無効」になり、上下関係と並び順も一覧のとおりに変わります）`}
+            undo="無効になった部署・役職を 1 つずつ［有効に戻す］で戻します。所属と就任の記録は残ります。まとめて前の状態に戻すボタンはありません。"
+          />
           <button type="button" disabled={locked} onClick={() => apply(asking)}>
             {label(asking)}の組織にする
           </button>{' '}

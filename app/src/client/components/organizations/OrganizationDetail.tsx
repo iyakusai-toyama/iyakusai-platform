@@ -3,6 +3,7 @@ import type { ContactListResponse } from '../../../shared/contacts';
 import { defaultStatus, ORG_KIND_LABELS, ORG_KINDS, type OrgDetailResponse, type OrgHistoryAction, type OrgInput, type OrgKind, type OrgMeta, type OrgView } from '../../../shared/organizations';
 import { api, ApiFailure, fmtDate, toFailure } from '../../api';
 import { OrgPaymentStatus } from '../payments/OrgPaymentStatus';
+import { ImpactNote } from '../ImpactNote';
 
 // The organization on the right of the list: its facts, the status (changed at once where the kind has stages), the
 // history (with 戻す), the mail of its contact, and the form to add or change it. Errors from the server are shown next
@@ -317,7 +318,8 @@ export function OrganizationDetail({
       {detail.canAdminister &&
         (confirmDelete ? (
           <div className="status warning" role="group" aria-label="団体の削除の確認">
-            <span>この団体を削除します。削除すると元に戻せません。</span>
+            <span>この団体を削除します。</span>
+            <ImpactNote affects="団体の台帳を使う全員（この団体が一覧・検索に出なくなります）" undo="画面からは元に戻せません。必要になったら、もう一度登録します。" />
             <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
               削除する
             </button>
@@ -326,7 +328,7 @@ export function OrganizationDetail({
             </button>
           </div>
         ) : (
-          <button type="button" className="secondary" onClick={() => setConfirmDelete(true)}>
+          <button type="button" className="secondary major" onClick={() => setConfirmDelete(true)}>
             この団体を削除
           </button>
         ))}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { launchUrlProblem, OIDC_CLIENT_ID, redirectUriProblem, siteUrlProblem, SITE_ROLE_LABELS, SITE_ROLES, type OidcClientInput, type OidcClientsResponse, type OidcClientView, type SiteRole } from '../../shared/oidc';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { impactText } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 import './mfa.css';
 
@@ -74,7 +75,11 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
   };
 
   const remove = (c: OidcClientView) => {
-    if (!data.data || !window.confirm(`${c.name} を削除しますか？ このサイトには、統合システムのアカウントでログインできなくなります。`)) return;
+    const ask = impactText(`${c.name} を削除しますか？`, {
+      affects: `統合システムのアカウントで ${c.name} にログインする全員（ログインできなくなります）`,
+      undo: '［サイトを追加］から、同じ ID・戻り先・役割で登録し直します。',
+    });
+    if (!data.data || !window.confirm(ask)) return;
     setBusy(true);
     void api('POST', `/api/oidc/clients/${encodeURIComponent(c.id)}/delete`, { expectedVersion: data.data.version })
       .then(() => {
@@ -126,7 +131,7 @@ export function OidcClientsPanel({ onAvailable }: { onAvailable?: (ok: boolean) 
                 >
                   編集
                 </button>
-                <button type="button" className="secondary" disabled={busy} onClick={() => remove(c)}>
+                <button type="button" className="secondary major" disabled={busy} onClick={() => remove(c)}>
                   削除
                 </button>
               </li>

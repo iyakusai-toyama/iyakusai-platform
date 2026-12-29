@@ -116,7 +116,8 @@ test('fewer days for the recordings say how many go first, and nothing is sent o
   await part.getByLabel('日数').fill('7');
   await part.getByRole('button', { name: '保存' }).click();
   const confirm = page.getByTestId('feature-minutes-confirm');
-  await expect(confirm).toContainText('録音 1 件が、1 時間以内に削除されます');
+  await expect(confirm).toContainText('録音 1 件（1 時間以内に削除されます）');
+  await expect(confirm).toContainText('削除した録音は元に戻せません');
   await confirm.getByRole('button', { name: 'キャンセル' }).click();
   await expect(confirm).toHaveCount(0);
   expect(sent).toHaveLength(0);

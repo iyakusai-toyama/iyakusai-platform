@@ -3,6 +3,7 @@ import type { BooksMe } from '../../../shared/books';
 import { BOOKS_FEATURES, type BooksFeaturesResponse } from '../../../shared/books-features';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { failureOf } from './common';
 
@@ -51,7 +52,8 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
       <div className="books-report-head">
         <h3 id="features-head">機能の切り替え</h3>
       </div>
-      <p className="hint">準備中の機能は「無効」から始まります。無効にしても記録は消えません。</p>
+      <p className="hint">準備中の機能は「無効」から始まります。</p>
+      {me.canEdit && <ImpactNote quiet affects="会計を使う全員（無効にすると、その機能の画面が消えて使えなくなります）" undo="［有効にする］で元どおりになります。無効にしても記録は消えません。" />}
       {notice && (
         <p className="status ok" role="status">
           {notice}
@@ -64,7 +66,7 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
       )}
       <LoadStatus loader={loader} what="機能の切り替え" />
       {data && (
-        <dl className="pay-facts">
+        <dl className="pay-facts books-feature-list">
           {data.features.map((f) => (
             <div key={f.key} className="books-fact-pair">
               <dt>{f.label}</dt>
@@ -73,7 +75,7 @@ function FeatureSwitchList({ me, onChanged }: { me: BooksMe; onChanged: () => vo
                 {me.canEdit && (
                   <>
                     {' '}
-                    <button type="button" className="secondary" disabled={busy !== null} onClick={() => void flip(f.key, f.label, !f.enabled)} data-testid={`books-feature-${f.key}`}>
+                    <button type="button" className={f.enabled ? 'secondary major' : 'secondary'} disabled={busy !== null} onClick={() => void flip(f.key, f.label, !f.enabled)} data-testid={`books-feature-${f.key}`}>
                       {f.enabled ? '無効にする' : '有効にする'}
                     </button>
                   </>

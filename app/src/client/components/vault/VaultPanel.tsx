@@ -4,6 +4,7 @@ import { useConfirm } from '../../confirm';
 import { passkeysSupported } from '../../passkey';
 import { reauthFailureMessage, reauthWithPasskey, reauthWithPassword } from '../../reauth';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { ConfirmForm } from '../ConfirmForm';
 import { LoadStatus } from '../LoadStatus';
 import { MFA_REQUIRED } from '../../../shared/mfa';
@@ -1218,18 +1219,20 @@ function EntryForm({
       {entry && (
         <div className="vault-danger">
           {confirmDelete ? (
-            <span className="confirm">
-              削除すると元に戻せません。
-              <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-                削除
-              </button>
-              <button type="button" className="secondary" onClick={() => setConfirmDelete(false)}>
-                キャンセル
-              </button>
-            </span>
+            <div role="group" aria-label="削除の確認">
+              <ImpactNote affects={`このグループを開ける全員（「${entry.name}」の ID・パスワード・メモが見られなくなります）`} undo="元に戻せません。必要になったら、もう一度登録します。" />
+              <div className="admin-actions">
+                <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
+                  削除
+                </button>
+                <button type="button" className="secondary" onClick={() => setConfirmDelete(false)}>
+                  キャンセル
+                </button>
+              </div>
+            </div>
           ) : (
-            <button type="button" className="secondary" onClick={() => setConfirmDelete(true)}>
-              「{entry.name}」を消す
+            <button type="button" className="secondary major" onClick={() => setConfirmDelete(true)}>
+              「{entry.name}」を削除
             </button>
           )}
           <p className="hint">最終更新 {fmtDate(entry.updatedAt)}（{entry.updatedByName}）</p>

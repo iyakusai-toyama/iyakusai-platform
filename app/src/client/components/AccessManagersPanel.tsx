@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccessManagerRole, AccessManagersResponse } from '../../shared/api';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { ImpactNote } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 import { TermsHelp } from './Help';
 import { MANAGER_ROLE_TEXT, termsOf } from './settingsHelp';
@@ -209,8 +210,8 @@ function PersonRow({ person, canEdit, disabled, saving, error, onSave }: { perso
       )}
       {confirm && (
         <div className="status warning access-managers-confirm" role="alert">
-          <p>自分をマスター管理者から解除すると、自分では元に戻せません。</p>
-          <button type="button" disabled={disabled || saving} onClick={submit}>
+          <ImpactNote affects="自分（マスター管理者の操作ができなくなります）" undo="自分では元に戻せません。ほかのマスター管理者に設定してもらいます。" />
+          <button type="button" className="danger" disabled={disabled || saving} onClick={submit}>
             解除する
           </button>{' '}
           <button

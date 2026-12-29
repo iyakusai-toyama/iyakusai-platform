@@ -22,6 +22,7 @@ import {
 import { api, fmtDate, toFailure } from '../../api';
 import { forgetUpload, pendingUploads, sendRecording, type UploadState } from './minutesUpload';
 import { useLoader } from '../../useLoader';
+import { impactText } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { MinutesReviewHistory, MinutesSendBack } from './MinutesSendBack';
 import { MinutesTranscript, type TranscriptMode, type TranscriptTarget } from './MinutesTranscript';
@@ -1133,10 +1134,11 @@ function MinutesDetailView({
         <div className="actions minutes-danger">
           <button
             type="button"
-            className="danger"
+            className="secondary major"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm('この議事録（音声・文字起こし・本文・確定の履歴）を削除します。元に戻せません。削除しますか？')) return;
+              const ask = impactText('この議事録を削除しますか？', { affects: 'この議事録を閲覧できる全員（音声・文字起こし・本文・確定の履歴が消えます）', undo: '元に戻せません。' });
+              if (!window.confirm(ask)) return;
               void run(async () => {
                 await api<null>('DELETE', `/api/minutes/${m.id}?expectedVersion=${m.version}`);
                 onBack();

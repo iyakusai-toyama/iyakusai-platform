@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { RentalSwitchResponse } from '../../shared/rental-access';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { ImpactNote } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 
 const SWITCH_URL = '/api/rental/admin/switch';
@@ -78,9 +79,10 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
               </button>
             ) : confirm ? (
               <div className="status warning" role="alert">
-                <p>
-                  停止すると、物品貸出の画面、QR ラベルとカードの読み取り、団体の回収表、返却チェックシートが使えなくなります。台帳・権限・写真は消えません。
-                </p>
+                <ImpactNote
+                  affects="物品貸出を使う全員（物品貸出の画面、QR ラベルとカードの読み取り、団体の回収表、返却チェックシートが使えなくなります）"
+                  undo="この画面の［物品貸出を再開する］で元どおりになります。台帳・権限・写真は消えません。"
+                />
                 {data.loaned + data.review > 0 && (
                   <p>
                     <strong>
@@ -97,7 +99,7 @@ export function FeaturesPanel({ onChanged, onAvailable }: { onChanged: () => voi
                 </button>
               </div>
             ) : (
-              <button type="button" className="secondary" onClick={() => setConfirm(true)}>
+              <button type="button" className="secondary major" onClick={() => setConfirm(true)}>
                 物品貸出を停止
               </button>
             )}

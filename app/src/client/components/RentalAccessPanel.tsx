@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RentalAccessPermission, RentalAccessPerson, RentalAccessResponse } from '../../shared/rental-access';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
+import { ImpactNote } from './ImpactNote';
 import { LoadStatus } from './LoadStatus';
 import { TermsHelp } from './Help';
 import { RENTAL_COMMON_NOTE, RENTAL_ROLE_TEXT, termsOf } from './settingsHelp';
@@ -134,7 +135,10 @@ function PolicyForm({ enabled, disabled, saving, error, onSave }: { enabled: boo
     <label className="checkbox"><input type="checkbox" checked={value} disabled={off} onChange={(e) => { setDraft(e.target.checked === enabled ? null : e.target.checked); setConfirm(false); }} />全員に物品の管理者権限を付ける</label>
     <p className="hint">今後新しく利用登録する委員も対象です。</p>
     {confirm ? <div className="status warning" role="alert">
-      <p>オフにすると、委員ごとの個別設定に切り替わります。必要な権限が設定されているか確認してください。</p>
+      <ImpactNote
+        affects="委員全員（委員ごとの個別設定に切り替わり、個別に物品管理者にしていない人は管理者の操作ができなくなります）"
+        undo="もう一度オンにして保存すると、全員が物品管理者に戻ります。"
+      />
       <button type="submit" disabled={off}>{saving ? '保存中…' : '個別設定に切り替える'}</button>{' '}
       <button type="button" className="secondary" disabled={off} onClick={() => { setDraft(null); setConfirm(false); }}>キャンセル</button>
     </div> : <button type="submit" disabled={off || value === enabled}>{saving ? '保存中…' : '全員設定を保存'}</button>}

@@ -322,6 +322,8 @@ test('an access administrator imports a checked list after a dry run, and delete
   await page.getByRole('button', { name: '← 一覧に戻る' }).click();
   await page.getByTestId('contact-row').filter({ hasText: '合成サークル' }).click();
   await page.getByTestId('contact-delete').click();
+  // No screen and no API bring a deleted contact back (2026-12-30: the question said an administrator could).
+  await expect(page.getByRole('group', { name: '削除の確認' })).toContainText('画面からは元に戻せません');
   await page.getByTestId('contact-delete-confirm').click();
   await expect(page.getByTestId('contact-row').filter({ hasText: '合成サークル' })).toHaveCount(0);
 });

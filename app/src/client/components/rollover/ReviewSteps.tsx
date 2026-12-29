@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { HOLDER_STATUS_LABELS, type GrantApplyResponse, type GrantHolderView, type GrantPreviewResponse } from '../../../shared/rollover';
 import { toFailure } from '../../api';
 import { useLoader } from '../../useLoader';
+import { ImpactNote } from '../ImpactNote';
 import { LoadStatus } from '../LoadStatus';
 import { download, errorCode, requestId, rolloverApi } from './rolloverApi';
 
@@ -275,6 +276,9 @@ export function GrantsStep({ sourceYear, onChanged }: { sourceYear: number; onCh
                   </li>
                 ))}
               </ul>
+              {preview.counts.remove > 0 && (
+                <ImpactNote affects={`上の一覧の権限 ${preview.counts.remove} 件（その人は、対象の画面や受信箱を使えなくなります）`} undo="まとめて戻すことはできません。それぞれの権限の画面で、1 件ずつ付け直します。" />
+              )}
               <div className="admin-actions">
                 <button type="button" className="danger" onClick={() => void apply()} disabled={busy || preview.counts.remove === 0}>
                   {busy ? '処理中…' : `${preview.counts.remove} 件の権限を解除`}

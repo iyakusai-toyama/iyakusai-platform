@@ -143,6 +143,10 @@
 .books-export { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .books-export p { margin: 0; }
 .books-fact-pair { display: contents; }
+/* The switches of the parts: their names are sentences, and a column as wide as the longest pushed the buttons out of
+   the card (2026-12-30). The name takes what is left and wraps; the state and its button keep their width. */
+.books-feature-list { grid-template-columns: minmax(0, 1fr) max-content; gap: 10px 16px; align-items: center; }
+.books-feature-list dd { white-space: nowrap; text-align: right; }
 .books-more { border-top: 1px solid var(--line); padding-top: 4px; }
 .books-more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
 .books-changed { display: grid; gap: 6px; }

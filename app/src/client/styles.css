@@ -382,6 +382,21 @@ button:hover:not(:disabled), .button:hover { background: var(--blue-fill-hover);
 button.secondary, .button.secondary { background: var(--surface); color: var(--blue); border-color: var(--field); }
 button.secondary:hover:not(:disabled), .button.secondary:hover { background: var(--hover-strong); color: var(--blue-dark); }
 button.danger { background: var(--red-fill); border-color: var(--red-fill); }
+/* A weighty operation (2026-12-30, docs/ui-guidelines.md §7): red letters and a red line on the plain ground, so it is
+   told from the buttons beside it without outshining the main one. `major` is the button that opens or does one that
+   touches everyone or cannot be taken back, and carries the mark; the full red (danger) stays for the last step.
+   Until then `secondary danger` was blue letters on the full red (1.2:1). */
+button.secondary.major, button.secondary.danger { background: var(--surface); color: var(--red); border-color: var(--red); }
+button.secondary.major:hover:not(:disabled), button.secondary.danger:hover:not(:disabled) { background: var(--red-bg); color: var(--red); border-color: var(--red); }
+button.major::before { content: '\26A0\FE0E'; content: '\26A0\FE0E' / ''; font-weight: 400; }
+.impact { display: grid; gap: 4px; margin: 8px 0; padding: 8px 12px; border-left: 4px solid var(--red); background: var(--red-bg); color: var(--ink); font-size: 14px; font-weight: 400; max-width: 760px; }
+.impact > div { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 0 12px; }
+.impact dt { font-weight: 700; }
+.impact dd { margin: 0; overflow-wrap: anywhere; }
+.impact.quiet { border-left-color: var(--field); background: var(--neutral-bg); }
+/* In a panel with a ground of its own (the question before a change), only the line is red: no box within a box. */
+.status > .impact, .feature-confirm > .impact, .contact-delete-confirm > .impact { flex: 1 1 100%; margin: 0 0 8px; padding: 0 0 0 12px; background: none; max-width: none; }
+@media (max-width: 480px) { .impact > div { grid-template-columns: minmax(0, 1fr); } }
 button.active { background: var(--blue-fill); color: #fff; }
 button.quiet { background: transparent; border: 0; color: var(--muted); font-weight: 400; padding: 8px; text-decoration: underline; text-underline-offset: 3px; }
 button.quiet:hover:not(:disabled) { background: transparent; color: var(--ink); }
