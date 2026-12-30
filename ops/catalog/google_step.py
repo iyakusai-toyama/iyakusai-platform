@@ -104,7 +104,7 @@ def document_files(row: dict, name: str, body: str, duplicated: bool) -> tuple[d
     return files, table
 
 
-def _exported(source: BackupSource) -> tuple[list[dict], set[str]] | None:
+def exported_documents(source: BackupSource) -> tuple[list[dict], set[str]] | None:
     """書き出しの台帳の行と、判定に関わらず載せてよいと決めた文書の ID。台帳が無ければ None。"""
     manifest = source.catalog_text(RAW + "_manifest.tsv")
     if not manifest:
@@ -117,7 +117,7 @@ def _exported(source: BackupSource) -> tuple[list[dict], set[str]] | None:
 def unsearchable_ids(source: BackupSource, config: dict) -> set[str]:
     """検索に載せない Google 文書と、本文がまだバックアップに無くて判定できない文書の ID。"""
     listed = set(config["google"].get("held_ids", []))
-    exported = _exported(source)
+    exported = exported_documents(source)
     if exported is None:
         raise ListingError("google_manifest_missing")
     found = set(listed)
@@ -131,7 +131,7 @@ def unsearchable_ids(source: BackupSource, config: dict) -> set[str]:
 
 def merge_google_documents(source: BackupSource, outputs: Outputs, config: dict) -> TextResult:
     result = TextResult()
-    exported = _exported(source)
+    exported = exported_documents(source)
     if exported is None:
         result.problems.append("Google 文書の書き出しの台帳が無い")
         return result

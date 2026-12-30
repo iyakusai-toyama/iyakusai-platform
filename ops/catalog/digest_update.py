@@ -9,30 +9,24 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import dataclasses
 import datetime as dt
 import json
 from pathlib import Path
-import shutil
-import sys
 import time
 import traceback
 
 from backup_source import BackupSource
-from catalog_update import single_run
-from digest_page import MAYBE_DONE, OpenItem, add_section, lost_lines, note_on, open_items, period
+from digest_page import MAYBE_DONE, OpenItem, add_section, note_on, open_items, period
 from digest_sources import DISCORD, MAIL, Collector, Names, Post, Unit, parse_time, snowflake
 from digest_step import TODO, Draft, Unverified, Writer, render, render_overall, short
-from drive_listing import ListingError
-from outputs import ChangedByOthers, Outputs
-from summary_step import GIVE_UP_AFTER, NoAnswer, why_not_now
+from outputs import ChangedByOthers
+from summary_step import GIVE_UP_AFTER, NoAnswer
+from weekly import PageWriter, run_weekly
 
-STATUS_PAGE = "raw/digestの更新状況.md"
 REGENERATED = "discord/digest/_last_regen.json"
 OVERALL = {DISCORD: "discord/digest/_総合まとめ.md", MAIL: "mail/digest/_総合まとめ.md"}
 THREADS_OVERALL = "discord/digest/_スレッド総合まとめ.md"
-KEEP_BEFORE = 8
 
 
 @dataclasses.dataclass
@@ -44,20 +38,22 @@ class Written:
 
 
 class DigestRun:
-    def __init__(self, source: BackupSource, outputs: Outputs, rules: dict, now: dt.datetime, state: dict, state_dir: Path) -> None:
-        self.source, self.outputs, self.rules, self.now, self.zone = source, outputs, rules, now, now.tzinfo
-        self.state, self.state_dir = state, state_dir
+    STATUS_PAGE = "raw/digestの更新状況.md"
+
+    def __init__(self, source: BackupSource, pages: PageWriter, rules: dict) -> None:
+        self.source, self.pages, self.rules = source, pages, rules
+        self.outputs, self.state, self.now, self.zone = pages.outputs, pages.state, pages.now, pages.now.tzinfo
         self.names = Names(source)
         self.writer = Writer(rules, self.names, self.now.date())
         self.written: list[Written] = []
         self.quiet: list[str] = []
         self.held: dict[str, str] = {}
-        self.problems: list[str] = []
-        self.marks: dict[str, int] = state.setdefault("marks", {})
+        self.problems = pages.problems
+        self.marks: dict[str, int] = self.state.setdefault("marks", {})
         # あとから届く古い日付のメールもあるので、メールの印は、読んだ ID の集まりで持つ
-        self.mail: dict = state.setdefault("mail", {"start": rules["start"], "seen": {}})
+        self.mail: dict = self.state.setdefault("mail", {"start": rules["start"], "seen": {}})
         self.start = parse_time(rules["start"])
-        self._regenerated = json.loads(outputs.read_shared(REGENERATED) or "{}")
+        self._regenerated = json.loads(self.outputs.read_shared(REGENERATED) or "{}")
 
     def _mark_of(self, name: str) -> int:
         """読み終えた所。人が手で作り直して印を進めていたら、そちらに合わせる。"""
@@ -73,7 +69,6 @@ class DigestRun:
         return parse_time(self.state.get("waiting_since", {}).get(name) or self.state.get("ran_at") or self.rules["start"])
 
     def run(self) -> None:
-        self._recover()
         collector = Collector(self.source, self.names, self.rules, self.zone)
         last_run = self._read_at("")
         units = [*collector.discord(self._mark_of, self._read_at), *collector.line(self._mark_of, self.start),
@@ -158,19 +153,19 @@ class DigestRun:
         else:
             section = render(unit, draft, self.now.date())
             pages = self._new_pages(unit, draft, section)
-            self._replace(unit.page, pages.pop(unit.page))
+            self.pages.replace(unit.page, pages.pop(unit.page))
             self.written.append(Written(unit, draft.title, section, [
                 f"- {short(update.target)} → {update.text}（→ {_name(unit.page)}）" for update in draft.updates if update.finished]))
         if unit.kind == MAIL:
             self.mail["seen"].update(unit.mail_ids)
         else:
             self.marks[unit.name] = max(self.marks.get(unit.name, 0), unit.mark)
-        self.save_state()
+        self.pages.save_state()
         # 節を書いて印を進めてから、ほかの頁の未完了の行に印を付ける。ここでだめでも、節を二重に書かない
         for page in ([] if draft.empty else pages):
             try:
-                self._replace(page, pages[page])
-                self.save_state()
+                self.pages.replace(page, pages[page])
+                self.pages.save_state()
             except (ChangedByOthers, OSError, ValueError) as error:
                 self.problems.append(f"{_name(page)} の未完了に、続きがあることを書けなかった（{error}）")
 
@@ -190,44 +185,6 @@ class DigestRun:
         stamp = f"{self.now:%Y-%m-%d}（原文は {last.month}/{last.day} {last:%H:%M} まで。見出しに「自動」とある節は、人が確かめる前のもの）"
         pages[unit.page] = add_section(text, section, stamp)
         return pages
-
-    def _replace(self, page: str, text: str) -> None:
-        before = self.outputs.read_shared(page)
-        if lost := lost_lines(before, text):
-            raise ValueError(f"前の版の行が {len(lost)} 行消える")
-        raw = self.outputs.raw(page)
-        # 頁によって改行の種類が違う。読むときに \n へそろうので、元の種類に戻して書く
-        text = text.replace("\n", "\r\n") if b"\r\n" in raw else text
-        if not (self.outputs.root / self.rules.get("marker", "INDEX.md")).exists():
-            raise OSError("目録のフォルダが見えない")
-        if before and not self.outputs.trial:
-            kept = self.state_dir / "before" / f"{self.now:%Y%m%d-%H%M}" / page
-            if not kept.exists():
-                kept.parent.mkdir(parents=True, exist_ok=True)
-                kept.write_bytes(raw)
-            (self.state_dir / "writing.before").write_bytes(raw)
-            self.state["writing"] = {"page": page, "text": text}
-            self.save_state()
-        try:
-            self.outputs.write(page, text)
-        except OSError:
-            self._recover()
-            raise
-        self.state.pop("writing", None)
-
-    def _recover(self) -> None:
-        """頁を書いている途中で止まっていたら、書く前の版に戻す。そのあとに人が直していたら触らない。"""
-        writing = self.state.get("writing")
-        if not writing:
-            return
-        meant, now = writing["text"].encode("utf-8"), self.outputs.raw(writing["page"])
-        if meant.startswith(now):
-            self.outputs.restore(writing["page"], (self.state_dir / "writing.before").read_bytes())
-            self.problems.append(f"{writing['page']} を書いている途中で止まっていたので、書く前の版に戻した")
-        else:
-            self.problems.append(f"{writing['page']} を書いている途中で止まった。そのあと書き換えられているので、そのままにした")
-        del self.state["writing"]
-        self.save_state()
 
     def _advance_mail(self, waiting: list[dt.datetime]) -> None:
         """1 週間より遅れて届くメールは無いとみなし、覚えておく ID を減らす。"""
@@ -249,14 +206,14 @@ class DigestRun:
                 finished = [line for one in chosen for line in one.finished]
                 if draft.items or finished:
                     section = render_overall(draft, finished, f"## {self.now:%Y-%m-%d} 更新（自動・{days} の動き）")
-                    self._replace(page, add_section(self.outputs.read_shared(page), section, stamp))
-                    self.save_state()
+                    self.pages.replace(page, add_section(self.outputs.read_shared(page), section, stamp))
+                    self.pages.save_state()
                 threads = [one for one in chosen if _name(one.unit.page).startswith("スレッド_")]
                 if threads:
                     lines = [f"## {self.now:%Y-%m-%d} 更新（自動・{days} に動きのあったスレッド）", ""]
                     lines += [f"- {one.unit.title}（{len(one.unit.posts)} 件）{one.title}　→ {_name(one.unit.page)}" for one in threads]
-                    self._replace(THREADS_OVERALL, add_section(self.outputs.read_shared(THREADS_OVERALL), "\n".join(lines) + "\n", stamp))
-                    self.save_state()
+                    self.pages.replace(THREADS_OVERALL, add_section(self.outputs.read_shared(THREADS_OVERALL), "\n".join(lines) + "\n", stamp))
+                    self.pages.save_state()
             except (NoAnswer, Unverified, ChangedByOthers, OSError, ValueError) as error:
                 self.problems.append(f"全体のまとめ（{_name(page)}）を書けなかった（{error}）")
 
@@ -269,12 +226,6 @@ class DigestRun:
                 self.outputs.write(REGENERATED, json.dumps(stamp, ensure_ascii=False, indent=2))
             except (ChangedByOthers, OSError) as error:
                 self.problems.append(f"{REGENERATED} を書けなかった（{error}）")
-
-    def save_state(self) -> None:
-        # 書いている途中で止まっても、前の中身が残るようにする
-        fresh = self.state_dir / "state.json.new"
-        fresh.write_text(json.dumps(self.state, ensure_ascii=False), encoding="utf-8")
-        fresh.replace(self.state_dir / "state.json")
 
     def status_page(self) -> str:
         counts = self.writer.counts
@@ -292,6 +243,10 @@ class DigestRun:
                 lines += ["", f"## {title}", ""] + [f"- {line}" for line in found]
         return "\n".join(lines) + "\n"
 
+    def summary(self) -> dict:
+        return {"written": [one.unit.name for one in self.written], "quiet": self.quiet,
+                "counts": dict(self.writer.counts), "refused": self.writer.refused}
+
 
 def _place(unit: Unit) -> str:
     return "メール" if unit.kind == MAIL else unit.title.split("〔")[0]
@@ -306,49 +261,10 @@ def _blank_page(unit: Unit, now: dt.datetime) -> str:
     return f"# {title}\n\n- 作成: {now:%Y-%m-%d}（自動）\n"
 
 
-def _drop_old(folder: Path) -> None:
-    for old in sorted(folder.glob("*"))[:-KEEP_BEFORE]:
-        shutil.rmtree(old)
-
-
 def run(config: dict, trial: Path | None, now: dt.datetime | None = None) -> int:
-    zone = dt.timezone(dt.timedelta(hours=config.get("utc_offset_hours", 9)))
-    root = Path(config["catalog_dir"])
-    if not (root / config.get("marker", "INDEX.md")).exists():
-        print("目録のフォルダが見えません", file=sys.stderr)
-        return 2
     # 要約の段と同じ AI の使い方・伏せ字を土台にする
-    rules = {**config.get("summaries", {}), **config["digests"], "marker": config.get("marker", "INDEX.md")}
-    if reason := why_not_now(rules):
-        print(f"見合わせた（{reason}）", file=sys.stderr)
-        return 2
-    state_dir = Path(config["state_dir"]) / ("digest-trial" if trial else "digest-live")
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with single_run(state_dir):
-        state_file = state_dir / "state.json"
-        state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
-        try:
-            source = BackupSource(Path(config["backup_dir"]), config["catalog_folder"], config.get("max_backup_age_hours", 3))
-        except (ListingError, OSError, KeyError, ValueError) as error:
-            print(f"バックアップが材料に使えません: {error}", file=sys.stderr)
-            return 2
-        with contextlib.closing(source):
-            return _finish(DigestRun(source, Outputs(root, trial or root), rules, now or dt.datetime.now(zone), state, state_dir))
-
-
-def _finish(job: DigestRun) -> int:
-    job.run()
-    job.save_state()
-    job.outputs.write(STATUS_PAGE, job.status_page())
-    _drop_old(job.state_dir / "before")
-    summary = {
-        "finished_at": dt.datetime.now(job.zone).isoformat(timespec="seconds"), "trial": job.outputs.trial,
-        "written": [one.unit.name for one in job.written], "quiet": job.quiet, "held": job.held, "problems": job.problems,
-        "counts": dict(job.writer.counts), "refused": job.writer.refused,
-    }
-    (job.state_dir / "last-run.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
-    return 1 if job.held or job.problems else 0
+    rules = {**config.get("summaries", {}), **config["digests"]}
+    return run_weekly(config, "digest", rules, trial, now, DigestRun)
 
 
 def main(argv: list[str] | None = None) -> int:

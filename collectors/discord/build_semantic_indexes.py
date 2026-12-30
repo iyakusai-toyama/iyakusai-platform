@@ -8,6 +8,7 @@ The Bot's package (iyakusai_bot.semantic_index) is imported from IYAKUSAI_BOT_SR
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -21,10 +22,21 @@ sys.path.insert(0, _BOT_SRC)
 from iyakusai_bot.semantic_index import (build_lock, refresh, inventory, read_generation,  # noqa: E402
                                         IndexErrorBase, PublicationDurabilityError)
 
+KINDS = ['digest', 'raw', 'mail']
+JST = dt.timezone(dt.timedelta(hours=9))
+
+
+def built_today(root, kind):
+    try:
+        built = read_generation(root, kind)[3]['built_at']
+    except (OSError, ValueError, KeyError, TypeError, IndexErrorBase):
+        return False
+    return dt.datetime.fromtimestamp(built, JST).date() == dt.datetime.now(JST).date()
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--kind', choices=['both', 'digest', 'raw'], default='both')
+    ap.add_argument('--kind', choices=['all', *KINDS], default='all')
     ap.add_argument('--check-only', action='store_true')
     ap.add_argument('--batch', type=int, default=1)
     args = ap.parse_args(argv)
@@ -36,7 +48,7 @@ def main(argv=None):
     roots = cfg.get('knowledge', {}).get('digest_roots') or None
     blocked = cfg.get('knowledge', {}).get('blocklist') or []
     state = Path.home() / 'iyakusai/maintenance/semantic-index-refresh'
-    kinds = ['digest', 'raw'] if args.kind == 'both' else [args.kind]
+    kinds = KINDS if args.kind == 'all' else [args.kind]
     reports = []
     if args.check_only:
         for kind in kinds:
@@ -54,6 +66,12 @@ def main(argv=None):
     try:
         with build_lock(state):
             for kind in kinds:
+                # Mail arrives all day, and every refresh publishes a complete index to the shared drive.
+                # The Bot calls this every half hour, so mail waits for the next day unless it is named.
+                if kind == 'mail' and args.kind == 'all' and built_today(root, kind):
+                    reports.append({'kind': kind, 'status': 'waiting_for_next_day'})
+                    print(json.dumps(reports[-1], sort_keys=True), flush=True)
+                    continue
                 try:
                     report = refresh(root, kind, roots=roots, blocked=blocked, batch=args.batch, cache_dir=state / 'embedding-cache',
                                      progress=lambda report: print(json.dumps(report, sort_keys=True), flush=True))
@@ -70,7 +88,7 @@ def main(argv=None):
     except IndexErrorBase as exc:
         print(json.dumps({'status': 'deferred', 'error_type': type(exc).__name__, 'previous_generation_retained': True}), flush=True)
         return 2
-    return 1 if any(r['status'] not in ('fresh', 'updated') for r in reports) else 0
+    return 1 if any(r['status'] not in ('fresh', 'updated', 'waiting_for_next_day') for r in reports) else 0
 
 
 if __name__ == '__main__':

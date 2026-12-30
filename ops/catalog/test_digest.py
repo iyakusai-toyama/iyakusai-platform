@@ -16,7 +16,9 @@ from digest_check import Checker
 from digest_page import OpenItem, add_section, lost_lines, open_items
 from digest_sources import Post, snowflake
 from digest_step import Update, _gather
+from outputs import Outputs
 from test_catalog import NEW, Drive
+import weekly
 
 JST = dt.timezone(dt.timedelta(hours=9))
 START = dt.datetime(2026, 12, 1, tzinfo=JST)
@@ -100,7 +102,7 @@ class WeeklyDigest(unittest.TestCase):
                         "environment": {"PROMPTS": str(self.base / "prompts.txt")}, "start": START.isoformat(), "line_groups": ["三校の会"]},
         }
         if importlib.util.find_spec("fcntl") is None:
-            patcher = mock.patch.object(digest_update, "single_run", lambda _: contextlib.nullcontext())
+            patcher = mock.patch.object(weekly, "single_run", lambda _: contextlib.nullcontext())
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -333,14 +335,14 @@ class WeeklyDigest(unittest.TestCase):
 
     def test_a_page_cut_short_is_put_back(self):
         self.say("done: 机を運んだ")
-        real = digest_update.Outputs.write
+        real = Outputs.write
 
         def cut(outputs, relative, text):
             real(outputs, relative, text[:40] if relative == CHANNEL else text)
             if relative == CHANNEL:
                 raise KeyboardInterrupt
 
-        with mock.patch.object(digest_update.Outputs, "write", cut), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(Outputs, "write", cut), self.assertRaises(KeyboardInterrupt):
             self.run_once()
         self.assertEqual(len(self.page(CHANNEL)), 40)
         self.next_run()
@@ -350,7 +352,7 @@ class WeeklyDigest(unittest.TestCase):
 
     def test_a_page_mended_by_hand_after_a_cut_stays(self):
         self.say("done: 机を運んだ")
-        with mock.patch.object(digest_update.Outputs, "write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(Outputs, "write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.run_once()
         self.drive.index(CHANNEL, "# #会計課 digest\n\n人が直した\n")
         self.next_run()

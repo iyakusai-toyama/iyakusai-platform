@@ -32,12 +32,14 @@ _BANK = re.compile(r"銀行|通帳|口座")
 _ACCOUNT = re.compile(r"(?<!\d)\d{7}(?!\d)")
 
 
-def _listed(entry: Entry, config: dict) -> bool:
-    if any(part.startswith((".", "~")) or part in _PART_FOLDERS for part in entry.path.split("/")):
-        return False
-    if is_held(entry.path, config["text"]) or _SECRET.search(entry.path):
-        return False
-    return _ending(entry.path) not in _PARTS
+def has_private_name(path: str) -> bool:
+    """隠しファイル、プログラムの部品のフォルダ、機微な語のある名前。"""
+    return any(part.startswith((".", "~")) or part in _PART_FOLDERS for part in path.split("/")) or bool(_SECRET.search(path))
+
+
+def is_shown(path: str, config: dict) -> bool:
+    """名前と場所を、検索や目録の頁に出してよいファイルか。"""
+    return not has_private_name(path) and not is_held(path, config["text"]) and _ending(path) not in _PARTS
 
 
 def _ending(path: str) -> str:
@@ -49,12 +51,12 @@ def _without_ending(path: str) -> str:
     return folder + slash + (name.rpartition(".")[0] or name)
 
 
-def _is_serial(path: str) -> bool:
+def is_serial(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
     return _ending(path) in _MEDIA and bool(_SERIAL.fullmatch(_without_ending(name)))
 
 
-def _shown(path: str, config: dict) -> str:
+def shown_name(path: str, config: dict) -> str:
     if _BANK.search(path):
         path = _ACCOUNT.sub("【番号】", path)
     return mask(path, config.get("summaries", {})).replace("\t", " ")
@@ -66,15 +68,15 @@ def place_rows(entries: list[Entry], zone: dt.tzinfo, config: dict, unsearchable
     # 検索に載せない文書を、同じ場所に同じ名前の別の形式（CSV など）で書き出したものも載せない
     hidden = {_without_ending(entry.path) for entry in entries if {entry.file_id, entry.content_id} & unsearchable}
     for entry in entries:
-        if _without_ending(entry.path) in hidden or not _listed(entry, config):
+        if _without_ending(entry.path) in hidden or not is_shown(entry.path, config):
             continue
-        if _is_serial(entry.path) and "/" in entry.path:
+        if is_serial(entry.path) and "/" in entry.path:
             serial.setdefault(entry.path.rsplit("/", 1)[0], []).append(entry)
         else:
-            rows.append((_shown(entry.path, config), f"{entry.modified.astimezone(zone):%Y-%m-%d}", _FILE_LINK + entry.content_id))
+            rows.append((shown_name(entry.path, config), f"{entry.modified.astimezone(zone):%Y-%m-%d}", _FILE_LINK + entry.content_id))
     for folder, members in serial.items():
         latest = max(entry.modified for entry in members).astimezone(zone)
-        rows.append((f"{_shown(folder, config)}/（連番の写真・動画・録音 {len(members)} 件）", f"{latest:%Y-%m-%d}",
+        rows.append((f"{shown_name(folder, config)}/（連番の写真・動画・録音 {len(members)} 件）", f"{latest:%Y-%m-%d}",
                      _FOLDER_LINK + members[0].folder_id))
     return ["\t".join(row) for row in sorted(rows)]
 

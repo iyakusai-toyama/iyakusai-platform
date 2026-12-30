@@ -129,8 +129,8 @@ class Draft:
 
 
 class Writer:
-    def __init__(self, rules: dict, names: Names, today: dt.date) -> None:
-        self._rules, self._known, self._today = rules, names.known, today
+    def __init__(self, rules: dict, names: Names, today: dt.date, schema: str = SCHEMA) -> None:
+        self._rules, self._known, self._today, self._schema = rules, names.known, today, schema
         # 全体の時間の上限。過ぎたら新しい問い合わせをせず、そこまでの分を書く
         self._deadline = time.monotonic() + rules.get("timeout_seconds", 5400) + _LATE_SECONDS
         self.counts: Counter = Counter()
@@ -139,18 +139,18 @@ class Writer:
     def draft(self, unit: Unit, items: list[OpenItem]) -> Draft:
         """1 つの単位の下書き。長いときは分けて読ませ、項目をつなぐ。"""
         whole = Draft()
-        batches = list(_batches([*unit.edited, *unit.posts], self._rules.get("max_batch_chars", 24000)))
+        parts = list(batches([*unit.edited, *unit.posts], self._rules.get("max_batch_chars", 24000)))
         background = "\n".join(f"[{post.ref}] {post.text[:300]}" for post in unit.context) or "（なし）"
-        for posts in batches:
+        for posts in parts:
             # 前の分けで書いた「残っている件」も、続きを探す相手にする
             raised = [(OpenItem("", item.text), item) for item in whole.items if item.kind == TODO]
             waiting = [*items, *(target for target, _ in raised)]
             listed = "\n".join(f"t{number}: {item.text[:300]}" for number, item in enumerate(waiting, 1)) or "（なし）"
             prompt = (f"対象：{unit.title}　今日は {self._today:%Y-%m-%d}\n\n## 前からの未完了\n{listed}\n\n"
-                      f"## 前の流れ（記録済み。流れをつかむためだけに読む）\n{background}\n\n## 新しい投稿（ここを記録する）\n{_numbered(posts)}")
+                      f"## 前の流れ（記録済み。流れをつかむためだけに読む）\n{background}\n\n## 新しい投稿（ここを記録する）\n{numbered(posts)}")
             system = SYSTEM + (_MAIL_NOTE if unit.kind == MAIL else "")
-            part = self._verified(prompt, system, Checker(posts, f"{unit.title}\n{listed}\n{background}", self._known), posts, waiting)
-            whole.title = part.title if len(batches) == 1 else ""
+            part = self.verified(prompt, system, Checker(posts, f"{unit.title}\n{listed}\n{background}", self._known), posts, waiting)
+            whole.title = part.title if len(parts) == 1 else ""
             for update in part.updates:
                 item = next((item for target, item in raised if target is update.target), None)
                 if item:
@@ -165,12 +165,12 @@ class Writer:
     def reconcile(self, items: list[OpenItem], evidence: list[Post]) -> list[Update]:
         """残っている件のうち、ほかの所に続きが書かれているもの。"""
         found: list[Update] = []
-        for posts in _batches(evidence, self._rules.get("max_evidence_chars", 60000)):
+        for posts in batches(evidence, self._rules.get("max_evidence_chars", 60000)):
             settled = [update.target for update in found if update.finished]
             waiting = [item for item in items if not any(item is target for target in settled)]
             listed = "\n".join(f"t{number}: {item.text[:300]}" for number, item in enumerate(waiting, 1))
-            prompt = f"今日は {self._today:%Y-%m-%d}\n\n## 残っていると記録した件\n{listed}\n\n## 同じ時期の投稿・メール・議事録\n{_numbered(posts)}"
-            for update in self._verified(prompt, RECONCILE_SYSTEM, Checker(posts, listed, self._known), posts, waiting).updates:
+            prompt = f"今日は {self._today:%Y-%m-%d}\n\n## 残っていると記録した件\n{listed}\n\n## 同じ時期の投稿・メール・議事録\n{numbered(posts)}"
+            for update in self.verified(prompt, RECONCILE_SYSTEM, Checker(posts, listed, self._known), posts, waiting).updates:
                 _gather(found, update)
         return found
 
@@ -178,10 +178,10 @@ class Writer:
         """今回足した節から、全体のまとめに足す項目を選ばせる。sections は（頁の名前、節）。"""
         when = dt.datetime.combine(self._today, dt.time())
         records = [Post(number, when, name, text, name) for number, (name, text) in enumerate(sections)]
-        prompt = f"今日は {self._today:%Y-%m-%d}\n\n## 今回足した記録\n{_numbered(records)}"
-        return self._verified(prompt, OVERALL_SYSTEM, Checker(records, "", self._known), records, [])
+        prompt = f"今日は {self._today:%Y-%m-%d}\n\n## 今回足した記録\n{numbered(records)}"
+        return self.verified(prompt, OVERALL_SYSTEM, Checker(records, "", self._known), records, [])
 
-    def _verified(self, prompt: str, system: str, checker: Checker, posts: list[Post], items: list[OpenItem]) -> Draft:
+    def verified(self, prompt: str, system: str, checker: Checker, posts: list[Post], items: list[OpenItem]) -> Draft:
         draft, wrong = self._read(self._ask(prompt, system), checker, posts, items)
         if wrong:
             self._mend(draft, wrong, prompt, system, checker, posts, items)
@@ -215,7 +215,7 @@ class Writer:
     def _ask(self, prompt: str, system: str) -> dict:
         if time.monotonic() > self._deadline:
             raise NoAnswer("時間の上限に達した")
-        answer = ask(prompt, self._rules, system, SCHEMA)
+        answer = ask(prompt, self._rules, system, self._schema)
         self.counts["asked"] += 1
         self.counts["tokens"] += sum(value for key, value in answer.get("usage", {}).items()
                                      if key.endswith("_tokens") and isinstance(value, int))
@@ -226,7 +226,7 @@ class Writer:
         title = _tidy(answer.get("title", ""), self._rules)[:60]
         draft.title = "" if checker.check(title, list(range(len(posts))))[0] else title
         for raw in answer.get("items", []):
-            item = Item(raw["kind"], _tidy(raw["text"], self._rules), _indexes(raw["src"], "m", len(posts)))
+            item = Item(raw.get("kind", ""), _tidy(raw["text"], self._rules), _indexes(raw["src"], "m", len(posts)))
             self._sort_out(item, checker, draft.items, wrong)
         for raw in answer.get("updates", []):
             target = _indexes([raw["item"]], "t", len(items))
@@ -260,7 +260,7 @@ def _gather(updates: list[Update], update: Update) -> None:
     known.finished = known.finished or update.finished
 
 
-def _batches(posts: list[Post], limit: int):
+def batches(posts: list[Post], limit: int):
     batch: list[Post] = []
     size = 0
     for post in posts:
@@ -274,7 +274,7 @@ def _batches(posts: list[Post], limit: int):
         yield batch
 
 
-def _numbered(posts: list[Post]) -> str:
+def numbered(posts: list[Post]) -> str:
     return "\n".join(f"m{number} [{post.ref.split('・raw参照')[0]}] {post.text}" for number, post in enumerate(posts, 1))
 
 

@@ -1,0 +1,11 @@
+# 毎週月曜 04:10 にエリア別の目録へ書き足す。digest の更新（03:20）と、毎時 50 分の別拠点バックアップの後。
+[Unit]
+Description=Add the past week to the area catalogs every Monday
+
+[Timer]
+OnCalendar=Mon *-*-* 04:10:00 Asia/Tokyo
+Persistent=true
+Unit=iyakusai-catalog-area.service
+
+[Install]
+WantedBy=timers.target

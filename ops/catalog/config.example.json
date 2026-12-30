@@ -33,7 +33,8 @@
   },
   "google": {
     "held_ids": [],
-    "max_removed": 200
+    "max_removed": 200,
+    "hand_written_until": "2026-12-23T12:30:00+09:00"
   },
   "summaries": {
     "model": "claude-haiku-5-5",
@@ -59,5 +60,8 @@
     "skip_channels": ["bottest"],
     "answer_seconds": 400,
     "timeout_seconds": 5400
+  },
+  "areas": {
+    "model": "claude-sonnet-5-6"
   }
 }

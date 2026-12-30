@@ -1,0 +1,16 @@
+# エリア別の目録の週 1 回の更新（area_update.py）。iyakusai-catalog-area.timer が起こす。手で流すときも同じ：
+#   systemctl --user start iyakusai-catalog-area.service
+# @TOOL_DIR@（道具の置き場）と @CONFIG@（設定ファイル）は置くときに埋める（場所はリポジトリに書かない）。
+[Unit]
+Description=Add the past week to the area catalogs of the shared drive
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -B @TOOL_DIR@/area_update.py --config @CONFIG@
+# 頁は数枚で、ふつうは数分で終わる
+TimeoutStartSec=1h
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=1500M
