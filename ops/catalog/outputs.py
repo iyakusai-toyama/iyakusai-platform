@@ -1,6 +1,7 @@
 """目録のフォルダへの書き込み口。試しの場所に書くか、本物に書くかをここだけで切り替える。"""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 from pathlib import Path
 
@@ -66,6 +67,13 @@ class Outputs:
         if not self.trial:
             (self.root / relative).unlink(missing_ok=True)
         self.removed.append(relative)
+
+    def remove_folder(self, relative: str) -> None:
+        """中のファイルを消し終えた、空のフォルダを消す。"""
+        if not self.trial:
+            # Drive に消したことがまだ伝わっていないと「空でない」と言われる。残っても次の回に消す
+            with contextlib.suppress(OSError):
+                (self.root / relative).rmdir()
 
 
 def md5_of(text: str) -> str:

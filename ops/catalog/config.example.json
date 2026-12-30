@@ -63,5 +63,8 @@
   },
   "areas": {
     "model": "claude-sonnet-5-6"
+  },
+  "index_versions": {
+    "keep": 3
   }
 }

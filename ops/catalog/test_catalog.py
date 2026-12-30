@@ -579,6 +579,21 @@ class DailyUpdate(unittest.TestCase):
         self.assertTrue(all(len(part) < 1500 for part in sections))
         self.assertEqual(sum(part.count("回目】") for part in sections), 30)
 
+    def test_old_versions_of_the_semantic_index_are_removed_and_reported(self):
+        self.drive.manifest()
+        for number in range(1, 5):
+            folder = f"fulltext/vector_raw/generations/{number:044x}"
+            for name in ("vectors.npy", "rows.jsonl"):
+                self.drive.index(f"{folder}/{name}", "x")
+            self.drive.index(f"{folder}/manifest.json", json.dumps({"kind": "raw", "built_at": number}))
+        self.drive.index("fulltext/vector_raw/current.json", json.dumps({"generation": f"{4:044x}"}))
+        self.assertNotIn("意味検索の索引の古い版", self.run_update()[1]["steps"])
+        self.config["index_versions"] = {"keep": 3}
+        self.assertEqual(self.run_update()[0], 0)
+        self.assertFalse(self.exists(f"fulltext/vector_raw/generations/{1:044x}"))
+        self.assertTrue(self.exists(f"fulltext/vector_raw/generations/{2:044x}/manifest.json"))
+        self.assertIn("| 意味検索の索引の古い版 | 残した版 3・消した版 1・空けた MB 0 |", self.read("raw/目録の更新状況.md"))
+
     def test_index_that_would_shrink_is_kept(self):
         self.drive.index("fulltext/summaries/keyword_index.tsv", "keyword\t種別\t元パス\r\n" + "語\t他\tx\r\n" * 20)
         code, report = self.run_update()
