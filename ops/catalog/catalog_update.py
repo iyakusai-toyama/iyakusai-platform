@@ -3,7 +3,7 @@
   python3 catalog_update.py --config catalog.json                 本物の目録を更新する
   python3 catalog_update.py --config catalog.json --trial DIR     DIR に書くだけ（今の目録は読むだけ）
 
-順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → 要約 → Google 文書の頁 → キーワード索引 → 更新の状況。
+順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → 要約 → Google 文書の頁 → キーワード索引 → 意味検索の索引の古い版 → 更新の状況。
 段ごとに独立していて、1 つが失敗しても残りは進む。失敗した段は前の内容のまま残る。
 終了コード：0＝すべて済んだ、1＝前の内容のまま残した段がある、2＝材料が使えず何もしていない。
 """
@@ -23,6 +23,7 @@ from backup_source import BackupSource
 from drive_listing import ListingError
 from google_page_step import update_google_page
 from google_step import merge_google_documents
+from index_versions_step import remove_old_versions
 from keyword_step import rebuild_index
 from ocr_step import transcribe
 from outputs import Outputs
@@ -89,6 +90,7 @@ _LABELS = {
     "export_failed": "書き出しの失敗", "summarized": "作った", "asked_again": "書き直させた", "flagged": "要確認を付けた",
     "no_answer": "答えなし", "put_off": "見合わせ", "tokens": "トークン", "removal_stopped": "外すのを見送り", "extractor_stopped": "取り出しの中断",
     "not_in_hand_written": "手書きの目録に無い", "changed_since": "手書きのあとに変わった",
+    "versions_kept": "残した版", "versions_removed": "消した版", "freed_mb": "空けた MB", "versions_unknown": "触らなかったもの",
 }
 
 
@@ -177,6 +179,8 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
         step("Google 文書の頁", lambda: update_google_page(source, outputs, config, zone))
 
     step("キーワード索引", noting(lambda: rebuild_index(source, outputs, moved, removed, summaries)))
+    if "index_versions" in config:
+        step("意味検索の索引の古い版", lambda: remove_old_versions(outputs, config))
     now = dt.datetime.now(zone)
     step("更新の状況", lambda: outputs.write(STATUS_PAGE, status_page(report, now)) or {})
 
