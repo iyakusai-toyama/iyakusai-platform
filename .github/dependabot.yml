@@ -15,6 +15,7 @@ updates:
         update-types: ["version-update:semver-major"]
       # lint の typescript-eslint が TypeScript 6.1 未満しか受け付けない（8.76.0 まで・2026-12-18 確認）。
       # 上げると npm ci が止まる。typescript-eslint が対応した版に上げるときに、この除外を外して一緒に上げる。
+      # 型検査とビルドは TypeScript 7（package.json の @typescript/native）で動かし、typescript は lint のために 6 系で残す。
       - dependency-name: typescript
         versions: [">=6.1"]
     groups:
