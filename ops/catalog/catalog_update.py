@@ -3,7 +3,7 @@
   python3 catalog_update.py --config catalog.json                 本物の目録を更新する
   python3 catalog_update.py --config catalog.json --trial DIR     DIR に書くだけ（今の目録は読むだけ）
 
-順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → 要約 → キーワード索引 → 更新の状況。
+順番：全ファイルの一覧 → 文書の本文 → 画像だけの PDF の文字起こし → Google 文書の合流 → 要約 → Google 文書の頁 → キーワード索引 → 更新の状況。
 段ごとに独立していて、1 つが失敗しても残りは進む。失敗した段は前の内容のまま残る。
 終了コード：0＝すべて済んだ、1＝前の内容のまま残した段がある、2＝材料が使えず何もしていない。
 """
@@ -21,6 +21,7 @@ import traceback
 import drive_listing
 from backup_source import BackupSource
 from drive_listing import ListingError
+from google_page_step import update_google_page
 from google_step import merge_google_documents
 from keyword_step import rebuild_index
 from ocr_step import transcribe
@@ -87,6 +88,7 @@ _LABELS = {
     "documents": "要約", "rows": "行", "left_for_next_run": "次の回へ", "not_backed_up_yet": "バックアップ待ち",
     "export_failed": "書き出しの失敗", "summarized": "作った", "asked_again": "書き直させた", "flagged": "要確認を付けた",
     "no_answer": "答えなし", "put_off": "見合わせ", "tokens": "トークン", "removal_stopped": "外すのを見送り", "extractor_stopped": "取り出しの中断",
+    "not_in_hand_written": "手書きの目録に無い", "changed_since": "手書きのあとに変わった",
 }
 
 
@@ -171,6 +173,8 @@ def _update_all(source: BackupSource, outputs: Outputs, config: dict, zone: dt.t
         return result
 
     step("要約", documents(summary_step))
+    if "hand_written_until" in config["google"]:
+        step("Google 文書の頁", lambda: update_google_page(source, outputs, config, zone))
 
     step("キーワード索引", noting(lambda: rebuild_index(source, outputs, moved, removed, summaries)))
     now = dt.datetime.now(zone)

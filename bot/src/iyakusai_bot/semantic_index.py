@@ -19,6 +19,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from pathlib import Path
 
+from .mail_chunks import mail_rows, read_mail_files
+
 SCHEMA = 1
 MODEL = 'bge-m3'
 DIMENSIONS = 1024
@@ -171,6 +173,14 @@ def source_paths(root, kind, roots=None, blocked=(), progress=None):
             if progress is not None and (count == 1 or count % 100 == 0):
                 progress({'kind':kind,'status':'enumerating','files':count,
                           'total_files':len(relations)})
+    elif kind == 'mail':
+        found = read_mail_files(root)
+        if not found:
+            # An unmounted or half-synced archive must not be published as an empty index.
+            raise IndexErrorBase('Mail archive missing')
+        for f in found:
+            name = f.relative_to(root).as_posix()
+            paths[name] = _safe_path(root, name, checked)
     else:
         raise ValueError('Unknown index kind')
     return dict(sorted(paths.items()))
@@ -237,7 +247,33 @@ def _parsed_source_record(root, kind, item):
     return rel, metadata, chunks
 
 
+def _mail_inventory(root, progress):
+    sources, texts = {}, []
+    for item in source_paths(root, 'mail').items():
+        rel, _, data, after = _read_source_bytes(item)
+        sources[rel] = {'sha256': hashlib.sha256(data).hexdigest(), 'mtime_ns': after.st_mtime_ns, 'bytes': after.st_size}
+        texts.append(data.decode('utf-8-sig').replace('\r\n', '\n'))
+    rows, left_out = mail_rows(texts)
+    chunks = []
+    for row in rows:
+        chunk = row.pop('text')
+        row.update(hash=hashlib.sha256(chunk.encode('utf-8')).hexdigest(), snippet=' '.join(chunk.split())[:120],
+                   legacy_hash=hashlib.md5(chunk.encode('utf-8')).hexdigest())
+        chunks.append(chunk)
+    if progress is not None:
+        progress({'kind': 'mail', 'status': 'scanning', 'files': len(sources), 'rows': len(rows), 'left_out': dict(left_out)})
+    # Identity is what gets indexed, not the archive bytes: a mail that is left out changes nothing,
+    # and a change to the rules in mail_chunks rebuilds the index.
+    identity = {'schema': SCHEMA, 'model': MODEL, 'kind': 'mail',
+                'rows': [[r['src'], r['chunk_idx'], r['hash'], r['date'], r['sender'], r['subject']] for r in rows]}
+    fingerprint = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode('utf-8')).hexdigest()
+    return {'fingerprint': fingerprint, 'schema': SCHEMA, 'model': MODEL, 'kind': 'mail',
+            'sources': sources, 'left_out': dict(left_out)}, rows, chunks
+
+
 def inventory(root, kind, roots=None, blocked=(), progress=None):
+    if kind == 'mail':
+        return _mail_inventory(Path(root), progress)
     ledgers = _ledger_snapshot(root) if kind == 'raw' else {}
     paths = source_paths(root, kind, roots, blocked, progress)
     sources, rows, texts = {}, [], []
@@ -294,8 +330,11 @@ def inventory(root, kind, roots=None, blocked=(), progress=None):
     return {'fingerprint': fingerprint, **payload}, rows, texts
 
 
+INDEX_DIRS = {'digest': 'fulltext/vector', 'raw': 'fulltext/vector_raw', 'mail': 'mail/vector'}
+
+
 def index_dir(root, kind):
-    return Path(root) / 'fulltext' / ('vector' if kind == 'digest' else 'vector_raw')
+    return Path(root) / INDEX_DIRS[kind]
 
 
 def pointer_signature(root, kind):
@@ -307,7 +346,6 @@ def pointer_signature(root, kind):
 
 
 def read_generation(root, kind):
-    import numpy as np
     base = index_dir(root, kind)
     pointer = json.loads((base / 'current.json').read_text(encoding='utf-8'))
     if not isinstance(pointer, dict) or not isinstance(pointer.get('generation'), str):
@@ -365,7 +403,8 @@ def _legacy_cache(root, kind):
     with rp.open(encoding='utf-8', newline='') as f:
         rows = list(csv.DictReader(f, delimiter='\t'))
     validate_vectors(matrix, len(rows))
-    return {(r['rel_path'], int(r['chunk_idx']), r['hash']): matrix[int(r['idx'])] for r in rows}
+    source = 'mail_id' if kind == 'mail' else 'rel_path'
+    return {(r[source], int(r['chunk_idx']), r['hash']): matrix[int(r['idx'])] for r in rows}
 
 
 def embed(texts, *, sleep=time.sleep):
@@ -458,6 +497,8 @@ def refresh(root, kind, *, roots=None, blocked=(), embedder=embed, batch=1, befo
                 was_directory = any(src.startswith(normalized+'/') for src in old_manifest['sources'])
                 if was_directory and not _safe_path(Path(root), rel).is_dir():
                     raise IndexErrorBase('Previously indexed digest directory missing')
+        if kind == 'mail' and set(old_manifest['sources']) - set(inv['sources']):
+            raise IndexErrorBase('Previously indexed mail archive missing')
         if kind == 'raw' and set(old_manifest.get('ledgers', {})) - set(inv['ledgers']):
             raise IndexErrorBase('Previously indexed document ledger missing')
         if old_manifest['fingerprint'] == inv['fingerprint']:
@@ -471,7 +512,7 @@ def refresh(root, kind, *, roots=None, blocked=(), embedder=embed, batch=1, befo
             # Legacy files are only an optional reuse cache; damaged legacy data
             # must not keep a verified fresh generation from being rebuilt.
             prev = {}
-        legacy = kind == 'raw'
+        legacy = kind in ('raw', 'mail')
     matrices, pending = [None]*len(rows), []
     for i,r in enumerate(rows):
         key = (r['src'], r.get('sec', r.get('chunk_idx')), r['legacy_hash'] if legacy else r['hash'])

@@ -18,8 +18,9 @@ from unittest import mock
 import catalog_update
 import drive_listing
 from drive_listing import FOLDER, GOOGLE, SHORTCUT
+from google_page_step import mask_facts
 from keyword_step import keywords
-from summary_format import Source, flag, unsupported
+from summary_format import Source, flag, mask, unsupported
 from text_step import COLUMNS
 
 HERE = Path(__file__).resolve().parent
@@ -535,6 +536,49 @@ class DailyUpdate(unittest.TestCase):
         self.assertEqual(self.read("fulltext/text/2026/会議.gdoc.txt"), "前の本文")
         self.assertEqual(list(self.rows("gdocs/manifest_fulltext.tsv")), ["2026/会議.gdoc"])
 
+    PAGE = "カタログ/Google文書目録_自動.md"
+
+    def test_google_documents_missing_from_the_hand_written_pages_are_listed(self):
+        self.google(("g1", "2026/議事録", self.TABS), ("g2", "2026/連絡 090-1234-5678", "集合は九時"), ("g3", "2026/前からの文書", "本文"),
+                    ("g-secret", "2026/調査", "非公開"), ("g4", "2026/【秘】名簿", "本文"), ("g5", "_catalog/作業", "本文"))
+        self.drive.index("カタログ/Google文書目録_2026.md", "# 目録\n\n### 議事録(gdoc)\n- リンク: https://docs.google.com/document/d/g1/\n"
+                         "### 前からの文書(gdoc)\n- リンク: https://docs.google.com/document/d/g3/\n")
+        self.drive.index("fulltext/summaries/perdoc/2026/議事録.gdoc__01_一回目.md", "# x\n\n【種別】議事録\n【要約】\n会場を決めた。\n【キーワード】会場\n", "2026-12-02T00:00:00.000Z")
+        self.config["google"]["hand_written_until"] = "2026-11-01T00:00:00+09:00"
+        code, report = self.run_update()
+        self.assertEqual((code, report["steps"]["Google 文書の頁"]), (0, {"not_in_hand_written": 1, "changed_since": 2}))
+        new, changed = self.read(self.PAGE).split("## 手書きの目録のあとに中身が変わった文書")
+        self.assertIn("### 連絡 【電話番号マスク】(gdoc)\n- 置き場: 2026/\n- リンク: https://docs.google.com/document/d/g2/\n- 最終更新: 2026-12-01\n"
+                      "- 概要: 要約はまだ無い", new)
+        self.assertIn("- 手書きの説明: Google文書目録_2026.md（2026-11-01 時点）\n- タブ構成: 2 タブ\n- 主な内容:\n"
+                      "  - 【一回目】会場を決めた。\n  - 【二回目】要約はまだ無い", changed)
+        self.assertNotRegex(new + changed, "調査|名簿|作業|090-")
+
+        # 手書きの目録より前から変わっていない文書は載らない。中身が同じなら書き直さない
+        self.config["google"]["hand_written_until"] = "2026-12-02T00:00:00+09:00"
+        self.assertEqual(self.run_update()[1]["steps"]["Google 文書の頁"], {"not_in_hand_written": 1, "changed_since": 0})
+        before = (self.drive.catalog / self.PAGE).stat().st_mtime_ns
+        self.run_update()
+        self.assertEqual((self.drive.catalog / self.PAGE).stat().st_mtime_ns, before)
+
+    def test_google_page_is_kept_when_a_hand_written_page_cannot_be_read(self):
+        self.google(("g1", "2026/議事録", "本文"))
+        self.drive.index(self.PAGE, "前の頁")
+        self.config["google"]["hand_written_until"] = "2026-11-01T00:00:00+09:00"
+        for saved in (None, False):
+            if saved is False:
+                self.drive.file("Google文書目録_2026.md", "g1", folder="_catalog/カタログ", saved=False)
+            code, report = self.run_update()
+            self.assertEqual((code, self.read(self.PAGE)), (1, "前の頁"))
+            self.assertIn("hand_written_google_catalog_missing", report["problems"][0])
+
+    def test_long_list_of_tabs_is_divided_under_more_headings(self):
+        facts = ["- タブ構成: 30 タブ", *(f"  - 【{number} 回目】" + "あ" * 100 for number in range(30))]
+        sections = mask_facts("### 会議(gdoc)", facts, {}).split("\n\n")
+        self.assertEqual([part.split("\n")[0] for part in sections], ["### 会議(gdoc)", *["#### 会議(gdoc)の続き"] * 2])
+        self.assertTrue(all(len(part) < 1500 for part in sections))
+        self.assertEqual(sum(part.count("回目】") for part in sections), 30)
+
     def test_index_that_would_shrink_is_kept(self):
         self.drive.index("fulltext/summaries/keyword_index.tsv", "keyword\t種別\t元パス\r\n" + "語\t他\tx\r\n" * 20)
         code, report = self.run_update()
@@ -561,6 +605,19 @@ class AmountsAndDates(unittest.TestCase):
 
 
 @unittest.skipIf(importlib.util.find_spec("fitz") is None or importlib.util.find_spec("docx") is None, "取り出しの部品が無い")
+class Masks(unittest.TestCase):
+    def test_account_numbers_after_a_branch_or_a_bracket_are_masked(self):
+        for text, expected in (
+                ("普通預金: 1234567", "普通預金: 【口座番号マスク】"),
+                ("見本銀行の青葉支店2口座（1234567・7654321）など", "見本銀行の青葉支店2口座（【口座番号マスク】）など"),
+                ("見本銀行 青葉支店 1234567 への振込", "見本銀行 青葉支店 【口座番号マスク】 への振込"),
+                ("振込先: 普通 1234567", "振込先: 普通 【口座番号マスク】"),
+                ("青葉支店 2026年の売上 1234567円", "青葉支店 2026年の売上 1234567円"),
+                ("現金・普通 1234567円、残高 1,234,567", "現金・普通 1234567円、残高 1,234,567"),
+                ("青葉支店 12345678", "青葉支店 12345678")):
+            self.assertEqual(mask(text, {}), expected)
+
+
 class Extraction(unittest.TestCase):
     def extract(self, data: bytes, extension: str) -> dict:
         import extract_worker
