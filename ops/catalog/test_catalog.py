@@ -20,7 +20,7 @@ import drive_listing
 from drive_listing import FOLDER, GOOGLE, SHORTCUT
 from google_page_step import mask_facts
 from keyword_step import keywords
-from summary_format import Source, flag, unsupported
+from summary_format import Source, flag, mask, unsupported
 from text_step import COLUMNS
 
 HERE = Path(__file__).resolve().parent
@@ -605,6 +605,19 @@ class AmountsAndDates(unittest.TestCase):
 
 
 @unittest.skipIf(importlib.util.find_spec("fitz") is None or importlib.util.find_spec("docx") is None, "取り出しの部品が無い")
+class Masks(unittest.TestCase):
+    def test_account_numbers_after_a_branch_or_a_bracket_are_masked(self):
+        for text, expected in (
+                ("普通預金: 1234567", "普通預金: 【口座番号マスク】"),
+                ("見本銀行の青葉支店2口座（1234567・7654321）など", "見本銀行の青葉支店2口座（【口座番号マスク】）など"),
+                ("見本銀行 青葉支店 1234567 への振込", "見本銀行 青葉支店 【口座番号マスク】 への振込"),
+                ("振込先: 普通 1234567", "振込先: 普通 【口座番号マスク】"),
+                ("青葉支店 2026年の売上 1234567円", "青葉支店 2026年の売上 1234567円"),
+                ("現金・普通 1234567円、残高 1,234,567", "現金・普通 1234567円、残高 1,234,567"),
+                ("青葉支店 12345678", "青葉支店 12345678")):
+            self.assertEqual(mask(text, {}), expected)
+
+
 class Extraction(unittest.TestCase):
     def extract(self, data: bytes, extension: str) -> dict:
         import extract_worker
