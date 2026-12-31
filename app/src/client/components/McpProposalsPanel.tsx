@@ -1,14 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import type { AccountView, ClaimsOverview, ClaimView } from '../../shared/books';
-import type { ClaimsRulesExtra } from '../../shared/books-claims';
+import { tokyoDate, type AccountView, type ClaimsOverview, type ClaimView } from '../../shared/books';
+import type { ClaimsRefundExtra, ClaimsRulesExtra } from '../../shared/books-claims';
 import type { TxDetailResponse } from '../../shared/books-ledger-tx';
 import type { MonthCloseView } from '../../shared/books-month-close';
 import type { MailApprovalDetail } from '../../shared/mailbox';
-import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpProposalOutcome, type McpTxProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import { PROPOSAL_KIND_LABELS, proposalRequest, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpPaybackProposal, type McpProposalOutcome, type McpTxProposal, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
 import { api, ApiFailure, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
-import { shownClaim, shownClose, shownMail, shownNotice, shownVoid, type ShownProposal } from './mcpProposals';
+import { shownChange, shownClaim, shownClose, shownMail, shownNotice, shownPayback, shownReopen, shownVoid, type ShownProposal } from './mcpProposals';
 
 /**
  * AI からの確認待ち (2027-01-01, ../../../docs/mcp.md §5.9): what the member's own AI prepared and only they may finish.
@@ -73,8 +73,13 @@ const DONE: Record<McpProposalView['body']['kind'], string> = {
   mail_return: 'メールを差し戻しました。',
   claim_approve: '立替を承認して、帳簿に登録しました。',
   claim_reject: '立替を差し戻しました。',
+  claims_pay: '立替を返金済みにしました。',
+  claim_unapprove: '立替の承認を取り消して、確認待ちに戻しました。',
+  claim_unpay: '立替の返金を取り消して、返金待ちに戻しました。',
+  tx_update: '取引を変更しました。',
   tx_void: '取引を取り消しました。',
   month_close: '月を締めました。',
+  month_reopen: '月の締めを解除しました。',
 };
 
 function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettled: (text: string) => void }) {
@@ -212,10 +217,16 @@ function Body({ body, busy, onPress }: BodyProps<McpProposalView['body']>) {
       return <MailProposal body={body} busy={busy} onPress={onPress} />;
     case 'claim_approve':
     case 'claim_reject':
+    case 'claim_unapprove':
+    case 'claim_unpay':
       return <ClaimProposal body={body} busy={busy} onPress={onPress} />;
+    case 'claims_pay':
+      return <PaybackProposal body={body} busy={busy} onPress={onPress} />;
+    case 'tx_update':
     case 'tx_void':
       return <TxProposal body={body} busy={busy} onPress={onPress} />;
     case 'month_close':
+    case 'month_reopen':
       return <MonthProposal body={body} busy={busy} onPress={onPress} />;
   }
 }
@@ -244,26 +255,48 @@ function ClaimProposal({ body, busy, onPress }: BodyProps<McpClaimProposal>) {
   );
 }
 
+function PaybackProposal({ body, busy, onPress }: BodyProps<McpPaybackProposal>) {
+  const load = useCallback((signal: AbortSignal) => api<ClaimsOverview & { moneyAccounts: AccountView[] | null } & Partial<ClaimsRefundExtra>>('GET', '/api/books/claims', undefined, signal), []);
+  const loader = useLoader(load);
+  const d = loader.data;
+  return (
+    <>
+      <LoadStatus loader={loader} what="立替の申請" compact />
+      {d && <Shown shown={shownPayback(body, d.approved ?? [], d.moneyAccounts ?? [], d.refunds ?? {}, tokyoDate())} busy={busy} onPress={onPress} />}
+      <p className="hint">
+        <a href="#/books/claims-review">会計の画面で開く</a>
+      </p>
+    </>
+  );
+}
+
 function TxProposal({ body, busy, onPress }: BodyProps<McpTxProposal>) {
   const id = body.txId;
-  const load = useCallback((signal: AbortSignal) => api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), [id]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [detail, settings] = await Promise.all([api<TxDetailResponse>('GET', `/api/books/ledger/tx/${encodeURIComponent(id)}`, undefined, signal), api<{ accounts: AccountView[] }>('GET', '/api/books/settings', undefined, signal)]);
+      return { detail, accounts: settings.accounts };
+    },
+    [id],
+  );
   const loader = useLoader(load);
   return (
     <>
       <LoadStatus loader={loader} what="取引" compact />
-      {loader.data && <Shown shown={shownVoid(body, loader.data)} busy={busy} onPress={onPress} />}
+      {loader.data && <Shown shown={body.kind === 'tx_void' ? shownVoid(body, loader.data.detail) : shownChange(body, loader.data.detail, loader.data.accounts)} busy={busy} onPress={onPress} />}
     </>
   );
 }
 
 function MonthProposal({ body, busy, onPress }: BodyProps<McpMonthProposal>) {
-  const month = body.month;
-  const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', `/api/books/ledger/month-close?month=${encodeURIComponent(month)}`, undefined, signal), [month]);
+  // A closed month is not one the close can go up to: a 解除 reads the view of itself.
+  const query = body.kind === 'month_close' ? `?month=${encodeURIComponent(body.month)}` : '';
+  const load = useCallback((signal: AbortSignal) => api<MonthCloseView>('GET', `/api/books/ledger/month-close${query}`, undefined, signal), [query]);
   const loader = useLoader(load);
   return (
     <>
       <LoadStatus loader={loader} what="月の締め" compact />
-      {loader.data && <Shown shown={shownClose(body, loader.data)} busy={busy} onPress={onPress} />}
+      {loader.data && <Shown shown={body.kind === 'month_close' ? shownClose(body, loader.data) : shownReopen(body, loader.data)} busy={busy} onPress={onPress} />}
     </>
   );
 }

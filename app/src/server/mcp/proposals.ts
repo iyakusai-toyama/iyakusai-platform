@@ -3,7 +3,7 @@ import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { ACCOUNT_ID, CLAIM_ID } from '../../shared/books.js';
-import { TX_ID } from '../../shared/books-ledger.js';
+import { TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
 import { MONTH } from '../../shared/books-month-close.js';
 import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
 import { DomainError } from '../domain/types.js';
@@ -19,7 +19,9 @@ import { writeFileDurable } from '../durable-file.js';
 export const MCP_PROPOSALS_FILE = 'mcp-proposals.json';
 const HOURS_MS = PROPOSAL_HOURS * 3_600_000;
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const date = day.nullable();
+const accountRef = z.string().regex(ACCOUNT_ID).nullable();
 const approval = { approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1), comment: z.string().max(10_000) };
 const claim = { claimId: z.string().regex(CLAIM_ID), expectedVersion: z.number().int().min(1) };
 const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
@@ -28,8 +30,19 @@ const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('mail_return'), ...approval }),
   z.strictObject({ kind: z.literal('claim_approve'), ...claim, accountId: z.string().regex(ACCOUNT_ID) }),
   z.strictObject({ kind: z.literal('claim_reject'), ...claim, note: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('claims_pay'), claims: z.array(z.strictObject({ id: claim.claimId, expectedVersion: claim.expectedVersion })).min(1), paidOn: day, moneyAccountId: z.string().regex(ACCOUNT_ID) }),
+  z.strictObject({ kind: z.literal('claim_unapprove'), ...claim, note: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('claim_unpay'), ...claim, note: z.string().min(1) }),
+  z.strictObject({
+    kind: z.literal('tx_update'),
+    txId: z.string().regex(TX_ID),
+    expectedVersion: z.number().int().min(1),
+    tx: z.strictObject({ kind: z.enum(TX_KINDS), date: day, accrualDate: day, amountYen: z.number().int().min(1), accountId: accountRef, toAccountId: accountRef, categoryId: accountRef, toCategoryId: accountRef, counterparty: z.string(), memo: z.string(), department: z.string() }),
+    reason: z.string().min(1),
+  }),
   z.strictObject({ kind: z.literal('tx_void'), txId: z.string().regex(TX_ID), expectedVersion: z.number().int().min(1), reason: z.string().min(1) }),
   z.strictObject({ kind: z.literal('month_close'), month: z.string().regex(MONTH), expected: date }),
+  z.strictObject({ kind: z.literal('month_reopen'), month: z.string().regex(MONTH), expected: day, reason: z.string().min(1) }),
 ]);
 const storedSchema = z.object({
   id: z.string().regex(PROPOSAL_ID),

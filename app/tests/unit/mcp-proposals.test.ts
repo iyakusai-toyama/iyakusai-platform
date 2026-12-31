@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { shownClaim, shownClose, shownMail, shownNotice, shownVoid } from '../../src/client/components/mcpProposals.js';
+import { shownChange, shownClaim, shownClose, shownMail, shownNotice, shownPayback, shownReopen, shownVoid } from '../../src/client/components/mcpProposals.js';
 import { McpProposals } from '../../src/server/mcp/proposals.js';
 import type { ClaimView } from '../../src/shared/books.js';
 import type { TxDetailResponse } from '../../src/shared/books-ledger-tx.js';
@@ -58,6 +58,19 @@ describe('the press', () => {
     expect(proposalRequest(proposal({ kind: 'claim_reject', claimId, expectedVersion: 2, note: '理由' }))).toEqual({ method: 'POST', url: `/api/books/claims/${claimId}/reject`, body: { expectedVersion: 2, note: '理由' } });
     expect(proposalRequest(proposal({ kind: 'tx_void', txId: 'tx_0123456789abcdef', expectedVersion: 4, reason: '理由' }))).toEqual({ method: 'POST', url: '/api/books/ledger/tx/tx_0123456789abcdef/void', body: { expectedVersion: 4, reason: '理由' } });
     expect(proposalRequest(proposal({ kind: 'month_close', month: '2026-11', expected: null }))).toEqual({ method: 'POST', url: '/api/books/ledger/month-close', body: { month: '2026-11', expected: null } });
+  });
+});
+
+describe('the press about money that was booked', () => {
+  it('sends a payback, its undoing, a change and a 解除 to the routes of their screens', () => {
+    const claimId = 'cl_0123456789abcdef';
+    const claims = [{ id: claimId, expectedVersion: 3 }];
+    expect(proposalRequest(proposal({ kind: 'claims_pay', claims, paidOn: '2026-12-20', moneyAccountId: 'ac_0123456789abcdef' }))).toEqual({ method: 'POST', url: '/api/books/claims/pay', body: { claims, paidOn: '2026-12-20', moneyAccountId: 'ac_0123456789abcdef' } });
+    expect(proposalRequest(proposal({ kind: 'claim_unapprove', claimId, expectedVersion: 3, note: '理由' }))).toEqual({ method: 'POST', url: `/api/books/claims/${claimId}/unapprove`, body: { expectedVersion: 3, note: '理由' } });
+    expect(proposalRequest(proposal({ kind: 'claim_unpay', claimId, expectedVersion: 4, note: '理由' }))).toEqual({ method: 'POST', url: `/api/books/claims/${claimId}/unpay`, body: { expectedVersion: 4, note: '理由' } });
+    const tx = { kind: 'expense', date: '2026-11-02', accrualDate: '2026-11-01', amountYen: 3000, accountId: 'ac_m', toAccountId: null, categoryId: 'ac_1', toCategoryId: null, counterparty: '', memo: '', department: '' } as const;
+    expect(proposalRequest(proposal({ kind: 'tx_update', txId: 'tx_0123456789abcdef', expectedVersion: 4, tx, reason: '理由' }))).toEqual({ method: 'PUT', url: '/api/books/ledger/tx/tx_0123456789abcdef', body: { expectedVersion: 4, tx, reason: '理由' } });
+    expect(proposalRequest(proposal({ kind: 'month_reopen', month: '2026-11', expected: '2026-11-30', reason: '理由' }))).toEqual({ method: 'POST', url: '/api/books/ledger/month-close/reopen', body: { month: '2026-11', expected: '2026-11-30', reason: '理由' } });
   });
 });
 
@@ -188,5 +201,69 @@ describe('what is read before a press about money', () => {
     expect(shownClose(b, view({}, { closedThrough: '2026-11-30' })).blocked).toContain('変わったか');
     expect(shownClose(b, view({ ready: false })).blocked).toContain('まだ締められません');
     expect(shownClose(b, view({}, { canEdit: false })).blocked).toContain('会計の確定');
+  });
+
+  it('shows what an undoing of an approval or a payback takes back', () => {
+    const undo = { kind: 'claim_unapprove', claimId: approve.claimId, expectedVersion: 2, note: '科目の誤り' } as const;
+    const approved = shownClaim(undo, claim({ state: 'approved' }), accounts, rules);
+    expect(row(approved, '理由')).toMatchObject({ value: '科目の誤り', strong: true });
+    expect(approved).toMatchObject({ blocked: null, press: '承認を取り消す' });
+    expect(shownClaim(undo, claim({ state: 'submitted' }), accounts, rules).blocked).toContain('変わったか');
+    const unpay = { ...undo, kind: 'claim_unpay' } as const;
+    const paid = shownClaim(unpay, claim({ state: 'paid', paidOn: '2026-12-20', paidFromTitle: '普通預金' }), accounts, rules);
+    expect(row(paid, '返金した日')?.value).toBe('2026-12-20（普通預金）');
+    expect(paid.says).toContain('渡したお金は戻りません');
+    expect(shownClaim(unpay, claim({ state: 'paid', mine: true }), accounts, rules).blocked).toContain('ほかの人');
+  });
+
+  it('shows whom a payback is to, how much in all, and blocks one with a claim that changed or is one\'s own', () => {
+    const one = claim({ state: 'approved', claimantId: 'u1' });
+    const two = claim({ id: 'cl_1123456789abcdef', number: 'R-2026-002', state: 'approved', claimantId: 'u2', claimantName: '合成 次郎', amountYen: 800 });
+    const b = { kind: 'claims_pay', claims: [{ id: one.id, expectedVersion: 2 }, { id: two.id, expectedVersion: 2 }], paidOn: '2026-12-20', moneyAccountId: 'ac_m' } as const;
+    const money = [{ id: 'ac_m', title: '普通預金' }];
+    const ask = (approved: ClaimView[], over: Partial<{ paidOn: string; moneyAccountId: string }> = {}, refunds = {}) => shownPayback({ ...b, claims: [...b.claims], ...over }, approved, money, refunds, '2027-01-01');
+    const shown = ask([one, two]);
+    expect(row(shown, '合計')).toMatchObject({ value: '2,000円（2 件・2 人）', strong: true });
+    expect(row(shown, '返金した口座')).toMatchObject({ value: '普通預金', strong: true });
+    expect(row(shown, '合成 次郎')?.value).toContain('R-2026-002');
+    expect(shown.text).toContain('お金は動きません');
+    expect(shown).toMatchObject({ blocked: null, warnings: [], press: '返金済みにする' });
+    expect(ask([one]).blocked).toMatch(/^1 件の申請は、/);
+    expect(ask([one, { ...two, version: 3 }]).blocked).toContain('変わったか');
+    expect(ask([one, { ...two, mine: true }]).blocked).toContain('自分の立替');
+    expect(ask([one, two], {}, { u2: { setByYou: true } }).blocked).toContain('代わりに登録');
+    expect(ask([one, two], { moneyAccountId: 'ac_x' }).blocked).toContain('口座が見つかりません');
+    expect(ask([one, two], { paidOn: '2027-01-02' }).warnings).toHaveLength(1);
+  });
+
+  it('shows each field a change touches, from what to what, and blocks one that may not be changed here', () => {
+    const tx = { kind: 'expense', date: '2026-11-02', accrualDate: '2026-11-01', amountYen: 3000, accountId: 'ac_m', toAccountId: null, categoryId: 'ac_1', toCategoryId: null, counterparty: '合成商店', memo: '合成の摘要', department: '' } as const;
+    const detail = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ tx: { ...tx, number: 'T-2026-000001', kindLabel: '支出', version: 4, voided: null, editableHere: true, editElsewhere: null, ...over }, link: null, closedThrough: null, ...rest }) as unknown as TxDetailResponse;
+    const b = { kind: 'tx_update', txId: 'tx_0123456789abcdef', expectedVersion: 4, tx: { ...tx, categoryId: 'ac_2', memo: '' }, reason: '科目の誤り' } as const;
+    const shown = shownChange(b, detail(), accounts);
+    expect(row(shown, '変える：科目')).toMatchObject({ value: '消耗品費 → 会議費', strong: true });
+    expect(row(shown, '変える：摘要')).toMatchObject({ value: '合成の摘要 → （空）', strong: true });
+    expect(shown.rows.filter((r) => r.label.startsWith('変える'))).toHaveLength(2);
+    expect(shown).toMatchObject({ blocked: null, press: '変更する' });
+    expect(shown.says).toContain('科目・摘要');
+    // Linked to a line of the bank: the money's own fields stay, the rest may change.
+    expect(shownChange(b, detail({}, { link: {} }), accounts).blocked).toBeNull();
+    expect(shownChange({ ...b, tx: { ...tx, amountYen: 3100 } }, detail({}, { link: {} }), accounts).blocked).toContain('結び付いている');
+    expect(row(shownChange({ ...b, tx: { ...tx, amountYen: 3100 } }, detail(), accounts), '変える：金額')?.value).toBe('3,000円 → 3,100円');
+    expect(shownChange(b, detail({ version: 5 }), accounts).blocked).toContain('変わったか');
+    expect(shownChange(b, detail({ editableHere: false, editElsewhere: '立替精算で直します。' }), accounts).blocked).toBe('立替精算で直します。');
+    expect(shownChange(b, detail({}, { closedThrough: '2026-11-30' }), accounts).blocked).toContain('締めた期間');
+  });
+
+  it('shows where a 解除 puts the 締めの日, and blocks it once another month was closed', () => {
+    const view = (over: Record<string, unknown> = {}) => ({ closedThrough: '2026-11-30', canEdit: true, last: { month: '2026-11', rangeLabel: '2026年10月〜11月', reopensTo: '2026-09-30' }, ...over }) as unknown as MonthCloseView;
+    const b = { kind: 'month_reopen', month: '2026-11', expected: '2026-11-30', reason: '記帳もれ' } as const;
+    const shown = shownReopen(b, view());
+    expect(row(shown, '締めの日')).toMatchObject({ value: '2026-11-30 → 2026-09-30', strong: true });
+    expect(row(shown, '理由')).toMatchObject({ value: '記帳もれ', strong: true });
+    expect(shown).toMatchObject({ blocked: null, press: '締めを解除する' });
+    expect(shownReopen(b, view({ closedThrough: '2026-12-31' })).blocked).toContain('変わったか');
+    expect(shownReopen(b, view({ last: null })).blocked).toContain('変わったか');
+    expect(shownReopen(b, view({ canEdit: false })).blocked).toContain('会計の確定');
   });
 });

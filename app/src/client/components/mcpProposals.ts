@@ -1,12 +1,12 @@
 import { bulletinAudienceLabel, bulletinPeriodLabel, type BulletinInput } from '../../shared/bulletin.js';
 import { yen, type AccountView, type ClaimView } from '../../shared/books.js';
-import type { ClaimRules } from '../../shared/books-claims.js';
+import type { ClaimRules, RefundSummary } from '../../shared/books-claims.js';
 import type { TxDetailResponse } from '../../shared/books-ledger-tx.js';
 import { CLOSE_STATE_LABELS, type MonthCloseView } from '../../shared/books-month-close.js';
 import { parseRecipient, type MailApprovalDetail } from '../../shared/mailbox.js';
 import { sendAtLabel } from '../../shared/mailSchedule.js';
 import { screenMail } from '../../shared/mailScreen.js';
-import type { McpClaimProposal, McpMailProposal, McpMonthProposal, McpTxProposal } from '../../shared/mcpProposals.js';
+import { TX_FIELDS, txDraftOf, type McpClaimProposal, type McpMailProposal, type McpMonthProposal, type McpPaybackProposal, type McpTxDraft, type McpTxProposal } from '../../shared/mcpProposals.js';
 import { daysToClaim, lateClaim, noReceiptText } from './books/claims/claimRule.js';
 
 // What the member reads before they press an AI からの確認待ち (2027-01-01, McpProposalsPanel.tsx): whom it reaches first,
@@ -80,8 +80,9 @@ const CHANGED_BOOKS = 'AI が用意したあとに変わったか、もう済ん
 
 /** The claim as the server has it now. `accounts`: the 科目 of spending; `rules`: the committee's (立替の確認の決まり). */
 export function shownClaim(b: McpClaimProposal, c: ClaimView, accounts: Pick<AccountView, 'id' | 'title'>[], rules: Pick<ClaimRules, 'deadlineDays' | 'noReceipt'>): ShownProposal {
-  const stale = c.version !== b.expectedVersion || c.state !== 'submitted';
-  const own = c.mine || c.recordedByMe === true;
+  const undo = b.kind === 'claim_unapprove' || b.kind === 'claim_unpay';
+  const stale = c.version !== b.expectedVersion || c.state !== (b.kind === 'claim_unapprove' ? 'approved' : b.kind === 'claim_unpay' ? 'paid' : 'submitted');
+  const own = b.kind === 'claim_unapprove' ? false : b.kind === 'claim_unpay' ? c.mine : c.mine || c.recordedByMe === true;
   const rows: ShownProposal['rows'] = [
     { label: '申請した人', value: c.claimantName, strong: true },
     { label: '金額', value: yen(c.amountYen), strong: true },
@@ -91,8 +92,21 @@ export function shownClaim(b: McpClaimProposal, c: ClaimView, accounts: Pick<Acc
     { label: '部局', value: c.department || '（なし）' },
     { label: '領収書', value: c.receipts.length > 0 ? `${c.receipts.length} 枚（${c.receipts.map((r) => r.name).join('、')}）` : 'なし' },
     ...(c.preapproval ? [{ label: '事前の承認', value: c.preapproval }] : []),
+    ...(undo && c.accountTitle ? [{ label: '科目', value: c.accountTitle }] : []),
+    ...(c.paidOn ? [{ label: '返金した日', value: `${c.paidOn}${c.paidFromTitle ? `（${c.paidFromTitle}）` : ''}` }] : []),
   ];
   const blocked = stale ? `この申請は、${CHANGED_BOOKS}` : own ? '自分の立替と、自分が代わりに登録した立替は、「会計の確定」の権限があるほかの人が行います。' : null;
+  if (b.kind === 'claim_unapprove' || b.kind === 'claim_unpay') {
+    const back = b.kind === 'claim_unpay' ? '返金待ち' : '確認待ち';
+    return {
+      rows: [...rows, { label: '理由', value: b.note, strong: true }],
+      text: c.purpose,
+      warnings: [],
+      blocked,
+      says: `${b.kind === 'claim_unpay' ? '返金済みにしたこと' : '承認'}を取り消して、${back}に戻します。帳簿の記録も取り消されます${b.kind === 'claim_unpay' ? '（渡したお金は戻りません）' : ''}`,
+      press: b.kind === 'claim_unpay' ? '返金を取り消す' : '承認を取り消す',
+    };
+  }
   if (b.kind === 'claim_reject') {
     return { rows: [...rows, { label: '理由', value: b.note, strong: true }], text: c.purpose, warnings: [], blocked, says: `この理由を付けて、${c.claimantName}さんに差し戻します`, press: '差し戻す' };
   }
@@ -112,7 +126,7 @@ export function shownClaim(b: McpClaimProposal, c: ClaimView, accounts: Pick<Acc
   };
 }
 
-export function shownVoid(b: McpTxProposal, { tx: t, link, closedThrough }: Pick<TxDetailResponse, 'tx' | 'link' | 'closedThrough'>): ShownProposal {
+export function shownVoid(b: Extract<McpTxProposal, { kind: 'tx_void' }>, { tx: t, link, closedThrough }: Pick<TxDetailResponse, 'tx' | 'link' | 'closedThrough'>): ShownProposal {
   const side = (title: string, value: string | null) => (value ? [{ label: title, value }] : []);
   const stale = t.version !== b.expectedVersion || t.voided;
   const closed = closedThrough !== null && (t.date <= closedThrough || (!t.itemId && t.accrualDate <= closedThrough));
@@ -137,7 +151,7 @@ export function shownVoid(b: McpTxProposal, { tx: t, link, closedThrough }: Pick
   };
 }
 
-export function shownClose(b: McpMonthProposal, v: Pick<MonthCloseView, 'target' | 'closedThrough' | 'canEdit'>): ShownProposal {
+export function shownClose(b: Extract<McpMonthProposal, { kind: 'month_close' }>, v: Pick<MonthCloseView, 'target' | 'closedThrough' | 'canEdit'>): ShownProposal {
   const t = v.target;
   const stale = v.closedThrough !== b.expected || t.month !== b.month;
   const left = t.checks.filter((c) => c.state === 'open' || c.state === 'unknown');
@@ -152,5 +166,77 @@ export function shownClose(b: McpMonthProposal, v: Pick<MonthCloseView, 'target'
     blocked: stale ? `締めの日は、${CHANGED_BOOKS}` : !v.canEdit ? '会計の「会計の確定」の権限が要ります。' : !t.ready ? `${t.rangeLabel}は、まだ締められません。会計の「月の締め」で、残っていることを確かめてください。` : null,
     says: `${left.length > 0 ? `注意 ${left.length} 件を確認したうえで、` : ''}${t.rangeLabel}を締めます`,
     press: `${t.rangeShortLabel}を締める`,
+  };
+}
+
+/** Each claim with whom and how much, and the day and the account the money left by. `approved`: 返金待ち now. */
+export function shownPayback(b: McpPaybackProposal, approved: ClaimView[], accounts: Pick<AccountView, 'id' | 'title'>[], refunds: Record<string, Pick<RefundSummary, 'setByYou'>>, today: string): ShownProposal {
+  const claims = b.claims.map((asked) => approved.find((c) => c.id === asked.id && c.version === asked.expectedVersion) ?? null);
+  const here = claims.filter((c) => c !== null);
+  const total = here.reduce((n, c) => n + c.amountYen, 0);
+  const people = new Set(here.map((c) => c.claimantId)).size;
+  const money = accounts.find((a) => a.id === b.moneyAccountId);
+  return {
+    rows: [
+      { label: '合計', value: `${yen(total)}（${here.length} 件・${people} 人）`, strong: true },
+      { label: '返金した日', value: b.paidOn, strong: true },
+      { label: '返金した口座', value: money?.title ?? '（見つかりません）', strong: true },
+      ...here.map((c) => ({ label: c.claimantName, value: `${yen(c.amountYen)}（${c.number}・${c.purpose}）` })),
+    ],
+    text: '返金したことを帳簿に記録します。ここから、お金は動きません。振込や手渡しが済んでいることを確かめてください。',
+    warnings: b.paidOn > today ? [`返金した日（${b.paidOn}）が、今日より後です。`] : [],
+    blocked:
+      here.length < claims.length
+        ? `${claims.length - here.length} 件の申請は、${CHANGED_BOOKS}`
+        : here.some((c) => c.mine)
+          ? '自分の立替は、「会計の確定」の権限があるほかの人が返金済みにします。'
+          : here.some((c) => refunds[c.claimantId]?.setByYou)
+            ? '返金先を自分が代わりに登録した人の立替は、ほかの人が返金済みにします。'
+            : money
+              ? null
+              : '返金した口座が見つかりません。会計の画面で行ってください。',
+    says: `${yen(total)} を ${b.paidOn} に「${money?.title ?? ''}」から返金したことを確かめました。${here.length} 件を返金済みにします`,
+    press: '返金済みにする',
+  };
+}
+
+/** What changes, from what to what, and the transaction it changes. */
+export function shownChange(b: Extract<McpTxProposal, { kind: 'tx_update' }>, { tx: t, link, closedThrough }: Pick<TxDetailResponse, 'tx' | 'link' | 'closedThrough'>, accounts: Pick<AccountView, 'id' | 'title'>[]): ShownProposal {
+  const before = txDraftOf(t);
+  const changed = TX_FIELDS.filter((f) => before[f.key] !== b.tx[f.key]);
+  const say = (f: (typeof TX_FIELDS)[number], v: McpTxDraft): string => (f.account ? (accounts.find((a) => a.id === v[f.key])?.title ?? '（見つかりません）') : f.key === 'amountYen' ? yen(v.amountYen) : String(v[f.key] ?? '') || '（空）');
+  const stale = t.version !== b.expectedVersion || t.voided || t.kind !== b.tx.kind;
+  // The money's day alone may move out of a closed 発生日's way (ledger/write.ts): the route has the last word there.
+  const closed = closedThrough !== null && (t.date <= closedThrough || b.tx.date <= closedThrough);
+  return {
+    rows: [
+      { label: '取引', value: `${t.number}（${t.kindLabel}・${yen(t.amountYen)}）` },
+      { label: '日付', value: t.date },
+      ...(changed.some((f) => f.key === 'counterparty') ? [] : [{ label: '相手先', value: t.counterparty || '（なし）' }]),
+      ...changed.map((f) => ({ label: `変える：${f.label}`, value: `${say(f, before)} → ${say(f, b.tx)}`, strong: true as const })),
+      { label: '理由', value: b.reason, strong: true },
+    ],
+    text: t.memo || '（摘要なし）',
+    warnings: [],
+    blocked: stale ? `この取引は、${CHANGED_BOOKS}` : !t.editableHere ? (t.editElsewhere ?? 'この取引は、記帳した画面で直してください。') : link && changed.some((f) => f.money) ? '明細の行と結び付いているため、金額・日付・口座は変えられません。先に明細との結び付けを解除してください。' : closed ? `締めた期間（${closedThrough} まで）の取引です。` : null,
+    says: `この取引の ${changed.map((f) => f.label).join('・')} を変えます。前の値は履歴に残ります`,
+    press: '変更する',
+  };
+}
+
+export function shownReopen(b: Extract<McpMonthProposal, { kind: 'month_reopen' }>, v: Pick<MonthCloseView, 'last' | 'closedThrough' | 'canEdit'>): ShownProposal {
+  const l = v.last;
+  const stale = v.closedThrough !== b.expected || l?.month !== b.month;
+  return {
+    rows: [
+      { label: '解除する締め', value: l?.rangeLabel ?? '（なし）', strong: true },
+      { label: '締めの日', value: `${v.closedThrough ?? '（なし）'} → ${l?.reopensTo ?? '（締めていない）'}`, strong: true },
+      { label: '理由', value: b.reason, strong: true },
+    ],
+    text: '解除すると、この期間の取引を、また足したり直したりできるようになります。役員会に出した月の報告と、数字が変わることがあります。',
+    warnings: [],
+    blocked: stale ? `締めの日は、${CHANGED_BOOKS}` : !v.canEdit ? '会計の「会計の確定」の権限が要ります。' : null,
+    says: `${l?.rangeLabel ?? ''}の締めを解除します`,
+    press: '締めを解除する',
   };
 }
