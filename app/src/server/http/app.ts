@@ -16,7 +16,7 @@ import { installDiscordAuth, singleCookie, type DiscordAuthRuntime } from '../di
 import { OIDC_CONSENT_PATH, OIDC_SERVER_PATHS, registerOidcRoutes } from '../oidc/routes.js';
 import { MCP_CONSENT_PATH, MCP_SERVER_PATHS, registerMcpRoutes, type McpRoutesHandle } from '../mcp/routes.js';
 import type { McpRuntime } from '../mcp/runtime.js';
-import { MCP_WRITE_ROUTES } from '../mcp/tools.js';
+import { mcpWriteRoutes } from '../mcp/tools.js';
 import { isTemporaryStaffLoginId } from '../discord-auth/temporary-staff.js';
 import { followDepartmentOrder } from '../assignments/order.js';
 import { registerAssignmentsRoutes } from '../assignments/routes.js';
@@ -602,7 +602,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         console.error(`「すべての端末からログアウト」で終えた AI の接続 ${ended.length} 件を、ログインの記録に残せませんでした。`);
       }
     };
-    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp?.config.scopes.includes('books:write') ? MCP_WRITE_ROUTES : [], onSignOutEverywhere });
+    discordApi = installDiscordAuth(app, options.discord!, { listenPort: options.listenPort, isAllowedLoopbackHost: isAllowedHost, sessionUser, sessionStartup, serverToServerPaths, internalPaths: [...DISCORD_LINE_PATHS, ...FILEBOX_INGEST_PATH_LIST], internalWrites: options.mcp ? mcpWriteRoutes(options.mcp.config.scopes) : [], onSignOutEverywhere });
     const signIn = discordApi;
     installConfirmGate(app, {
       session: (request) => (signIn.inProcess(request) ? null : signIn.currentSession(request)),
