@@ -8,12 +8,13 @@ import type { FeatureSettingsStatus } from './feature-settings.js';
 import type { WatchLevel } from './watch.js';
 
 /** In the order of the screen. */
-export const FEATURE_CONFIG_KEYS = ['line', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager', 'siteStats', 'mcp'] as const;
+export const FEATURE_CONFIG_KEYS = ['line', 'connect', 'minutes', 'booksSheets', 'booksRefund', 'booksFileboxIngest', 'bank', 'availability', 'vault', 'siteEditor', 'push', 'tagManager', 'siteStats', 'mcp'] as const;
 export type FeatureConfigKey = (typeof FEATURE_CONFIG_KEYS)[number];
 
 /** The feature's name on the screen and its file (the same names as the server's *_CONFIG_FILE, checked by a test). */
 export const FEATURE_CONFIG_INFO: Record<FeatureConfigKey, { label: string; file: string }> = {
   line: { label: '公式LINE', file: 'line.json' },
+  connect: { label: 'シートの宛先と差し込み送信', file: 'connect.json' },
   minutes: { label: '議事録', file: 'minutes.json' },
   booksSheets: { label: '会計のスプレッドシート', file: 'books-sheets.json' },
   booksRefund: { label: '立替精算の返金先', file: 'books-refund.json' },

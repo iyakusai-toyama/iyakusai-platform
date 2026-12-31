@@ -2,6 +2,7 @@
 // Only authorized, display-ready data appears here. External LINE IDs, retry keys,
 // consent secrets and provenance cursors are deliberately absent (targets are masked).
 import type { HandlingStatus, NoteView, ThreadListItem, TriageView } from './api.js';
+import type { ConnectView } from './connect.js';
 
 export const LINE_LIMITS = {
   /** Text message limit of the Messaging API. */
@@ -399,6 +400,8 @@ export interface BroadcastOptionsResponse {
   filesEnabled?: boolean;
   /** Mock connector (synthetic version). */
   mock: boolean;
+  /** Recipients from a spreadsheet and one message for each row (2026-12-31, connect.ts); absent: off on this server. */
+  connect?: ConnectView;
 }
 
 export interface BroadcastPreviewResponse {

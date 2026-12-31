@@ -33,6 +33,8 @@ export class SmtpError extends Error {
     readonly code: number | null,
     readonly delivered: 'no' | 'unknown',
     message: string,
+    /** The account's sending limit of the day is used up (Gmail: 5.4.5): the rest of the day's mail is refused too. */
+    readonly dailyLimit = false,
   ) {
     super(message);
   }
@@ -48,6 +50,8 @@ interface Reply {
   lines: string[];
 }
 
+/** "550-5.4.5 Daily user sending limit exceeded." (support.google.com/a/answer/3726730) */
+const DAILY_LIMIT = /^\d{3}[ -][45]\.4\.5\b/;
 const STEP_TIMEOUT_MS = 30_000;
 const DATA_TIMEOUT_MS = 120_000;
 
@@ -206,7 +210,10 @@ export function smtpTransport(s: SmtpSettings, connect: Connector = connectSocke
         } catch {
           throw new SmtpError(step, null, step === 'data' ? 'unknown' : 'no', 'メールサーバーとの通信が途中で切れました。');
         }
-        if (!ok(reply.code)) throw new SmtpError(step, reply.code, 'no', `メールサーバーが受け付けませんでした（${reply.code}）。`);
+        if (!ok(reply.code)) {
+          const dailyLimit = reply.lines.some((l) => DAILY_LIMIT.test(l));
+          throw new SmtpError(step, reply.code, 'no', dailyLimit ? `委員会の Gmail の 1 日の送信数の上限に達しました（${reply.code}）。上限は最長 24 時間で戻ります。` : `メールサーバーが受け付けませんでした（${reply.code}）。`, dailyLimit);
+        }
         return reply;
       };
       const command = async (line: string, step: SmtpError['step'], ok: (code: number) => boolean) => {
@@ -238,7 +245,7 @@ export function smtpTransport(s: SmtpSettings, connect: Connector = connectSocke
         for (const to of envelope.to) await command(`RCPT TO:<${path(to)}>`, 'recipient', (code) => code === 250 || code === 251);
         await command('DATA', 'data', (code) => code === 354).catch((err: unknown) => {
           // The message itself has not been sent yet.
-          if (err instanceof SmtpError) throw new SmtpError('data', err.code, 'no', err.message);
+          if (err instanceof SmtpError) throw new SmtpError('data', err.code, 'no', err.message, err.dailyLimit);
           throw err;
         });
         // The wait for the answer starts once the whole message is handed over (a large one takes a while);

@@ -6,6 +6,9 @@ import { LINE_ATTACH_LIMITS, MOCK_PUSH_OUTCOMES, type BroadcastSendResponse, typ
 import { DomainError, type User } from '../domain/types.js';
 import { readableConversation, replyableConversation } from '../line/access.js';
 import { beginBroadcast, broadcastOptions, broadcastSummary, previewBroadcast, stopsBroadcast } from '../line/broadcast.js';
+import { OfficialLinePort } from '../connect/line-port.js';
+import type { LinePort } from '../connect/port.js';
+import type { ConnectView } from '../../shared/connect.js';
 import { lineCommitteeAccess, setLineCommitteeGrant } from '../line/committee.js';
 import { MockLinePushConnector, type LinePushConnector, type LinePushOutcome } from '../line/connector.js';
 import { registerDiscordLineRoutes, type DiscordLineOptions } from '../line/discord.js';
@@ -60,6 +63,8 @@ export interface LineRouteContext {
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
   requireUser: (request: FastifyRequest) => User;
   requireDemoAdmin: (request: FastifyRequest, action: string) => User;
+  /** Recipients from a spreadsheet and 差し込み送信 (2026-12-31, connect/); null or absent: off. */
+  connect?: ConnectView | null;
   /**
    * The committee's official LINE account (2026-10-28): grants like the committee mailbox's under
    * /api/line/admin/access instead of the synthetic /api/admin/line routes, and LINE's own facts (member count,
@@ -154,6 +159,8 @@ export interface LineRoutesHandle {
   reset: (now: string) => void;
   /** Removes expired images (7 days) and stray files; the committee calls it every hour. */
   sweepMedia: () => void;
+  /** One message for each row of a table (2026-12-31, connect/batches.ts). `gapMs`: the time between two (tests). */
+  batchPort: (gapMs?: number) => LinePort;
 }
 
 const RESULT_NOT_SAVED = '送信要求の結果を保存できませんでした。結果不明として扱います。再試行は同じ再送キーを使うため二重には送られません。';
@@ -363,7 +370,7 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
   app.get('/api/line/accounts/:accountId/broadcast', async (request) => {
     const user = requireUser(request);
     const { accountId } = parse(accountParams, request.params);
-    return broadcastOptions(store.current, user, accountId, Date.parse(clock()), sendContext());
+    return { ...broadcastOptions(store.current, user, accountId, Date.parse(clock()), sendContext()), ...(ctx.connect ? { connect: ctx.connect } : {}) };
   });
 
   app.post('/api/line/accounts/:accountId/broadcast/preview', async (request) => {
@@ -692,5 +699,6 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
       if (line.connector instanceof MockLinePushConnector) line.connector.reset();
     },
     sweepMedia,
+    batchPort: (gapMs) => new OfficialLinePort({ store, clock, inFlight, attempt, quota: lineQuota, sendContext: () => sendContext(), ...(gapMs !== undefined ? { gapMs } : {}) }),
   };
 }

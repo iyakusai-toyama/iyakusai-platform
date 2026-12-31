@@ -681,11 +681,12 @@ export class MailboxStore {
 
   /**
    * Sends by this person since `since`, for the notice about many sends (MANY_SENDS_AN_HOUR). Mail a reviewer approved
-   * does not count (2026-12-31): a person looked at each of them.
+   * does not count (2026-12-31): a person looked at each of them. Nor does a batch's (connect/, their tokens): how many
+   * it sends is said before it starts.
    */
   sendsSince(userId: string, since: string): number {
     const approved = 'SELECT 1 FROM send_requests r LEFT JOIN send_schedules s ON s.request_id=r.id WHERE r.send_token=o.client_token AND coalesce(s.direct,0)=0';
-    return Number((this.db.prepare(`SELECT count(*) AS n FROM outgoing o WHERE o.user_id=? AND o.created_at>=? AND o.status<>'failed' AND NOT EXISTS (${approved})`).get(userId, since) as { n: number }).n);
+    return Number((this.db.prepare(`SELECT count(*) AS n FROM outgoing o WHERE o.user_id=? AND o.created_at>=? AND o.status<>'failed' AND o.client_token NOT LIKE 'connect-%' AND NOT EXISTS (${approved})`).get(userId, since) as { n: number }).n);
   }
 
   /**

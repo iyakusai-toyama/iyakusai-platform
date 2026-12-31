@@ -6,6 +6,7 @@ import { loadAvailabilityConfig, type AvailabilityConfig } from '../availability
 import { loadBooksRefundConfig, type BooksRefundConfig } from '../books/claims/refund-config.js';
 import { loadFileboxIngestConfig, type FileboxIngestConfig } from '../books/filebox/ingest-config.js';
 import { loadBooksSheetsConfig, type BooksSheetsConfig } from '../books/sheets-config.js';
+import { loadConnectConfig, type ConnectConfig } from '../connect/config.js';
 import { loadLineConfig, type LineOaConfig } from '../line/oa-config.js';
 import { loadMinutesConfig, type MinutesConfig } from '../minutes/config.js';
 import { parseKeyMaterial } from '../tasks/signing.js';
@@ -64,6 +65,8 @@ export interface MailboxConfig {
   send: MailSendConfig | null;
   /** The official LINE account (line.json next to this file, 2026-10-28); absent or null when LINE is off. */
   line?: LineOaConfig | null;
+  /** Sending to the people of a table (connect.json next to this file, 2026-12-31); absent or null when it is off. */
+  connect?: ConnectConfig | null;
   /** Meeting minutes (minutes.json next to this file, α 2026-11-02); absent or null when they are off. */
   minutes?: MinutesConfig | null;
   /** The books' master spreadsheet (books-sheets.json next to this file, 2026-11-05); absent or null when it is off. */
@@ -305,7 +308,14 @@ export function parseMailboxConfig(env: NodeJS.ProcessEnv, discordMode: boolean)
   const tagManager = optional('tagManager', 'アクセス解析（Google タグ マネージャー）', () => loadTagManagerConfig(file));
   const siteStats = optional('siteStats', 'Webサイトの閲覧数（Google アナリティクス）', () => loadSiteStatsConfig(file));
   const mcp = optional('mcp', 'AI の接続（MCP）', () => loadMcpConfig(file));
-  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, siteStats, mcp, features };
+  const connect = optional('connect', 'シートの宛先と差し込み送信', () => {
+    const config = loadConnectConfig(file);
+    // Whoever may send can read what this account can: an account that also opens the books or members' calendars would show them.
+    const others = [booksSheets?.clientEmail, availability?.key.clientEmail, siteStats?.key.clientEmail];
+    if (config?.sheetKey && others.includes(config.sheetKey.clientEmail)) throw new ConfigError('connect.json のサービスアカウントが、会計のスプレッドシート・空き具合・閲覧数のどれかと同じです。シートの読み取り専用に、別のサービスアカウントを作ってください。');
+    return config;
+  });
+  return { ...mailbox, line, minutes, booksSheets, bank, availability, vault, siteEditor, booksRefund, booksFileboxIngest, push, tagManager, siteStats, mcp, connect, features };
 }
 
 /**

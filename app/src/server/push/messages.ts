@@ -3,7 +3,7 @@ import { boardPostHref } from '../../shared/bulletin.js';
 import type { PushMessage } from '../../shared/push.js';
 import type { ClaimNotice } from '../books/claims/notice.js';
 import type { BulletinRow } from '../bulletin/store.js';
-import type { ApprovalNotice } from '../mailbox/approval-notice.js';
+import { approvalPath, type ApprovalNotice } from '../mailbox/approval-notice.js';
 import type { LineArrival } from '../mailbox/routes.js';
 import { pushSubject } from './service.js';
 
@@ -20,13 +20,21 @@ const APPROVAL_TITLE: Record<ApprovalNotice['kind'], string> = {
   unscheduled: '予約したメールが承認待ちに戻りました',
   send_failed: '予約したメールを送信できませんでした',
   send_unknown: '予約したメールが送信できたか確認できません',
+  batch_trouble: '差し込み送信に、確認が必要なことがあります',
+};
+
+/** … of a whole batch (差し込み送信, 2026-12-31). */
+const BATCH_TITLE: Partial<Record<ApprovalNotice['kind'], string>> = {
+  requested: '差し込み送信の承認依頼',
+  approved: '依頼した差し込み送信が承認されました',
+  returned: '依頼した差し込み送信が差し戻されました',
 };
 
 export function approvalPush(notice: ApprovalNotice): PushMessage {
   return {
-    title: APPROVAL_TITLE[notice.kind],
-    body: pushSubject(notice.subject),
-    url: `/#/all?approval=${encodeURIComponent(notice.requestId)}`,
+    title: (notice.batch && BATCH_TITLE[notice.kind]) ?? APPROVAL_TITLE[notice.kind],
+    body: notice.batch ? `${pushSubject(notice.subject, 60)}（${notice.batch.count} 通）` : pushSubject(notice.subject),
+    url: approvalPath(notice),
     tag: `approval-${notice.requestId}`,
   };
 }

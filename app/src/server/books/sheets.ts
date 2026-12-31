@@ -19,13 +19,15 @@ import type { BooksSheetsConfig } from './sheets-config.js';
 export const TOKEN_URL = GOOGLE_TOKEN_URL;
 export const SHEETS_ORIGIN = 'https://sheets.googleapis.com';
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+/** Reading only: the sheets members read recipients from (connect/sheet-source.ts, 2026-12-31). */
+export const READONLY_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 const TIMEOUT_MS = 20_000;
 const MAX_BODY = 2_000_000;
 /** The invisible mark on the tabs the app made. */
 export const TAB_MARK = 'iyakusai-books-tab';
 export const PROTECTION_NOTE = '医薬祭の基盤システム（会計）が書き込む表です。直すときは基盤の「会計」から。';
 
-export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'other_file' | 'protected' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid' | 'build';
+export type SheetsFailure = 'credential' | 'token' | 'forbidden' | 'not_found' | 'foreign_tab' | 'other_file' | 'protected' | 'rate_limited' | 'server' | 'network' | 'timeout' | 'invalid' | 'too_large' | 'not_a_sheet' | 'build';
 
 export const SHEETS_FAILURE_LABELS: Record<SheetsFailure, string> = {
   credential: 'サービスアカウントの鍵で署名できませんでした（鍵のファイルを確かめてください）',
@@ -40,6 +42,8 @@ export const SHEETS_FAILURE_LABELS: Record<SheetsFailure, string> = {
   network: 'Google に接続できませんでした',
   timeout: 'Google の応答が時間内にありませんでした',
   invalid: 'Google の応答が想定と違いました',
+  too_large: '表が大きすぎて読み取れませんでした',
+  not_a_sheet: 'Excel などのファイルのため、スプレッドシートとして読み取れませんでした',
   build: '帳簿から表を作れませんでした（システム課に連絡してください）',
 };
 
@@ -67,9 +71,9 @@ export interface SheetTab {
 }
 
 /** The signed assertion of Google's service-account flow (RS256, one hour). */
-export function serviceAccountAssertion(config: Pick<BooksSheetsConfig, 'clientEmail' | 'privateKey'>, nowSeconds: number): string {
+export function serviceAccountAssertion(config: Pick<BooksSheetsConfig, 'clientEmail' | 'privateKey'>, nowSeconds: number, scope: string = SCOPE): string {
   try {
-    return signServiceAccountAssertion(config, SCOPE, nowSeconds);
+    return signServiceAccountAssertion(config, scope, nowSeconds);
   } catch {
     throw new SheetsError('credential');
   }
@@ -77,8 +81,10 @@ export function serviceAccountAssertion(config: Pick<BooksSheetsConfig, 'clientE
 
 /** Of a refusal's body only this is read: Google says a cell is protected from the account in a 400 of its own words. */
 const PROTECTED = /protected (?:cell|range|sheet)/i;
+/** … and, of an Excel file kept on Drive, that it is no spreadsheet of Google's. */
+const NOT_A_SHEET = /not supported for this document/i;
 const failureOf = (status: number, body: string): SheetsFailure =>
-  status === 400 && PROTECTED.test(body) ? 'protected' : status === 401 ? 'token' : status === 403 ? 'forbidden' : status === 404 ? 'not_found' : status === 429 ? 'rate_limited' : status >= 500 ? 'server' : 'invalid';
+  status === 400 && PROTECTED.test(body) ? 'protected' : status === 400 && NOT_A_SHEET.test(body) ? 'not_a_sheet' : status === 401 ? 'token' : status === 403 ? 'forbidden' : status === 404 ? 'not_found' : status === 429 ? 'rate_limited' : status >= 500 ? 'server' : 'invalid';
 
 /** A day as the spreadsheet's date number (days since 1899-12-30); anything else as it is. */
 export function sheetDate(value: Cell): Cell {
@@ -108,6 +114,8 @@ export class SheetsClient {
     readonly key: Pick<BooksSheetsConfig, 'clientEmail' | 'privateKey'>,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
+    /** `scope`: what the token may do; `maxBody`: the largest answer that is read. */
+    private readonly options: { scope?: string; maxBody?: number } = {},
   ) {}
 
   private async call(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
@@ -119,7 +127,7 @@ export class SheetsClient {
     }
     const text = await res.text().catch(() => '');
     if (!res.ok) throw new SheetsError(url === TOKEN_URL && res.status === 400 ? 'token' : failureOf(res.status, text));
-    if (text.length > MAX_BODY) throw new SheetsError('invalid');
+    if (text.length > (this.options.maxBody ?? MAX_BODY)) throw new SheetsError(this.options.maxBody ? 'too_large' : 'invalid');
     try {
       return text ? JSON.parse(text) : {};
     } catch {
@@ -130,7 +138,7 @@ export class SheetsClient {
   private async accessToken(): Promise<string> {
     const now = this.now();
     if (this.token && this.token.until > now) return this.token.value;
-    const assertion = serviceAccountAssertion(this.key, Math.floor(now / 1000));
+    const assertion = serviceAccountAssertion(this.key, Math.floor(now / 1000), this.options.scope);
     const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion });
     const out = (await this.call(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() }, TIMEOUT_MS)) as { access_token?: unknown; expires_in?: unknown };
     if (typeof out.access_token !== 'string' || !/^[A-Za-z0-9._~+/-]{16,4096}=*$/.test(out.access_token)) throw new SheetsError('invalid');

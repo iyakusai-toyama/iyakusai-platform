@@ -1,6 +1,7 @@
 // Committee mailbox API contract (Discord login with SMM_MAIL_DIR): the parts the synthetic test
 // version does not have. Thread, message and handling views are the shared ones in api.ts.
 import type { Persona } from './api.js';
+import type { ConnectView } from './connect.js';
 import type { SignatureChoices, SignatureParts } from './signature.js';
 
 /** GET /api/mail/status: whether the mailbox exists here and whether this device must type the password again. */
@@ -125,6 +126,8 @@ export interface MailSendOptions {
    * The screens say 模擬送信. Absent on the committee mailbox.
    */
   mock?: true;
+  /** Recipients from a spreadsheet and one mail for each row (2026-12-31, connect.ts); absent: off on this server. */
+  connect?: ConnectView;
 }
 
 /** The "message" part of POST /api/mail/send (multipart/form-data; files are the "attachments" parts). */

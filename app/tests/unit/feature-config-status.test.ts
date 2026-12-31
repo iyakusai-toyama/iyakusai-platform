@@ -8,6 +8,7 @@ import { BANK_CONFIG_FILE } from '../../src/server/bank/config.js';
 import { BOOKS_REFUND_CONFIG_FILE } from '../../src/server/books/claims/refund-config.js';
 import { FILEBOX_INGEST_CONFIG_FILE } from '../../src/server/books/filebox/ingest-config.js';
 import { BOOKS_SHEETS_FILE } from '../../src/server/books/sheets-config.js';
+import { CONNECT_CONFIG_FILE } from '../../src/server/connect/config.js';
 import { listedKeys } from '../../src/server/config-names.js';
 import { LINE_CONFIG_FILE } from '../../src/server/line/oa-config.js';
 import { parseMailboxConfig } from '../../src/server/mailbox/config.js';
@@ -149,6 +150,7 @@ describe('the optional features’ files at the start', () => {
       tagManager: 'read',
       siteStats: 'off',
       mcp: 'off',
+      connect: 'off',
     });
     const reason = (key: string) => features.find((f) => f.key === key)!.reason!;
     expect(reason('line')).toMatch(/^receiver\.pullTokenFile（受け口の読み出し用トークン）のファイルが無いか、読み込めません。$/);
@@ -211,6 +213,7 @@ describe('the screen’s words and the line at the top', () => {
   it('names the same files as the server', () => {
     expect(FEATURE_CONFIG_KEYS.map((k) => FEATURE_CONFIG_INFO[k].file)).toEqual([
       LINE_CONFIG_FILE,
+      CONNECT_CONFIG_FILE,
       MINUTES_CONFIG_FILE,
       BOOKS_SHEETS_FILE,
       BOOKS_REFUND_CONFIG_FILE,
