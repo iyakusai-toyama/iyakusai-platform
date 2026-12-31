@@ -6,6 +6,8 @@ import {
   ACCESS_MANAGER_HISTORY,
   MFA_MAX_DEVICES,
   MFA_MAX_PASSKEYS,
+  passkeyKey,
+  storedPasskeyKey,
   type AccessManagerChange,
   type AccessManagerRole,
   type AccessManagers,
@@ -2232,7 +2234,7 @@ export class DiscordAccountService {
     const passkey = mfa.passkeys.find((p) => p.id === factor.credential.rawId);
     if (!passkey) return null;
     try {
-      const verified = verifyAssertion(factor.credential, { challenge: passkeyChallenge, origin: rp.origin, rpId: rp.id, userHandle: mfa.userHandle }, { credentialId: passkey.id, publicKey: passkey.publicKey, alg: passkey.alg, signCount: passkey.signCount });
+      const verified = verifyAssertion(factor.credential, { challenge: passkeyChallenge, origin: rp.origin, rpId: rp.id, userHandle: mfa.userHandle }, { credentialId: passkey.id, ...passkeyKey(passkey), signCount: passkey.signCount });
       passkey.signCount = verified.signCount;
       if (personChecked && !verified.userVerified) return null;
       passkey.lastUsedAt = this.now();
@@ -2727,7 +2729,7 @@ export class DiscordAccountService {
       const mfa = this.mfaOf(a);
       mfa.userHandle = userHandle;
       if (mfa.passkeys.length >= MFA_MAX_PASSKEYS) throw new MfaError('limit');
-      mfa.passkeys.push({ id: verified.credentialId, publicKey: verified.publicKey, alg: verified.alg, signCount: verified.signCount, backupEligible: verified.backupEligible, transports: verified.transports, label, createdAt: this.now(), lastUsedAt: null });
+      mfa.passkeys.push({ id: verified.credentialId, ...storedPasskeyKey(verified), signCount: verified.signCount, backupEligible: verified.backupEligible, transports: verified.transports, label, createdAt: this.now(), lastUsedAt: null });
       return this.afterFactorAdded(s, setup, first, verified.backupEligible ? 'swk' : 'hwk');
     });
     this.log('mfa_changed', { account: identity.initialLoginId, client: input.client ?? null, reason: 'passkey_added' });

@@ -10,6 +10,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
+import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
 import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
@@ -64,6 +65,9 @@ const SIGNING_KID = 'synthetic-2026-12';
 const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const signingKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const strangerKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+// The same with a post-quantum key (ML-DSA-87), where this Node has it; its keys are in the document.
+const PQ_ID = 'https://assistant.example.invalid/oauth/signing/pq-client.json';
+const pqKey = mlDsaAvailable ? generateKeyPairSync('ml-dsa-87' as 'ed25519') : null;
 // Google's ways back (Gemini's custom apps), as mcp.json's registration lists them.
 const GOOGLE_PREFIXES = ['https://oauth-redirect.googleusercontent.com/r/', 'https://oauth-redirect.googleusercontent.com/a/', 'https://oauth-redirect-sandbox.googleusercontent.com/r/', 'https://oauth-redirect-sandbox.googleusercontent.com/a/', 'https://oauth-redirect-test.googleusercontent.com/r/', 'https://oauth-redirect-test.googleusercontent.com/a/'];
 const GEMINI_BACK = 'https://oauth-redirect.googleusercontent.com/r/synthetic-project';
@@ -71,6 +75,7 @@ const GEMINI_BACK = 'https://oauth-redirect.googleusercontent.com/r/synthetic-pr
 let jwksHold: Promise<void> | null = null;
 
 const documents: Record<string, unknown> = {
+  ...(pqKey ? { [PQ_ID]: { client_id: PQ_ID, client_name: '合成 PQ', redirect_uris: [SIGNING_REDIRECT], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_signing_alg: 'ML-DSA-87', jwks: { keys: [{ ...pqKey.publicKey.export({ format: 'jwk' }), kid: 'pq' }] } } } : {}),
   [SIGNING_ID]: { client_id: SIGNING_ID, client_uri: 'https://assistant.example.invalid/', client_name: '合成 GPT', redirect_uris: [SIGNING_REDIRECT], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], token_endpoint_auth_signing_alg: 'RS256', jwks_uri: SIGNING_JWKS, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
   [SIGNING_JWKS]: { keys: [{ ...signingKey.publicKey.export({ format: 'jwk' }), kid: SIGNING_KID, use: 'sig', alg: 'RS256' }] },
   [CLIENT_ID]: { client_id: CLIENT_ID, client_name: '合成アシスタント', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' },
@@ -331,7 +336,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
       code_challenge_methods_supported: ['S256'],
       // Public clients and clients signing an assertion (ChatGPT); the secrets of registration only with `registration`.
       token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
-      token_endpoint_auth_signing_alg_values_supported: ['RS256', 'PS256', 'ES256'],
+      token_endpoint_auth_signing_alg_values_supported: [...(mlDsaAvailable ? ['ML-DSA-87', 'ML-DSA-65'] : []), 'ES384', 'PS256', 'RS256', 'ES256'],
       client_id_metadata_document_supported: true,
     });
     expect(info.authorizationServerMetadata).not.toHaveProperty('registration_endpoint');
@@ -835,6 +840,28 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     expect(runtime.connections.list()).toHaveLength(1);
     // The assistant signs out with the token (an assertion it sends is not needed).
     expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { client_id: SIGNING_ID, token: third.json.refresh_token, client_assertion_type: JWT_BEARER, client_assertion: assertion() } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it.runIf(pqKey)('signs in an assistant whose key is ML-DSA-87: its long assertion fits both token routes', async () => {
+    await build();
+    const { session } = await people();
+    const { code, verifier } = await codeFor(session, PQ_ID, SIGNING_REDIRECT);
+    // Claims longer than any assistant's of today: the form is over the 8 KB it could be before.
+    const proof = () => {
+      const now = Math.floor(ctx.clock.now / 1000);
+      const data = [{ alg: 'ML-DSA-87', typ: 'JWT', kid: 'pq' }, { iss: PQ_ID, sub: PQ_ID, aud: `${ORIGIN}/mcp-auth/token`, iat: now, exp: now + 300, jti: `pq-${(assertionCount += 1)}`, note: 'x'.repeat(1500) }].map((o) => Buffer.from(JSON.stringify(o)).toString('base64url')).join('.');
+      return { client_assertion_type: JWT_BEARER, client_assertion: `${data}.${sign(null, Buffer.from(data), pqKey!.privateKey).toString('base64url')}` };
+    };
+    expect(proof().client_assertion.length).toBeGreaterThan(8192);
+    const form = { grant_type: 'authorization_code', client_id: PQ_ID, code, redirect_uri: SIGNING_REDIRECT, code_verifier: verifier };
+    expect((await token({ ...form, client_assertion_type: JWT_BEARER, client_assertion: assertion() })).json).toMatchObject({ error: 'invalid_client' });
+    const first = await token({ ...form, ...proof() });
+    expect(first.status).toBe(200);
+    const second = await token({ grant_type: 'refresh_token', client_id: PQ_ID, refresh_token: first.json.refresh_token, ...proof() });
+    expect(second.status).toBe(200);
+    expect((await tools(second.json.access_token)).status).toBe(200);
+    expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { client_id: PQ_ID, token: second.json.refresh_token, ...proof() } })).status).toBe(200);
     expect(runtime.connections.list()).toHaveLength(0);
   });
 

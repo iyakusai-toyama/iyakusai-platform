@@ -4,7 +4,7 @@ import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, 
 import type { NameRoster } from './names.js';
 import { AccountError, MfaError, type DiscordAccountService, type RelyingParty, type SecondFactor, type SessionIdentity } from './service.js';
 import type { AttemptLimiter, FailureLimiter } from './http.js';
-import type { AssertionResponse } from './mfa/webauthn.js';
+import { SIGNATURE_MAX_CHARS, type AssertionResponse } from './mfa/webauthn.js';
 
 // Browser routes of the second factor (2026-12-12): the second step of a password sign-in, passing it again on a
 // signed-in session, the member's own settings, and access administrators removing a lost one. A code to the login
@@ -40,7 +40,7 @@ const assertion = z.strictObject({
   id: b64(1400),
   rawId: b64(1400),
   type: z.literal('public-key'),
-  response: z.strictObject({ clientDataJSON: b64(4096), authenticatorData: b64(4096), signature: b64(2048), userHandle: b64(128).nullable().optional() }),
+  response: z.strictObject({ clientDataJSON: b64(4096), authenticatorData: b64(4096), signature: b64(SIGNATURE_MAX_CHARS), userHandle: b64(128).nullable().optional() }),
   // Fields browsers add to the JSON form and the server does not read.
   authenticatorAttachment: z.string().max(32).nullable().optional(),
   clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
