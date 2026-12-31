@@ -35,7 +35,7 @@ const mark = (store: RentalStore, key: string, at: string) => store.run('INSERT 
 
 type Scope = '学内' | '学外' | '委員会' | null;
 
-/** 足す物品。先頭のコードが「足し済み」の印。学外の物品は写真が必須なので貸出の記録は付けない。 */
+/** 足す物品。先頭のコードが「足し済み」の印。学外の物品は貸出に写真が必須なので、貸出の記録は付けない。 */
 const EXTRA_ITEMS: readonly { code: string; name: string; scope: Scope; owner: string | null }[] = [
   { code: 'IY-000301', name: '試用 無線機 1号', scope: '委員会', owner: '委員会 第1倉庫' },
   { code: 'IY-000302', name: '試用 無線機 2号', scope: '委員会', owner: '委員会 第1倉庫' },
@@ -62,7 +62,7 @@ interface LoanStep {
   borrower?: string;
   condition?: 'normal' | 'maintenance' | 'damage';
   note?: string;
-  /** 区分が未設定の物品は、貸出写真 2 枚の代わりに写真の省略が要る。 */
+  /** 写真を付けずに貸した印（画面からの写真なしの貸出と同じ）。 */
   photoSkip?: true;
   /** 記録した人（ctx.users の ID）。 */
   by: string;

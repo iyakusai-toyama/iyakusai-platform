@@ -6,7 +6,7 @@ import { lineOwnText } from '../../shared/signature';
 import { api, fmtDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { BotReview } from './BotReview';
-import { LineAttachPicker, PreviewAttachments, type PickedFile } from './LineAttachPicker';
+import { LineAttachPicker, PreviewAttachments, PreviewBody, type PickedFile } from './LineAttachPicker';
 import type { PickedImage } from './LineImagePicker';
 import { LineRecipientField } from './LineRecipientField';
 import { LineScreenChecks } from './LineScreenChecks';
@@ -17,7 +17,8 @@ import { useLineSignature } from './useLineSignature';
  * Sending from the official account (broadcast 2026-11-02; the form shaped like the mail one 2026-11-09): the same
  * text (and one image) to the 1:1 conversations picked in 宛先, or to everyone it can be sent to. Write → check
  * what will be sent (the server confirms the exact list, this month's count and LINE's own count; the fixed checks
- * run on that text) → tick → send once. The Bot can proofread it below. Each conversation shows its own record.
+ * run on that text, and only a warning asks for a tick) → send once. The Bot can proofread it below. Each
+ * conversation shows its own record.
  */
 export function LineBroadcast({ accountId, refresh, onSent, onClose }: { accountId: string; refresh: number; onSent: () => void; onClose: () => void }) {
   const load = useCallback(
@@ -52,7 +53,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
   const o = options.data;
   const count = all ? (o?.recipients.length ?? 0) : selected.length;
   const length = body.trim().length;
-  // A body with the signature alone counts as empty.
+  // A body with the signature alone counts as empty (it can go with an image or a file).
   const own = lineOwnText(body, signature);
   const friendOf = new Map((o?.recipients ?? []).map((r) => [r.conversationId, r.friend]));
 
@@ -65,7 +66,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
   function check(): boolean {
     const next: typeof errors = {};
     if (count === 0) next.to = '宛先を選んでください。';
-    if (own.length === 0) next.body = '本文を入力してください。';
+    if (own.length === 0 && images.length + files.length === 0) next.body = '本文を入力するか、画像かファイルを付けてください。';
     else if (length > LINE_LIMITS.replyMaxLength) next.body = `本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -94,7 +95,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
   }
 
   async function send() {
-    if (!preview || !operationId || !confirmed || sending.current) return;
+    if (!preview || !operationId || unchecked || sending.current) return;
     sending.current = true;
     setBusy(true);
     setMessage(null);
@@ -121,6 +122,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
 
   const findings = preview ? screenLine({ body: preview.body, recipients: preview.recipients.map((r) => ({ title: r.title, friend: friendOf.get(r.conversationId) })), attached: (preview.images?.length ?? 0) + (preview.files?.length ?? 0) > 0 }) : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
+  const unchecked = warnings > 0 && !confirmed;
   const field = (name: keyof typeof errors) => (errors[name] ? { 'aria-invalid': true as const, 'aria-describedby': `line-send-${name}-error` } : {});
   const errorOf = (name: keyof typeof errors) =>
     errors[name] ? (
@@ -270,9 +272,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
                 </ul>
               </details>
             )}
-            <pre className="mail-text compose-preview-body" data-testid="broadcast-body">
-              {preview.body}
-            </pre>
+            <PreviewBody body={preview.body} testId="broadcast-body" />
             <LineScreenChecks findings={findings} />
             {preview.notices.length > 0 && (
               <ul className="notices">
@@ -282,12 +282,14 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose }: { account
               </ul>
             )}
             <p className="status warning">送信するとすぐ相手の LINE に届き、取り消せません。</p>
-            <label className="confirm-check">
-              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="broadcast-confirm" />
-              {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}上記の {preview.count} 人に、この内容で送信します
-            </label>
+            {warnings > 0 && (
+              <label className="confirm-check">
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="broadcast-confirm" />
+                注意 {warnings} 件を確認したうえで、上記の {preview.count} 人に、この内容で送信します
+              </label>
+            )}
             <div className="actions">
-              <button type="button" onClick={() => void send()} disabled={!confirmed || busy} data-testid="broadcast-send">
+              <button type="button" onClick={() => void send()} disabled={unchecked || busy} data-testid="broadcast-send">
                 {busy ? '送信中…' : preview.mock ? `${preview.count} 人に模擬送信する` : `${preview.count} 人に LINE で送信する`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={changed}>

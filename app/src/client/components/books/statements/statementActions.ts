@@ -177,9 +177,9 @@ export async function register(items: { line: StatementLineView; draft: Pick<Sta
     items: items.map(({ line, draft, filebox }) => ({
       ...one(line),
       categoryId: draft.categoryId,
-      counterparty: draft.counterparty.slice(0, 60),
-      memo: draft.memo.slice(0, 200),
-      department: draft.department.slice(0, 40),
+      counterparty: draft.counterparty,
+      memo: draft.memo,
+      department: draft.department,
       ...(filebox ? { fileboxId: filebox.id, fileboxVersion: filebox.version } : {}),
     })),
   });
@@ -262,22 +262,20 @@ export function nextOpenLine<L extends { id: string }>(shown: readonly L[], from
  * The 未処理 lines up to a day whose money the books do not have yet (N2, 2026-12-20: 残高照合 said 「説明がつく差」 and
  * the person found the 3 lines by subtraction): no candidate of an existing transaction of the books (照合 within a
  * day, the other side of a move, 入金から記帳's 収入, a payment planned by that day). A line with such a candidate is in
- * the books already, waiting to be tied: it and its transaction cancel out in the difference. Lines the candidates did
- * not reach (more than STATEMENT_CANDIDATE_LIMITS.lines) are counted as not in the books, and said so (`unsure`).
+ * the books already, waiting to be tied: it and its transaction cancel out in the difference. A line another account's
+ * line holds the key of gets no candidates, and its money is not in this account's books.
  */
-export function linesNotInBooks<L extends Pick<StatementLineView, 'id' | 'date' | 'direction' | 'amountYen' | 'state' | 'conflict'>>(
+export function linesNotInBooks<L extends Pick<StatementLineView, 'id' | 'date' | 'direction' | 'amountYen' | 'state'>>(
   lines: readonly L[],
   byLine: ReadonlyMap<string, StatementLineCandidates>,
   range: { after: string | null; upTo: string },
-): { lines: L[]; inCount: number; inYen: number; outCount: number; outYen: number; unsure: number } {
-  const out = { lines: [] as L[], inCount: 0, inYen: 0, outCount: 0, outYen: 0, unsure: 0 };
+): { lines: L[]; inCount: number; inYen: number; outCount: number; outYen: number } {
+  const out = { lines: [] as L[], inCount: 0, inYen: 0, outCount: 0, outYen: 0 };
   for (const l of lines) {
     if (l.state !== 'open' || l.date > range.upTo || (range.after !== null && l.date <= range.after)) continue;
     const c = byLine.get(l.id);
     const inBooks = c?.candidates.some((x) => x.kind === 'tx' || x.kind === 'transfer' || x.kind === 'notice' || (x.kind === 'planned' && x.tx.date <= range.upTo)) ?? false;
     if (inBooks) continue;
-    // A line another account's line holds the key of gets no candidates, and its money is not in this account's books.
-    if (!c && !l.conflict) out.unsure += 1;
     out.lines.push(l);
     if (l.direction === 'in') {
       out.inCount += 1;

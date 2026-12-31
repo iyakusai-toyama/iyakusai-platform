@@ -24,13 +24,10 @@ export function normalizeLabels(labels: string[]): string[] {
     const label = raw.normalize('NFKC').trim();
     if (label.length === 0) throw new DomainError('validation', 'ラベルを空にすることはできません。', { field: 'labels' });
     if (label.length > LIMITS.labelMaxLength) {
-      throw new DomainError('validation', `ラベルは ${LIMITS.labelMaxLength} 文字以内で入力してください。`, { field: 'labels' });
+      throw new DomainError('validation', `ラベルは ${LIMITS.labelMaxLength} 文字以内で入力してください（いま ${label.length} 文字）。`, { field: 'labels' });
     }
     if (CONTROL.test(label)) throw new DomainError('validation', 'ラベルに制御文字は使えません。', { field: 'labels' });
     if (!out.includes(label)) out.push(label);
-  }
-  if (out.length > LIMITS.labelsPerReceipt) {
-    throw new DomainError('validation', `ラベルは 1 件のメールにつき ${LIMITS.labelsPerReceipt} 個までです。`, { field: 'labels' });
   }
   return out;
 }
@@ -80,7 +77,7 @@ export function addNote(state: AppState, user: User, receiptId: string, body: st
   const text = body.replace(/\r\n/g, '\n').trim();
   if (text.length === 0) throw new DomainError('validation', 'メモを入力してください。', { field: 'body' });
   if (text.length > LIMITS.noteMaxLength) {
-    throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength} 文字以内で入力してください。`, { field: 'body' });
+    throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength.toLocaleString('ja-JP')} 文字以内で入力してください。`, { field: 'body' });
   }
   const note = { id: nextId(state, 'note'), authorId: user.id, createdAt: now, body: text };
   receipt.notes.push(note);

@@ -91,7 +91,7 @@ import type { CloseCheckKey, CloseCheckResult } from '../../shared/books-month-c
 import { SHEETS_FAILURE_LABELS } from './sheets.js';
 import { BooksRefused, journalNumber, type AccountRow, type BooksRefusal, type BooksStore, type HistoryRow, type JournalRow, type NewJournal, type NewLine, type ReceiptOwnerKind } from './store.js';
 import { accountTotals, accountView, booksOf, budgetRows, depositJournal, entryJournal, exportJournal, journalViews, MissingAccount, moneyBalances, NotMoney, type Books } from './views.js';
-import { encodeShiftJis, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv, type ParsedJournal } from './yayoi.js';
+import { encodeShiftJis, memoShortened, parseYayoiJournals, parseYayoiOpenings, unencodable, yayoiCsv, type ParsedJournal } from './yayoi.js';
 import { registerYayoiLedgerRoutes } from './yayoi-ledger/routes.js';
 
 // Books (会計の帳簿, 2026-11-05), at /api/books in the committee mailbox's app (its people and sign-in). Permissions,
@@ -186,7 +186,7 @@ const yearQuery = z.strictObject({ fiscalYear: z.coerce.number().int().min(BOOKS
 const journalQuery = z.strictObject({
   fiscalYear: yearQuery.shape.fiscalYear,
   accountId: z.string().regex(ACCOUNT_ID).optional(),
-  q: z.string().max(100).optional(),
+  q: z.string().max(BOOKS_LIMITS.query).optional(),
   voided: z.enum(['0', '1']).optional(),
 });
 const planQuery = z.strictObject({ fiscalYear: yearQuery.shape.fiscalYear, to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
@@ -609,9 +609,9 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     return { journal: journalOf(journalId) };
   });
 
-  // ---- receipts (領収書): on a claim (its member while it can still change, or the accounting section) or a journal
+  // ---- receipts (領収書): on a claim (its member, or the accounting section) or a journal
 
-  const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string) => {
+  const receiptWriter = (user: User, ownerKind: ReceiptOwnerKind, ownerId: string, what: 'add' | 'remove') => {
     // A file in the box of 証憑 is set aside or put back on its own screen (filebox/routes.ts), not taken off here.
     if (ownerKind === 'box') throw new DomainError('validation', 'この証憑は「証憑」の画面で扱います（帳簿に付けない・未処理に戻す）。');
     if (ownerKind === 'journal' || ownerKind === 'tx') {
@@ -619,7 +619,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       if (!(ownerKind === 'journal' ? store.journal(ownerId) : LedgerStore.of(store).tx(ownerId))) throw notFound();
       return;
     }
-    checkClaimReceiptWrite(ctx, user, ownerId);
+    checkClaimReceiptWrite(ctx, user, ownerId, what);
   };
 
   void app.register(async (scope) => {
@@ -655,7 +655,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
             if (bookMode(store) !== 'ledger') throw new LedgerRefused('ledger_inactive');
           });
         }
-        receiptWriter(user, ownerKind, ownerId);
+        receiptWriter(user, ownerKind, ownerId, 'add');
         const file = await upload(request);
         const type = sniffReceiptType(file.data);
         if (!type) throw new DomainError('validation', '領収書は写真（JPEG・PNG・WebP）か PDF にしてください。', { field: 'file' });
@@ -721,7 +721,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const { receiptId } = deps.parse(receiptParams, request.params);
     const row = store.receipt(receiptId);
     if (!row || row.removed_at !== null) throw notFound();
-    receiptWriter(user, row.owner_kind, row.owner_id);
+    receiptWriter(user, row.owner_kind, row.owner_id, 'remove');
     // One that came from the box of 証憑 goes back there (未処理) rather than being marked removed (2026-12-04; a
     // claim's too, 2026-12-19).
     const returned = (row.owner_kind === 'journal' || row.owner_kind === 'tx' || row.owner_kind === 'claim') && checked(() => returnToFilebox(ctx, receiptId, user.id));
@@ -888,9 +888,11 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
     const b = books();
     const lines = store.linesOf(journals.map((j) => j.id));
     const bad: YayoiExportPlan['unencodable'] = [];
+    const shortened: string[] = [];
     let rows = 0;
     for (const j of journals) {
       const e = exportJournal(b, j, lines.get(j.id) ?? []);
+      if (memoShortened(e.memo, e.number)) shortened.push(journalNumber(j.seq));
       rows += Math.max(e.lines.filter((l) => l.side === 'debit').length, e.lines.filter((l) => l.side === 'credit').length);
       const fields: [string, string][] = [
         ['摘要', e.memo],
@@ -911,6 +913,7 @@ export function registerBooksRoutes(app: FastifyInstance, opened: BooksStore | n
       rows,
       changed: store.changedAfterExport().map((j) => ({ id: j.id, number: journalNumber(j.seq), date: j.date, amountYen: (store.lines(j.id).filter((l) => l.side === 'debit').reduce((s, l) => s + l.amount_yen, 0)) })),
       unencodable: bad,
+      shortened,
       batches: store.exports().map((x) => ({ id: x.id, at: x.at, actorName: nameOf(x.actor_id), count: x.count, from: x.date_from, to: x.date_to })),
       journals,
     };

@@ -136,7 +136,7 @@ export function OrganizationsPanel() {
     return () => controller.abort();
   }, [year, kind, owner, department, status, q, page, reloadKey]);
 
-  // The batches started and not finished (the screen offers to continue them).
+  // The batches started and not finished that this person can continue: their own and those of the mailboxes they send from.
   const mailOn = !!meta && meta.mail.enabled && meta.mail.from.length > 0;
   useEffect(() => {
     if (!mailOn) return;
@@ -264,7 +264,7 @@ export function OrganizationsPanel() {
                 {openBatches.map((o) => (
                   <li key={o.id} className="orgs-open-item">
                     <span>
-                      {o.subject}（残り {o.counts.pending + o.counts.failed} 件）
+                      {o.subject}（残り {o.counts.pending + o.counts.failed} 件・作成 {o.createdByName}）
                     </span>
                     <button type="button" className="secondary" onClick={() => setView({ kind: 'mail', resumeId: o.id })}>
                       続きを見る
@@ -283,7 +283,6 @@ export function OrganizationsPanel() {
               onChange={(e) => setTyped(e.target.value)}
               placeholder="団体名・部局・内容・メモで検索"
               aria-label="団体を検索"
-              maxLength={100}
               data-testid="org-search"
             />
             <div className="orgs-filters">

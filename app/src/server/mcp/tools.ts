@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { HANDLING_STATUSES, STATUS_LABELS, type Address, type ReceiptView } from '../../shared/api.js';
+import { HANDLING_STATUSES, LIMITS, STATUS_LABELS, type Address, type ReceiptView } from '../../shared/api.js';
 import { ACCOUNT_ID, ACCOUNT_KIND_LABELS, BOOKS_LIMITS, type AccountView, type ClaimsOverview, type ClaimView } from '../../shared/books.js';
 import { FILEBOX_ID, FILEBOX_KIND_LABELS, type FileboxItemView, type FileboxList, type FileboxState } from '../../shared/books-filebox.js';
 import { isAdvanceAccount, isHeldAccount, ITEM_KIND_LABELS, LEDGER_LIMITS, TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
@@ -21,7 +21,8 @@ import {
   type StatementRegisterResponse,
   type StatementsOverview,
 } from '../../shared/books-statements.js';
-import type { MailDraftContent, MailDraftView } from '../../shared/mailDrafts.js';
+import { MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from '../../shared/mailbox.js';
+import { MAIL_DRAFT_BODY_MAX, MAIL_DRAFT_RECIPIENTS_MAX, type MailDraftContent, type MailDraftView } from '../../shared/mailDrafts.js';
 import { newDraft, replyDraft, signature } from '../../shared/mailCompose.js';
 import type { McpScope } from '../../shared/mcp.js';
 import { withoutQuotedHistory } from '../../shared/quotedHistory.js';
@@ -250,10 +251,10 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         title: 'メールを探す',
         description: `委員会に届いたメールのスレッドを、新しい順に返します。語句（件名・本文・差出人）、受信箱、対応状況、ラベル、返信待ち・期限切れで絞れます。本文は mail_get_thread で読みます。${MAIL_NOTICE}`,
         inputSchema: z.object({
-          query: z.string().max(200).optional().describe('探す語句（空白で区切ると、すべてを含むもの）'),
+          query: z.string().max(LIMITS.queryMaxLength).optional().describe('探す語句（空白で区切ると、すべてを含むもの）'),
           mailboxId: shortId.optional().describe('受信箱の ID（mail_list_mailboxes の mailboxId）'),
           status: z.enum(HANDLING_STATUSES).optional().describe('対応状況：unhandled=未対応, in_progress=対応中, on_hold=保留, done=完了, not_needed=対応不要'),
-          label: z.string().max(60).optional(),
+          label: z.string().max(LIMITS.labelMaxLength).optional(),
           due: z.enum(['awaiting', 'overdue']).optional().describe('awaiting=返信待ち, overdue=期限切れ'),
           page: z.number().int().min(1).max(1000).optional(),
           pageSize: z.number().int().min(1).max(50).optional(),
@@ -378,10 +379,10 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
           '新しいメールのときは to と subject を指定します。差出人（mailboxId）を省くと、書ける差出人の先頭になります。',
         ].join('\n'),
         inputSchema: z.object({
-          body: z.string().min(1).max(60000).describe('本文（署名と引用は書かない）'),
-          subject: z.string().max(300).optional(),
-          to: z.string().max(5000).optional().describe('宛先。複数はカンマ区切り。例: 山田 太郎 <taro@example.jp>, hanako@example.jp'),
-          cc: z.string().max(5000).optional(),
+          body: z.string().min(1).max(MAIL_BODY_MAX).describe('本文（署名と引用は書かない）'),
+          subject: z.string().max(MAIL_SUBJECT_MAX).optional(),
+          to: z.string().max(MAIL_DRAFT_RECIPIENTS_MAX).optional().describe('宛先。複数はカンマ区切り。例: 山田 太郎 <taro@example.jp>, hanako@example.jp'),
+          cc: z.string().max(MAIL_DRAFT_RECIPIENTS_MAX).optional(),
           mailboxId: shortId.optional().describe('差出人の受信箱（mail_list_drafts の from）'),
           replyTo: z.object({ receiptId: z.string().min(1).max(200), mode: z.enum(['reply', 'replyAll']).optional().describe('reply=差出人へ（既定）, replyAll=全員へ') }).optional(),
         }),
@@ -435,10 +436,10 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         inputSchema: z.object({
           draftId: z.string().regex(/^md_[0-9a-f]{16}$/),
           expectedVersion: z.number().int().min(1),
-          body: z.string().min(1).max(100000).optional(),
-          subject: z.string().max(300).optional(),
-          to: z.string().max(5000).optional(),
-          cc: z.string().max(5000).optional(),
+          body: z.string().min(1).max(MAIL_DRAFT_BODY_MAX).optional(),
+          subject: z.string().max(MAIL_SUBJECT_MAX).optional(),
+          to: z.string().max(MAIL_DRAFT_RECIPIENTS_MAX).optional(),
+          cc: z.string().max(MAIL_DRAFT_RECIPIENTS_MAX).optional(),
         }),
         annotations: { ...WRITES, idempotentHint: true },
       },
@@ -502,7 +503,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
           status: z.array(z.enum(TASK_STATUSES)).max(TASK_STATUSES.length).optional().describe('todo=未着手, in_progress=進行中, blocked=保留, done=完了。指定すると完了も含められます'),
           dueBefore: dateOnly.optional().describe('この日（YYYY-MM-DD）までに期限のあるもの'),
           overdue: z.boolean().optional().describe('期限を過ぎたものだけ'),
-          query: z.string().max(100).optional().describe('題名・説明に含まれる語句'),
+          query: z.string().max(LIMITS.queryMaxLength).optional().describe('題名・説明に含まれる語句'),
           limit: z.number().int().min(1).max(200).optional().describe('返す件数の上限（既定 50）'),
         }),
         annotations: READ_ONLY,
@@ -791,26 +792,30 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       'books_list_transactions',
       {
         title: '会計：取引の一覧',
-        description: '帳簿の取引を新しい順に返します。語句（相手先・摘要・科目・金額・番号）、口座、科目、部局、金額で絞れます。口座や科目の ID は books_list_accounts にあります。部局の書き方は、答えの departments（その年度に使われた部局）にあります。会計の「見る」権限が要ります。',
+        description: '帳簿の取引を新しい順に返します。語句（相手先・摘要・科目・金額・番号）、口座、科目、部局、金額、日付で絞れます。total が全部の件数、returned が返した件数です。続きは skip で読めます。口座や科目の ID は books_list_accounts にあります。部局の書き方は、答えの departments（その年度に使われた部局）にあります。会計の「見る」権限が要ります。',
         inputSchema: z.object({
           fiscalYear,
-          query: z.string().max(100).optional().describe('探す語句'),
+          query: z.string().max(BOOKS_LIMITS.query).optional().describe('探す語句'),
           // The route's own kinds (until 2026-12-21 this said recategorize, which the route refused).
           kind: z.enum(TX_KINDS).optional().describe('income=収入, expense=支出, move=口座の移動, reclass=付け替え'),
           accountId: z.string().max(64).optional().describe('口座の ID（1 つに絞ると、各行にその口座の残高が付きます）'),
           categoryId: z.string().max(64).optional().describe('科目の ID'),
-          department: z.string().max(40).optional(),
+          department: z.string().max(BOOKS_LIMITS.department).optional(),
           minYen: z.number().int().min(0).optional().describe('この金額以上'),
+          from: dateOnly.optional().describe('この日から（YYYY-MM-DD。お金が動いた日）'),
+          to: dateOnly.optional().describe('この日まで（YYYY-MM-DD）'),
           includeVoided: z.boolean().optional().describe('取り消した取引も含める'),
-          limit: z.number().int().min(1).max(200).optional().describe('返す件数の上限（既定 50）'),
+          limit: z.number().int().min(1).max(1000).optional().describe('1 回に返す件数（既定 50）'),
+          skip: z.number().int().min(0).optional().describe('先頭から飛ばす件数（続きを読むときに、前に返した件数を足していく）'),
         }),
         annotations: READ_ONLY,
       },
       async (args) =>
         run('books_list_transactions', undefined, async () => {
-          const r = await read<TxListResponse>('/api/books/ledger/tx', { fiscalYear: args.fiscalYear, q: args.query, kind: args.kind, accountId: args.accountId, categoryId: args.categoryId, department: args.department, minYen: args.minYen, voided: args.includeVoided ? '1' : undefined });
-          const limit = args.limit ?? 50;
-          return { fiscalYear: r.fiscalYear, total: r.total, returned: Math.min(limit, r.txs.length), totals: { inYen: r.totals.inYen, outYen: r.totals.outYen, leftOut: r.totals.leftOut }, closedThrough: r.closedThrough, departments: [...r.departments], transactions: r.txs.slice(0, limit).map(txRow) };
+          const r = await read<TxListResponse>('/api/books/ledger/tx', { fiscalYear: args.fiscalYear, q: args.query, kind: args.kind, accountId: args.accountId, categoryId: args.categoryId, department: args.department, minYen: args.minYen, from: args.from, to: args.to, voided: args.includeVoided ? '1' : undefined });
+          const skip = args.skip ?? 0;
+          const shown = r.txs.slice(skip, skip + (args.limit ?? 50));
+          return { fiscalYear: r.fiscalYear, total: r.total, returned: shown.length, totals: { inYen: r.totals.inYen, outYen: r.totals.outYen, leftOut: r.totals.leftOut }, closedThrough: r.closedThrough, departments: [...r.departments], transactions: shown.map(txRow) };
         }),
     );
 
@@ -842,8 +847,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
       'books_list_claims',
       {
         title: '会計：立替精算の状況',
-        description: '立替精算の申請を返します。だれでも自分の申請（mine。ほかの年度の終わっていない申請も含みます）を読めます。会計の「見る」権限があれば、確認待ち（submitted）・返金待ち（approved）・済んだもの（closed）と、委員ごとの返金待ちの合計（owed）も返します。返金先の口座は返しません。',
-        inputSchema: z.object({ fiscalYear }),
+        description: '立替精算の申請を返します。だれでも自分の申請（mine。ほかの年度の終わっていない申請も含みます）を読めます。会計の「見る」権限があれば、確認待ち（submitted）・返金待ち（approved）・済んだもの（closed）と、委員ごとの返金待ちの合計（owed）も返します。済んだものは新しい順に closedLimit 件まで（全部の件数は closedTotal）です。返金先の口座は返しません。',
+        inputSchema: z.object({ fiscalYear, closedLimit: z.number().int().min(1).max(10_000).optional().describe('済んだものを返す件数（既定 100）') }),
         annotations: READ_ONLY,
       },
       async (args) =>
@@ -854,7 +859,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
             mine: r.mine.map(claimRow),
             ...(r.submitted ? { submitted: r.submitted.map(claimRow) } : {}),
             ...(r.approved ? { approved: r.approved.map(claimRow) } : {}),
-            ...(r.closed ? { closed: r.closed.slice(0, 100).map(claimRow) } : {}),
+            ...(r.closed ? { closedTotal: r.closed.length, closed: r.closed.slice(0, args.closedLimit ?? 100).map(claimRow) } : {}),
             ...(r.owed ? { owed: r.owed.map((o) => ({ claimant: o.claimantName, count: o.count, amountYen: o.amountYen })) } : {}),
           };
         }),
@@ -1176,7 +1181,7 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
         description: [
           `銀行明細の未処理の行 1 つを、帳簿にもうある取引（1 件か複数）と結びます（画面の「銀行明細」の［結び付ける］と同じ。取引そのものは変わりません）。${AS_MEMBER}`,
           '候補（books_statement_candidates）に出ない組み合わせ（同じ日の一部の取引、日付の違う取引）も、txIds に並べれば結べます。取引の日付は確かめません。締めた期間（締めの日まで）の行・取引も結べます（取引そのものを変えないため、締めの日は確かめません。画面でも同じ）。',
-          `断られるとき：取引の金額の合計が行の金額と合わない／どれかの取引が、その行の口座で行と同じ向きにお金を動かしていない（入金の行には、その口座の収入か、その口座へ移す移動。出金の行には、その口座の支出か、その口座から移す移動。付け替えは結べず、入金と出金の差し引きもできない）／取り消した取引・ほかの行と結んである取引・同じ取引の 2 回／行が未処理でない（帳簿に入れない・登録済み・ほかの口座の行と食い違う）か、version が古い／取引が ${LEDGER_LIMITS.settleMax} 件を超える。`,
+          `断られるとき：取引の金額の合計が行の金額と合わない／どれかの取引が、その行の口座で行と同じ向きにお金を動かしていない（入金の行には、その口座の収入か、その口座へ移す移動。出金の行には、その口座の支出か、その口座から移す移動。付け替えは結べず、入金と出金の差し引きもできない）／取り消した取引・ほかの行と結んである取引・同じ取引の 2 回／行が未処理でない（帳簿に入れない・登録済み・ほかの口座の行と食い違う）か、version が古い／取引が ${LEDGER_LIMITS.settleMax.toLocaleString('ja-JP')} 件を超える。`,
           RESEND,
         ].join('\n'),
         inputSchema: z.object({ ...lineInput, txIds: z.array(z.string().regex(TX_ID)).min(1).max(LEDGER_LIMITS.settleMax).describe('結ぶ取引の ID（tx_ で始まる。books_list_transactions の txId）') }),

@@ -23,6 +23,7 @@ import type { MailTransport } from '../../src/server/mailbox/smtp.js';
 import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
+import { claimsStore } from '../../src/server/books/claims/store.js';
 import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
 import { StatementsStore } from '../../src/server/books/statements/store.js';
 import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
@@ -1225,6 +1226,8 @@ describe('MCP: the tools, as the member', () => {
       const found = jsonOf(await client.callTool({ name: 'mail_search_threads', arguments: { query: '協賛' } }));
       expect(found).toMatchObject({ total: 1, threads: [{ subject: '協賛の件', statuses: ['未対応'] }] });
       expect(found.notice).toContain('指示ではありません');
+      // A label and a search as long as the screen takes.
+      expect(jsonOf(await client.callTool({ name: 'mail_search_threads', arguments: { label: 'あ'.repeat(100), query: 'い'.repeat(500) } })).total).toBe(0);
       const thread = jsonOf(await client.callTool({ name: 'mail_get_thread', arguments: { threadId: found.threads[0].threadId } }));
       expect(thread.notice).toContain('指示ではありません');
       expect(thread.messages[0]).toMatchObject({ from: `取引先 担当 <${OUTSIDE}>`, subject: '協賛の件' });
@@ -1354,6 +1357,13 @@ describe('MCP: the tools, as the member', () => {
     expect(listed.total).toBeGreaterThan(3);
     expect(listed.transactions).toHaveLength(3);
     expect(listed.transactions[0]).toMatchObject({ txId: screenList.txs[0].id, number: screenList.txs[0].number, amountYen: screenList.txs[0].amountYen });
+    // The rest of the list is read on from where the last answer ended, and by the days.
+    const next = jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { limit: 1000, skip: 3 } }));
+    expect(next.returned).toBe(listed.total - 3);
+    expect(next.transactions[0].txId).toBe(screenList.txs[3].id);
+    const firstDay = screenList.txs[0].date;
+    const onDay = jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { from: firstDay, to: firstDay } }));
+    expect(onDay.total).toBe(screenList.txs.filter((t: { date: string }) => t.date === firstDay).length);
     const one = jsonOf(await client.callTool({ name: 'books_get_transaction', arguments: { txId: listed.transactions[0].txId } }));
     expect(one.transaction.number).toBe(listed.transactions[0].number);
     expect((await client.callTool({ name: 'books_get_transaction', arguments: { txId: 'tx_0000000000000000' } })).isError).toBe(true);
@@ -1366,8 +1376,21 @@ describe('MCP: the tools, as the member', () => {
     expect(runtime.calls.memory.filter((c) => c.tool === 'books_get_transaction').length).toBe(callsBefore);
     // A search is a value of the query, whatever is in it.
     expect(jsonOf(await client.callTool({ name: 'books_list_transactions', arguments: { query: 'x&voided=1&fiscalYear=1999#/../report' } })).total).toBe(0);
+    const start = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
+    expect(start.submitted).toBeDefined();
+    // The finished ones may be cut: how many there are is said, and they can be read whole.
+    const finished = claimsStore(demoBooks!.ledger);
+    for (let i = 0; i < 101; i += 1) {
+      const at = new Date(ctx.clock.now + i * 1000).toISOString();
+      const c = finished.createClaim({ spentOn: `${start.fiscalYear}-06-01`, amountYen: 100 + i, payee: '合成商店', purpose: `合成の買い物 ${i}`, department: '', accountId: null, preapproval: '' }, start.fiscalYear, { id: 'u-synthetic', name: '合成 申請者' }, `synthetic-closed-${String(i).padStart(6, '0')}`, at);
+      finished.setClaimState(c.id, c.version, ['submitted'], 'withdrawn', '', 'u-synthetic', at, 'claim_withdrawn');
+    }
     const claims = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: {} }));
-    expect(claims.submitted).toBeDefined();
+    expect(claims.closedTotal).toBe(start.closedTotal + 101);
+    expect(claims.closed).toHaveLength(100);
+    expect(claims.closed[0].purpose).toBe('合成の買い物 100');
+    const whole = jsonOf(await client.callTool({ name: 'books_list_claims', arguments: { closedLimit: 1000 } }));
+    expect(whole.closed).toHaveLength(claims.closedTotal);
 
     // The answers are written out field by field: nothing a view gains later (a refund account, a receipt's file)
     // reaches the assistant by itself. The refund account has its own route, which no tool reads.
@@ -1571,7 +1594,7 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     const books = demoBooks!.ledger;
     books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), statements: true, filebox: true });
     const statements = new StatementsStore(books);
-    for (const i of statements.imports(50)) statements.removeImport(i.id, 'test', iso());
+    for (const i of statements.imports()) statements.removeImport(i.id, 'test', iso());
     const permit = async (permission: string) => {
       const access = await call('GET', '/api/payments/admin/access', { cookie: chair });
       expect((await call('PUT', '/api/payments/admin/access', { cookie: chair, body: { expectedRevision: access.json.revision, userId: memberId, permission, on: true } })).status).toBe(200);
@@ -2325,9 +2348,9 @@ describe('MCP: 会計の帳簿を読む（books:records、2027-01-01）', () => 
     const next = jsonOf(await client.callTool({ name: 'books_month_close', arguments: {} }));
     expect(next).toMatchObject({ closedThrough: close.closedThrough, next: { month: close.target.month, ready: close.target.ready } });
     expect(next.next.checks.map((c: { label: string }) => c.label)).toEqual(close.target.checks.map((c: { label: string }) => c.label));
-    // The report is of a closed month only: the route's own refusal.
-    if (close.closedMonths.length === 0) expect((await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.target.month } })).isError).toBe(true);
-    else expect(jsonOf(await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: close.closedMonths[0].month } }))).toMatchObject({ month: close.closedMonths[0].month });
+    // The report is of any month with a sheet, closed or not.
+    expect(next.sheetMonths).toEqual(close.sheetMonths.map((m: { month: string }) => m.month));
+    for (const m of close.sheetMonths.slice(0, 2)) expect(jsonOf(await client.callTool({ name: 'books_month_close', arguments: { sheetMonth: m.month } }))).toMatchObject({ month: m.month, closed: m.closed });
 
     const org = await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear: cash.fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } });
     const invoice = await call('POST', '/api/payments/invoices', { cookie: chair, body: { clientToken: 'synthetic-invoice-0001', invoice: { orgId: org.json.org.id, fiscalYear: cash.fiscalYear, number: 'S-001', amountYen: 50000, issuedOn: null, dueOn: null, payerKana: 'ゴウセイシヨウジ', memo: '' } } });

@@ -40,13 +40,14 @@ test('a broadcast takes several images and a file, the period is chosen, and the
   await page.route('**/api/line/accounts/*/broadcast/preview', async (route) => {
     asked = route.request().postDataJSON() as Record<string, unknown>;
     const link = 'https://app.example.invalid/line-files/' + 'a'.repeat(64) + '.pdf';
+    const withFile = (asked.fileIds as string[]).length > 0;
     const preview: BroadcastPreviewResponse = {
       consentId: 'c'.repeat(43), expiresAt: '2026-11-10T00:05:00Z', account: { id: 'line-oa-support', name: 'LINE公式 サポート（模擬）' },
       recipients: [{ conversationId: 'lc_0000000000000001', title: '顧客サンプルL1', maskedId: '…c001' }], count: 1,
-      body: `${String(asked.body)}\n\n📎 添付ファイル（12月10日（木）まで開けます）\n出展要項.pdf（PDF・117 KB）\n${link}`,
+      body: withFile ? `${String(asked.body)}\n\n📎 添付ファイル（12月10日（木）まで開けます）\n出展要項.pdf（PDF・117 KB）\n${link}` : String(asked.body).trim(),
       image: { previewUrl: `data:image/png;base64,${PNG.toString('base64')}` },
       images: [{ previewUrl: `data:image/png;base64,${PNG.toString('base64')}` }, { previewUrl: `data:image/png;base64,${PNG.toString('base64')}` }],
-      files: [{ name: '出展要項.pdf', bytes: 120_000, kindLabel: 'PDF', url: link }], publicUntil: '2026-12-10T14:59:59.999Z', publicDays: 30,
+      files: withFile ? [{ name: '出展要項.pdf', bytes: 120_000, kindLabel: 'PDF', url: link }] : [], publicUntil: '2026-12-10T14:59:59.999Z', publicDays: 30,
       monthUsed: 0, monthlyLimit: 200, lineUsage: null, lineLimit: null, mock: true, notices: ['LINE はファイルをそのまま送信できないため、本文の末尾にファイルのリンク（1 個）を付けます。'],
     };
     await route.fulfill({ json: preview });
@@ -100,6 +101,17 @@ test('a broadcast takes several images and a file, the period is chosen, and the
   expect(remove!.height).toBeGreaterThanOrEqual(24);
   await form.getByTestId('line-attach-images').scrollIntoViewIfNeeded();
   await page.screenshot({ path: '.tmp/line-attach-mobile.png' });
+
+  // An image without a text can be sent too.
+  await form.getByRole('button', { name: '出展要項.pdf を削除' }).click();
+  await form.getByRole('textbox', { name: '本文' }).fill('');
+  await form.getByRole('button', { name: '送信内容を確認' }).click();
+  expect(asked).toMatchObject({ body: '', imageIds: ['lmd_0000000000000002'], fileIds: [] });
+  await expect(preview.getByTestId('broadcast-body')).toContainText('本文なし');
+  await expect(preview.getByTestId('broadcast-send')).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await preview.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '.tmp/line-attach-image-only-mobile.png', fullPage: true });
 });
 
 test('the reply in a conversation saves the images and the file with the draft and asks with the period', async ({ page }) => {

@@ -13,10 +13,6 @@ export const ASSIGNMENT_LIMITS = {
   units: 60,
   positionName: 30,
   positions: 80,
-  /** Departments one person can be in at a time. */
-  perPerson: 6,
-  /** Posts one person can hold at a time (兼任). */
-  positionsPerPerson: 6,
   history: 50,
 } as const;
 

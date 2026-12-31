@@ -50,7 +50,6 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
   const [message, setMessage] = useState<Message | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
-  const full = presets.length >= SIGNATURE_PRESET_LIMITS.count;
   const nameOf = (presetId: string | null) => (presetId === null ? STANDARD_SIGNATURE_NAME : (presets.find((p) => p.id === presetId)?.name ?? ''));
 
   async function put(nextPresets: SignaturePreset[], nextDefault: string | null): Promise<SignatureView> {
@@ -106,10 +105,9 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
     const text = cleanSignatureText(editing.text);
     const found: typeof errors = {};
     if (!name) found.name = '名前を入力してください。';
-    else if (Array.from(name).length > SIGNATURE_PRESET_LIMITS.name) found.name = `名前は ${SIGNATURE_PRESET_LIMITS.name} 文字までです。`;
+    else if (Array.from(name).length > SIGNATURE_PRESET_LIMITS.name) found.name = `名前は ${SIGNATURE_PRESET_LIMITS.name} 文字までです（いま ${Array.from(name).length} 文字）。`;
     if (!text) found.text = '署名を入力してください。';
-    else if (lineCount(text) > SIGNATURE_PRESET_LIMITS.lines) found.text = `署名は ${SIGNATURE_PRESET_LIMITS.lines} 行までです（いま ${lineCount(text)} 行）。`;
-    else if (Array.from(text).length > SIGNATURE_PRESET_LIMITS.text) found.text = `署名は ${SIGNATURE_PRESET_LIMITS.text} 文字までです（いま ${Array.from(text).length} 文字）。`;
+    else if (Array.from(text).length > SIGNATURE_PRESET_LIMITS.text) found.text = `署名は ${SIGNATURE_PRESET_LIMITS.text.toLocaleString('ja-JP')} 文字までです（いま ${Array.from(text).length.toLocaleString('ja-JP')} 文字）。`;
     setErrors(found);
     if (found.name || found.text) {
       requestAnimationFrame(() => (found.name ? nameInput.current : textInput.current)?.focus());
@@ -184,9 +182,7 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
   return (
     <section className="signature-presets" aria-labelledby={`${id}-title`} data-testid="signature-presets">
       <h4 id={`${id}-title`}>メールの署名</h4>
-      <p className="hint">
-        自分で作成した署名を {SIGNATURE_PRESET_LIMITS.count} 件まで追加し、送信の画面の「署名」で切り替えられます。
-      </p>
+      <p className="hint">自分で作成した署名を追加し、送信の画面の「署名」で切り替えられます。</p>
       <div className="signature-default">
         <label htmlFor={`${id}-default`}>最初に入る署名</label>
         <select id={`${id}-default`} value={defaultId ?? STANDARD_SIGNATURE_ID} onChange={(e) => void changeDefault(e.target.value)} disabled={busy || !!editing} data-testid="signature-default">
@@ -242,10 +238,9 @@ export function SignaturePresets({ view, onSaved }: { view: SignatureView; onSav
         ? form
         : !editing && (
             <div className="signature-preset-add">
-              <button type="button" className="secondary" id={`${id}-add`} disabled={busy || full} onClick={startAdd} data-testid="signature-preset-add">
+              <button type="button" className="secondary" id={`${id}-add`} disabled={busy} onClick={startAdd} data-testid="signature-preset-add">
                 ＋ 署名を追加
               </button>
-              {full && <span className="hint">署名は {SIGNATURE_PRESET_LIMITS.count} 件までです。追加するときは、使わないものを削除してください。</span>}
               {view.presetsUpdatedAt && <span className="hint">最後に保存：{fmtDate(view.presetsUpdatedAt)}</span>}
             </div>
           )}
@@ -308,7 +303,6 @@ function PresetForm({
         ref={nameInput}
         type="text"
         value={editing.name}
-        maxLength={SIGNATURE_PRESET_LIMITS.name}
         aria-describedby={`${id}-name-hint${errors.name ? ` ${id}-name-error` : ''}`}
         aria-invalid={errors.name ? true : undefined}
         onChange={(e) => onChange({ name: e.target.value })}
@@ -335,7 +329,7 @@ function PresetForm({
         data-testid="signature-preset-text"
       />
       <p className="hint" id={`${id}-text-hint`}>
-        本文の最後にこのまま入ります。{lines} 行・{chars} 文字（{SIGNATURE_PRESET_LIMITS.lines} 行・{SIGNATURE_PRESET_LIMITS.text} 文字まで）。
+        本文の最後にこのまま入ります。{lines} 行・{chars.toLocaleString('ja-JP')} 文字です。
       </p>
       {showCopied && (
         <div className="signature-preset-copied">

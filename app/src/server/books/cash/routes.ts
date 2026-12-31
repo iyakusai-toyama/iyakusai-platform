@@ -31,14 +31,16 @@ import { CashStore, type CashCountRow, type CashEntryRow } from './store.js';
 // /api/books/ledger/cash and check, in this order: the part's switch (404 while 'cash' is off), the permission (403),
 // the book's version (409 ledger_inactive before the switch).
 // - A movement of cash is written as a transaction of the book at once (createTx, source 'cash', source_ref = the
-//   row's id), in the same SQLite transaction as its row here. The cash has left or entered the safe in front of the
-//   person who watched, so the book's balance (read.ts) follows the safe from that moment and a count compares with
-//   moneyBalance alone. One of the line (cash.checkYen, 100,000 yen unless set) or more is marked 確認待ち until the
-//   person named as the one who watched checks it in the app (someone other than the person who put it in: not-self.ts).
-//   That person may send it back instead: the transaction is withdrawn (voidTx, with the reason). The check itself
-//   writes nothing in the book, so it is never refused by the book's state (a closed period, an account turned off).
-// - 会計の確定 puts movements in and withdraws them (voidTx, with a reason); the person who watched needs 会計を見る.
-// - A count (実査) keeps the pieces, the book's balance of that day (moneyBalance) and the reason of a difference.
+//   row's id), in the same SQLite transaction as its row here. The cash has left or entered the safe already, so the
+//   book's balance (read.ts) follows the safe from that moment and a count compares with moneyBalance alone. One of
+//   the line (cash.checkYen, 100,000 yen unless set) or more is marked 確認待ち until a second person checks it in the
+//   app: anyone with 会計を見る but the one who put it in (not-self.ts), named as the one who watched or not (2026-12-31:
+//   one named by mistake, or away, left it waiting for good). That person may send it back instead: the transaction
+//   is withdrawn (voidTx, with the reason). The check itself writes nothing in the book, so it is never refused by the
+//   book's state (a closed period, an account turned off).
+// - 会計の確定 puts movements in and withdraws them (voidTx, with a reason).
+// - A count (実査) keeps the pieces, the book's balance of that day (moneyBalance) and the reason of a difference, which
+//   can be left empty and written later (POST counts/:id/reason; the history keeps the one before).
 // - The difference of a count is put in the book through the same movement (N5, 2026-12-20): POST entries with the
 //   count's id (countId), the movement tied to the count (cash_count_entries). What is left of the difference is the
 //   count's own (counted − the book's balance kept with it) less what its tied movements still in the book moved, so
@@ -52,6 +54,7 @@ const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const fiscalYear = z.coerce.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax);
 const entryParams = z.strictObject({ entryId: z.string().regex(CASH_ENTRY_ID) });
+const countParams = z.strictObject({ countId: z.string().regex(CASH_COUNT_ID) });
 const versionBody = z.strictObject({ expectedVersion: z.number().int().min(1) });
 const reasonBody = z.strictObject({ expectedVersion: z.number().int().min(1), reason: z.string().max(CASH_LIMITS.reason * 2) });
 
@@ -61,8 +64,8 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
   const { deps } = ctx;
   const cash = new CashStore(ctx.store);
 
-  // 現金の立ち会い確認 (申請, 2026-12-21, the chair): what waits for the asking member's own check, so a member who only
-  // reads 会計 sees it on ホーム and on the switch (the count above is everyone's).
+  // 現金の出し入れの確認 (申請, 2026-12-21, the chair): what the asking member can check, so a member who only reads 会計
+  // sees it on ホーム and on the switch (the count below is everyone's).
   ctx.addSummaryCount('cashWitness', (_year, member) => {
     try {
       return ctx.featureOn(FEATURE) && bookMode(ctx.store) === 'ledger' ? cash.waitingFor(member.id) : 0;
@@ -91,18 +94,19 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
         const from = typeof d.backup === 'string' ? `・控えの ${d.backup} から` : '';
         return d.needsCheck === true ? `${what}（${amount}・確認待ち${from}）` : `${what}（${amount}${from}）`;
       }
+      // witness: false (2026-12-31) when it was not the person named as the one who watched.
       case 'cash_confirmed':
-        return `立ち会った人として確認しました（${amount}）`;
+        return `${d.witness === false ? '' : '立ち会った人として'}確認しました（${amount}）`;
       case 'cash_returned':
-        return `立ち会った人が差し戻しました${reason}`;
+        return `${d.witness === false ? '' : '立ち会った人が'}差し戻しました${reason}`;
       case 'cash_voided':
         return `現金の出し入れを取り消しました${reason}`;
       case 'cash_counted':
         return `実査を記録しました（数えた額 ${typeof d.countedYen === 'number' ? yen(d.countedYen) : ''}・帳簿 ${typeof d.bookYen === 'number' ? yen(d.bookYen) : ''}）`;
-      case 'cash_settings': {
-        const rule = d.closeRule === 'manual' ? '・締めで実査が無いときは手で確認' : d.closeRule === 'stop' ? '・締めで実査が無いときは止める' : '';
-        return `現金の設定を変えました（確認が要る額 ${typeof d.checkYen === 'number' ? yen(d.checkYen) : ''} 以上${rule}）`;
-      }
+      case 'cash_count_reason':
+        return `実査の差の理由を変更しました（${typeof d.before === 'string' && d.before ? d.before : '空'} → ${typeof d.after === 'string' && d.after ? d.after : '空'}）`;
+      case 'cash_settings':
+        return `現金の設定を変えました（確認が要る額 ${typeof d.checkYen === 'number' ? yen(d.checkYen) : ''} 以上）`;
       default:
         return null;
     }
@@ -178,12 +182,14 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
       checkYen: e.checkYen,
       state,
       checkedAt: e.checkedAt,
+      checkedById: e.checkedBy,
       checkedByName: e.checkedBy ? ctx.nameOf(e.checkedBy) : '',
       voidReason: e.voidReason,
       voidedAt: e.voidedAt,
+      voidedById: e.voidedBy,
       voidedByName: e.voidedBy ? ctx.nameOf(e.voidedBy) : '',
       version: e.version,
-      canConfirm: state === 'pending' && e.witnessId === viewer.id && e.enteredBy !== viewer.id,
+      canConfirm: state === 'pending' && e.enteredBy !== viewer.id,
       canVoid: (state === 'pending' || state === 'confirmed' || state === 'recorded') && ctx.can(viewer, 'accounting.confirm'),
     };
   };
@@ -252,7 +258,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
 
   const stale = () => new DomainError('conflict', 'ほかの人が先に変更しました。再読み込みしてください。');
 
-  const settingsView = () => ({ checkYen: cash.checkYen(), accountIds: cash.savedAccountIds(), closeRule: cash.closeRule(), version: cash.settingsVersion() });
+  const settingsView = () => ({ checkYen: cash.checkYen(), accountIds: cash.savedAccountIds(), version: cash.settingsVersion() });
 
   // ---- the section
 
@@ -318,8 +324,6 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     }
     checkWitness(user, input.witnessId);
     const checkYen = cash.checkYen();
-    const needsCheck = input.amountYen >= checkYen;
-    if (needsCheck && input.witnessId === null) invalid('witnessId', `${yen(checkYen)}以上の出し入れは、立ち会った人を選んでください。`);
     const now = deps.clock();
     const row = ctx.checked(() =>
       ctx.store.tx(() => {
@@ -351,14 +355,13 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     }
   }
 
-  /** The person who watched checks a movement of the line or more (本人以外の確認). Nothing is written in the book. */
+  /** A second person checks a movement of the line or more (本人以外の確認). Nothing is written in the book. */
   app.post('/api/books/ledger/cash/entries/:entryId/confirm', async (request) => {
     const { user, ledger } = open(request, 'viewer');
     const { entryId } = deps.parse(entryParams, request.params);
     const body = deps.parse(versionBody, request.body);
     const e = entryOr404(entryId);
-    requireNotSelf(user.id, e.enteredBy, '自分で登録した出し入れは、自分で確認できません。立ち会った人が確認します。');
-    if (e.witnessId !== user.id) throw new DomainError('forbidden', '確認できるのは、立ち会った人として選ばれた人だけです。');
+    requireNotSelf(user.id, e.enteredBy, '自分で登録した出し入れは、自分で確認できません。「会計を見る」の権限があるほかの人が確認します。');
     const now = deps.clock();
     ctx.store.tx(() => {
       const current = cash.entry(entryId)!;
@@ -366,19 +369,18 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
       const state = stateOf(current);
       if (state !== 'pending') throw new DomainError('conflict', `この出し入れは「${CASH_STATE_LABELS[state]}」です。再読み込みしてください。`);
       cash.markChecked(entryId, user.id, now);
-      ctx.store.addHistory('cash', entryId, user.id, now, 'cash_confirmed', { amountYen: ledger.tx(current.txId)?.amountYen ?? 0 });
+      ctx.store.addHistory('cash', entryId, user.id, now, 'cash_confirmed', { amountYen: ledger.tx(current.txId)?.amountYen ?? 0, witness: current.witnessId === user.id });
     });
     return { entry: entryView(ledger, accountsById(), cash.entry(entryId)!, user) };
   });
 
-  /** The person who watched sends a movement back: its transaction is withdrawn, with the reason. */
+  /** A second person sends a movement back: its transaction is withdrawn, with the reason. */
   app.post('/api/books/ledger/cash/entries/:entryId/return', async (request) => {
     const { user, ledger } = open(request, 'viewer');
     const { entryId } = deps.parse(entryParams, request.params);
     const body = deps.parse(reasonBody, request.body);
     const e = entryOr404(entryId);
     requireNotSelf(user.id, e.enteredBy, '自分で登録した出し入れは、自分で差し戻せません。取り消すときは「取り消す」を使います。');
-    if (e.witnessId !== user.id) throw new DomainError('forbidden', '差し戻せるのは、立ち会った人として選ばれた人だけです。');
     const reason = reasonOf(body.reason, '差し戻す理由を書いてください（例：金額が違う）。');
     withdraw(ledger, user, entryId, body.expectedVersion, 'returned', reason, ['pending']);
     return { entry: entryView(ledger, accountsById(), cash.entry(entryId)!, user) };
@@ -407,7 +409,7 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
         if (!t) throw notFound();
         if (!t.voided) voidTx(ledger, t.id, t.version, reason, { by: 'cash', actor: user.id, now });
         cash.markVoided(entryId, kind, reason, user.id, now);
-        ctx.store.addHistory('cash', entryId, user.id, now, kind === 'returned' ? 'cash_returned' : 'cash_voided', { amountYen: t.amountYen, reason });
+        ctx.store.addHistory('cash', entryId, user.id, now, kind === 'returned' ? 'cash_returned' : 'cash_voided', { amountYen: t.amountYen, reason, ...(kind === 'returned' ? { witness: current.witnessId === user.id } : {}) });
       }),
     );
     ctx.changed();
@@ -445,10 +447,6 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
         if (twice) return twice;
         // The book's balance of that day as it is now: the same figure as the 出納帳 and 残高と予算 (ledger/read.ts).
         const bookYen = moneyBalance(ledger, input.accountId, input.countedOn);
-        const difference = input.countedYen - bookYen;
-        if (difference !== 0 && !input.reason) {
-          throw new BooksValidationError('reason', `数えた額が帳簿の残高（${yen(bookYen)}）と ${yen(Math.abs(difference))} 違います。差の理由を書いてください。`);
-        }
         const c = cash.addCount(input, bookYen, body.clientToken, user.id, now);
         ctx.store.addHistory('cash', c.id, user.id, now, 'cash_counted', { countedYen: c.countedYen, bookYen });
         return c;
@@ -458,7 +456,25 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     return reply.code(201).send({ count: countView(ledger, accountsById(), row) });
   });
 
-  // ---- settings: the line of the second person's check, the cash accounts, and 月の締め without a count (K3)
+  /** The reason of a count's difference, written or changed after the count. `expected` is the one the person saw. */
+  app.post('/api/books/ledger/cash/counts/:countId/reason', async (request) => {
+    const { user, ledger } = open(request, 'editor');
+    const { countId } = deps.parse(countParams, request.params);
+    const body = deps.parse(z.strictObject({ expected: z.string().max(CASH_LIMITS.reason), reason: z.string().max(CASH_LIMITS.reason * 2) }), request.body);
+    const reason = ctx.checked(() => oneLine(body.reason, CASH_LIMITS.reason, '差の理由', 'reason'));
+    const now = deps.clock();
+    ctx.store.tx(() => {
+      const c = cash.count(countId);
+      if (!c) throw notFound();
+      if (c.reason !== body.expected) throw stale();
+      if (c.reason === reason) return;
+      cash.setCountReason(countId, reason);
+      ctx.store.addHistory('cash', countId, user.id, now, 'cash_count_reason', { before: c.reason, after: reason });
+    });
+    return { count: countView(ledger, accountsById(), cash.count(countId)!) };
+  });
+
+  // ---- settings: the line of the second person's check and the cash accounts
 
   app.put('/api/books/ledger/cash/settings', async (request) => {
     const { user } = open(request, 'editor');
@@ -469,8 +485,8 @@ export function registerCashRoutes(app: FastifyInstance, ctx: BooksRouteContext)
     const now = deps.clock();
     ctx.store.tx(() => {
       if (cash.settingsVersion() !== body.expectedVersion) throw stale();
-      cash.saveSettings(input.checkYen, input.accountIds, input.closeRule);
-      ctx.store.addHistory('cash', 'settings', user.id, now, 'cash_settings', { checkYen: input.checkYen, accounts: input.accountIds.length, closeRule: cash.closeRule() });
+      cash.saveSettings(input.checkYen, input.accountIds);
+      ctx.store.addHistory('cash', 'settings', user.id, now, 'cash_settings', { checkYen: input.checkYen, accounts: input.accountIds.length });
     });
     return { settings: settingsView() };
   });

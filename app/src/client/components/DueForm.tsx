@@ -72,7 +72,7 @@ export function DueForm({ basePath, due, onSaved }: { basePath: string; due: Mes
     }
   }
 
-  // Without the edit grant the screen only reads: the deadlines that exist are shown, and nothing when there are none.
+  // Without the edit or the send grant the screen only reads: the deadlines that exist are shown, and nothing when there are none.
   if (!due.canEdit) {
     if (base.responseDue === null && base.replyWait === null) return null;
     return (
@@ -85,7 +85,7 @@ export function DueForm({ basePath, due, onSaved }: { basePath: string; due: Mes
             {base.replyWait.overdue ? '回答期限を過ぎています。届いているか、電話などで相手に確認してください' : '相手の返信を待っています'}）
           </p>
         )}
-        <p className="hint">期限の付与と変更は、この受信箱の編集権限が要ります。</p>
+        <p className="hint">期限の付与と変更には、この受信箱の編集権限か送信権限が要ります。</p>
       </section>
     );
   }

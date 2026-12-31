@@ -17,7 +17,7 @@ import { decisionHref, departmentLabel } from './decisionLinks';
 interface Props {
   meetingId: string;
   heldOn: string;
-  /** The meeting's visibility: only "members" (everyone in the committee) can be registered. */
+  /** The meeting's visibility: "selected" asks first, since every member reads a registered decision. */
   visibility: 'selected' | 'members';
   items: MinutesItem[];
 }
@@ -45,11 +45,14 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
   const dayOk = isDecisionDate(heldOn);
   const toggle = (set: string[], key: string) => (set.includes(key) ? set.filter((k) => k !== key) : [...set, key]);
 
+  const limited = visibility !== 'members';
+
   async function register() {
+    if (limited && !window.confirm(`登録すると委員全員に見えます。\n選んだ ${picked.size} 件の決定事項と会議の名前が、決定事項の台帳と Bot の回答に出ます（議事録の本文は、今の閲覧できる人だけのままです）。登録しますか？`)) return;
     setBusy(true);
     setError(null);
     try {
-      const body = { items: [...picked].sort((a, b) => a - b), departments: depts, venue };
+      const body = { items: [...picked].sort((a, b) => a - b), departments: depts, venue, ...(limited ? { shareWithAll: true } : {}) };
       const res = await api<MinutesRegisterResponse>('POST', `/api/minutes/${encodeURIComponent(meetingId)}/decisions`, body);
       const next: Record<number, Result> = {};
       for (const r of res.results) next[r.index] = { kind: r.replayed ? 'replayed' : 'created', id: r.decisionId };
@@ -63,17 +66,6 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
     }
   }
 
-  if (visibility !== 'members') {
-    return (
-      <section className="panel minutes-decisions" aria-labelledby="minutes-decisions-title">
-        <h3 id="minutes-decisions-title" className="section-label">
-          決定事項を台帳に登録
-        </h3>
-        <p className="hint">この議事録は一部の人にだけ見せているため、決定事項の台帳には登録できません。</p>
-      </section>
-    );
-  }
-
   return (
     <section className="panel minutes-decisions" aria-labelledby="minutes-decisions-title" data-testid="minutes-decisions">
       <h3 id="minutes-decisions-title" className="section-label">
@@ -82,6 +74,11 @@ export function MinutesDecisionPanel({ meetingId, heldOn, visibility, items }: P
       <p className="hint">
         選んだ項目を、AI が拾った文のまま決定事項の台帳に登録します。修正は登録のあとで行ってください。
       </p>
+      {limited && (
+        <p className="status warn" data-testid="minutes-decisions-limited">
+          この議事録は選んだ人だけが閲覧できます。登録した決定事項は、委員全員に見えます。
+        </p>
+      )}
       {!dayOk && (
         <p className="status error" role="alert">
           会議の日が実在する日付ではないため、この議事録からは登録できません。

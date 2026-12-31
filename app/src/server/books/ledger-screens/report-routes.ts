@@ -52,7 +52,7 @@ import { settlableTx } from './tx-routes.js';
 // 残高と予算・出納帳・期首 after the switch to the single-entry book (版 '2', 担当 P1-5, 2026-12-04). Everything is
 // counted by ledger/read.ts (数え方の定義); these routes only add the names the screens show (口座・科目, who keeps an
 // item, a transaction's number). Reads: 会計を見る. Writes (期首, 締めの日): 会計の確定, through ledger/write.ts, each
-// with a reason when it changes something already there. While the books are at version '1' every route answers 409
+// with a reason when one is written. While the books are at version '1' every route answers 409
 // ledger_inactive (the screens of the old journals are used then).
 // 2026-12-20 (記帳テスト K7・N9): 未収・未払 also lists 請求管理's invoices not paid yet (the single-entry book takes an
 // invoice in when it is paid: not counted in 未収 nor in 貸借対照表), and 残高と予算 the year's 収入・支出 of each month
@@ -66,7 +66,7 @@ const reportQuery = z.strictObject({ fiscalYear: fiscalYear.optional(), asOf: da
 const cashbookQuery = z.strictObject({ fiscalYear: fiscalYear.optional(), accountId: z.string().regex(ACCOUNT_ID).optional(), from: day.optional(), to: day.optional() });
 const dayQuery = z.strictObject({ fiscalYear: fiscalYear.optional(), date: day.optional() });
 const accountParams = z.strictObject({ accountId: z.string().regex(ACCOUNT_ID) });
-const reasonField = z.string().max(LEDGER_LIMITS.reason * 2);
+const reasonField = z.string().max(LEDGER_LIMITS.reason * 2).optional();
 
 export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRouteContext): void {
   const { deps } = ctx;
@@ -179,11 +179,11 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
           updatedAt: o?.updatedAt ?? null,
           updatedByName: o ? ctx.nameOf(o.updatedBy) : null,
           firstTxDate: first?.date ?? null,
-          history: ledger.revisions('opening', m.accountId, 20).map((r) => changeView(r, openingText(r))),
+          history: ledger.revisions('opening', m.accountId).map((r) => changeView(r, openingText(r))),
         };
       }),
       closedThrough: ledger.closedThrough(),
-      closedHistory: ledger.revisions('closed', 'ledger', 20).map((r) => changeView(r, closedText(r))),
+      closedHistory: ledger.revisions('closed', 'ledger').map((r) => changeView(r, closedText(r))),
     };
   };
 
@@ -370,7 +370,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     const ledger = ledgerOf();
     const { accountId } = deps.parse(accountParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: z.number().int().min(0), onDate: day, amountYen: z.number().int(), reason: reasonField }), request.body);
-    ctx.checked(() => setOpening(ledger, accountId, body.onDate, body.amountYen, body.expectedVersion, body.reason, { actor: user.id, now: deps.clock() }));
+    ctx.checked(() => setOpening(ledger, accountId, body.onDate, body.amountYen, body.expectedVersion, body.reason ?? '', { actor: user.id, now: deps.clock() }));
     ctx.changed();
     return ctx.checked(() => openingsView(ledger));
   });
@@ -383,7 +383,7 @@ export function registerLedgerReportRoutes(app: FastifyInstance, ctx: BooksRoute
     ctx.checked(() =>
       ledger.run(() => {
         if (ledger.closedThrough() !== body.expected) throw new LedgerRefused('conflict');
-        setClosedThrough(ledger, body.closedThrough, body.reason, { actor: user.id, now: deps.clock() });
+        setClosedThrough(ledger, body.closedThrough, body.reason ?? '', { actor: user.id, now: deps.clock() });
       }),
     );
     ctx.changed();

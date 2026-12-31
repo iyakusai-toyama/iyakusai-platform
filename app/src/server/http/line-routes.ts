@@ -84,19 +84,20 @@ const intentParams = z.strictObject({ intentId: z.string().regex(/^lo_[0-9a-f]{1
 const shortId = z.string().min(1).max(40).regex(/^[a-z0-9-]+$/);
 const draftId = z.string().regex(/^ld_[0-9a-f]{16}$/);
 const version = z.number().int().min(1).max(1_000_000);
-const bodyText = z.string().max(LIMITS.noteMaxLength * 5);
+/** Twice the longest LINE message: past that it is refused here, up to it the message check says how long it may be. */
+const bodyText = z.string().max(10_000);
 
 const triageBody = z
   .strictObject({
     expectedVersion: version,
     status: z.enum(HANDLING_STATUSES).optional(),
     assigneeId: shortId.nullable().optional(),
-    labels: z.array(z.string().max(200)).max(50).optional(),
+    labels: z.array(z.string().max(LIMITS.labelMaxLength * 2)).optional(),
   })
   .refine((b) => b.status !== undefined || b.assigneeId !== undefined || b.labels !== undefined, { message: '変更内容がありません' });
 const noteBody = z.strictObject({ body: z.string().max(LIMITS.noteMaxLength * 2) });
 // The name's own limits (length, no control characters) are checked in naming.ts with the reason in Japanese.
-const nameBody = z.strictObject({ name: z.string().max(400) });
+const nameBody = z.strictObject({ name: z.string().max(10_000) });
 const mergeBody = z.strictObject({ targetId: z.string().regex(/^lc_[0-9a-f]{16}$/) });
 // A row's time as the conversation gave it (older history files are not always strict ISO); stored as UTC ISO.
 const readBody = z.strictObject({ at: z.string().min(1).max(64).refine((v) => !Number.isNaN(Date.parse(v)), '日時ではありません') });
@@ -548,7 +549,7 @@ export function registerLineRoutes(app: FastifyInstance, ctx: LineRouteContext):
         }
         const account = parse(shortId, accountId);
         // The sender's right first, so a stranger cannot fill the disk; the files are kept only after the checks.
-        checkUploader(store.current, user, account, Date.parse(clock()));
+        checkUploader(store.current, user, account, Date.parse(clock()), (parts.original?.length ?? 0) + (parts.preview?.length ?? 0));
         const stored = storeUpload(files, parts.original ?? Buffer.alloc(0), parts.preview ?? Buffer.alloc(0));
         let media;
         try {

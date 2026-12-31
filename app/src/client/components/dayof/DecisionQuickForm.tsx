@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { DAYOF_LIMITS, DAYOF_VENUE_NAME } from '../../../shared/dayof';
+import { DAYOF_VENUE_NAME, dayofLengthProblem } from '../../../shared/dayof';
 import { DECISION_DEPARTMENT_KEY, DECISION_LIMITS } from '../../../shared/decisions';
 import { toFailure } from '../../api';
+import { overLimit } from '../../textLimit';
+import { OverLimit } from '../OverLimit';
 import { newOperationId } from '../tasks/common';
 import { dayofApi } from './dayofApi';
 
@@ -38,6 +40,8 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
     if (!body.title) return setError('決めたことを 1 行で書いてください。');
     if (body.departments.length === 0) return setError('関係する部局を 1 つ以上選んでください。');
     if (body.departments.some((k) => !DECISION_DEPARTMENT_KEY.test(k))) return setError('一覧にない部局は、英小文字 2〜16 文字の名前で入力してください。');
+    const tooLong = overLimit('決めたこと', body.title, DECISION_LIMITS.title) ?? dayofLengthProblem('place', body.place);
+    if (tooLong) return setError(tooLong);
     const key = JSON.stringify(body);
     if (sent.current?.key !== key) sent.current = { key, token: newOperationId() };
     setBusy(true);
@@ -57,9 +61,10 @@ export function DecisionQuickForm({ departments, onSaved, onCancel }: { departme
   return (
     <form className="dayof-form" onSubmit={submit} aria-label="その場で決めたことを記録" data-testid="dayof-decision-form">
       <label htmlFor={`${id}-title`}>決めたこと（1 行）</label>
-      <input id={`${id}-title`} type="text" value={title} maxLength={DECISION_LIMITS.title} onChange={(e) => setTitle(e.target.value)} required />
+      <input id={`${id}-title`} type="text" value={title} onChange={(e) => setTitle(e.target.value)} required />
+      <OverLimit label="決めたこと" value={title.trim()} max={DECISION_LIMITS.title} />
       <label htmlFor={`${id}-place`}>関係する場所・人（任意）</label>
-      <input id={`${id}-place`} type="text" value={place} maxLength={DAYOF_LIMITS.decisionPlace} onChange={(e) => setPlace(e.target.value)} />
+      <input id={`${id}-place`} type="text" value={place} onChange={(e) => setPlace(e.target.value)} />
       <fieldset className="dayof-departments">
         <legend>関係する部局（1 つ以上）</legend>
         {departments.map((d) => (

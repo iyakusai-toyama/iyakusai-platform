@@ -46,6 +46,27 @@ describe('registration from Discord /register', () => {
     expect(await code(ctx.service.login({ loginId: 'M25A123', password: 'wrong password 0000' }))).toBe('REJECTED');
   });
 
+  it('gives a code good for 30 minutes, again after a few seconds, ten times in ten minutes', async () => {
+    const ctx = setup();
+    ctx.host.join(MEMBER);
+    const finish = (initialLoginId: string) => code(ctx.service.completeRegistration({ initialLoginId, code: ctx.host.lastCode(), password: PASSWORD, studentId: '21123456' }));
+    const { initialLoginId } = await ctx.service.issueRegistration(MEMBER);
+    expect(ctx.host.delivered[0]!.expiresAt).toBe(new Date(ctx.clock.now + 30 * 60_000).toISOString());
+    // A double press of the button; then as often as someone who mislaid the DM needs.
+    expect(await code(ctx.service.issueRegistration(MEMBER))).toBe('RATE_LIMITED');
+    for (let i = 1; i < 10; i += 1) {
+      ctx.clock.now += 5_000;
+      expect(await code(ctx.service.issueRegistration(MEMBER))).toBe('OK');
+    }
+    ctx.clock.now += 5_000;
+    expect(await code(ctx.service.issueRegistration(MEMBER))).toBe('RATE_LIMITED');
+    ctx.clock.now += 30 * 60_000 - 5_000;
+    expect(await finish(initialLoginId)).toBe('REJECTED');
+    await ctx.service.issueRegistration(MEMBER);
+    ctx.clock.now += 30 * 60_000 - 1;
+    expect(await finish(initialLoginId)).toBe('OK');
+  });
+
   it('refuses shared accounts and people who are not current members', async () => {
     const ctx = setup();
     ctx.host.join(SHARED_PC);
@@ -239,6 +260,16 @@ describe('bulk issue of registration codes', () => {
 });
 
 describe('sessions', () => {
+  it('stay on many devices at once', async () => {
+    const ctx = setup();
+    const { sessionToken } = await register(ctx, MEMBER, '21123456');
+    for (let i = 0; i < 30; i += 1) {
+      ctx.clock.now += 60_000;
+      await ctx.service.login({ loginId: '21123456', password: PASSWORD });
+    }
+    expect(await code(ctx.service.authenticate(sessionToken))).toBe('OK');
+  });
+
   it('last 14 days on the device', async () => {
     const ctx = setup();
     const { sessionToken } = await register(ctx, MEMBER, '21123456');

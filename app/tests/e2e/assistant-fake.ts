@@ -272,7 +272,12 @@ export async function installBotFake(page: Page, options: BotFakeOptions = {}): 
     if (method === 'GET' && path === '/jobs') {
       const mine = url.searchParams.get('mine') === '1';
       const jobs = [...fake.jobs.values()].filter((j) => (mine ? j.actor.id === 'discord-1000000000000000001' && (j.state === 'queued' || j.state === 'running') : true));
-      return json(route, { jobs: jobs.map(jobView).reverse(), next: null });
+      // Newest first, a page at a time, as the Bot host answers.
+      const newest = jobs.reverse();
+      const before = url.searchParams.get('before');
+      const from = before ? newest.findIndex((j) => j.id === before) + 1 : 0;
+      const pageJobs = newest.slice(from, from + Number(url.searchParams.get('limit') ?? 20));
+      return json(route, { jobs: pageJobs.map(jobView), next: from + pageJobs.length < newest.length ? pageJobs.at(-1)!.id : null });
     }
     const cancelMatch = /^\/jobs\/(j_[a-z0-9]{20})\/cancel$/.exec(path);
     if (method === 'POST' && cancelMatch) {

@@ -142,6 +142,15 @@ describe('calendar events over HTTP', () => {
     expect(res.json).toEqual({ items: [expect.objectContaining({ kind: 'event', title: '（例）会場の仮予約', daysLeft: 2 })], tasks: 'off' });
   });
 
+  it('reminds of an event half a year before, when the event asks for it', async () => {
+    // 2026-11-03 in Japan: 180 days before 2027-05-02.
+    await call('POST', '/api/calendar/events', { body: eventBody({ title: '（例）半年前から', date: '2027-05-02', remindDays: [180, 30] }) });
+    await call('POST', '/api/calendar/events', { body: eventBody({ title: '（例）あと 1 日', date: '2027-05-03', remindDays: [180] }) });
+    const res = await call('GET', '/api/calendar/upcoming');
+    expect((res.json as { items: unknown[] }).items).toEqual([expect.objectContaining({ title: '（例）半年前から', daysLeft: 180 })]);
+    expect((await call('POST', '/api/calendar/events', { body: eventBody({ remindDays: [181] }) })).json).toMatchObject({ message: '知らせる日は、当日から 180 日前までの中から選んでください。' });
+  });
+
   it('keeps a resent create (the same request ID) to one event, per person, and checks the ID', async () => {
     const url = '/api/calendar/events?requestId=req-0123456789abcdef';
     const first = await call('POST', url, { body: eventBody({ title: '（例）二重送信の確かめ' }) });
@@ -189,7 +198,7 @@ describe('calendar events over HTTP', () => {
 
 describe('home reminders across the year end', () => {
   beforeEach(async () => {
-    // JST 2026-12-25 10:00: the window (60 days) reaches into January 2027.
+    // JST 2026-12-25 10:00: the window (180 days) reaches into January 2027.
     await build(true, '2026-12-25T01:00:00.000Z');
   });
 

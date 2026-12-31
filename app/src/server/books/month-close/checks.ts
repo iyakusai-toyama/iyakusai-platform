@@ -28,7 +28,7 @@ import { lineStatuses } from '../statements/state.js';
 // The checks of a month for 月の締め (第 3 弾 R8, 担当 D, 2026-12-12). Each is counted from what the parts keep, read
 // only, and counts what has a day up to the month's last day (what is dated later belongs to a later month): closing
 // the month makes those days unwritable (ledger/write.ts checkClosed: 日付 and 発生日), so what is left of them now
-// could not be booked after the close. The states and which stop the close (AI の案): shared/books-month-close.ts.
+// cannot be booked after the close until it is taken back. None of them stops the close: shared/books-month-close.ts.
 // A part may answer a check itself (ctx.addCloseCheck): its answer replaces the default one below, e.g. 残高の一致 from
 // 担当 A's 残高照合 (statements/close-check.ts, A-4a; it may name its own screen). Without a part's answer 残高の一致
 // is 'unknown'.
@@ -60,7 +60,7 @@ const SECTIONS: Record<CloseCheckKey, string | null> = {
 
 const md = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 
-/** The state of a check from its accounts: one left stops it; else one unknown; else done. */
+/** The state of a check from its accounts: one left; else one unknown; else done. */
 function worst(parts: CloseCheckPart[]): CloseCheckState {
   if (parts.some((p) => p.state === 'open')) return 'open';
   if (parts.some((p) => p.state === 'unknown')) return 'unknown';
@@ -100,7 +100,11 @@ function statementsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const state = worst(parts);
   const open = [...byAccount.values()].reduce((s, e) => s + e.open, 0);
   const text = state === 'open' ? `${md(m.to)} までの日付の未処理の明細が ${open} 件あります。` : state === 'ok' ? '口座ごとに、未処理の明細はありません。' : '明細が無い口座があります。通帳と帳簿を手で見比べてください。';
-  return { state, text, parts };
+  const left = accounts.flatMap((a) => {
+    const n = byAccount.get(a.id)?.open ?? 0;
+    return n > 0 ? [`${accountTitle(a)} ${n} 件`] : [];
+  });
+  return { state, text, parts, left: left.join('・') };
 }
 
 // ---- 未処理の証憑
@@ -114,7 +118,7 @@ function fileboxCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const due = open.filter((f) => dayOf(f) <= m.to).length;
   const later = open.length - due;
   const rest = later > 0 ? `（それより後の日付の ${later} 件は次の月で）` : '';
-  if (due > 0) return { state: 'open', text: `日付が ${md(m.to)} までの未処理の証憑が ${due} 件あります${rest}。日付の無いものは、入れた日で数えます。` };
+  if (due > 0) return { state: 'open', text: `日付が ${md(m.to)} までの未処理の証憑が ${due} 件あります${rest}。日付の無いものは、入れた日で数えます。`, left: `${due} 件` };
   return { state: 'ok', text: `日付が ${md(m.to)} までの未処理の証憑はありません${rest}。` };
 }
 
@@ -127,14 +131,15 @@ function claimsCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const due = waiting.filter((c) => c.spent_on <= m.to).length;
   const later = waiting.length - due;
   const rest = later > 0 ? `（それより後に払った分の ${later} 件は次の月で）` : '';
-  // Paid back on the spot by the one who recorded them (2026-12-19): the month waits for another member's check of
-  // those paid back by its last day.
+  // Paid back on the spot by the one who recorded them (2026-12-19): those paid back by the month's last day that
+  // another member has not checked yet. Their check can also come after the close (it writes nothing dated).
   const spot = claimsStore(d.store)
     .spotUnchecked()
     .filter((c) => c.paid_on !== null && c.paid_on <= m.to).length;
   const spotText = spot > 0 ? `その場で返金した立替のうち、まだ承認されていないものが ${spot} 件あります（登録した人とは別の「会計の確定」の人が［承認する］を押してください）。` : '';
-  if (due > 0) return { state: 'open', text: `${md(m.to)} までに払った分の確認待ちが ${due} 件あります${rest}。承認するか差し戻してください。${spotText}` };
-  if (spot > 0) return { state: 'open', text: spotText };
+  const spotLeft = `その場で返金した分の未承認 ${spot} 件`;
+  if (due > 0) return { state: 'open', text: `${md(m.to)} までに払った分の確認待ちが ${due} 件あります${rest}。承認するか差し戻してください。${spotText}`, left: `${due} 件${spot > 0 ? `・${spotLeft}` : ''}` };
+  if (spot > 0) return { state: 'open', text: spotText, left: spotLeft };
   return { state: 'ok', text: `${md(m.to)} までに払った分の確認待ちはありません${rest}。` };
 }
 
@@ -153,12 +158,10 @@ function cashCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const ids = cash.cashAccountIds().filter((id) => accounts.get(id)?.active === 1);
   if (ids.length === 0) return { state: 'off', text: '現金の口座がありません。' };
   // A count on or after the month's first day (in the month, or after it before the close) does (AI の案): the last
-  // one counted is shown. Counts are kept per day and never changed (cash/store.ts). Without one, the close stops, or
-  // (the setting 会計設定 › 記帳・照合ルール › 現金の設定, K3 2026-12-20) it is 手で確認: the last day counted and the
-  // movements since are shown either way, so a month in which the safe did not move is seen as such.
-  const missing: CloseCheckState = cash.closeRule() === 'manual' ? 'unknown' : 'open';
-  const since = cash.countsBetween(m.from, d.today, 10_000);
-  const before = cash.countsBetween('0000-01-01', addDays(m.from, -1), 10_000);
+  // one counted is shown. Without one, the last day counted and the movements since are shown, so a month in which the
+  // safe did not move is seen as such.
+  const since = cash.countsBetween(m.from, d.today);
+  const before = cash.countsBetween('0000-01-01', addDays(m.from, -1));
   /** The live movements of the account after a day (or all) up to the month's last day. */
   const movedAfter = (id: string, day: string | null) =>
     d.ledger.txs(`voided=0 AND date<=? AND (account_id=? OR to_account_id=?)${day ? ' AND date>?' : ''}`, ...(day ? [m.to, id, id, day] : [m.to, id, id])).length;
@@ -173,7 +176,7 @@ function cashCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
     const earlier = before.find((c) => c.accountId === id);
     return {
       name,
-      state: missing,
+      state: 'open',
       text: earlier
         ? `${md(m.from)} 以降の実査がありません（最後に数えた日 ${earlier.countedOn}・その翌日から ${md(m.to)} までの出し入れ ${movedAfter(id, earlier.countedOn)} 件）`
         : `まだ数えていません（${md(m.to)} までの出し入れ ${movedAfter(id, null)} 件）`,
@@ -181,12 +184,9 @@ function cashCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   });
   const state = worst(parts);
   const text =
-    state === 'open'
-      ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。「現金（金庫）› 金種実査」で数えてください（数えずに締めるときの扱いは、会計設定 › 記帳のルール › 現金の設定で選べます）。`
-      : state === 'unknown'
-        ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。締めは止めません（会計設定で「手で確認」にしています）。金庫の現金と帳簿の残高を見比べてから締めてください。`
-        : `現金の口座ごとに、${md(m.from)} 以降の実査があります。`;
-  return { state, text, parts };
+    state === 'open' ? `${md(m.from)} 以降に数えた記録の無い現金の口座があります。「現金（金庫）› 金種実査」で数えられます。` : `現金の口座ごとに、${md(m.from)} 以降の実査があります。`;
+  const uncounted = parts.filter((p) => p.state === 'open').map((p) => p.name);
+  return { state, text, parts, left: `なし（${uncounted.join('・')}）` };
 }
 
 // ---- 弥生への未反映（並走中）
@@ -202,9 +202,8 @@ function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const toWrite = [year - 1, year].reduce((n, y) => n + piecesOfYear(d.store, r, y, m.to).length, 0);
   const toFix = fixList(d.store, r).filter((f) => f.date <= m.to).length;
   if (toWrite + toFix > 0) {
-    // Left to 弥生 does not stop the close (the chair, 2026-12-12): 手で確認, named in the close's record.
     const what = [toWrite > 0 ? `弥生へ書き出していない仕訳 ${toWrite} 本` : '', toFix > 0 ? `弥生で手で直すもの ${toFix} 件` : ''].filter(Boolean).join('・');
-    return { state: 'unknown', text: `${md(m.to)} までの分で、${what}があります。締めは止めません。弥生会計連携で書き出してから締めると、弥生とそろいます。` };
+    return { state: 'unknown', text: `${md(m.to)} までの分で、${what}があります。弥生会計連携で書き出してから締めると、弥生とそろいます。` };
   }
   return { state: 'ok', text: `${md(m.to)} までの分で、弥生へ書き出していない仕訳・弥生で手で直すものはありません（弥生の側の残高は、弥生の画面で確かめてください）。` };
 }
@@ -213,9 +212,9 @@ function yayoiCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
 
 /**
  * What people wrote on 会計帳簿（控え） while the app was down and is not in the book yet, as the last reading of each file
- * left it (控えの取り込み): the rows dated up to the month's last day, and those with no day to go by. It never stops the
- * close (the chair, 2026-12-25). The app does not know what was written after it read the file: a reading from before
- * the month's end is 手で確認 too, for the file of the month's year.
+ * left it (控えの取り込み): the rows dated up to the month's last day, and those with no day to go by. The app does not
+ * know what was written after it read the file: a reading from before the month's end is 手で確認 too, for the file of the
+ * month's year.
  */
 function backupCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
   const year = d.ledger.yearOf(m.to);
@@ -228,7 +227,7 @@ function backupCheck(d: CloseCheckDeps, m: Month): CloseCheckResult {
     const n = read?.left.filter((day) => (day === null ? y <= year : day <= m.to)).length ?? 0;
     return read && n > 0 ? [{ name: `${y}年度の控え`, state: 'unknown' as const, text: `${n} 件（${fmtDate(read.at)} に読み込んだとき）` }] : [];
   });
-  if (left.length > 0) return { state: 'unknown', text: `${md(m.to)} までの日付の行が、まだ取り込まれていません。締めは止めません。${before}`, parts: left };
+  if (left.length > 0) return { state: 'unknown', text: `${md(m.to)} までの日付の行が、まだ取り込まれていません。${before}`, parts: left };
   const own = reads.find((r) => r.year === year);
   if (!own) return { state: 'ok', text: '前に読み込んだときの未処理はありません。' };
   if (!own.read) return { state: 'unknown', text: `${year}年度の控えは、まだ読み込んでいません。控えに記帳したことがなければ、そのまま締めて構いません。記帳したものがあれば、${before}` };
@@ -250,9 +249,9 @@ const DEFAULTS: Record<CloseCheckKey, (d: CloseCheckDeps, m: Month) => CloseChec
 export function monthChecks(d: CloseCheckDeps, m: Month): CloseCheck[] {
   return CLOSE_CHECK_KEYS.filter((key) => key !== 'backup' || d.featureOn(BACKUP_IMPORT_FEATURE)).map((key) => {
     const result = d.own(key)?.({ from: m.from, to: m.to }) ?? DEFAULTS[key](d, m);
-    return { key, label: CLOSE_CHECK_LABELS[key], state: result.state, text: result.text, parts: result.parts ?? [], section: result.section !== undefined ? result.section : SECTIONS[key] };
+    return { key, label: CLOSE_CHECK_LABELS[key], state: result.state, text: result.text, ...(result.state === 'open' && result.left ? { left: result.left } : {}), parts: result.parts ?? [], section: result.section !== undefined ? result.section : SECTIONS[key] };
   });
 }
 
-/** The checks that stop the close: those with something left. */
-export const blocking = (checks: readonly CloseCheck[]) => checks.filter((c) => c.state === 'open');
+/** The checks with something left. */
+export const leftOver = (checks: readonly CloseCheck[]) => checks.filter((c) => c.state === 'open');

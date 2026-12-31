@@ -30,7 +30,7 @@ test('the official LINE is sent like a mail: pick by name, check, go back to edi
   // Nothing chosen and nothing written: the button says what is missing next to each field.
   await form.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(form.locator('#line-send-to-error')).toContainText('宛先を選んでください。');
-  await expect(form.locator('#line-send-body-error')).toHaveText('本文を入力してください。');
+  await expect(form.locator('#line-send-body-error')).toHaveText('本文を入力するか、画像かファイルを付けてください。');
 
   // Typing part of the name offers the person; Enter that ends a Japanese conversion picks nothing.
   const to = form.getByRole('combobox', { name: '宛先' });
@@ -68,7 +68,7 @@ test('the official LINE is sent like a mail: pick by name, check, go back to edi
   await body.fill('医薬祭実行委員会です。\n2026年11月13日（金）の搬入は 9 時からです。');
   await form.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(preview.getByTestId('line-screen')).toContainText('気になる点は見つかりませんでした');
-  await preview.getByTestId('broadcast-confirm').check();
+  await expect(preview.getByTestId('broadcast-confirm')).toHaveCount(0);
   await preview.getByRole('button', { name: '1 人に模擬送信する' }).dblclick();
   await expect(form.getByTestId('broadcast-message')).toContainText('1 人');
   // The form is empty again for the next message.
@@ -148,7 +148,7 @@ test('with many people: narrow by name, pick with the mouse, remove a chip, pick
   await form.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(preview.getByTestId('broadcast-count')).toContainText('30 人');
   expect(asked.at(-1)!.recipients).toBe('all');
-  await expect(preview.getByRole('button', { name: '30 人に模擬送信する' })).toBeDisabled();
+  await expect(preview.getByRole('button', { name: '30 人に模擬送信する' })).toBeEnabled();
   await page.screenshot({ path: '.tmp/line-send-all.png', fullPage: true });
 });
 
@@ -300,14 +300,14 @@ test('the committee\'s short signature is at the end from the start; the signatu
   await to.press('ArrowDown');
   await to.press('Enter');
   await form.getByRole('button', { name: '送信内容を確認' }).click();
-  await expect(form.locator('#line-send-body-error')).toHaveText('本文を入力してください。');
+  await expect(form.locator('#line-send-body-error')).toHaveText('本文を入力するか、画像かファイルを付けてください。');
 
   await body.fill(`2026年11月13日（金）の搬入は 9 時からです。\n\n${signature}`);
   await form.getByRole('button', { name: '送信内容を確認' }).click();
   const preview = form.getByTestId('broadcast-preview');
   await expect(preview.getByTestId('broadcast-body')).toContainText('内務部 合成 次郎');
   await expect(preview.getByTestId('line-screen')).toContainText('気になる点は見つかりませんでした');
-  await preview.getByTestId('broadcast-confirm').check();
+  await expect(preview.getByTestId('broadcast-confirm')).toHaveCount(0);
   await preview.getByRole('button', { name: '1 人に模擬送信する' }).click();
   await expect(form.getByTestId('broadcast-message')).toContainText('1 人');
   // The next message starts with the signature again.

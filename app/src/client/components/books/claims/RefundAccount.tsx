@@ -4,7 +4,6 @@ import {
   hasRefundCodes,
   REFUND_ACCOUNT_TYPE_LABELS,
   REFUND_ACCOUNT_TYPES,
-  REFUND_LIMITS,
   REFUND_METHOD_LABELS,
   zenginName,
   type RefundAccountForResponse,
@@ -192,7 +191,7 @@ export function RefundFields({ draft, onDraft, error, disabled = false }: { draf
         {error.message}
       </p>
     ) : null;
-  const text = (label: string, field: 'bankCode' | 'bankName' | 'branchCode' | 'branchName' | 'accountNumber' | 'holder', props: { inputMode?: 'numeric'; maxLength?: number; hint?: string; testId?: string } = {}) => (
+  const text = (label: string, field: 'bankCode' | 'bankName' | 'branchCode' | 'branchName' | 'accountNumber' | 'holder', props: { inputMode?: 'numeric'; hint?: string; testId?: string } = {}) => (
     <>
       <label>
         {label}
@@ -201,7 +200,6 @@ export function RefundFields({ draft, onDraft, error, disabled = false }: { draf
           value={draft[field]}
           onChange={(e) => set(field, e.target.value)}
           inputMode={props.inputMode}
-          maxLength={props.maxLength}
           autoComplete="off"
           disabled={disabled}
           aria-invalid={error?.field === field}
@@ -234,12 +232,12 @@ export function RefundFields({ draft, onDraft, error, disabled = false }: { draf
             金融機関コード（4 桁）と支店コード（3 桁）は、通帳・キャッシュカード・銀行のアプリやサイトの「金融機関コード」「支店番号」で確認できます。分からなければ空のまま保存できます（入力するまで、振込のファイルには入りません）。ゆうちょ銀行は「振込用」の店番と口座番号を使い、金融機関コードは 9900 です。
           </p>
           <div className="books-refund-pair">
-            {text('金融機関コード', 'bankCode', { inputMode: 'numeric', maxLength: 4, testId: 'refund-bank-code' })}
-            {text('金融機関名', 'bankName', { maxLength: REFUND_LIMITS.bankName, testId: 'refund-bank-name' })}
+            {text('金融機関コード', 'bankCode', { inputMode: 'numeric', testId: 'refund-bank-code' })}
+            {text('金融機関名', 'bankName', { testId: 'refund-bank-name' })}
           </div>
           <div className="books-refund-pair">
-            {text('支店コード', 'branchCode', { inputMode: 'numeric', maxLength: 3, testId: 'refund-branch-code' })}
-            {text('支店名', 'branchName', { maxLength: REFUND_LIMITS.branchName, testId: 'refund-branch-name' })}
+            {text('支店コード', 'branchCode', { inputMode: 'numeric', testId: 'refund-branch-code' })}
+            {text('支店名', 'branchName', { testId: 'refund-branch-name' })}
           </div>
           <label>
             預金の種類
@@ -252,9 +250,8 @@ export function RefundFields({ draft, onDraft, error, disabled = false }: { draf
             </select>
           </label>
           {fieldError('accountType')}
-          {text('口座番号', 'accountNumber', { inputMode: 'numeric', maxLength: 8, testId: 'refund-number' })}
+          {text('口座番号', 'accountNumber', { inputMode: 'numeric', testId: 'refund-number' })}
           {text('口座の名義（カナ）', 'holder', {
-            maxLength: 60,
             hint: shown ? `振込では「${shown}」と書きます。` : '通帳やキャッシュカードの名義をカナで（例: イヤク タロウ）。',
             testId: 'refund-holder',
           })}

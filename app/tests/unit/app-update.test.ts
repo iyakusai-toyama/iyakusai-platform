@@ -250,7 +250,7 @@ describe('今すぐ確かめる (refresh.json, §13)', () => {
     expect(view.refreshBlocked).toContain('まだ受け取っていません');
   });
 
-  it('is not asked when the host does not take it, while one waits or a run goes on, or within a minute', () => {
+  it('is not asked when the host does not take it, while one waits or a run goes on, or within a minute of its last check', () => {
     const blocked = (s: AppUpdateService) => s.view().refreshBlocked ?? '';
     rmSync(dir, { recursive: true });
     expect(blocked(service())).toContain('まだ置かれていません');
@@ -268,14 +268,21 @@ describe('今すぐ確かめる (refresh.json, §13)', () => {
     put('available', available({ refreshRequests: true }));
     const s = service();
     s.refresh(by);
-    // The host took it (refresh.json gone) and has not written its list yet: once a minute.
+    // One waits: a second one is not written beside it. Once the host took it (and could not check, so its list is as it
+    // was), it may be asked again at once.
+    expect(() => s.refresh(by)).toThrow('まだ受け取っていません');
     unlinkSync(path.join(dir, APP_UPDATE_FILES.refresh));
-    clock += 30_000;
-    expect(blocked(s)).toContain('1 分に 1 回');
-    expect(() => s.refresh(by)).toThrow('1 分に 1 回');
-    clock += APP_UPDATE_LIMITS.refreshGapMs;
+    clock += 1000;
     expect(s.view().canRefresh).toBe(true);
-    expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(false);
+    s.refresh(by);
+    expect(existsSync(path.join(dir, APP_UPDATE_FILES.refresh))).toBe(true);
+    unlinkSync(path.join(dir, APP_UPDATE_FILES.refresh));
+    // The minute after a check is the host's.
+    put('available', available({ refreshRequests: true, checkedAt: new Date(clock).toISOString() }));
+    clock += APP_UPDATE_LIMITS.refreshGapMs - 1000;
+    expect(blocked(s)).toContain('今確かめたばかり');
+    clock += 1000;
+    expect(s.view().canRefresh).toBe(true);
   });
 });
 

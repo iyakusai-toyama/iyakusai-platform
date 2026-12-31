@@ -60,10 +60,10 @@ export function registerOfficeWriteTools({ server, run, read, write, connectionI
     kind: z.enum(CALENDAR_KINDS).describe(CALENDAR_KINDS.map((k) => `${k}=${CALENDAR_KIND_LABELS[k]}`).join('、')),
     date: DATE.describe('日付（日本時間。YYYY-MM-DD）'),
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().describe('時刻（HH:MM）。null なら終日'),
-    departments: z.array(z.string().min(1).max(CALENDAR_LIMITS.departmentMax)).max(CALENDAR_LIMITS.departmentsMax).describe('関わる部局の名前'),
+    departments: z.array(z.string().min(1).max(CALENDAR_LIMITS.departmentMax)).describe('関わる部局の名前'),
     memo: z.string().max(CALENDAR_LIMITS.memoMax),
     yearly: z.boolean().describe('毎年の予定（来年の表に写される）'),
-    remindDays: z.array(z.number().int().min(0).max(CALENDAR_LIMITS.remindDayMax)).max(CALENDAR_LIMITS.remindMax).describe('ホームに出し始める日（何日前か。0 は当日）'),
+    remindDays: z.array(z.number().int().min(0).max(CALENDAR_LIMITS.remindDayMax)).describe('ホームに出し始める日（何日前か。0 は当日）'),
   };
   const eventAnswer = ({ event: e }: CalendarDetailResponse) => ({ eventId: e.id, version: e.version, title: e.title, kind: CALENDAR_KIND_LABELS[e.kind], date: e.baseDate, time: e.time, departments: e.departments, memo: e.memo, yearly: e.yearly, remindDays: e.remindDays });
 
@@ -114,12 +114,12 @@ export function registerOfficeWriteTools({ server, run, read, write, connectionI
   const decisionFields = {
     title: z.string().min(1).max(DECISION_LIMITS.title).describe('決まったこと（1 行）'),
     body: z.string().max(DECISION_LIMITS.body).describe('くわしい中身'),
-    departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1).max(DECISION_LIMITS.departments).describe('関わる部署（英字のキー。tasks_context の部署のキーと同じ）'),
+    departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1).describe('関わる部署（英字のキー。tasks_context の部署のキーと同じ）'),
     decidedOn: DATE.describe('決めた日（YYYY-MM-DD）'),
     venue: z.enum(DECISION_VENUES).describe(`決めた場：${DECISION_VENUES.map((v) => `${v}=${DECISION_VENUE_LABELS[v]}`).join('、')}`),
     venueOther: z.string().max(DECISION_LIMITS.venueOther).describe('venue が other のときの場の名前'),
-    sources: z.array(z.object({ kind: z.enum(DECISION_SOURCE_KINDS).describe(DECISION_SOURCE_KINDS.map((k) => `${k}=${DECISION_SOURCE_LABELS[k]}`).join('、')), label: z.string().min(1).max(DECISION_LIMITS.sourceLabel).describe('出どころの名前（例 11/3 役員会の議事録）') })).max(DECISION_LIMITS.sources).describe('決まったと言える出どころ'),
-    taskIds: z.array(z.string().min(1).max(DECISION_LIMITS.taskId)).max(DECISION_LIMITS.taskIds).describe('関わるタスクの ID'),
+    sources: z.array(z.object({ kind: z.enum(DECISION_SOURCE_KINDS).describe(DECISION_SOURCE_KINDS.map((k) => `${k}=${DECISION_SOURCE_LABELS[k]}`).join('、')), label: z.string().min(1).max(DECISION_LIMITS.sourceLabel).describe('出どころの名前（例 11/3 役員会の議事録）') })).describe('決まったと言える出どころ'),
+    taskIds: z.array(z.string().min(1).max(DECISION_LIMITS.taskId)).describe('関わるタスクの ID'),
   };
   const changes = {
     title: decisionFields.title.optional(),
@@ -174,7 +174,7 @@ export function registerOfficeWriteTools({ server, run, read, write, connectionI
     {
       title: '決定を変えた記録を登録する',
       description: `前の決定が、あとの決定で変わったことを登録します。新しい決定が 1 件でき、前の決定は「変更された」になります。変わった項目だけを渡します（決めた日と場も）。${REAL}${AS_MEMBER}`,
-      inputSchema: z.object({ decisionId: DECISION_ID.describe('前の決定の decisionId'), version, changeNote: z.string().min(1).max(DECISION_LIMITS.note).describe('何を変えたか（一言）'), ...changes, decidedOn: decisionFields.decidedOn }),
+      inputSchema: z.object({ decisionId: DECISION_ID.describe('前の決定の decisionId'), version, changeNote: z.string().max(DECISION_LIMITS.note).default('').describe('何を変えたか（一言。無くてもよい）'), ...changes, decidedOn: decisionFields.decidedOn }),
       annotations: WRITES,
     },
     async ({ decisionId, version: expectedVersion, changeNote, ...patch }) =>

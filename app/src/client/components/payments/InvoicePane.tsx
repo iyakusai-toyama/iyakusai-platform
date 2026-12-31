@@ -181,7 +181,7 @@ export function InvoicePane({
   const diff = after - inv.amountYen;
   const canAcceptShort = diff < 0 && after > 0;
   const shortOn = acceptShort && canAcceptShort;
-  const ready = open && (picked.size > 0 || shortOn) && (!shortOn || shortNote.trim().length > 0);
+  const ready = open && (picked.size > 0 || shortOn);
   // 確定 is offered while there is a deposit to choose, and for a part payment also without one (to accept the rest).
   const sumShown = open && canConfirm && (candidates.length > 0 || (inv.state === 'partial' && !statementsOn));
   // K5: the section of 入金確認's deposits, shown with 銀行明細 on only when there is one to choose.
@@ -381,9 +381,10 @@ export function InvoicePane({
         </dd>
         {inv.shortAccepted && (
           <>
-            <dt>不足を認めた理由</dt>
+            <dt>認めた不足</dt>
             <dd>
-              {yen(-inv.differenceYen)}：{inv.shortNote}
+              {yen(-inv.differenceYen)}
+              {inv.shortNote && `：${inv.shortNote}`}
             </dd>
           </>
         )}
@@ -480,7 +481,7 @@ export function InvoicePane({
                       {voidBooked && closedTxs.length === 0 && (
                         <label>
                           取り消す理由（記録に残ります。空なら「請求 {inv.number} の入金の確定を解除したため」）
-                          <input type="text" value={undoReason} maxLength={200} onChange={(e) => setUndoReason(e.target.value)} data-testid="accounting-unconfirm-reason" />
+                          <input type="text" value={undoReason} onChange={(e) => setUndoReason(e.target.value)} data-testid="accounting-unconfirm-reason" />
                         </label>
                       )}
                       <span className="actions">
@@ -603,8 +604,8 @@ export function InvoicePane({
                   </label>
                   {acceptShort && (
                     <label>
-                      理由（振込手数料を引かれた、など）
-                      <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} />
+                      理由（任意。振込手数料を引かれた、など）
+                      <input type="text" value={shortNote} onChange={(e) => setShortNote(e.target.value)} />
                     </label>
                   )}
                 </>
@@ -617,13 +618,7 @@ export function InvoicePane({
               </div>
               {!ready && !busy && (
                 <p className="hint">
-                  {shortOn && !shortNote.trim()
-                    ? '不足を認める理由を書いてください。'
-                    : picked.size === 0 && !shortOn
-                      ? candidates.length > 0
-                        ? '入金を選ぶと確定できます。'
-                        : '不足を認めるときは、上の印を付けて理由を書いてください。'
-                      : ''}
+                  {candidates.length > 0 ? '入金を選ぶと確定できます。' : '不足を認めるときは、上の印を付けてください。'}
                 </p>
               )}
             </div>
@@ -667,7 +662,7 @@ export function InvoicePane({
             <div className="status warning" role="group" aria-label="請求の取り消し">
               <label style={{ display: 'grid', gap: 4, width: '100%' }}>
                 取り消す理由（二重に作成した、など）
-                <input type="text" value={voidNote} maxLength={200} onChange={(e) => setVoidNote(e.target.value)} />
+                <input type="text" value={voidNote} onChange={(e) => setVoidNote(e.target.value)} />
               </label>
               <button type="button" className="danger" disabled={busy} onClick={() => void setVoid(true)}>
                 請求を取り消す

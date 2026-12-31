@@ -1,21 +1,20 @@
 import { accountTitle, CLAIM_STATE_LABELS, type ClaimView } from '../../../shared/books.js';
 import type { AccountRow, BooksStore, NewJournal, ReceiptRow } from '../store.js';
 import { line, receiptView, type Books } from '../views.js';
-import { claimNumber, claimsStore, type ClaimImportRow, type ClaimRecordRow, type ClaimRow } from './store.js';
+import { claimMemo, claimNumber, claimsStore, type ClaimImportRow, type ClaimRecordRow, type ClaimRow } from './store.js';
 
 // The claims as the screens see them, and the two journals a claim makes in the books of version '1' (approval and
 // payment back). Moved here from views.ts unchanged (2026-12-03, P0a).
 
 /** A claim approved: the spending against the claim account (立替金 or 未払金), the member's name as 取引先. */
 export function claimAccrualJournal(c: ClaimRow, spending: AccountRow, owed: AccountRow, fiscalYear: number): NewJournal {
-  const memo = `立替精算 ${claimNumber(c.fiscal_year, c.seq)} ${c.purpose}${c.payee ? `（${c.payee}）` : ''} ${c.claimant_name}`.slice(0, 200);
   return {
     date: c.spent_on,
     fiscalYear,
     form: 'journal',
     entry: null,
     counterparty: c.claimant_name,
-    memo,
+    memo: claimMemo(c),
     department: c.department,
     source: 'claim',
     sourceRef: `${c.id}:accrual`,
@@ -35,7 +34,7 @@ export function claimPaymentJournal(c: ClaimRow, owed: AccountRow, money: Accoun
     form: 'journal',
     entry: null,
     counterparty: c.claimant_name,
-    memo: `立替精算の返金 ${claimNumber(c.fiscal_year, c.seq)} ${c.claimant_name}`.slice(0, 200),
+    memo: `立替精算の返金 ${claimNumber(c.fiscal_year, c.seq)} ${c.claimant_name}`,
     department: c.department,
     source: 'claim',
     sourceRef: `${c.id}:payment`,
@@ -51,6 +50,9 @@ export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerI
   const recorder = record?.recorded_by ?? null;
   const account = c.account_id ? b.accounts.get(c.account_id) : undefined;
   const from = c.paid_from ? b.accounts.get(c.paid_from) : undefined;
+  // When 会計課 last looked at its receipts: the approval, or the later one of a claim paid back on the spot.
+  const lookedAt = record?.checked_at ?? c.approved_at;
+  const late = (r: ReceiptRow) => lookedAt !== null && r.uploaded_by === c.claimant_id && r.uploaded_at > lookedAt;
   return {
     id: c.id,
     number: claimNumber(c.fiscal_year, c.seq),
@@ -73,7 +75,7 @@ export function claimView(b: Books, c: ClaimRow, receipts: ReceiptRow[], viewerI
     approvedByName: c.approved_by ? b.nameOf(c.approved_by) : null,
     paidOn: c.paid_on,
     paidFromTitle: from ? accountTitle(from) : null,
-    receipts: receipts.map(receiptView),
+    receipts: receipts.map((r) => (late(r) ? { ...receiptView(r), addedAfterApproval: true } : receiptView(r))),
     version: c.version,
     submittedAt: c.created_at,
     updatedAt: c.updated_at,

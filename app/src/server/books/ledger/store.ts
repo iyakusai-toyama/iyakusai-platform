@@ -218,17 +218,17 @@ export class LedgerStore {
       .run(subject, subjectId, now, actor, action, reason, before === null || before === undefined ? null : JSON.stringify(before), after === null || after === undefined ? null : JSON.stringify(after));
   }
 
-  revisions(subject: string, subjectId: string, limit = 100): RevisionRow[] {
-    const rows = this.db.prepare('SELECT * FROM ledger_revisions WHERE subject=? AND subject_id=? ORDER BY id DESC LIMIT ?').all(subject, subjectId, limit) as Raw[];
+  revisions(subject: string, subjectId: string): RevisionRow[] {
+    const rows = this.db.prepare('SELECT * FROM ledger_revisions WHERE subject=? AND subject_id=? ORDER BY id DESC').all(subject, subjectId) as Raw[];
     return rows.map(revisionOf);
   }
 
-  /** The latest revisions of some actions, of any record of a subject (newest first): 未収・未払's record of what was settled or withdrawn. */
-  revisionsOfActions(subject: string, actions: readonly string[], limit = 100): RevisionRow[] {
+  /** The revisions of some actions, of any record of a subject (newest first): 未収・未払's record of what was settled or withdrawn. */
+  revisionsOfActions(subject: string, actions: readonly string[]): RevisionRow[] {
     if (actions.length === 0) return [];
     const rows = this.db
-      .prepare(`SELECT * FROM ledger_revisions WHERE subject=? AND action IN (${actions.map(() => '?').join(',')}) ORDER BY id DESC LIMIT ?`)
-      .all(subject, ...actions, limit) as Raw[];
+      .prepare(`SELECT * FROM ledger_revisions WHERE subject=? AND action IN (${actions.map(() => '?').join(',')}) ORDER BY id DESC`)
+      .all(subject, ...actions) as Raw[];
     return rows.map(revisionOf);
   }
 

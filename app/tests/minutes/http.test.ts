@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -13,6 +13,7 @@ import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { WORKER_CLIENT, WORKER_PATHS } from '../../src/server/minutes/routes.js';
 import { AUDIO_DIR, MINUTES_FILE } from '../../src/server/minutes/store.js';
 import { signedHeaders } from '../../src/server/tasks/signing.js';
+import { MINUTES_LIMITS } from '../../src/shared/minutes.js';
 import { CHAIR, MEMBER, OTHER, PASSWORD, register, setup, testConfig } from '../discord-auth/helpers.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { testMailboxConfig } from '../mailbox/helpers.js';
@@ -217,6 +218,9 @@ describe('meeting minutes', () => {
 
     // The chosen corrects and confirms; a stale version is refused.
     expect((await call('PUT', `/api/minutes/${id}/body`, { cookie: chosen, body: { expectedVersion: 1, body: 'x' } })).status).toBe(409);
+    // The longest body goes in one request (some 300 KB of UTF-8); a longer one is refused, not cut.
+    expect((await call('PUT', `/api/minutes/${id}/body`, { cookie: chosen, body: { expectedVersion: 1, body: 'あ'.repeat(MINUTES_LIMITS.body) } })).status).toBe(409);
+    expect((await call('PUT', `/api/minutes/${id}/body`, { cookie: chosen, body: { expectedVersion: 2, body: 'あ'.repeat(MINUTES_LIMITS.body + 1) } })).status).toBe(400);
     const edited = await call('PUT', `/api/minutes/${id}/body`, { cookie: chosen, body: { expectedVersion: 2, body: `${draft.body}\n出席者: 合成 太郎、合成 花子\n` } });
     expect(edited.status).toBe(200);
     const confirmed = await call('POST', `/api/minutes/${id}/confirm`, { cookie: chosen, body: { expectedVersion: 3 } });
@@ -432,6 +436,17 @@ describe('meeting minutes', () => {
     expect((await call('GET', '/api/minutes/uploads', { cookie: recorder })).json.items).toEqual([]);
   });
 
+  it('go on after a piece that was written in part (a full disk) without its bytes in the recording', async () => {
+    await build();
+    const recorder = await signIn(MEMBER, '21000002');
+    const uploadId = (await call('POST', '/api/minutes/uploads', { cookie: recorder, body: { filename: 'a.m4a', type: 'audio/mp4', bytes: audio.length } })).json.uploadId as string;
+    expect((await call('PUT', `/api/minutes/uploads/${uploadId}?offset=0`, { cookie: recorder, bytes: audio.subarray(0, 10) })).status).toBe(200);
+    appendFileSync(path.join(dir, 'mail', AUDIO_DIR, `${uploadId}.uploading`), audio.subarray(10, 13));
+    expect((await call('PUT', `/api/minutes/uploads/${uploadId}?offset=10`, { cookie: recorder, bytes: audio.subarray(10) })).status).toBe(200);
+    expect((await call('POST', '/api/minutes', { cookie: recorder, body: { uploadId, title: '役員会', heldOn: '2026-11-07', visibility: 'members', viewers: [] } })).status).toBe(201);
+    expect(readFileSync(path.join(dir, 'mail', AUDIO_DIR, `${uploadId}.m4a`)).equals(audio)).toBe(true);
+  });
+
   it('drop a part a day after its last piece, and leftovers without their note', async () => {
     await build();
     const recorder = await signIn(MEMBER, '21000002');
@@ -502,15 +517,21 @@ describe('meeting minutes', () => {
     expect(named.statusCode).toBe(413);
   });
 
-  it('check the sign-in before reading a piece, and cap the unconfirmed meetings of one person', async () => {
+  it('check the sign-in before reading a piece, and take any number of unconfirmed meetings and half-sent recordings of one person', async () => {
     await build();
     const recorder = await signIn(MEMBER, '21000002');
     const opened = (await call('POST', '/api/minutes/uploads', { cookie: recorder, body: { filename: 'a.webm', type: 'audio/webm', bytes: 3 } })).json.uploadId as string;
     expect((await call('PUT', `/api/minutes/uploads/${opened}?offset=0`, { bytes: Buffer.alloc(3) })).status).toBe(401);
-    for (let i = 0; i < 10; i++) expect((await upload(recorder, audio, { title: `会議${i}`, heldOn: '2026-11-02', visibility: 'members', viewers: [] })).status).toBe(201);
-    const refused = await call('POST', '/api/minutes/uploads', { cookie: recorder, body: { filename: 'a.webm', type: 'audio/webm', bytes: 3 } });
-    expect(refused.status).toBe(409);
-    expect(refused.json.message).toContain('確定していない議事録が 10 件');
+    for (let i = 0; i < 12; i++) expect((await upload(recorder, audio, { title: `会議${i}`, heldOn: '2026-11-02', visibility: 'members', viewers: [] })).status).toBe(201);
+    // A fifth recording started does not push the first ones out.
+    const waiting = [opened];
+    for (let i = 0; i < 4; i++) {
+      const next = await call('POST', '/api/minutes/uploads', { cookie: recorder, body: { filename: 'a.webm', type: 'audio/webm', bytes: 3 } });
+      expect(next.status).toBe(201);
+      waiting.push(next.json.uploadId as string);
+    }
+    const items = (await call('GET', '/api/minutes/uploads', { cookie: recorder })).json.items as { uploadId: string }[];
+    expect(items.map((i) => i.uploadId).sort()).toEqual(waiting.sort());
   });
 });
 
@@ -569,6 +590,10 @@ describe('sending back, listening again and correcting confirmed minutes', { tim
     // Listening again: the reader corrects the text; someone who cannot read the meeting learns nothing.
     const fix = { expectedText: measured[1]!.text, text: '協賛の依頼文は総務部が十一月二十日までに作る、ということで決定とします。' };
     expect((await call('PUT', `/api/minutes/${id}/segments/1`, { cookie: outsider, body: fix })).status).toBe(404);
+    // A text over the limit is refused with its length, not saved cut.
+    const over = await call('PUT', `/api/minutes/${id}/segments/1`, { cookie: chosen, body: { ...fix, text: 'あ'.repeat(MINUTES_LIMITS.segmentText + 1) } });
+    expect(over.status).toBe(422);
+    expect(over.json.message).toContain('いま 2,001 文字');
     const fixed = await call('PUT', `/api/minutes/${id}/segments/1`, { cookie: chosen, body: fix });
     expect(fixed.status).toBe(200);
     expect(fixed.json.transcript.segments[1]).toMatchObject({ text: fix.text, checked: { original: measured[1]!.text, byName: '合成 花子' } });
@@ -707,7 +732,6 @@ describe('sending back, listening again and correcting confirmed minutes', { tim
     expect(md.body).toContain('訂正中（未確定）。確定している最新は第1版');
 
     const edited = await call('PUT', `/api/minutes/${id}/body`, { cookie: member, body: { expectedVersion: reopened.json.version, body: '# 定例\n\n訂正した本文\n' } });
-    expect((await call('POST', `/api/minutes/${id}/confirm`, { cookie: member, body: { expectedVersion: edited.json.version } })).status).toBe(422);
     const second = await call('POST', `/api/minutes/${id}/confirm`, { cookie: member, body: { expectedVersion: edited.json.version, note: '本文の誤字を直した' } });
     expect(second.status).toBe(200);
     expect(second.json).toMatchObject({ stage: 'confirmed', reopened: false, confirmedByName: '合成 花子', versions: [{ no: 1 }, { no: 2, note: '本文の誤字を直した', confirmedByName: '合成 花子' }] });
@@ -767,7 +791,7 @@ describe('the decision register from confirmed minutes (Discord login)', { timeo
     const recorder = await signIn(MEMBER, '21000002');
     const member = await signIn(OTHER, '21000003');
     const ITEM = '協賛の依頼文は総務部が 11 月 20 日までに作る';
-    const LONG = `${'あ'.repeat(100)}という決定が続く`;
+    const LONG = `${'あ'.repeat(300)}という決定が続く`;
     const id = await draftWithItems(recorder, [ITEM, LONG], { title: '役員会', heldOn: '2026-11-02', visibility: 'members', viewers: [] });
     const pick = (items: number[], departments = ['somu'], venue = 'board') => call('POST', `/api/minutes/${id}/decisions`, { cookie: recorder, body: { items, departments, venue } });
 
@@ -792,7 +816,7 @@ describe('the decision register from confirmed minutes (Discord login)', { timeo
     // The part of a long item beyond the title limit is kept in the body.
     const long = (await pick([1])).json.results[0];
     const longInput = decisions.get(long.decisionId)!.input;
-    expect(longInput.title).toHaveLength(100);
+    expect(longInput.title).toHaveLength(300);
     expect(longInput.title + longInput.body).toBe(LONG);
     expect(decisions.count()).toBe(2);
 
@@ -828,20 +852,29 @@ describe('the decision register from confirmed minutes (Discord login)', { timeo
     expect((await call('GET', `/api/minutes/${id}`, { cookie: recorder })).json.registeredDecisions).toBe(2);
   });
 
-  it('refuses a meeting limited to chosen people, and temporary staff, in the register and in the minutes', async () => {
+  it('registers from a meeting limited to chosen people once told that everyone will see it, and refuses temporary staff', async () => {
     await build({ decisions });
     const recorder = await signIn(MEMBER, '21000002');
-    const staff = await signIn(OTHER, '21000003', [ROLE_STAFF]);
+    const outsider = await signIn(OTHER, '21000003');
     const limited = await draftWithItems(recorder, ['限られた人だけの決定'], { title: '部会', heldOn: '2026-11-02', visibility: 'selected', viewers: [] });
     expect((await call('POST', `/api/minutes/${limited}/confirm`, { cookie: recorder, body: { expectedVersion: 2 } })).status).toBe(200);
-    const refused = await call('POST', `/api/minutes/${limited}/decisions`, { cookie: recorder, body: { items: [0], departments: ['somu'], venue: 'board' } });
-    expect(refused.status).toBe(403);
+    const body = { items: [0], departments: ['somu'], venue: 'board' };
+    const untold = await call('POST', `/api/minutes/${limited}/decisions`, { cookie: recorder, body });
+    expect(untold.status).toBe(422);
+    expect(untold.json.message).toContain('委員全員に見えます');
+    // Someone who may not read the meeting cannot register from it either.
+    expect((await call('POST', `/api/minutes/${limited}/decisions`, { cookie: outsider, body: { ...body, shareWithAll: true } })).status).toBe(404);
     expect(decisions.count()).toBe(0);
+    const told = await call('POST', `/api/minutes/${limited}/decisions`, { cookie: recorder, body: { ...body, shareWithAll: true } });
+    expect(told.status).toBe(200);
+    expect(decisions.get(told.json.results[0].decisionId)!.input.title).toBe('限られた人だけの決定');
+    expect((await call('GET', '/api/decisions', { cookie: outsider })).json.total).toBe(1);
 
+    const staff = await signIn(THIRD, '21000004', [ROLE_STAFF]);
     // Temporary staff: no read and no write of the register (the Discord login's own check), and no registration.
     expect((await call('GET', '/api/decisions', { cookie: staff })).status).toBe(403);
     expect((await call('POST', '/api/decisions', { cookie: staff, body: {} })).status).toBe(403);
-    expect((await call('POST', `/api/minutes/${limited}/decisions`, { cookie: staff, body: { items: [0], departments: ['somu'], venue: 'board' } })).status).toBe(403);
-    expect(decisions.count()).toBe(0);
+    expect((await call('POST', `/api/minutes/${limited}/decisions`, { cookie: staff, body: { ...body, shareWithAll: true } })).status).toBe(403);
+    expect(decisions.count()).toBe(1);
   });
 });

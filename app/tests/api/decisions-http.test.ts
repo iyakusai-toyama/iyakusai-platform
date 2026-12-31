@@ -151,6 +151,22 @@ describe('registration', () => {
 });
 
 describe('lists and details', () => {
+  it('takes any number of departments, sources and tasks, and shows the whole history', async () => {
+    await build();
+    const many = {
+      title: 'あ'.repeat(300),
+      departments: Array.from({ length: 14 }, (_, i) => `dept${String.fromCharCode(97 + i)}`),
+      sources: Array.from({ length: 9 }, (_, i) => ({ kind: 'manual', refId: null, label: `出典${i}`, link: null })),
+      taskIds: Array.from({ length: 30 }, (_, i) => `task-${i + 1}`),
+    };
+    const made = await call(EDITOR_A, 'POST', '/api/decisions', { ...draft(many), clientToken: CLIENT_TOKEN });
+    expect(made.status).toBe(201);
+    expect(made.json.decision).toMatchObject(many);
+    const id = made.json.decision.id as string;
+    for (let v = 1; v <= 110; v++) expect((await call(EDITOR_A, 'PUT', `/api/decisions/${id}`, { ...draft({ ...many, body: `版 ${v}` }), expectedVersion: v })).status).toBe(200);
+    expect((await call(VIEWER_B, 'GET', `/api/decisions/${id}`)).json.history).toHaveLength(111);
+  });
+
   it('filters by department and period, and rejects a period that ends before it starts', async () => {
     await build();
     await call(EDITOR_A, 'POST', '/api/decisions', { ...draft({ title: 'A', departments: ['naimu'], decidedOn: '2026-09-02' }), clientToken: 'tok-aaaaaaaaaaaaaaaa' });
@@ -188,8 +204,9 @@ describe('changes, revokes and restores', () => {
     await build();
     const first = await call(EDITOR_A, 'POST', '/api/decisions', { ...draft({ title: 'A' }), clientToken: 'tok-dddddddddddddddd' });
     const id = first.json.decision.id as string;
-    expect((await call(EDITOR_A, 'POST', `/api/decisions/${id}/change`, { ...draft({ title: 'B' }), expectedVersion: 1, changeNote: '  ' })).status).toBe(422);
-    expect((await call(EDITOR_A, 'POST', `/api/decisions/${id}/change`, { ...draft({ title: 'B' }), expectedVersion: 1, changeNote: '直した' })).status).toBe(201);
+    const changed = await call(EDITOR_A, 'POST', `/api/decisions/${id}/change`, { ...draft({ title: 'B' }), expectedVersion: 1, changeNote: '  ' });
+    expect(changed.status).toBe(201);
+    expect(changed.json.decision).toMatchObject({ title: 'B', changeNote: '' });
     const again = await call(EDITOR_A, 'POST', `/api/decisions/${id}/change`, { ...draft({ title: 'C' }), expectedVersion: 2, changeNote: '二度目' });
     expect(again.status).toBe(409);
     expect(again.json.message).toContain('すでに変更');

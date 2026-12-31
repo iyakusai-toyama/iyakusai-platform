@@ -170,8 +170,8 @@ function withHelpers(ids: string[]): Pick<TaskView, 'helperIds' | 'helpers'> {
   return { helperIds: people.map((p) => p.id), helpers: people.map((p) => ({ ...p, active: true })) };
 }
 
-/** The Bot's rule: helpers only with an assignee, and never the assignee. */
-const badAssignees = (assigneeId: string | null, helperIds: string[]) => helperIds.length > 0 && (assigneeId === null || helperIds.includes(assigneeId));
+/** The Bot's rule: a helper is never the assignee too. Helpers without an assignee are fine. */
+const badAssignees = (assigneeId: string | null, helperIds: string[]) => assigneeId !== null && helperIds.includes(assigneeId);
 
 export interface World { calls: string[]; threads: Thread[]; tasks: TaskView[] }
 

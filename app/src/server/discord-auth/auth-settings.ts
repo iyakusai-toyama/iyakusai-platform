@@ -1,6 +1,6 @@
 import { constants, copyFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { AUTH_SETTINGS_LIMITS, DISCORD_USER_ID, sharedNoteProblem, type AuthSettingsChange } from '../../shared/auth-settings.js';
+import { AUTH_SETTINGS_LIMITS, cleanSharedNote, DISCORD_USER_ID, sharedNoteProblem, type AuthSettingsChange } from '../../shared/auth-settings.js';
 import { writeFileDurable } from '../durable-file.js';
 import type { DiscordAuthConfig } from './config.js';
 import { formatStaffNumber, parseStaffRange, setSavedStaffRange, staffRangeInForce } from './temporary-staff.js';
@@ -19,6 +19,12 @@ import { formatStaffNumber, parseStaffRange, setSavedStaffRange, staffRangeInFor
 // each save.
 
 export const AUTH_SETTINGS_FILE = 'auth-settings.json';
+
+/**
+ * The versions before 2026-12-31 refuse the whole file (so the staff range too) past 50 shared accounts or 40 characters
+ * of a note. What they can read stays where they look for it; the rest is beside it, under names they ignore.
+ */
+const READ_BY_OLDER = { sharedAccounts: 50, note: 40 } as const;
 
 export interface AuthSettingsHistoryEntry {
   at: string;
@@ -69,7 +75,6 @@ const isoOf = (ms: number | null): string | null => (ms === null ? null : new Da
 
 /** Why `accounts` cannot be the list of shared accounts (`bootstrap`: the first master, never one), or null. */
 export function sharedAccountsProblem(accounts: readonly { discordUserId: unknown; note: unknown }[], bootstrap: string): string | null {
-  if (accounts.length > AUTH_SETTINGS_LIMITS.sharedAccounts) return `共用アカウントは ${AUTH_SETTINGS_LIMITS.sharedAccounts} 件までです。`;
   const seen = new Set<string>();
   for (const a of accounts) {
     if (typeof a.discordUserId !== 'string' || !DISCORD_USER_ID.test(a.discordUserId) || BigInt(a.discordUserId) >= 2n ** 64n) return 'Discord の ID の形が正しくない項目があります。';
@@ -126,11 +131,12 @@ function parseSaved(text: string, bootstrap: string): Saved | string {
   if (raw.sharedAccounts !== undefined) {
     const p = part(raw.sharedAccounts, '共用アカウント（sharedAccounts）');
     if (typeof p === 'string') return p;
-    const accounts = (raw.sharedAccounts as Record<string, unknown>).accounts;
-    if (!Array.isArray(accounts) || !accounts.every(isObject)) return '共用アカウントの一覧（accounts）がありません。';
-    const problem = sharedAccountsProblem(accounts as { discordUserId: unknown; note: unknown }[], bootstrap);
+    const { accounts: first, moreAccounts: more = [] } = raw.sharedAccounts as Record<string, unknown>;
+    if (!Array.isArray(first) || !Array.isArray(more) || ![...first, ...more].every(isObject)) return '共用アカウントの一覧（accounts）がありません。';
+    const accounts = [...(first as Record<string, unknown>[]), ...(more as Record<string, unknown>[])].map((a) => ({ discordUserId: a.discordUserId, note: a.fullNote ?? a.note }));
+    const problem = sharedAccountsProblem(accounts, bootstrap);
     if (problem) return problem;
-    saved.shared = { ...p, accounts: (accounts as { discordUserId: string; note: string }[]).map((a) => ({ discordUserId: a.discordUserId, note: a.note })) };
+    saved.shared = { ...p, accounts: accounts as { discordUserId: string; note: string }[] };
   }
   if (raw.temporaryStaffRange !== undefined) {
     const p = part(raw.temporaryStaffRange, '臨時スタッフの番号帯（temporaryStaffRange）');
@@ -162,11 +168,17 @@ export function applySavedStaffRangeBeside(stateFile: string): void {
   setSavedStaffRange(typeof saved !== 'string' && saved.staff ? saved.staff.range : undefined);
 }
 
+function sharedForFile(accounts: readonly { discordUserId: string; note: string }[]) {
+  const rows = accounts.map((a) => (a.note.length > READ_BY_OLDER.note ? { discordUserId: a.discordUserId, note: cleanSharedNote(a.note.slice(0, READ_BY_OLDER.note)), fullNote: a.note } : a));
+  const more = rows.slice(READ_BY_OLDER.sharedAccounts);
+  return { accounts: rows.slice(0, READ_BY_OLDER.sharedAccounts), ...(more.length ? { moreAccounts: more } : {}) };
+}
+
 function serialize(s: Saved): string {
   const value = {
     version: s.version,
     ...(s.bulk ? { bulkRegistration: { until: isoOf(s.bulk.until), updatedAt: s.bulk.updatedAt, updatedBy: s.bulk.updatedBy } } : {}),
-    ...(s.shared ? { sharedAccounts: { accounts: s.shared.accounts, updatedAt: s.shared.updatedAt, updatedBy: s.shared.updatedBy } } : {}),
+    ...(s.shared ? { sharedAccounts: { ...sharedForFile(s.shared.accounts), updatedAt: s.shared.updatedAt, updatedBy: s.shared.updatedBy } } : {}),
     ...(s.staff ? { temporaryStaffRange: { range: rangeText(s.staff.range), updatedAt: s.staff.updatedAt, updatedBy: s.staff.updatedBy } } : {}),
     history: s.history,
   };

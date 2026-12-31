@@ -192,7 +192,7 @@ test('PC: やること’s 口座ごとに残高が一致 says the difference at
       // Its balance is not the book's (the book has nothing in it): the check says an account differs, and goes on.
       await expect(balances).toHaveAttribute('data-state', 'unknown');
       await expect(balances).toContainText('の残高が明細と合わない口座があります');
-      await expect(balances).toContainText('締めは止めません');
+      await expect(balances).toContainText('差の出た日を確かめてください');
       const part = balances.locator('li').filter({ hasText: own.title });
       await expect(part).toHaveCount(1);
       await expect(part).toContainText('説明のつかない差');

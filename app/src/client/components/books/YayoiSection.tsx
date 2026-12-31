@@ -121,6 +121,11 @@ export function YayoiSection({ year, onYear, onChanged }: { year: number; onYear
                 </ul>
               </div>
             )}
+            {p.shortened.length > 0 && (
+              <p className="hint" data-testid="yayoi-shortened">
+                摘要が弥生に入る長さを超えるため、弥生へ書き出すファイルでは終わりを省きます（帳簿の摘要はそのままです）：{p.shortened.join('・')}
+              </p>
+            )}
             <div className="books-export">
               <p>
                 {year}年度で、まだ書き出していない仕訳 <strong>{p.count} 件</strong>

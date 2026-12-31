@@ -15,8 +15,8 @@ import { signRequest } from '../../src/server/tasks/signing.js';
 import { seedState, TEST_HOST, TEST_PORT } from '../helpers.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, register, ROLE_GENERAL_AFFAIRS, ROLE_PLANNING, setup } from '../discord-auth/helpers.js';
 
-// 設定 › 期限と見張り (2026-12-11) over HTTP: the access administrators see it (404 for the others), the master
-// administrators change the outside deadlines (version, 409, 422), and the Bot's signed report (POST /v1/bot/watch)
+// 設定 › 期限と見張り (2026-12-11) over HTTP: the access administrators see it (404 for the others) and
+// change the outside deadlines (version, 409, 422), and the Bot's signed report (POST /v1/bot/watch)
 // gets each notice once. Synthetic Discord IDs, student IDs, names, keys and dates only.
 
 const CLIENT = 'iyakusai-bot-datasource';
@@ -92,7 +92,7 @@ afterEach(async () => {
 });
 
 describe('the screen', () => {
-  it('is for the access administrators; the outside deadlines are changed by the master administrators only', async () => {
+  it('is for the access administrators, who change the outside deadlines too', async () => {
     await start();
     const chair = await register(ctx, CHAIR, '21000001');
     // An access administrator (a setter), but not a master.
@@ -102,16 +102,19 @@ describe('the screen', () => {
 
     const seen = await call(chair.sessionToken, 'GET', '/api/system/watch');
     expect(seen.status).toBe(200);
-    expect(seen.json.deadlines).toMatchObject({ available: true, version: 0, items: [], canEdit: true });
+    expect(seen.json.deadlines).toMatchObject({ available: true, version: 0, items: [] });
     const bySetter = await call(setter.sessionToken, 'GET', '/api/system/watch');
     expect(bySetter.status).toBe(200);
-    expect(bySetter.json.deadlines.canEdit).toBe(false);
     expect((await call(member.sessionToken, 'GET', '/api/system/watch')).status).toBe(404);
 
     const item = { id: null, name: '合成ドメイン', date: day(40), note: '' };
-    expect((await call(setter.sessionToken, 'PUT', '/api/system/deadlines', { items: [item], expectedVersion: 0 })).status).toBe(403);
     expect((await call(member.sessionToken, 'PUT', '/api/system/deadlines', { items: [item], expectedVersion: 0 })).status).toBe(404);
     expect(watch.deadlines!.current().version).toBe(0);
+    const many = Array.from({ length: 80 }, (_, i) => ({ ...item, name: `合成ドメイン ${i}`, note: 'あ'.repeat(2_000) }));
+    const saved = await call(setter.sessionToken, 'PUT', '/api/system/deadlines', { items: many, expectedVersion: 0 });
+    expect(saved.status).toBe(200);
+    expect(saved.json.deadlines.items).toHaveLength(80);
+    expect((await call(setter.sessionToken, 'PUT', '/api/system/deadlines', { items: [{ ...item, note: 'あ'.repeat(2_001) }], expectedVersion: 1 })).status).toBe(422);
   });
 
   it('shows the optional features as the start saw them, to the access administrators only, with no path or value', async () => {

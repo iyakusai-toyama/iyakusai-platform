@@ -1,7 +1,9 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react';
 import { ASSISTANT_LIMITS, cleanText, REMINDER_REPEATS, type AssistantJob, type AssistantMeta, type AssistantReminder, type ReminderRepeat } from '../../../shared/assistant';
 import { api, fmtDate, toFailure } from '../../api';
+import { overLimit } from '../../textLimit';
 import { useLoader } from '../../useLoader';
+import { OverLimit } from '../OverLimit';
 import { dueToIso, ErrorLine, FeatureOff, isActive, jstDateOf, jstToday, operationFor, type OperationSlots, type Outcome, OutcomeLine, settleOperation } from './common';
 import { useJobPoll } from './useJobPoll';
 
@@ -131,8 +133,9 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
       setFormMessage('リマインドの内容を入力してください。');
       return;
     }
-    if (body.length > ASSISTANT_LIMITS.reminderTextMax) {
-      setFormMessage(`内容は ${ASSISTANT_LIMITS.reminderTextMax} 字までです。`);
+    const tooLong = overLimit('内容', body, ASSISTANT_LIMITS.reminderTextMax);
+    if (tooLong) {
+      setFormMessage(tooLong);
       return;
     }
     if (!dueAt) {
@@ -242,7 +245,8 @@ export function RemindView({ meta }: { meta: AssistantMeta }) {
           <form className="bot-form" onSubmit={add} noValidate>
             <fieldset disabled={!enabled || submitting}>
               <label htmlFor="remind-text">内容</label>
-              <input id="remind-text" type="text" maxLength={ASSISTANT_LIMITS.reminderTextMax} value={text} onChange={(e) => setText(e.target.value)} data-testid="remind-text" />
+              <input id="remind-text" type="text" value={text} onChange={(e) => setText(e.target.value)} data-testid="remind-text" />
+              <OverLimit label="内容" value={cleanText(text)} max={ASSISTANT_LIMITS.reminderTextMax} />
               <label htmlFor="remind-due">期限（日付と時刻）</label>
               <input id="remind-due" type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} data-testid="remind-due" />
               <label htmlFor="remind-target">対象（だれに知らせるか）</label>

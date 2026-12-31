@@ -84,7 +84,7 @@ async function demoApp() {
   const demo = openDemoBooks(path.join(dir, 'demo2'), seed.users, T0, { bookVersion: '2' })!;
   const books = demo.ledger;
   const seeded = new StatementsStore(books);
-  for (const i of seeded.imports(50)) seeded.removeImport(i.id, 'test', T0);
+  for (const i of seeded.imports()) seeded.removeImport(i.id, 'test', T0);
   let tick = 0;
   app = await buildApp({ store: new StateStore(seed, null), listenPort: TEST_PORT, clock: () => new Date(Date.parse(T0) + ++tick * 1000).toISOString(), demoBooks: demo });
   const call = async (persona: string, method: 'GET' | 'PUT' | 'POST', url: string, body?: unknown) => {
@@ -330,7 +330,7 @@ describe('N11 (A): 入金から記帳 books a deposit with its fee taken off as 
 });
 
 describe('N11: when the difference is not split', () => {
-  it('gives no fee for several deposits, a shortfall not accepted, no difference, or more than a bank’s fee; asking is refused (422)', async () => {
+  it('refuses ambiguous fees and books a larger difference when explicitly selected', async () => {
     const d = await demoApp();
     // Two deposits on one invoice (10,000 = 5,000 + 4,560 and 440 accepted).
     const two = d.invoiceOf(10_000, 'ｺﾞｳｾｲﾌﾀﾂ');
@@ -354,13 +354,14 @@ describe('N11: when the difference is not split', () => {
     const big = await d.paidWithFee('2026-09-14', 'ｺﾞｳｾｲｵｵｷｲ', 6_000, 4_560);
 
     const list = await d.deposits();
-    for (const id of [a.id, b.id, partDeposit.id, fullDeposit.id, big.deposit.id]) expect(list.toBook.find((x) => x.depositId === id), id).toMatchObject({ feeYen: null });
+    for (const id of [a.id, b.id, partDeposit.id, fullDeposit.id]) expect(list.toBook.find((x) => x.depositId === id), id).toMatchObject({ feeYen: null });
+    expect(list.toBook.find((x) => x.depositId === big.deposit.id)).toMatchObject({ feeYen: 1_440 });
     expect(depositFee(d.payments, a.id).why).toContain('入金が 2 件');
     expect(depositFee(d.payments, partDeposit.id).why).toContain('不足を認めて確定していません');
     expect(depositFee(d.payments, fullDeposit.id).why).toContain('差額がありません');
-    expect(depositFee(d.payments, big.deposit.id).why).toContain('990円');
+    expect(depositFee(d.payments, big.deposit.id)).toEqual({ feeYen: 1_440, why: null });
     const txs = d.ledger.txs('1=1').length;
-    for (const id of [a.id, partDeposit.id, fullDeposit.id, big.deposit.id]) {
+    for (const id of [a.id, partDeposit.id, fullDeposit.id]) {
       const res = await d.book(id, true);
       expect(res.status, id).toBe(422);
       expect(res.json.message).toContain('印を外してください');
@@ -370,7 +371,7 @@ describe('N11: when the difference is not split', () => {
     const mixed = await d.call(EDITOR, 'POST', `${DEPOSITS}/book`, {
       items: [
         { depositId: ok.deposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: true },
-        { depositId: big.deposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: true },
+        { depositId: fullDeposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: true },
       ],
     });
     expect(mixed.status).toBe(422);
@@ -379,13 +380,13 @@ describe('N11: when the difference is not split', () => {
     const both = await d.call(EDITOR, 'POST', `${DEPOSITS}/book`, {
       items: [
         { depositId: ok.deposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: true },
-        { depositId: big.deposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: false },
+        { depositId: big.deposit.id, moneyAccountId: d.bank, accountId: d.sponsor, feeAsExpense: true },
       ],
     });
     expect(both.status, JSON.stringify(both.json)).toBe(200);
-    expect(both.json).toMatchObject({ booked: 2, fees: [{ depositId: ok.deposit.id, amountYen: 440 }] });
+    expect(both.json).toMatchObject({ booked: 2, fees: [{ depositId: ok.deposit.id, amountYen: 440 }, { depositId: big.deposit.id, amountYen: 1_440 }] });
     expect(d.pairOf(ok.deposit.id).map((t) => t?.amountYen)).toEqual([5_000, 440]);
-    expect(d.pairOf(big.deposit.id).map((t) => t?.amountYen ?? null)).toEqual([4_560, null]);
+    expect(d.pairOf(big.deposit.id).map((t) => t?.amountYen)).toEqual([6_000, 1_440]);
   });
 });
 

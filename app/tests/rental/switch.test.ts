@@ -102,6 +102,11 @@ describe('the rental switch', () => {
     expect(ledger()).toBe(before);
   });
 
+  it('shows every change, not the last twenty', async () => {
+    for (let i = 0; i < 24; i += 1) expect((await setSwitch(i % 2 === 1)).statusCode).toBe(200);
+    expect((await call('/api/rental/admin/switch')).json().history).toHaveLength(24);
+  });
+
   it('answers 404 where rental is not set up, so the settings leave the part out', async () => {
     await app.close();
     app = await buildApp({ store: new StateStore(await seedState(), null), listenPort: TEST_PORT });

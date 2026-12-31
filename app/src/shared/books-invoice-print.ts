@@ -101,7 +101,7 @@ export function invoiceSubject(memo: string, orgKind: string | null, fiscalYear:
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find((l) => l.length > 0);
-  if (first) return { subject: Array.from(first).slice(0, 80).join(''), from: 'memo' };
+  if (first) return { subject: first, from: 'memo' };
   const word = (orgKind && SUBJECT_BY_KIND[orgKind]) ?? 'ご請求';
   return { subject: `${word}（${fiscalYear}年度）`, from: 'kind' };
 }

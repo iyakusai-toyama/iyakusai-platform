@@ -4,7 +4,9 @@ import {
   MAIL_APPROVAL_EDIT_FIELDS,
   MAIL_APPROVAL_FIELD_LABELS,
   MAIL_APPROVAL_NOTE_MAX,
+  MAIL_APPROVALS_DONE_STEP,
   SEND_UNKNOWN,
+  toOrSender,
   type MailApprovalApproveRequest,
   type MailApprovalCounts,
   type MailApprovalDetail,
@@ -15,13 +17,14 @@ import {
   type MailApprovalsResponse,
   type MailApprovalSubmitRequest,
   type MailApprovalSummary,
+  type MailPrivateSend,
   type MailScheduledResponse,
   type MailSendRequest,
 } from '../../shared/mailbox.js';
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { CommitteeAddresses } from './addresses.js';
-import { APPROVAL_NOTICE_MAX_TARGETS, type ApprovalNoticeKind, type ApprovalNotifier } from './approval-notice.js';
+import { type ApprovalNoticeKind, type ApprovalNotifier } from './approval-notice.js';
 import {
   changeRequest,
   cutOffPrivateRequests,
@@ -56,8 +59,8 @@ import type { MailboxStore } from './store.js';
 // Approval before sending (2026-11-11). A member whose mail from a mailbox needs an approval (no send grant
 // there, or marked 承認必須) asks for it instead of sending: the mail and its files are kept here. A reviewer of
 // that mailbox (the review grant) approves it — it is then sent at once, with the author as the sender of
-// record and the reviewer in the request's history — or changes it first, or returns it with a comment. The
-// author changes a returned mail and asks again, or withdraws it. Nobody approves their own mail.
+// record and the reviewer in the request's history — or changes it first, or returns it, with a comment or without.
+// The author changes a returned mail (its From mailbox too) and asks again, or withdraws it. Nobody approves their own mail.
 // Who reads a request: its author and the reviewers of its mailbox. Anyone else gets "not found".
 // Sending at a chosen time (2026-12-31): the author names a time when asking, the reviewer approves for that time,
 // another one, or at once, and may leave words for the author (申し送り). The mail then waits as "scheduled": its author
@@ -67,7 +70,6 @@ import type { MailboxStore } from './store.js';
 // 個人情報送信モード (2026-12-31, private-send.ts): such a mail can be asked for too, so its text and files are kept here
 // until it is sent or withdrawn; then they are deleted (approval-store.ts), and also when nobody knows whether it went out.
 
-const FINISHED_LIST = 30;
 /** A request still "sending" after this long was cut off (the app stopped): it may have gone out. */
 const SENDING_STALE_MS = 10 * 60_000;
 /** A scheduled mail the server did not take for now is tried again after this long, twice as long each time. */
@@ -122,6 +124,13 @@ function stored(files: OutgoingAttachment[]): Omit<RequestAttachment, 'idx'>[] {
   return files.map((f) => ({ filename: f.filename, content_type: f.contentType, size: f.content.length, content: f.content }));
 }
 
+/** Files kept from the version before (they are numbered anew with the added ones). */
+const unnumbered = (files: RequestAttachment[]): Omit<RequestAttachment, 'idx'>[] => files.map(({ filename, content_type, size, content }) => ({ filename, content_type, size, content }));
+const fileNames = (files: Omit<RequestAttachment, 'idx'>[]) => files.map(({ filename, size }) => ({ filename, size }));
+
+/** The mail as it would go from this mailbox: BCC alone gets its From address in To, so the reviewer reads it there. */
+const withTo = <T extends { to: string[]; bcc: string[]; privateSend?: MailPrivateSend | null }>(from: MailboxDefinition, request: T): T => ({ ...request, to: toOrSender(request.to, request.bcc, from.address, !!request.privateSend) });
+
 export class MailApprovals {
   /** The round of sendDue() now running. */
   private round: Promise<void> | null = null;
@@ -141,10 +150,7 @@ export class MailApprovals {
 
   /** The reviewers of a request's mailbox, its author left out. */
   private reviewersOf(row: SendRequestRow): User[] {
-    return this.people
-      .list()
-      .filter((u) => !u.disabled && u.id !== row.author_id && this.service.grantedMailboxes(u, 'review').has(row.mailbox_id))
-      .slice(0, APPROVAL_NOTICE_MAX_TARGETS);
+    return this.people.list().filter((u) => !u.disabled && u.id !== row.author_id && this.service.grantedMailboxes(u, 'review').has(row.mailbox_id));
   }
 
   /**
@@ -173,7 +179,7 @@ export class MailApprovals {
         authorName: this.name(row.author_id),
         subject: message.subject,
         sendAt: kind === 'requested' ? (message.sendAt ?? null) : row.state === 'scheduled' ? (schedule?.send_at ?? null) : null,
-        hasComment: kind === 'requested' ? row.note !== '' : (kind === 'approved' || kind === 'scheduled') && this.approvalComment(row) !== null,
+        hasComment: kind === 'requested' ? row.note !== '' : kind === 'returned' ? !!row.return_comment : (kind === 'approved' || kind === 'scheduled') && this.approvalComment(row) !== null,
         direct: schedule?.direct === 1,
       });
     } catch {
@@ -208,7 +214,7 @@ export class MailApprovals {
 
   /** 書いた人への申し送り: the reviewer's words with the approval that holds now. */
   private approvalComment(row: SendRequestRow): string | null {
-    if (!['scheduled', 'sending', 'sent', 'unknown'].includes(row.state)) return null;
+    if (!['scheduled', 'sending', 'sent', 'unknown'].includes(row.state) || this.isDirect(row)) return null;
     return requestHistory(this.store, row.id).findLast((h) => h.action === 'approved')?.detail ?? null;
   }
 
@@ -261,7 +267,7 @@ export class MailApprovals {
       attachments: requestAttachments(this.store, row.id).map((a) => ({ idx: a.idx, filename: a.filename, contentType: a.content_type, size: a.size })),
       replyThread: message.replyToReceiptId ? this.replyThread(user, message.replyToReceiptId) : null,
       sentThreadId: row.sent_thread_id,
-      canSetDue: !message.privateSend && holders.some((u) => this.service.grantedMailboxes(u, 'edit').has(row.mailbox_id)),
+      canSetDue: !message.privateSend && holders.some((u) => this.service.dueMailboxes(u).has(row.mailbox_id)),
       history: requestHistory(this.store, row.id).map((h) => ({ at: h.at, actorName: this.name(h.actor_id), action: h.action, detail: h.detail })),
     };
   }
@@ -282,16 +288,19 @@ export class MailApprovals {
     return { toReview: pendingForReview(this.store, reviewed, user.id).length, returned: returnedCountOf(this.store, user.id), ...(failed > 0 ? { failed } : {}) };
   }
 
-  list(user: User, now: Date): MailApprovalsResponse {
+  /** `done`: how many of the finished requests to name (「続きを読む」 asks for more). */
+  list(user: User, now: Date, done: number = MAIL_APPROVALS_DONE_STEP): MailApprovalsResponse {
     const reviewed = [...this.service.grantedMailboxes(user, 'review')];
     const known = (row: SendRequestRow) => this.addresses.mailboxes.some((m) => m.id === row.mailbox_id);
     const view = (rows: SendRequestRow[]) => rows.filter(known).map((r) => this.summary(user, r, now));
+    const finished = finishedRequestsOf(this.store, user.id, done + 1);
     return {
       reviewer: reviewed.length > 0,
       review: view(pendingForReview(this.store, reviewed, user.id)),
       mine: view(openRequestsOf(this.store, user.id)),
       scheduled: view(scheduledRequestsOf(this.store, user.id, reviewed)),
-      done: view(finishedRequestsOf(this.store, user.id, FINISHED_LIST)),
+      done: view(finished.slice(0, done)),
+      doneMore: finished.length > done,
     };
   }
 
@@ -309,14 +318,14 @@ export class MailApprovals {
   /** 校閲者への申し送り: the author's words to the reviewers with the request. */
   private note(value: string): string {
     const note = value.replace(/\r\n/g, '\n').trim();
-    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX} 文字以内にしてください。`, 'note');
+    if (note.length > MAIL_APPROVAL_NOTE_MAX) throw validation(`校閲者への申し送りは ${MAIL_APPROVAL_NOTE_MAX.toLocaleString('ja-JP')} 文字までです（いま ${note.length.toLocaleString('ja-JP')} 文字）。`, 'note');
     return note;
   }
 
   /** A reviewer's words to the author (差し戻しの理由 or 申し送り). */
   private comment(value: string, label: string): string {
     const text = value.replace(/\r\n/g, '\n').trim();
-    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`${label}は ${MAIL_APPROVAL_COMMENT_MAX} 文字以内にしてください。`, 'comment');
+    if (text.length > MAIL_APPROVAL_COMMENT_MAX) throw validation(`${label}は ${MAIL_APPROVAL_COMMENT_MAX.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。`, 'comment');
     return text;
   }
 
@@ -328,14 +337,15 @@ export class MailApprovals {
   }
 
   /** Asks for an approval. The same clientToken again (an answer lost on the way) answers with the first request. */
-  submit(user: User, request: MailApprovalSubmitRequest, attachments: OutgoingAttachment[], now: Date): MailApprovalDetail {
+  submit(user: User, asked: MailApprovalSubmitRequest, attachments: OutgoingAttachment[], now: Date): MailApprovalDetail {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
-    const known = requestBySubmitToken(this.store, request.clientToken);
+    const known = requestBySubmitToken(this.store, asked.clientToken);
     if (known) {
       if (known.author_id !== user.id) throw conflict();
       return this.detail(user, known, now);
     }
-    const from = this.approvalMailbox(user, request.mailboxId);
+    const from = this.approvalMailbox(user, asked.mailboxId);
+    const request = withTo(from, asked);
     const note = this.note(request.note);
     const sendAt = request.sendAt ? sendTime(request.sendAt, now) : null;
     this.sender.check([user], from, request, attachments, new Date(sendAt ?? now));
@@ -359,9 +369,10 @@ export class MailApprovals {
   }
 
   /** Keeps the mail of a person who sends from this mailbox at once until its time (no approval). */
-  scheduleDirect(user: User, request: MailSendRequest, attachments: OutgoingAttachment[], now: Date): MailScheduledResponse {
+  scheduleDirect(user: User, asked: MailSendRequest, attachments: OutgoingAttachment[], now: Date): MailScheduledResponse {
     if (user.disabled) throw new DomainError('forbidden', 'このアカウントは利用できません。');
-    const from = this.sender.directMailbox(user, request.mailboxId);
+    const from = this.sender.directMailbox(user, asked.mailboxId);
+    const request = withTo(from, asked);
     const sendAt = sendTime(request.sendAt ?? '', now);
     this.sender.check([user], from, request, attachments, new Date(sendAt));
     const id = `ar_${randomBytes(8).toString('hex')}`;
@@ -377,29 +388,42 @@ export class MailApprovals {
 
   /**
    * The author's new version of a returned mail (or of one whose scheduled send was cancelled or failed), asked again.
-   * `keepAttachments` are the files kept from the earlier version; the new files follow them. Mail that needs no
-   * approval is scheduled again instead, or sent at once.
+   * `keepAttachments` are the files kept from the earlier version; the new files follow them. The From mailbox may be
+   * another one (2026-12-31): whether the mail waits for an approval, and whose, is what holds for it now. Mail that
+   * needs no approval is scheduled instead, or sent at once.
    */
-  async resubmit(user: User, id: string, request: MailApprovalSubmitRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailApprovalDetail> {
+  async resubmit(user: User, id: string, asked: MailApprovalSubmitRequest, attachments: OutgoingAttachment[], now: Date): Promise<MailApprovalDetail> {
     const row = this.readable(user, id);
     if (row.author_id !== user.id) throw new DomainError('forbidden', '出し直せるのは、書いた本人だけです。');
     // The same form sent again: its answer was lost, or it was sent at once and the mail server refused it.
-    if (row.submit_token === request.clientToken) {
+    if (row.submit_token === asked.clientToken) {
       if (row.state === 'stopped') throw keptUnsent();
       return this.detail(user, row, now);
     }
-    if ((row.state !== 'returned' && row.state !== 'stopped') || request.expectedVersion !== row.version) throw conflict();
-    if (request.mailboxId !== row.mailbox_id) throw validation('出し直すときは、差出人の受信箱を変えられません。変えるときは取り下げて、新しく書いてください。', 'mailboxId');
-    const direct = this.isDirect(row) && this.service.writeMailboxes(user).direct.has(row.mailbox_id);
-    const from = direct ? this.sender.directMailbox(user, row.mailbox_id) : this.approvalMailbox(user, row.mailbox_id);
+    if ((row.state !== 'returned' && row.state !== 'stopped') || asked.expectedVersion !== row.version) throw conflict();
+    const direct = this.service.writeMailboxes(user).direct.has(asked.mailboxId);
+    // The screen asked for an approval and none is needed any more: it would go out at once, which its author did not ask for.
+    if (direct && !(asked.direct ?? this.isDirect(row))) throw new DomainError('conflict', 'この受信箱から、承認なしで送信できるようになりました。画面を再読み込みして、内容を確認してから送信してください。');
+    const from = direct ? this.sender.directMailbox(user, asked.mailboxId) : this.approvalMailbox(user, asked.mailboxId);
+    const request = withTo(from, asked);
     const note = this.note(request.note);
     const sendAt = request.sendAt ? sendTime(request.sendAt, now) : null;
     const keep = new Set(request.keepAttachments ?? []);
     const kept = requestAttachmentFiles(this.store, row.id).filter((a) => keep.has(a.idx));
-    const files = [...kept.map(({ filename, content_type, size, content }) => ({ filename, content_type, size, content })), ...stored(attachments)];
+    const files = [...unnumbered(kept), ...stored(attachments)];
     this.sender.check([user], from, request, files, new Date(sendAt ?? now));
     const message = messageJson(messageOf({ ...request, sendAt }));
-    const content: RequestChange = { message_json: message, submitted_json: message, note, submit_token: request.clientToken, attachments: files, schedule: { send_at: direct ? sendAt : null, direct: direct ? 1 : 0, error: null } };
+    const content: RequestChange = {
+      mailbox_id: from.id,
+      message_json: message,
+      submitted_json: message,
+      note,
+      submit_token: request.clientToken,
+      attachments: files,
+      schedule: { send_at: direct ? sendAt : null, direct: direct ? 1 : 0, error: null },
+      // Without an approval nobody but the author decides on it any more: who returned it earlier is no longer named.
+      ...(direct ? { return_comment: null, decided_by: null, decided_at: null } : {}),
+    };
     const done = changeRequest(
       this.store,
       row.id,
@@ -424,25 +448,51 @@ export class MailApprovals {
   }
 
   /**
-   * A reviewer changes the mail before approving; what the author asked for stays in submitted_json. `via`: what they
-   * changed it with, when it was not the screen (an AI assistant's connection, 2026-12-31): the history says so.
+   * A reviewer changes the mail before approving; what the author asked for stays in submitted_json. The files too
+   * (2026-12-31): those of `keepAttachments` stay (absent: all), `added` follow them, and the names of the author's
+   * files are kept beside their text. The files taken out are gone. `via`: what they changed it with, when it was not
+   * the screen (an AI assistant's connection, 2026-12-31): the history says so.
    */
-  edit(user: User, id: string, change: MailApprovalEditRequest, now: Date, via: string | null = null): MailApprovalDetail {
+  edit(user: User, id: string, change: MailApprovalEditRequest, added: OutgoingAttachment[], now: Date, via: string | null = null): MailApprovalDetail {
     const row = this.reviewable(user, id, change.expectedVersion);
+    const box = this.mailboxOf(row);
     const current = readMessage(row.message_json);
-    const next: MailApprovalMessage = { ...current, to: change.to, cc: change.cc, bcc: change.bcc, subject: change.subject.trim(), body: change.body, replyTo: change.replyTo?.trim() || null, replyDue: change.replyDue };
-    const changed = MAIL_APPROVAL_EDIT_FIELDS.filter((f) => !sameField(current, next, f));
+    const before = requestAttachmentFiles(this.store, row.id);
+    const keep = change.keepAttachments ? new Set(change.keepAttachments) : null;
+    const kept = keep ? before.filter((a) => keep.has(a.idx)) : before;
+    const removed = before.filter((a) => !kept.includes(a));
+    const filesChanged = removed.length > 0 || added.length > 0;
+    const files = [...unnumbered(kept), ...stored(added)];
+    const next: MailApprovalMessage = {
+      ...current,
+      to: toOrSender(change.to, change.bcc, box.address, !!current.privateSend),
+      cc: change.cc,
+      bcc: change.bcc,
+      subject: change.subject.trim(),
+      body: change.body,
+      replyTo: change.replyTo?.trim() || null,
+      replyDue: change.replyDue,
+      ...(filesChanged ? { attachments: fileNames(files) } : {}),
+    };
+    const changed = MAIL_APPROVAL_EDIT_FIELDS.filter((f) => (f === 'attachments' ? filesChanged : !sameField(current, next, f)));
     if (changed.length === 0) return this.detail(user, row, now);
     const author = this.people.lookup(row.author_id);
-    const files = requestAttachmentFiles(this.store, row.id);
-    this.sender.check([user, ...(author ? [author] : [])], this.mailboxOf(row), { ...next, mailboxId: row.mailbox_id }, files, now);
+    this.sender.check([user, ...(author ? [author] : [])], box, { ...next, mailboxId: row.mailbox_id }, files, now);
+    const submitted = readMessage(row.submitted_json);
+    // The history outlives the mail: in 個人情報送信モード it says how many files, not their names.
+    const named = (files: { filename: string }[]) => (current.privateSend ? `${files.length} 件` : files.map((a) => a.filename).join('、'));
+    const filesNote = [removed.length > 0 ? `削除：${named(removed)}` : '', added.length > 0 ? `追加：${named(added)}` : ''].filter(Boolean).join('／');
     const done = changeRequest(
       this.store,
       row.id,
       row.version,
       ['pending'],
-      { message_json: messageJson(next) },
-      { actorId: user.id, action: 'edited', detail: `${changed.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・')}${via ? `（${via}）` : ''}` },
+      {
+        message_json: messageJson(next),
+        ...(filesChanged ? { attachments: files } : {}),
+        ...(filesChanged && !submitted.attachments ? { submitted_json: messageJson({ ...submitted, attachments: fileNames(before) }) } : {}),
+      },
+      { actorId: user.id, action: 'edited', detail: `${changed.map((f) => (f === 'attachments' ? `${MAIL_APPROVAL_FIELD_LABELS[f]}（${filesNote}）` : MAIL_APPROVAL_FIELD_LABELS[f])).join('・')}${via ? `（${via}）` : ''}` },
       now.toISOString(),
     );
     if (!done) throw conflict();
@@ -452,9 +502,8 @@ export class MailApprovals {
   returnToAuthor(user: User, id: string, expectedVersion: number, comment: string, now: Date): MailApprovalDetail {
     const row = this.reviewable(user, id, expectedVersion);
     const text = this.comment(comment, '差し戻しの理由');
-    if (!text) throw validation('差し戻す理由（修正してほしい所）を書いてください。', 'comment');
     const at = now.toISOString();
-    if (!changeRequest(this.store, row.id, row.version, ['pending'], { state: 'returned', return_comment: text, decided_by: user.id, decided_at: at }, { actorId: user.id, action: 'returned', detail: text }, at)) throw conflict();
+    if (!changeRequest(this.store, row.id, row.version, ['pending'], { state: 'returned', return_comment: text, decided_by: user.id, decided_at: at }, { actorId: user.id, action: 'returned', detail: text || null }, at)) throw conflict();
     this.notify('returned', user, row.id);
     return this.detail(user, requestById(this.store, row.id)!, now);
   }

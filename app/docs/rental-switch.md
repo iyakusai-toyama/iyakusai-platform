@@ -20,7 +20,7 @@
 
 - `rental.sqlite3` の `config` 表の `rental_enabled`（`true`／`false`）。**無いときは使用中**なので、この版を出しただけでは何も変わりません。
 - 切り替えの記録は `rental_switch_events`（日時・した人・オンかオフか）。権限の変更記録（`rental_access_events`）とは分けています。前の版の権限の画面がこの記録を読み違えないためです。
-- API：`GET /api/rental/admin/switch`（状態・いま貸出中と要確認の件数・最近 20 件の切り替え）、`PUT /api/rental/admin/switch`（`{"enabled": true|false}`。同じ値なら何も記録しない）。
+- API：`GET /api/rental/admin/switch`（状態・いま貸出中と要確認の件数・切り替えの記録（全件））、`PUT /api/rental/admin/switch`（`{"enabled": true|false}`。同じ値なら何も記録しない）。
 
 ## 前の版に戻すとき
 

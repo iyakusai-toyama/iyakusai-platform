@@ -262,18 +262,18 @@ test('invalid input is rejected with messages and without losing state', async (
   await loginAs(page, 'u-editor-a');
   await openThread(page, '見積もりの依頼');
   const card = page.locator('article.receipt').first();
-  await card.getByLabel('追加するラベル').fill('あ'.repeat(21));
+  await card.getByLabel('追加するラベル').fill('あ'.repeat(101));
   await card.getByRole('button', { name: '追加', exact: true }).click();
-  await expect(card.locator('.status.error')).toContainText('20 文字以内');
+  await expect(card.locator('.status.error')).toContainText('100 文字以内');
   await card.getByRole('button', { name: 'メモを追加' }).click();
   await expect(card.locator('.notes .status.error')).toContainText('メモを入力してください');
-  await card.getByRole('textbox', { name: '内部メモ' }).fill('x'.repeat(2001));
+  await card.getByRole('textbox', { name: '内部メモ' }).fill('x'.repeat(10_001));
   await card.getByRole('button', { name: 'メモを追加' }).click();
-  await expect(card.locator('.notes .status.error')).toContainText('2000 文字以内');
-  await expect(card.getByRole('textbox', { name: '内部メモ' })).toHaveValue('x'.repeat(2001));
-  await page.getByLabel('検索語').fill('x'.repeat(101));
+  await expect(card.locator('.notes .status.error')).toContainText('10,000 文字以内');
+  await expect(card.getByRole('textbox', { name: '内部メモ' })).toHaveValue('x'.repeat(10_001));
+  await page.getByLabel('検索語').fill('x'.repeat(501));
   await page.getByRole('button', { name: '検索', exact: true }).click();
-  await expect(page.getByText('検索語は 100 文字以内で入力してください。')).toBeVisible();
+  await expect(page.getByText('検索語は 500 文字までです（いま 501 文字）。')).toBeVisible();
 });
 
 test('demo admin revokes a grant, syncs the mock connector idempotently and recovers from a connector failure', async ({ page }) => {

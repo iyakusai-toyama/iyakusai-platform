@@ -9,7 +9,7 @@ import { parseTaskBridge } from '../../src/server/tasks/bridge.js';
 import { InProcessTaskBackend } from '../../src/server/tasks/in-process.js';
 import { emptyLinkState, TaskLinkStore } from '../../src/server/tasks/links.js';
 import type { TaskDraft, TaskDraftItem } from '../../src/shared/assistant.js';
-import type { TaskMember, TaskView } from '../../src/shared/tasks.js';
+import { TASK_LIMITS, type TaskMember, type TaskView } from '../../src/shared/tasks.js';
 import { TaskService } from '../../src/task-service/server/domain/taskService.js';
 import { FaultInjector } from '../../src/task-service/server/storage/faults.js';
 import { MemoryStore } from '../../src/task-service/server/storage/memoryStore.js';
@@ -200,8 +200,21 @@ describe('the draft in a job result', () => {
     expect(browserDraft(draft())).not.toBeNull();
     expect(browserDraft(draft({ items: [draftItem({ assigneeId: 'Not An Id' })] }))).toBeNull();
     expect(browserDraft(draft({ items: [draftItem({ tags: [] })] }))).toBeNull();
-    expect(browserDraft(draft({ items: [draftItem({ title: 'x'.repeat(121) })] }))).toBeNull();
+    expect(browserDraft(draft({ items: [draftItem({ title: 'x'.repeat(TASK_LIMITS.titleMax + 1) })] }))).toBeNull();
     expect(browserDraft(null)).toBeNull();
+  });
+
+  it('keeps all tasks, departments and helpers in the draft, including a task without a proposed lead', () => {
+    const tags = ['naimu', 'kikaku', 'yakuin', 'shogai', 'koho', 'kaijo'];
+    const helperIds = Array.from({ length: 11 }, (_, i) => `discord-${i}`);
+    const item = draftItem({ tags, purpose: '準備'.repeat(1001), helperIds, helperNames: helperIds, assigneeId: null });
+    const proposed = draft({ items: Array.from({ length: 11 }, () => item), questions: Array.from({ length: 11 }, () => '備品の確認') });
+    expect(browserDraft(proposed)).toEqual(proposed);
+    const wordy = draft({
+      items: [draftItem({ assigneeFacts: `${tags.join('・').repeat(6)}｜主担当 1・副担当 0`, alternatives: Array.from({ length: 8 }, (_, i) => ({ id: `discord-${i}`, name: `委員 ${i}`, facts: '所属不明' })) })],
+      sources: Array.from({ length: 12 }, (_, i) => ({ label: `資料 ${i}`, excerpt: '抜粋'.repeat(300) })),
+    });
+    expect(browserDraft(wordy)).toEqual(wordy);
   });
 });
 
@@ -283,6 +296,18 @@ describe('the roster and the open tasks', () => {
       known: new Set(['kaikei', 'old']),
     });
     expect([...posts]).toEqual([['discord-a', [{ name: '全体の長', department: null }, { name: '会計の長', department: 'kaikei' }]]]);
+  });
+
+  it('sends everyone and every open task, however many, with names and posts as they are', () => {
+    const members = Array.from({ length: 120 }, (_, i) => ({ ...member(`discord-${i + 1}`), displayName: `合成 ${'名'.repeat(60)} ${i}` }));
+    const roster = buildRoster({ members, tasks: [], people: [], taskUserFor: () => null, labels: new Map(), today: '2026-11-09' });
+    expect(roster).toHaveLength(120);
+    expect(roster.every((p) => p.name.length > 60)).toBe(true);
+    const open = openTasksFor(Array.from({ length: 150 }, (_, i) => task({ id: `task-${i + 1}`, title: `仕事 ${i + 1}` })), [], new Set());
+    expect(open).toHaveLength(150);
+    const positions = Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, name: `役職 ${i}`, unitId: null, order: i, retired: false }));
+    const posts = postsByTaskUser({ units: [], positions, people: new Map([['a', { positionIds: positions.map((p) => p.id) }]]), unitKeys: new Map(), taskUserFor: () => 'discord-1', known: new Set() });
+    expect(posts.get('discord-1')).toHaveLength(9);
   });
 
   it('puts the hinted departments first and hides assignees outside the roster', () => {

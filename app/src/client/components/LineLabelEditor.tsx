@@ -54,7 +54,6 @@ export function LineLabelEditor(props: {
     return () => controller.abort();
   }, [query]);
 
-  const full = current.labels.length >= LIMITS.labelsPerReceipt;
   const orgNames = query && found.query === query ? found.names : [];
   const proposals = labelSuggestions({ applied: current.labels, used: props.used.map((f) => f.label), orgNames, query: input });
 
@@ -93,11 +92,7 @@ export function LineLabelEditor(props: {
       return;
     }
     if (label.length > LIMITS.labelMaxLength) {
-      setMessage({ error: true, text: `ラベルは ${LIMITS.labelMaxLength} 文字までです。略した名前を入力してください。` });
-      return;
-    }
-    if (full) {
-      setMessage({ error: true, text: `ラベルは ${LIMITS.labelsPerReceipt} 個までです。どれかを外してから付けてください。` });
+      setMessage({ error: true, text: `ラベルは ${LIMITS.labelMaxLength} 文字までです（いま ${label.length} 文字）。略した名前を入力してください。` });
       return;
     }
     if (await save([...current.labels, label], `「${label}」を付ける`, `「${label}」を付けました。`)) setInput('');
@@ -144,7 +139,7 @@ export function LineLabelEditor(props: {
               type="button"
               className="label-suggest"
               aria-pressed={k.applied}
-              disabled={saving || (!k.applied && full)}
+              disabled={saving}
               onClick={() => (k.applied ? remove(k.label) : void add(k.label))}
             >
               {k.applied ? `✓ ${k.label}` : k.label}
@@ -183,7 +178,7 @@ export function LineLabelEditor(props: {
           <span className="lle-caption">{input.trim() ? '候補' : 'よく使う'}</span>
           <span className="lle-choices">
             {proposals.names.map((n) => (
-              <button key={n} type="button" className="label-suggest" disabled={saving || full} onClick={() => void add(n)}>
+              <button key={n} type="button" className="label-suggest" disabled={saving} onClick={() => void add(n)}>
                 ＋ {n}
               </button>
             ))}
@@ -195,7 +190,6 @@ export function LineLabelEditor(props: {
           入力に合う名前のうち {proposals.tooLong} 件は {LIMITS.labelMaxLength} 文字を超えるため候補に出していません。略した名前を入力してください。
         </p>
       )}
-      {full && <p className="hint">ラベルは {LIMITS.labelsPerReceipt} 個までです。付けるには、どれかを外してください。</p>}
       <p className="hint lle-status" role="status">
         {saving ? '保存中…' : message && !message.error ? message.text : ''}
       </p>

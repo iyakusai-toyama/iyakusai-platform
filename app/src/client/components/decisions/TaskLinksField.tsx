@@ -1,5 +1,4 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { DECISION_LIMITS } from '../../../shared/decisions';
 import { TASK_STATUS_LABELS, taskNumber, type TaskView } from '../../../shared/tasks';
 import { matchTasks, taskOfNumber } from './taskChoices';
 
@@ -35,7 +34,6 @@ export function TaskLinksField({
   const field = useRef<HTMLInputElement>(null);
   const items = tasks ? matchTasks(tasks, query, value) : [];
   const showList = open && items.length > 0;
-  const full = value.length >= DECISION_LIMITS.taskIds;
   const typedNumber = taskOfNumber(tasks, query);
   const nameOf = (taskId: string) => {
     const t = tasks?.find((x) => x.id === taskId);
@@ -71,7 +69,7 @@ export function TaskLinksField({
 
   return (
     <div className="field" data-testid="decision-tasks">
-      <label htmlFor={id}>関係するタスク（任意・{DECISION_LIMITS.taskIds} 件まで）</label>
+      <label htmlFor={id}>関係するタスク（任意）</label>
       {value.length > 0 && (
         <ul className="line-chips" aria-label={`選んだタスク（${value.length} 件）`}>
           {value.map((t) => (
@@ -84,63 +82,61 @@ export function TaskLinksField({
           ))}
         </ul>
       )}
-      {!full && (
-        <div className="recipient-field decision-task-find">
-          <input
-            ref={field}
-            id={id}
-            type="text"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={showList}
-            aria-controls={listId}
-            aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
-            aria-describedby={`${id}-hint`}
-            autoComplete="off"
-            disabled={disabled}
-            value={query}
-            onChange={(e) => {
-              onQuery(e.target.value);
-              setOpen(true);
-              setActive(-1);
-            }}
-            onFocus={() => setOpen(true)}
-            onClick={() => setOpen(true)}
-            onBlur={() => {
-              setOpen(false);
-              setActive(-1);
-            }}
-            onKeyDown={keys}
-            data-testid="decision-task-input"
-          />
-          {tasks === null && !loading && (
-            <button type="button" className="secondary" disabled={disabled || !typedNumber} onClick={() => typedNumber && pick(typedNumber)} data-testid="decision-task-add">
-              追加
-            </button>
-          )}
-          <ul id={listId} role="listbox" className="recipient-suggestions" hidden={!showList} aria-label="タスクの候補">
-            {items.map((t, i) => (
-              <li
-                key={t.id}
-                id={`${listId}-${i}`}
-                role="option"
-                aria-selected={i === active}
-                className={i === active ? 'active' : undefined}
-                // Picking with the mouse must not blur the field first (the list would close before the click).
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(t.id);
-                }}
-                onMouseEnter={() => setActive(i)}
-                data-testid="decision-task-option"
-              >
-                <span className="suggestion-name">{`${taskNumber(t.id)} ${t.title}`}</span>
-                <span className="suggestion-address">{[TASK_STATUS_LABELS[t.status], `担当 ${t.assignee?.displayName ?? '未割当'}`, ...(t.tagLabels ?? [])].join('・')}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <div className="recipient-field decision-task-find">
+        <input
+          ref={field}
+          id={id}
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={listId}
+          aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+          aria-describedby={`${id}-hint`}
+          autoComplete="off"
+          disabled={disabled}
+          value={query}
+          onChange={(e) => {
+            onQuery(e.target.value);
+            setOpen(true);
+            setActive(-1);
+          }}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onBlur={() => {
+            setOpen(false);
+            setActive(-1);
+          }}
+          onKeyDown={keys}
+          data-testid="decision-task-input"
+        />
+        {tasks === null && !loading && (
+          <button type="button" className="secondary" disabled={disabled || !typedNumber} onClick={() => typedNumber && pick(typedNumber)} data-testid="decision-task-add">
+            追加
+          </button>
+        )}
+        <ul id={listId} role="listbox" className="recipient-suggestions" hidden={!showList} aria-label="タスクの候補">
+          {items.map((t, i) => (
+            <li
+              key={t.id}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === active}
+              className={i === active ? 'active' : undefined}
+              // Picking with the mouse must not blur the field first (the list would close before the click).
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pick(t.id);
+              }}
+              onMouseEnter={() => setActive(i)}
+              data-testid="decision-task-option"
+            >
+              <span className="suggestion-name">{`${taskNumber(t.id)} ${t.title}`}</span>
+              <span className="suggestion-address">{[TASK_STATUS_LABELS[t.status], `担当 ${t.assignee?.displayName ?? '未割当'}`, ...(t.tagLabels ?? [])].join('・')}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
       <p id={`${id}-hint`} className="hint" role="status">
         {loading
           ? 'タスクの一覧を読み込んでいます。'

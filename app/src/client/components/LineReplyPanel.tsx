@@ -7,7 +7,7 @@ import { api, fmtDate, toFailure } from '../api';
 import { heldValues, useHeldForm } from '../heldForms';
 import { BotReview } from './BotReview';
 import { HeldLine } from './HeldForms';
-import { LineAttachPicker, PreviewAttachments, type PickedFile } from './LineAttachPicker';
+import { LineAttachPicker, PreviewAttachments, PreviewBody, type PickedFile } from './LineAttachPicker';
 import type { PickedImage } from './LineImagePicker';
 import { LineScreenChecks } from './LineScreenChecks';
 import { useLineSignature } from './useLineSignature';
@@ -22,9 +22,9 @@ function sameAsDraft(saved: LineDraftView | null, body: string, images: PickedIm
 
 /**
  * Manual reply, shaped like the mail reply (2026-11-09): write → check what will be sent (the draft is saved, the
- * server returns the exact text with a short-lived confirmation; the fixed checks run on that text) → tick → one
- * send per confirmation. The form is hidden while checking ("編集に戻る" brings it back), and the send button is
- * disabled while a request is in flight. The Bot can proofread it below.
+ * server returns the exact text with a confirmation; the fixed checks run on that text, and only a warning asks for a
+ * tick) → one send per confirmation. The form is hidden while checking ("編集に戻る" brings it back), and the send
+ * button is disabled while a request is in flight. The Bot can proofread it below.
  */
 export function LineReplyPanel({ detail, onSent }: { detail: LineConversationDetail; onSent: () => void }) {
   const [turn, setTurn] = useState(0);
@@ -67,7 +67,7 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
   const mock = detail.sending !== 'live';
   const title = mock ? 'LINE で返信（模擬送信）' : 'LINE で返信';
   // The committee's short signature at the end (2026-11-10): put in once it is known, unless a saved draft or typing
-  // came first. A body with the signature alone counts as empty.
+  // came first. A body with the signature alone counts as empty (it can go with an image or a file).
   const signature = useLineSignature();
   const [signed, setSigned] = useState(!!detail.reply.draft || left !== null);
   if (signature && !signed) {
@@ -100,7 +100,7 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
 
   async function prepare() {
     const length = body.trim().length;
-    if (lineOwnText(body, signature).length === 0) return setError('本文を入力してください。');
+    if (lineOwnText(body, signature).length === 0 && images.length + files.length === 0) return setError('本文を入力するか、画像かファイルを付けてください。');
     if (length > LINE_LIMITS.replyMaxLength) return setError(`本文は ${LINE_LIMITS.replyMaxLength.toLocaleString('ja-JP')} 文字以内にしてください（いま ${length.toLocaleString('ja-JP')} 文字）。`);
     setError(null);
     setBusy(true);
@@ -131,7 +131,7 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
   }
 
   async function send() {
-    if (!preview || !operationId || !confirmed || sending.current) return;
+    if (!preview || !operationId || unchecked || sending.current) return;
     sending.current = true;
     setBusy(true);
     setMessage(null);
@@ -168,6 +168,7 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
   // One conversation: a name or a greeting in it is meant (in a group, calling one member by name is ordinary).
   const findings = preview ? screenLine({ body: preview.body, recipients: [{ title: detail.title }], attached: (preview.images?.length ?? 0) + (preview.files?.length ?? 0) > 0 }) : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
+  const unchecked = warnings > 0 && !confirmed;
   const audience = target.type === 'user' ? '1:1 の相手 1 人' : `${target.typeLabel}${people ? `（${people} 人）` : ''}の全員`;
 
   return (
@@ -255,9 +256,7 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
             <dt>期限</dt>
             <dd>この確認は {fmtDate(preview.expiresAt)} まで有効です</dd>
           </dl>
-          <pre className="mail-text compose-preview-body" data-testid="preview-body">
-            {preview.body}
-          </pre>
+          <PreviewBody body={preview.body} testId="preview-body" />
           <LineScreenChecks findings={findings} />
           {preview.notices.length > 0 && (
             <ul className="notices">
@@ -266,12 +265,14 @@ function ReplyForm({ detail, onSent, onReset }: { detail: LineConversationDetail
               ))}
             </ul>
           )}
-          <label className="confirm-check">
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="line-reply-confirm" />
-            {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}この送信先と内容で送信します
-          </label>
+          {warnings > 0 && (
+            <label className="confirm-check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} data-testid="line-reply-confirm" />
+              注意 {warnings} 件を確認したうえで、この送信先と内容で送信します
+            </label>
+          )}
           <div className="actions">
-            <button type="button" onClick={() => void send()} disabled={!confirmed || busy} data-testid="line-reply-send">
+            <button type="button" onClick={() => void send()} disabled={unchecked || busy} data-testid="line-reply-send">
               {busy ? '送信中…' : preview.mock ? '模擬送信する' : 'LINE で送信する'}
             </button>
             <button type="button" className="secondary" disabled={busy} onClick={discardPreview}>

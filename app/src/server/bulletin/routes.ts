@@ -6,6 +6,7 @@ import {
   BULLETIN_LISTS,
   BULLETIN_TOKEN,
   bulletinExcerpt,
+  bulletinLengthProblem,
   bulletinPeriodProblem,
   bulletinPhase,
   bulletinTargets,
@@ -67,10 +68,14 @@ const CONTROL_LINE = /[\u0000-\u001f\u007f]/;
 const CONTROL_BODY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A notice at its longest, in Japanese (3 bytes a letter; the server's own limit is 64 KB). */
+const POST_BODY_MAX = 1024 * 1024;
+
 const postParams = z.strictObject({ postId: z.string().regex(BULLETIN_ID) });
 const inputShape = {
-  title: z.string().max(BULLETIN_LIMITS.title).refine((s) => !CONTROL_LINE.test(s), { message: '1行で、使えない文字を入れないでください。' }),
-  body: z.string().max(BULLETIN_LIMITS.body).refine((s) => !CONTROL_BODY.test(s), { message: '使えない文字が入っています。' }),
+  // How long they may be is said with the reason (normalizeBulletinInput).
+  title: z.string().refine((s) => !CONTROL_LINE.test(s), { message: '1行で、使えない文字を入れないでください。' }),
+  body: z.string().refine((s) => !CONTROL_BODY.test(s), { message: '使えない文字が入っています。' }),
   important: z.boolean(),
   departments: z.array(z.string().min(1).max(BULLETIN_LIMITS.department).refine((s) => !CONTROL_LINE.test(s), { message: '使えない文字が入っています。' })).max(BULLETIN_LIMITS.departments),
   startsOn: z.string().regex(DATE).nullable(),
@@ -95,10 +100,13 @@ const invalid = (message: string, field: string): never => {
 export function normalizeBulletinInput(raw: RawInput, today: string | null): BulletinInput {
   const title = raw.title.trim();
   if (!title) invalid('件名を入力してください。', 'title');
+  const body = raw.body.replace(/\r\n/g, '\n').trimEnd();
+  const long = bulletinLengthProblem(title, body);
+  if (long) invalid(long.message, long.field);
   const departments = [...new Set(raw.departments.map((d) => d.trim()).filter(Boolean))].sort(compareDepartments);
   const problem = bulletinPeriodProblem(raw.startsOn, raw.endsOn, today);
   if (problem) invalid(problem, problem.startsWith('掲載開始日') ? 'startsOn' : 'endsOn');
-  return { title, body: raw.body.replace(/\r\n/g, '\n').trimEnd(), important: raw.important, departments, startsOn: raw.startsOn, endsOn: raw.endsOn };
+  return { title, body, important: raw.important, departments, startsOn: raw.startsOn, endsOn: raw.endsOn };
 }
 
 const REFUSED: Record<'conflict' | 'not_open' | 'not_withdrawn', string> = {
@@ -274,7 +282,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     return { unreadTotal: unreadRows(viewer, day).length };
   });
 
-  app.post('/api/bulletin', async (request, reply) => {
+  app.post('/api/bulletin', { bodyLimit: POST_BODY_MAX }, async (request, reply) => {
     const viewer = member(request);
     const { clientToken, candidateId, ...rest } = deps.parse(createBody, request.body);
     const day = today();
@@ -303,7 +311,7 @@ export function registerBulletinRoutes(app: FastifyInstance, store: BulletinStor
     return { unreadTotal: unreadRows(viewer, day).length };
   });
 
-  app.put('/api/bulletin/:postId', async (request): Promise<BulletinDetailResponse> => {
+  app.put('/api/bulletin/:postId', { bodyLimit: POST_BODY_MAX }, async (request): Promise<BulletinDetailResponse> => {
     const { viewer, row, day } = editable(request);
     const { expectedVersion, announce, ...rest } = deps.parse(updateBody, request.body);
     // The last day may stay in the past here: a correction of an ended notice does not have to move its days.

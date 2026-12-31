@@ -4,7 +4,7 @@ import type { ReceiptView } from '../../src/shared/api.js';
 import { ASSISTANT_LIMITS } from '../../src/shared/assistant.js';
 import { departmentsOfLabel } from '../../src/shared/mailbox.js';
 import { MAIL_LIMITS } from '../../src/shared/mailDraft.js';
-import { composeMailReviewRequest, MAIL_REVIEW_MARK, RECEIVED_MAX, splitForReview } from '../../src/shared/mailReview.js';
+import { composeMailReviewRequest, MAIL_REVIEW_MARK, splitForReview } from '../../src/shared/mailReview.js';
 import { repeatedWords, screenMail, sensitiveInfo, type ScreenInput } from '../../src/shared/mailScreen.js';
 
 // Checks before sending, the Bot's proofreading request and the mailbox → Bot handoff (2026-10-26). Synthetic text only.
@@ -136,7 +136,7 @@ describe('the Bot proofreading request', () => {
     expect(content).toContain('【件名】件名\n【本文】\n本文です。');
   });
 
-  it('sends the start of the quoted mail as reference, without the quote line and the addresses', () => {
+  it('sends the quoted mail as reference, without the quote line and the addresses', () => {
     const body = [
       '取引先 様', '', '承知いたしました。', '', 'ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー', '送信者', '合成 太郎', 'ーーー ーーー ーーー ーーー ーーー ーーー ーーー ーーー', '',
       '2026/12/04 10:35 取引先 <sender@partner.example>:', '> 書類は秘書に預けてください。', '> 連絡先 sender@partner.example', '>', `> ${'い'.repeat(800)}`,
@@ -147,9 +147,18 @@ describe('the Bot proofreading request', () => {
     expect(content).not.toContain('2026/12/04 10:35');
     expect(content).not.toContain('@partner.example');
     expect(content).not.toContain('送信者');
-    const received = content.split('【返信元のメール(参考)】\n')[1]!;
-    expect(received.length).toBe(RECEIVED_MAX);
-    expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
+    expect(content.endsWith('い'.repeat(800))).toBe(true);
+  });
+
+  it('says so when the quoted mail is too long to go whole, also when the text leaves it hardly any room', () => {
+    const quoted = `> ${'い'.repeat(ASSISTANT_LIMITS.docContentMax)}`;
+    for (const own of ['承知いたしました。', 'あ'.repeat(ASSISTANT_LIMITS.docContentMax - 600)]) {
+      const { content, cut } = composeMailReviewRequest({ subject: 'Re: 書類', toNames: [], body: `${own}\n\n${quoted}`, fromName: base.fromName });
+      expect(cut).toBe(true);
+      expect(content).toContain(`【本文】\n${own}\n【返信元のメール(参考)】\n`);
+      expect(content.endsWith('い\n（長いので、ここから後は省きました）')).toBe(true);
+      expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
+    }
   });
 
   it('leaves out the earlier mail the quoted message carries under itself', () => {
@@ -166,8 +175,11 @@ describe('the Bot proofreading request', () => {
     expect(splitForReview('本文だけ')).toEqual({ own: '本文だけ', quoted: '' });
   });
 
-  it('cuts a long body and says so', () => {
-    const { content, cut } = composeMailReviewRequest({ subject: '件名', toNames: [], body: 'あ'.repeat(5000), fromName: base.fromName });
+  it('sends a long body whole, and cuts and says so only past the doc limit', () => {
+    const long = composeMailReviewRequest({ subject: '件名', toNames: [], body: 'あ'.repeat(5000), fromName: base.fromName });
+    expect(long.cut).toBe(false);
+    expect(long.content.endsWith('あ'.repeat(5000))).toBe(true);
+    const { content, cut } = composeMailReviewRequest({ subject: '件名', toNames: [], body: 'あ'.repeat(ASSISTANT_LIMITS.docContentMax), fromName: base.fromName });
     expect(cut).toBe(true);
     expect(content.length).toBeLessThanOrEqual(ASSISTANT_LIMITS.docContentMax);
     expect(content.endsWith('（長いので、ここから後は省きました）')).toBe(true);

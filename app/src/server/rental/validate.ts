@@ -5,10 +5,17 @@
 export const ITEM_RE = /^IY-[A-Z0-9][A-Z0-9-]{2,39}$/;
 export const BORROWER_ID_RE = /^B-[0-9a-f]{32}$/;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-export const MAX_PHOTOS = 5;
+/**
+ * Photos of one registration. One request carries all of them and the reverse proxy takes 17 MB at most; the screen
+ * shrinks each photo (PHOTO_BYTES in rental-web/app.js) so that this many always fit.
+ */
+export const MAX_PHOTOS = 20;
 export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
-export const MIN_BORROW_PHOTOS = 2;
 export const MAX_PIXELS = 16_000_000;
+/** The (optional) reason of a correction: far above what one needs, only so a record cannot grow without end. */
+export const MAX_REASON = 10_000;
+/** The note of a registration (the same). */
+export const MAX_NOTE = 10_000;
 
 /** An answer the API returns as `{ error, code }` with this status. */
 export class RentalError extends Error {
@@ -75,6 +82,12 @@ export function itemCode(value: unknown): string {
   return value;
 }
 
+/** What a field says when its text is over the limit: how long it may be and how long it is. */
+export function lengthProblem(label: string, value: unknown, max: number): string | null {
+  if (typeof value !== 'string' || pyLen(value) <= max) return null;
+  return `${label}は${max.toLocaleString('ja-JP')}文字以内で入力してください（いま${pyLen(value).toLocaleString('ja-JP')}文字）。`;
+}
+
 export function textField(meta: Record<string, unknown>, key: string, limit: number, fallback = ''): string {
   const value = key in meta ? meta[key] : fallback;
   if (typeof value !== 'string' || pyLen(value) > limit || value.includes('\x00')) throw new RentalError(400, `${key} の形式が正しくありません。`);
@@ -108,12 +121,14 @@ export interface IrregularDetails {
 export function irregularDetails(value: unknown): IrregularDetails {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RentalError(400, '今回貸す物品の情報を入力してください。');
   const v = value as Record<string, unknown>;
-  const line = (key: string, max: number) => {
+  const line = (key: string, label: string, max: number) => {
+    const long = lengthProblem(label, v[key], max);
+    if (long) throw new RentalError(400, long);
     const s = textField(v, key, max);
     if ([...s].some(c => c.codePointAt(0)! < 32 || c.codePointAt(0) === 127)) throw new RentalError(400, '物品情報に改行や制御文字は使えません。');
     return s;
   };
-  const name = line('name', 160), unit = line('unit', 20), owner = line('item_owner', 120);
+  const name = line('name', '品名', 160), unit = line('unit', '単位', 20), owner = line('item_owner', '借用元', 120);
   if (!name || !unit) throw new RentalError(400, '品名・数量の単位を入力してください。');
   if (typeof v.quantity !== 'number' || !Number.isInteger(v.quantity) || v.quantity < 1 || v.quantity > 10000) throw new RentalError(400, '数量は1〜10000の整数で入力してください。');
   if (v.item_scope !== '学内' && v.item_scope !== '学外' && v.item_scope !== '委員会') throw new RentalError(400, '物品区分を選んでください。');
@@ -151,7 +166,9 @@ export function validateMetadata(meta: unknown): OperationMeta {
   if (action === 'borrow' && condition === 'maintenance') throw new RentalError(400, '貸出時の状態は normal（損傷なし）か damage（損傷あり）です。');
   const borrower = textField(m, 'borrower', 120);
   if (action === 'borrow' && !borrower) throw new RentalError(400, '貸出先を指定してください。');
-  const note = textField(m, 'note', 2000);
+  const longNote = lengthProblem('メモ', m.note, MAX_NOTE);
+  if (longNote) throw new RentalError(400, longNote);
+  const note = textField(m, 'note', MAX_NOTE);
   if (action === 'borrow' && condition === 'damage' && !note) throw new RentalError(400, '破損がある場合は、場所と内容をメモに書いてください。');
   const photoSkip = 'photo_skip' in m ? m.photo_skip : false;
   if (typeof photoSkip !== 'boolean') throw new RentalError(400, 'photo_skip は true または false で指定してください。');

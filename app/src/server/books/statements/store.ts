@@ -106,9 +106,9 @@ export class StatementsStore {
     return r ? importOf(r) : null;
   }
 
-  /** The latest imports, newest first (taken back ones too). */
-  imports(limit: number): StatementImportRow[] {
-    return (this.db.prepare('SELECT * FROM stmt_imports ORDER BY at DESC, id DESC LIMIT ?').all(limit) as Raw[]).map(importOf);
+  /** The imports, newest first (taken back ones too). */
+  imports(): StatementImportRow[] {
+    return (this.db.prepare('SELECT * FROM stmt_imports ORDER BY at DESC, id DESC').all() as Raw[]).map(importOf);
   }
 
   /** The time of each account's latest import (not taken back). */
@@ -240,13 +240,9 @@ export class StatementsStore {
     return out;
   }
 
-  /** Earlier lines (not taken back) of the same 摘要 and way, newest first: where 前例 are looked for. */
-  sameDescription(description: string, direction: 'in' | 'out', exceptId: string, limit: number): StatementLineRow[] {
-    return (
-      this.db
-        .prepare('SELECT * FROM stmt_lines WHERE description=? AND direction=? AND id<>? AND removed_at IS NULL ORDER BY date DESC, created_at DESC, line DESC LIMIT ?')
-        .all(description, direction, exceptId, limit) as Raw[]
-    ).map(lineOf);
+  /** The lines not taken back, newest first: where 前例 are looked for. */
+  newestLines(): StatementLineRow[] {
+    return (this.db.prepare('SELECT * FROM stmt_lines WHERE removed_at IS NULL ORDER BY date DESC, created_at DESC, line DESC').all() as Raw[]).map(lineOf);
   }
 
   /** A line's tie to the book changed (registered, matched, marked, untied): its version moves, as a screen's check. */

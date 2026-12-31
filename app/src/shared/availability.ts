@@ -21,9 +21,9 @@ export interface AvailabilityAudience {
 
 export const AVAILABILITY_LIMITS = {
   calendarIdMax: 254,
-  departmentsMax: 20,
-  departmentMax: 40,
-  peopleMax: 80,
+  departmentsMax: 200,
+  departmentMax: 100,
+  peopleMax: 1000,
   /** The most days one list may ask for (a month view is six weeks at most). */
   rangeDaysMax: 62,
 } as const;

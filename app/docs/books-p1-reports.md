@@ -35,10 +35,10 @@
 | `GET open-items?fiscalYear=&date=` | ある日の未収・未払・前払・前受 | `LedgerOpenItems` |
 | `GET balance-sheet?fiscalYear=&date=` | ある日の貸借対照表と、年度の検算 | `LedgerBalanceSheet` |
 | `GET openings` | 口座ごとの期首と最初の取引の日・変更の記録、締めの日と変更の記録 | `LedgerOpenings` |
-| `PUT openings/:accountId` | `{ expectedVersion, onDate, amountYen, reason }`。まだ無いときは `expectedVersion: 0`（理由は空でよい）。直すときは理由が必須（422）、版が違えば 409、その口座に期首より前の日付の取引があれば 422、締めた期間なら 409。マイナスも断らない | `LedgerOpenings`（読み直した一覧） |
-| `PUT closed-through` | `{ closedThrough: 日付か null, expected: 見ていた締めの日か null, reason }`。理由が必須（422）。今の締めの日が `expected` と違えば 409（ほかの人の変更を上書きしない） | `LedgerOpenings` |
+| `PUT openings/:accountId` | `{ expectedVersion, onDate, amountYen, reason }`。まだ無いときは `expectedVersion: 0`。理由は任意（2026-12-31。前と後の額は、理由が無くても記録に残る）。版が違えば 409、その口座に期首より前の日付の取引があれば 422、締めた期間なら 409。マイナスも断らない | `LedgerOpenings`（読み直した一覧） |
+| `PUT closed-through` | `{ closedThrough: 日付か null, expected: 見ていた締めの日か null, reason }`。理由は任意（2026-12-31）。今の締めの日が `expected` と違えば 409（ほかの人の変更を上書きしない） | `LedgerOpenings` |
 
-- 締めの日（`settings` の `ledger.closedThrough`）以前の日付か発生日を持つ取引・項目・期首は、書き込み口がすべて 409（`closed_period`）で断ります。例外は 2 つで、締めた期間の数字が変わらない修正です。1 つは、項目（立替・請求など）を払った取引の、お金が動いた日。もう 1 つは、お金が動いた日だけを変える修正（2026-12-19。直す前と後の日付がどちらも締めより後のとき。12 月の請求書を 1 月に払ったなど）。記帳の画面（P1-4）も同じ書き込み口を使うので、締めた期間は帳簿のどの画面からも変わりません。直すときは締めを外して直し、また締めます（どれも理由つきで記録に残ります）。
+- 締めの日（`settings` の `ledger.closedThrough`）以前の日付か発生日を持つ取引・項目・期首は、書き込み口がすべて 409（`closed_period`）で断ります。例外は 2 つで、締めた期間の数字が変わらない修正です。1 つは、項目（立替・請求など）を払った取引の、お金が動いた日。もう 1 つは、お金が動いた日だけを変える修正（2026-12-19。直す前と後の日付がどちらも締めより後のとき。12 月の請求書を 1 月に払ったなど）。記帳の画面（P1-4）も同じ書き込み口を使うので、締めた期間は帳簿のどの画面からも変わりません。直すときは締めを外して直し、また締めます（どれも記録に残ります）。
 
 ## 3. 試験
 

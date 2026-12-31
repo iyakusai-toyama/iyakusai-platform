@@ -59,15 +59,17 @@ describe('what is kept of a signature one writes', () => {
     expect(cleanSignatureText('-- \n合成 太郎')).toBe('-- \n合成 太郎');
   });
 
-  it('takes up to ten with a name each, and the one to start with among them', () => {
+  it('takes as many as are written with a name each, and the one to start with among them', () => {
     const one = { id: 'abcdefgh12345678', name: '短い', text: SHORT };
     expect(signaturePresetsBody.safeParse({ presets: [one], defaultId: one.id }).success).toBe(true);
     expect(signaturePresetsBody.safeParse({ presets: [], defaultId: null }).success).toBe(true);
     expect(signaturePresetsBody.safeParse({ presets: [one], defaultId: 'zzzzzzzz00000000' }).success).toBe(false);
     expect(signaturePresetsBody.safeParse({ presets: [{ ...one, id: STANDARD_SIGNATURE_ID }], defaultId: null }).success).toBe(false);
     expect(signaturePresetsBody.safeParse({ presets: [{ ...one, text: '\n  \n' }], defaultId: null }).success).toBe(false);
-    expect(signaturePresetsBody.safeParse({ presets: [{ ...one, text: 'a'.repeat(1001) }], defaultId: null }).success).toBe(false);
-    expect(signaturePresetsBody.safeParse({ presets: [{ ...one, name: 'あ'.repeat(21) }], defaultId: null }).success).toBe(false);
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `abcdefgh1234${String(i).padStart(4, '0')}`, name: 'あ'.repeat(100), text: 'a\n'.repeat(1_000) }));
+    expect(signaturePresetsBody.safeParse({ presets: many, defaultId: many[39]!.id }).success).toBe(true);
+    expect(signaturePresetsBody.safeParse({ presets: [{ ...one, text: 'a'.repeat(10_001) }], defaultId: null }).success).toBe(false);
+    expect(signaturePresetsBody.safeParse({ presets: [{ ...one, name: 'あ'.repeat(101) }], defaultId: null }).success).toBe(false);
   });
 });
 

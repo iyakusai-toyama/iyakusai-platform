@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Actor, RentalStore } from './store.js';
-import { canonical, itemCode, operationUuid, RentalError, utcNow } from './validate.js';
+import { canonical, itemCode, lengthProblem, operationUuid, RentalError, utcNow } from './validate.js';
 
 // Editing an item's catalogue data from the phone (2026-10-17). Issued card records and the records
 // archived with each loan stay as they were; every edit is a row in item_edit_events.
@@ -11,8 +11,10 @@ const FIELDS = ['name', 'item_scope', 'item_owner', 'photo_required'] as const;
 const values = (row: Row) => Object.fromEntries(FIELDS.map((key) => [key, row[key] ?? null]));
 
 function text(value: unknown, label: string, max: number, required = false): string {
+  const long = lengthProblem(label, value, max);
+  if (long) throw new RentalError(400, long);
   // eslint-disable-next-line no-control-regex
-  if (typeof value !== 'string' || [...value].length > max || /[\u0000-\u001f\u007f]/.test(value)) throw new RentalError(400, `${label}の形式が正しくありません。`);
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) throw new RentalError(400, `${label}の形式が正しくありません。`);
   const clean = value.trim();
   if (required && !clean) throw new RentalError(400, `${label}を入力してください。`);
   return clean;
@@ -32,7 +34,7 @@ export class ItemEditor {
     const item = this.store.item(code);
     const generation = this.store.ledgerGeneration();
     const history = this.store
-      .all('SELECT actor_name,server_at,before_json,after_json FROM item_edit_events WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC LIMIT 20', String(item.code), generation)
+      .all('SELECT actor_name,server_at,before_json,after_json FROM item_edit_events WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC', String(item.code), generation)
       .map((row) => ({ actor_name: row.actor_name, server_at: row.server_at, before: JSON.parse(String(row.before_json)) as unknown, after: JSON.parse(String(row.after_json)) as unknown }));
     return { item, ledger_generation: generation, history };
   }

@@ -4,6 +4,8 @@ import { MFA_REMEMBER_DAYS, type MfaAddedResponse, type MfaAdminRemoveResponse, 
 import type { NameRoster } from './names.js';
 import { AccountError, MfaError, type DiscordAccountService, type RelyingParty, type SecondFactor, type SessionIdentity } from './service.js';
 import type { AttemptLimiter, FailureLimiter } from './http.js';
+import { CLIENT_FAILURES_HELD, CLIENT_TRIES_HELD } from './rate-limits.js';
+import { MFA_MAX_PASSKEYS } from './store.js';
 import { SIGNATURE_MAX_CHARS, type AssertionResponse } from './mfa/webauthn.js';
 
 // Browser routes of the second factor (2026-12-12): the second step of a password sign-in, passing it again on a
@@ -77,7 +79,7 @@ const MFA_ANSWERS: Record<MfaError['code'], [number, string, string]> = {
   no_setup: [409, 'mfa_setup_expired', '手続きの期限が切れました。もう一度パスワードの入力から始めてください。'],
   not_enrolled: [409, 'conflict', '2段目が登録されていません。'],
   exists: [409, 'conflict', '認証アプリはもう登録されています。入れ替えるときは、先に今の認証アプリを削除してください。'],
-  limit: [409, 'conflict', 'パスキーは 10 個まで登録できます。使わないパスキーを削除してから追加してください。'],
+  limit: [409, 'conflict', `パスキーは ${MFA_MAX_PASSKEYS} 個まで登録できます。使わないパスキーを削除してから追加してください。`],
   duplicate: [409, 'conflict', 'このパスキーはもう登録されています。'],
   invalid: [400, 'validation', 'パスキーを確かめられませんでした。もう一度やり直してください。'],
   forbidden: [403, 'forbidden', 'この委員の2段目を解除できるのはマスター管理者だけです（権限設定者・マスター管理者の分）。'],
@@ -109,15 +111,16 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     const response: MfaEmailCodeSent = { ok: true, ...sent };
     return reply.header('Cache-Control', 'no-store').send(response);
   };
-  const tooMany = (reply: FastifyReply) => reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+  const tooMany = (reply: FastifyReply) => reply.code(429).send(CLIENT_TRIES_HELD);
+  const tooManyFailures = (reply: FastifyReply) => reply.code(429).send(CLIENT_FAILURES_HELD);
 
   // The second step of a password sign-in, in the browser that typed the password (the binding cookie).
   app.post('/api/auth/mfa/login', async (request, reply) => {
     const body = loginBody.safeParse(request.body ?? {});
     if (!body.success) return invalid(reply);
     const client = d.clientKey(request);
-    if (!d.limiter.allow(client)) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
-    if (d.loginFailures.blocked(client)) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    if (d.loginFailures.blocked(client)) return tooManyFailures(reply);
     try {
       const { sessionToken, deviceToken, previousLoginAt, failedSince } = await d.service.completeMfaLogin({
         challengeId: body.data.challengeId,
@@ -149,7 +152,6 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
       return emailSent(reply, await d.service.sendLoginEmailFactor({ challengeId: body.data.challengeId, binding: d.singleCookie(request, MFA_LOGIN_COOKIE), client }));
     } catch (err) {
       if (err instanceof AccountError && err.code === 'REJECTED') return reply.code(401).send(fail('unauthenticated', '2段目の期限が切れました。パスワードからやり直してください。'));
-      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
       return mfaError(reply, err);
     }
   });
@@ -158,7 +160,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
   app.post('/api/auth/mfa/login/passkey', async (request, reply) => {
     const body = z.strictObject({ challengeId: z.string().max(64) }).safeParse(request.body ?? {});
     if (!body.success) return invalid(reply);
-    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request))) return tooMany(reply);
     try {
       return { passkey: d.service.loginPasskeyOptions(body.data.challengeId, d.singleCookie(request, MFA_LOGIN_COOKIE)) };
     } catch (err) {
@@ -187,7 +189,6 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     try {
       return emailSent(reply, await d.service.sendStepUpEmailFactor({ sessionToken: token, client }));
     } catch (err) {
-      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
       return mfaError(reply, err);
     }
   });
@@ -198,7 +199,8 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     const token = member(request, reply);
     if (!token) return reply;
     const client = d.clientKey(request);
-    if (!d.limiter.allow(client) || d.loginFailures.blocked(client)) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    if (d.loginFailures.blocked(client)) return tooManyFailures(reply);
     try {
       const { sessionToken } = await d.service.verifySecondFactor({ sessionToken: token, factor: body.data.factor as SecondFactor, client });
       d.setSession(reply, sessionToken);
@@ -230,7 +232,8 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     const token = member(request, reply);
     if (!token) return reply;
     const client = d.clientKey(request);
-    if (!d.limiter.allow(client) || d.loginFailures.blocked(client)) return tooMany(reply);
+    if (!d.limiter.allow(client)) return tooMany(reply);
+    if (d.loginFailures.blocked(client)) return tooManyFailures(reply);
     try {
       const { sessionToken } = await d.service.confirmWithPasskey({ sessionToken: token, credential: body.data.credential as AssertionResponse, client });
       d.setSession(reply, sessionToken);
@@ -269,7 +272,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!body.success) return reply.code(400).send(fail('invalid_request', 'パスワードを入力してください。'));
     const token = member(request, reply);
     if (!token) return reply;
-    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request))) return tooMany(reply);
     try {
       const r = await d.service.beginMfaSetup({ sessionToken: token, password: body.data.password, rp: d.relyingParty(request), client: d.clientKey(request) });
       const response: MfaSetupResponse = r;
@@ -284,7 +287,8 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!body.success || (!body.data.code && !body.data.factor)) return invalid(reply);
     const token = member(request, reply);
     if (!token) return reply;
-    if (!d.limiter.allow(d.clientKey(request)) || d.loginFailures.blocked(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request))) return tooMany(reply);
+    if (d.loginFailures.blocked(d.clientKey(request))) return tooManyFailures(reply);
     try {
       const { openUntil } = await d.service.proveMfaSetup({ sessionToken: token, setupId: body.data.setupId, code: body.data.code, factor: body.data.factor as SecondFactor | undefined, client: d.clientKey(request) });
       return { ok: true, openUntil: iso(openUntil) };
@@ -305,7 +309,6 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     try {
       return emailSent(reply, await d.service.sendSetupEmailFactor({ sessionToken: token, setupId: body.data.setupId, client }));
     } catch (err) {
-      if (err instanceof AccountError && err.code === 'RATE_LIMITED') return reply.code(429).send(fail('rate_limited', 'コードのメールは 1 分に 1 通・1 時間に 5 通までです。しばらく待ってから再送信してください。'));
       return mfaError(reply, err);
     }
   });
@@ -346,7 +349,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!body.success) return invalid(reply);
     const token = member(request, reply);
     if (!token) return reply;
-    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request))) return tooMany(reply);
     try {
       return added(reply, await d.service.finishTotpSetup({ sessionToken: token, setupId: body.data.setupId, code: body.data.code, client: d.clientKey(request) }));
     } catch (err) {
@@ -447,7 +450,7 @@ export function installMfaRoutes(app: FastifyInstance, d: MfaRouteDeps) {
     if (!token) return reply;
     const identity = d.identityOf(request)!;
     if (!identity.admin) return reply.code(403).send(fail('forbidden', '2段目を解除できるのは権限設定者だけです。'));
-    if (!d.limiter.allow(d.clientKey(request))) return reply.code(429).send(fail('rate_limited', '試行が続いたため、しばらく待ってから再試行してください。'));
+    if (!d.limiter.allow(d.clientKey(request))) return tooMany(reply);
     try {
       const { notice } = await d.service.adminRemoveMfa({ sessionToken: token, password: body.data.password, account: body.data.account, client: d.clientKey(request) });
       const response: MfaAdminRemoveResponse = { ...adminView(identity), notice };

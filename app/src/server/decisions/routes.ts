@@ -30,6 +30,9 @@ import { DecisionsStore, type DecisionRow, type WriteOutcome } from './store.js'
 // decision (the old one is kept as a changed record). Revoking and restoring are for the registrant and the access
 // administrators. Temporary staff are refused here (reads too). Every route answers 404 when the register is off.
 
+/** A decision with a long text and many sources (their number has no bound) does not stop at the app's 64 KB. */
+const BODY_MAX = 1024 * 1024;
+
 export interface DecisionRouteDeps {
   /**
    * The signed-in user, or null for a person who may not use the register (temporary staff, a non-member).
@@ -57,12 +60,12 @@ const sourceSchema = z.strictObject({
 const inputShape = {
   title: z.string().max(DECISION_LIMITS.title).refine((s) => !CONTROL_LINE.test(s), { message: '1行で、使えない文字を入れないでください。' }),
   body: z.string().max(DECISION_LIMITS.body).refine((s) => !CONTROL_BODY.test(s), { message: '使えない文字が入っています。' }),
-  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1).max(DECISION_LIMITS.departments),
+  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1),
   decidedOn: z.string().regex(DECISION_DATE),
   venue: z.enum(DECISION_VENUES),
   venueOther: z.string().max(DECISION_LIMITS.venueOther).refine((s) => !CONTROL_LINE.test(s), { message: '使えない文字が入っています。' }),
-  sources: z.array(sourceSchema).max(DECISION_LIMITS.sources),
-  taskIds: z.array(z.string().max(DECISION_LIMITS.taskId).transform(decisionTaskId).refine((id) => DECISION_TASK_ID.test(id))).max(DECISION_LIMITS.taskIds),
+  sources: z.array(sourceSchema),
+  taskIds: z.array(z.string().max(DECISION_LIMITS.taskId).transform(decisionTaskId).refine((id) => DECISION_TASK_ID.test(id))),
 };
 type RawInput = z.infer<z.ZodObject<typeof inputShape>>;
 const createBody = z.strictObject({
@@ -74,7 +77,7 @@ const createBody = z.strictObject({
     .refine((t) => !t.startsWith(MINUTES_TOKEN_PREFIX), { message: '使えない記録の番号です。' }),
 });
 const updateBody = z.strictObject({ ...inputShape, expectedVersion: z.number().int().min(1) });
-const changeBody = z.strictObject({ ...inputShape, expectedVersion: z.number().int().min(1), changeNote: z.string().max(DECISION_LIMITS.note) });
+const changeBody = z.strictObject({ ...inputShape, expectedVersion: z.number().int().min(1), changeNote: z.string().max(DECISION_LIMITS.note).default('') });
 const revokeBody = z.strictObject({ expectedVersion: z.number().int().min(1), note: z.string().max(DECISION_LIMITS.note) });
 const restoreBody = z.strictObject({ expectedVersion: z.number().int().min(1) });
 const listQuery = z.strictObject({
@@ -205,7 +208,7 @@ export function registerDecisionRoutes(app: FastifyInstance, store: DecisionsSto
     return { items: page.rows.map(listItem), total: page.total, page: q.page, pageSize: q.pageSize };
   });
 
-  app.post('/api/decisions', async (request, reply) => {
+  app.post('/api/decisions', { bodyLimit: BODY_MAX }, async (request, reply) => {
     const user = member(request);
     const body = deps.parse(createBody, request.body);
     const { clientToken, ...rest } = body;
@@ -221,7 +224,7 @@ export function registerDecisionRoutes(app: FastifyInstance, store: DecisionsSto
     return detail(row, user);
   });
 
-  app.put('/api/decisions/:decisionId', async (request): Promise<DecisionDetailResponse> => {
+  app.put('/api/decisions/:decisionId', { bodyLimit: BODY_MAX }, async (request): Promise<DecisionDetailResponse> => {
     const user = member(request);
     const { decisionId } = deps.parse(decisionParams, request.params);
     const body = deps.parse(updateBody, request.body);
@@ -231,14 +234,12 @@ export function registerDecisionRoutes(app: FastifyInstance, store: DecisionsSto
   });
 
   // A change: a new decision that replaces an active one. Answers the new decision (its chain shows the old one).
-  app.post('/api/decisions/:decisionId/change', async (request, reply) => {
+  app.post('/api/decisions/:decisionId/change', { bodyLimit: BODY_MAX }, async (request, reply) => {
     const user = member(request);
     const { decisionId } = deps.parse(decisionParams, request.params);
     const body = deps.parse(changeBody, request.body);
     const { expectedVersion, changeNote, ...rest } = body;
-    const note = changeNote.trim();
-    if (!note) throw new DomainError('validation', '何を変えたかを一言書いてください。', { field: 'changeNote' });
-    const result = store.supersede(decisionId, expectedVersion, normalizeDecisionInput(rest), note, user.id, deps.clock());
+    const result = store.supersede(decisionId, expectedVersion, normalizeDecisionInput(rest), changeNote.trim(), user.id, deps.clock());
     if (result === null) throw notFound();
     if (typeof result === 'string') throw new DomainError('conflict', REFUSED[result]);
     return reply.code(201).send(detail(result.row, user));

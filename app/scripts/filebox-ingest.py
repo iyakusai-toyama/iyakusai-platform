@@ -6,7 +6,7 @@ with one key of books-filebox-ingest.json. Standard library only (the server has
 
   python3 filebox-ingest.py --base http://<app>:5178 --key-id bot --key-file <key file> list --state open
   python3 filebox-ingest.py ... put <file> --ref drive:sha256:<hex> [--thumb <small jpeg>] [--fields '<json>']
-  python3 filebox-ingest.py ... candidates <fb_id> [--q <words>]
+  python3 filebox-ingest.py ... candidates <fb_id> [--q <words>] [--limit <n>]
   python3 filebox-ingest.py ... attach <fb_id> --version <n> (--journal <jn_id> | --tx <tx_id>)
   python3 filebox-ingest.py ... batch <manifest.jsonl>      # one JSON a line: {"file", "ref", "thumb"?, "fields"?, "attach"?}
 
@@ -102,6 +102,7 @@ def main(argv=None):
     s = sub.add_parser('candidates')
     s.add_argument('id')
     s.add_argument('--q')
+    s.add_argument('--limit', type=int, help='既定は 20 件。全部の件数は答えの total')
     s = sub.add_parser('attach')
     s.add_argument('id')
     s.add_argument('--version', type=int, required=True)
@@ -118,7 +119,7 @@ def main(argv=None):
     elif a.command == 'put':
         status, out = intake.put(a.file, a.ref, a.thumb, json.loads(a.fields) if a.fields else None, a.name)
     elif a.command == 'candidates':
-        status, out = intake.call('candidates', {'id': a.id, **({'q': a.q} if a.q else {})})
+        status, out = intake.call('candidates', {'id': a.id, **({'q': a.q} if a.q else {}), **({'limit': a.limit} if a.limit else {})})
     elif a.command == 'attach':
         target = {'kind': 'journal', 'id': a.journal} if a.journal else {'kind': 'tx', 'id': a.tx}
         status, out = intake.call('attach', {'id': a.id, 'expectedVersion': a.version, 'target': target})

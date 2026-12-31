@@ -72,7 +72,7 @@ export function CountDifference({ screen, count, onBooked }: { screen: CashScree
           ))}
         </select>
       </label>
-      {needsCheck && <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} required invalid={error?.field === 'witnessId'} testId="cash-count-settle-witness" />}
+      {needsCheck && <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} invalid={error?.field === 'witnessId'} testId="cash-count-settle-witness" />}
       {error && (
         <p className="field-error" role="alert">
           {error.message}

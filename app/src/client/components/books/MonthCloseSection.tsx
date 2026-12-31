@@ -4,13 +4,13 @@ import { MonthCloseBlock } from './MonthCloseBlock';
 import { BooksPageHeader } from './ui/BooksPageHeader';
 
 const REPORT_HELP = [
-  '締めた月の「役員会に出す 1 枚」が開きます。月を選ぶと、その月の 1 枚に変わります。そのまま印刷できます。',
-  'その下に、次に締める月の進み具合（締めるまでに残っている項目）があります。締めと解除は会計課が「月次締め」でします。',
+  '締めた月の「役員会に出す 1 枚」が開きます。月を選ぶと、その月の 1 枚に変わります。そのまま印刷できます。まだ締めていない月は、「締める前の途中の数字」として出ます。',
+  'その下に、次に締める月の進み具合（残っている項目）があります。締めと解除は会計課が「月次締め」でします。',
 ];
 
 const HELP = [
-  'まだ締めていない最初の月から、選んだ月までをまとめて締めます。「残りあり」の項目をすべて片付けると締められます。',
-  '締めた月は「役員会に出す 1 枚」をそのまま印刷できます。最後に締めた分だけ、理由を書いて解除できます。',
+  'まだ締めていない最初の月から、選んだ月までをまとめて締めます。「残りあり」の項目があっても締められます。何が残っていたかは、締めの記録に残ります。',
+  '「役員会に出す 1 枚」をそのまま印刷できます。まだ締めていない月は、「締める前の途中の数字」として出ます。解除できるのは、最後に締めた分だけです。',
 ];
 
 /**
@@ -34,7 +34,7 @@ export function MonthCloseSection({
   return (
     <div className="pay-view" data-testid={readOnly ? 'books-month-report-page' : 'books-month-close-page'}>
       {readOnly ? (
-        <BooksPageHeader title="月次の報告" purpose="締めた月の役員会に出す 1 枚と、次の締めの進み具合を見ます" help={REPORT_HELP} />
+        <BooksPageHeader title="月次の報告" purpose="役員会に出す月ごとの 1 枚と、次の締めの進み具合を見ます" help={REPORT_HELP} />
       ) : (
         <BooksPageHeader title="月次締め" purpose="毎月の残高と未処理を確認して月を締め、役員会資料を出します" help={HELP} />
       )}

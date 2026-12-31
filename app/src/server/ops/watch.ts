@@ -4,7 +4,7 @@ import path from 'node:path';
 import tls, { type DetailedPeerCertificate } from 'node:tls';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { EXTERNAL_DEADLINE_LIMITS, type ExternalDeadline, type WatchItem, type WatchResponse } from '../../shared/watch.js';
+import { type ExternalDeadline, type WatchItem, type WatchResponse } from '../../shared/watch.js';
 import { DomainError, type User } from '../domain/types.js';
 import {
   aiCondition,
@@ -181,8 +181,8 @@ export class WatchService {
     return view && settings ? { ...view, screen: settings.status() } : view;
   }
 
-  /** The screen. `canEdit`: a master administrator; `nameOf`: a user's display name. */
-  async view(canEdit: boolean, nameOf: (userId: string) => string): Promise<WatchResponse> {
+  /** The screen. `nameOf`: a user's display name. */
+  async view(nameOf: (userId: string) => string): Promise<WatchResponse> {
     const state = this.state.current();
     const c = await this.checks(state);
     const d = this.deadlines?.current() ?? null;
@@ -200,7 +200,6 @@ export class WatchService {
         updatedAt: d?.updatedAt ?? null,
         updatedByName: d?.updatedBy ? nameOf(d.updatedBy) : null,
         unreadable: d?.unreadable ?? null,
-        canEdit: canEdit && this.deadlines !== null,
       },
       features: this.featuresView(),
       notices: {
@@ -303,28 +302,25 @@ export const probeTls: TlsProbe = (url, timeoutMs) =>
 export interface WatchRouteDeps {
   /** An access administrator who may see the page (not temporary staff), or null. */
   viewer: (request: FastifyRequest) => User | null;
-  /** A master administrator: may change the outside deadlines. */
-  canEdit: (user: User, request: FastifyRequest) => boolean;
   nameOf: (userId: string) => string;
   clock: () => string;
   parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
 }
 
 const saveBody = z.strictObject({
-  items: z
-    .array(
-      z.strictObject({
-        id: z.string().max(20).nullable(),
-        name: z.string().max(EXTERNAL_DEADLINE_LIMITS.name * 2),
-        date: z.string().max(10),
-        note: z.string().max(EXTERNAL_DEADLINE_LIMITS.note * 2),
-      }),
-    )
-    .max(EXTERNAL_DEADLINE_LIMITS.items),
+  items: z.array(
+    z.strictObject({
+      id: z.string().max(20).nullable(),
+      // How long a name and a note may be is deadlinesProblem's to tell.
+      name: z.string(),
+      date: z.string().max(10),
+      note: z.string(),
+    }),
+  ),
   expectedVersion: z.number().int().min(0),
 });
 
-/** GET /api/system/watch (access administrators, others 404) and PUT /api/system/deadlines (master administrators). */
+/** GET /api/system/watch and PUT /api/system/deadlines (access administrators, others 404). */
 export function registerWatchRoutes(app: FastifyInstance, watch: WatchService | null, deps: WatchRouteDeps): void {
   if (!watch) return;
   const viewer = (request: FastifyRequest): User => {
@@ -334,13 +330,13 @@ export function registerWatchRoutes(app: FastifyInstance, watch: WatchService | 
   };
 
   app.get('/api/system/watch', async (request): Promise<WatchResponse> => {
-    const user = viewer(request);
-    return watch.view(deps.canEdit(user, request), deps.nameOf);
+    viewer(request);
+    return watch.view(deps.nameOf);
   });
 
-  app.put('/api/system/deadlines', async (request): Promise<WatchResponse> => {
+  // The whole list goes at once: far above the app's 64 KB, so that a long list with long notes is not refused for its size.
+  app.put('/api/system/deadlines', { bodyLimit: 2 * 1024 * 1024 }, async (request): Promise<WatchResponse> => {
     const user = viewer(request);
-    if (!deps.canEdit(user, request)) throw new DomainError('forbidden', '外の期限を変更できるのはマスター管理者だけです。');
     const store = watch.deadlines;
     if (!store) throw new DomainError('not_found', 'このサーバーには外の期限の保存先がありません。');
     const body = deps.parse(saveBody, request.body);
@@ -359,6 +355,6 @@ export function registerWatchRoutes(app: FastifyInstance, watch: WatchService | 
       if (err instanceof DeadlinesConflict) throw conflict();
       throw err;
     }
-    return watch.view(true, deps.nameOf);
+    return watch.view(deps.nameOf);
   });
 }

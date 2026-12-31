@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, fiscalRange, PREAPPROVAL_ABOVE_YEN, validateClaim, validateNote, yen, type AccountView, type ClaimsOverview, type ClaimView } from '../../../shared/books.js';
+import { ACCOUNT_ID, BOOKS_LIMITS, CLAIM_ID, fiscalRange, overAtOnce, PREAPPROVAL_ABOVE_YEN, validateClaim, validateNote, yen, type AccountView, type ClaimsOverview, type ClaimView } from '../../../shared/books.js';
 import { DomainError, notFound, type User } from '../../domain/types.js';
 import { historyDetail, type BooksRouteContext } from '../context.js';
 import { bookMode } from '../ledger/mode.js';
@@ -9,7 +9,7 @@ import { CLAIMS_REFUND_FEATURE, type ClaimsRefundExtra, type ClaimsRulesExtra } 
 import { refundCipherOf, refundSummaries, requireNotRefundProxy } from './refund-routes.js';
 import { claimRules, registerClaimRulesRoutes, transferMoneyAccountId } from './rules.js';
 import { BooksRefused, journalNumber, type AccountRow, type HistoryRow } from '../store.js';
-import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimRow } from './store.js';
+import { ClaimImported, ClaimNotMoved, claimNumber, claimsStore, type ClaimChange, type ClaimRow } from './store.js';
 import { tellClaimants } from './notice.js';
 import { registerClaimsOnBehalfRoutes, withdrawClaim } from './on-behalf.js';
 import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js';
@@ -27,9 +27,10 @@ import { claimAccrualJournal, claimPaymentJournal, claimViews } from './views.js
 const NOT_OWN_APPROVAL = 'ご自身の申請は承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
 export const NOT_OWN_PAYMENT = 'ご自身の申請は返金済みにできません。ほかの「会計の確定」の権限がある人に頼んでください。';
 // A claim recorded for its member (代わりに登録, 2026-12-19, the chair's decision (a)): whoever recorded it does not
-// approve it; another member with 会計の確定 checks it. Its member follows it but does not change it (会計課 does).
+// approve it; another member with 会計の確定 checks it. Until then its member and 会計課 both may change and withdraw it
+// (2026-12-31; it could only be withdrawn and recorded again), and the history says who changed what.
 const NOT_RECORDER_APPROVAL = 'この立替はあなたが代わりに登録したため、承認できません。ほかの「会計の確定」の権限がある人に確認を頼んでください。';
-const RECORDED_NOT_YOURS = 'この立替は会計課が代わりに登録しました。内容を直すときや取り下げるときは、会計課に連絡してください。';
+const RECORDED_NOT_YOURS = '代わりに登録した立替を編集・取り下げできるのは、立て替えた本人と「会計の確定」の権限がある人です。';
 const NOT_MOVED = 'この申請はまだ単式の帳簿に移していないため、返金と取り消しはできません。会計課に連絡してください。';
 const IMPORTED = 'この申請は帳簿の仕訳から記録した過去分のため、ここでは取り消せません。帳簿の仕訳を修正し、会計課に連絡してください。';
 const REASON_NEEDED = '取り消しの理由を書いてください（帳簿の記録に残ります）。';
@@ -38,7 +39,15 @@ const token = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
 const claimParams = z.strictObject({ claimId: z.string().regex(CLAIM_ID) });
 const yearQuery = z.strictObject({ fiscalYear: z.coerce.number().int().min(BOOKS_LIMITS.fiscalYearMin).max(BOOKS_LIMITS.fiscalYearMax).optional() });
-const note = z.string().max(BOOKS_LIMITS.note * 2).optional();
+/** Its length is checked by validateNote, which says how long it may be. */
+const note = z.string().optional();
+
+/** 「金額：1,000円 → 1,200円、払った先：A店 → B店」 of a change (claimChanges); the amount alone for one kept before 2026-12-31. */
+function changesText(detail: HistoryRow['detail'], amountYen: number): string {
+  const changes = (Array.isArray(detail?.changes) ? detail.changes : []) as Partial<ClaimChange>[];
+  const words = changes.map((c) => `${c.label ?? ''}：${c.from || '（空）'} → ${c.to || '（空）'}`);
+  return words.length > 0 ? words.join('、') : yen(amountYen);
+}
 
 /** The words of a claim's history entries (null: not a claim's action). */
 export function claimHistoryText(h: HistoryRow): string | null {
@@ -55,9 +64,9 @@ export function claimHistoryText(h: HistoryRow): string | null {
     case 'claim_spot_approved':
       return 'その場で返金した立替を承認しました';
     case 'claim_updated':
-      return `申請を変更しました（${yen(n('amountYen'))}）`;
+      return `申請を変更しました（${changesText(h.detail, n('amountYen'))}）`;
     case 'claim_resubmitted':
-      return `修正して再提出しました（${yen(n('amountYen'))}）`;
+      return `修正して再提出しました（${changesText(h.detail, n('amountYen'))}）`;
     case 'claim_withdrawn':
       return '取り下げました';
     case 'claim_rejected':
@@ -78,21 +87,22 @@ export function claimHistoryText(h: HistoryRow): string | null {
 }
 
 /**
- * Who adds or takes off a claim's receipt: its member while the claim can still change, or 会計の確定. Someone who
- * cannot see the claim gets 404; a member who sees it but may not change it, 403.
+ * Who adds or takes off a claim's receipt: 会計の確定, and its member (recorded for them or not). The member may still
+ * add one after the claim was approved or paid back (2026-12-31: a receipt found or asked for later had to be handed to
+ * 会計課), which 会計課 sees marked on the claim (views.ts); from then on only 会計課 takes one off, as the approval rests
+ * on them. It changes no entry of the books, so a closed month does not stop it. Someone who cannot see the claim gets 404.
  */
-export function checkClaimReceiptWrite(ctx: BooksRouteContext, user: User, claimId: string): void {
-  const claims = claimsStore(ctx.store);
-  const row = claims.claim(claimId);
+export function checkClaimReceiptWrite(ctx: BooksRouteContext, user: User, claimId: string, what: 'add' | 'remove'): void {
+  const row = claimsStore(ctx.store).claim(claimId);
   if (!row) throw notFound();
-  // A claim recorded for its member: its receipts are 会計課's to add and take off, not its member's (even one of 会計課).
-  const recorded = claims.recorderOf(claimId) !== null;
-  if (recorded && row.claimant_id === user.id) throw new DomainError('forbidden', '会計課が代わりに登録した立替の領収書は、会計課のほかの人が付け外しします。');
-  const own = row.claimant_id === user.id && (row.state === 'submitted' || row.state === 'rejected') && !recorded;
-  if (!own && !ctx.can(user, 'accounting.confirm')) {
-    if (row.claimant_id !== user.id && !ctx.can(user, 'accounting.view')) throw notFound();
-    throw new DomainError('forbidden', '確認が済んだ申請の領収書は、会計課だけが付け外しできます。');
+  if (ctx.can(user, 'accounting.confirm')) return;
+  if (row.claimant_id !== user.id) {
+    if (!ctx.can(user, 'accounting.view')) throw notFound();
+    throw new DomainError('forbidden', 'この申請の領収書を追加・削除できるのは、申請した本人と「会計の確定」の権限がある人です。');
   }
+  if (row.state === 'submitted' || row.state === 'rejected') return;
+  if (row.state === 'withdrawn') throw new DomainError('forbidden', '取り下げた申請の領収書は変えられません。');
+  if (what === 'remove') throw new DomainError('forbidden', '承認された申請の領収書を削除できるのは会計課だけです（追加はできます）。');
 }
 
 /** Who opens a claim's receipt: its member, or 会計を見る. */
@@ -220,13 +230,20 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     return reply.code(201).send({ claim: claimOf(row, user.id) });
   });
 
+  /** Who changes or takes back a claim not approved yet: its member, and 会計の確定 when it was recorded for them. */
+  const requireChanger = (user: User, row: ClaimRow): void => {
+    if (row.claimant_id === user.id) return;
+    const recorded = claims.recorderOf(row.id) !== null;
+    if (recorded && ctx.can(user, 'accounting.confirm')) return;
+    if (!recorded || !ctx.can(user, 'accounting.view')) throw notFound();
+    throw new DomainError('forbidden', RECORDED_NOT_YOURS);
+  };
+
   app.put('/api/books/claims/:claimId', async (request) => {
     const user = ctx.member(request);
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version, claim: z.unknown() }), request.body);
-    const before = claimRow(claimId);
-    if (before.claimant_id !== user.id) throw notFound();
-    if (claims.recorderOf(claimId)) throw new DomainError('forbidden', RECORDED_NOT_YOURS);
+    requireChanger(user, claimRow(claimId));
     const input = claimInput(body.claim);
     const row = ctx.checked(() => claims.updateClaim(claimId, body.expectedVersion, input, ctx.yearOf(input.spentOn), user.id, deps.clock()));
     if (!row) throw notFound();
@@ -238,15 +255,7 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
     const user = ctx.member(request);
     const { claimId } = deps.parse(claimParams, request.params);
     const body = deps.parse(z.strictObject({ expectedVersion: version }), request.body);
-    const before = claimRow(claimId);
-    if (claims.recorderOf(claimId)) {
-      // Recorded for its member: 会計の確定 takes it back (not its member, who did not file it).
-      if (before.claimant_id === user.id) throw new DomainError('forbidden', RECORDED_NOT_YOURS);
-      if (!ctx.can(user, 'accounting.confirm')) {
-        if (!ctx.can(user, 'accounting.view')) throw notFound();
-        throw new DomainError('forbidden', '代わりに登録した立替を取り下げられるのは「会計の確定」の権限がある人です。');
-      }
-    } else if (before.claimant_id !== user.id) throw notFound();
+    requireChanger(user, claimRow(claimId));
     // The files of 証憑 on it go back to the box (未処理), to be attached again or recorded again.
     const row = ctx.checked(() => withdrawClaim(store, claimId, body.expectedVersion, user.id, deps.clock()));
     if (!row) throw notFound();
@@ -312,10 +321,11 @@ export function registerClaimsRoutes(app: FastifyInstance, ctx: BooksRouteContex
       z.strictObject({
         paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         moneyAccountId: z.string().regex(ACCOUNT_ID),
-        claims: z.array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version })).min(1).max(BOOKS_LIMITS.settleMax),
+        claims: z.array(z.strictObject({ id: z.string().regex(CLAIM_ID), expectedVersion: version })).min(1),
       }),
       request.body,
     );
+    if (body.claims.length > BOOKS_LIMITS.settleMax) throw new DomainError('validation', overAtOnce('返金済みにできる', BOOKS_LIMITS.settleMax, body.claims.length));
     if (new Set(body.claims.map((c) => c.id)).size !== body.claims.length) throw new DomainError('validation', '同じ申請が 2 回選ばれています。');
     const own = ownedBySelf(user.id, body.claims.map((c) => claims.claim(c.id)), (c) => c?.claimant_id);
     if (own.length > 0) throw new DomainError('forbidden', `${own.map((c) => claimNumber(c!.fiscal_year, c!.seq)).join('・')} はご自身の申請です。${NOT_OWN_PAYMENT}`);

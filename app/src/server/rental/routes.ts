@@ -27,6 +27,11 @@ import { withTagManager } from '../tag-manager/routes.js';
 // path written on QR labels and FeliCa cards. /api/rental/overview (the screen's information tab) exists
 // only here, not on the Python server.
 
+/** A request of text only: the longest reason (MAX_REASON, three bytes a character) with room to spare. */
+const TEXT_BODY_MAX = 256 * 1024;
+/** The metadata of a registration: the longest note (MAX_NOTE) with the rest of it. */
+const METADATA_MAX = 64 * 1024;
+
 export interface RentalRuntime {
   store: RentalStore;
   /** Origin written on labels and cards (e.g. https://rental.iyakusai.com); null accepts any https origin. */
@@ -105,7 +110,7 @@ function multipartError(err: unknown): never {
   if (err instanceof RentalError) throw err;
   const code = (err as { code?: unknown } | null)?.code;
   if (code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_FILES_LIMIT' || code === 'FST_PARTS_LIMIT' || code === 'FST_FIELDS_LIMIT') {
-    throw new RentalError(413, '写真は最大 5 枚、各 2 MB 以下です。');
+    throw new RentalError(413, `写真は最大 ${MAX_PHOTOS} 枚、各 2 MB 以下です。`);
   }
   if (code === 'FST_INVALID_MULTIPART_CONTENT_TYPE') throw new RentalError(415, 'multipart/form-data 形式で送信してください。');
   throw new RentalError(400, '送信データの区切りが正しくありません。');
@@ -212,7 +217,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     access(request, READ);
     return [200, itemEditor!.snapshot(request.params.code)];
   }));
-  app.patch<{ Params: { code: string } }>(`${PREFIX}/items/:code/metadata`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+  app.patch<{ Params: { code: string } }>(`${PREFIX}/items/:code/metadata`, { bodyLimit: TEXT_BODY_MAX }, async (request, reply) => respond(reply, () => {
     const { actor } = access(request, READ);
     return [200, itemEditor!.update(request.params.code, jsonObject(request.body), actor)];
   }));
@@ -220,7 +225,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     access(request, READ);
     return [200, corrections!.snapshot(request.params.code)];
   }));
-  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/corrections`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/corrections`, { bodyLimit: TEXT_BODY_MAX }, async (request, reply) => respond(reply, () => {
     const { actor } = access(request, READ);
     return [200, corrections!.apply(request.params.code, jsonObject(request.body), actor)];
   }));
@@ -231,11 +236,11 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     access(request, ['rental.issue']);
     return [200, itemRemoval!.list()];
   }));
-  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/removal`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/removal`, { bodyLimit: TEXT_BODY_MAX }, async (request, reply) => respond(reply, () => {
     const { actor } = access(request, ['rental.issue']);
     return [200, itemRemoval!.remove(request.params.code, jsonObject(request.body), actor)];
   }));
-  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/restore`, { bodyLimit: 8192 }, async (request, reply) => respond(reply, () => {
+  app.post<{ Params: { code: string } }>(`${PREFIX}/items/:code/restore`, { bodyLimit: TEXT_BODY_MAX }, async (request, reply) => respond(reply, () => {
     const { actor } = access(request, ['rental.issue']);
     return [200, itemRemoval!.restore(request.params.code, jsonObject(request.body), actor)];
   }));
@@ -262,7 +267,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     respond(reply, () => [200, access(request, READ).store.issuance(request.params.code)]),
   );
 
-  app.post(`${PREFIX}/borrowers`, async (request, reply) =>
+  app.post(`${PREFIX}/borrowers`, { bodyLimit: TEXT_BODY_MAX }, async (request, reply) =>
     respond(reply, () => {
       const { store } = access(request, READ);
       const result = store.createBorrower(jsonObject(request.body).name);
@@ -340,9 +345,9 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
     return [200, { userId: target.id, permissions: rentalAccess!.permissions(target.id) }];
   }));
 
-  // Loans and returns: one metadata part and up to five photos, streamed with per-part limits.
+  // Loans and returns: one metadata part and up to MAX_PHOTOS photos, streamed with per-part limits.
   await app.register(async (scope) => {
-    await scope.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: MAX_PHOTOS + 1, fields: 2, fieldSize: 16 * 1024, parts: MAX_PHOTOS + 3 } });
+    await scope.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: MAX_PHOTOS + 1, fields: 2, fieldSize: METADATA_MAX, parts: MAX_PHOTOS + 3 } });
     scope.post(`${PREFIX}/operations`, { bodyLimit: MAX_PHOTO_BYTES * MAX_PHOTOS + 128 * 1024 }, async (request, reply) =>
       respond(reply, async () => {
         const { store, actor } = access(request, ['rental.loan']);
@@ -359,7 +364,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
               if (part.type === 'file') raw = await part.toBuffer();
               else if (part.valueTruncated) throw new RentalError(400, 'metadata を 1 個送信してください。');
               else raw = Buffer.from(String(part.value), 'utf8');
-              if (raw.length > 16 * 1024) throw new RentalError(400, 'metadata を 1 個送信してください。');
+              if (raw.length > METADATA_MAX) throw new RentalError(400, 'metadata を 1 個送信してください。');
               try {
                 metadata = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
               } catch {
@@ -367,7 +372,7 @@ export async function registerRentalRoutes(app: FastifyInstance, ctx: RentalRout
               }
             } else if (part.fieldname === 'photos' && part.type === 'file') {
               photos.push(await part.toBuffer());
-              if (photos.length > MAX_PHOTOS) throw new RentalError(413, '写真は最大 5 枚、各 2 MB 以下です。');
+              if (photos.length > MAX_PHOTOS) throw new RentalError(413, `写真は最大 ${MAX_PHOTOS} 枚、各 2 MB 以下です。`);
             } else {
               throw new RentalError(400, '送信フィールドを確認してください。');
             }

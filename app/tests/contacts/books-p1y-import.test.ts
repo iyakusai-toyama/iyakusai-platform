@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BOOKS_LIMITS } from '../../src/shared/books.js';
 import type { YayoiImportChoices, YayoiImportDecision, YayoiLedgerImportPreview } from '../../src/shared/books-yayoi.js';
 import { DomainError } from '../../src/server/domain/types.js';
 import { StateStore } from '../../src/server/domain/store.js';
@@ -580,7 +581,7 @@ describe('refusals and the book’s rules', () => {
     const rows: YRow[] = [
       { no: '40', date: '2025-12-20', debit: '会議費', credit: '現金', yen: 100, memo: '合成の起点より前' },
       { no: '41', date: '2026-04-01', debit: '合成廃止費', credit: '現金', yen: 200, memo: '合成の使わない科目' },
-      { no: '42', date: '2026-04-02', debit: '会議費', credit: '現金', yen: 300, memo: '合成の長い相手先', partner: 'ア'.repeat(61) },
+      { no: '42', date: '2026-04-02', debit: '会議費', credit: '現金', yen: 300, memo: '合成の長い相手先', partner: 'ア'.repeat(BOOKS_LIMITS.counterparty + 1) },
       { no: '43', date: '2026-04-03', debit: '会議費', credit: '現金', yen: 400, memo: '合成の締め' },
     ];
     const p = preview(yfile(rows));

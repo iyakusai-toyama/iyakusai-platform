@@ -6,11 +6,11 @@ import { uploadLineImage, type PickedImage } from './LineImagePicker';
 
 // Images and files for an official LINE message (2026-11-10), shaped like the mail form's attachments. Images go
 // to LINE as images (up to four: LINE takes the text and four images in one request). LINE cannot carry a file,
-// so a PDF or an Office file goes as a link at the end of the text; the sender chooses how long the links open.
+// so a document goes as a link at the end of the text; the sender chooses how long the links open.
 
 export type PickedFile = LineFileView;
 
-const FILE_ACCEPT = '.pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt,application/pdf';
+const FILE_ACCEPT = '.pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt,.txt,.csv,.zip,application/pdf';
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 /** The last day the links open when sent now (the server counts the same way: through the end of that day in Japan). */
@@ -59,7 +59,8 @@ export function LineAttachPicker({
 
   async function addImages(list: FileList | null) {
     // Copied first: clearing the input below empties the live FileList.
-    const picked = Array.from(list ?? []).slice(0, imagesMax - images.length);
+    const selected = Array.from(list ?? []);
+    const picked = selected.slice(0, Math.max(0, imagesMax - images.length));
     if (imageInput.current) imageInput.current.value = '';
     if (picked.length === 0) return;
     setBusy('image');
@@ -77,11 +78,12 @@ export function LineAttachPicker({
     } finally {
       setBusy(null);
     }
-    if (!failed && (list?.length ?? 0) > picked.length) setError(`画像は ${imagesMax} 枚までです。多い分は付けていません。`);
+    if (!failed && selected.length > picked.length) setError(`画像は ${imagesMax} 枚までです。${selected.length - picked.length} 枚を追加できませんでした。`);
   }
 
   async function addFiles(list: FileList | null) {
-    const picked = Array.from(list ?? []).slice(0, filesMax - files.length);
+    const selected = Array.from(list ?? []);
+    const picked = selected.slice(0, Math.max(0, filesMax - files.length));
     if (fileInput.current) fileInput.current.value = '';
     if (picked.length === 0) return;
     setBusy('file');
@@ -99,7 +101,7 @@ export function LineAttachPicker({
     } finally {
       setBusy(null);
     }
-    if (!failed && (list?.length ?? 0) > picked.length) setError(`ファイルは ${filesMax} 個までです。多い分は付けていません。`);
+    if (!failed && selected.length > picked.length) setError(`ファイルは ${filesMax} 個までです。${selected.length - picked.length} 個を追加できませんでした。`);
   }
 
   const off = disabled || busy !== null;
@@ -154,7 +156,7 @@ export function LineAttachPicker({
               <input ref={fileInput} type="file" accept={FILE_ACCEPT} multiple className="sr-only" onChange={(e) => void addFiles(e.target.files)} disabled={off} data-testid="line-file-input" />
             </label>
           )}
-          <p className="hint">PDF・Word・Excel・PowerPoint、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。本文の末尾にリンクとして付き、リンクを知っている人は誰でも開けます。</p>
+          <p className="hint">PDF・Word・Excel・PowerPoint・テキスト・CSV・zip、1 個 {Math.round(LINE_ATTACH_LIMITS.fileMaxBytes / 1024 / 1024)} MB まで。本文の末尾にリンクとして付き、リンクを知っている人は誰でも開けます。</p>
         </div>
       )}
       {error && (
@@ -176,6 +178,16 @@ export function LineAttachPicker({
         </div>
       )}
     </>
+  );
+}
+
+/** The exact text on a confirmation; images may go without one. */
+export function PreviewBody({ body, testId }: { body: string; testId: string }) {
+  if (!body) return <p className="hint" data-testid={testId}>本文なし（画像だけを送信します）</p>;
+  return (
+    <pre className="mail-text compose-preview-body" data-testid={testId}>
+      {body}
+    </pre>
   );
 }
 

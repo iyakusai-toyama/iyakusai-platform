@@ -36,6 +36,8 @@ interface RentalSummary {
 export type BotLoaded = { hidden: true } | { hidden: false; summary: AssistantSummary };
 
 const UNHANDLED_ROWS = 5;
+/** Items to check shown before もっと見る. */
+const REVIEW_ROWS = 20;
 
 /**
  * Home: what needs action now, across modules (../docs/ui-guidelines.md §3). A line of counts that
@@ -355,6 +357,7 @@ function Card({ id, title, action, children, testId, className = '' }: { id: str
 
 function RentalCard({ loader }: { loader: Loader<RentalSummary | null> }) {
   const s = loader.data;
+  const [allReview, setAllReview] = useState(false);
   return (
     <Card
       id="home-rental"
@@ -397,14 +400,18 @@ function RentalCard({ loader }: { loader: Loader<RentalSummary | null> }) {
             <>
               <h3>要確認の物品（整備・破損で返却）</h3>
               <ul className="rows">
-                {s.review.map((item) => (
+                {(allReview ? s.review : s.review.slice(0, REVIEW_ROWS)).map((item) => (
                   <li key={item.code}>
                     <span className="row-main">{item.name}</span>
                     <span className="row-sub">{item.code}</span>
                   </li>
                 ))}
               </ul>
-              {s.counts.review > s.review.length && <p className="hint">ほか {s.counts.review - s.review.length} 件</p>}
+              {!allReview && s.review.length > REVIEW_ROWS && (
+                <button type="button" className="secondary small" onClick={() => setAllReview(true)} data-testid="home-rental-review-more">
+                  もっと見る（あと {s.review.length - REVIEW_ROWS} 件）
+                </button>
+              )}
             </>
           )}
           <h3>返却待ちの団体</h3>

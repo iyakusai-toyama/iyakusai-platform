@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
+import { usePages } from '../../usePages';
 import { LoadStatus } from '../LoadStatus';
+import { MoreButton } from '../MoreButton';
+import { OverLimit } from '../OverLimit';
 import {
   VAULT_ACTION_LABELS,
   VAULT_LIMITS,
@@ -150,14 +153,16 @@ function SectionAdmin({ section, onChanged, onRemoved, onFail }: { section: Vaul
     <form className="account-form vault-form" onSubmit={save}>
       <label>
         グループの名前
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={VAULT_LIMITS.sectionName} required />
+        <input value={name} onChange={(e) => setName(e.target.value)} required />
       </label>
+      <OverLimit label="名前" value={name.trim()} max={VAULT_LIMITS.sectionName} />
       <label>
         説明（任意）
-        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={VAULT_LIMITS.sectionNote} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      <OverLimit label="説明" value={note.trim()} max={VAULT_LIMITS.sectionNote} />
       <div className="admin-actions">
-        <button type="submit" disabled={busy || name.trim() === '' || (name === section.name && note === section.note)}>
+        <button type="submit" disabled={busy || name.trim() === '' || name.trim().length > VAULT_LIMITS.sectionName || note.trim().length > VAULT_LIMITS.sectionNote || (name === section.name && note === section.note)}>
           名前・説明を保存
         </button>
       </div>
@@ -336,14 +341,20 @@ function Members({ section, onChanged, onFail }: { section: VaultSectionSummary;
 }
 
 function Events({ section }: { section: VaultSectionSummary }) {
-  const load = useCallback((signal: AbortSignal) => vaultApi<VaultEventsResponse>('GET', `/api/vault/sections/${section.id}/events?limit=100`, undefined, signal), [section.id]);
-  const events = useLoader(load);
+  const url = `/api/vault/sections/${section.id}/events?limit=100`;
+  const load = useCallback((signal: AbortSignal) => vaultApi<VaultEventsResponse>('GET', url, undefined, signal), [url]);
+  const loader = useLoader(load);
+  const paged = usePages(loader.data, (read) => {
+    const next = read.at(-1)!.next;
+    return next === null ? null : () => vaultApi<VaultEventsResponse>('GET', `${url}&before=${next}`);
+  });
+  const events = paged.pages.flatMap((p) => p.events);
   return (
     <div className="vault-events" data-testid="vault-events-panel">
-      <h5>記録（新しい順・100 件まで）</h5>
-      <LoadStatus loader={events} what="記録" compact />
-      {events.data && events.data.events.length === 0 && <p className="hint">まだありません。</p>}
-      {events.data && events.data.events.length > 0 && (
+      <h5>記録（新しい順）</h5>
+      <LoadStatus loader={loader} what="記録" compact />
+      {loader.data && events.length === 0 && <p className="hint">まだありません。</p>}
+      {events.length > 0 && (
         <table className="vault-table">
           <thead>
             <tr>
@@ -355,7 +366,7 @@ function Events({ section }: { section: VaultSectionSummary }) {
             </tr>
           </thead>
           <tbody>
-            {events.data.events.map((e, i) => (
+            {events.map((e, i) => (
               <tr key={i}>
                 <td>{fmtDate(e.at)}</td>
                 <td>{e.actorName}</td>
@@ -367,6 +378,7 @@ function Events({ section }: { section: VaultSectionSummary }) {
           </tbody>
         </table>
       )}
+      <MoreButton of={paged} testId="vault-events-more" />
     </div>
   );
 }

@@ -123,6 +123,20 @@ describe('writing the supplies', () => {
     expect(stock.status).toBe(403);
   });
 
+  it('takes a thousand lines, notes and all, and says how long a longer note is', async () => {
+    const item = await firstLendItem();
+    const lines = Array.from({ length: 1000 }, (_, i) => ({ item_id: `S-${randomUUID().replaceAll('-', '')}`, qty: 1, expected_version: 1, attachments: [], note: 'あ'.repeat(100 + (i % 2)) }));
+    // Read to the end (not 413): the first line's item is not there.
+    const many = await call('/api/rental/supplies/lend', { method: 'POST', body: { id: randomUUID(), group: GROUP, lines } });
+    expect(many.status).not.toBe(413);
+    expect(many.json.error).not.toMatch(/件で指定/);
+    const note = (length: number) => call(`/api/rental/supplies/items/${item.id}/stock`, { method: 'POST', body: { delta: 1, expected_version: item.version, note: 'あ'.repeat(length) } });
+    const over = await note(1001);
+    expect(over.status).toBe(400);
+    expect(over.json.error).toBe('メモは1,000文字以内で入力してください（いま1,001文字）。');
+    expect((await note(1000)).status).toBe(200);
+  });
+
   it('answers a stale version with 409 and a message the screen can show', async () => {
     const item = await firstLendItem();
     const res = await call('/api/rental/supplies/lend', {
@@ -186,6 +200,18 @@ describe('writing the supplies', () => {
     expect(replay.json.id).toBe(id);
     const shortages = await call('/api/rental/supplies/shortages');
     expect(shortages.json.shortages.some((s: { owner_key: string }) => s.owner_key === 'IY-000123')).toBe(true);
+  });
+
+  it('pages the history with before, and answers whether there is more', async () => {
+    const created = await call('/api/rental/supplies/items', { method: 'POST', body: { name: `試験 ${randomUUID().slice(0, 6)}`, unit: '個', kind: 'lend', initial_on_hand: 1 } });
+    const { id, version } = created.json;
+    expect((await call(`/api/rental/supplies/items/${id}/stock`, { method: 'POST', body: { delta: 1, expected_version: version } })).status).toBe(200);
+    const first = (await call(`/api/rental/supplies/movements?item_id=${id}&limit=1`)).json;
+    expect(first).toMatchObject({ more: true, movements: [{ delta_on_hand: 1 }] });
+    const next = (await call(`/api/rental/supplies/movements?item_id=${id}&limit=1&before=${first.movements[0].id}`)).json;
+    expect(next.more).toBe(false);
+    expect(next.movements).toHaveLength(1);
+    expect(next.movements[0].id).toBeLessThan(first.movements[0].id);
   });
 
   it('undoes a loan through the API and refuses the second undo', async () => {

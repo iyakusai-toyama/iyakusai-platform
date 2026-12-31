@@ -71,4 +71,3 @@ export interface PushNoticeResponse {
 }
 
 export const PUSH_LABEL_MAX = 60;
-export const PUSH_DEVICES_MAX = 10;

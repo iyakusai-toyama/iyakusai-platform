@@ -1,6 +1,6 @@
 import { useId, type MouseEvent } from 'react';
 import { yen } from '../../../../shared/books';
-import { BACKUP_COLUMNS, BACKUP_LIMITS, BACKUP_STATE_LABELS, type BackupPlan, type BackupRowState, type BackupRowView, type BackupTxView, type BackupWritten } from '../../../../shared/books-backup';
+import { BACKUP_COLUMNS, BACKUP_STATE_LABELS, type BackupPlan, type BackupRowState, type BackupRowView, type BackupTxView, type BackupWritten } from '../../../../shared/books-backup';
 import { fmtDate } from '../../../api';
 import { choose, CHOICE_LABELS, type Draft, type Missing } from './choices';
 
@@ -89,7 +89,7 @@ export function BackupRow({
       ))}
       {row.done && (
         <p className="hint">
-          {row.done.result === 'skipped' ? `取り込まない理由：${row.done.reason}` : row.done.result === 'same' ? '帳簿の取引と結び付けました：' : '帳簿に取り込みました：'}
+          {row.done.result === 'skipped' ? (row.done.reason ? `取り込まない理由：${row.done.reason}` : '取り込まないことにしました') : row.done.result === 'same' ? '帳簿の取引と結び付けました：' : '帳簿に取り込みました：'}
           {row.done.tx && (
             <a href="#/books/ledger" onClick={onTx(row.done.tx.id)}>
               {row.done.tx.number}
@@ -120,9 +120,9 @@ export function BackupRow({
           </label>
           {draft.choice === 'import' && row.witness !== 'none' && (
             <label className="books-inline-field">
-              <span>立ち会った人{row.witness === 'required' ? '（必須）' : '（任意）'}</span>
+              <span>立ち会った人（任意）</span>
               <select value={draft.witnessId} disabled={disabled} onChange={(e) => onDraft({ ...draft, witnessId: e.target.value })} data-testid={`backup-witness-${row.number}`} data-field="witnessId" {...error('witnessId')}>
-                <option value="">{row.witness === 'required' ? '選択してください' : 'なし'}</option>
+                <option value="">なし</option>
                 {plan.people.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -159,8 +159,8 @@ export function BackupRow({
           )}
           {draft.choice === 'skip' && (
             <label className="books-inline-field backup-reason">
-              <span>取り込まない理由（必須）</span>
-              <input type="text" value={draft.reason} maxLength={BACKUP_LIMITS.reason} disabled={disabled} onChange={(e) => onDraft({ ...draft, reason: e.target.value })} data-testid={`backup-reason-${row.number}`} data-field="reason" {...error('reason')} />
+              <span>取り込まない理由（任意）</span>
+              <input type="text" value={draft.reason} disabled={disabled} onChange={(e) => onDraft({ ...draft, reason: e.target.value })} data-testid={`backup-reason-${row.number}`} data-field="reason" {...error('reason')} />
             </label>
           )}
           {missing && (

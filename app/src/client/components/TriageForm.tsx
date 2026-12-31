@@ -76,11 +76,7 @@ export function TriageForm({
     const label = labelInput.normalize('NFKC').trim();
     if (!label) return;
     if (label.length > LIMITS.labelMaxLength) {
-      setError({ text: `ラベルは ${LIMITS.labelMaxLength} 文字以内で入力してください。`, retryable: false });
-      return;
-    }
-    if (!draft.labels.includes(label) && draft.labels.length >= LIMITS.labelsPerReceipt) {
-      setError({ text: `ラベルは ${LIMITS.labelsPerReceipt} 個までです。`, retryable: false });
+      setError({ text: `ラベルは ${LIMITS.labelMaxLength} 文字以内で入力してください（いま ${label.length} 文字）。`, retryable: false });
       return;
     }
     setError(null);

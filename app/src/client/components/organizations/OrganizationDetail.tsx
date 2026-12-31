@@ -539,7 +539,7 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
         </label>
         <label className="field-wide">
           団体名（必須）
-          <input value={draft.name} onChange={(e) => set('name', e.target.value)} maxLength={100} autoComplete="off" aria-invalid={fieldErrors.name ? true : undefined} />
+          <input value={draft.name} onChange={(e) => set('name', e.target.value)} autoComplete="off" aria-invalid={fieldErrors.name ? true : undefined} />
           {fieldError('name')}
         </label>
         <label>
@@ -554,7 +554,7 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
               ))}
             </select>
           ) : (
-            <input value={draft.status} onChange={(e) => set('status', e.target.value)} maxLength={20} />
+            <input value={draft.status} onChange={(e) => set('status', e.target.value)} aria-invalid={fieldErrors.status ? true : undefined} />
           )}
           {fieldError('status')}
         </label>
@@ -565,7 +565,8 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
         </label>
         <label>
           委員会側の部局
-          <input value={draft.department} onChange={(e) => set('department', e.target.value)} maxLength={40} />
+          <input value={draft.department} onChange={(e) => set('department', e.target.value)} aria-invalid={fieldErrors.department ? true : undefined} />
+          {fieldError('department')}
         </label>
         <label>
           委員会側の担当
@@ -586,15 +587,18 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
         </label>
         <label className="field-wide">
           次の対応
-          <input value={draft.nextAction} onChange={(e) => set('nextAction', e.target.value)} maxLength={200} />
+          <input value={draft.nextAction} onChange={(e) => set('nextAction', e.target.value)} aria-invalid={fieldErrors.nextAction ? true : undefined} />
+          {fieldError('nextAction')}
         </label>
         <label className="field-wide">
           協賛の内容（広告の大きさなど）
-          <textarea value={draft.content} onChange={(e) => set('content', e.target.value)} rows={2} maxLength={500} />
+          <textarea value={draft.content} onChange={(e) => set('content', e.target.value)} rows={2} aria-invalid={fieldErrors.content ? true : undefined} />
+          {fieldError('content')}
         </label>
         <label className="field-wide">
           メモ
-          <textarea value={draft.notes} onChange={(e) => set('notes', e.target.value)} rows={3} maxLength={2000} />
+          <textarea value={draft.notes} onChange={(e) => set('notes', e.target.value)} rows={3} aria-invalid={fieldErrors.notes ? true : undefined} />
+          {fieldError('notes')}
         </label>
       </div>
 
@@ -621,7 +625,6 @@ function OrganizationForm({ meta, initial, onSaved, onCancel }: { meta: OrgMeta;
                   setContactState(e.target.value.trim() ? 'searching' : 'idle');
                   if (!e.target.value.trim()) setContactHits([]);
                 }}
-                maxLength={100}
                 autoComplete="off"
               />
             </label>

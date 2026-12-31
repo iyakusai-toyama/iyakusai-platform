@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Actor, RentalPermission, RentalStore } from '../store.js';
-import { borrowerName, RentalError, utcNow } from '../validate.js';
+import { borrowerName, MAX_REASON, RentalError, utcNow } from '../validate.js';
 import { ensureSupplySchema } from './schema.js';
 import {
-  arrayOf, attachmentId, CHECK_PHASES, integer, line, MAX_ATTACHMENTS_PER_OWNER, MAX_LINES, MAX_QTY, note, obj, OWNER_KINDS, oneOf,
+  arrayOf, attachmentId, CHECK_PHASES, integer, line, MAX_ATTACHMENTS_PER_OWNER, MAX_LINES, MAX_MEMO, MAX_QTY, note, obj, OWNER_KINDS, oneOf,
   ownerKey, supplyId, SUPPLY_KINDS, uuid, type OwnerKind, type SupplyKind,
 } from './validate.js';
 
@@ -99,12 +99,12 @@ const fingerprintOf = (value: unknown) => createHash('sha256').update(JSON.strin
 /** Cards and items still out: the loan is 'loaned', or 'borrowed' in the older ledger. Both count as out. */
 const OUT_STATUSES = "('loaned','borrowed')";
 
-/** The attachments a line carries: null when the screen sent none, which is allowed only when the item has none. */
+/** The attachments a line carries: null when they were not checked (点検しないで記録), or the item has none. */
 function attachmentInputs(value: unknown): AttachmentInput[] | null {
   if (value === undefined || value === null) return null;
   return arrayOf(value, '付属品の点検', 0, MAX_ATTACHMENTS_PER_OWNER).map((v) => {
     const a = obj(v);
-    return { attachment: attachmentId(a.attachment_id), found: integer(a.found, '在った数', 0, MAX_QTY), memo: note(a.note, 'メモ', 200) };
+    return { attachment: attachmentId(a.attachment_id), found: integer(a.found, '在った数', 0, MAX_QTY), memo: note(a.note, 'メモ', MAX_MEMO) };
   });
 }
 
@@ -148,17 +148,21 @@ export class SupplyStore {
     };
   }
 
-  /** The history of counts, newest first. Used for the item's history and for undoing a mistake. */
-  movements(itemId: unknown, limit: number): object[] {
+  /**
+   * The history of counts, newest first. Used for the item's history and for undoing a mistake. One page of at most
+   * 200; `before` (the last id shown) reads the next one, and `more` says that there is one.
+   */
+  movements(itemId: unknown, limit: number, before: number | null = null): { movements: object[]; more: boolean } {
     const id = itemId === undefined || itemId === null || itemId === '' ? null : supplyId(itemId);
-    const rows = this.rental.all(
+    const page = Math.min(Math.max(limit, 1), 200);
+    const found = this.rental.all(
       `SELECT m.*, i.name AS item_name, i.unit AS unit,
          (SELECT COUNT(*) FROM supply_movements r WHERE r.reverses=m.id) AS reversed_count
        FROM supply_movements m JOIN supply_items i ON i.id=m.item_id
-       WHERE (? IS NULL OR m.item_id=?) ORDER BY m.id DESC LIMIT ?`,
-      id, id, Math.min(Math.max(limit, 1), 200),
+       WHERE (? IS NULL OR m.item_id=?) AND (? IS NULL OR m.id<?) ORDER BY m.id DESC LIMIT ?`,
+      id, id, before, before, page + 1,
     );
-    return rows.map((r) => {
+    const movements = found.slice(0, page).map((r) => {
       const reversed = Number(r.reversed_count) > 0;
       return {
         id: Number(r.id),
@@ -180,6 +184,7 @@ export class SupplyStore {
         reversible: String(r.kind) !== 'reverse' && !reversed,
       };
     });
+    return { movements, more: found.length > page };
   }
 
   /** The 団体 page: the card loans and the counted supplies this group has now, and the checks of each. */
@@ -304,7 +309,7 @@ export class SupplyStore {
     const unit = line(body.unit, '単位', 10);
     const kind = oneOf(body.kind, SUPPLY_KINDS, '物品の種類');
     const low = body.low_threshold === undefined ? 0 : integer(body.low_threshold, '在庫のしきい値', 0, MAX_QTY);
-    const memo = note(body.note, 'メモ', 200);
+    const memo = note(body.note, 'メモ', MAX_MEMO);
     const initial = body.initial_on_hand === undefined ? 0 : integer(body.initial_on_hand, '登録時の在庫数', 0, MAX_QTY);
     return this.rental.transaction(() => {
       if (this.rental.get('SELECT id FROM supply_items WHERE name=? AND archived_at IS NULL', name)) {
@@ -319,8 +324,9 @@ export class SupplyStore {
   }
 
   /**
-   * Name, unit, threshold, note, and removal: `archived: true` removes the item (only when nothing is left in stock
-   * or lent out) and keeps its records, and `archived: false` puts a removed item back. The kind is fixed.
+   * Name, unit, threshold, note, and removal: `archived: true` removes the item (unless some of it is lent out: the
+   * return could no longer be recorded) and keeps its records and its stock, and `archived: false` puts a removed item
+   * back with the stock it had. The kind is fixed.
    */
   updateItem(id: unknown, raw: unknown, actor: Actor): SupplyView {
     const itemId = supplyId(id);
@@ -339,15 +345,13 @@ export class SupplyStore {
       const name = body.name === undefined ? String(row.name) : line(body.name, '物品名', 60);
       const unit = body.unit === undefined ? String(row.unit) : line(body.unit, '単位', 10);
       const low = body.low_threshold === undefined ? Number(row.low_threshold) : integer(body.low_threshold, '在庫のしきい値', 0, MAX_QTY);
-      const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', 200);
+      const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', MAX_MEMO);
       if ((name !== row.name || row.archived_at !== null) && this.rental.get('SELECT id FROM supply_items WHERE name=? AND archived_at IS NULL AND id<>?', name, itemId)) {
         throw new RentalError(409, '同じ名前の物品が登録されています。', 'duplicate_name');
       }
       const archive = body.archived === undefined ? false : body.archived === true;
       if (body.archived !== undefined && typeof body.archived !== 'boolean') throw new RentalError(400, 'archived は true か false で指定してください。');
-      if (archive && (this.onHand(itemId) !== 0 || this.lentTotal(itemId) !== 0)) {
-        throw new RentalError(409, '在庫または貸出中の数が残っているため、削除できません。返却を記録し、「在庫を補正」で在庫を 0 にしてから削除してください。', 'not_empty');
-      }
+      if (archive && this.lentTotal(itemId) !== 0) throw new RentalError(409, '貸出中のため、削除できません。先に返却を記録してください。', 'still_lent');
       const now = utcNow();
       this.rental.run(
         'UPDATE supply_items SET name=?,unit=?,low_threshold=?,note=?,version=version+1,updated_at=?,updated_by=?,archived_at=? WHERE id=?',
@@ -359,14 +363,13 @@ export class SupplyStore {
 
   // ---- counted supplies: movements
 
-  /** 在庫の補正（補充・棚卸し）。Negative deltas need a note. */
+  /** 在庫の補正（補充・棚卸し）。The note is optional. */
   adjustStock(id: unknown, raw: unknown, actor: Actor): SupplyView {
     const itemId = supplyId(id);
     const body = obj(raw);
     const delta = integer(body.delta, '増減数', -MAX_QTY, MAX_QTY);
     if (delta === 0) throw new RentalError(400, '増減数は 0 以外で入力してください。');
-    const memo = note(body.note, 'メモ', 200);
-    if (delta < 0 && !memo) throw new RentalError(400, '在庫を減らすときは理由をメモに書いてください。', 'note_required');
+    const memo = note(body.note, 'メモ', MAX_MEMO);
     const expected = integer(body.expected_version, '表示中の版', 0, Number.MAX_SAFE_INTEGER);
     return this.write(() => {
       this.commit([this.move(itemId, 'stock', { dOnHand: delta, qty: Math.abs(delta), note: memo || '在庫の補正', expected })], actor);
@@ -377,7 +380,7 @@ export class SupplyStore {
   /**
    * 団体に貸す: one group, several items at once. Either every line is written or none is. The request id
    * (`id`, a UUID the screen makes) is kept with the answer, so a retry with the same id gets the same answer.
-   * An item with attachments carries their count in the same operation (借用時の点検).
+   * An item with attachments carries their count in the same operation (借用時の点検), unless they were not checked.
    */
   lend(raw: unknown, actor: Actor): { group: string; lines: object[]; checks: object[] } {
     const body = obj(raw);
@@ -408,7 +411,8 @@ export class SupplyStore {
 
   /**
    * 団体から返してもらう: returned (in stock again) and lost or broken, per item. Like the lend, the request id
-   * keeps the answer, and the attachments of the returned units are checked in the same operation (返却時の点検).
+   * keeps the answer, and the attachments of the returned units are checked in the same operation (返却時の点検),
+   * unless they were not checked.
    */
   giveBack(raw: unknown, actor: Actor): { group: string; lines: object[]; checks: object[] } {
     const body = obj(raw);
@@ -423,7 +427,7 @@ export class SupplyStore {
         item: supplyId(l.item_id),
         ok,
         lost,
-        memo: note(l.note, 'メモ', 200),
+        memo: note(l.note, 'メモ', MAX_MEMO),
         expected: integer(l.expected_version, '表示中の版', 0, Number.MAX_SAFE_INTEGER),
         attachments: attachmentInputs(l.attachments),
       };
@@ -449,7 +453,7 @@ export class SupplyStore {
     const itemId = supplyId(body.item_id);
     const qty = integer(body.qty, '使った数', 1, MAX_QTY);
     const group = body.group === undefined || body.group === null || body.group === '' ? null : this.registeredGroup(borrowerName(body.group));
-    const memo = note(body.note, 'メモ', 200);
+    const memo = note(body.note, 'メモ', MAX_MEMO);
     const expected = integer(body.expected_version, '表示中の版', 0, Number.MAX_SAFE_INTEGER);
     const fingerprint = fingerprintOf(['consume', itemId, qty, group, memo, expected]);
     return this.write(() => {
@@ -462,11 +466,11 @@ export class SupplyStore {
     });
   }
 
-  /** 取り消し: writes a movement that undoes the given one. The original stays in the history. */
+  /** 取り消し: writes a movement that undoes the given one (the reason is optional). The original stays in the history. */
   reverse(id: unknown, raw: unknown, actor: Actor, permissions: readonly RentalPermission[]): SupplyView {
     const movementId = integer(Number(id), '記録の番号', 1, Number.MAX_SAFE_INTEGER);
     const body = obj(raw);
-    const reason = line(body.reason, '取り消す理由', 200);
+    const reason = line(body.reason ?? '', '取り消す理由', MAX_REASON, false);
     const expected = integer(body.expected_version, '表示中の版', 0, Number.MAX_SAFE_INTEGER);
     return this.write(() => {
       const original = this.rental.get('SELECT * FROM supply_movements WHERE id=?', movementId);
@@ -500,7 +504,7 @@ export class SupplyStore {
     const key = ownerKey(kind, body.owner_key);
     const name = line(body.name, '付属品の名前', 40);
     const expected = body.expected === undefined ? 1 : integer(body.expected, '付属品の数（1 個あたり）', 1, 99);
-    const memo = note(body.note, 'メモ', 200);
+    const memo = note(body.note, 'メモ', MAX_MEMO);
     return this.write(() => {
       this.ownerExists(kind, key);
       const count = Number(this.rental.get('SELECT COUNT(*) AS n FROM supply_attachments WHERE owner_kind=? AND owner_key=? AND archived_at IS NULL', kind, key)!.n);
@@ -525,7 +529,7 @@ export class SupplyStore {
       if (Number(row.version) !== expected) throw new RentalError(409, '付属品が別の人により更新されています。再読み込みしてから操作してください。', 'version_conflict');
       const name = body.name === undefined ? String(row.name) : line(body.name, '付属品の名前', 40);
       const count = body.expected === undefined ? Number(row.expected) : integer(body.expected, '付属品の数（1 個あたり）', 1, 99);
-      const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', 200);
+      const memo = body.note === undefined ? String(row.note) : note(body.note, 'メモ', MAX_MEMO);
       if (body.archived !== undefined && typeof body.archived !== 'boolean') throw new RentalError(400, 'archived は true か false で指定してください。');
       const archived = body.archived === true ? utcNow() : body.archived === false ? null : (row.archived_at as string | null);
       if (name !== row.name && this.rental.get('SELECT id FROM supply_attachments WHERE owner_kind=? AND owner_key=? AND name=? AND archived_at IS NULL AND id<>?', String(row.owner_kind), String(row.owner_key), name, attId)) {
@@ -556,7 +560,7 @@ export class SupplyStore {
     if (kind === 'card' && units !== 1) throw new RentalError(400, '個体の点検は 1 件ごとに記録してください。', 'invalid_request');
     const given = arrayOf(body.lines, '点検の行', 0, MAX_LINES).map((v) => {
       const l = obj(v);
-      return { attachment: attachmentId(l.attachment_id), found: integer(l.found, '在った数', 0, MAX_QTY), memo: note(l.note, 'メモ', 200) };
+      return { attachment: attachmentId(l.attachment_id), found: integer(l.found, '在った数', 0, MAX_QTY), memo: note(l.note, 'メモ', MAX_MEMO) };
     });
     return this.write(() => {
       const existing = this.rental.get('SELECT * FROM supply_attachment_checks WHERE id=?', id);
@@ -642,8 +646,9 @@ export class SupplyStore {
   }
 
   /**
-   * The check that goes with one line of a lend or a return. An item with active attachments must be sent with
-   * all of them counted; an item without any must not be sent any. Runs inside the lend or return transaction.
+   * The check that goes with one line of a lend or a return: all of the item's active attachments, counted. Nothing
+   * given (null) means they were not checked: no check is written, so the loan shows as not checked instead of as
+   * complete. An empty list is a screen that did not know the attachments. Runs inside the lend or return transaction.
    */
   private lineCheck(item: string, phase: 'borrow' | 'return', group: string, units: number, given: AttachmentInput[] | null, actor: Actor): object[] {
     const active = this.rental.all("SELECT id FROM supply_attachments WHERE owner_kind='supply' AND owner_key=? AND archived_at IS NULL", item);
@@ -651,10 +656,7 @@ export class SupplyStore {
       if (given && given.length > 0) throw new RentalError(400, 'この物品には付属品が登録されていません。点検の入力を外してください。', 'attachments_changed');
       return [];
     }
-    if (!given || given.length === 0) {
-      const name = String(this.activeItem(item).name);
-      throw new RentalError(400, `「${name}」の付属品を点検してから記録してください。`, 'attachments_required');
-    }
+    if (given === null) return [];
     return [this.insertCheck({ id: randomUUID(), kind: 'supply', key: item, phase, group, units, given, actor })];
   }
 

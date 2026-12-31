@@ -37,7 +37,7 @@ try {
   await expect(page.locator('.identify #message')).toContainText('形式');
   checks.push('Read errors appear directly under the pressed reading controls');
   await read('IY-100001');
-  await expect(page.locator('#item-summary-values')).toContainText('必須');
+  await expect(page.locator('#item-summary-values')).toContainText('貸出のときは1枚以上');
   await expect(page.locator('#photo-block')).toBeHidden();
   await next(); await expect(page.locator('#workflow-navigation #message')).toContainText('選んで');
   await damage('damage'); await next();
@@ -70,11 +70,10 @@ try {
   await page.locator('#completion-next').click(); await read('IY-100001');
   await expect(page.locator('#item-summary-values')).toContainText('搬出前に確認');
   await page.locator('[data-choice="return"]').click();
-  await damage('normal'); await next(); await next(); await expect(page.locator('#workflow-navigation #message')).toContainText('1枚以上');
-  await photo(); await next(); await next(); await next();
+  await damage('normal'); await next(); await next(); await next(); await next();
   await expect(page.locator('#completion-title')).toContainText('返却処理が完了');
   assert.equal(rental.item('IY-100001').status,'ready');
-  checks.push('Return shows original loan damage and requires external photos even without new damage');
+  checks.push('Return shows original loan damage and takes an external item back without a photo');
   await page.locator('#completion-next').click(); await read('IY-100002');
   await damage('normal'); await next(); await next(); await next();
   await next(); await expect(page.locator('#completion-title')).toContainText('貸出処理が完了');
@@ -124,7 +123,7 @@ try {
   await damage('normal');
   await page.evaluate('openPCRead({url:"https://app.iyakusai.com/i/IY-100001"})');
   await expect(page.locator('#current-code')).toContainText('IY-100002');
-  await expect(page.locator('#message')).toContainText('入力中の物品');
+  await expect(page.locator('#message')).toContainText('入力が残っています');
   assert.equal(await page.evaluate('state.draft.damageSelected'),true);
   checks.push('A checkpoint with a selected condition cannot be replaced by another PC card');
   await next(); await next(); await next(); await next();

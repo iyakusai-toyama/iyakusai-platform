@@ -106,7 +106,7 @@ describe('a draft', () => {
     expect(first!.title.length).toBe(80);
     expect(first!.title.startsWith('あ い う')).toBe(true);
     expect(first!.body.startsWith('一行目\n二行目え')).toBe(true);
-    expect(first!.body.length).toBe(1500);
+    expect(first!.body.length).toBe(4000);
     expect(first).toMatchObject({ departments: ['会計課'], endsOn: null });
     expect(second).toMatchObject({ title: '期限が過ぎている', endsOn: null });
   });
@@ -132,13 +132,26 @@ describe('a draft', () => {
     expect(candidates.decide('bc_ffffffffffffffff', 'open', 'u-a')).toBeNull();
   });
 
-  it('leaves the open list after its day, or after 30 days', () => {
+  it('leaves the open list after its day; one without a day stays until someone deals with it', () => {
     searched([draft({ endsOn: '2026-12-29' }), draft({ title: '期限なし', endsOn: null })]);
-    now += 2 * 86_400_000;
+    now += 200 * 86_400_000;
     expect(candidates.list('open').map((c) => c.title)).toEqual(['期限なし']);
-    now += 30 * 86_400_000;
-    expect(candidates.list('open')).toEqual([]);
-    expect(candidates.list('handled').map((c) => candidates.status(c))).toEqual(['expired', 'expired']);
+    expect(candidates.list('handled').map((c) => [c.title, candidates.status(c)])).toEqual([['合成の会議は1月14日です', 'expired']]);
+  });
+
+  it('is kept however many a search gives, or a draft is divided into, with all it is from', () => {
+    const source = draft().sources[0]!;
+    searched(Array.from({ length: 40 }, (_, i) => draft({ title: `合成の候補 ${i + 1}`, sources: Array.from({ length: 12 }, () => ({ ...source, excerpt: '元'.repeat(3000) })) })));
+    const found = candidates.list('open');
+    expect(found).toHaveLength(40);
+    expect(candidates.search().found).toBe(40);
+    expect(found[39]!.sources).toHaveLength(12);
+    expect(found[39]!.sources[11]!.excerpt).toHaveLength(3000);
+    candidates.giveBack(found[0]!.id, '分けて', 'u-a');
+    const { id } = candidates.nextReturn(DEPARTMENTS)!;
+    candidates.takeReturn({ revise: id, outcome: 'done', items: Array.from({ length: 20 }, (_, i) => draft({ title: `分けた件 ${i + 1}` })), note: '説'.repeat(1000), reason: null }, DEPARTMENTS);
+    expect(candidates.openTotal()).toBe(59);
+    expect(candidates.returned(found[0]!.id)!.note).toHaveLength(1000);
   });
 
   it('is told to the Bot by its title, and a notice only when it is for everyone', () => {

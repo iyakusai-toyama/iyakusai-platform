@@ -293,6 +293,8 @@ describe('sending in the mode', () => {
       ['replyDue', { replyDue: '2099-01-01' }],
       ['privateMemo', { privateSend: { memo: '合成\u0000メモ' } }],
       ['to', { to: [] }],
+      // BCC alone takes the From address in To for an ordinary mail: the text and the files would stay in that mailbox.
+      ['to', { to: [], bcc: ['bcc@partner.example'] }],
     ] as const) {
       const res = await call('POST', '/api/mail/send', { cookie: chair.cookie, raw: form(message(changes)) });
       expect([field, res.status, res.json.details?.field]).toEqual([field, 422, field]);
@@ -430,6 +432,34 @@ describe('asking for an approval in the mode', () => {
     expect((await parseRawMail(privately[0]!.raw)).text).toContain(`${BODY} 追記`);
     expect((await sentBox(author.cookie)).items[0]).toMatchObject({ senderName: '合成 太郎', subject, privateSend: { to: [OUTSIDE], cc: ['cc@partner.example'] } });
     expectNothingKept();
+  });
+
+  it('keeps neither the files a reviewer changed nor their names', async () => {
+    const { author, reviewer } = await people();
+    const added = 'synthetic-second-name.pdf';
+    const change = ({ message: m, version }: { message: Record<string, unknown>; version: number }) => ({ expectedVersion: version, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, replyTo: null, replyDue: null, keepAttachments: [] });
+    const nothing = () => {
+      expectNothingKept();
+      expect(everythingKept()).not.toContain(added);
+    };
+    const asked = (await call('POST', '/api/mail/approvals', { cookie: author.cookie, raw: form({ ...message(), note: '' }) })).json;
+    const edited = await call('PATCH', `/api/mail/approvals/${asked.id}`, { cookie: reviewer.cookie, raw: form(change(asked), [{ name: added, content: FILE }]) });
+    expect(edited.json).toMatchObject({ version: 2, changedFields: ['attachments'], attachments: [{ filename: added }] });
+    expect(edited.json.history.at(-1)).toMatchObject({ action: 'edited', detail: '添付ファイル（削除：1 件／追加：1 件）' });
+    expect((await call('POST', `/api/mail/approvals/${asked.id}/approve`, { cookie: reviewer.cookie, body: { expectedVersion: 2, sendAt: null } })).json.state).toBe('sent');
+    expect(privately[0]!.raw.toString('latin1')).toContain(added);
+    nothing();
+
+    // Asked for as an ordinary mail, its files changed, returned, and asked for again in the mode.
+    const plain = (await call('POST', '/api/mail/approvals', { cookie: author.cookie, raw: form({ ...message({ privateSend: null }), note: '' }) })).json;
+    const named = (await call('PATCH', `/api/mail/approvals/${plain.id}`, { cookie: reviewer.cookie, raw: form(change(plain), [{ name: added, content: FILE }]) })).json;
+    expect(named.history.at(-1).detail).toContain(added);
+    await call('POST', `/api/mail/approvals/${plain.id}/return`, { cookie: reviewer.cookie, body: { expectedVersion: 2, comment: '個人情報送信モードで送ってください。' } });
+    const again = await call('PUT', `/api/mail/approvals/${plain.id}`, { cookie: author.cookie, raw: form({ ...message(), note: '', expectedVersion: 3, keepAttachments: [0] }, []) });
+    expect(again.json).toMatchObject({ state: 'pending', privateSend: true });
+    const gone = await call('POST', `/api/mail/approvals/${plain.id}/withdraw`, { cookie: author.cookie, body: { expectedVersion: 4 } });
+    expect(gone.json.history.filter((h: { action: string }) => h.action === 'edited')).toMatchObject([{ detail: '添付ファイル' }]);
+    nothing();
   });
 
   it('takes no time from the author either', async () => {

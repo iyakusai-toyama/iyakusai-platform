@@ -180,7 +180,7 @@ test('a member opens the tab after typing the password again, copies a password,
   await expect(page.getByTestId('vault-entry').getByRole('button', { name: '編集', exact: true })).toHaveCount(0);
 
   await page.getByTestId('vault-copy').click();
-  await expect(page.getByRole('status').filter({ hasText: 'コピーしました' })).toContainText('30 秒後に消去');
+  await expect(page.getByRole('status').filter({ hasText: 'コピーしました' })).toContainText('2 分後に消去');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PASSWORD);
   await page.getByRole('button', { name: '「合成の管理画面」のパスワードを表示' }).click();
   await expect(page.getByTestId('vault-shown-password')).toHaveText(PASSWORD);
@@ -299,7 +299,28 @@ test('an administrator on a book without groups is led from making a group to re
   await expect(page.getByTestId('vault-form-openers')).toContainText('閲覧できる人（1 人）');
 });
 
-test('a registration being filled in stays when the tab is hidden, with the new password back to dots; without one the book closes', async ({ page }) => {
+test('on a phone, a pasted text over the limit stays whole, says how long it is, and is not saved until shortened', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { posted } = await open(page, { role: 'edit' });
+  await page.getByTestId('vault-add').click();
+  const form = page.getByTestId('vault-form');
+  await page.getByTestId('vault-form-name').fill('合成の請求サービス');
+  await page.getByTestId('vault-form-password').fill('k'.repeat(1001));
+  await expect(form.getByRole('alert')).toHaveText('パスワードは 1,000 文字までです（いま 1,001 文字）。');
+  await expect(page.getByTestId('vault-form-password')).toHaveValue('k'.repeat(1001));
+  await expect(page.getByTestId('vault-form-save')).toBeDisabled();
+  await page.getByTestId('vault-form-notes').fill('あ'.repeat(4001));
+  await expect(form.getByRole('alert')).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.getByTestId('vault-form-password').fill('k'.repeat(1000));
+  await page.getByTestId('vault-form-notes').fill('あ'.repeat(4000));
+  await expect(form.getByRole('alert')).toHaveCount(0);
+  await page.getByTestId('vault-form-save').click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toMatchObject({ password: 'k'.repeat(1000), notes: 'あ'.repeat(4000) });
+});
+
+test('hiding the tab takes the values away and leaves the list, and a registration being filled in, where they were', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { role: 'edit' });
   await page.getByRole('button', { name: '「合成の管理画面」のパスワードを表示' }).click();
@@ -322,12 +343,16 @@ test('a registration being filled in stays when the tab is hidden, with the new 
   await expect(page.getByTestId('vault-shown-password')).toHaveCount(0);
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
 
-  // Without a form, hiding the tab closes the book as before.
+  // Without a form too: the list, with its value back to dots.
   await form.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await page.getByRole('button', { name: '「合成の管理画面」のパスワードを表示' }).click();
+  await expect(page.getByTestId('vault-shown-password')).toHaveText(PASSWORD);
   await setHidden(page, true);
+  await expect(page.getByTestId('vault-shown-password')).toHaveCount(0);
   await setHidden(page, false);
-  await expect(page.getByTestId('vault-locked')).toContainText('画面を離れたため');
-  await expect(page.getByTestId('vault-entry')).toHaveCount(0);
+  await expect(page.getByTestId('vault-locked')).toHaveCount(0);
+  await expect(page.getByTestId('vault-entry')).toHaveCount(1);
+  expect(await page.evaluate((secret) => document.body.innerHTML.includes(secret), PASSWORD)).toBe(false);
 });
 
 test('when the typed password runs out during a registration, the form asks for it and registers what was typed', async ({ page }) => {
@@ -426,8 +451,7 @@ test('with 開くたびに2段階認証 the password and the second factor open 
   // Another browser tab to paste it, and back: the same opening.
   await setHidden(page, true);
   await setHidden(page, false);
-  await expect(page.getByTestId('vault-locked')).toContainText('画面を離れたため');
-  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
+  await expect(page.getByTestId('vault-locked')).toHaveCount(0);
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
   expect(calls.filter((c) => c === 'POST /api/auth/mfa/verify')).toHaveLength(2);
 
@@ -458,11 +482,11 @@ test('away in another browser tab for longer than 5 minutes, the second factor i
   await setHidden(page, true);
   await page.clock.runFor(4 * 60_000);
   await setHidden(page, false);
-  await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
   await expect(page.getByTestId('vault-entry')).toHaveCount(1);
   await setHidden(page, true);
   await page.clock.runFor(5 * 60_000 + 1000);
   await setHidden(page, false);
+  await expect(page.getByTestId('vault-locked')).toContainText('5 分以上離れていたため');
   await page.getByRole('button', { name: 'パスワード帳を開く' }).click();
   await expect(page.getByTestId('vault-second-factor')).toBeVisible();
   await expect(page.getByTestId('vault-entry')).toHaveCount(0);

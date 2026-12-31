@@ -27,6 +27,8 @@ export interface SupplyRouteContext {
 }
 
 const PREFIX = '/api/rental/supplies';
+/** MAX_LINES lines with their notes: above the app's 64 KB, so a long loan is not refused for its size. */
+const BODY_MAX = 2 * 1024 * 1024;
 const READ: readonly RentalPermission[] = ['rental.loan', 'rental.issue'];
 const LOAN: readonly RentalPermission[] = ['rental.loan'];
 const ISSUE: readonly RentalPermission[] = ['rental.issue'];
@@ -46,7 +48,8 @@ export function registerSupplyRoutes(app: FastifyInstance, ctx: SupplyRouteConte
     ctx.access(request, READ);
     const q = request.query as Record<string, unknown>;
     const limit = typeof q.limit === 'string' && /^\d{1,3}$/.test(q.limit) ? Number(q.limit) : 40;
-    return [200, { movements: supplies.movements(q.item_id, limit) }];
+    const before = typeof q.before === 'string' && /^\d{1,15}$/.test(q.before) ? Number(q.before) : null;
+    return [200, supplies.movements(q.item_id, limit, before)];
   }));
 
   app.get(`${PREFIX}/board`, async (request, reply) => run(reply, () => {
@@ -71,52 +74,52 @@ export function registerSupplyRoutes(app: FastifyInstance, ctx: SupplyRouteConte
     return [200, supplies.attachments(q.owner_kind, q.owner_key)];
   }));
 
-  app.post(`${PREFIX}/items`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/items`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, ISSUE);
     return [201, supplies.createItem(obj(request.body), actor)];
   }));
 
-  app.patch<{ Params: { id: string } }>(`${PREFIX}/items/:id`, async (request, reply) => run(reply, () => {
+  app.patch<{ Params: { id: string } }>(`${PREFIX}/items/:id`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, ISSUE);
     return [200, supplies.updateItem(request.params.id, obj(request.body), actor)];
   }));
 
-  app.post<{ Params: { id: string } }>(`${PREFIX}/items/:id/stock`, async (request, reply) => run(reply, () => {
+  app.post<{ Params: { id: string } }>(`${PREFIX}/items/:id/stock`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, ISSUE);
     return [200, supplies.adjustStock(request.params.id, obj(request.body), actor)];
   }));
 
-  app.post(`${PREFIX}/lend`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/lend`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, LOAN);
     return [200, supplies.lend(obj(request.body), actor)];
   }));
 
-  app.post(`${PREFIX}/return`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/return`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, LOAN);
     return [200, supplies.giveBack(obj(request.body), actor)];
   }));
 
-  app.post(`${PREFIX}/consume`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/consume`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, LOAN);
     return [200, supplies.consume(obj(request.body), actor)];
   }));
 
-  app.post<{ Params: { id: string } }>(`${PREFIX}/movements/:id/reverse`, async (request, reply) => run(reply, () => {
+  app.post<{ Params: { id: string } }>(`${PREFIX}/movements/:id/reverse`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor, permissions } = ctx.access(request, [...LOAN, ...ISSUE]);
     return [200, supplies.reverse(request.params.id, obj(request.body), actor, permissions)];
   }));
 
-  app.post(`${PREFIX}/attachments`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/attachments`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, ISSUE);
     return [201, supplies.createAttachment(obj(request.body), actor)];
   }));
 
-  app.patch<{ Params: { id: string } }>(`${PREFIX}/attachments/:id`, async (request, reply) => run(reply, () => {
+  app.patch<{ Params: { id: string } }>(`${PREFIX}/attachments/:id`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, ISSUE);
     return [200, supplies.updateAttachment(request.params.id, obj(request.body), actor)];
   }));
 
-  app.post(`${PREFIX}/attachment-checks`, async (request, reply) => run(reply, () => {
+  app.post(`${PREFIX}/attachment-checks`, { bodyLimit: BODY_MAX }, async (request, reply) => run(reply, () => {
     const { actor } = ctx.access(request, LOAN);
     const result = supplies.recordCheck(obj(request.body), actor);
     return [result.replay ? 200 : 201, result.check];

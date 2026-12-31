@@ -114,7 +114,7 @@ describe('the Bot', () => {
   it('is given the search a member asked for, and what it hands in waits for a member', async () => {
     await buildForBot();
     const idle = await bot();
-    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, revise: null, search: null, limits: { items: 12, title: 80, body: 1500 } } });
+    expect(idle).toMatchObject({ status: 200, cache: 'no-store', json: { version: 1, taken: null, revise: null, search: null, limits: { items: 1000, title: 80, body: 4000, reason: 120, sources: 100, excerpt: 4000, note: 4000 } } });
     candidates.request(MEMBER);
     expect((await bot()).json.search).toEqual({ id: 1, cursor: {}, departments: [], known: [] });
     // Another search asked for meanwhile is not lost in the answer to this one.
@@ -124,6 +124,16 @@ describe('the Bot', () => {
     expect(board.count()).toBe(0);
     candidates.request(MEMBER);
     expect((await bot()).json.search.cursor).toEqual({ mail: '2026-12-28T02:00:00.000Z', '123456789012345678': '2026-12-28T01:00:00.000Z' });
+  });
+
+  it('may hand in a busy week whole, letters outside the basic plane too', async () => {
+    await buildForBot();
+    candidates.request(MEMBER);
+    await bot();
+    const source = { ...ITEM.sources[0], excerpt: '\u{1F989}'.repeat(4000) };
+    const items = Array.from({ length: 80 }, (_, i) => ({ ...ITEM, title: `合成の候補 ${i + 1}`, sources: [source, source] }));
+    expect((await bot(answer({ items }))).json.taken).toEqual({ ok: true, problem: null });
+    expect(candidates.openTotal()).toBe(80);
   });
 
   it('is given a draft a member gave back before any search, and its correction takes the draft\'s place', async () => {

@@ -6,7 +6,6 @@ import {
   STATEMENT_CANDIDATE_SOURCE_LABELS,
   STATEMENT_FEE_ACCOUNT_NAME,
   STATEMENT_LINE_STATE_LABELS,
-  STATEMENT_RULE_LIMITS,
   STATEMENT_YAYOI_NOTE,
   type StatementCandidate,
   type StatementLineCandidates,
@@ -15,7 +14,7 @@ import {
   type StatementOpenInvoice,
   type StatementOpenInvoicesResponse,
 } from '../../../../shared/books-statements';
-import { TRANSFER_FEE_MAX } from '../../../../shared/payments';
+import { FEE_NOTE, feeSized } from '../../../../shared/payments';
 import { api } from '../../../api';
 import { failureOf } from '../common';
 import { afterError, savedWords } from '../filebox/FileboxPick';
@@ -27,7 +26,7 @@ import { candidateText, dayInJapan, excludeLines, invoiceBookedWords, lineWords,
 // A statement line opened at the right of 口座's list (A-3, 見直し_v1 §5.3 (a)): the line, then what can be done with
 // it. 未処理: its candidates (each with its tag and its own button: 照合 ties it at once; 証憑・前例・ルール put their
 // values into the form's empty fields only), 弥生で記帳済み, 対象外, and the entry form of 帳簿 (TxForm) with the line's
-// day, amount and account fixed. 登録済み: how, and 解除 with a reason when it is the line's own. 対象外: 未処理に戻す.
+// day, amount and account fixed. 登録済み: how, and 解除 (a reason is needed when this also withdraws a transaction). 対象外: 未処理に戻す.
 // A line another account holds the key of, or of a closed period, says why it cannot be registered.
 // 明細のルール (A-4b): 「次から同じ摘要は、この科目を候補にする」 above the form adds a rule once the line is registered
 // (the 摘要 as it is, money in or out, every account, with the 科目・相手先・部局 registered). A rule that cannot be added
@@ -88,12 +87,13 @@ export function StatementLinePane({
   const [openInvoices, setOpenInvoices] = useState<StatementOpenInvoice[]>([]);
   const [pickedInvId, setPickedInvId] = useState('');
   const [invMode, setInvMode] = useState<'short' | 'partial'>('short');
-  const [shortNote, setShortNote] = useState('振込手数料差し引き');
+  const [shortNote, setShortNote] = useState<string | null>(null);
   const [invCategory, setInvCategory] = useState('');
-  /** N11: the difference of a fee taken off booked as 支払手数料 (the default when it can be). */
-  const [feeAsExpense, setFeeAsExpense] = useState(true);
-  /** N11: the deposits of 入金確認 (confirmed with the fee taken off) whose difference is not to be split (default: split). */
-  const [depositFeeOff, setDepositFeeOff] = useState<Set<string>>(new Set());
+  /** N11: the difference booked as 支払手数料 (null: not chosen, so only when it is of a fee's size). */
+  const [feeAsExpense, setFeeAsExpense] = useState<boolean | null>(null);
+  /** N11: the same for the deposits of 入金確認 confirmed with less than their invoice, by their ids. */
+  const [depositFee, setDepositFee] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const depositFeeOn = (depositId: string, feeYen: number) => depositFee.get(depositId) ?? feeSized(feeYen);
   /** N4: the rule made with the registration gives the 科目 only, unless this is checked. */
   const [ruleWithParty, setRuleWithParty] = useState(false);
   /** What became of the rule asked for with the registration (said with it). */
@@ -205,8 +205,8 @@ export function StatementLinePane({
               }}
             >
               <label>
-                解除する理由（記録に残ります）
-                <input type="text" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="stmt-unlink-reason" />
+                解除する理由（取引も取り消すときは必須）
+                <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} data-testid="stmt-unlink-reason" />
                 <span className="hint">登録した取引は取り消します。結び付けただけの帳簿の取引はそのまま残ります。</span>
               </label>
               <div className="actions">
@@ -301,15 +301,8 @@ export function StatementLinePane({
                             lineYen={line.amountYen}
                             remainingYen={line.amountYen + c.feeYen}
                             feeAccount={feeAccount !== null}
-                            on={!depositFeeOff.has(c.depositId)}
-                            onChange={(on) =>
-                              setDepositFeeOff((prev) => {
-                                const next = new Set(prev);
-                                if (on) next.delete(c.depositId);
-                                else next.add(c.depositId);
-                                return next;
-                              })
-                            }
+                            on={depositFeeOn(c.depositId, c.feeYen)}
+                            onChange={(on) => setDepositFee((prev) => new Map(prev).set(c.depositId, on))}
                             testId="stmt-cand-deposit-fee"
                           />
                         </div>
@@ -342,7 +335,7 @@ export function StatementLinePane({
                                 type="button"
                                 className="secondary"
                                 disabled={busy || !(c.categoryId ?? depositCategory)}
-                                onClick={() => void run({ kind: 'deposit', label: '結び付ける', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)!, ...(typeof c.feeYen === 'number' && feeAccount !== null ? { feeAsExpense: !depositFeeOff.has(c.depositId) } : {}) })}
+                                onClick={() => void run({ kind: 'deposit', label: '結び付ける', depositId: c.depositId, categoryId: (c.categoryId ?? depositCategory)!, ...(typeof c.feeYen === 'number' && feeAccount !== null ? { feeAsExpense: depositFeeOn(c.depositId, c.feeYen) } : {}) })}
                                 data-testid={c.apart ? 'stmt-cand-deposit-apart' : 'stmt-cand-match'}
                               >
                                 {c.apart ? `この入金と結び付ける（${line.date.slice(5).replace('-', '/')} の日付で記帳）` : '結び付ける'}
@@ -420,9 +413,11 @@ export function StatementLinePane({
                 const isShort = picked !== null && line.amountYen < picked.remainingYen;
                 const isOver = picked !== null && line.amountYen > picked.remainingYen;
                 const shortYen = picked ? picked.remainingYen - line.amountYen : 0;
-                // N11: a bank's fee only (TRANSFER_FEE_MAX), and only onto an active 支払手数料.
-                const feeFits = isShort && invMode === 'short' && shortYen <= TRANSFER_FEE_MAX;
-                const feeOn = feeFits && feeAccount !== null && feeAsExpense;
+                // N11: only onto an active 支払手数料; chosen by itself only for a difference of a bank fee's size.
+                const feeFits = isShort && invMode === 'short';
+                const splitFee = feeAsExpense ?? feeSized(shortYen);
+                const feeOn = feeFits && feeAccount !== null && splitFee;
+                const noteShown = shortNote ?? (feeSized(shortYen) ? FEE_NOTE : '');
                 return (
                   <form
                     className="pay-form"
@@ -438,7 +433,7 @@ export function StatementLinePane({
                           invoiceId: picked.invoiceId,
                           invoiceVersion: picked.invoiceVersion,
                           categoryId: catId,
-                          ...(isShort && invMode === 'short' ? { acceptShortNote: shortNote.trim() || '振込手数料差し引き', feeAsExpense: feeOn } : {}),
+                          ...(isShort && invMode === 'short' ? { acceptShortNote: noteShown.trim(), feeAsExpense: feeOn } : {}),
                           ...(isShort && invMode === 'partial' ? { allowPartial: true } : {}),
                         });
                         return { text: `${lineWords(line)} の行を請求 ${r.invoiceNumber} の入金として結び付け、${invoiceBookedWords(r)}${orgWords(r.org)}`, next: true };
@@ -481,11 +476,11 @@ export function StatementLinePane({
                         </label>
                         {invMode === 'short' && (
                           <label>
-                            差額のメモ
-                            <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} data-testid="stmt-flex-short-note" />
+                            差額のメモ（任意）
+                            <input type="text" value={noteShown} onChange={(e) => setShortNote(e.target.value)} data-testid="stmt-flex-short-note" />
                           </label>
                         )}
-                        {feeFits && <FeeChoice shortYen={shortYen} lineYen={line.amountYen} remainingYen={picked!.remainingYen} feeAccount={feeAccount !== null} on={feeAsExpense} onChange={setFeeAsExpense} testId="stmt-flex-fee" />}
+                        {feeFits && <FeeChoice shortYen={shortYen} lineYen={line.amountYen} remainingYen={picked!.remainingYen} feeAccount={feeAccount !== null} on={splitFee} onChange={setFeeAsExpense} testId="stmt-flex-fee" />}
                       </>
                     )}
                     {isOver && <p className="status error">この行の金額が請求の残額を超えています。</p>}
@@ -561,7 +556,7 @@ export function StatementLinePane({
               >
                 <label>
                   帳簿に入れない理由のメモ（任意）
-                  <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} data-testid="stmt-exclude-note" />
+                  <input type="text" value={note} onChange={(e) => setNote(e.target.value)} data-testid="stmt-exclude-note" />
                 </label>
                 <button type="submit" className="secondary" disabled={busy} data-testid="stmt-exclude">
                   帳簿に入れない
@@ -584,7 +579,7 @@ async function addRule(line: StatementLineView, tx: TxDraft, withParty: boolean)
   if (tx.kind === 'move' || !tx.categoryId) return '明細のルールは追加していません（口座の移動・科目の無い登録には使えません）。';
   try {
     await api('POST', '/api/books/ledger/statements/rules', {
-      name: line.description.slice(0, STATEMENT_RULE_LIMITS.name),
+      name: line.description,
       note: `${line.date} の明細の行の登録から`,
       match: 'equals',
       text: line.description,

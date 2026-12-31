@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
-import type { LoginActivityResponse, LoginEventKind } from '../../shared/api';
+import type { LoginActivityEventsResponse, LoginActivityResponse, LoginEventKind } from '../../shared/api';
 import { api, fmtDate } from '../api';
 import { useLoader } from '../useLoader';
+import { usePages } from '../usePages';
 import { LoadStatus } from './LoadStatus';
+import { MoreButton } from './MoreButton';
 
 const KIND: Record<LoginEventKind, string> = {
   login_ok: 'ログイン成功',
@@ -87,7 +89,13 @@ export function LoginActivityPanel() {
   const activity = useLoader(load);
   const [failuresOnly, setFailuresOnly] = useState(true);
   const data = activity.data;
-  const events = (data?.events ?? []).filter((e) => !failuresOnly || FAILURE_KINDS.has(e.kind));
+  const sinceOf = (read: LoginActivityEventsResponse[]) => (read.length > 1 ? (read.at(-1)!.events.at(-1)?.at ?? null) : (data?.eventsSince ?? null));
+  const paged = usePages<LoginActivityEventsResponse>(data, (read) => {
+    const before = sinceOf(read);
+    return read.at(-1)!.moreEvents && before ? () => api<LoginActivityEventsResponse>('GET', `/api/auth/admin/activity/events/${encodeURIComponent(before)}`) : null;
+  });
+  const events = paged.pages.flatMap((p) => p.events).filter((e) => !failuresOnly || FAILURE_KINDS.has(e.kind));
+  const since = paged.more ? sinceOf(paged.pages) : null;
 
   return (
     <section className="admin login-activity" aria-labelledby="login-activity-title" data-testid="login-activity">
@@ -145,7 +153,7 @@ export function LoginActivityPanel() {
               </tbody>
             </table>
           </div>
-          <h4>記録（直近 {data.days} 日・新しい順）</h4>
+          <h4>記録（{since ? `${fmtDate(since)} から` : 'すべて'}・新しい順）</h4>
           <label className="checkbox">
             <input type="checkbox" checked={failuresOnly} onChange={(e) => setFailuresOnly(e.target.checked)} />
             失敗と制限だけ表示
@@ -182,6 +190,7 @@ export function LoginActivityPanel() {
               </table>
             </div>
           )}
+          <MoreButton of={paged} label="これより前を表示" testId="login-activity-more" />
         </>
       )}
     </section>

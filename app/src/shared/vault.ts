@@ -24,7 +24,7 @@ export function strongerVaultRole(a: VaultRole | null, b: VaultRole | null): Vau
 export const VAULT_LIMITS = {
   sectionName: 40,
   sectionNote: 200,
-  sections: 50,
+  sections: 500,
   entryName: 100,
   purpose: 200,
   url: 500,
@@ -33,8 +33,9 @@ export const VAULT_LIMITS = {
   password: 1000,
   notes: 4000,
   entriesPerSection: 500,
-  membersPerSection: 100,
-  events: 200,
+  membersPerSection: 500,
+  /** Rows of the record in one answer (the screen reads on). */
+  eventsPage: 200,
   department: 60,
 } as const;
 
@@ -245,8 +246,10 @@ export interface VaultEventItem {
   detail: string;
 }
 
+/** GET …/events: newest first. `next`: the `before` of the page after this one, or null at the end. */
 export interface VaultEventsResponse {
   events: VaultEventItem[];
+  next: number | null;
 }
 
 // The password book's address inside the app: its own tab (2026-11-23; #/settings/vault, its first address, opens it too).

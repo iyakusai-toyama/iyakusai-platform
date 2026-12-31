@@ -6,7 +6,7 @@ import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
 import { money, Num } from './ledger/ReportParts';
 
-// The sheet of a closed month for the 役員会 (月の締め, 担当 D, 2026-12-12): 口座の残高・その月の収支・予算の残り・実査の
+// The sheet of a month for the 役員会 (月の締め, 担当 D, 2026-12-12): 口座の残高・その月の収支・予算の残り・実査の
 // 結果 on one page, as the server counts them (GET /api/books/ledger/month-close/sheet). 印刷する prints the sheet alone
 // (a copy under <body>, shown only when printing: month-close.css), as 出納帳 does; the browser's 「PDF に保存」 makes
 // the PDF. On a phone the tables become lists.
@@ -22,9 +22,15 @@ function Body({ s, print }: { s: MonthCloseSheet; print: boolean }) {
   const tid = (id: string) => (print ? undefined : id);
   return (
     <>
-      <H className="books-close-sheet-title">{`${s.label} 会計の報告（月の締め）`}</H>
+      <H className="books-close-sheet-title">{`${s.label} 会計の報告（${s.provisional ? '締める前の途中の数字' : '月の締め'}）`}</H>
+      {s.provisional && (
+        <p className="books-close-sheet-draft" data-testid={tid('books-close-sheet-draft')}>
+          {`この月はまだ締めていません。${fmtDate(s.madeAt)} の時点の途中の数字で、このあと変わることがあります。`}
+          {!s.ended && 'まだ終わっていない月なので、これからの日付で登録した取引も入っています。'}
+        </p>
+      )}
       <p className="books-close-sheet-meta" data-testid={tid('books-close-sheet-meta')}>
-        {`${s.from} 〜 ${s.to}・締めの日 ${s.closedThrough}`}
+        {`${s.from} 〜 ${s.to}${s.closedThrough ? `・締めの日 ${s.closedThrough}` : ''}`}
         {s.closedAt && s.closedByName && `・締めた人 ${s.closedByName}（${fmtDate(s.closedAt)}）`}
       </p>
       {s.reason && <p className="books-close-sheet-meta">{`締めの記録：${s.reason}`}</p>}

@@ -5,7 +5,7 @@ import {
   CALENDAR_LIMITS,
   defaultRemindDays,
   REMIND_CHOICES,
-  REMIND_LABELS,
+  remindLabel,
   type CalendarEventInput,
   type CalendarEventView,
   type CalendarKind,
@@ -13,6 +13,8 @@ import {
 import { compareDepartments } from '../../../shared/departments';
 import { needsDateCheck } from '../../../shared/rollover';
 import { api, ApiFailure } from '../../api';
+import { overLimit } from '../../textLimit';
+import { OverLimit } from '../OverLimit';
 
 // The form for one event: a new one (from a day, or a yearly one) or a change of an existing one. A change is saved
 // against the version the form holds. When someone else saved first (409), the latest version is read into the form
@@ -74,6 +76,9 @@ export function EventForm({
   };
   const toggle = (list: string[], value: string, on: boolean) => (on ? [...new Set([...list, value])] : list.filter((v) => v !== value));
   const options = [...new Set([...departments, ...chosen])].sort(compareDepartments);
+  // A day set elsewhere (not one of the form's choices) is shown too, so it can be seen and taken off.
+  const remindOptions = [...new Set<number>([...REMIND_CHOICES, ...(initial?.remindDays ?? [])])].sort((a, b) => b - a);
+  const extraOver = overLimit('部局の名前', extra.trim(), CALENDAR_LIMITS.departmentMax);
 
   const body = (): CalendarEventInput => ({
     title: title.trim(),
@@ -109,9 +114,14 @@ export function EventForm({
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    const payload = body();
+    const tooLong = overLimit('題名', payload.title, CALENDAR_LIMITS.titleMax) ?? overLimit('メモ', payload.memo.trim(), CALENDAR_LIMITS.memoMax);
+    if (tooLong) {
+      setError(tooLong);
+      return;
+    }
     setBusy(true);
     setError(null);
-    const payload = body();
     try {
       let res: { event: CalendarEventView };
       if (base) {
@@ -154,7 +164,8 @@ export function EventForm({
       {base && base.version > 1 && <p className="hint">最後に変更したのは {base.updatedByName} さんです。</p>}
       <div className="cal-field">
         <label htmlFor="cal-title">題名</label>
-        <input id="cal-title" value={title} maxLength={CALENDAR_LIMITS.titleMax} onChange={(e) => setTitle(e.target.value)} required />
+        <input id="cal-title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+        <OverLimit label="題名" value={title.trim()} max={CALENDAR_LIMITS.titleMax} />
       </div>
       <div className="cal-field-row">
         <div className="cal-field">
@@ -197,10 +208,11 @@ export function EventForm({
         <div className="cal-add">
           <label htmlFor="cal-extra">ほかの部局を追加</label>
           <div className="cal-add-row">
-            <input id="cal-extra" value={extra} maxLength={CALENDAR_LIMITS.departmentMax} onChange={(e) => setExtra(e.target.value)} />
+            <input id="cal-extra" value={extra} onChange={(e) => setExtra(e.target.value)} />
             <button
               type="button"
               className="secondary"
+              disabled={extraOver !== null}
               onClick={() => {
                 const name = extra.trim();
                 if (name) setChosen([...new Set([...chosen, name])]);
@@ -210,14 +222,15 @@ export function EventForm({
               追加
             </button>
           </div>
+          <OverLimit label="部局の名前" value={extra.trim()} max={CALENDAR_LIMITS.departmentMax} />
         </div>
       </fieldset>
       <fieldset className="cal-fieldset">
         <legend>前もって知らせる（ホームに出す日）</legend>
         <div className="cal-checks">
-          {REMIND_CHOICES.map((n) => (
+          {remindOptions.map((n) => (
             <label key={n} className="cal-check">
-              <input type="checkbox" checked={remind.includes(n)} onChange={(e) => setRemind(e.target.checked ? [...remind, n] : remind.filter((v) => v !== n))} /> {REMIND_LABELS[n]}
+              <input type="checkbox" checked={remind.includes(n)} onChange={(e) => setRemind(e.target.checked ? [...remind, n] : remind.filter((v) => v !== n))} /> {remindLabel(n)}
             </label>
           ))}
         </div>
@@ -227,7 +240,8 @@ export function EventForm({
       </label>
       <div className="cal-field">
         <label htmlFor="cal-memo">メモ</label>
-        <textarea id="cal-memo" rows={3} value={memo} maxLength={CALENDAR_LIMITS.memoMax} onChange={(e) => setMemo(e.target.value)} />
+        <textarea id="cal-memo" rows={3} value={memo} onChange={(e) => setMemo(e.target.value)} />
+        <OverLimit label="メモ" value={memo.trim()} max={CALENDAR_LIMITS.memoMax} />
       </div>
       {error && (
         <p className="status error" role="alert">

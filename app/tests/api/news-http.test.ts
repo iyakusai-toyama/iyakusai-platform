@@ -208,8 +208,13 @@ describe('the access administrators', () => {
     const edit = { ...ITEM, title: '直した題', hidden: true, expectedRevision: 1 };
     expect((await call(MEMBER, 'PUT', url, edit)).status).toBe(403);
     expect((await call(ADMIN, 'PUT', url, { ...edit, title: ' ' })).json.message ?? '').toContain('題');
+    // A correction may be longer than what the Bot is asked to keep to; over its own limit, the answer says how long it is.
+    expect((await call(ADMIN, 'PUT', url, { ...edit, title: '題'.repeat(301) })).json.message).toBe('題は 300 文字までです（いま 301 文字）。');
+    const long = await call(ADMIN, 'PUT', url, { ...edit, title: '題'.repeat(61), body: ['一', '二', '三', '四', '五'.repeat(600)].join('\n\n'), hidden: false });
+    expect(long).toMatchObject({ status: 200, json: { item: { title: '題'.repeat(61), revision: 2 } } });
+    edit.expectedRevision = 2;
     const saved = await call(ADMIN, 'PUT', url, edit);
-    expect(saved).toMatchObject({ status: 200, json: { item: { title: '直した題', hidden: true, revision: 2 } } });
+    expect(saved).toMatchObject({ status: 200, json: { item: { title: '直した題', hidden: true, revision: 3 } } });
     expect(saved.json.item.editedByName).toBeTruthy();
     expect((await call(ADMIN, 'PUT', url, edit)).status).toBe(409);
     expect((await call(ADMIN, 'PUT', '/api/bulletin/news/nw_ffffffffffffffff', edit)).status).toBe(404);
