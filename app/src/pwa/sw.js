@@ -10,8 +10,8 @@
 //   under /assets/ carry their hash in the name, so a kept one is never stale. The API is never kept: what the page
 //   shows still comes from the server.
 // - Every other page (sign-in, the bank's return, the card, the tools) is left to the network.
-// - Push notifications: shows what the server sent (the kind and the subject, src/server/push/messages.ts) and opens
-//   its page of this app when pressed. Every push shows a notification: a silent one makes the browser cancel the
+// - Push notifications: shows the kind the push carries and the subject it asks the app for (src/server/push/), and
+//   opens its page of this app when pressed. Every push shows a notification: a silent one makes the browser cancel the
 //   subscription.
 //
 // CACHE is named by the build (2026-12-11, src/server/pwa/rental-shell-cache.ts): `vite build` writes a name made from
@@ -140,13 +140,34 @@ function appPath(value) {
   }
 }
 
-function shown(data) {
+// How long the notification waits for the app's answer; the browser gives a push event about half a minute.
+const NOTICE_WAIT_MS = 8000;
+
+/**
+ * What the notice says, asked of the app on this device's sign-in: the push itself, which goes through the browser
+ * maker's service, carries the kind only. Null when it cannot be had (offline, signed out, too slow, gone).
+ */
+async function noticeBody(id) {
+  if (typeof id !== 'string' || !/^pn_[0-9a-f]{16}$/.test(id)) return null;
+  try {
+    const response = await fetch(`/api/push/notices/${id}`, { cache: 'no-store', signal: AbortSignal.timeout(NOTICE_WAIT_MS) });
+    if (!response.ok) return null;
+    const notice = await response.json();
+    return notice && typeof notice.body === 'string' ? notice.body : null;
+  } catch {
+    return null;
+  }
+}
+
+async function shown(data) {
   let message = null;
   try {
     message = data ? data.json() : null;
   } catch {
     message = null;
   }
+  const body = message ? await noticeBody(message.notice) : null;
+  if (body) message = { ...message, body };
   const text = (value, fallback) => (message && typeof message[value] === 'string' && message[value] ? message[value].slice(0, 200) : fallback);
   const tag = message && typeof message.tag === 'string' && message.tag ? message.tag.slice(0, 100) : '';
   return {
@@ -156,8 +177,7 @@ function shown(data) {
 }
 
 self.addEventListener('push', (event) => {
-  const { title, options } = shown(event.data);
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(shown(event.data).then(({ title, options }) => self.registration.showNotification(title, options)));
 });
 
 self.addEventListener('notificationclick', (event) => {

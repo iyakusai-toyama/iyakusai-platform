@@ -1,4 +1,4 @@
-import { PUSH_KINDS, PUSH_LABEL_MAX, type PushDevice, type PushKind, type PushMessage } from '../../shared/push.js';
+import { NOTICE_WITHHELD, PUSH_KINDS, PUSH_LABEL_MAX, type PushDevice, type PushKind, type PushMessage } from '../../shared/push.js';
 import type { PushStore, StoredSubscription } from './store.js';
 import { endpointProblem, keysProblem, PAYLOAD_MAX, sendPush, type Fetch, type PushKeys, type PushTarget } from './webpush.js';
 
@@ -10,6 +10,10 @@ import { endpointProblem, keysProblem, PAYLOAD_MAX, sendPush, type Fetch, type P
 // but a sign-in that runs out by itself does not reach the browser: a shared PC went on showing the subjects of the
 // person who had used it. Such a device is told once, without anything of the notice, and is then left alone until
 // someone signs in on it.
+//
+// The subject does not go through the browser's push service (2027-01-01). Web Push encrypts with P-256 only (RFC 8291),
+// which a quantum computer would open later from what was kept today; the standard has nothing else yet. So the push
+// carries the kind and an id, and the service worker asks the app for the subject over TLS, on the device's sign-in.
 
 /** What the push service keeps a notice for while the device is off (a day). */
 const TTL_SECONDS = 24 * 3600;
@@ -92,11 +96,23 @@ export class PushService {
     try {
       const wanted = [...new Set(userIds)].filter((id) => this.rt.store.prefs(id)[kind]);
       const { on, ended } = this.bySignIn(this.rt.store.targetsOf(wanted));
-      const [result] = await Promise.all([this.deliver(on, message, kind === 'mail_approval' ? 'high' : 'normal', kind), this.tellSignedOut(ended)]);
+      const [result] = await Promise.all([this.deliver(on, this.withheld(on, message), kind === 'mail_approval' ? 'high' : 'normal', kind), this.tellSignedOut(ended)]);
       return result;
     } catch {
       console.warn(`通知を届けられませんでした（${kind}・通知の保存ファイルを使えませんでした）`);
       return { sent: 0, failed: 0 };
+    }
+  }
+
+  /** The notice as it goes through the push service: what it says stays here, for these people's devices to ask for. */
+  private withheld(targets: StoredSubscription[], message: PushMessage): PushMessage {
+    const userIds = [...new Set(targets.map((t) => t.userId))];
+    if (userIds.length === 0) return message;
+    try {
+      return { ...message, body: NOTICE_WITHHELD, notice: this.rt.store.keepNotice(userIds, message.body, this.now()) };
+    } catch {
+      // Not kept (a full disk): the kind alone still says that there is something to open.
+      return { ...message, body: NOTICE_WITHHELD };
     }
   }
 
@@ -161,7 +177,7 @@ export function availableKinds(can: (kind: PushKind) => boolean): PushKind[] {
   return PUSH_KINDS.filter(can);
 }
 
-/** Shortens a subject for the lock screen (the kind is in the title). */
+/** Shortens a subject for the lock screen (the kind is in the title). The service worker shows up to 200 characters. */
 export function pushSubject(text: string, max = 80): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat || '（件名なし）';
