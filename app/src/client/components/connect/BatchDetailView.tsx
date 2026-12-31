@@ -21,12 +21,6 @@ const LONG_FROM = 300;
 const LOOK_AGAIN_LONG_MS = 10_000;
 const SHOWN = 200;
 
-/** As a ref: the button that was pressed may be gone, so what it did is seen, and the keyboard goes on from there. */
-const announced = (el: HTMLElement | null) => {
-  intoView(el);
-  el?.focus({ preventScroll: true });
-};
-
 /** What needs a look first. */
 const ORDER: Record<BatchItemStatus, number> = { failed: 0, unknown: 1, sending: 2, waiting: 2, sent: 2, canceled: 2 };
 
@@ -341,7 +335,7 @@ export function BatchDetailView({
 
       {message && (
         // The steps are at the end of a long page, what they did is said here above the progress.
-        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} ref={announced} tabIndex={-1} data-testid="batch-message">
+        <p className={`status ${message.kind}`} role={message.kind === 'ok' ? 'status' : 'alert'} ref={intoView} tabIndex={-1} data-testid="batch-message">
           {message.text}
         </p>
       )}

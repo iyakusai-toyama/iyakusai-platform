@@ -24,6 +24,8 @@ import { LoadStatus } from './LoadStatus';
 import { useLineSignature } from './useLineSignature';
 
 const NO_RECIPIENTS: BroadcastRecipientView[] = [];
+/** As a ref: the form opens far from the button that opened it, behind the whole list of conversations. */
+const opened = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 const newToken = () => crypto.randomUUID().replace(/-/g, '');
 
 /**
@@ -320,7 +322,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
     <section className="mail-compose line-compose" aria-labelledby="line-send-title" data-testid="line-broadcast">
       <div className="compose-head">
         <div>
-          <h3 id="line-send-title">
+          <h3 id="line-send-title" ref={opened} tabIndex={-1}>
             公式LINEを送信 <span className="source-badge source-line">LINE</span>
           </h3>
           <p className="hint compose-sub">選んだ相手に 1 人ずつ送信します。送信記録はそれぞれの会話に残ります。</p>
@@ -489,7 +491,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
           </form>
         ) : table && mergeCheck ? (
           <div className="compose-preview" data-testid="line-merge-preview">
-            <h4 ref={intoView}>送信内容の確認</h4>
+            <h4 ref={intoView} tabIndex={-1}>送信内容の確認</h4>
             <dl>
               <dt>送信元</dt>
               <dd>{o.account.name}</dd>
@@ -542,7 +544,7 @@ export function LineBroadcast({ accountId, refresh, onSent, onClose, onOpenBatch
           </div>
         ) : preview ? (
           <div className="compose-preview" data-testid="broadcast-preview">
-            <h4 ref={intoView}>送信内容の確認</h4>
+            <h4 ref={intoView} tabIndex={-1}>送信内容の確認</h4>
             <dl>
               <dt>送信元</dt>
               <dd>{preview.account.name}</dd>

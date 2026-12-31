@@ -121,6 +121,8 @@ export function useSheetPick(sheetAccount: string | null, isRecipient?: (cell: s
       setError('スプレッドシートの URL を貼り付けてください。');
       return;
     }
+    // What was pressed is disabled while the sheet is read, and loses the keyboard: it gets it back.
+    const pressed = document.activeElement;
     setBusy(true);
     setError(null);
     try {
@@ -130,6 +132,9 @@ export function useSheetPick(sheetAccount: string | null, isRecipient?: (cell: s
       setError(toFailure(err).message);
     } finally {
       setBusy(false);
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && pressed instanceof HTMLElement) pressed.focus({ preventScroll: true });
+      });
     }
   }
 

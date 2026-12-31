@@ -1056,7 +1056,7 @@ export function MailCompose({
         </form>
       ) : (
         <div className="compose-preview" data-testid="compose-preview">
-          <h4 ref={intoView}>{needsApproval ? '依頼内容の確認' : '送信内容の確認'}</h4>
+          <h4 ref={intoView} tabIndex={-1}>{needsApproval ? '依頼内容の確認' : '送信内容の確認'}</h4>
           <dl>
             <dt>差出人</dt>
             <dd>
