@@ -392,6 +392,34 @@ it('goes on with one who sends without an approval when its member has left, and
   expect((await change(other, id, { action: 'takeover' })).json).toMatchObject({ connection: { mine: true, active: true }, key: expect.any(String) });
 });
 
+describe('a member who left the committee', () => {
+  beforeEach(() => open());
+
+  it('has nothing sent any more, though nobody else asked about them', async () => {
+    const { member } = await h.people('direct');
+    const { key } = await make(member);
+    const request = { requestId: 'before' };
+    await mail(key, request);
+    await until(key, { ...MAIL, ...request }, 'sent');
+    h.ctx.host.members.get(MEMBER)!.active = false;
+    h.ctx.clock.now += 11 * 60_000;
+    expect(await mail(key, { requestId: 'after' })).toMatchObject({ status: 403, json: { message: expect.stringContaining('停止しています') } });
+    const check = await h.app.inject({ method: 'GET', url: '/v1/connect/mail', headers: { host: TEST_HOST, authorization: `Bearer ${key}` } });
+    expect(check.statusCode).toBe(403);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('is not guessed at: while nobody can say, what is asked for waits for a person', async () => {
+    const { member } = await h.people('direct');
+    const { key } = await make(member);
+    h.ctx.host.down = true;
+    h.ctx.clock.now += 47 * 60 * 60_000;
+    expect((await mail(key)).json.status).not.toBe('waiting');
+    h.ctx.clock.now += 2 * 60 * 60_000;
+    expect((await mail(key)).json).toMatchObject({ status: 'waiting', reason: expect.stringContaining('メンバーかどうかを確認できない') });
+  });
+});
+
 describe('the official LINE', () => {
   let chair: Person;
   let member: Person;

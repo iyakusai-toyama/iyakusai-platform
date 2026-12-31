@@ -8,7 +8,7 @@ import type { User } from '../domain/types.js';
 // the subject, the mail's text or a reviewer's words: a person whose direct messages are closed gets it as a mention in a channel.
 // A notice that cannot be delivered changes nothing: the counts on the mail screens are the record.
 
-export type ApprovalNoticeKind = 'requested' | 'approved' | 'scheduled' | 'returned' | 'rescheduled' | 'unscheduled' | 'send_failed' | 'send_unknown' | 'batch_trouble' | 'connect_waiting' | 'connect_trouble' | 'connect_stopped';
+export type ApprovalNoticeKind = 'requested' | 'approved' | 'scheduled' | 'returned' | 'rescheduled' | 'unscheduled' | 'send_failed' | 'send_unknown' | 'batch_trouble' | 'connect_waiting' | 'connect_trouble' | 'connect_stopped' | 'events_trouble' | 'events_stopped';
 
 export interface ApprovalNotice {
   kind: ApprovalNoticeKind;
@@ -36,6 +36,8 @@ export interface ApprovalNotice {
   batch?: { kind: 'mail' | 'line'; count: number; boxId: string; /** Asked for by a connection: once returned, it waits with the others of it. */ asked?: boolean; trouble?: string };
   /** What a connection asked for needs a person (設定 › 外部との連携, connect/gas.ts, 2027-01-01). */
   connection?: { kind: 'mail' | 'line'; name: string; boxId: string; waiting: number };
+  /** Google Apps Script cannot be told of mail and messages (設定 › 外部との連携, connect/events.ts, 2027-01-01). */
+  listener?: { name: string };
 }
 
 export type ApprovalNotifier = (notice: ApprovalNotice) => void;
@@ -45,7 +47,7 @@ export const APPROVAL_NOTICE_MAX_TARGETS = 30;
 
 /** Where the request opens in the app (a path of it). A batch of the official LINE opens on its send screen. */
 export function approvalPath(notice: Pick<ApprovalNotice, 'requestId' | 'batch' | 'connection'> & { kind?: ApprovalNoticeKind }): string {
-  if (notice.kind === 'connect_stopped') return '/#/settings/connect';
+  if (notice.kind === 'connect_stopped' || notice.kind === 'events_trouble' || notice.kind === 'events_stopped') return '/#/settings/connect';
   if (notice.connection) return notice.connection.kind === 'line' ? `/#/line/${encodeURIComponent(notice.connection.boxId)}?broadcast=1` : '/#/all?approval=list';
   if (notice.kind === 'returned' && notice.batch?.asked) return '/#/all?approval=list';
   const id = encodeURIComponent(notice.requestId);
@@ -91,9 +93,19 @@ function connectionNoticeText(notice: ApprovalNotice, connection: NonNullable<Ap
   }
 }
 
+/** What the mail or the message is about is never said. */
+function listenerNoticeText(notice: ApprovalNotice, listener: NonNullable<ApprovalNotice['listener']>, url: string | null): string {
+  const what = `GAS「${listener.name.slice(0, 60)}」`;
+  const where = `統合アプリの「設定 › 外部との連携」${url ? `\n${url}` : ''}`;
+  return notice.kind === 'events_stopped'
+    ? `⚠️ ${what}への知らせを止めています。担当者（${notice.authorName}）が、メールか公式LINE を見られなくなったためです。\n見られる人が担当を引き継ぐか、要らなければ削除してください。${where}`
+    : `⚠️ ${what}に、メールか公式LINE の知らせが届いていません。\n理由を確かめてください。届くまで、しばらくは自動で送り直します。${where}`;
+}
+
 export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string | null, now: Date = new Date()): string {
   const url = approvalUrl(publicOrigin, notice);
   if (notice.connection) return connectionNoticeText(notice, notice.connection, url).slice(0, 500);
+  if (notice.listener) return listenerNoticeText(notice, notice.listener, url).slice(0, 500);
   if (notice.batch) return batchNoticeText(notice, notice.batch, url).slice(0, 500);
   const where = `統合アプリの「メール › 承認待ち・予約」${url ? `\n${url}` : ''}`;
   const box = `受信箱：${notice.mailboxName}`;
@@ -115,6 +127,9 @@ export function approvalNoticeText(notice: ApprovalNotice, publicOrigin: string 
     connect_waiting: () => [where],
     connect_trouble: () => [where],
     connect_stopped: () => [where],
+    // Always about a listener (above).
+    events_trouble: () => [where],
+    events_stopped: () => [where],
   };
   return text[notice.kind]().join('\n').slice(0, 500);
 }

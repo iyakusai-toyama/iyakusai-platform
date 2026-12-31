@@ -1534,6 +1534,23 @@ export class DiscordAccountService {
   }
 
   /**
+   * Whether the member of a login ID is one now, for work in their name while they are not here (connect/: a program's
+   * requests, what is told to it). The Bot host's answer, reused and with the same grace as sessions; it retires the
+   * account of one who left. 'unknown': the Bot host cannot be asked beyond the grace period.
+   */
+  async memberStanding(initialLoginId: string): Promise<'member' | 'gone' | 'unknown'> {
+    const identity = this.identityByLoginId(initialLoginId);
+    if (!identity || identity.temporaryStaff) return 'gone';
+    try {
+      await this.qualify(identity.discordUserId, false, 'grace');
+    } catch (err) {
+      if (!(err instanceof AccountError)) throw err;
+      return err.code === 'DEPENDENCY_UNAVAILABLE' ? 'unknown' : 'gone';
+    }
+    return this.identityByLoginId(initialLoginId) ? 'member' : 'gone';
+  }
+
+  /**
    * A stored account in any status (pending and retired too), without any check and without asking the Bot host: for
    * the year rollover's stocktaking of grants, never for authorization.
    */

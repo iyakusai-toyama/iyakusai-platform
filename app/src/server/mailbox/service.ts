@@ -21,6 +21,9 @@ import { normalizeForSearch, type AttachmentRow, type ListFilter, type MailboxSt
 // mail (restricted.ts, 2026-10-30): only access administrators see its subject, text and attachments.
 
 /** Names of people for display and the accounts that can be granted (never used to authorize). */
+/** Whether someone is a member of the committee now; 'unknown': that cannot be asked at the moment. */
+export type Standing = (userId: string) => Promise<'member' | 'gone' | 'unknown'>;
+
 export interface People {
   lookup(userId: string): User | undefined;
   list(): User[];

@@ -4,7 +4,7 @@ import type { GasAccount, GasAnswer, GasCheck, GasConnection, GasMessage, GasMod
 import { DomainError, notFound, type User } from '../domain/types.js';
 import { HttpError } from '../http/http-error.js';
 import type { ApprovalNotifier } from '../mailbox/approval-notice.js';
-import type { People } from '../mailbox/service.js';
+import type { People, Standing } from '../mailbox/service.js';
 import type { Batches, BatchOrigin } from './batches.js';
 import { GasStore, type ConnectionRow, type RequestRow } from './gas-store.js';
 import type { BatchPorts } from './port.js';
@@ -27,6 +27,7 @@ const RECENT_SHOWN = 10;
 const STOPPED = '担当者に、この送信元から送信する権限がなくなったため、連携を停止しています。';
 const NEEDS_APPROVAL = '担当者のメールには承認が必要なため、自動では送信していません。';
 const HELD = `この連携から 1 時間に ${HOLD_AFTER_PER_HOUR} 件を超える依頼が届いたため、自動での送信を止めています。`;
+const NOT_CHECKED = '担当者がいまも委員会のメンバーかどうかを確認できないため、自動では送信していません。';
 const DELETED = '連携を削除したため、送信していません。';
 const SWITCHED = '連携を「人が確認して送信」に変更したため、自動では送信していません。';
 
@@ -49,6 +50,7 @@ const newSecret = () => {
 export interface GasDeps {
   store: ConnectStore;
   people: People;
+  standing: Standing;
   batches: () => Batches;
   ports: BatchPorts;
   notifier: ApprovalNotifier | null;
@@ -201,8 +203,9 @@ export class GasIntegrations implements BatchOrigin {
   }
 
   /** Whether a request with this key would be taken; nothing is sent. */
-  check(kind: BatchKind, authorization: unknown): GasCheck {
+  async check(kind: BatchKind, authorization: unknown): Promise<GasCheck> {
     const row = this.authorize(kind, authorization);
+    await this.deps.standing(row.owner_id);
     const owner = this.owner(row);
     if (!owner) throw refuse(STOPPED);
     return { name: row.name, from: owner.account.name, mode: row.mode };
@@ -210,6 +213,8 @@ export class GasIntegrations implements BatchOrigin {
 
   /** Asked again with the same ID, it answers with how the first one stands. */
   async submit(connection: ConnectionRow, externalId: string, message: GasMessage): Promise<GasAnswer> {
+    // Someone who left is found out by asking: nobody else may have asked since (their account is closed by the answer).
+    const standing = await this.deps.standing(connection.owner_id);
     const earlier = this.data.byExternal(connection.id, externalId);
     if (earlier) return earlier.state === 'launching' ? this.launch(earlier) : this.answer(earlier);
     const owner = this.owner(connection);
@@ -218,7 +223,7 @@ export class GasIntegrations implements BatchOrigin {
       throw refuse(STOPPED);
     }
     const many = () => this.data.since(connection.id, new Date(this.deps.now() - HOUR_MS).toISOString()) >= HOLD_AFTER_PER_HOUR;
-    const held = connection.mode === 'confirm' ? null : !owner.account.automatic ? NEEDS_APPROVAL : many() ? HELD : null;
+    const held = connection.mode === 'confirm' ? null : standing !== 'member' ? NOT_CHECKED : !owner.account.automatic ? NEEDS_APPROVAL : many() ? HELD : null;
     const waits = connection.mode === 'confirm' || held !== null;
     const id = `gr_${randomBytes(16).toString('hex')}`;
     this.data.add({ id, connection_id: connection.id, external_id: externalId, created_at: this.at(), recipient: recipientOf(message), state: waits ? 'waiting' : 'launching', reason: held }, message);

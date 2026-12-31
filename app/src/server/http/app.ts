@@ -735,6 +735,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         session: (request) => discordApi!.currentSession(request),
         people: { lookup: (userId) => discordApi!.lookupUser(userId), list: () => discordApi!.listUsers() },
         discordUserIdOf: (userId) => discordApi!.discordUserIdOf(userId),
+        memberStanding: (userId) => discordApi!.memberStanding(userId),
         inProcess: (request) => discordApi!.inProcess(request),
         clock,
         now: () => Date.parse(clock()),
@@ -1045,7 +1046,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const lineState = options.line?.store ?? null;
     registerDemoMailSend(app, options.demoMail, {
       requireUser,
-      isMember: (u) => isVerifiedCommitteeReader(store.current, u),
+      // Also of someone looked up without a request (GAS に知らせる).
+      isMember: (u) => isVerifiedCommitteeReader(store.current, syntheticCommitteeReader(store.current, u)),
       people: { lookup: (userId) => findUser(store.current, userId), list: () => store.current.users.filter((u) => !u.disabled) },
       linePort: lineRoutes?.batchPort() ?? null,
       mayReplyLine: (u) => lineState !== null && lineState.current.accounts.some((a) => canReplyLine(lineState.current, u, a.id)),

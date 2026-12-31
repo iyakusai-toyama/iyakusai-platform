@@ -21,6 +21,8 @@ import { MasterSync } from '../books/master/sync.js';
 import { SheetsClient, SheetsSync, SheetsWriter } from '../books/sheets.js';
 import { BooksStore } from '../books/store.js';
 import { booksOf } from '../books/views.js';
+import type { Fetch as EventFetch } from '../connect/event-post.js';
+import { LineEvents, MailEvents } from '../connect/event-sources.js';
 import { openConnect, withBatches, type ConnectRuntime } from '../connect/runtime.js';
 import type { SheetSource } from '../connect/sheet-source.js';
 import type { ConnectView } from '../../shared/connect.js';
@@ -57,7 +59,7 @@ import { MailSender } from './send.js';
 import { readSendForm, sendFormBytes, sendFormParser, type SendFormLimits } from './send-form.js';
 import { registerSignatureRoutes, SignatureStore } from './signature.js';
 import { DEFAULT_ORGANIZATION } from '../../shared/signature.js';
-import { MailboxService, type People } from './service.js';
+import { MailboxService, type People, type Standing } from './service.js';
 import { smtpTransport, type MailTransport, type SmtpSettings } from './smtp.js';
 import type { MailboxStore } from './store.js';
 import type { FeatureStatusBoard } from '../ops/feature-status.js';
@@ -102,6 +104,8 @@ export interface MailboxRuntime {
   /** Replace reading spreadsheets, and the times of the batches (tests of connect/). */
   sheetSource?: SheetSource;
   connectTimes?: { mailGapMs?: number; lineGapMs?: number; roundMs?: number };
+  /** Replaces the way to Google Apps Script (tests of connect/). */
+  eventFetch?: EventFetch;
   /** 設定 › 期限と見張り (2026-12-11): told whether each optional feature built here started. Absent in tests. */
   features?: FeatureStatusBoard | null;
   /**
@@ -125,6 +129,8 @@ export interface MailboxRouteDeps {
   people: People;
   /** Discord ID of an account (the trial list names Discord accounts). */
   discordUserIdOf: (userId: string) => string | null;
+  /** Asked before anything is done in a member's name while they are not here (connect/). */
+  memberStanding: Standing;
   /**
    * This process's own request as a member (an AI connection's tool, discord-auth's readAs): no device is left open there,
    * so the idle limit below does not ask for the password again (docs/mcp.md §1). Absent: no such request.
@@ -821,12 +827,25 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
   const drafts = sender && sendConfig ? openMailDrafts(rt.config.dataDir) : null;
   if (drafts) app.addHook('onClose', async () => drafts.close());
   const sending = registerMailSendRoutes(app, { service, addresses: rt.addresses, sender, sendConfig, approvals, signatures, organization, drafts, reader, parse: deps.parse, clock: deps.clock, now, connect: connect?.view ?? null, ...(connect ? { integrationLabel: connect.integrationLabel } : {}), ...(rt.sendDueIntervalMs ? { sendDueIntervalMs: rt.sendDueIntervalMs } : {}) });
+  // Who may read the mail at all, for work without a session here (a task's link, what is told to Google Apps Script):
+  // the trial list applies, the idle limit does not.
+  const caseReader = (user: User) => {
+    const discordUserId = user.disabled ? null : deps.discordUserIdOf(user.id);
+    return !!discordUserId && opens(discordUserId);
+  };
   if (connect) {
     const lineStore = line?.store ?? null;
+    const link = (path: string) => (deps.publicOrigin ? `${deps.publicOrigin.replace(/\/+$/, '')}${path}` : null);
     connect.register(app, {
       people: deps.people,
       mail: sender && sendConfig ? { store: rt.store, addresses: rt.addresses, service, sender, maxAttachmentBytes: sendConfig.maxAttachmentBytes, ...(rt.connectTimes?.mailGapMs !== undefined ? { gapMs: rt.connectTimes.mailGapMs } : {}) } : null,
       notifier: deps.approvalNotifier ?? null,
+      standing: deps.memberStanding,
+      events: {
+        sources: [new MailEvents(rt.store, rt.addresses, caseReader, link), ...(lineStore ? [new LineEvents(lineStore, caseReader, link)] : [])],
+        mailboxes: rt.addresses.mailboxes,
+        fetch: rt.eventFetch ?? fetch,
+      },
       reader,
       maySend: (user) => sending.optionsFor(user).from.length > 0 || (lineStore !== null && lineStore.current.accounts.some((a) => canReplyLine(lineStore.current, user, a.id))),
       parse: deps.parse,
@@ -835,11 +854,6 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     });
   }
 
-  // Task links show a message's subject; the trial list applies, the idle limit does not (no session here).
-  const caseReader = (user: User) => {
-    const discordUserId = user.disabled ? null : deps.discordUserIdOf(user.id);
-    return !!discordUserId && opens(discordUserId);
-  };
   const cases: MailCaseSource = {
     readable: (user, messageId) => caseReader(user) && service.provenance(user, messageId) !== null,
     provenance: (user, messageId) => (caseReader(user) ? service.provenance(user, messageId) : null),
