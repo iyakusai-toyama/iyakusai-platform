@@ -11,7 +11,7 @@ import { READ_ONLY, refusalOf, urlOf, type RunTool } from './tool-kit.js';
 // 月の締め, and 請求と入金. The rest of what 会計を見る shows beside books:read's tools (tools.ts), read the same way: the
 // screens' own routes as the member, field by field.
 //
-// A scope of its own, ticked by hand on the consent page: the payers' names of the bank's lines are in 請求と入金, which
+// A scope of its own on the consent page: the payers' names of the bank's lines are in 請求と入金, which
 // books:read alone has never sent (2026-12-21, review). Nothing here writes: 締め, 請求, 入金の確定 and 現金の確認 are the
 // screen's.
 

@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { DiscordSessionResponse, SessionResponse } from '../../shared/api';
-import { MCP_SCOPE_LABELS, OPT_IN_MCP_SCOPES, type McpRedirect, type McpRequestView, type McpScope } from '../../shared/mcp';
+import { MCP_SCOPE_LABELS, type McpRedirect, type McpRequestView, type McpScope } from '../../shared/mcp';
 import { factorKinds, type MfaEmailCodeSent, type MfaFactorKind, type MfaStatusResponse, type PasskeyRequestOptions, type SecondFactorInput } from '../../shared/mfa';
 import { api, toFailure } from '../api';
 import { useLoader } from '../useLoader';
@@ -38,9 +38,9 @@ export function McpConsent() {
   const [message, setMessage] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   // The scopes the member unticked: the view is read again after the password and the second factor, and a set of
-  // what was left out keeps the choice across those reads (every scope starts ticked, but those of OPT_IN_MCP_SCOPES,
-  // such as booking, which are turned on by hand, 2026-12-21).
-  const [left, setLeft] = useState<ReadonlySet<McpScope>>(() => new Set(OPT_IN_MCP_SCOPES));
+  // what was left out keeps the choice across those reads (every scope starts ticked, booking too: the chairperson's
+  // decision, 2027-01-01).
+  const [left, setLeft] = useState<ReadonlySet<McpScope>>(() => new Set());
 
   const load = useCallback(
     async (signal: AbortSignal): Promise<Loaded> => {
@@ -190,7 +190,7 @@ export function McpConsent() {
                 </fieldset>
                 <ul className="hint mcp-notes">
                   <li>AI はメールを送信できません。下書きを作るところまでです。</li>
-                  <li>AI に読ませたメールやタスクの内容は、つないだ AI のサービスに送られます。</li>
+                  <li>AI に読ませた内容（メール・タスクのほか、許可した範囲の会計・連絡先・公式LINE・議事録など）は、つないだ AI のサービスに送られます。渡したくない範囲は、印を外してください。</li>
                   <li>接続は {view.connectionDays} 日続きます。過ぎたら、AI の側からもう一度接続してください。</li>
                   <li>接続は、統合システムの「設定 › AI の接続」からいつでも取り消せます。</li>
                 </ul>
