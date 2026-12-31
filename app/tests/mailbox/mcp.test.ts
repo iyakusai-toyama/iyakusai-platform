@@ -12,7 +12,7 @@ import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { DayOfStore } from '../../src/server/dayof/store.js';
 import { seedRentalDemo } from '../../src/server/rental/seed.js';
 import { RentalStore } from '../../src/server/rental/store.js';
-import { DEFAULT_MCP_SCOPES, OPT_IN_MCP_SCOPES } from '../../src/shared/mcp.js';
+import { DEFAULT_MCP_SCOPES } from '../../src/shared/mcp.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import type { FeedRecord } from '../../src/server/line/feed.js';
@@ -158,6 +158,8 @@ function fakeTasks(): TaskRuntime {
 let demoBooks: DemoBooks | null = null;
 let items: { rental: RentalStore; dayof: DayOfStore } | null = null;
 let office: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore } | null = null;
+/** Every one a test opened (it may build twice): open files keep the folder from being removed on Windows. */
+let offices: { board: BulletinStore; decisions: DecisionsStore; calendar: CalendarStore }[] = [];
 const ALL_SCOPES = ['mail:read', 'mail:draft', 'tasks:read', 'tasks:write', 'books:read'];
 /** The tools of 会計 that read (books:read). */
 const BOOKS_READ_TOOLS = ['books_report', 'books_balance_sheet', 'books_list_transactions', 'books_get_transaction', 'books_list_claims', 'books_list_accounts'];
@@ -178,6 +180,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
   // 事務: the board, the decision register, the calendar and the minutes, each on files of the test's own.
   const config = options.office ? { ...base, minutes: { workerKey: randomBytes(32), audioRetentionDays: 14, dataDir: base.dataDir } } : base;
   office = options.office ? { board: new BulletinStore(path.join(dir, 'board')), decisions: new DecisionsStore(path.join(dir, 'decisions')), calendar: new CalendarStore(path.join(dir, 'calendar')) } : null;
+  if (office) offices.push(office);
   // 物品貸出 with the demo's synthetic items and groups, and the festival-day board.
   items = options.items ? { rental: new RentalStore(path.join(dir, 'rental'), { demo: true }), dayof: new DayOfStore(path.join(dir, 'dayof')) } : null;
   if (items) seedRentalDemo(items.rental);
@@ -249,6 +252,9 @@ afterEach(async () => {
   items?.rental.close();
   items?.dayof.close();
   items = null;
+  for (const o of offices) for (const store of [o.board, o.decisions, o.calendar]) store.close();
+  offices = [];
+  office = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -313,7 +319,7 @@ async function openRequest(o: { clientId?: string; redirect?: string; scope?: st
 /** The whole sign-in of an assistant for the member, by hand: tokens of a new connection. */
 async function connect(session: string, scopes?: string[]) {
   const { verifier, challenge } = pkce();
-  // The scopes asked for by name, as an assistant does from the challenge: booking (books:write) comes only so.
+  // The scopes asked for by name, as an assistant does from the challenge.
   const { requestId, binding } = await openRequest({ challenge, ...(scopes ? { scope: scopes.join(' ') } : {}) });
   const approved = await call('POST', '/api/mcp/request/approve', { cookie: `${session}; ${binding}`, body: { requestId, ...(scopes ? { scopes } : {}) } });
   expect(approved.status).toBe(200);
@@ -1606,10 +1612,10 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     expect(jsonOf(await client.callTool({ name: 'whoami' })).scopes).toEqual(['books:read', 'books:write']);
     expect(client.getInstructions()).toContain('会計に書く道具は、接続した委員の名前で記帳し');
     // The consent page and the settings screen list the part in the screens' order, after 会計を読む.
-    // Asked for nothing by name: everything offered but booking, which only an explicit ask brings (review 1).
+    // Asked for nothing by name: everything offered, booking too (the chairperson's decision, 2027-01-01).
     const { challenge } = pkce();
     const { requestId, binding } = await openRequest({ challenge });
-    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(ALL_SCOPES);
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${binding}`, body: { requestId } })).json.scopes).toEqual(WRITE_SCOPES);
     const asked = await openRequest({ challenge, scope: WRITE_SCOPES.join(' ') });
     expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(WRITE_SCOPES);
     expect((await call('GET', '/api/mcp/connections', { cookie: session })).json.scopes).toEqual(WRITE_SCOPES);
@@ -1944,16 +1950,16 @@ describe('MCP: 送る前のメールを読む・承認待ちの本文を直す�
     expect((await client.callTool({ name: 'mail_update_draft', arguments: { draftId: own.json.id, expectedVersion: 1, to: 'someone@elsewhere.example' } })).isError).toBe(true);
   });
 
-  it('offers the change of a waiting mail only to a connection allowed it by hand, beside the reading', async () => {
+  it('offers the change of a waiting mail only to a connection allowed it, beside the reading', async () => {
     const { session } = await reviewing();
     const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
     expect(await names(['mail:outgoing'])).not.toContain('mail_revise_approval');
     // Without the reading there is nothing to read the version from, so the change does not come alone.
     expect(await names(['mail:revise'])).toEqual(['whoami']);
     expect(await names(REVISE)).toEqual(['whoami', 'mail_list_approvals', 'mail_get_approval', 'mail_revise_approval', 'mail_list_own_drafts', 'mail_get_own_draft']);
-    // Asked for nothing by name, a connection gets the reading but never the change (OPT_IN_MCP_SCOPES).
+    // Asked for nothing by name, the consent page lists it with the rest, ticked: the member unticks what they keep.
     const asked = await openRequest({ challenge: pkce().challenge });
-    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(SCOPES.filter((s) => s !== 'mail:revise'));
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(SCOPES);
   });
 
   it('changes the text of a waiting mail as its reviewer: it keeps waiting, nothing is sent, and the history says who and with what', async () => {
@@ -2175,11 +2181,9 @@ describe('MCP: 連絡先と団体・公式LINE を読む（contacts:read・line:
     const line = await names(['line:read']);
     expect(line.map((t) => t.name)).toEqual(['whoami', ...LINE_TOOLS]);
     expect([...line, ...(await names(['contacts:read']))].every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
-    // Asked for nothing by name, a connection gets neither: they hold what people outside said and where they live
-    // (OPT_IN_MCP_SCOPES; the same list leaves them unticked on the consent page).
+    // Asked for nothing by name, the consent page lists both, ticked (the chairperson's decision, 2027-01-01).
     const asked = await openRequest({ challenge: pkce().challenge });
-    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(['mail:read']);
-    expect(OPT_IN_MCP_SCOPES).toEqual(expect.arrayContaining(['contacts:read', 'line:read']));
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(SCOPES);
     // A server without the official LINE account says so, not an empty list.
     const client = await mcpClient((await connect(session, ['line:read'])).access_token);
     expect((await client.callTool({ name: 'line_list_conversations', arguments: {} })).isError).toBe(true);
@@ -2281,8 +2285,6 @@ describe('MCP: 会計の帳簿を読む（books:records、2027-01-01）', () => 
     // books:read alone keeps the tools it had.
     const before = await (await mcpClient((await connect(session, ['books:read'])).access_token)).listTools();
     expect(before.tools.map((t) => t.name)).toEqual(['whoami', ...BOOKS_READ_TOOLS]);
-    // A client that asks for no scope is not given it without the member's hand.
-    expect(OPT_IN_MCP_SCOPES).toContain('books:records');
     expect(DEFAULT_MCP_SCOPES).not.toContain('books:records');
   });
 
@@ -2360,7 +2362,6 @@ describe('MCP: 予定と決定事項に書く・メールを整理する（offic
     expect((await names(['mail:read', 'mail:triage'])).filter((n) => all.includes(n))).toEqual(TRIAGE_TOOLS);
     // Without the reading there is nothing to name: no tool.
     expect(await names(['mail:triage'])).toEqual(['whoami']);
-    expect(OPT_IN_MCP_SCOPES).toEqual(expect.arrayContaining(['mail:triage', 'office:write']));
     // The gate opens the write routes of the scopes mcp.json offers, and no other.
     expect(mcpWriteRoutes(['mail:read', 'office:read'])).toEqual([]);
     expect(mcpWriteRoutes(['books:write'])).toEqual(MCP_WRITE_ROUTES);
