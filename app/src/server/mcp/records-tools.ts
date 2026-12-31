@@ -2,16 +2,17 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { LedgerCashbook } from '../../shared/books-ledger-reports.js';
 import { CASH_KIND_LABELS, CASH_STATE_LABELS, type CashEntryView, type CashScreen } from '../../shared/books-cash.js';
+import type { FinancialDetailLine, FinancialFigures, LedgerFinancialReport } from '../../shared/books-financial-report.js';
 import type { LedgerGeneral, LedgerJournal } from '../../shared/books-double-entry.js';
 import { CLOSE_STATE_LABELS, type MonthCloseSheet, type MonthCloseView } from '../../shared/books-month-close.js';
 import { INVOICE_STATE_LABELS, type DepositView, type InvoiceDetailResponse, type InvoiceView, type PaymentsOverview } from '../../shared/payments.js';
 import { READ_ONLY, refusalOf, urlOf, type RunTool } from './tool-kit.js';
 
-// 会計の帳簿 (books:records, 2027-01-01, ../../../docs/mcp.md §5.5): 出納帳, 現金の数え, 仕訳帳, 総勘定元帳, the checks of
-// 月の締め, and 請求と入金. The rest of what 会計を見る shows beside books:read's tools (tools.ts), read the same way: the
+// 会計の帳簿 (books:records, 2027-01-01, ../../../docs/mcp.md §5.5): 出納帳, 現金の数え, 仕訳帳, 総勘定元帳, 財務レポート, the
+// checks of 月の締め, and 請求と入金. The rest of what 会計を見る shows beside books:read's tools (tools.ts), read the same way: the
 // screens' own routes as the member, field by field.
 //
-// A scope of its own, ticked by hand on the consent page: the payers' names of the bank's lines are in 請求と入金, which
+// A scope of its own on the consent page: the payers' names of the bank's lines are in 請求と入金, which
 // books:read alone has never sent (2026-12-21, review). Nothing here writes: 締め, 請求, 入金の確定 and 現金の確認 are the
 // screen's.
 
@@ -90,13 +91,14 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
     'books_cash',
     {
       title: '会計：現金',
-      description: `現金の口座の残高、確認待ちの出し入れ（どの年度のものも）、年度の出し入れと、金庫を数えた記録（帳簿との差・理由）、預かっているお金を返します。${VIEW}`,
-      inputSchema: z.object({ fiscalYear }),
+      description: `現金の口座の残高、確認待ちの出し入れ（どの年度のものも）、年度の出し入れと、金庫を数えた記録（帳簿との差・理由）、預かっているお金を返します。出し入れと数えた記録は新しい順で、page は両方に効きます（続きがあるかは pages）。${VIEW}`,
+      inputSchema: z.object({ fiscalYear, page }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async ({ page: at, ...args }) =>
       run('books_cash', undefined, async () => {
         const c = await get<CashScreen>('/api/books/ledger/cash', args);
+        const [entries, counts] = [cut(c.entries, at), cut(c.counts, at)];
         return {
           fiscalYear: c.fiscalYear,
           today: c.today,
@@ -104,9 +106,11 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
           secondCheckFromYen: c.settings.checkYen,
           accounts: c.cashAccounts.map((a) => ({ accountId: a.accountId, title: a.title, balanceYen: a.balanceYen, active: a.active })),
           waiting: c.pending.map(cashEntry),
-          entries: c.entries.slice(0, ROWS.default).map(cashEntry),
+          page: entries.page,
+          pages: Math.max(entries.pages, counts.pages),
+          entries: entries.rows.map(cashEntry),
           entriesTotal: c.entries.length,
-          counts: c.counts.slice(0, ROWS.default).map((n) => ({ account: n.accountTitle, countedOn: n.countedOn, countedYen: n.countedYen, bookYen: n.bookYen, differenceYen: n.differenceYen, notBookedYen: n.unbookedYen, reason: n.reason, countedBy: n.countedByName, witness: n.witnessName })),
+          counts: counts.rows.map((n) => ({ account: n.accountTitle, countedOn: n.countedOn, countedYen: n.countedYen, bookYen: n.bookYen, differenceYen: n.differenceYen, notBookedYen: n.unbookedYen, reason: n.reason, countedBy: n.countedByName, witness: n.witnessName })),
           countsTotal: c.counts.length,
           held: c.held.map((h) => ({ account: h.accountTitle, counterparty: h.counterparty, balanceYen: h.balanceYen, lastDate: h.lastDate })),
         };
@@ -171,6 +175,47 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
       }),
   );
 
+  const figures = (f: FinancialFigures) => ({ budgetYen: f.budgetYen, actualYen: f.actualYen, remainingYen: f.remainingYen, byMonth: f.byMonth });
+  const detail = (l: FinancialDetailLine) => ({ number: l.number, kind: l.kindLabel, accrualDate: l.accrualDate, date: l.date, title: l.title, counterparty: l.counterparty, memo: l.memo, department: l.department, amountYen: l.amountYen, receipts: l.receipts, source: l.sourceLabel });
+
+  server.registerTool(
+    'books_financial_report',
+    {
+      title: '会計：財務レポート',
+      description: `年度の初めからある日までの財務レポートを返します：収支計算書（科目ごとの予算・実績・月ごと）、貸借対照表、口座の出し入れ、部局ごとの収支、前の月との比べ、検算、5 万円を超える支出、これから入る・出るお金。byMonth は months の順です。details に科目の名前を入れると、その科目の明細も付きます。使えるのは、設定で財務レポートを使っているときだけです。${VIEW}`,
+      inputSchema: z.object({ fiscalYear, date: dateOnly.optional().describe('この日まで（YYYY-MM-DD。省くと今日）'), details: z.string().min(1).max(80).optional().describe('明細を見る科目の名前（statement の name）'), page }),
+      annotations: READ_ONLY,
+    },
+    async ({ details, page: at, ...args }) =>
+      run('books_financial_report', undefined, async () => {
+        const r = await get<LedgerFinancialReport>('/api/books/ledger/financial-report', args);
+        const groups = details === undefined ? [] : r.details.filter((d) => d.name === details);
+        const lines = groups.flatMap((g) => g.lines);
+        const { rows, ...rest } = cut(lines, at);
+        return {
+          fiscalYear: r.fiscalYear,
+          from: r.yearFrom,
+          through: r.date,
+          closedThrough: r.closedThrough,
+          months: r.months.map((m) => m.label),
+          budgetSet: r.budgetSet,
+          statement: r.statement.map((s) => ({ name: s.name, kind: s.kind === 'income' ? '収入' : '支出', group: s.group, ...figures(s) })),
+          income: figures(r.income),
+          expense: figures(r.expense),
+          surplus: figures(r.surplus),
+          sheet: r.sheet.map((l) => ({ section: { assets: '資産', liabilities: '負債', net: '正味財産' }[l.section], title: l.title, level: l.level, startYen: l.startYen, endYen: l.endYen })),
+          money: r.money.map((m) => ({ title: m.title, openingYen: m.openingYen, inYen: m.inYen, outYen: m.outYen, closingYen: m.closingYen })),
+          departments: r.departments.map((d) => ({ department: d.department || '（部局なし）', incomeYen: d.incomeYen, expenseYen: d.expenseYen, surplusYen: d.surplusYen })),
+          compare: { previous: r.compare.previous, current: r.compare.current },
+          open: r.open.map((o) => ({ kind: o.kindLabel, source: o.sourceLabel, count: o.count, amountYen: o.amountYen })),
+          upcoming: r.upcoming.slice(0, ROWS.max).map((u) => ({ kind: u.kindLabel, due: u.due, accrualDate: u.accrualDate, counterparty: u.counterparty, memo: u.memo, title: u.title, source: u.sourceLabel, amountYen: u.amountYen })),
+          large: r.large.slice(0, ROWS.max).map(detail),
+          check: { ...r.check, ok: r.check.unexplainedYen === 0 },
+          ...(details === undefined ? {} : { details: { name: details, totalYen: groups.reduce((n, g) => n + g.totalYen, 0), ...rest, lines: rows.map(detail) } }),
+        };
+      }),
+  );
+
   server.registerTool(
     'books_month_close',
     {
@@ -202,6 +247,8 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
         return {
           today: v.today,
           closedThrough: v.closedThrough,
+          // The route answers a month it cannot close with the one it offers: say so, not as if it were the one asked.
+          ...(args.month && args.month !== v.target.month ? { note: `${args.month} までの締めは、いまは選べません。代わりに ${v.target.rangeLabel} について答えています。` } : {}),
           next: {
             month: v.target.month,
             label: v.target.rangeLabel,

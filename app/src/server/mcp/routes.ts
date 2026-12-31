@@ -3,6 +3,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { McpConnectionView, McpConnectionsResponse, McpRedirect, McpScope } from '../../shared/mcp.js';
+import { PROPOSAL_OUTCOMES, type McpProposalOutcome, type McpProposalsResponse } from '../../shared/mcpProposals.js';
 import type { LoginAudit } from '../discord-auth/audit.js';
 import { AttemptLimiter, FailureLimiter, type InternalWriteRoute, type StandingMember } from '../discord-auth/http.js';
 import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
@@ -191,6 +192,23 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     return { revoked: true };
   });
 
+  // ---- AI からの確認待ち (2027-01-01): the signed-in member's own. The press itself is not here: their browser sends it to
+  // the screen's own route (shared/mcpProposals.ts), then says here how it ended.
+  app.get('/api/mcp/proposals', async (request, reply) => {
+    const identity = d.identityOf(request);
+    if (!identity) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    const response: McpProposalsResponse = { proposals: identity.temporaryStaff ? [] : rt.proposals.waiting(identity.discordUserId) };
+    return reply.header('Cache-Control', 'no-store').send(response);
+  });
+  app.post('/api/mcp/proposals/:id/settle', async (request, reply) => {
+    const identity = d.identityOf(request);
+    if (!identity) return reply.code(401).send(fail('unauthenticated', 'ログインしてください。'));
+    const outcome = (request.body as { outcome?: unknown } | null)?.outcome;
+    if (!(PROPOSAL_OUTCOMES as readonly unknown[]).includes(outcome)) return reply.code(400).send(fail('validation', '操作を指定してください。'));
+    if (identity.temporaryStaff || !rt.proposals.settle(identity.discordUserId, String((request.params as { id?: string }).id ?? ''), outcome as McpProposalOutcome)) return reply.code(404).send(fail('not_found', 'この確認待ちは、もうありません（済んだか、時間切れです）。'));
+    return { settled: true };
+  });
+
   // ---- Discovery (public documents)
   const resourceMetadata = async (_request: FastifyRequest, reply: FastifyReply) => reply.header('Cache-Control', 'public, max-age=300').send(authorization.resourceMetadata());
   app.get(`/.well-known/oauth-protected-resource${MCP_ENDPOINT_PATH}`, resourceMetadata);
@@ -359,6 +377,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       clock: d.clock,
       origin: rt.origin,
       serverVersion: d.serverVersion ?? '1',
+      proposals: rt.proposals,
       record: (entry) => rt.calls.record({ at: now(), account: m.user.id, connection: m.connectionId, client: m.clientName, ...entry }),
     });
   });

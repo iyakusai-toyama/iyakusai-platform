@@ -1,0 +1,122 @@
+import { randomBytes } from 'node:crypto';
+import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
+import { DomainError } from '../domain/types.js';
+import { writeFileDurable } from '../durable-file.js';
+
+// AI からの確認待ち (2027-01-01, ../../shared/mcpProposals.ts): mcp-proposals.json beside the account file. What an
+// assistant prepared for its member, until the member presses, puts it away, or PROPOSAL_HOURS pass. Nothing here does
+// what a proposal says: the press is the member's browser's own request, and this file then only notes how it ended.
+//
+// The text of a notice waits in the file for a day at most: what was settled or ran out keeps its ID, kind and end
+// alone (for the assistant to ask how it went), and leaves the file with the next write after another day.
+
+export const MCP_PROPOSALS_FILE = 'mcp-proposals.json';
+const HOURS_MS = PROPOSAL_HOURS * 3_600_000;
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
+const approval = { approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1), comment: z.string().max(10_000) };
+const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('board_post'), notice: z.strictObject({ title: z.string().min(1), body: z.string(), important: z.boolean(), departments: z.array(z.string()), startsOn: date, endsOn: date }) }),
+  z.strictObject({ kind: z.literal('mail_approve'), ...approval, sendAt: z.string().nullable() }),
+  z.strictObject({ kind: z.literal('mail_return'), ...approval }),
+]);
+const storedSchema = z.object({
+  id: z.string().regex(PROPOSAL_ID),
+  discordUserId: z.string().min(1),
+  kind: z.enum(['board_post', 'mail_approve', 'mail_return']),
+  body: bodySchema.nullable(),
+  clientName: z.string(),
+  createdAt: z.number(),
+  endedAt: z.number().nullable(),
+  outcome: z.enum(PROPOSAL_OUTCOMES).nullable(),
+});
+type Stored = z.infer<typeof storedSchema>;
+
+export type McpProposalState = 'waiting' | 'expired' | McpProposalOutcome;
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+export class McpProposals {
+  private items: Stored[] = [];
+  /** Why the file could not be read (then nothing of it is used, and it is kept beside at the first write); else null. */
+  readonly unreadable: string | null = null;
+  private readonly now: () => number;
+
+  constructor(
+    private readonly file: string | null,
+    o: { now?: () => number } = {},
+  ) {
+    this.now = o.now ?? Date.now;
+    if (!file || !existsSync(file)) return;
+    try {
+      this.items = z.object({ version: z.literal(1), proposals: z.array(storedSchema) }).parse(JSON.parse(readFileSync(file, 'utf8'))).proposals;
+    } catch (err) {
+      this.unreadable = err instanceof Error ? err.name : 'error';
+    }
+  }
+
+  static besideAccounts(accountsFile: string, o: { now?: () => number } = {}): McpProposals {
+    return new McpProposals(join(dirname(accountsFile), MCP_PROPOSALS_FILE), o);
+  }
+
+  static memory(o: { now?: () => number } = {}): McpProposals {
+    return new McpProposals(null, o);
+  }
+
+  private stateOf(p: Stored): McpProposalState {
+    return p.outcome ?? (this.now() >= p.createdAt + HOURS_MS ? 'expired' : 'waiting');
+  }
+
+  private save(next: Stored[]): void {
+    const now = this.now();
+    // What ended a day ago goes; what ended keeps no text.
+    const kept = next.filter((p) => (p.endedAt ?? p.createdAt + HOURS_MS) + HOURS_MS > now).map((p) => (this.stateOf(p) === 'waiting' ? p : { ...p, body: null }));
+    if (this.file) {
+      if (this.unreadable && existsSync(this.file)) {
+        const aside = `${this.file}.unreadable`;
+        if (!existsSync(aside)) copyFileSync(this.file, aside, constants.COPYFILE_EXCL);
+      }
+      writeFileDurable(this.file, `${JSON.stringify({ version: 1, proposals: kept }, null, 2)}\n`);
+    }
+    this.items = kept;
+  }
+
+  private view(p: Stored & { body: McpProposalBody }): McpProposalView {
+    return { id: p.id, body: p.body, clientName: p.clientName, createdAt: iso(p.createdAt), expiresAt: iso(p.createdAt + HOURS_MS) };
+  }
+
+  /** The member's own that wait, oldest first. */
+  waiting(discordUserId: string): McpProposalView[] {
+    return this.items.flatMap((p) => (p.discordUserId === discordUserId && p.body && this.stateOf(p) === 'waiting' ? [this.view({ ...p, body: p.body })] : []));
+  }
+
+  /** Every one of the member's of the last two days, newest first, with how it stands: no text. */
+  states(discordUserId: string): { id: string; kind: Stored['kind']; state: McpProposalState; createdAt: string; endedAt: string | null }[] {
+    return this.items
+      .filter((p) => p.discordUserId === discordUserId)
+      .map((p) => ({ id: p.id, kind: p.kind, state: this.stateOf(p), createdAt: iso(p.createdAt), endedAt: p.endedAt === null ? null : iso(p.endedAt) }))
+      .reverse();
+  }
+
+  /** Puts one before the member. The same thing asked again while it waits is the same one. */
+  add(discordUserId: string, body: McpProposalBody, clientName: string): McpProposalView {
+    const parsed = bodySchema.parse(body);
+    const same = this.waiting(discordUserId).find((p) => JSON.stringify(p.body) === JSON.stringify(parsed));
+    if (same) return same;
+    if (this.waiting(discordUserId).length >= PROPOSALS_MAX) throw new DomainError('conflict', `確認待ちが ${PROPOSALS_MAX} 件たまっています。委員がアプリのホームで確かめてから、もう一度頼んでください。`);
+    const p = { id: `mp_${randomBytes(16).toString('hex')}`, discordUserId, kind: parsed.kind, body: parsed, clientName, createdAt: this.now(), endedAt: null, outcome: null };
+    this.save([...this.items, p]);
+    return this.view(p);
+  }
+
+  /** The member pressed it (and the route accepted), or put it away. False: not theirs, or it no longer waits. */
+  settle(discordUserId: string, id: string, outcome: McpProposalOutcome): boolean {
+    const found = this.items.find((p) => p.id === id && p.discordUserId === discordUserId);
+    if (!found || this.stateOf(found) !== 'waiting') return false;
+    this.save(this.items.map((p) => (p === found ? { ...p, body: null, outcome, endedAt: this.now() } : p)));
+    return true;
+  }
+}
