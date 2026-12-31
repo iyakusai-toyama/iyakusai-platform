@@ -38,8 +38,8 @@ export function McpConsent() {
   const [message, setMessage] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   // The scopes the member unticked: the view is read again after the password and the second factor, and a set of
-  // what was left out keeps the choice across those reads (every scope starts ticked, but booking: OPT_IN_MCP_SCOPES
-  // starts unticked and is turned on by hand, 2026-12-21).
+  // what was left out keeps the choice across those reads (every scope starts ticked, but those of OPT_IN_MCP_SCOPES,
+  // such as booking, which are turned on by hand, 2026-12-21).
   const [left, setLeft] = useState<ReadonlySet<McpScope>>(() => new Set(OPT_IN_MCP_SCOPES));
 
   const load = useCallback(
