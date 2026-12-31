@@ -1,0 +1,201 @@
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import type { MailApprovalDetail } from '../../shared/mailbox';
+import { PROPOSAL_KIND_LABELS, proposalRequest, type McpProposalBody, type McpProposalOutcome, type McpProposalView, type McpProposalsResponse } from '../../shared/mcpProposals';
+import { api, ApiFailure, fmtDate, toFailure } from '../api';
+import { useLoader } from '../useLoader';
+import { LoadStatus } from './LoadStatus';
+import { shownMail, shownNotice, type ShownProposal } from './mcpProposals';
+
+/**
+ * AI からの確認待ち (2027-01-01, ../../../docs/mcp.md §5.9): what the member's own AI prepared and only they may finish.
+ * Each is shown whole before it can be pressed: a notice as it would be on the board, and a mail as the server has it
+ * now (never as the AI told it), with whom it goes to at the top. The press is this browser's ordinary request to the
+ * route the screen always uses. Nothing is shown while nothing waits.
+ */
+export function McpProposalsPanel({ refresh, onCount }: { refresh: number; onCount: (count: number | null) => void }) {
+  const [again, setAgain] = useState(0);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      void refresh;
+      void again;
+      return api<McpProposalsResponse>('GET', '/api/mcp/proposals', undefined, signal).catch((err: unknown): McpProposalsResponse => {
+        // No connections from AI assistants on this server (404), or not for this person: no part on the home screen.
+        if (err instanceof ApiFailure && [401, 403, 404].includes(err.status)) return { proposals: [] };
+        throw err;
+      });
+    },
+    [refresh, again],
+  );
+  const loader = useLoader(load);
+  const waiting = loader.data?.proposals ?? null;
+  const count = loader.loading && !waiting ? undefined : (waiting?.length ?? null);
+  useEffect(() => {
+    if (count !== undefined) onCount(count);
+  }, [count, onCount]);
+  const [last, setLast] = useState<string | null>(null);
+
+  if (!last && (!waiting || waiting.length === 0)) return null;
+  return (
+    <section className="panel" id="home-ai" tabIndex={-1} aria-labelledby="home-ai-title" data-testid="home-ai">
+      <div className="panel-head">
+        <h2 id="home-ai-title">AI からの確認待ち{waiting && waiting.length > 0 && `（${waiting.length} 件）`}</h2>
+      </div>
+      <p className="hint">あなたの AI が用意したものです。押すまで、何も起きません。24 時間で消えます。</p>
+      {last && (
+        <p className="status ok" role="status" data-testid="home-ai-last">
+          {last}
+        </p>
+      )}
+      <ul className="rows">
+        {(waiting ?? []).map((p) => (
+          <li key={p.id}>
+            <Proposal
+              proposal={p}
+              onSettled={(text) => {
+                setLast(text);
+                setAgain((n) => n + 1);
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const DONE: Record<McpProposalView['body']['kind'], string> = { board_post: '掲示板に出しました。', mail_approve: 'メールを承認しました。', mail_return: 'メールを差し戻しました。' };
+
+function Proposal({ proposal, onSettled }: { proposal: McpProposalView; onSettled: (text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const settle = (outcome: McpProposalOutcome) => api('POST', `/api/mcp/proposals/${proposal.id}/settle`, { outcome });
+
+  async function press() {
+    setBusy(true);
+    setError(null);
+    const request = proposalRequest(proposal);
+    try {
+      await api(request.method, request.url, request.body);
+    } catch (err) {
+      setError(toFailure(err).message);
+      setBusy(false);
+      return;
+    }
+    // Done: a note that could not be written only leaves it on the list (pressed again, the route says it was done).
+    await settle('done').catch(() => undefined);
+    onSettled(DONE[proposal.body.kind]);
+  }
+
+  async function dismiss() {
+    if (!window.confirm('この確認待ちを取りやめますか？ 何も実行されません。')) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await settle('dismissed');
+      onSettled('取りやめました。何も実行していません。');
+    } catch (err) {
+      setError(toFailure(err).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div data-testid="ai-proposal">
+      <p>
+        <strong>{PROPOSAL_KIND_LABELS[proposal.body.kind]}</strong>
+        {proposal.body.kind === 'board_post' && <>：{proposal.body.notice.title}</>}
+        <span className="hint">
+          {' '}
+          {proposal.clientName}・{fmtDate(proposal.createdAt)}
+        </span>
+      </p>
+      {!open ? (
+        <button type="button" onClick={() => setOpen(true)} data-testid="ai-proposal-open">
+          内容を確かめる
+        </button>
+      ) : (
+        <>
+          {proposal.body.kind === 'board_post' ? <Shown shown={shownNotice(proposal.body.notice)} busy={busy} onPress={() => void press()} /> : <MailProposal body={proposal.body} busy={busy} onPress={() => void press()} />}
+          {error && (
+            <p className="status error" role="alert" data-testid="ai-proposal-error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => void dismiss()} data-testid="ai-proposal-dismiss">
+              取りやめる
+            </button>
+            <button type="button" className="quiet" disabled={busy} onClick={() => setOpen(false)}>
+              閉じる
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Whole, then the one press: only after the box is ticked, and what is ticked says what will happen. */
+function Shown({ shown, busy, onPress }: { shown: ShownProposal; busy: boolean; onPress: () => void }) {
+  const [sure, setSure] = useState(false);
+  return (
+    <>
+      <div className="compose-preview">
+        <dl>
+          {shown.rows.map((r) => (
+            <Fragment key={r.label}>
+              <dt>{r.label}</dt>
+              <dd>{r.strong ? <strong>{r.value}</strong> : r.value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+        <div className="compose-preview-body mail-text">{shown.text}</div>
+      </div>
+      {shown.warnings.length > 0 && (
+        <div className="status warning" role="status" data-testid="ai-proposal-warnings">
+          <ul>
+            {shown.warnings.map((w) => (
+              <li key={w}>
+                <strong>注意</strong> {w}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {shown.blocked ? (
+        <p className="status warning" role="status" data-testid="ai-proposal-blocked">
+          {shown.blocked}
+        </p>
+      ) : (
+        <>
+          <label className="confirm-check">
+            <input type="checkbox" checked={sure} disabled={busy} onChange={(e) => setSure(e.target.checked)} data-testid="ai-proposal-sure" />
+            {shown.says}
+          </label>
+          <div className="actions">
+            <button type="button" disabled={!sure || busy} onClick={onPress} data-testid="ai-proposal-press">
+              {busy ? '実行中…' : shown.press}
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function MailProposal({ body, busy, onPress }: { body: Exclude<McpProposalBody, { kind: 'board_post' }>; busy: boolean; onPress: () => void }) {
+  const id = body.approvalId;
+  const load = useCallback((signal: AbortSignal) => api<MailApprovalDetail>('GET', `/api/mail/approvals/${encodeURIComponent(id)}`, undefined, signal), [id]);
+  const loader = useLoader(load);
+  return (
+    <>
+      <LoadStatus loader={loader} what="メール" compact />
+      {loader.data && <Shown shown={shownMail(body, loader.data)} busy={busy} onPress={onPress} />}
+      <p className="hint">
+        <a href={`#/all?approval=${encodeURIComponent(id)}`}>メールの画面で開く</a>（本文の修正や、添付の確認はこちら）
+      </p>
+    </>
+  );
+}
