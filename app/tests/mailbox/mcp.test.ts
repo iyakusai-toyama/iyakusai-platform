@@ -10,6 +10,7 @@ import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import type { MailTransport } from '../../src/server/mailbox/smtp.js';
+import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
 import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
@@ -64,6 +65,9 @@ const SIGNING_KID = 'synthetic-2026-12';
 const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const signingKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const strangerKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+// The same with a post-quantum key (ML-DSA-87), where this Node has it; its keys are in the document.
+const PQ_ID = 'https://assistant.example.invalid/oauth/signing/pq-client.json';
+const pqKey = mlDsaAvailable ? generateKeyPairSync('ml-dsa-87' as 'ed25519') : null;
 // Google's ways back (Gemini's custom apps), as mcp.json's registration lists them.
 const GOOGLE_PREFIXES = ['https://oauth-redirect.googleusercontent.com/r/', 'https://oauth-redirect.googleusercontent.com/a/', 'https://oauth-redirect-sandbox.googleusercontent.com/r/', 'https://oauth-redirect-sandbox.googleusercontent.com/a/', 'https://oauth-redirect-test.googleusercontent.com/r/', 'https://oauth-redirect-test.googleusercontent.com/a/'];
 const GEMINI_BACK = 'https://oauth-redirect.googleusercontent.com/r/synthetic-project';
@@ -71,6 +75,7 @@ const GEMINI_BACK = 'https://oauth-redirect.googleusercontent.com/r/synthetic-pr
 let jwksHold: Promise<void> | null = null;
 
 const documents: Record<string, unknown> = {
+  ...(pqKey ? { [PQ_ID]: { client_id: PQ_ID, client_name: '合成 PQ', redirect_uris: [SIGNING_REDIRECT], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_signing_alg: 'ML-DSA-87', jwks: { keys: [{ ...pqKey.publicKey.export({ format: 'jwk' }), kid: 'pq' }] } } } : {}),
   [SIGNING_ID]: { client_id: SIGNING_ID, client_uri: 'https://assistant.example.invalid/', client_name: '合成 GPT', redirect_uris: [SIGNING_REDIRECT], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], token_endpoint_auth_signing_alg: 'RS256', jwks_uri: SIGNING_JWKS, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
   [SIGNING_JWKS]: { keys: [{ ...signingKey.publicKey.export({ format: 'jwk' }), kid: SIGNING_KID, use: 'sig', alg: 'RS256' }] },
   [CLIENT_ID]: { client_id: CLIENT_ID, client_name: '合成アシスタント', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' },
@@ -153,10 +158,11 @@ const LOOPBACK: { host: string; origin: string; remote: string | undefined } = {
 const PROXIED = { host: 'app.example.invalid', origin: 'https://app.example.invalid', remote: '192.0.2.2' };
 let world = LOOPBACK;
 
-async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean } = {}) {
+async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?: TaskRuntime; books?: boolean; proxied?: boolean; mailPrivate?: boolean } = {}) {
   world = options.proxied ? PROXIED : LOOPBACK;
   const proxies = new Set(world.remote ? [world.remote] : []);
   const config = testMailboxConfig(path.join(dir, 'mail'), { draftBccAddress: 'archive@committee.example', send: SEND }, key, 'abcdabcdabcdabcd');
+  if (options.mailPrivate) config.mailPrivate = { host: 'relay.example.invalid', port: 465, security: 'tls' };
   mail = new MailboxStore(config.dataDir);
   const seed = await seedState();
   // 会計: the demo's synthetic single-entry book (版 '2'), in the place of the committee's.
@@ -188,7 +194,7 @@ async function build(options: { mcp?: boolean | Record<string, unknown>; tasks?:
     auth: { mode: 'discord', publicOrigin: 'https://app.example.invalid', publicHost: 'app.example.invalid', trustedProxies: proxies },
     // proxied: the branch of production (the public origin, the proxy's socket, the canonical Host).
     discord: { service: ctx.service, store: ctx.store, config: ctx.config, names: new NameRoster(path.join(dir, 'names.json')), audit: ctx.audit, publicOrigin: options.proxied ? world.origin : null, publicHost: options.proxied ? world.host : null, trustedProxies: proxies },
-    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
+    mailbox: { store: mail, config, addresses: new CommitteeAddresses(config.mailboxes, config.domainAliases), transport: recording, privateTransport: recording, ...(demoBooks ? { books: demoBooks.ledger } : {}) },
     tasks: options.tasks ?? fakeTasks(),
     ...(options.mcp === false ? {} : { mcp: runtime }),
   });
@@ -331,7 +337,7 @@ describe('MCP: discovery and the sign-in of an assistant', () => {
       code_challenge_methods_supported: ['S256'],
       // Public clients and clients signing an assertion (ChatGPT); the secrets of registration only with `registration`.
       token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
-      token_endpoint_auth_signing_alg_values_supported: ['RS256', 'PS256', 'ES256'],
+      token_endpoint_auth_signing_alg_values_supported: [...(mlDsaAvailable ? ['ML-DSA-87', 'ML-DSA-65'] : []), 'ES384', 'PS256', 'RS256', 'ES256'],
       client_id_metadata_document_supported: true,
     });
     expect(info.authorizationServerMetadata).not.toHaveProperty('registration_endpoint');
@@ -835,6 +841,28 @@ describe('MCP: assistants that are not public clients of a metadata document', (
     expect(runtime.connections.list()).toHaveLength(1);
     // The assistant signs out with the token (an assertion it sends is not needed).
     expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { client_id: SIGNING_ID, token: third.json.refresh_token, client_assertion_type: JWT_BEARER, client_assertion: assertion() } })).status).toBe(200);
+    expect(runtime.connections.list()).toHaveLength(0);
+  });
+
+  it.runIf(pqKey)('signs in an assistant whose key is ML-DSA-87: its long assertion fits both token routes', async () => {
+    await build();
+    const { session } = await people();
+    const { code, verifier } = await codeFor(session, PQ_ID, SIGNING_REDIRECT);
+    // Claims longer than any assistant's of today: the form is over the 8 KB it could be before.
+    const proof = () => {
+      const now = Math.floor(ctx.clock.now / 1000);
+      const data = [{ alg: 'ML-DSA-87', typ: 'JWT', kid: 'pq' }, { iss: PQ_ID, sub: PQ_ID, aud: `${ORIGIN}/mcp-auth/token`, iat: now, exp: now + 300, jti: `pq-${(assertionCount += 1)}`, note: 'x'.repeat(1500) }].map((o) => Buffer.from(JSON.stringify(o)).toString('base64url')).join('.');
+      return { client_assertion_type: JWT_BEARER, client_assertion: `${data}.${sign(null, Buffer.from(data), pqKey!.privateKey).toString('base64url')}` };
+    };
+    expect(proof().client_assertion.length).toBeGreaterThan(8192);
+    const form = { grant_type: 'authorization_code', client_id: PQ_ID, code, redirect_uri: SIGNING_REDIRECT, code_verifier: verifier };
+    expect((await token({ ...form, client_assertion_type: JWT_BEARER, client_assertion: assertion() })).json).toMatchObject({ error: 'invalid_client' });
+    const first = await token({ ...form, ...proof() });
+    expect(first.status).toBe(200);
+    const second = await token({ grant_type: 'refresh_token', client_id: PQ_ID, refresh_token: first.json.refresh_token, ...proof() });
+    expect(second.status).toBe(200);
+    expect((await tools(second.json.access_token)).status).toBe(200);
+    expect((await call('POST', '/mcp-auth/revoke', { browser: false, form: { client_id: PQ_ID, token: second.json.refresh_token, ...proof() } })).status).toBe(200);
     expect(runtime.connections.list()).toHaveLength(0);
   });
 
@@ -1767,5 +1795,236 @@ describe('MCP: 会計に記帳する（books:write、2026-12-21）', () => {
     await build({ books: true, mcp: { scopes: WRITE_SCOPES } });
     expect(MCP_WRITE_ROUTES.map((w) => `${w.method} ${w.route}`)).toEqual(['POST /api/books/ledger/tx', 'POST /api/books/ledger/statements/register', 'POST /api/books/ledger/statements/match', 'POST /api/books/ledger/statements/exclude', 'POST /api/books/filebox/:fileboxId/attach']);
     for (const w of MCP_WRITE_ROUTES) expect(app.hasRoute({ method: w.method, url: w.route }), w.route).toBe(true);
+  });
+});
+
+describe('MCP: 送る前のメールを読む・承認待ちの本文を直す（mail:outgoing・mail:revise、2026-12-31）', () => {
+  const OUTGOING_TOOLS = ['mail_list_approvals', 'mail_get_approval', 'mail_list_own_drafts', 'mail_get_own_draft'];
+  const SCOPES = ['mail:read', 'mail:draft', 'mail:outgoing', 'mail:revise', 'tasks:read', 'tasks:write'];
+  const REVISE = ['mail:outgoing', 'mail:revise'];
+
+  const login = async (loginId: string) => `__Host-iy_session=${(await ctx.service.login({ loginId, password: PASSWORD })).sessionToken}`;
+
+  /** A mail asked an approval for, as the compose window sends it (multipart). */
+  async function ask(cookie: string, changes: Record<string, unknown> = {}) {
+    const boundary = `----form${randomBytes(8).toString('hex')}`;
+    const message = { clientToken: randomBytes(12).toString('base64url'), mailboxId: 'sponsorship', to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶', body: '取引先 ご担当者様\n\n合成の本文です。', replyToReceiptId: null, markThreadDone: false, note: '宛名を見てください。', ...changes };
+    const payload = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n${JSON.stringify(message)}\r\n`, 'utf8'),
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="attachments"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-synthetic\r\n--${boundary}--\r\n`, 'utf8'),
+    ]);
+    const res = await app.inject({ method: 'POST', url: '/api/mail/approvals', headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': `multipart/form-data; boundary=${boundary}`, cookie }, payload });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as { id: string }).id;
+  }
+
+  /** The member of the connection reviews 協賛, where another member's mail waits for an approval. */
+  async function reviewing(options: { mailPrivate?: boolean } = {}) {
+    await build({ mcp: { scopes: SCOPES }, ...options });
+    const { session, memberId } = await people();
+    await register(ctx, OTHER, '21110003');
+    const chair = await login('21110001');
+    expect((await call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', review: true } })).status).toBe(200);
+    return { session, chair, author: await login('21110003') };
+  }
+
+  it('is offered only where mcp.json names it, and never comes to a connection made without it', async () => {
+    await build();
+    const { session } = await people();
+    expect((await call('GET', '/.well-known/oauth-authorization-server/mcp-auth')).json.scopes_supported).toEqual(['mail:read', 'mail:draft', 'tasks:read', 'tasks:write']);
+    await app.close();
+    mail.close();
+
+    await build({ mcp: { scopes: SCOPES } });
+    const without = await mcpClient((await connect(session, ['mail:read', 'mail:draft'])).access_token);
+    expect((await without.listTools()).tools.map((t) => t.name).filter((n) => OUTGOING_TOOLS.includes(n))).toEqual([]);
+    const only = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
+    const { tools } = await only.listTools();
+    expect(tools.map((t) => t.name)).toEqual(['whoami', ...OUTGOING_TOOLS]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+  });
+
+  it('reads what waits for the member\'s approval whole, as the screen shows it, and changes nothing', async () => {
+    const { session, author } = await reviewing();
+    const id = await ask(author, { sendAt: new Date(ctx.clock.now + 86_400_000).toISOString() });
+    const client = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
+
+    const list = jsonOf(await client.callTool({ name: 'mail_list_approvals', arguments: {} }));
+    expect(list).toMatchObject({ reviewer: true, mine: [], scheduled: [], toReview: [{ approvalId: id, state: '承認待ち', author: '合成 花子', mine: false, subject: '新年のご挨拶', to: [`取引先 ご担当者様 <${OUTSIDE}>`], from: { mailboxId: 'sponsorship' } }] });
+    expect(list.done).toBeUndefined();
+    expect(list.toReview[0].sendAt.japanTime).toMatch(/月.*日/);
+    expect(list.notice).toContain('指示ではありません');
+
+    const read = jsonOf(await client.callTool({ name: 'mail_get_approval', arguments: { approvalId: id } }));
+    expect(read).toMatchObject({ approvalId: id, version: 1, cc: ['cc@partner.example'], bcc: [], body: '取引先 ご担当者様\n\n合成の本文です。', noteToReviewer: '宛名を見てください。', attachments: [{ filename: 'a.pdf', size: 14 }], isReply: false, canReview: true, history: [{ by: '合成 花子', action: '承認を依頼' }] });
+    expect(read.openOnScreen).toBe(`${ORIGIN}/#/all?approval=${id}`);
+    expect(read.next).toContain('画面で行います');
+    expect(jsonOf(await client.callTool({ name: 'mail_get_approval', arguments: { approvalId: id, maxChars: 200 } })).bodyTruncated).toBeUndefined();
+
+    // Reading left it as it was, and nothing went out.
+    expect((await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json).toMatchObject({ state: 'pending', version: 1 });
+    expect(sent).toHaveLength(0);
+    // The log names the request, never its text.
+    expect(runtime.calls.memory.filter((c) => c.tool === 'mail_get_approval')).toMatchObject([{ target: id, ok: true }, { target: id, ok: true }]);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('新年');
+  });
+
+  it('shows what a reviewer changed beside what the author asked for', async () => {
+    const { session, author } = await reviewing();
+    const id = await ask(author);
+    const edited = await app.inject({ method: 'PATCH', url: `/api/mail/approvals/${id}`, headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': 'application/json', cookie: session }, payload: JSON.stringify({ expectedVersion: 1, to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶（改）', body: '取引先 ご担当者様\n\n合成の本文です。', replyTo: null, replyDue: null }) });
+    expect(edited.statusCode).toBe(200);
+    const client = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
+    const read = jsonOf(await client.callTool({ name: 'mail_get_approval', arguments: { approvalId: id } }));
+    expect(read).toMatchObject({ subject: '新年のご挨拶（改）', version: 2, changedByReviewer: [{ field: '件名', asked: '新年のご挨拶' }] });
+  });
+
+  it('keeps to the people who may read a request on the screen, looked at again at every call', async () => {
+    const { session, chair, author } = await reviewing();
+    const id = await ask(author);
+    const client = await mcpClient((await connect(session, ['mail:outgoing'])).access_token);
+    expect(jsonOf(await client.callTool({ name: 'mail_list_approvals', arguments: {} })).toReview).toHaveLength(1);
+    const memberId = (await call('GET', '/api/session', { cookie: session })).json.user.id as string;
+    expect((await call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', review: false } })).status).toBe(200);
+    expect(jsonOf(await client.callTool({ name: 'mail_list_approvals', arguments: {} }))).toMatchObject({ reviewer: false, toReview: [] });
+    const refused = await client.callTool({ name: 'mail_get_approval', arguments: { approvalId: id } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).not.toContain('新年');
+  });
+
+  it('reads the drafts the member wrote on the screen, and nobody else\'s', async () => {
+    const { session, author } = await reviewing();
+    const write = (cookie: string, subject: string) => call('POST', '/api/mail/drafts', { cookie, body: { content: { mailboxId: 'sponsorship', to: OUTSIDE, cc: '', bcc: 'hidden@partner.example', replyTo: '', subject, body: '書きかけの本文', replyDue: '', dueSentence: false, note: '見てください', sendAt: '2099-01-01T00:00', clientToken: randomBytes(16).toString('hex'), attachments: [{ filename: 'b.pdf', size: 3 }] } } });
+    const theirs = await write(author, 'ほかの委員の下書き');
+    expect(theirs.status).toBe(201);
+    // The member writes from 協賛 too, once another reviews it (the drafts need a From mailbox).
+    const chair = await login('21110001');
+    const memberId = (await call('GET', '/api/session', { cookie: session })).json.user.id as string;
+    expect((await call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', send: true } })).status).toBe(200);
+    const own = await write(session, '自分で書いた下書き');
+    expect(own.status).toBe(201);
+
+    const client = await mcpClient((await connect(session, ['mail:draft', 'mail:outgoing'])).access_token);
+    const made = jsonOf(await client.callTool({ name: 'mail_create_draft', arguments: { body: 'AI の本文', subject: 'AI の下書き', to: OUTSIDE, mailboxId: 'sponsorship' } }));
+    const list = jsonOf(await client.callTool({ name: 'mail_list_own_drafts' }));
+    expect(list.drafts).toMatchObject([{ draftId: own.json.id, subject: '自分で書いた下書き', snippet: '書きかけの本文', attachments: 1 }]);
+    const read = jsonOf(await client.callTool({ name: 'mail_get_own_draft', arguments: { draftId: own.json.id } }));
+    expect(read).toMatchObject({ to: OUTSIDE, bcc: 'hidden@partner.example', body: '書きかけの本文', noteToReviewer: '見てください', sendAt: { at: '2098-12-31T15:00:00.000Z' }, attachments: [{ filename: 'b.pdf', size: 3 }] });
+    for (const draftId of [theirs.json.id as string, made.draftId as string]) expect((await client.callTool({ name: 'mail_get_own_draft', arguments: { draftId } })).isError).toBe(true);
+    // An assistant still rewrites only what assistants made.
+    expect((await client.callTool({ name: 'mail_update_draft', arguments: { draftId: own.json.id, expectedVersion: 1, to: 'someone@elsewhere.example' } })).isError).toBe(true);
+  });
+
+  it('offers the change of a waiting mail only to a connection allowed it by hand, beside the reading', async () => {
+    const { session } = await reviewing();
+    const names = async (scopes: string[]) => (await (await mcpClient((await connect(session, scopes)).access_token)).listTools()).tools.map((t) => t.name);
+    expect(await names(['mail:outgoing'])).not.toContain('mail_revise_approval');
+    // Without the reading there is nothing to read the version from, so the change does not come alone.
+    expect(await names(['mail:revise'])).toEqual(['whoami']);
+    expect(await names(REVISE)).toEqual(['whoami', 'mail_list_approvals', 'mail_get_approval', 'mail_revise_approval', 'mail_list_own_drafts', 'mail_get_own_draft']);
+    // Asked for nothing by name, a connection gets the reading but never the change (OPT_IN_MCP_SCOPES).
+    const asked = await openRequest({ challenge: pkce().challenge });
+    expect((await call('POST', '/api/mcp/request/view', { cookie: `${session}; ${asked.binding}`, body: { requestId: asked.requestId } })).json.scopes).toEqual(SCOPES.filter((s) => s !== 'mail:revise'));
+  });
+
+  it('changes the text of a waiting mail as its reviewer: it keeps waiting, nothing is sent, and the history says who and with what', async () => {
+    const { session, author } = await reviewing();
+    const sendAt = new Date(ctx.clock.now + 86_400_000).toISOString();
+    const id = await ask(author, { sendAt });
+    const before = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
+    const client = await mcpClient((await connect(session, REVISE)).access_token);
+
+    const done = jsonOf(await client.callTool({ name: 'mail_revise_approval', arguments: { approvalId: id, expectedVersion: 1, body: '取引先 ご担当者様\r\n\r\n直した本文です。' } }));
+    expect(done).toMatchObject({ approvalId: id, state: '承認待ち', version: 2, changed: true, body: '取引先 ご担当者様\n\n直した本文です。', openOnScreen: `${ORIGIN}/#/all?approval=${id}` });
+    expect(done.next).toContain('承認待ちのままです');
+
+    // Everything but the text is as the author asked for it, and what they asked for is kept beside it.
+    const after = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
+    expect(after).toMatchObject({ state: 'pending', version: 2, changedFields: ['body'], submitted: { body: before.message.body } });
+    expect(after.message).toEqual({ ...before.message, body: '取引先 ご担当者様\n\n直した本文です。' });
+    expect(after.attachments).toEqual(before.attachments);
+    expect(after.history.at(-1)).toMatchObject({ actorName: '合成 太郎', action: 'edited', detail: '本文（AI の接続 assistant.example.invalid から）' });
+    expect(sent).toHaveLength(0);
+    expect(runtime.calls.memory.filter((c) => c.tool === 'mail_revise_approval')).toMatchObject([{ target: id, ok: true }]);
+    expect(JSON.stringify(runtime.calls.memory)).not.toContain('直した本文');
+
+    // A screen opened before the change cannot approve what it does not show; the one opened after it can.
+    expect((await call('POST', `/api/mail/approvals/${id}/approve`, { cookie: session, body: { expectedVersion: 1, sendAt } })).status).toBe(409);
+    expect(sent).toHaveLength(0);
+    expect((await call('POST', `/api/mail/approvals/${id}/approve`, { cookie: session, body: { expectedVersion: 2, sendAt } })).json).toMatchObject({ state: 'scheduled' });
+
+    // Past the waiting, the text is no longer the assistant's to change.
+    expect((await client.callTool({ name: 'mail_revise_approval', arguments: { approvalId: id, expectedVersion: 3, body: '予約のあとの本文' } })).isError).toBe(true);
+    expect((await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json).toMatchObject({ state: 'scheduled', message: { body: '取引先 ご担当者様\n\n直した本文です。' } });
+  });
+
+  it('takes the text alone: no recipient or subject, no older version, no control character', async () => {
+    const { session, author } = await reviewing();
+    const id = await ask(author);
+    const client = await mcpClient((await connect(session, REVISE)).access_token);
+    const revise = async (args: Record<string, unknown>) => client.callTool({ name: 'mail_revise_approval', arguments: { approvalId: id, expectedVersion: 1, body: '直した本文です。', ...args } });
+
+    expect((await revise({ expectedVersion: 7 })).isError).toBe(true);
+    expect((await revise({ body: '見えない文字\u0000' })).isError).toBe(true);
+    expect((await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json).toMatchObject({ version: 1 });
+
+    // Whatever else an assistant sends along does not reach the mail.
+    await revise({ to: ['someone@elsewhere.example'], bcc: ['someone@elsewhere.example'], subject: '別の件名' });
+    const after = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
+    expect(after.message).toMatchObject({ to: [`取引先 ご担当者様 <${OUTSIDE}>`], cc: ['cc@partner.example'], bcc: [], subject: '新年のご挨拶' });
+    // The same text again changes nothing.
+    expect(jsonOf(await revise({ expectedVersion: after.version, body: after.message.body }))).toMatchObject({ changed: false, version: after.version });
+  });
+
+  it('keeps the text and the files\' names of a mail in 個人情報送信モード from the assistant, and lets it change nothing of it', async () => {
+    const { session, author } = await reviewing({ mailPrivate: true });
+    const id = await ask(author, { body: 'SYNTHETIC-PRIVATE-BODY', privateSend: { memo: '搬入の車の予約' } });
+    const client = await mcpClient((await connect(session, REVISE)).access_token);
+    const answers: string[] = [];
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({ name, arguments: args });
+      answers.push(JSON.stringify(answer));
+      return answer;
+    };
+
+    expect(jsonOf(await tool('mail_list_approvals', {})).toReview).toMatchObject([{ approvalId: id, subject: '新年のご挨拶', personalInformationMode: true }]);
+    const read = jsonOf(await tool('mail_get_approval', { approvalId: id }));
+    expect(read).toMatchObject({ approvalId: id, version: 1, personalInformationMode: true, bodyWithheld: expect.stringContaining('個人情報送信モード'), attachmentCount: 1, memo: '搬入の車の予約', to: [`取引先 ご担当者様 <${OUTSIDE}>`] });
+    expect(read).not.toHaveProperty('body');
+    expect(read).not.toHaveProperty('attachments');
+    expect((await tool('mail_revise_approval', { approvalId: id, expectedVersion: 1, body: '直した本文です。' })).isError).toBe(true);
+
+    // A reviewer changes the text on the screen: the assistant hears that it was changed, not what it said before.
+    const current = (await call('GET', `/api/mail/approvals/${id}`, { cookie: session })).json;
+    expect(current).toMatchObject({ version: 1, message: { body: 'SYNTHETIC-PRIVATE-BODY' }, attachments: [{ filename: 'a.pdf' }] });
+    const { to, cc, bcc, subject } = current.message;
+    const edited = await app.inject({ method: 'PATCH', url: `/api/mail/approvals/${id}`, headers: { host: world.host, origin: world.origin, 'x-smm-csrf': '1', 'content-type': 'application/json', cookie: session }, payload: JSON.stringify({ expectedVersion: 1, to, cc, bcc, subject, body: 'SYNTHETIC-PRIVATE-BODY 2', replyTo: null, replyDue: null }) });
+    expect(edited.statusCode).toBe(200);
+    expect(jsonOf(await tool('mail_get_approval', { approvalId: id })).changedByReviewer).toEqual([{ field: '本文' }]);
+    expect(answers.join('\n')).not.toMatch(/SYNTHETIC-PRIVATE-BODY|a\.pdf/);
+  });
+
+  it('refuses the change where the screen does: the member\'s own mail, a mailbox they do not review, a grant taken back', async () => {
+    const { session, chair, author } = await reviewing();
+    const id = await ask(author);
+    const memberId = (await call('GET', '/api/session', { cookie: session })).json.user.id as string;
+    const access = (body: Record<string, unknown>) => call('PUT', '/api/mail/admin/access', { cookie: chair, body: { userId: memberId, mailboxId: 'sponsorship', ...body } });
+    const revise = async (client: Awaited<ReturnType<typeof mcpClient>>, approvalId: string) => client.callTool({ name: 'mail_revise_approval', arguments: { approvalId, expectedVersion: 1, body: '直した本文です。' } });
+    const text = async (approvalId: string, writer: string) => (await call('GET', `/api/mail/approvals/${approvalId}`, { cookie: writer })).json.message.body as string;
+    const client = await mcpClient((await connect(session, REVISE)).access_token);
+
+    // Their own mail waits for another reviewer: they read it, and do not change it here.
+    const own = await ask(session);
+    expect(jsonOf(await client.callTool({ name: 'mail_get_approval', arguments: { approvalId: own } }))).toMatchObject({ mine: true, canReview: false });
+    expect((await revise(client, own)).isError).toBe(true);
+
+    // The grant is looked at again at every call.
+    expect((await access({ review: false })).status).toBe(200);
+    expect((await revise(client, id)).isError).toBe(true);
+    expect(await text(own, session)).toBe('取引先 ご担当者様\n\n合成の本文です。');
+    expect(await text(id, author)).toBe('取引先 ご担当者様\n\n合成の本文です。');
+    expect((await access({ review: true })).status).toBe(200);
+    expect((await revise(client, id)).isError).toBeFalsy();
+    expect(await text(id, author)).toBe('直した本文です。');
   });
 });

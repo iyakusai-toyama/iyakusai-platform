@@ -837,7 +837,7 @@ export function registerMailboxRoutes(app: FastifyInstance, rt: MailboxRuntime, 
     const session = deps.session(request);
     return session ? accessOf(session) : null;
   };
-  return { service, cases, organizations, line: line?.store ?? null, lineReader, booksOpen: books !== null, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts } };
+  return { service, cases, organizations, line: line?.store ?? null, lineReader, booksOpen: books !== null, bank, lineFeed: line?.feed.status ?? null, access, assistants: { opens, service, sendOptions: sender ? sending.optionsFor : null, drafts, approvals, mailboxName: (id) => rt.addresses.mailboxes.find((m) => m.id === id)?.name ?? null } };
 }
 
 /**
@@ -853,6 +853,13 @@ export interface MailForAssistants {
   sendOptions: ((user: User) => MailSendOptions) | null;
   /** The drafts; null without sending. */
   drafts: MailDraftStore | null;
+  /**
+   * Mail waiting for an approval or its time (2026-11-11); null without sending. An assistant reads it and may change
+   * the text of one that waits; approving, returning, the time and sending are not given to it (mcp/outgoing-tools.ts).
+   */
+  approvals: Pick<MailApprovals, 'list' | 'get' | 'edit'> | null;
+  /** A mailbox's name; null when it is no longer one of the committee's. */
+  mailboxName: (mailboxId: string) => string | null;
 }
 
 /** /api/mail/status's canOpen and reauthRequired, without the counts. */

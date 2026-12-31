@@ -9,6 +9,7 @@ import { AccountError, type SessionIdentity } from '../discord-auth/service.js';
 import type { MailForAssistants } from '../mailbox/routes.js';
 import type { TaskRuntime } from '../tasks/routes.js';
 import { MCP_ENDPOINT_PATH, MCP_ISSUER_PATH, MCP_REGISTER_PATH, McpAuthorization, McpRequestError } from './authorization.js';
+import { TOKEN_FORM_MAX_BYTES } from './client-auth.js';
 import type { McpConnection } from './connections.js';
 import type { McpRuntime } from './runtime.js';
 import { buildMcpServer, type McpMember } from './tools.js';
@@ -169,7 +170,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
     }
     // The token routes take forms: read here too, so they answer 404 and not "unsupported media type".
     void app.register(async (scope) => {
-      scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 8192 }, (_request, _body, done) => done(null, null));
+      scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: TOKEN_FORM_MAX_BYTES }, (_request, _body, done) => done(null, null));
       for (const path of [MCP_TOKEN_PATH, MCP_REVOKE_PATH]) scope.post(path, async (_request, reply) => off(reply));
     });
     return null;
@@ -222,7 +223,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
 
   // The token and revocation endpoints read form bodies.
   void app.register(async (scope) => {
-    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 8192 }, (_request, body, done) => done(null, new URLSearchParams(String(body))));
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: TOKEN_FORM_MAX_BYTES }, (_request, body, done) => done(null, new URLSearchParams(String(body))));
     const answer = (reply: FastifyReply, a: { status: number; body: Record<string, unknown>; headers?: Record<string, string> }) => {
       for (const [name, value] of Object.entries(a.headers ?? {})) reply.header(name, value);
       return reply.code(a.status).header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(a.body);
@@ -356,6 +357,7 @@ export function registerMcpRoutes(app: FastifyInstance, d: McpRouteDeps): McpRou
       books: d.books(),
       tasks: d.tasks,
       clock: d.clock,
+      origin: rt.origin,
       serverVersion: d.serverVersion ?? '1',
       record: (entry) => rt.calls.record({ at: now(), account: m.user.id, connection: m.connectionId, client: m.clientName, ...entry }),
     });

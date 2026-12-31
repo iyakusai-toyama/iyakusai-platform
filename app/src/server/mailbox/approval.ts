@@ -423,8 +423,11 @@ export class MailApprovals {
     return row;
   }
 
-  /** A reviewer changes the mail before approving; what the author asked for stays in submitted_json. */
-  edit(user: User, id: string, change: MailApprovalEditRequest, now: Date): MailApprovalDetail {
+  /**
+   * A reviewer changes the mail before approving; what the author asked for stays in submitted_json. `via`: what they
+   * changed it with, when it was not the screen (an AI assistant's connection, 2026-12-31): the history says so.
+   */
+  edit(user: User, id: string, change: MailApprovalEditRequest, now: Date, via: string | null = null): MailApprovalDetail {
     const row = this.reviewable(user, id, change.expectedVersion);
     const current = readMessage(row.message_json);
     const next: MailApprovalMessage = { ...current, to: change.to, cc: change.cc, bcc: change.bcc, subject: change.subject.trim(), body: change.body, replyTo: change.replyTo?.trim() || null, replyDue: change.replyDue };
@@ -439,7 +442,7 @@ export class MailApprovals {
       row.version,
       ['pending'],
       { message_json: messageJson(next) },
-      { actorId: user.id, action: 'edited', detail: changed.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・') },
+      { actorId: user.id, action: 'edited', detail: `${changed.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・')}${via ? `（${via}）` : ''}` },
       now.toISOString(),
     );
     if (!done) throw conflict();

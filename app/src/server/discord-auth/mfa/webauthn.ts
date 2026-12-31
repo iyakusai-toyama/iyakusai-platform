@@ -1,19 +1,36 @@
 import { constants, createHash, createPublicKey, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
 import { CborError, decodeCbor, decodeCborWhole, type CborValue } from './cbor.js';
+import { isMlDsaAlg, ML_DSA, mlDsaAvailable, mlDsaPublicKey, verifyMlDsa, type MlDsaAlg } from '../../ml-dsa.js';
 
 // Passkeys (Web Authentication, Level 2) as a second factor, verified with Node crypto alone. Written here rather than
 // taken from a library: the app has few dependencies and does its other protocols the same way (web push, RFC 8291),
 // and as a second factor it needs only a small part of the standard:
 // - attestation is not checked (the request asks for 'none'): which authenticator it is does not matter here, only that
 //   the same key signs each time, so the attestation statement is read past and never trusted;
-// - keys: ES256 (-7), RS256 (-257, Windows Hello on some machines offers only this) and EdDSA (-8);
+// - keys: ML-DSA (-50, -49, -48, post-quantum) and ES384 (-35) since 2026-12-31, RS256 (-257, Windows Hello on some
+//   machines offers only this), ES256 (-7, all that most devices can make) and EdDSA (-8);
 // - every ceremony checks its type, its one-time challenge, the exact origin and the relying party ID's hash, that a
 //   person was present (UP), and for a sign-in the signature and the signature counter.
 
 export const COSE_ES256 = -7;
 export const COSE_RS256 = -257;
 export const COSE_EDDSA = -8;
-export const SUPPORTED_ALGORITHMS = [COSE_ES256, COSE_EDDSA, COSE_RS256] as const;
+export const COSE_ES384 = -35;
+const ML_DSA_OF = new Map<number, MlDsaAlg>(Object.keys(ML_DSA).filter(isMlDsaAlg).map((alg) => [ML_DSA[alg].cose, alg]));
+/**
+ * What a new passkey may be, the most wanted first (2026-12-31, docs/post-quantum.md at the repository's root): the
+ * authenticator makes the first one it can. ML-DSA only where this Node can check it.
+ */
+export const SUPPORTED_ALGORITHMS: readonly number[] = [
+  ...(mlDsaAvailable ? [ML_DSA['ML-DSA-87'].cose, ML_DSA['ML-DSA-65'].cose, ML_DSA['ML-DSA-44'].cose] : []),
+  COSE_ES384,
+  COSE_RS256,
+  COSE_ES256,
+  COSE_EDDSA,
+];
+
+/** The longest signature an answer may carry, in base64url (mfa-http.ts reads the body by it too). */
+export const SIGNATURE_MAX_CHARS = 8192;
 
 const FLAG_UP = 0x01;
 const FLAG_UV = 0x04;
@@ -122,18 +139,34 @@ function checkRp(data: AuthenticatorData, rpId: string): void {
 
 const bytesOf = (v: CborValue | undefined): Buffer | null => (Buffer.isBuffer(v) ? v : null);
 
-/** A COSE public key (RFC 9053) as a Node key, for the algorithms offered at registration only. */
+/** The curve and the coordinates' length of each ECDSA algorithm (WebAuthn §5.8.5: the curve goes with the algorithm). */
+const EC_OF = new Map([
+  [COSE_ES256, { cose: 1, crv: 'P-256', node: 'prime256v1', bytes: 32, hash: 'sha256' }],
+  [COSE_ES384, { cose: 2, crv: 'P-384', node: 'secp384r1', bytes: 48, hash: 'sha384' }],
+]);
+
+/**
+ * A COSE public key (RFC 9053; ML-DSA: RFC 9964) as a Node key, for the algorithms offered at registration only. The
+ * kind of key, its curve and its lengths must be those of the algorithm it names.
+ */
 function coseToKey(cose: Map<number | string, CborValue>): { key: KeyObject; alg: number } {
   const kty = cose.get(1);
   const alg = cose.get(3);
-  if (typeof alg !== 'number' || !(SUPPORTED_ALGORITHMS as readonly number[]).includes(alg)) fail('algorithm');
+  if (typeof alg !== 'number' || !SUPPORTED_ALGORITHMS.includes(alg)) return fail('algorithm');
+  const ec = EC_OF.get(alg);
+  const mlDsa = ML_DSA_OF.get(alg);
   let key: KeyObject;
   try {
-    if (alg === COSE_ES256) {
+    if (mlDsa) {
+      const pub = bytesOf(cose.get(-1));
+      // -2 is the private part: a public key never carries it (RFC 9964 §3).
+      if (kty !== 7 || !pub || pub.length !== ML_DSA[mlDsa].publicKeyBytes || cose.has(-2)) fail('ml_dsa_key');
+      key = mlDsaPublicKey(mlDsa, pub!);
+    } else if (ec) {
       const x = bytesOf(cose.get(-2));
       const y = bytesOf(cose.get(-3));
-      if (kty !== 2 || cose.get(-1) !== 1 || !x || !y || x.length !== 32 || y.length !== 32) fail('es256_key');
-      key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: x!.toString('base64url'), y: y!.toString('base64url') }, format: 'jwk' });
+      if (kty !== 2 || cose.get(-1) !== ec.cose || !x || !y || x.length !== ec.bytes || y.length !== ec.bytes) fail(alg === COSE_ES384 ? 'es384_key' : 'es256_key');
+      key = createPublicKey({ key: { kty: 'EC', crv: ec.crv, x: x!.toString('base64url'), y: y!.toString('base64url') }, format: 'jwk' });
     } else if (alg === COSE_EDDSA) {
       const x = bytesOf(cose.get(-2));
       if (kty !== 1 || cose.get(-1) !== 6 || !x || x.length !== 32) fail('eddsa_key');
@@ -149,7 +182,20 @@ function coseToKey(cose: Map<number | string, CborValue>): { key: KeyObject; alg
     if (err instanceof WebAuthnError) throw err;
     return fail('public_key');
   }
-  return { key, alg: alg as number };
+  return { key, alg };
+}
+
+/**
+ * Whether the signature is this key's, by the algorithm the passkey was registered with (never one the answer names).
+ * The stored key must be of that algorithm's kind: Node picks the scheme by the key when there is no digest to name.
+ */
+function signatureHolds(alg: number, key: KeyObject, signed: Buffer, signature: Buffer): boolean {
+  const mlDsa = ML_DSA_OF.get(alg);
+  if (mlDsa) return verifyMlDsa(mlDsa, signed, key, signature);
+  const ec = EC_OF.get(alg);
+  if (ec) return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === ec.node && verify(ec.hash, signed, { key, dsaEncoding: 'der' }, signature);
+  if (alg === COSE_RS256) return key.asymmetricKeyType === 'rsa' && verify('sha256', signed, { key, padding: constants.RSA_PKCS1_PADDING }, signature);
+  return alg === COSE_EDDSA && key.asymmetricKeyType === 'ed25519' && verify(null, signed, key, signature);
 }
 
 /** What the browser's navigator.credentials.create() returned, as the page sends it (base64url fields). */
@@ -237,7 +283,8 @@ export function verifyAssertion(input: AssertionResponse, expected: Expected & {
   // A passkey that answers with the account's handle must be this account's (a key of another account is refused).
   const handle = input.response.userHandle;
   if (handle !== undefined && handle !== null && handle !== '' && (typeof handle !== 'string' || !sameText(handle, expected.userHandle))) fail('user_handle');
-  const signature = fromB64url(input.response.signature, 'signature', 2048);
+  // ML-DSA-87's is 4627 bytes, 6170 characters.
+  const signature = fromB64url(input.response.signature, 'signature', SIGNATURE_MAX_CHARS);
   const signed = Buffer.concat([authData, createHash('sha256').update(clientData).digest()]);
   let key: KeyObject;
   try {
@@ -245,11 +292,9 @@ export function verifyAssertion(input: AssertionResponse, expected: Expected & {
   } catch {
     return fail('stored_key');
   }
-  let ok = false;
+  let ok: boolean;
   try {
-    if (stored.alg === COSE_ES256) ok = verify('sha256', signed, { key, dsaEncoding: 'der' }, signature);
-    else if (stored.alg === COSE_RS256) ok = verify('sha256', signed, { key, padding: constants.RSA_PKCS1_PADDING }, signature);
-    else if (stored.alg === COSE_EDDSA) ok = verify(null, signed, key, signature);
+    ok = signatureHolds(stored.alg, key, signed, signature);
   } catch {
     ok = false;
   }
