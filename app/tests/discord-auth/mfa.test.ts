@@ -4,6 +4,7 @@ import { backupCodeDigest, newBackupCodes, normalizeBackupCode, sealSecret } fro
 import { AccountError, MfaError, MfaRequiredError, MFA_TRIES, OwnEmailError, type RelyingParty, type SecondFactor } from '../../src/server/discord-auth/service.js';
 import { MFA_REMEMBER_DAYS } from '../../src/shared/mfa.js';
 import { mfaNoticeText } from '../../src/server/discord-auth/email-code.js';
+import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { FakeAuthenticator } from './fake-authenticator.js';
 import { CHAIR, makeSetters, MEMBER, OTHER, PASSWORD, register, setup } from './helpers.js';
 
@@ -185,7 +186,7 @@ describe('the second factor', () => {
     const authenticator = new FakeAuthenticator({ backupEligible: true });
     const options = await ctx.service.beginPasskeySetup({ sessionToken: member.sessionToken, setupId, userName: '21110002', displayName: '合成 太郎' });
     expect(options.rp.id).toBe(RP.id);
-    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -8, -257]);
+    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([...(mlDsaAvailable ? [-50, -49, -48] : []), -35, -257, -7, -8]);
     const added = await ctx.service.finishPasskeySetup({ sessionToken: member.sessionToken, setupId, credential: authenticator.register(options, RP.origin), label: 'ノートPC' });
     expect(added.backupCodes).toBeNull();
     const challenge = await passwordStep(ctx);
@@ -204,6 +205,27 @@ describe('the second factor', () => {
     const raised = await ctx.service.verifySecondFactor({ sessionToken: done.sessionToken, factor: { method: 'passkey', credential: authenticator.assert(stepUp!, RP.origin) } });
     expect((await ctx.service.authenticate(raised.sessionToken)).mfaAt).toBe(ctx.clock.now);
     expect(await outcome(ctx.service.authenticate(done.sessionToken))).toBe('REJECTED');
+  });
+
+  // 2026-12-31: the algorithms added are kept apart (store.ts, MfaPasskey.added) and used all the same.
+  it.each((['es384', 'ml-dsa-44', 'ml-dsa-87'] as const).filter((k) => mlDsaAvailable || k === 'es384'))('signs in with a passkey of an added kind (%s) beside one of the first kinds', async (kind) => {
+    const { ctx, member } = await ready();
+    const { setupId } = await openSetup(ctx, member.sessionToken);
+    let { sessionToken } = member;
+    const [added, first] = [new FakeAuthenticator({ kind }), new FakeAuthenticator()];
+    for (const a of [added, first]) {
+      const options = await ctx.service.beginPasskeySetup({ sessionToken, setupId, userName: 'm', displayName: 'm' });
+      sessionToken = (await ctx.service.finishPasskeySetup({ sessionToken, setupId, credential: a.register(options, RP.origin), label: a.kind })).sessionToken ?? sessionToken;
+    }
+    expect(ctx.store.read((s) => s.accounts[MEMBER]!.mfa!.passkeys.map((p) => [p.alg, p.added?.alg]))).toEqual([[-7, { es384: -35, 'ml-dsa-44': -48, 'ml-dsa-87': -50 }[kind]], [-7, undefined]]);
+    const tryWith = async (a: FakeAuthenticator, badSignature = false) => {
+      const challenge = await passwordStep(ctx);
+      return outcome(ctx.service.completeMfaLogin({ challengeId: challenge.challengeId, binding: challenge.binding, factor: { method: 'passkey', credential: a.assert(challenge.passkey!, RP.origin, { badSignature }) }, deviceToken: null }));
+    };
+    expect(await tryWith(added, true)).toBe('REJECTED');
+    expect(await tryWith(added)).toBe('OK');
+    expect(await tryWith(first)).toBe('OK');
+    expect(await tryWith(added)).toBe('OK');
   });
 
   it('refuses a passkey already saved for another account', async () => {

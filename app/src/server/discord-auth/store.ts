@@ -74,8 +74,15 @@ export interface MfaPasskey {
   id: string;
   /** SubjectPublicKeyInfo, DER, base64url. */
   publicKey: string;
-  /** COSE algorithm: -7 ES256, -257 RS256, -8 EdDSA. */
+  /** COSE algorithm: -7 ES256, -257 RS256, -8 EdDSA. Another one is in `added` (read both with passkeyKey). */
   alg: number;
+  /**
+   * The key and its algorithm when it is one added on 2026-12-31 (-35 ES384, -48 / -49 / -50 ML-DSA). An older version
+   * refuses the whole file for an algorithm or a length of key it does not know, and nobody could sign in after going back
+   * to one. So `alg` and `publicKey` hold a stand-in there that is no key at all: an older version keeps the file and this
+   * field as they are, and only refuses this passkey.
+   */
+  added?: { alg: number; publicKey: string };
   signCount: number;
   /** A synced passkey (the authenticator may copy it to the person's other devices). */
   backupEligible: boolean;
@@ -83,6 +90,23 @@ export interface MfaPasskey {
   label: string;
   createdAt: number;
   lastUsedAt: number | null;
+}
+
+/** The algorithms every version since 2026-12-12 reads in `alg`. */
+const FIRST_PASSKEY_ALGS: readonly number[] = [-7, -257, -8];
+const ADDED_PASSKEY_ALGS: readonly number[] = [-35, -48, -49, -50];
+/** Read as base64url by an older version, and no key: every sign-in with it is refused there. */
+const STAND_IN_KEY = 'see-added-for-the-key';
+
+/** A verified passkey's key as an account keeps it (`added` above says why there are two forms). */
+export function storedPasskeyKey(key: { alg: number; publicKey: string }): Pick<MfaPasskey, 'alg' | 'publicKey' | 'added'> {
+  const { alg, publicKey } = key;
+  return FIRST_PASSKEY_ALGS.includes(alg) ? { alg, publicKey } : { alg: -7, publicKey: STAND_IN_KEY, added: { alg, publicKey } };
+}
+
+/** The key a stored passkey signs with, and its algorithm. */
+export function passkeyKey(passkey: Readonly<MfaPasskey>): { alg: number; publicKey: string } {
+  return passkey.added ?? { alg: passkey.alg, publicKey: passkey.publicKey };
 }
 
 /** A browser where the second factor was passed at a password sign-in: not asked again there until `expiresAt`. */
@@ -283,6 +307,8 @@ export function validateAccountState(value: unknown): asserts value is AccountSt
 }
 
 const B64URL_ID = /^[A-Za-z0-9_-]{16,1400}$/;
+/** An ML-DSA-87 key is 3486 characters (2614 bytes of DER). */
+const ADDED_KEY = /^[A-Za-z0-9_-]{16,4096}$/;
 const SEALED = /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{8,200}\.[A-Za-z0-9_-]{22}$/;
 
 function validMfa(m: AccountMfa): boolean {
@@ -291,7 +317,8 @@ function validMfa(m: AccountMfa): boolean {
   if (m.totp !== null && (!m.totp || typeof m.totp.secret !== 'string' || !SEALED.test(m.totp.secret) || !time(m.totp.createdAt) || !time(m.totp.lastStep))) return false;
   if (!Array.isArray(m.passkeys) || m.passkeys.length > MFA_MAX_PASSKEYS || new Set(m.passkeys.map((p) => p?.id)).size !== m.passkeys.length) return false;
   for (const p of m.passkeys) {
-    if (!p || typeof p.id !== 'string' || !B64URL_ID.test(p.id) || typeof p.publicKey !== 'string' || !B64URL_ID.test(p.publicKey) || ![-7, -257, -8].includes(p.alg)) return false;
+    if (!p || typeof p.id !== 'string' || !B64URL_ID.test(p.id) || typeof p.publicKey !== 'string' || !B64URL_ID.test(p.publicKey) || !FIRST_PASSKEY_ALGS.includes(p.alg)) return false;
+    if (p.added !== undefined && (!p.added || !ADDED_PASSKEY_ALGS.includes(p.added.alg) || typeof p.added.publicKey !== 'string' || !ADDED_KEY.test(p.added.publicKey))) return false;
     if (!Number.isSafeInteger(p.signCount) || p.signCount < 0 || p.signCount > 0xffffffff || typeof p.backupEligible !== 'boolean' || !Array.isArray(p.transports) || p.transports.some((t) => typeof t !== 'string')) return false;
     if (typeof p.label !== 'string' || p.label.length > 80 || !time(p.createdAt) || (p.lastUsedAt !== null && !time(p.lastUsedAt))) return false;
   }
