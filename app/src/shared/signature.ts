@@ -17,25 +17,22 @@ import { z } from 'zod';
 // access administrator in the settings, and each person sets their own title and address there. Nothing real is
 // written in this file: the repository is public.
 //
-// 2026-12-07: each person may also write mail signatures of their own (up to SIGNATURE_PRESET_LIMITS.count), choose
-// the one new mail and replies start with, and switch between them in the form. The committee's standard one stays.
+// 2026-12-07: each person may also write mail signatures of their own (as many as they like), choose the one new mail
+// and replies start with, and switch between them in the form. The committee's standard one stays.
 //
 // 2026-12-18: the line "送信者" (and the empty line after it) under the first rule was dropped at the chair's request.
 // Drafts saved before then still hold the earlier shape: legacyMailSignature lets the form find it as the standard one.
 
 export const SIGNATURE_LIMITS = {
-  title: 30,
+  title: 100,
   email: 254,
-  address: 80,
+  address: 300,
 } as const;
 
-/** The person's own signatures (2026-12-07): how many, and how long each may be. */
+/** The person's own signatures (2026-12-07): how long each may be (the committee's standard one is about 200 characters). */
 export const SIGNATURE_PRESET_LIMITS = {
-  count: 10,
-  name: 20,
-  /** The committee's standard one is about 200 characters in 10 lines. */
-  text: 1000,
-  lines: 20,
+  name: 100,
+  text: 10_000,
 } as const;
 
 /** The rule above and below the mail signature, as the committee writes it. */
@@ -158,15 +155,12 @@ const presetText = z
   .transform(cleanSignatureText)
   .refine((v) => v.length > 0, '署名を入力してください。')
   .refine((v) => !TEXT_CONTROL.test(v), '署名に使えない文字が入っています。')
-  .refine((v) => Array.from(v).length <= SIGNATURE_PRESET_LIMITS.text, `署名は ${SIGNATURE_PRESET_LIMITS.text} 文字までです。`)
-  .refine((v) => v.split('\n').length <= SIGNATURE_PRESET_LIMITS.lines, `署名は ${SIGNATURE_PRESET_LIMITS.lines} 行までです。`);
+  .refine((v) => Array.from(v).length <= SIGNATURE_PRESET_LIMITS.text, `署名は ${SIGNATURE_PRESET_LIMITS.text.toLocaleString('ja-JP')} 文字までです。`);
 
 /** PUT /api/signature/presets: all of the person's own signatures and the one to start with (a whole replace). */
 export const signaturePresetsBody = z
   .strictObject({
-    presets: z
-      .array(z.strictObject({ id: z.string().regex(SIGNATURE_PRESET_ID), name: presetName, text: presetText }))
-      .max(SIGNATURE_PRESET_LIMITS.count, `署名は ${SIGNATURE_PRESET_LIMITS.count} 件までです。`),
+    presets: z.array(z.strictObject({ id: z.string().regex(SIGNATURE_PRESET_ID), name: presetName, text: presetText })),
     defaultId: z.string().regex(SIGNATURE_PRESET_ID).nullable(),
   })
   .superRefine((v, ctx) => {

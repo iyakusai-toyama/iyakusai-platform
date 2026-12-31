@@ -110,7 +110,7 @@ describe('notices', () => {
     store.changeStatus(todayResolved.id, 'resolve', 1, 'u-admin', AT(1));
     const withdrawn = store.create(input({ body: '取り下げ' }), 'u-admin', AT(2), null).row;
     store.changeStatus(withdrawn.id, 'withdraw', 1, 'u-admin', AT(3));
-    const board = store.board({ dayStart, periodStart }, 30);
+    const board = store.board({ dayStart, periodStart });
     expect(board.posts.map((p) => p.id)).toEqual([oldOpen.id, todayResolved.id]);
     expect(board.withdrawn.map((p) => p.id)).toEqual([withdrawn.id]);
   });
@@ -124,7 +124,7 @@ describe('notices', () => {
     // Tidied up through the API on the festival day: still not part of this period's board.
     store.changeStatus(trialResolvedToday.id, 'resolve', 1, 'u-admin', AT(1));
     store.changeStatus(trialWithdrawnToday.id, 'withdraw', 1, 'u-admin', AT(2));
-    const board = store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' }, 30);
+    const board = store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' });
     expect(board.posts.map((p) => p.id)).toEqual([festival.id]);
     expect(board.withdrawn).toEqual([]);
     expect(store.get(trial.id)).toMatchObject({ status: 'open' });
@@ -134,7 +134,7 @@ describe('notices', () => {
   it('counts the revision up with every write and not for a read or a refused write', () => {
     const r0 = store.revision();
     const { row } = store.create(input(), 'u-admin', AT(0), null);
-    store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' }, 30);
+    store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' });
     store.update(row.id, 9, input({ body: '古い版' }), 'u-admin', AT(1));
     expect(store.revision()).toBe(r0 + 1);
     store.changeStatus(row.id, 'resolve', 1, 'u-admin', AT(2));
@@ -148,7 +148,7 @@ describe('the demo board', () => {
     try {
       const now = '2026-11-06T15:30:00.000Z'; // 2026-11-07 00:30 JST
       seedDayOfDemo(store, decisions, 'u-admin', now);
-      const board = store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' }, 30);
+      const board = store.board({ dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' });
       expect(board.posts).toHaveLength(store.count());
       expect(board.posts.every((p) => p.createdAt >= '2026-11-06T15:00:00.000Z')).toBe(true);
     } finally {
@@ -164,7 +164,7 @@ describe('the demo board', () => {
       expect(store.settings()).toMatchObject({ startDate: '2026-11-07', endDate: '2026-11-08' });
       expect(store.posterGrants().users).toEqual(['u-editor-a']);
       const firstDay = { dayStart: '2026-11-06T15:00:00.000Z', periodStart: '2026-11-06T15:00:00.000Z' };
-      const board = store.board(firstDay, 30);
+      const board = store.board(firstDay);
       expect(new Set(board.posts.map((p) => p.input.priority))).toEqual(new Set(['urgent', 'important', 'normal']));
       expect(board.posts.some((p) => p.status === 'resolved')).toBe(true);
       expect(decisions.page({ terms: [], from: '2026-11-07', to: '2026-11-07' }, 'decided', 30, 0).rows[0]!.input).toMatchObject({ venue: 'other', venueOther: '当日本部', decidedOn: '2026-11-07' });
@@ -175,7 +175,7 @@ describe('the demo board', () => {
       // (the board leaves out those of the earlier period).
       seedDayOfDemo(store, decisions, 'u-admin', '2026-11-20T01:00:00.000Z');
       expect(store.settings()).toMatchObject({ startDate: '2026-11-20', endDate: '2026-11-21' });
-      const moved = store.board({ dayStart: '2026-11-19T15:00:00.000Z', periodStart: '2026-11-19T15:00:00.000Z' }, 30);
+      const moved = store.board({ dayStart: '2026-11-19T15:00:00.000Z', periodStart: '2026-11-19T15:00:00.000Z' });
       expect(new Set(moved.posts.map((p) => p.input.priority))).toEqual(new Set(['urgent', 'important', 'normal']));
       expect(store.count()).toBe(count * 2);
     } finally {

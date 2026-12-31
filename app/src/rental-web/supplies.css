@@ -33,6 +33,8 @@
 .field { display: grid; gap: 6px; margin: 4px 0 10px; }
 .field label, .stack label, .sub-form label, .check-row label, .grid-2 label, .inline-form label { display: grid; gap: 4px; font-weight: 700; font-size: 15px; }
 .supplies input, .supplies select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #7a8d9f; border-radius: 6px; font-size: 16px; background: #fff; color: var(--ink); }
+.supplies label.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; cursor: pointer; }
+.supplies label.tick input { flex: none; width: 22px; min-height: 22px; height: 22px; }
 .supplies input:focus-visible, .supplies select:focus-visible, .supplies button:focus-visible, .supplies a:focus-visible { outline: 3px solid #000; outline-offset: 2px; box-shadow: 0 0 0 2px #ffd43d; }
 
 .supplies button { min-height: 44px; padding: 10px 14px; border: 1px solid var(--navy); border-radius: 6px; background: #fff; color: var(--navy); font-weight: 700; cursor: pointer; }
@@ -96,6 +98,7 @@
 .history-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
 .undo { border-top: 1px dashed var(--line); padding-top: 8px; }
 .stack { display: grid; gap: 10px; }
+.stack[hidden] { display: none; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .check-row { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 

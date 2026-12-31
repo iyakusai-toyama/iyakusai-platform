@@ -73,8 +73,8 @@ const updateBody = z.strictObject({ expectedVersion: z.number().int().min(1), ev
 const deleteQuery = z.strictObject({ expectedVersion: z.coerce.number().int().min(1) });
 /** The screen's ID for one create (kept for a resend of the same form). Letters, digits, - and _ only. */
 const createQuery = z.strictObject({ requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional() });
-/** The home screen looks this many days ahead (the largest reminder choice is 14 days). */
-const HOME_HORIZON_DAYS = 60;
+/** The home screen looks this many days ahead: as far as a reminder may be set. */
+const HOME_HORIZON_DAYS = CALENDAR_LIMITS.remindDayMax;
 /**
  * The feed covers this many days back and forward from today. Back was 30 days until 2026-12-08: a subscribed calendar
  * dropped the committee's events after a month; now it keeps the past year.

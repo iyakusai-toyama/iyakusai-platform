@@ -95,7 +95,7 @@ describe('the values saved on the screen at the start', () => {
       join(mailDir, FEATURE_SETTINGS_FILE),
       JSON.stringify({
         version: 2,
-        // Above line.json's 300: the file's value applies.
+        // An administrator's saved monthly limit can be higher than line.json's default.
         lineMonthlyLimit: { value: 500, updatedAt: at, updatedBy: 'iy-00000001' },
         lineGroupSending: { stopped: true, updatedAt: at, updatedBy: 'iy-00000001' },
         restrictedSenderDomains: { added: ['pay.example.net'], updatedAt: at, updatedBy: 'iy-00000001' },
@@ -111,9 +111,9 @@ describe('the values saved on the screen at the start', () => {
       runtime = await composeServer(loadConfig(env));
       const settings = made.mock.contexts[0] as FeatureSettings;
       expect(settings).toBeInstanceOf(FeatureSettings);
-      expect(settings.effective()).toEqual({ line: { monthlyLimit: 300, allowGroups: false }, minutes: null, restrictedSenderDomains: ['bank.example.jp', 'pay.example.net'] });
+      expect(settings.effective()).toEqual({ line: { monthlyLimit: 500, allowGroups: false }, minutes: null, restrictedSenderDomains: ['bank.example.jp', 'pay.example.net'] });
       const account = () => (JSON.parse(readFileSync(join(mailDir, 'line-state.json'), 'utf8')) as { accounts: { id: string; monthlyLimit?: number; allowGroups?: boolean }[] }).accounts.find((a) => a.id === 'oa');
-      expect(account()).toMatchObject({ monthlyLimit: 300, allowGroups: false });
+      expect(account()).toMatchObject({ monthlyLimit: 500, allowGroups: false });
 
       settings.save({ kind: 'lineMonthlyLimit', value: 120 }, 'iy-00000001', at, 2);
       expect(account()).toMatchObject({ monthlyLimit: 120, allowGroups: false });

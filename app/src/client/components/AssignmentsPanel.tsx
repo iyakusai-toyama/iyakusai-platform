@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ASSIGNMENT_LIMITS,
   assignedNames,
   assignmentDifference,
   looksLikeDepartment,
@@ -241,7 +240,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
               <li key={unit.id} className={`rental-access-person assignments-unit${sub ? ' sub' : ''}${unit.retired ? ' retired' : ''}`}>
                 <div className="rental-access-person-name">
                   {editing ? (
-                    <input aria-label={`${unit.name} の新しい名前`} value={renaming.name} maxLength={ASSIGNMENT_LIMITS.unitName} onChange={(e) => setRenaming({ id: unit.id, name: e.target.value })} />
+                    <input aria-label={`${unit.name} の新しい名前`} value={renaming.name} onChange={(e) => setRenaming({ id: unit.id, name: e.target.value })} />
                   ) : (
                     <strong>
                       {sub ? '└ ' : ''}
@@ -302,7 +301,7 @@ function UnitsSection({ data, units, locked, busy, write }: { data: AssignmentsR
       >
         <label>
           新しい部署の名前
-          <input value={name} maxLength={ASSIGNMENT_LIMITS.unitName} placeholder="例：会計局・デザイン課" onChange={(e) => setName(e.target.value)} />
+          <input value={name} placeholder="例：会計局・デザイン課" onChange={(e) => setName(e.target.value)} />
         </label>
         <label>
           置く場所
@@ -377,7 +376,7 @@ function PositionsSection({
               <li key={p.id} className={`rental-access-person assignments-unit${p.retired ? ' retired' : ''}`}>
                 <div className="rental-access-person-name">
                   {editing ? (
-                    <input aria-label={`${p.name} の新しい名前`} value={renaming.name} maxLength={ASSIGNMENT_LIMITS.positionName} onChange={(e) => setRenaming({ id: p.id, name: e.target.value })} />
+                    <input aria-label={`${p.name} の新しい名前`} value={renaming.name} onChange={(e) => setRenaming({ id: p.id, name: e.target.value })} />
                   ) : (
                     <strong>{p.name}</strong>
                   )}
@@ -446,7 +445,7 @@ function PositionsSection({
       >
         <label>
           新しい役職の名前
-          <input value={name} maxLength={ASSIGNMENT_LIMITS.positionName} placeholder="例：外務部副部長・会計監査" onChange={(e) => setName(e.target.value)} />
+          <input value={name} placeholder="例：外務部副部長・会計監査" onChange={(e) => setName(e.target.value)} />
         </label>
         <label>
           部署
@@ -534,7 +533,6 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
   person,
   chosen,
   items,
-  limit,
   locked,
   emptyText,
   choiceText,
@@ -545,7 +543,6 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
   person: string;
   chosen: string[];
   items: T[];
-  limit: number;
   locked: boolean;
   emptyText: string;
   choiceText: (item: T) => string;
@@ -579,7 +576,7 @@ function ChipList<T extends { id: string; name: string; retired: boolean }>({
           <li className="hint assignments-chip-empty">{emptyText}</li>
         )}
       </ul>
-      {choices.length > 0 && chosen.length < limit && (
+      {choices.length > 0 && (
         <select
           aria-label={`${person} さんに${label}を追加`}
           value=""
@@ -627,7 +624,6 @@ function PersonRow({ person, units, positions, locked, saving, write }: { person
         person={person.name}
         chosen={current.unitIds}
         items={units}
-        limit={ASSIGNMENT_LIMITS.perPerson}
         locked={locked}
         emptyText="未定"
         choiceText={(u) => {
@@ -643,7 +639,6 @@ function PersonRow({ person, units, positions, locked, saving, write }: { person
         person={person.name}
         chosen={current.positionIds}
         items={positions}
-        limit={ASSIGNMENT_LIMITS.positionsPerPerson}
         locked={locked}
         emptyText="なし"
         choiceText={(p) => p.name}

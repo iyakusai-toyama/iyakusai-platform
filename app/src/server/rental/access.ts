@@ -32,7 +32,7 @@ export class RentalAccess {
 
   snapshot(people: User[], lookup: (id: string) => User | undefined): RentalAccessResponse {
     const policy = this.policy();
-    const history = this.store.db.prepare('SELECT * FROM rental_access_events ORDER BY id DESC LIMIT 20').all();
+    const history = this.store.db.prepare('SELECT * FROM rental_access_events ORDER BY id DESC').all();
     return {
       ...policy,
       people: people.filter((u) => !u.disabled).map((u) => ({

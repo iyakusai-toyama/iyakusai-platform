@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PUSH_DEVICES_MAX, PUSH_KINDS, type PushDevice, type PushKind } from '../../shared/push.js';
+import { PUSH_KINDS, type PushDevice, type PushKind } from '../../shared/push.js';
 import type { PushTarget } from './webpush.js';
 import { openWal } from '../sqlite-wal.js';
 
@@ -106,7 +106,7 @@ export class PushStore {
 
   /**
    * Adds this device for the person, or moves it to them (a shared PC, a phone handed on): one endpoint belongs to one
-   * person. A person keeps their newest devices only.
+   * person. Devices no longer used leave when the push service says they are gone (service.ts), so they are not counted.
    */
   subscribe(userId: string, target: PushTarget, label: string, now: string, signIn: string | null = null): void {
     this.tx(() => {
@@ -120,8 +120,6 @@ export class PushStore {
           .prepare('INSERT INTO subscriptions(id,user_id,endpoint,p256dh,auth,label,created_at,sign_in) VALUES(?,?,?,?,?,?,?,?)')
           .run(`ps_${randomBytes(8).toString('hex')}`, userId, target.endpoint, target.p256dh, target.auth, label, now, signIn);
       }
-      const extra = this.db.prepare('SELECT id FROM subscriptions WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?').all(userId, PUSH_DEVICES_MAX) as { id: string }[];
-      for (const row of extra) this.db.prepare('DELETE FROM subscriptions WHERE id=?').run(row.id);
     });
   }
 

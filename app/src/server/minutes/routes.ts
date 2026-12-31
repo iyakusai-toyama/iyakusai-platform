@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, createReadStream, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, createReadStream, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { DECISION_DEPARTMENT_KEY, DECISION_LIMITS, isDecisionDate, type MinutesRegisterResponse } from '../../shared/decisions.js';
+import { DECISION_DEPARTMENT_KEY, isDecisionDate, type MinutesRegisterResponse } from '../../shared/decisions.js';
 import { departmentsOfLabel, TEMPORARY_STAFF_DEPARTMENT } from '../../shared/mailbox.js';
 import {
   carryOverAttendees,
@@ -71,15 +71,17 @@ const MAX_REPORTED = 200;
 /** The pace of a stage is told only after this long, so the first seconds (download, loading the model) do not skew it. */
 const PACE_AFTER_MS = 30_000;
 const WORKER_BODY_MAX = 16 * 1024 * 1024;
+/** A body saved from the screen: MINUTES_LIMITS.body in UTF-8 (the app's own 64 KB held some 21,000 characters of it). */
+const MINUTES_BODY_MAX = MINUTES_LIMITS.body * 4 + 64 * 1024;
 const MAX_NONCES = 1024;
 const REJECTED = { error: 'rejected' };
 const RETENTION_CHECK_MS = 3_600_000;
 /** One piece of an upload (under the reverse proxy's 17 MB). */
 export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
-const UPLOADS_PER_PERSON = 3;
-/** Meetings of one person whose audio is kept and that are not confirmed yet (a bound on the disk one person fills). */
-const UNCONFIRMED_PER_PERSON = 10;
-/** Free disk space always left for the rest of the server (mail, the database, the backups). */
+/**
+ * Free disk space always left for the rest of the server (mail, the database, the backups). The one bound on recordings:
+ * neither the meetings a person has not confirmed nor the uploads they left half sent are counted (2026-12-31).
+ */
 const DISK_RESERVE_BYTES = 5 * 1024 * 1024 * 1024;
 /** An upload that has had no new piece this long is dropped, with its part on disk (2026-11-07: was 12 hours after it was opened). */
 const UPLOAD_IDLE_MS = 24 * 3_600_000;
@@ -117,20 +119,27 @@ export interface MinutesRouteDeps {
 
 const meetingParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/) });
 const bodyUpdate = z.strictObject({ expectedVersion: z.number().int().min(1), body: z.string().max(MINUTES_LIMITS.body) });
-/** The decision items chosen to register: their numbers in the draft, and the department(s) and place they get. */
+/**
+ * The decision items chosen to register: their numbers in the draft, and the department(s) and place they get.
+ * `shareWithAll`: the person was told that every member will read them (asked for a meeting limited to chosen people).
+ */
 const decisionsRegisterBody = z.strictObject({
-  items: z.array(z.number().int().min(0).max(999)).min(1).max(50),
-  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1).max(DECISION_LIMITS.departments),
+  items: z.array(z.number().int().min(0)).min(1),
+  departments: z.array(z.string().regex(DECISION_DEPARTMENT_KEY)).min(1),
   venue: z.enum(['board', 'regular', 'subcommittee', 'mail']),
+  shareWithAll: z.boolean().optional(),
 });
 const versionOnly = z.strictObject({ expectedVersion: z.number().int().min(1) });
-const confirmBody = z.strictObject({ expectedVersion: z.number().int().min(1), note: z.string().max(MINUTES_LIMITS.note * 2).optional() });
+const confirmBody = z.strictObject({ expectedVersion: z.number().int().min(1), note: z.string().transform((s) => oneLine(s)).pipe(z.string().max(MINUTES_LIMITS.note, `訂正した内容は ${MINUTES_LIMITS.note.toLocaleString('ja-JP')} 文字までです。`)).optional() });
 const reviewBody = z.strictObject({
   expectedVersion: z.number().int().min(1),
-  comment: z.string().max(MINUTES_LIMITS.comment * 2).transform((s) => s.trim()).pipe(z.string().min(1, 'コメントを書いてください。').max(MINUTES_LIMITS.comment)),
+  comment: z
+    .string()
+    .transform((s) => s.trim())
+    .pipe(z.string().min(1, 'コメントを書いてください。').max(MINUTES_LIMITS.comment, `コメントは ${MINUTES_LIMITS.comment.toLocaleString('ja-JP')} 文字までです。`)),
 });
 const segmentParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/), index: z.coerce.number().int().min(0).max(MINUTES_LIMITS.segments) });
-const segmentBody = z.strictObject({ expectedText: z.string().max(MINUTES_LIMITS.segmentText), text: z.string().max(MINUTES_LIMITS.segmentText * 2) });
+const segmentBody = z.strictObject({ expectedText: z.string().max(MINUTES_LIMITS.segmentText), text: z.string() });
 const versionParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/), no: z.coerce.number().int().min(1).max(100_000) });
 const reviewParams = z.strictObject({ meetingId: z.string().regex(/^mt_[0-9a-f]{16}$/), reviewId: z.coerce.number().int().min(1) });
 const exportQuery = z.strictObject({ version: z.coerce.number().int().min(1).max(100_000).optional() });
@@ -154,7 +163,7 @@ const storedUpload = z.strictObject({
   touchedAt: z.number().int().min(0),
 });
 const settingsFields = {
-  title: z.string().max(MINUTES_LIMITS.title * 2).transform(oneLine).pipe(z.string().min(1, '会議名を入力してください。').max(MINUTES_LIMITS.title)),
+  title: z.string().transform(oneLine).pipe(z.string().min(1, '会議名を入力してください。').max(MINUTES_LIMITS.title, `会議名は ${MINUTES_LIMITS.title} 文字までです。`)),
   heldOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日付を選んでください。'),
   visibility: z.enum(MINUTES_VISIBILITIES),
   viewers: z.array(z.string().min(1).max(100)).max(MINUTES_LIMITS.viewers),
@@ -366,7 +375,6 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const revising = reviews.some((r) => r.status === 'pending');
     const reopened = row.stage === 'draft' && versions.length > 0;
     const draftStage = row.stage === 'draft';
-    const used = reviews.filter((r) => r.status !== 'failed').length;
     const guesses = store.suggestion(row.id);
     return {
       id: row.id,
@@ -401,7 +409,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
         delete: canDelete(row, user),
         retry: row.stage === 'failed' && !(row.failedStage !== 'summarize' && row.audioDeletedAt),
         manage: canManage(row, user),
-        review: draftStage && !!row.transcript && !!row.draft && used < MINUTES_LIMITS.reviews,
+        review: draftStage && !!row.transcript && !!row.draft,
         check: draftStage && !!row.transcript,
         reopen: row.stage === 'confirmed',
         discard: reopened,
@@ -522,8 +530,6 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const ext = audioExtension(body.filename, body.type);
     if (!ext) throw new DomainError('validation', `録音ファイルは ${MINUTES_AUDIO_EXTENSIONS.join('・')} のどれかにしてください。`, { field: 'audio' });
     if (body.bytes > MINUTES_LIMITS.audioBytes) throw new DomainError('validation', `録音ファイルは ${sizeLabel(MINUTES_LIMITS.audioBytes)} までです。`, { field: 'audio' });
-    const unconfirmed = store.all().filter((m) => m.createdBy === user.id && m.stage !== 'confirmed' && !m.audioDeletedAt).length;
-    if (unconfirmed >= UNCONFIRMED_PER_PERSON) throw new DomainError('conflict', `確定していない議事録が ${UNCONFIRMED_PER_PERSON} 件あります。確定するか、要らないものを削除してから取り込んでください。`);
     const pending = [...uploads.values()].reduce((sum, u) => sum + (u.bytes - u.received), 0);
     let free = Number.POSITIVE_INFINITY;
     try {
@@ -533,8 +539,6 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
       // unknown: not refused for that alone
     }
     if (free - pending - body.bytes < DISK_RESERVE_BYTES) throw new DomainError('conflict', 'サーバーの空き容量が足りないため、いまは取り込めません。システム課に連絡してください。');
-    const mine = [...uploads.values()].filter((u) => u.userId === user.id && !u.finalizing);
-    if (mine.length >= UPLOADS_PER_PERSON) dropUpload(mine.sort((a, b) => a.openedAt - b.openedAt)[0]!);
     const id = newMeetingId();
     const at = now();
     const u: Upload = { id, userId: user.id, ext, bytes: body.bytes, received: 0, tmp: uploadPath(id), name: oneLine(body.filename).slice(0, 255), openedAt: at, touchedAt: at };
@@ -595,6 +599,8 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
       if (u.finalizing) throw new DomainError('conflict', 'この録音はもう取り込み中です。');
       if (offset !== u.received) return reply.code(409).send({ error: 'offset', message: '続きの位置が合いません。', received: u.received });
       if (u.received + piece.length > u.bytes) throw new DomainError('validation', '録音ファイルが最初に伝えた大きさを超えました。');
+      // A part of a piece that failed on the way (a full disk): taken off, so that the piece sent again follows what was received.
+      if (statSync(u.tmp).size > u.received) truncateSync(u.tmp, u.received);
       appendFileSync(u.tmp, piece);
       u.received += piece.length;
       u.touchedAt = now();
@@ -645,16 +651,16 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   });
 
   // Registers chosen decision items of a confirmed meeting into the decision register (2026-11-03). The server reads
-  // the items and builds the text, so the screen only names them. Only a meeting that every committee member may read
-  // (visibility "members") and that is confirmed can be registered: the register and the Bot's answer show the text to
-  // all members, so a meeting limited to chosen people never reaches them. A registered item is one decision: its
-  // token names the meeting and the item, so a second registration answers the decision already made.
+  // the items and builds the text, so the screen only names them. The meeting must be confirmed. The register and the
+  // Bot's answer show the text to all members, so for a meeting limited to chosen people the screen says so first and
+  // the request carries that it did (2026-12-31; it was refused before). A registered item is one decision: its token
+  // names the meeting and the item, so a second registration answers the decision already made.
   app.post('/api/minutes/:meetingId/decisions', async (request): Promise<MinutesRegisterResponse> => {
     const { user, row } = visible(request);
     const decisions = deps.decisions ?? null;
     if (!decisions) throw notFound();
     const body = deps.parse(decisionsRegisterBody, request.body);
-    if (row.visibility !== 'members') throw new DomainError('forbidden', 'この議事録は一部の人にだけ見せているため、決定事項の台帳には登録できません。');
+    if (row.visibility !== 'members' && !body.shareWithAll) throw new DomainError('validation', '登録すると、選んだ項目と会議の名前が委員全員に見えます。画面を再読み込みして、確認してから登録してください。', { field: 'shareWithAll' });
     if (row.stage !== 'confirmed') throw new DomainError('conflict', '議事録を確定してから、決定事項を登録してください。');
     if (!isDecisionDate(row.heldOn)) throw new DomainError('validation', '会議の日が実在する日付ではないため、決定事項に登録できません。');
     const items = row.draft?.decisions ?? [];
@@ -712,7 +718,7 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     return detail(result, user);
   });
 
-  app.put('/api/minutes/:meetingId/body', async (request): Promise<MinutesDetail> => {
+  app.put('/api/minutes/:meetingId/body', { bodyLimit: MINUTES_BODY_MAX }, async (request): Promise<MinutesDetail> => {
     const { user, row } = visible(request);
     const body = deps.parse(bodyUpdate, request.body);
     const result = store.updateBody(row.id, body.expectedVersion, body.body, user.id, deps.clock());
@@ -723,16 +729,14 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   });
 
   // Confirming makes the next version (2026-11-06): the first confirmation is version 1, and a correction of confirmed
-  // minutes needs a note of what it changed (kept in the history of versions).
+  // minutes may carry a note of what it changed (kept in the history of versions; optional since 2026-12-31).
   app.post('/api/minutes/:meetingId/confirm', async (request): Promise<MinutesDetail> => {
     const { user, row } = visible(request);
     const body = deps.parse(confirmBody, request.body);
-    const note = oneLine(body.note ?? '').slice(0, MINUTES_LIMITS.note);
-    const result = store.confirm(row.id, body.expectedVersion, note, user.id, deps.clock());
+    const result = store.confirm(row.id, body.expectedVersion, body.note ?? '', user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', '確定できるのは下書きの議事録だけです。');
     if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みして内容を確認してから確定してください。');
-    if (result === 'note') throw new DomainError('validation', '訂正した内容を書いてください（確定の履歴に残ります）。', { field: 'note' });
     return detail(result, user);
   });
 
@@ -742,14 +746,13 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
   app.post('/api/minutes/:meetingId/review', async (request): Promise<MinutesDetail> => {
     const { user, row } = visible(request);
     const body = deps.parse(reviewBody, request.body);
-    const result = store.sendBack(row.id, body.expectedVersion, body.comment, MINUTES_LIMITS.reviews, user.id, deps.clock());
+    const result = store.sendBack(row.id, body.expectedVersion, body.comment, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') {
       throw new DomainError('conflict', store.pendingReview(row.id) ? 'AI が手直し中です。終わってから差し戻してください。' : '差し戻せるのは下書きの議事録だけです（確定した議事録は、先に「訂正する」を押してください）。');
     }
     if (result === 'conflict') throw new DomainError('conflict', 'ほかの人が先にこの議事録を修正しました。再読み込みして内容を確認してから差し戻してください。');
     if (result === 'no-draft') throw new DomainError('conflict', 'AI の下書きが無いので差し戻せません。');
-    if (result === 'limit') throw new DomainError('conflict', `差し戻しは 1 件の議事録につき ${MINUTES_LIMITS.reviews} 回までです。ここからは本文を直接修正してください。`);
     return detail(result, user);
   });
 
@@ -772,7 +775,8 @@ export function registerMinutesRoutes(app: FastifyInstance, config: MinutesConfi
     const row = store.get(meetingId);
     if (!row || !canView(row, user)) throw notFound();
     const body = deps.parse(segmentBody, request.body);
-    const text = oneLine(body.text).slice(0, MINUTES_LIMITS.segmentText);
+    const text = oneLine(body.text);
+    if (text.length > MINUTES_LIMITS.segmentText) throw new DomainError('validation', `1 つの発言は ${MINUTES_LIMITS.segmentText.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。`, { field: 'text' });
     const result = store.checkSegment(row.id, index, body.expectedText, text, user.id, deps.clock());
     if (result === null) throw notFound();
     if (result === 'locked') throw new DomainError('conflict', '文字起こしを修正できるのは、下書き（訂正中を含む）の間だけです。');

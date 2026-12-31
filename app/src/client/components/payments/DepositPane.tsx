@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CANDIDATE_MIN_SCORE, yen, type ConfirmResponse, type DepositDetailResponse, type InvoiceCandidate } from '../../../shared/payments';
+import { CANDIDATE_MIN_SCORE, feeSized, TRANSFER_FEE_MAX, yen, type ConfirmResponse, type DepositDetailResponse, type InvoiceCandidate } from '../../../shared/payments';
 import { api, fmtDate } from '../../api';
 import { failureOf, InvoiceBadges, remainingOf } from './common';
 
 // One deposit from the statement: the open invoices it may pay (best first) with 確定 on each, or the invoice it was
-// put on. A deposit a transfer fee was taken off can close its invoice at once, with a reason (不足を認めて確定). A
+// put on. A deposit of less than its invoice can close it at once (不足を認めて確定, a reason may be left). A
 // deposit that pays no invoice (interest, a member's own transfer) can be set aside with a reason, and back.
 // The answer of a 確定 shows under the row that was pressed while the row is there, else at the top (scrolled to).
 
@@ -100,7 +100,7 @@ export function DepositPane({
       const res = await api<ConfirmResponse>('POST', `/api/payments/invoices/${encodeURIComponent(c.invoice.id)}/confirm`, {
         expectedVersion: c.invoice.version,
         depositIds: [d.id],
-        ...(acceptShortNote ? { acceptShort: { note: acceptShortNote } } : {}),
+        ...(acceptShortNote !== null ? { acceptShort: { note: acceptShortNote } } : {}),
       });
       setShortFor(null);
       setShortNote('');
@@ -160,7 +160,7 @@ export function DepositPane({
             <button type="button" disabled={busy} onClick={() => void confirmOn(c, null)}>
               この請求で確定
             </button>
-            {c.amountFit === 'fee' && shortFor !== c.invoice.id && (
+            {shortfall > 0 && shortFor !== c.invoice.id && (
               <button
                 type="button"
                 className="secondary"
@@ -178,18 +178,18 @@ export function DepositPane({
         {canConfirm && shortFor === c.invoice.id && (
           <div className="pay-row-extra status info" role="group" aria-label={`請求 ${c.invoice.number} の不足を認めて確定`}>
             <label>
-              不足 {yen(shortfall)} を認める理由（振込手数料を引かれた、など）
-              <input type="text" value={shortNote} maxLength={200} onChange={(e) => setShortNote(e.target.value)} />
+              不足 {yen(shortfall)} を認める理由（任意。振込手数料を引かれた、など）
+              <input type="text" value={shortNote} onChange={(e) => setShortNote(e.target.value)} />
             </label>
             <span className="actions">
-              <button type="button" disabled={busy || !shortNote.trim()} onClick={() => void confirmOn(c, shortNote.trim())}>
+              <button type="button" disabled={busy} onClick={() => void confirmOn(c, shortNote.trim())}>
                 {busy ? '確定中…' : `不足 ${yen(shortfall)} を認めて入金済みにする`}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setShortFor(null)}>
                 キャンセル
               </button>
             </span>
-            {!shortNote.trim() && <span className="hint">理由を書くと確定できます。</span>}
+            {!feeSized(shortfall) && <span className="hint">{`不足が ${yen(TRANSFER_FEE_MAX)} を超えています。振込手数料としては大きいので、値引きや払い足りない分ではないか確かめてください。`}</span>}
           </div>
         )}
         {atRow && message.near === c.invoice.id && (
@@ -280,8 +280,8 @@ export function DepositPane({
               {excluding ? (
                 <div className="status info" role="group" aria-label="請求に充てない入金にする">
                   <label style={{ display: 'grid', gap: 4, width: '100%' }}>
-                    理由（利息、委員の立替の戻り、など）
-                    <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+                    理由（任意。利息、委員の立替の戻り、など）
+                    <input type="text" value={note} onChange={(e) => setNote(e.target.value)} />
                   </label>
                   <button type="button" disabled={busy} onClick={() => void setExcluded(true)}>
                     請求に充てない

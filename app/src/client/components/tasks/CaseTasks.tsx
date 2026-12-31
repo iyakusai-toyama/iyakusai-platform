@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useState, type FormEvent } from 'react';
 import {
   REQUIREMENT_FIELDS,
   REQUIREMENT_LABELS,
@@ -12,7 +12,8 @@ import {
 import { api, fmtDate } from '../../api';
 import { useLoader } from '../../useLoader';
 import { LoadStatus } from '../LoadStatus';
-import { AssigneeSelect, failureText, newOperationId, StatusChip, useMembers } from './common';
+import { OverLimit } from '../OverLimit';
+import { AssigneeSelect, failureText, newOperationId, StatusChip, taskTextTooLong, useMembers } from './common';
 
 /** Neutral starting title: the subject or message text is never copied automatically. */
 const DEFAULT_TITLE = '受信案件の対応';
@@ -132,6 +133,11 @@ function CaseTaskForm({ base, onCancel, onDone, onPendingChanged }: { base: stri
       setError('タイトルを入力してください。');
       return;
     }
+    const tooLong = taskTextTooLong(fields.title, fields.requirements);
+    if (tooLong) {
+      setError(tooLong);
+      return;
+    }
     const input: CaseTaskFields = { workspaceId: ws, ...fields };
     const key = JSON.stringify(input);
     const id = operation?.key === key ? operation.id : newOperationId();
@@ -179,22 +185,25 @@ function CaseTaskForm({ base, onCancel, onDone, onPendingChanged }: { base: stri
           <LoadStatus loader={members} what="担当者の候補" compact />
           <label>
             タイトル
-            <input value={fields.title} maxLength={TASK_LIMITS.titleMax} onChange={(e) => setFields({ ...fields, title: e.target.value })} />
+            <input value={fields.title} onChange={(e) => setFields({ ...fields, title: e.target.value })} />
           </label>
+          <OverLimit label="タイトル" value={fields.title.trim()} max={TASK_LIMITS.titleMax} />
           <label>
             期限（任意）
             <input type="date" value={fields.deadline ?? ''} onChange={(e) => setFields({ ...fields, deadline: e.target.value || null })} />
           </label>
           {REQUIREMENT_FIELDS.map((f) => (
-            <label key={f}>
-              {REQUIREMENT_LABELS[f]}
-              <textarea
-                rows={2}
-                maxLength={TASK_LIMITS.textMax}
-                value={fields.requirements[f]}
-                onChange={(e) => setFields({ ...fields, requirements: { ...fields.requirements, [f]: e.target.value } })}
-              />
-            </label>
+            <Fragment key={f}>
+              <label>
+                {REQUIREMENT_LABELS[f]}
+                <textarea
+                  rows={2}
+                  value={fields.requirements[f]}
+                  onChange={(e) => setFields({ ...fields, requirements: { ...fields.requirements, [f]: e.target.value } })}
+                />
+              </label>
+              <OverLimit label={REQUIREMENT_LABELS[f]} value={fields.requirements[f].trim()} max={TASK_LIMITS.textMax} />
+            </Fragment>
           ))}
         </>
       )}

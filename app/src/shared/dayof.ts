@@ -1,4 +1,4 @@
-import { addDays, daysBetween, isDateOnly, jstDate } from './calendar.js';
+import { daysBetween, isDateOnly, jstDate } from './calendar.js';
 import type { DecisionStatus } from './decisions.js';
 
 // Festival-day board (当日の連絡板, 2026-11-03): the headquarters' notices, the decisions made on the spot (kept in
@@ -19,20 +19,31 @@ export const DAYOF_VENUE_NAME = '当日本部';
 /** Shown to temporary staff instead of the poster's name (their screen does not need a member's real name). */
 export const DAYOF_STAFF_AUTHOR = '本部';
 
+/**
+ * Only to keep one record from growing without end (the open notices are read again every 30 seconds): far above what
+ * a notice or the rules need. A longer text is refused with its length, never cut; the screens fold a long one.
+ */
 export const DAYOF_LIMITS = {
-  body: 300,
-  bodyLines: 8,
-  place: 40,
-  departments: 5,
-  department: 40,
-  rules: 800,
-  /** The longest festival period an administrator may set (days, both ends included). */
-  periodDays: 14,
-  /** Resolved and withdrawn notices of today shown on the board. */
-  closedShown: 30,
-  decisionsShown: 30,
-  decisionPlace: 60,
+  body: 10_000,
+  place: 1_000,
+  department: 200,
+  rules: 10_000,
+  /** Decisions of one day read for the board. */
+  decisionsShown: 1_000,
 } as const;
+
+/** Why a text of the board is too long to save, or null. */
+export function dayofLengthProblem(what: 'body' | 'place' | 'rules', text: string): string | null {
+  const length = [...text].length;
+  if (length <= DAYOF_LIMITS[what]) return null;
+  const name = { body: '本文', place: '場所', rules: '決め方の文' }[what];
+  return `${name}は ${DAYOF_LIMITS[what].toLocaleString('ja-JP')} 字までです（いま ${length.toLocaleString('ja-JP')} 字）。`;
+}
+
+/** A text this long is folded where it is shown. A notice by default; the rules have a longer measure. */
+export function isLongDayOfText(text: string, chars = 300, lines = 8): boolean {
+  return [...text].length > chars || text.split('\n').length > lines;
+}
 
 /** The home panel reads the board again this often while it is on screen and the period is on. */
 export const DAYOF_POLL_MS = 30_000;
@@ -79,7 +90,6 @@ export function periodProblem(startDate: string | null, endDate: string | null):
   if (startDate === null || endDate === null) return '開始日と終了日の両方を入力してください（期間を解除するときは両方を空にします）。';
   if (!isDateOnly(startDate) || !isDateOnly(endDate)) return '日付は 2026-11-07 のように、実在する日で入力してください。';
   if (startDate > endDate) return '終了日は開始日と同じか、それより後にしてください。';
-  if (addDays(startDate, DAYOF_LIMITS.periodDays - 1) < endDate) return `期間は ${DAYOF_LIMITS.periodDays} 日までです。`;
   return null;
 }
 
@@ -100,10 +110,12 @@ export interface DayOfPostView {
   updatedAt: string;
   /** The text was corrected after it was posted. */
   edited: boolean;
+  /** Who corrected it last, when that was not its poster (any poster may); null otherwise, and for temporary staff. */
+  editedByName: string | null;
   resolvedAt: string | null;
   resolvedByName: string | null;
   version: number;
-  /** This person may correct and withdraw it (its poster or an access administrator, while a poster). */
+  /** This person may correct and withdraw it (any poster: the headquarters share the board). */
   canEdit: boolean;
 }
 

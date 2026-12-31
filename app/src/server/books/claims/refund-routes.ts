@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { BOOKS_LIMITS, CLAIM_ID, tokyoDate } from '../../../shared/books.js';
+import { BOOKS_LIMITS, CLAIM_ID, overAtOnce, tokyoDate } from '../../../shared/books.js';
 import {
   CLAIMS_REFUND_FEATURE,
   EMPTY_REFUND_FIELDS,
@@ -20,6 +20,7 @@ import { attachmentDisposition } from '../../http/content-disposition.js';
 import { HttpError } from '../../http/http-error.js';
 import type { BooksRouteContext } from '../context.js';
 import { encodeShiftJis } from '../yayoi.js';
+import { claimantChoices } from './on-behalf.js';
 import { RefundCipher } from './refund-cipher.js';
 import { refundAccountsStore, type RefundAccountRow } from './refund-store.js';
 import { claimNumber, claimsStore, type ClaimRow } from './store.js';
@@ -33,8 +34,9 @@ import { claimNumber, claimsStore, type ClaimRow } from './store.js';
 // Without books-refund.json (no key) the part answers 503 for saving and for the file, and says so on the screen.
 // Accounts never go to the history, the logs, the spreadsheet or a demo.
 // 会計課が代わりに登録 (2026-12-20, 記帳テスト K2: a member who cannot or does not enter it left the accounting
-// stuck): 会計の確定 saves another member's account (GET/PUT /api/books/refund-accounts/:memberId), for a member who
-// has a claim. Who saved it is kept and shown to the member ("違っていたら直してください"). As with 代わりに登録 of a
+// stuck): 会計の確定 saves another member's account (GET/PUT /api/books/refund-accounts/:memberId), for any member of
+// the committee (2026-12-31; only for one with a claim before), and for one who left but has a claim. Who saved it is
+// kept and shown to the member ("違っていたら直してください"). As with 代わりに登録 of a
 // claim (the chair's decision (a)), whoever saved a member's account pays that member back no more — 返金済みにする,
 // the transfer file, 明細の照合 — until the member saves it themselves (refund-store.ts keeps who).
 // コード未入力 (2026-12-20): an account without its bank or branch code is kept (the names given); the transfer file
@@ -146,14 +148,14 @@ export function registerClaimRefundRoutes(app: FastifyInstance, ctx: BooksRouteC
     return save(user.id, request.body, user.id);
   });
 
-  // ---- 代わりに登録 (会計の確定): another member's account, for a member who has a claim
+  // ---- 代わりに登録 (会計の確定): another member's account
 
   const memberParams = z.strictObject({ memberId: z.string().min(1).max(128) });
   const memberFor = (request: FastifyRequest, user: User): { id: string; name: string } => {
     const { memberId } = deps.parse(memberParams, request.params);
     if (memberId === user.id) throw new DomainError('forbidden', NOT_FOR_SELF);
     const person = deps.people.lookup(memberId);
-    if (!person || !claimsStore(ctx.store).allClaims().some((c) => c.claimant_id === memberId)) throw notFound();
+    if (!person || !(claimantChoices(ctx, user).some((m) => m.id === memberId) || claimsStore(ctx.store).allClaims().some((c) => c.claimant_id === memberId))) throw notFound();
     return { id: memberId, name: person.displayName };
   };
 
@@ -176,14 +178,22 @@ export function registerClaimRefundRoutes(app: FastifyInstance, ctx: BooksRouteC
    * claims waiting to be paid back, one line a member (their claims added up). Every claim must be waiting (返金待ち),
    * not the caller's own nor of a member whose account the caller saved for them, and its member must take the money
    * by transfer to an account the key opens, with both codes; otherwise nothing is made, and the reason names the
-   * claims (the screen leaves such members out of the file and names them beside it). Making the file changes nothing.
+   * claims (the screen leaves such members out of the file and names them beside it). Making the file changes nothing;
+   * new clients send a POST because the claims chosen may be more than an address can carry.
    */
-  app.get('/api/books/claims/transfer-file', async (request, reply: FastifyReply) => {
+  const transferClaims = z.array(z.string().regex(CLAIM_ID)).min(1);
+  const transferBody = z.strictObject({ claims: transferClaims });
+  const transferQuery = z.strictObject({
+    claims: z.string().max(2000).transform((ids) => ids.split(',').filter(Boolean)).pipe(transferClaims),
+  });
+  const transferFile = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = ctx.editor(request);
     ctx.requireFeature(CLAIMS_REFUND_FEATURE);
-    const q = deps.parse(z.strictObject({ claims: z.string().max(2000) }), request.query);
-    const ids = [...new Set(q.claims.split(',').filter(Boolean))];
-    if (ids.length === 0 || ids.length > BOOKS_LIMITS.settleMax || ids.some((id) => !CLAIM_ID.test(id))) throw new DomainError('validation', '返金する申請を選び直してください。');
+    const selected = request.method === 'POST'
+      ? deps.parse(transferBody, request.body)
+      : deps.parse(transferQuery, request.query);
+    const ids = [...new Set(selected.claims)];
+    if (ids.length > BOOKS_LIMITS.settleMax) throw new DomainError('validation', overAtOnce('振込のファイルに入れられる', BOOKS_LIMITS.settleMax, ids.length));
     const cipher = cipherOrUnavailable();
     const claims = claimsStore(ctx.store);
     const accounts = refundAccountsStore(ctx.store);
@@ -227,5 +237,7 @@ export function registerClaimRefundRoutes(app: FastifyInstance, ctx: BooksRouteC
     reply.header('Content-Disposition', attachmentDisposition(`総合振込_立替精算_${stamp}.csv`, `transfer_${stamp}.csv`));
     reply.header('Cache-Control', 'no-store');
     return reply.send(encodeShiftJis(lines.map((l) => `${l}\r\n`).join('')));
-  });
+  };
+  app.get('/api/books/claims/transfer-file', transferFile);
+  app.post('/api/books/claims/transfer-file', transferFile);
 }

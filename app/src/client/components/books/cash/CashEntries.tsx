@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { BOOKS_LIMITS, yen } from '../../../../shared/books';
+import { yen } from '../../../../shared/books';
 import { CASH_KIND_LABELS, type CashEntryKind, type CashEntryView, type CashScreen } from '../../../../shared/books-cash';
 import { api } from '../../../api';
 import { failureOf, newClientToken, parseYen, type Failure } from '../common';
@@ -7,7 +7,7 @@ import { CashStateBadge, FieldName, ReasonAction, signedCash, WitnessSelect } fr
 import { YenInput } from '../YenInput';
 import { yenProblem } from '../yenText';
 
-// 出し入れ: what waits for a check (the person named checks it here), the form to put a movement in on the spot (a
+// 出し入れ: what waits for a check (anyone but the person who put it in checks it here), the form to put a movement in on the spot (a
 // phone at the safe: one column, the kind first, the amount, the 科目, who watched), 預かっているお金, and the year's
 // movements.
 // N8 (2026-12-20): with 預り金・仮受金 chosen as the 科目, the kinds read 預かる（入金）・返す（出金）, with 仮払金
@@ -56,7 +56,7 @@ export function CashEntries({
   onChanged: () => void;
   /** Opens 立替精算's 代わりに登録 with その場で返金した chosen (B-4). */
   onClaimOnTheSpot?: () => void;
-  /** 現金の立ち会い確認 (2026-12-21): only the movements this person was named to watch; no form, no 預かっているお金. */
+  /** 現金の出し入れの確認 (2026-12-21): only what this person can check, and what they checked or watched; no form, no 預かっているお金. */
   witnessOnly?: boolean;
 }) {
   const [shown, setShown] = useState(50);
@@ -65,9 +65,9 @@ export function CashEntries({
   const cashIds = screen.cashAccounts.map((a) => a.accountId);
   const mine = screen.pending.filter((e) => e.canConfirm);
   const others = screen.pending.filter((e) => !e.canConfirm);
-  const watched = (e: CashEntryView) => e.witnessId === screen.me.id;
+  const own = (e: CashEntryView) => e.witnessId === screen.me.id || e.checkedById === screen.me.id || (e.state === 'returned' && e.voidedById === screen.me.id);
   const waiting = witnessOnly ? mine : [...mine, ...others];
-  const done = screen.entries.filter((e) => e.state !== 'pending' && (!witnessOnly || watched(e)));
+  const done = screen.entries.filter((e) => e.state !== 'pending' && (!witnessOnly || own(e)));
   return (
     <div className="cash-pane" data-testid="cash-entries">
       {witnessOnly && waiting.length === 0 && (
@@ -78,7 +78,7 @@ export function CashEntries({
       {waiting.length > 0 && (
         <section className="cash-block cash-waiting" aria-labelledby="cash-pending-head" data-testid="cash-pending">
           <h3 id="cash-pending-head">確認待ち（{waiting.length} 件）</h3>
-          <p className="hint">{`${yen(screen.settings.checkYen)}以上の出し入れは、立ち会った人がここで「確認する」を押すまで確認待ちです（帳簿にはもう入っています）。`}</p>
+          <p className="hint">{`${yen(screen.settings.checkYen)}以上の出し入れは、登録した人とは別の人（「会計を見る」の権限がある人）がここで確認するまで確認待ちです（帳簿にはもう入っています）。`}</p>
           <ul className="cash-list">
             {waiting.map((e) => (
               <EntryRow key={e.id} entry={e} cashIds={cashIds} onChanged={onChanged} />
@@ -89,7 +89,7 @@ export function CashEntries({
       {witnessOnly ? null : screen.me.canEdit ? (
         <EntryForm key={prefill?.n ?? 0} screen={screen} initial={prefill?.values ?? null} onSaved={onChanged} onClaimOnTheSpot={onClaimOnTheSpot} />
       ) : (
-        <p className="hint">現金の出し入れを登録するには「会計の確定」の権限が要ります。立ち会った人として選ばれたら、上の「確認待ち」で確認できます。</p>
+        <p className="hint">現金の出し入れを登録するには「会計の確定」の権限が要ります。確認待ちの出し入れは、上で確認できます。</p>
       )}
       {!witnessOnly && screen.held.length > 0 && (
         <HeldList
@@ -100,7 +100,7 @@ export function CashEntries({
         />
       )}
       <section className="cash-block" aria-labelledby="cash-list-head">
-        <h3 id="cash-list-head">{witnessOnly ? `${screen.fiscalYear}年度にあなたが立ち会った出し入れ` : `${screen.fiscalYear}年度の出し入れ`}</h3>
+        <h3 id="cash-list-head">{witnessOnly ? `${screen.fiscalYear}年度にあなたが確認した・立ち会った出し入れ` : `${screen.fiscalYear}年度の出し入れ`}</h3>
         {done.length === 0 ? (
           <p className="hint">まだありません。</p>
         ) : (
@@ -161,7 +161,7 @@ function EntryRow({ entry: e, cashIds, onChanged }: { entry: CashEntryView; cash
           <span className="cash-sub">
             {`登録した人 ${e.enteredByName}`}
             {e.witnessName && `・立ち会った人 ${e.witnessName}`}
-            {e.state === 'confirmed' && `（確認済み）`}
+            {e.state === 'confirmed' && `・確認した人 ${e.checkedByName}`}
           </span>
           {e.voidReason && <span className="cash-sub">{`${e.state === 'returned' ? '差し戻し' : '取り消し'}：${e.voidReason}（${e.voidedByName}）`}</span>}
         </div>
@@ -385,7 +385,7 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
         金額（円）
         <YenInput value={amount} onValue={setAmount} aria-invalid={error?.field === 'amountYen'} aria-describedby="cash-amount-line" autoFocus={initial !== null} data-testid="cash-amount" />
         <span id="cash-amount-line" className={needsCheck ? 'cash-line cash-line-on' : 'hint'}>
-          {needsCheck ? `${yen(screen.settings.checkYen)}以上です。立ち会った人がアプリで確認するまで「確認待ち」になります。` : `${yen(screen.settings.checkYen)}以上は、立ち会った人の確認が要ります。`}
+          {needsCheck ? `${yen(screen.settings.checkYen)}以上です。あなたとは別の人がアプリで確認するまで「確認待ち」になります。` : `${yen(screen.settings.checkYen)}以上は、もう 1 人の確認が要ります。`}
         </span>
       </label>
       {fieldError('amountYen')}
@@ -411,21 +411,21 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
         </>
       )}
       <label>
-        <FieldName name="相手先" required={false} />
-        <input type="text" value={counterparty} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setCounterparty(e.target.value)} aria-invalid={error?.field === 'counterparty'} data-testid="cash-counterparty" />
+        <FieldName name="相手先" />
+        <input type="text" value={counterparty} onChange={(e) => setCounterparty(e.target.value)} aria-invalid={error?.field === 'counterparty'} data-testid="cash-counterparty" />
       </label>
       {fieldError('counterparty')}
       <label>
-        <FieldName name="摘要" required={false} />
-        <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="cash-memo" />
+        <FieldName name="摘要" />
+        <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="cash-memo" />
       </label>
       {fieldError('memo')}
       <label>
-        <FieldName name="部局" required={false} />
-        <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} aria-invalid={error?.field === 'department'} data-testid="cash-department" />
+        <FieldName name="部局" />
+        <input type="text" value={department} onChange={(e) => setDepartment(e.target.value)} aria-invalid={error?.field === 'department'} data-testid="cash-department" />
       </label>
       {fieldError('department')}
-      <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} required={needsCheck} invalid={error?.field === 'witnessId'} testId="cash-witness" />
+      <WitnessSelect people={screen.witnesses} meId={screen.me.id} value={witnessId} onChange={setWitnessId} invalid={error?.field === 'witnessId'} testId="cash-witness" />
       {fieldError('witnessId')}
       {error && (error.field === null || !known.includes(error.field)) && (
         <p className="status error" role="alert">
@@ -434,7 +434,7 @@ function EntryForm({ screen, initial, onSaved, onClaimOnTheSpot }: { screen: Cas
       )}
       {saved && (
         <p className="status ok" role="status" data-testid="cash-saved">
-          {saved.state === 'pending' ? `${yen(saved.amountYen)}を登録しました（${saved.number}）。${saved.witnessName}さんの確認を待っています。` : `${yen(saved.amountYen)}を登録しました（${saved.number}）。`}
+          {saved.state === 'pending' ? `${yen(saved.amountYen)}を登録しました（${saved.number}）。「会計を見る」の権限があるほかの人の確認を待っています。` : `${yen(saved.amountYen)}を登録しました（${saved.number}）。`}
         </p>
       )}
       <div className="actions">

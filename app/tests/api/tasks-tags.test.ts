@@ -51,10 +51,11 @@ describe('department tags', () => {
 
   it('passes tags through on create and edit', async () => {
     await setup(true);
-    const created = await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0001', title: '看板の発注', tags: ['planning', 'publicity'] });
+    const tags = ['planning', 'publicity', 'naimu', 'kikaku', 'kaikei', 'kaijo'];
+    const created = await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0001', title: '看板の発注', tags });
     expect(created.status).toBe(201);
-    expect(fake.lastCreateBody?.tags).toEqual(['planning', 'publicity']);
-    expect(created.json.task.tags).toEqual(['planning', 'publicity']);
+    expect(fake.lastCreateBody?.tags).toEqual(tags);
+    expect(created.json.task.tags).toEqual(tags);
     const updated = await call('PATCH', `/api/tasks/${created.json.task.id}`, { expectedVersion: 1, operationId: 'op-tags-0002', changes: { tags: ['publicity'] } });
     expect(updated.status).toBe(200);
     expect(updated.json.task.tags).toEqual(['publicity']);
@@ -119,17 +120,22 @@ describe('department tags', () => {
     // Without helpers the create body is as before (no helperIds), so a retry of an older form matches.
     await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0302', title: '看板' });
     expect(fake.lastCreateBody).not.toHaveProperty('helperIds');
-    // Helpers need an assignee.
+    // A task may be created with only helpers.
     const lone = await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0303', title: '単独', helperIds: ['user-member-a2'] });
-    expect([lone.status, lone.json.error]).toEqual([400, 'invalid_assignees']);
+    expect([lone.status, lone.json.task.assigneeId, lone.json.task.helperIds]).toEqual([201, null, ['user-member-a2']]);
     const swapped = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 1, operationId: 'op-tags-0304', changes: { assigneeId: 'user-member-a2', helperIds: ['user-member-a1'] } });
     expect([swapped.status, swapped.json.task.assigneeId, swapped.json.task.helperIds]).toEqual([200, 'user-member-a2', ['user-member-a1']]);
-    // Malformed or too many helpers never reach the Task service.
+    const cleared = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 2, operationId: 'op-tags-0307', changes: { assigneeId: null } });
+    expect([cleared.status, cleared.json.task.assigneeId, cleared.json.task.helperIds]).toEqual([200, null, ['user-member-a1']]);
+    const duplicate = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 3, operationId: 'op-tags-0308', changes: { assigneeId: 'user-member-a1', helperIds: ['user-member-a1'] } });
+    expect([duplicate.status, duplicate.json.error]).toEqual([400, 'invalid_assignees']);
+    // Malformed helpers never reach the Task service.
     const before = fake.createCalls;
     expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0305', title: 'x', assigneeId: 'user-member-a1', helperIds: ['User A'] })).status).toBe(400);
-    const many = Array.from({ length: 11 }, (_, i) => `user-${i}`);
-    expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0306', title: 'x', assigneeId: 'user-member-a1', helperIds: many })).status).toBe(400);
     expect(fake.createCalls).toBe(before);
+    const many = Array.from({ length: 11 }, (_, i) => `user-${i}`);
+    const added = await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0306', title: 'x', helperIds: many });
+    expect([added.status, fake.lastCreateBody?.helperIds]).toEqual([201, many]);
   });
 
   it('passes RACI (approve, consult, inform) through, people and departments alike', async () => {
@@ -146,14 +152,18 @@ describe('department tags', () => {
     // Without RACI the create body is as before (no roles), so a retry of an older form matches.
     await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0402', title: '看板' });
     expect(Object.keys(fake.lastCreateBody ?? {}).filter((k) => ['accountable', 'consulted', 'informed'].includes(k))).toEqual([]);
-    const changed = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 1, operationId: 'op-tags-0403', changes: { informed: [{ kind: 'person', id: 'user-chair-a' }], consulted: [] } });
-    expect([changed.status, changed.json.task.raci.informed.map((e: { id: string }) => e.id), changed.json.task.raci.consulted]).toEqual([200, ['user-chair-a'], []]);
+    const many = Array.from({ length: 21 }, (_, i) => ({ kind: 'person', id: `synthetic-${i}` }));
+    const changed = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 1, operationId: 'op-tags-0403', changes: { informed: many, consulted: many } });
+    expect(changed.status).toBe(200);
+    for (const role of ['informed', 'consulted']) {
+      expect(changed.json.task.raci[role].map((e: { id: string }) => e.id)).toEqual(many.map((e) => e.id));
+    }
     // Approve takes one: the Task service refuses two.
     const two = await call('PATCH', `/api/tasks/${task.json.task.id}`, { expectedVersion: 2, operationId: 'op-tags-0404', changes: { accountable: [{ kind: 'person', id: 'user-member-a1' }, { kind: 'department', key: 'planning' }] } });
     expect(two.status).toBe(400);
     // Malformed entries never reach the Task service.
     const before = fake.createCalls;
-    for (const bad of [[{ kind: 'person', id: 'User A' }], [{ kind: 'department', key: 'Planning' }], [{ kind: 'team', id: 'user-member-a1' }], [{ kind: 'person', id: 'user-member-a1', label: 'x' }], ['user-member-a1'], Array.from({ length: 21 }, () => ({ kind: 'department', key: 'planning' }))]) {
+    for (const bad of [[{ kind: 'person', id: 'User A' }], [{ kind: 'department', key: 'Planning' }], [{ kind: 'team', id: 'user-member-a1' }], [{ kind: 'person', id: 'user-member-a1', label: 'x' }], ['user-member-a1']]) {
       expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0405', title: 'x', consulted: bad })).status).toBe(400);
     }
     expect((await call('POST', '/api/tasks/workspaces/dept-planning/tasks', { operationId: 'op-tags-0406', title: 'x', responsible: [] })).status).toBe(400);

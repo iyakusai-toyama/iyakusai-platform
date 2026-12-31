@@ -109,10 +109,18 @@ const ADDED_COLUMNS: [string, string][] = [
   ['split_last', 'INTEGER'],
 ];
 
-/** One file made of pages of a PDF: its pages, its name and the PDF of them (pdf.ts). */
+/** A receipt's file written beside the others under a temporary name, before its row (FileboxStore.stage). */
+export interface StagedReceipt {
+  receiptId: string;
+  target: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** One file made of pages of a PDF: its pages, its name and the PDF of them (pdf.ts), written down already. */
 export interface FileboxSplitFile extends FileboxSplitPart {
   name: string;
-  data: Buffer;
+  staged: StagedReceipt;
 }
 
 export class FileboxStore {
@@ -243,13 +251,7 @@ export class FileboxStore {
     const again = this.splitDone(id, files);
     if (again) return again;
 
-    mkdirSync(this.books.receiptsDir, { recursive: true });
-    const written = files.map((file) => {
-      const receiptId = newId('rc');
-      const target = path.join(this.books.receiptsDir, receiptId);
-      writeFileSync(`${target}.tmp`, file.data, { mode: 0o600 });
-      return { file, receiptId, target, itemId: newId('fb') };
-    });
+    const written = files.map((file) => ({ file, ...file.staged, itemId: newId('fb') }));
     const renamed: string[] = [];
     try {
       return this.books.tx(() => {
@@ -260,12 +262,12 @@ export class FileboxStore {
         if (row.version !== expectedVersion) throw new FileboxRefused('version');
         if (row.state !== 'open') throw new FileboxRefused('not_open');
         const top = Number((this.db.prepare('SELECT COALESCE(MAX(no),0) AS n FROM filebox_items').get() as { n: number }).n);
-        written.forEach(({ file, receiptId, target, itemId }, i) => {
+        written.forEach(({ file, receiptId, target, bytes, sha256, itemId }, i) => {
           renameSync(`${target}.tmp`, target);
           renamed.push(target);
           this.db
             .prepare("INSERT INTO receipts(id,owner_kind,owner_id,name,type,bytes,sha256,uploaded_at,uploaded_by) VALUES(?,'box',?,?,'application/pdf',?,?,?,?)")
-            .run(receiptId, itemId, file.name, file.data.length, createHash('sha256').update(file.data).digest('hex'), now, actor);
+            .run(receiptId, itemId, file.name, bytes, sha256, now, actor);
           this.db
             .prepare("INSERT INTO filebox_items(id,no,receipt_id,kind,partner,memo,pages,split_from,split_first,split_last,version,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,'','',?,?,?,?,1,?,?,?,?)")
             .run(itemId, top + written.length - i, receiptId, row.kind, file.last - file.first + 1, row.id, file.first, file.last, row.created_at, row.created_by, now, actor);
@@ -276,13 +278,23 @@ export class FileboxStore {
         return { row: this.item(id)!, parts: written.map((w) => this.item(w.itemId)!) };
       });
     } catch (err) {
-      for (const w of written) rmSync(`${w.target}.tmp`, { force: true });
       for (const target of renamed) rmSync(target, { force: true });
       throw err;
-    } finally {
-      // Sent again: the files of the first answer stand, these were not used.
-      for (const w of written) rmSync(`${w.target}.tmp`, { force: true });
     }
+  }
+
+  /** Writes a file of a PDF being cut beside the receipts, waiting for split; unstage takes away what split did not use. */
+  stage(data: Buffer): StagedReceipt {
+    mkdirSync(this.books.receiptsDir, { recursive: true });
+    const receiptId = newId('rc');
+    const target = path.join(this.books.receiptsDir, receiptId);
+    writeFileSync(`${target}.tmp`, data, { mode: 0o600 });
+    return { receiptId, target, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+  }
+
+  /** The files staged and not used (refused, or sent again: the files of the first answer stand). */
+  unstage(staged: StagedReceipt[]): void {
+    for (const s of staged) rmSync(`${s.target}.tmp`, { force: true });
   }
 
   private current(id: string, expectedVersion: number): FileboxRow | null {

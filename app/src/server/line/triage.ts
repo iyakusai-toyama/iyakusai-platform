@@ -50,7 +50,7 @@ export function addLineNote(state: LineState, user: User, conversationId: string
   const conv = editableConversation(state, user, conversationId);
   const text = body.replace(/\r\n/g, '\n').trim();
   if (text.length === 0) throw new DomainError('validation', 'メモを入力してください。', { field: 'body' });
-  if (text.length > LIMITS.noteMaxLength) throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength} 文字以内で入力してください。`, { field: 'body' });
+  if (text.length > LIMITS.noteMaxLength) throw new DomainError('validation', `メモは ${LIMITS.noteMaxLength.toLocaleString('ja-JP')} 文字以内で入力してください。`, { field: 'body' });
   const note = { id: nextLineId(state, 'lnote'), authorId: user.id, createdAt: now, body: text };
   conv.notes.push(note);
   conv.history.push({ id: nextLineId(state, 'lhist'), at: now, actorId: user.id, action: 'note_added', from: null, to: null });

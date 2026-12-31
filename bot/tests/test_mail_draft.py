@@ -36,10 +36,10 @@ class ComposeTests(unittest.TestCase):
                          "【相手】先方\n【要件】\nお礼")
 
     def test_the_largest_request_fits_the_doc_content_limit(self):
-        # アプリは /doc の内容(2000 字まで)として送る。各欄を上限まで埋めても収まること
+        # アプリは /doc の内容として送る。各欄を上限まで埋めても収まること
         text = M.compose_request("相" * M.MAX_TO, "要" * M.MAX_PURPOSE, sender="差" * M.MAX_SENDER,
                                  relation="ongoing", received="届" * M.MAX_RECEIVED)
-        self.assertLessEqual(len(text), 2000)
+        self.assertLessEqual(len(text), L.DOC_CONTENT_MAX)
         inp = L.doc_input({"docType": "mail", "content": text, "format": "txt", "useSources": True,
                            "model": "auto"}, gemini=False)
         self.assertEqual(inp["content"], text)

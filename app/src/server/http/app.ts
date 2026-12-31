@@ -52,7 +52,7 @@ import { DomainError, type AppState, type User } from '../domain/types.js';
 import { attachBotDatasource, BOT_DATASOURCE_PATH } from '../datasource/bot-datasource.js';
 import { WORKER_PATHS as MINUTES_WORKER_PATHS } from '../minutes/routes.js';
 import { INGEST_PATH } from '../mailbox/ingest.js';
-import { approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
+import { APPROVAL_NOTICE_MAX_TARGETS, approvalNoticeText, type ApprovalNotifier } from '../mailbox/approval-notice.js';
 import { registerMailboxRoutes, type MailboxRuntime } from '../mailbox/routes.js';
 import { registerDemoMailSend, type DemoMailSend } from '../demo-extras/mail-send.js';
 import { registerDemoMinutes, type DemoMinutes } from '../demo-extras/minutes.js';
@@ -290,7 +290,7 @@ const triageBody = z
     expectedVersion: z.number().int().min(1),
     status: z.enum(HANDLING_STATUSES).optional(),
     assigneeId: shortId.nullable().optional(),
-    labels: z.array(z.string().max(200)).max(50).optional(),
+    labels: z.array(z.string().max(LIMITS.labelMaxLength * 2)).optional(),
   })
   .refine((b) => b.status !== undefined || b.assigneeId !== undefined || b.labels !== undefined, { message: '変更内容がありません' });
 
@@ -438,21 +438,32 @@ const sessionUser = (u: User): SessionUser => {
 };
 
 /**
- * Approval notices (2026-11-11) go to the Bot as one job each, with the acting person as the actor. People without a
- * Discord actor are left out; a notice that cannot be handed over is dropped (the mail screens show the counts).
+ * Approval notices (2026-11-11) go to the Bot with the acting person as the actor: one job for each
+ * APPROVAL_NOTICE_MAX_TARGETS people, which is what the Bot takes at once (2026-12-31). The people are in a fixed order
+ * and each job has an operation ID of its own, so a step told again reaches nobody twice. People without a Discord actor
+ * are left out; a notice that cannot be handed over is dropped (the mail screens show the counts).
  */
-function approvalNotifierFor(assistant: AssistantRuntime, publicOrigin: string | null): ApprovalNotifier {
+export function approvalNotifierFor(assistant: Pick<AssistantRuntime, 'bridge' | 'client'>, publicOrigin: string | null): ApprovalNotifier {
   return (notice) => {
     const actor = assistant.bridge.taskUserFor(notice.actor.id);
-    const targetIds = notice.targets.flatMap((u) => assistant.bridge.taskUserFor(u.id) ?? []).filter((id) => /^discord-\d{1,25}$/.test(id));
+    const targetIds = [...new Set(notice.targets.flatMap((u) => assistant.bridge.taskUserFor(u.id) ?? []).filter((id) => /^discord-\d{1,25}$/.test(id)))].sort();
     if (!actor || targetIds.length === 0) return;
-    void assistant.client
-      .createNotice(actor, { clientOperationId: `mail-approval:${notice.requestId}:${notice.kind}:${notice.version}`, targetIds, text: approvalNoticeText(notice, publicOrigin) })
-      .catch((err: unknown) => {
-        // One line to look at when "no DM came": the kind, the request and why. Never a name, an address or text.
-        const why = err instanceof AssistantServiceError ? `${err.kind} ${err.status}${err.body ? ` ${err.body.code}` : ''}` : 'error';
-        console.warn(`メールの承認の知らせを Bot に渡せませんでした（${notice.kind} ${notice.requestId}・${why}）`);
-      });
+    const operationId = `mail-approval:${notice.requestId}:${notice.kind}:${notice.version}`;
+    const text = approvalNoticeText(notice, publicOrigin);
+    const tell = async () => {
+      for (let from = 0; from < targetIds.length; from += APPROVAL_NOTICE_MAX_TARGETS) {
+        const group = from / APPROVAL_NOTICE_MAX_TARGETS + 1;
+        const clientOperationId = group === 1 ? operationId : `${operationId}:${group}`;
+        try {
+          await assistant.client.createNotice(actor, { clientOperationId, targetIds: targetIds.slice(from, from + APPROVAL_NOTICE_MAX_TARGETS), text });
+        } catch (err) {
+          // One line to look at when "no DM came": the kind, the request and why. Never a name, an address or text.
+          const why = err instanceof AssistantServiceError ? `${err.kind} ${err.status}${err.body ? ` ${err.body.code}` : ''}` : 'error';
+          console.warn(`メールの承認の知らせを Bot に渡せませんでした（${notice.kind} ${notice.requestId}・${why}）`);
+        }
+      }
+    };
+    void tell();
   };
 }
 
@@ -1130,8 +1141,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       clock,
     });
   }
-  // 期限と見張り (2026-12-11): the access administrators see it (not the temporary staff); the master administrators
-  // change the outside deadlines. It reads the mail intake, the bank and the official LINE of this server.
+  // 期限と見張り (2026-12-11): the access administrators see it and keep the outside deadlines (not the temporary
+  // staff). It reads the mail intake, the bank and the official LINE of this server.
   const watch = options.watch ?? null;
   if (watch) {
     watch.sources = {
@@ -1170,15 +1181,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   };
   registerWatchRoutes(app, watch, {
     viewer: opsViewer,
-    canEdit: isMasterManager,
     nameOf: (userId) => (discordApi ? discordApi.lookupUser(userId)?.displayName : findUser(store.current, userId)?.displayName) ?? '（不明な利用者）',
     clock,
     parse,
   });
   // 機能の設定 (2026-12-11, ops/feature-settings-routes.ts): the access administrators see and change the values (the
-  // chair's choice of 2026-12-12; only stricter than the files' values). To leave the changes to the master
-  // administrators only, `canEdit` becomes isMasterManager. Not behind the mail's password re-entry (the grants' screen
-  // is not either). The calendar check uses スケジュールの共有's own source.
+  // chair's choice of 2026-12-12). To leave the changes to the master administrators only, `canEdit` becomes
+  // isMasterManager. Not behind the mail's password re-entry (the grants' screen is not either). The calendar check
+  // uses スケジュールの共有's own source.
   registerFeatureSettingsRoutes(app, options.featureSettings ?? null, {
     viewer: opsViewer,
     canEdit: (user) => user.canManageAccess,

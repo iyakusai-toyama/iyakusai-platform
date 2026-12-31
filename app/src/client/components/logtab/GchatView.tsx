@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ArchiveAttachment, ArchiveMessage, ArchiveMessagesPage, ArchiveSearchPage, ArchiveSpace, ArchiveSpacesPage } from '../../../shared/archives';
 import { api } from '../../api';
 import { useLoader } from '../../useLoader';
+import { usePages } from '../../usePages';
 import { PdfPreview, canShowPdfInPage } from '../books/filebox/PdfPreview';
 import { LoadStatus } from '../LoadStatus';
+import { MoreButton } from '../MoreButton';
 import type { LogsRoute } from './LogsView';
 
 // The past chat logs (2026-12-08): a search over every space at the top, the spaces on the left (a chooser on a
@@ -97,30 +99,49 @@ export function GchatView({ route, onNavigate }: { route: LogsRoute; onNavigate:
 }
 
 function SearchResults({ query, spaces, onOpen }: { query: string; spaces: ArchiveSpace[]; onOpen: (space: string, at: number) => void }) {
-  const load = useCallback((signal: AbortSignal) => api<ArchiveSearchPage>('GET', `/api/archives/gchat/search?q=${encodeURIComponent(query)}`, undefined, signal), [query]);
+  const url = `/api/archives/gchat/search?q=${encodeURIComponent(query)}`;
+  const load = useCallback((signal: AbortSignal) => api<ArchiveSearchPage>('GET', url, undefined, signal), [url]);
   const result = useLoader(load);
+  const paged = usePages(result.data, (read) => (read.at(-1)!.more ? () => api<ArchiveSearchPage>('GET', `${url}&skip=${read.reduce((n, p) => n + p.hits.length, 0)}`) : null));
   const nameOf = (id: string) => spaces.find((s) => s.id === id)?.name ?? id;
   if (!result.data) return <LoadStatus loader={result} what="検索の結果" />;
-  const { hits, more } = result.data;
+  const hits = paged.pages.flatMap((p) => p.hits);
   return (
     <section aria-labelledby="gchat-results-title" data-testid="gchat-results">
       <h2 id="gchat-results-title" className="gchat-title">
-        「{query}」の結果：{hits.length}{more ? ' 件以上（新しい順に 200 件まで）' : ' 件'}
+        「{query}」の結果：{hits.length}{paged.more ? ' 件以上（新しい順）' : ' 件'}
       </h2>
       {hits.length === 0 && <p className="status">見つかりませんでした。ことばを短くするか、別のことばで検索してください。</p>}
       <ul className="gchat-hits">
         {hits.map((m) => (
-          <li key={m.id}>
-            <button type="button" className="gchat-hit" onClick={() => onOpen(m.spaceId, m.seq)} data-testid="gchat-hit">
-              <span className="gchat-hit-head">
-                {nameOf(m.spaceId)}・{fmt(m.at)}・{m.author}
-              </span>
-              <span className="gchat-hit-text">{m.text.slice(0, 160)}</span>
-            </button>
-          </li>
+          <SearchHit key={m.id} message={m} space={nameOf(m.spaceId)} onOpen={() => onOpen(m.spaceId, m.seq)} />
         ))}
       </ul>
+      <MoreButton of={paged} className="secondary gchat-more" testId="gchat-hits-more" />
     </section>
+  );
+}
+
+/** Characters of a found message shown before 全文を表示. */
+const HIT_CHARS = 160;
+
+function SearchHit({ message: m, space, onOpen }: { message: ArchiveMessage; space: string; onOpen: () => void }) {
+  const [whole, setWhole] = useState(false);
+  const long = m.text.length > HIT_CHARS;
+  return (
+    <li>
+      <button type="button" className="gchat-hit" onClick={onOpen} data-testid="gchat-hit">
+        <span className="gchat-hit-head">
+          {space}・{fmt(m.at)}・{m.author}
+        </span>
+        <span className={whole ? 'gchat-hit-text gchat-hit-whole' : 'gchat-hit-text'}>{long && !whole ? `${m.text.slice(0, HIT_CHARS)}…` : m.text}</span>
+      </button>
+      {long && (
+        <button type="button" className="link-button" aria-expanded={whole} onClick={() => setWhole(!whole)} data-testid="gchat-hit-whole">
+          {whole ? '短く表示' : '全文を表示'}
+        </button>
+      )}
+    </li>
   );
 }
 

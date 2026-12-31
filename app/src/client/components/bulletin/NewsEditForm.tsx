@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
-import { NEWS_AREAS, NEWS_KIND_LABELS, NEWS_KINDS, NEWS_LIMITS, NEWS_LINKS, newsFormProblem, type NewsArea, type NewsInput, type NewsItem, type NewsKind } from '../../../shared/news';
+import { NEWS_AREAS, NEWS_KIND_LABELS, NEWS_KINDS, NEWS_EDIT_LIMITS, NEWS_LINKS, newsFormProblem, type NewsArea, type NewsInput, type NewsItem, type NewsKind } from '../../../shared/news';
 import { toFailure } from '../../api';
+import { OverLimit } from '../OverLimit';
 import { bulletinApi } from './bulletinApi';
 
 /** An access administrator corrects what the Bot wrote, in the item's place. */
@@ -40,12 +41,14 @@ export function NewsEditForm({ item, onSaved, onCancel }: { item: NewsItem; onSa
         </p>
       )}
       <div className="field">
-        <label htmlFor={`${id}-title`}>題（{NEWS_LIMITS.title}字まで）</label>
-        <input id={`${id}-title`} type="text" value={title} maxLength={NEWS_LIMITS.title} onChange={(e) => setTitle(e.target.value)} data-testid="news-form-title" />
+        <label htmlFor={`${id}-title`}>題</label>
+        <input id={`${id}-title`} type="text" value={title} onChange={(e) => setTitle(e.target.value)} data-testid="news-form-title" />
+        <OverLimit label="題" value={title.trim()} max={NEWS_EDIT_LIMITS.title} />
       </div>
       <div className="field">
-        <label htmlFor={`${id}-body`}>本文（{NEWS_LIMITS.body}字まで）</label>
-        <textarea id={`${id}-body`} rows={6} value={body} maxLength={NEWS_LIMITS.body} onChange={(e) => setBody(e.target.value)} />
+        <label htmlFor={`${id}-body`}>本文</label>
+        <textarea id={`${id}-body`} rows={6} value={body} onChange={(e) => setBody(e.target.value)} data-testid="news-form-body" />
+        <OverLimit label="本文" value={body.trim()} max={NEWS_EDIT_LIMITS.body} />
         <p className="hint">空の行で段落が分かれます。</p>
       </div>
       <div className="field-row news-form-row">

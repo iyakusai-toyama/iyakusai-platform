@@ -1,9 +1,10 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KINDS, BOOKS_LIMITS, type AccountKind, type AccountView, type EntryForm as Form, type EntryInput, type JournalView } from '../../../shared/books';
 import { departmentChoices } from '../../../shared/departments';
-import { api, apiForm } from '../../api';
+import { api } from '../../api';
 import type { FileboxItemView } from '../../../shared/books-filebox';
 import { failureOf, newClientToken, parseYen, ReceiptPicker, todayInJapan } from './common';
+import { sendReceipts } from './receiptFiles';
 import { attachPicked, fieldsOf, FileboxPick, type AfterSave } from './filebox/FileboxPick';
 import { YenInput } from './YenInput';
 import { yenProblem } from './yenText';
@@ -160,22 +161,10 @@ export function EntryForm({
       }
       // The journal is saved: the files go one by one, and the form closes even if one does not (sending it again from
       // here would make a second journal).
-      let sent = 0;
-      let uploadError: string | null = null;
-      for (const file of files) {
-        try {
-          const body = new FormData();
-          body.append('file', file, file.name);
-          await apiForm(`/api/books/journals/${encodeURIComponent(res.journal.id)}/receipts`, body);
-          sent += 1;
-        } catch (err) {
-          uploadError = failureOf(err).message;
-          break;
-        }
-      }
+      const upload = await sendReceipts(`/api/books/journals/${encodeURIComponent(res.journal.id)}/receipts`, files);
       // The file of 証憑 last: taken by another person since, it fails alone (the journal and the files stay).
       const pickedError = picked ? await attachPicked(picked, { kind: 'journal', id: res.journal.id }) : null;
-      onSaved(res.journal, { sent, error: uploadError, picked: picked ? { item: picked, error: pickedError } : null });
+      onSaved(res.journal, { ...upload, picked: picked ? { item: picked, error: pickedError } : null });
     } catch (err) {
       const f = failureOf(err);
       setError({ message: f.conflict ? `${f.message}（入力した内容は残っています）` : f.message, field: f.field });
@@ -268,12 +257,12 @@ export function EntryForm({
       )}
       <label>
         取引先
-        <input type="text" value={counterparty} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setCounterparty(e.target.value)} />
+        <input type="text" value={counterparty} onChange={(e) => setCounterparty(e.target.value)} />
       </label>
       {fieldError('counterparty')}
       <label>
         摘要
-        <input type="text" value={memo} maxLength={BOOKS_LIMITS.memo} onChange={(e) => setMemo(e.target.value)} data-testid="entry-memo" />
+        <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} data-testid="entry-memo" />
         <span className="hint">何のお金か（弥生の摘要になります）</span>
       </label>
       {fieldError('memo')}
@@ -281,7 +270,7 @@ export function EntryForm({
           another department to the totals. Anything else can still be typed. */}
       <label>
         部局
-        <input type="text" value={department} maxLength={BOOKS_LIMITS.department} onChange={(e) => setDepartment(e.target.value)} list="books-entry-departments" autoComplete="off" data-testid="entry-department" />
+        <input type="text" value={department} onChange={(e) => setDepartment(e.target.value)} list="books-entry-departments" autoComplete="off" data-testid="entry-department" />
         <datalist id="books-entry-departments">
           {departmentChoices().map((d) => (
             <option key={d} value={d} />

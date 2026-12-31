@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AssistantServiceClient } from '../../src/server/assistant/client.js';
 import { NameRoster } from '../../src/server/discord-auth/names.js';
 import { StateStore } from '../../src/server/domain/store.js';
-import { buildApp } from '../../src/server/http/app.js';
+import { approvalNotifierFor, buildApp } from '../../src/server/http/app.js';
 import { CommitteeAddresses } from '../../src/server/mailbox/addresses.js';
 import { parseRawMail } from '../../src/server/mailbox/parse.js';
 import { SmtpError, type MailTransport, type SmtpEnvelope } from '../../src/server/mailbox/smtp.js';
@@ -337,10 +337,50 @@ describe('asking, approving and sending', () => {
     expect((await submit(member.cookie, { to: ['not an address'] })).status).toBe(422);
     expect((await submit(member.cookie, { subject: ' ' })).status).toBe(422);
     expect((await submit(member.cookie, { replyToReceiptId: 'rc_0000000000000000' })).status).toBe(404);
-    // A reply deadline needs the mailbox's edit grant, as on a send.
+    // A reply deadline needs the mailbox's edit or send grant, as on a send.
     expect((await submit(member.cookie, { replyDue: '2099-01-01' })).status).toBe(403);
-    expect((await submit(member.cookie, { note: 'あ'.repeat(1001) })).status).toBe(422);
+    expect((await submit(member.cookie, { note: 'あ'.repeat(10_001) })).status).toBe(422);
     expect((await call('GET', '/api/mail/approvals', { cookie: member.cookie })).json.mine).toEqual([]);
+  });
+
+  it('puts the From address in To when a mail goes to BCC only, so the reviewer reads what is sent', async () => {
+    const { chair, member } = await people();
+    const asked = await submit(member.cookie, { to: [], bcc: [OUTSIDE] });
+    expect(asked.json.message).toMatchObject({ to: [SPONSOR], bcc: [OUTSIDE] });
+    // A reviewer who empties To leaves it to the same rule.
+    const edited = await call('PATCH', `/api/mail/approvals/${asked.json.id}`, { cookie: chair.cookie, body: { expectedVersion: 1, to: [], cc: [], bcc: [OUTSIDE], subject: '協賛のお願い（訂正）', body: '合成の本文です。', replyTo: null, replyDue: null } });
+    expect(edited.json).toMatchObject({ message: { to: [SPONSOR] }, changedFields: ['subject', 'body'] });
+    expect((await act(chair.cookie, asked.json.id, 'approve', { expectedVersion: 2 })).json.state).toBe('sent');
+    expect(sent[0]!.envelope.to).toEqual([SPONSOR, OUTSIDE, ARCHIVE]);
+    const p = await parseRawMail(sent[0]!.raw);
+    expect(p.to.map((a) => a.address)).toEqual([SPONSOR]);
+    expect(sent[0]!.raw.toString('ascii')).not.toContain(OUTSIDE);
+  });
+
+  it('keeps more than ten files, and words to the reviewers of ten thousand characters', async () => {
+    const { chair, member } = await people();
+    const files = Array.from({ length: 14 }, (_, i) => ({ name: `shiryo-${i + 1}.txt`, type: 'text/plain', content: Buffer.from(`${i}`) }));
+    const note = 'あ'.repeat(10_000);
+    const asked = await submit(member.cookie, { note }, files);
+    expect(asked.json.attachments).toHaveLength(14);
+    expect(asked.json.note).toBe(note);
+    expect((await act(chair.cookie, asked.json.id, 'approve', { expectedVersion: 1, comment: 'い'.repeat(10_000) })).json.state).toBe('sent');
+    expect((await parseRawMail(sent[0]!.raw)).attachments).toHaveLength(14);
+  });
+
+  it('lists the finished ones thirty at a time, all of them when asked for more', async () => {
+    const { member } = await people();
+    for (let i = 0; i < 33; i += 1) {
+      const id = (await submit(member.cookie, { subject: `件名 ${i + 1}` })).json.id as string;
+      await act(member.cookie, id, 'withdraw', { expectedVersion: 1 });
+    }
+    const first = (await call('GET', '/api/mail/approvals', { cookie: member.cookie })).json;
+    expect(first.done).toHaveLength(30);
+    expect(first.doneMore).toBe(true);
+    const more = (await call('GET', '/api/mail/approvals?done=60', { cookie: member.cookie })).json;
+    expect(more.done).toHaveLength(33);
+    expect(more.doneMore).toBe(false);
+    expect((await call('GET', '/api/mail/approvals?done=0', { cookie: member.cookie })).status).toBe(400);
   });
 
   it('answers a reply in its thread and sets the thread to 完了 when the author asked for it', async () => {
@@ -362,7 +402,6 @@ describe('returning, changing and withdrawing', () => {
   it('returns the mail with a comment; the author changes it and asks again', async () => {
     const { chair, member } = await people();
     const id = (await submit(member.cookie, {}, [PDF, { name: '古い案内.txt', type: 'text/plain', content: Buffer.from('old') }])).json.id as string;
-    expect((await act(chair.cookie, id, 'return', { expectedVersion: 1, comment: '  ' })).status).toBe(422);
     expect((await act(member.cookie, id, 'return', { expectedVersion: 1, comment: '自分で' })).status).toBe(403);
     const returned = await act(chair.cookie, id, 'return', { expectedVersion: 1, comment: '宛名の敬称を「様」にしてください。' });
     expect(returned.json).toMatchObject({ state: 'returned', returnComment: '宛名の敬称を「様」にしてください。', canReview: false });
@@ -389,6 +428,63 @@ describe('returning, changing and withdrawing', () => {
     expect(approved.json.history.map((h: { action: string }) => h.action)).toEqual(['submitted', 'returned', 'resubmitted', 'approved', 'sent']);
     // The words of each round stay in the history: the request itself keeps the last ones only.
     expect(approved.json.history.find((h: { action: string }) => h.action === 'resubmitted').detail).toBe('直しました。');
+  });
+
+  it('returns the mail without a reason too', async () => {
+    const { chair, member } = await people();
+    const id = (await submit(member.cookie)).json.id as string;
+    const returned = await act(chair.cookie, id, 'return', { expectedVersion: 1, comment: '  ' });
+    expect(returned.json.state).toBe('returned');
+    expect(returned.json.returnComment || null).toBeNull();
+    expect(returned.json.history.at(-1)).toMatchObject({ action: 'returned', detail: null });
+  });
+
+  it('asks again from another mailbox: its own reviewers decide, and mail that needs no approval there goes only when its author meant so', async () => {
+    const { chair, member } = await people();
+    const planner = await signIn(OTHER, '21000003');
+    await grant(chair.cookie, { userId: planner.id, mailboxId: 'contact', review: true });
+    const id = (await submit(member.cookie, {}, [PDF])).json.id as string;
+    const returned = (await act(chair.cookie, id, 'return', { expectedVersion: 1, comment: '問い合わせの受信箱から送信してください。' })).json;
+    const moved = await call('PUT', `/api/mail/approvals/${id}`, { cookie: member.cookie, raw: form(request({ mailboxId: 'contact', expectedVersion: returned.version, keepAttachments: [0] })) });
+    expect(moved.json).toMatchObject({ state: 'pending', mailbox: { id: 'contact' }, attachments: [{ filename: '申込書.pdf' }] });
+    // The reviewer of the mailbox before no longer reads it; the one of the new mailbox has it.
+    expect((await call('GET', `/api/mail/approvals/${id}`, { cookie: chair.cookie })).status).toBe(404);
+    expect((await call('GET', '/api/mail/approvals', { cookie: planner.cookie })).json.review).toMatchObject([{ id }]);
+    const back = (await act(planner.cookie, id, 'return', { expectedVersion: moved.json.version, comment: '' })).json;
+    // A mailbox without a reviewer, which the author cannot send from, is refused.
+    await grant(chair.cookie, { userId: planner.id, mailboxId: 'contact', review: false });
+    const again = (changes: Record<string, unknown>) => call('PUT', `/api/mail/approvals/${id}`, { cookie: member.cookie, raw: form(request({ expectedVersion: back.version, keepAttachments: [0], ...changes })) });
+    expect((await again({ mailboxId: 'contact' })).status).toBe(403);
+    // The author may now send from it: asked for as an approval it is not sent, said as a send it is.
+    await grant(chair.cookie, { userId: member.id, mailboxId: 'contact', send: true });
+    expect((await again({ mailboxId: 'contact' })).status).toBe(409);
+    expect(sent).toHaveLength(0);
+    const done = await again({ mailboxId: 'contact', direct: true });
+    expect(done.json).toMatchObject({ state: 'sent', decidedByName: null });
+    expect((await parseRawMail(sent[0]!.raw)).from?.address).toBe(`contact@${DOMAIN}`);
+  });
+
+  it('lets a reviewer take files out and add some, and names them to the author', async () => {
+    const { chair, member } = await people();
+    const old: File = { name: '古い案内.txt', type: 'text/plain', content: Buffer.from('old') };
+    const asked = (await submit(member.cookie, {}, [PDF, old])).json;
+    const change = { to: asked.message.to, cc: [], bcc: [], subject: asked.subject, body: asked.message.body, replyTo: null, replyDue: null };
+    const url = `/api/mail/approvals/${asked.id}`;
+    const edited = await call('PATCH', url, { cookie: chair.cookie, raw: form({ ...change, expectedVersion: 1, keepAttachments: [0] }, [{ name: '新しい案内.txt', type: 'text/plain', content: Buffer.from('new') }]) });
+    expect(edited.status).toBe(200);
+    expect(edited.json.attachments.map((a: { filename: string }) => a.filename)).toEqual(['申込書.pdf', '新しい案内.txt']);
+    const seen = (await call('GET', url, { cookie: member.cookie })).json;
+    expect(seen.changedFields).toEqual(['attachments']);
+    expect(seen.submitted.attachments).toEqual([{ filename: '申込書.pdf', size: PDF.content.length }, { filename: '古い案内.txt', size: 3 }]);
+    expect(seen.history.at(-1)).toMatchObject({ action: 'edited', detail: '添付ファイル（削除：古い案内.txt／追加：新しい案内.txt）' });
+    // The text alone, as JSON and without a word on the files (a screen opened earlier): the files stay.
+    const text = await call('PATCH', url, { cookie: chair.cookie, body: { ...change, expectedVersion: 2, body: '直した本文です。' } });
+    expect(text.json).toMatchObject({ changedFields: ['body', 'attachments'], attachments: [{ filename: '申込書.pdf' }, { filename: '新しい案内.txt' }] });
+    expect(text.json.submitted.attachments).toHaveLength(2);
+    expect((await act(chair.cookie, asked.id, 'approve', { expectedVersion: 3 })).json.state).toBe('sent');
+    const files = (await parseRawMail(sent[0]!.raw)).attachments;
+    expect(files.map((a) => a.filename)).toEqual(['申込書.pdf', '新しい案内.txt']);
+    expect(files[1]!.content.toString()).toBe('new');
   });
 
   it('lets a reviewer change the mail before approving, and shows the author what was changed', async () => {
@@ -484,6 +580,28 @@ describe('telling people on Discord', () => {
     // Never an address, the subject, the mail's text or the reviewer's comment.
     const all = JSON.stringify(notices);
     for (const secret of [OUTSIDE, '協賛のお願い', '合成の本文', '宛名を直してください']) expect(all).not.toContain(secret);
+  });
+
+  it('tells every reviewer, thirty in one job of the Bot, and nobody twice when a step is told again', async () => {
+    const user = (n: number) => ({ id: `iy-${String(n).padStart(6, '0')}`, displayName: `合成 ${n}`, roleLabel: '委員', email: '', canManageAccess: false });
+    const people = Array.from({ length: 65 }, (_, i) => user(i + 1));
+    for (const p of people) actors.set(p.id, `discord-10000000000000${p.id.slice(3)}`);
+    actors.set('iy-900000', 'discord-1000000000000900000');
+    const notify = approvalNotifierFor({ client: botHost, bridge: { taskUserFor: (id: string) => actors.get(id) ?? null, taskUsers: () => [] } }, null);
+    const notice = { kind: 'requested' as const, requestId: 'ar_0000000000000001', version: 4, actor: { ...user(900000), id: 'iy-900000' }, mailboxName: '協賛', authorName: '合成 太郎', subject: '合成の件名' };
+    notify({ ...notice, targets: people });
+    await settle();
+    expect(notices.map((n) => [n.body.clientOperationId, n.body.targetIds.length])).toEqual([
+      ['mail-approval:ar_0000000000000001:requested:4', 30],
+      ['mail-approval:ar_0000000000000001:requested:4:2', 30],
+      ['mail-approval:ar_0000000000000001:requested:4:3', 5],
+    ]);
+    expect(new Set(notices.flatMap((n) => n.body.targetIds)).size).toBe(65);
+    // The Bot takes an operation ID once: the same people stand under the same IDs whatever order they come in.
+    const first = notices.splice(0);
+    notify({ ...notice, targets: [...people].reverse() });
+    await settle();
+    expect(notices).toEqual(first);
   });
 
   it('tells nobody without a Discord actor, and a Bot host that cannot be reached changes nothing', async () => {

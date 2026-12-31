@@ -299,15 +299,42 @@ describe('loans through HTTP', () => {
     });
   });
 
-  it('needs the loan permission, five photos at most and two megabytes per photo', async () => {
+  it('takes the longest note and the longest reason in one request, and says how long a longer one is', async () => {
+    const long = 'あ'.repeat(10_000);
+    const over = multipart(metadata({ note: `${long}あ` }), []);
+    const refused = await call('/api/rental/operations', { method: 'POST', body: over.body, type: over.type });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toBe('メモは10,000文字以内で入力してください（いま10,001文字）。');
+    const meta = metadata({ note: long });
+    const loan = multipart(meta, []);
+    expect((await call('/api/rental/operations', { method: 'POST', body: loan.body, type: loan.type })).status).toBe(200);
+    expect((await call('/api/rental/items/IY-000123/inspection')).json.loan).toMatchObject({ active: true, note: long });
+
+    const correct = (reason: string) => {
+      const body = { kind: 'void', reason, target_operation_id: meta.operation_id, expected_version: store.item('IY-000123').version, ledger_generation: store.ledgerGeneration(), correction_id: randomUUID() };
+      return call('/api/rental/items/IY-000123/corrections', { method: 'POST', body: JSON.stringify(body) });
+    };
+    const longer = await correct(`${long}あ`);
+    expect(longer.status).toBe(400);
+    expect(longer.json.error).toBe('理由は10,000文字以内で入力してください（いま10,001文字）。');
+    const voided = await correct(long);
+    expect(voided.status).toBe(200);
+    expect(voided.json.corrections[0].reason).toBe(long);
+  });
+
+  it('needs the loan permission, twenty photos at most and two megabytes per photo', async () => {
     const { body, type } = multipart(metadata(), [RED, BLUE]);
     expect((await call('/api/rental/operations', { user: VIEWER_B, method: 'POST', body, type })).status).toBe(403);
-    const six = multipart(metadata(), Array.from({ length: 6 }, (_, i) => variant(`p${i}`)));
-    expect((await call('/api/rental/operations', { method: 'POST', body: six.body, type: six.type })).status).toBe(413);
+    const over = multipart(metadata(), Array.from({ length: 21 }, (_, i) => variant(`p${i}`)));
+    expect((await call('/api/rental/operations', { method: 'POST', body: over.body, type: over.type })).status).toBe(413);
     const huge = multipart(metadata(), [variant('x'.repeat(10), Buffer.concat([RED, Buffer.alloc(2 * 1024 * 1024)])), BLUE]);
     expect((await call('/api/rental/operations', { method: 'POST', body: huge.body, type: huge.type })).status).toBe(413);
     expect((await call('/api/rental/operations', { method: 'POST', body: '{}' })).status).toBe(415);
     expect((await call('/api/rental/items/IY-000123')).json.version).toBe(0);
+    const twenty = multipart(metadata(), Array.from({ length: 20 }, (_, i) => variant(`p${i}`)));
+    const saved = await call('/api/rental/operations', { method: 'POST', body: twenty.body, type: twenty.type });
+    expect(saved.json).toMatchObject({ photos_count: 20 });
+    expect((await call(`/api/rental/operations/${String(saved.json.operation_id)}/photos/20`)).status).toBe(200);
   });
 
   it('refuses writes from another origin before anything runs', async () => {

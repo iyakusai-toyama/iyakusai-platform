@@ -144,8 +144,15 @@ function useDrawnThumbs(items: FileboxItemView[] | undefined): Record<string, st
 function useUpload(onDone: (first: FileboxItemView | null) => void) {
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<{ added: number; failed: { name: string; message: string }[]; manyPages: FileboxItemView[] } | null>(null);
-  const send = async (files: File[]) => {
-    if (files.length === 0 || busy) return;
+  // Files dropped while others are going up are sent after them.
+  const queue = useRef<File[]>([]);
+  const running = useRef(false);
+  const send = async (more: File[]) => {
+    if (more.length === 0) return;
+    queue.current.push(...more);
+    if (running.current) return;
+    running.current = true;
+    const files = queue.current;
     const failed: { name: string; message: string }[] = [];
     const manyPages: FileboxItemView[] = [];
     let added = 0;
@@ -175,6 +182,8 @@ function useUpload(onDone: (first: FileboxItemView | null) => void) {
         failed.push({ name: f.name, message: failureOf(err).message });
       }
     }
+    queue.current = [];
+    running.current = false;
     setBusy(null);
     setResult({ added, failed, manyPages });
     onDone(first);
@@ -393,7 +402,9 @@ export function FileboxSection({ me, onChanged, apply = false }: { me: BooksMe; 
         <div className="filebox-pick-head" data-testid="filebox-pick-head">
           {picking ? (
             <>
-              <span className="hint">まとめて 1 件にする証憑を選んでください（{BOOKS_LIMITS.receipts} 件まで。ページをまたいで選べます）。</span>
+              <span className="hint" role="status">
+                {chosen.length >= BOOKS_LIMITS.receipts ? `${chosen.length} 件選んでいます。1 件にまとめられるのは ${BOOKS_LIMITS.receipts} 件までです。` : 'まとめて 1 件にする証憑を選んでください（ページをまたいで選べます）。'}
+              </span>
               <button type="button" className="secondary" onClick={stopPicking} data-testid="filebox-pick-stop">
                 選ぶのをやめる
               </button>
@@ -800,6 +811,11 @@ function FileboxDetail({
                   この PDF はページを読み取れないため、ページで分けられません（パスワードや編集の制限が付いた PDF など）。分けるときは、制限を解除して保存し直した PDF をアップロードしてください。
                 </p>
               )}
+              {isPdf(item) && (item.pages ?? 0) > FILEBOX_LIMITS.splitPages && item.state === 'open' && item.canEdit && (
+                <p className="hint" data-testid="filebox-split-too-long">
+                  {item.pages} ページの PDF です。ここでページごとに分けられるのは {FILEBOX_LIMITS.splitPages} ページまでです。分けるときは、PDF をいくつかに分けてアップロードしてください。
+                </p>
+              )}
               {item.canSplit && (
                 <div className="filebox-split-offer" data-testid="filebox-split-offer">
                   <p>
@@ -906,9 +922,9 @@ function AttachPane({
   const thing = ledger ? '取引' : '仕訳';
   const base = `/api/books/filebox/${encodeURIComponent(item.id)}/candidates`;
   const hasAmount = item.amountYen !== null;
-  const load = useCallback((signal: AbortSignal) => (hasAmount ? api<FileboxCandidates>('GET', base, undefined, signal) : Promise.resolve(null)), [base, hasAmount]);
+  const load = useCallback((signal: AbortSignal) => (hasAmount ? api<FileboxCandidates>('GET', `${base}?same=1`, undefined, signal) : Promise.resolve(null)), [base, hasAmount]);
   const found = useLoader(load);
-  const same = found.data?.basis === 'amount' ? found.data.candidates : [];
+  const same = found.data?.candidates ?? [];
   const bare = same.filter((c) => c.receipts === 0);
   const how = chosen ?? (found.loading ? null : bare.length > 0 ? 'existing' : 'new');
   const named = (list: typeof same) => `${list.slice(0, 3).map((c) => `${c.number}（${c.date}）`).join('・')}${list.length > 3 ? `・ほか ${list.length - 3} 件` : ''}`;
@@ -1040,12 +1056,12 @@ function FieldsForm({ item, onSaved, onChanged }: { item: FileboxItemView; onSav
       {fieldError('amountYen')}
       <label>
         取引先
-        <input type="text" value={partner} maxLength={60} onChange={(e) => setPartner(e.target.value)} aria-invalid={error?.field === 'partner'} />
+        <input type="text" value={partner} onChange={(e) => setPartner(e.target.value)} aria-invalid={error?.field === 'partner'} />
       </label>
       {fieldError('partner')}
       <label>
         メモ
-        <input type="text" value={memo} maxLength={200} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="filebox-memo" />
+        <input type="text" value={memo} onChange={(e) => setMemo(e.target.value)} aria-invalid={error?.field === 'memo'} data-testid="filebox-memo" />
       </label>
       {fieldError('memo')}
       {error && error.field === null && (

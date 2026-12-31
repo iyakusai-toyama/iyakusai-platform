@@ -22,9 +22,10 @@ export type BulletinList = (typeof BULLETIN_LISTS)[number];
 export const BULLETIN_LIST_LABELS: Record<BulletinList, string> = { current: '掲載中', scheduled: 'これから', ended: '終了' };
 
 export const BULLETIN_LIMITS = {
-  title: 80,
-  body: 4000,
-  departments: 12,
+  title: 200,
+  /** Room for a whole procedure or minutes pasted in. */
+  body: 50_000,
+  departments: 100,
   department: 40,
   pageSizeMax: 50,
   /** Rows of 掲示板の新着 on the home screen under the pinned 重要, the other notices and News together. */
@@ -32,6 +33,15 @@ export const BULLETIN_LIMITS = {
   /** Letters of the body shown in a list row. */
   excerpt: 90,
 } as const;
+
+/** The reason a title or a body is too long (the form's and the server's sentence), or null. */
+export function bulletinLengthProblem(title: string, body: string): { field: 'title' | 'body'; message: string } | null {
+  for (const [field, label, text] of [['title', '件名', title], ['body', '本文', body]] as const) {
+    const max = BULLETIN_LIMITS[field];
+    if (text.length > max) return { field, message: `${label}は ${max.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。` };
+  }
+  return null;
+}
 
 /** The last day a new notice is offered with: two weeks from today. */
 export const BULLETIN_DEFAULT_DAYS = 14;

@@ -96,6 +96,33 @@ test('証憑: put a photo in, describe it, 記帳して添付; then attach anoth
   await expect.poll(async () => (await (await api.get(`/api/books/journals/${journal.id}`)).json()).journal.receipts.length).toBe(2);
 });
 
+test('証憑: 既存に添付 says how many there are in all, and さらに表示 brings the ones after the 20th (2026-12-31)', async ({ page, playwright, baseURL }) => {
+  const api = await as(playwright, baseURL!, 'u-editor-c');
+  await switchOn(api, await as(playwright, baseURL!, 'u-admin'));
+  const item = (await (await api.post('/api/books/filebox', { multipart: { file: { name: `IMG_${RUN}_many.png`, mimeType: 'image/png', buffer: PNG } } })).json()).item;
+  expect((await api.put(`/api/books/filebox/${item.id}`, { data: { expectedVersion: item.version, fields: { kind: 'receipt', docDate: '2026-07-20', amountYen: 110, partner: '', memo: `e2e ${RUN} 多数` } } })).ok()).toBe(true);
+  // 133 entries of the same amount, answered as the server does (books-filebox.test.ts), so that the book is left as it was.
+  const all = Array.from({ length: 133 }, (_, i) => ({ kind: 'journal', id: `jn_${i.toString(16).padStart(16, '0')}`, number: `J-${String(i + 1).padStart(6, '0')}`, date: '2026-07-20', amountYen: 110, counterparty: '', memo: '合成の同じ金額', accountTitle: '現金', receipts: 0, full: false }));
+  await page.route(/\/api\/books\/filebox\/[^/]+\/candidates/, (route) => {
+    const limit = Number(new URL(route.request().url()).searchParams.get('limit') ?? 20);
+    return route.fulfill({ json: { basis: 'amount', total: all.length, candidates: all.slice(0, limit) } });
+  });
+  await openFilebox(page);
+  await page.getByTestId('filebox-card').filter({ hasText: `e2e ${RUN} 多数` }).click();
+  await page.getByTestId('filebox-how-existing').click();
+  const rows = page.getByTestId('filebox-candidates').locator('li');
+  await expect(rows).toHaveCount(20);
+  await expect(page.getByTestId('filebox-candidates-count')).toHaveText('全部で 133 件のうち 20 件');
+  const more = page.getByTestId('filebox-candidates-more');
+  await expect(more).toHaveText('さらに表示（あと 113 件）');
+  await more.click();
+  await expect(rows).toHaveCount(120);
+  await expect(more).toHaveText('さらに表示（あと 13 件）');
+  await more.click();
+  await expect(rows).toHaveCount(133);
+  await expect(more).toHaveCount(0);
+});
+
 // A one-page PDF (ASCII only; the server checks the first bytes).
 const PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n',

@@ -45,6 +45,8 @@ export interface ContactPrefill {
 // The choice is remembered on this device only, like the mail list's; storage may be blocked (private windows).
 const PAGE_SIZE_CHOICES = [20, 50, 100, CONTACT_LIMITS.pageSizeMax] as const;
 const PAGE_SIZE_KEY = 'iyakusai-contacts-page-size';
+/** Addresses asked about in one request (they are part of its address, which has a length limit). */
+const ADDRESSES_AT_ONCE = 40;
 const DEFAULT_PAGE_SIZE = 50;
 
 function savedPageSize(): number {
@@ -217,7 +219,7 @@ function ContactsPeople({
           <label htmlFor="contact-search" className="sr-only">
             連絡先を検索
           </label>
-          <input id="contact-search" className="list-search" type="search" value={typed} placeholder="名前・会社・ふりがな・電話・メール・タグ" onChange={(e) => setTyped(e.target.value)} maxLength={CONTACT_LIMITS.query} data-testid="contact-search" />
+          <input id="contact-search" className="list-search" type="search" value={typed} placeholder="名前・会社・ふりがな・電話・メール・タグ" onChange={(e) => setTyped(e.target.value)} data-testid="contact-search" />
           <div className="filter-chips" role="group" aria-label="種類">
             {(['all', ...CONTACT_CATEGORIES] as const).map((c) => (
               <button
@@ -676,7 +678,10 @@ function ContactForm({
       return;
     }
     try {
-      const found = await api<ContactAddressMatch[]>('GET', `/api/contacts/by-address?addresses=${encodeURIComponent(addresses.join(','))}`);
+      const found: ContactAddressMatch[] = [];
+      for (let i = 0; i < addresses.length; i += ADDRESSES_AT_ONCE) {
+        found.push(...(await api<ContactAddressMatch[]>('GET', `/api/contacts/by-address?addresses=${encodeURIComponent(addresses.slice(i, i + ADDRESSES_AT_ONCE).join(','))}`)));
+      }
       setDupes(found.filter((m) => m.contactId !== existing?.id));
     } catch {
       setDupes([]);
@@ -711,7 +716,7 @@ function ContactForm({
     }
   }
 
-  // A whole-list error (too many addresses) marks the first row.
+  // A whole-list error marks the first row.
   const hit = (field: string) => !!error?.field && (error.field === field || field === `${error.field}.0`);
   const invalid = (field: string) => (hit(field) ? { 'aria-invalid': true as const, 'aria-describedby': 'contact-form-error' } : {});
   // The message sits under the field it is about (../docs/ui-guidelines.md §7); one without a field sits above the buttons.
@@ -724,7 +729,7 @@ function ContactForm({
   const text = (field: 'organization' | 'section' | 'name' | 'nameKana' | 'address', label: string, wide = false, testId?: string) => (
     <div className={`edit-field ${wide ? 'field-wide' : ''}`}>
       <label htmlFor={`contact-${field}`}>{label}</label>
-      <input id={`contact-${field}`} type="text" value={draft[field]} maxLength={field === 'address' ? CONTACT_LIMITS.address : CONTACT_LIMITS.text} onChange={(e) => set(field, e.target.value)} {...invalid(field)} data-testid={testId} />
+      <input id={`contact-${field}`} type="text" value={draft[field]} onChange={(e) => set(field, e.target.value)} {...invalid(field)} data-testid={testId} />
       {errorAt(field)}
     </div>
   );
@@ -757,7 +762,7 @@ function ContactForm({
             <div className="contact-multi-row">
               <label>
                 <span className="sr-only">{i + 1} 件目の</span>種類
-                <input type="text" value={e.label} placeholder="例: 請求書" maxLength={CONTACT_LIMITS.label} onChange={(ev) => setEmail(i, { label: ev.target.value })} />
+                <input type="text" value={e.label} placeholder="例: 請求書" onChange={(ev) => setEmail(i, { label: ev.target.value })} />
               </label>
               <label className="contact-multi-main">
                 <span className="sr-only">{i + 1} 件目の</span>アドレス
@@ -772,11 +777,9 @@ function ContactForm({
             {errorAt(`emails.${i}`)}
           </div>
         ))}
-        {draft.emails.length < CONTACT_LIMITS.emails && (
-          <button type="button" className="quiet" onClick={() => set('emails', [...draft.emails, { label: '', address: '' }])}>
-            ＋ メールを追加
-          </button>
-        )}
+        <button type="button" className="quiet" onClick={() => set('emails', [...draft.emails, { label: '', address: '' }])}>
+          ＋ メールを追加
+        </button>
         {dupes.length > 0 && (
           <div className="status warning" role="status" data-testid="contact-duplicate">
             {dupes.map((d) => (
@@ -799,7 +802,7 @@ function ContactForm({
             <div className="contact-multi-row">
               <label>
                 <span className="sr-only">{i + 1} 件目の</span>種類
-                <input type="text" value={p.label} placeholder="例: 代表・携帯" maxLength={CONTACT_LIMITS.label} onChange={(ev) => setPhone(i, { label: ev.target.value })} />
+                <input type="text" value={p.label} placeholder="例: 代表・携帯" onChange={(ev) => setPhone(i, { label: ev.target.value })} />
               </label>
               <label className="contact-multi-main">
                 <span className="sr-only">{i + 1} 件目の</span>番号
@@ -814,17 +817,15 @@ function ContactForm({
             {errorAt(`phones.${i}`)}
           </div>
         ))}
-        {draft.phones.length < CONTACT_LIMITS.phones && (
-          <button type="button" className="quiet" onClick={() => set('phones', [...draft.phones, { label: '', number: '' }])}>
-            ＋ 電話を追加
-          </button>
-        )}
+        <button type="button" className="quiet" onClick={() => set('phones', [...draft.phones, { label: '', number: '' }])}>
+          ＋ 電話を追加
+        </button>
       </fieldset>
 
       <div className="form-grid">
         <div className="edit-field">
           <label htmlFor="contact-postalCode">郵便番号</label>
-          <input id="contact-postalCode" type="text" inputMode="numeric" value={draft.postalCode} placeholder="123-4567" maxLength={20} onChange={(e) => set('postalCode', e.target.value)} {...invalid('postalCode')} />
+          <input id="contact-postalCode" type="text" inputMode="numeric" value={draft.postalCode} placeholder="123-4567" onChange={(e) => set('postalCode', e.target.value)} {...invalid('postalCode')} />
           {errorAt('postalCode')}
         </div>
         {text('address', '住所', true)}
@@ -840,7 +841,7 @@ function ContactForm({
         </div>
         <div className="edit-field field-wide">
           <label htmlFor="contact-notes">メモ</label>
-          <textarea id="contact-notes" rows={4} value={draft.notes} maxLength={CONTACT_LIMITS.notes} onChange={(e) => set('notes', e.target.value)} {...invalid('notes')} />
+          <textarea id="contact-notes" rows={4} value={draft.notes} onChange={(e) => set('notes', e.target.value)} {...invalid('notes')} />
           {errorAt('notes')}
         </div>
       </div>
@@ -947,7 +948,7 @@ function ContactImport({ onImported }: { onImported: () => void }) {
             <details open>
               <summary>入らないもの（{result.invalid.length} 件）</summary>
               <ul className="rows">
-                {result.invalid.slice(0, 200).map((x) => (
+                {result.invalid.map((x) => (
                   <li key={x.index}>
                     <span className="row-main">
                       {x.index + 1} 件目 {x.label}
@@ -962,7 +963,7 @@ function ContactImport({ onImported }: { onImported: () => void }) {
             <details>
               <summary>とばすもの（{result.duplicates.length} 件）</summary>
               <ul className="rows">
-                {result.duplicates.slice(0, 200).map((x) => (
+                {result.duplicates.map((x) => (
                   <li key={x.index}>
                     <span className="row-main">
                       {x.index + 1} 件目 {x.label}

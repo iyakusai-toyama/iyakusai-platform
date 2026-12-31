@@ -21,9 +21,6 @@ export interface TxSuggestion {
 }
 
 export interface TxSuggestionsResponse {
-  /** Newest first; one per 相手先 and kind; at most TX_SUGGESTIONS_MAX. */
+  /** Newest first; one per 相手先 and kind. */
   suggestions: TxSuggestion[];
 }
-
-/** The most the form is sent (the committee writes about 500 transactions a year). */
-export const TX_SUGGESTIONS_MAX = 300;

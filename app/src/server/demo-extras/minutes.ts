@@ -458,7 +458,7 @@ function seed(store: MinutesStore, now: string): void {
   if (record({ id: ids.board, title: '役員会', daysAgo: 2, recorder: FULL_USER_ID, visibility: 'selected', viewers: ['u-editor-a', 'u-editor-c'] })) {
     drive(ids.board, t(2, 10));
     const row = store.get(ids.board);
-    if (row) store.sendBack(ids.board, row.version, '決定事項に、協賛の申込書を受け取る時期も入れてください。', MINUTES_LIMITS.reviews, 'u-editor-a', t(1));
+    if (row) store.sendBack(ids.board, row.version, '決定事項に、協賛の申込書を受け取る時期も入れてください。', 'u-editor-a', t(1));
     drive(ids.board, t(1, 3));
     const checked = store.get(ids.board)?.transcript?.segments[8];
     if (checked) store.checkSegment(ids.board, 8, checked.text, checked.text, FULL_USER_ID, t(0.5));

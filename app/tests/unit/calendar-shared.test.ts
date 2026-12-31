@@ -7,7 +7,9 @@ import {
   isDateOnly,
   jstDate,
   occurrenceInYear,
+  REMIND_CHOICES,
   reminderLeft,
+  remindLabel,
   shiftYears,
   validateCalendarEvent,
   weekStart,
@@ -55,8 +57,10 @@ describe('validateCalendarEvent', () => {
     ['a date in another shape', { date: '2026/11/20' }, 'date'],
     ['a time out of range', { time: '25:00' }, 'time'],
     ['an unknown kind', { kind: 'party' }, 'kind'],
-    ['too many reminder days', { remindDays: [1, 2, 3, 4, 5, 6] }, 'remindDays'],
-    ['a reminder day out of range', { remindDays: [61] }, 'remindDays'],
+    ['a reminder day out of range', { remindDays: [181] }, 'remindDays'],
+    ['a title over the limit', { title: '題'.repeat(301) }, 'title'],
+    ['a memo over the limit', { memo: 'あ'.repeat(10_001) }, 'memo'],
+    ['a department name over the limit', { departments: ['部'.repeat(101)] }, 'departments'],
   ])('refuses %s', (_label, change, field) => {
     let caught: unknown = null;
     try {
@@ -66,6 +70,18 @@ describe('validateCalendarEvent', () => {
     }
     expect(caught).toBeInstanceOf(CalendarValidationError);
     expect((caught as CalendarValidationError).field).toBe(field);
+  });
+
+  it('takes every reminder day of the form at once, a day half a year before, and as many departments as there are', () => {
+    expect(validateCalendarEvent({ ...sample, remindDays: [...REMIND_CHOICES] }).remindDays).toEqual([0, 1, 3, 7, 14, 30, 60, 90, 180]);
+    const departments = Array.from({ length: 30 }, (_, i) => `合成の部局${i + 1}`);
+    expect(validateCalendarEvent({ ...sample, departments }).departments).toEqual(departments);
+    expect(REMIND_CHOICES.map(remindLabel)).toEqual(['180日前', '90日前', '60日前', '30日前', '14日前', '7日前', '3日前', '1日前', '当日']);
+  });
+
+  it('says how long a text is when it is over the limit', () => {
+    expect(() => validateCalendarEvent({ ...sample, title: '題'.repeat(301) })).toThrow('題名は 300 文字までです（いま 301 文字）。');
+    expect(() => validateCalendarEvent({ ...sample, memo: 'あ'.repeat(10_001) })).toThrow('メモは 10,000 文字までです（いま 10,001 文字）。');
   });
 
   it('refuses keys it does not know (a record may not carry more than the form)', () => {

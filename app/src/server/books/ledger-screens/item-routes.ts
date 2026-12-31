@@ -61,10 +61,9 @@ const num = (v: unknown) => (typeof v === 'number' ? v : 0);
  * 清算済にした・取り消した on this screen, newest first: the items of 移行 and 弥生 settled by a transaction of 手入力 (the
  * switch's and 弥生's own settlements are not this screen's), withdrawn, or whose rest was withdrawn.
  */
-export function closedItems(ledger: LedgerStore, nameOf: (userId: string) => string, titleOf: (id: string | null) => string, limit = 20): ClosedItemLine[] {
+export function closedItems(ledger: LedgerStore, nameOf: (userId: string) => string, titleOf: (id: string | null) => string): ClosedItemLine[] {
   const out: ClosedItemLine[] = [];
-  for (const r of ledger.revisionsOfActions('item', ['settled', 'voided', 'remainder_closed'], 500)) {
-    if (out.length >= limit) break;
+  for (const r of ledger.revisionsOfActions('item', ['settled', 'voided', 'remainder_closed'])) {
     const item = ledger.item(r.subjectId);
     if (!item || !settledHere(item.owner)) continue;
     const kindLabel = ITEM_KIND_LABELS[item.kind];
@@ -91,7 +90,7 @@ export function closedItems(ledger: LedgerStore, nameOf: (userId: string) => str
 const itemParams = z.strictObject({ itemId: z.string().regex(ITEM_ID) });
 const clientToken = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const version = z.number().int().min(1);
-/** The reason is checked by the write (required, one line, 200 characters): a longer text is still a 422 there. */
+/** The reason is checked by the write (required, one line, its length): a longer text is still a 422 there. */
 const reason = z.string().max(LEDGER_LIMITS.reason * 2).optional();
 
 /** The refusals said next to a field of the form (the rest above it). */

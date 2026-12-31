@@ -38,14 +38,16 @@ from .notify import routed_channel_id
 from . import access_check
 from .screening_raci import chosen as raci_chosen, roster_path, write_roster
 from .screening_store import DONE_MARK, RUN_REQUEST_META, CandidateRow, ScreeningStore
-from .task_domain import JST, REQUIREMENT_LABELS, Actor, Scope, TaskError, format_date_only, format_tags
+from .task_domain import (
+    JST, REQUIREMENT_LABELS, TEXT_MAX, Actor, Scope, TaskError, format_date_only, format_tags,
+)
 from .task_store import Budget, TaskSettings, TaskStore
 
 log = logging.getLogger("iyakusai.screening")
 
 MESSAGE_LIMIT = 1900
 STORE_TIMEOUT_SEC = 10.0
-COMMENT_MAX = 1000
+MODAL_COMMENT_MAX = 4000  # Discord の入力欄の上限(統合アプリの画面からはもっと長く書ける)
 UNDO_NOTE = "\n\n[自動起票を取り消し: 誤起票として閉じた]"
 VIEW_VERSION = 3          # 投稿のボタンの版(2 = 承認待ちに差し戻し、3 = 自動起票にも差し戻し)
 
@@ -63,6 +65,11 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _with_note(description: str, note: str) -> str:
+    """タスクの説明に記録を足す。あふれるときは説明のほうを縮める(記録は残す)。"""
+    return _clip(description, max(1, TEXT_MAX - len(note))) + note
+
+
 def _jst(ts: str) -> str:
     try:
         return datetime.fromisoformat(ts).astimezone(JST).strftime("%m/%d %H:%M")
@@ -78,6 +85,8 @@ def _sources(c: CandidateRow, limit: int = 3) -> list[str]:
             continue
         where = s.get("link", "") if s.get("kind") == "discord" else "委員会メール"
         lines.append(f"・{_esc(s.get('source', ''))} {_jst(s.get('ts', ''))} {_esc(s.get('author', ''))} {where}")
+    if len(c.source_list) > limit:
+        lines.append(f"・ほか {len(c.source_list) - limit} 件")
     return lines
 
 
@@ -149,7 +158,7 @@ class ScreeningButton(discord.ui.DynamicItem[discord.ui.Button],
 
 class ReturnModal(discord.ui.Modal, title="コメントして差し戻す"):
     comment = discord.ui.TextInput(
-        label="直してほしいこと", style=discord.TextStyle.paragraph, max_length=COMMENT_MAX,
+        label="直してほしいこと", style=discord.TextStyle.paragraph, max_length=MODAL_COMMENT_MAX,
         placeholder="例: 期限は10/16、担当は鈴蘭さん。発注と受け取りは別の仕事なので2つに分けて")
 
     def __init__(self, cog: "TaskScreening", cid: int, message: discord.Message | None):
@@ -484,7 +493,7 @@ class TaskScreening(commands.Cog):
 
     async def submit_return(self, itx: discord.Interaction, cid: int, comment: str,
                             message: discord.Message | None, roster: list | None = None):
-        comment = _clip(comment.replace("\r", ""), COMMENT_MAX)
+        comment = comment.replace("\r", "").strip()
         try:
             access, c = await self._authorize(itx, cid)
             _enforce(itx, _SCREENING_KEYS["rt"])
@@ -545,7 +554,7 @@ class TaskScreening(commands.Cog):
                 await self._task(
                     self.tasks.update, Actor(user_id=user, operation_id=f"scr-rtc-{c.id:08d}", source="discord"),
                     access.scope, c.task_number, task.version,
-                    {"status": "done", "description": _clip(task.description + note, 2000)}, confirmed=True)
+                    {"status": "done", "description": _with_note(task.description, note)}, confirmed=True)
         except BaseException:
             await self._store(self.store.transition, c.id, "undoing", "created")
             raise
@@ -614,18 +623,15 @@ class TaskScreening(commands.Cog):
                 names_left = names.get(f"user:discord-{guessed}", "")
         else:
             assignee = None
-        # 副担当(2026-12-28)。主担当のいるタスクにだけ付く(task_domain.check_assignees)
+        # 副担当(2026-12-28)
         lead = lead if lead is not None else assignee
         helping: list[int] = []
         left_out: list[str] = []
-        alone: list[str] = []
         for uid in helpers:
             if uid == lead:
                 continue
             if await self._assignee(channel, uid) is None:
                 left_out.append(names.get(f"user:discord-{uid}", ""))
-            elif lead is None:
-                alone.append(names.get(f"user:discord-{uid}", ""))
             else:
                 helping.append(uid)
         kept: dict[str, list] = {}
@@ -649,8 +655,6 @@ class TaskScreening(commands.Cog):
         missing = [n for n in ([names_left] if names_left else []) + left_out if n]
         if missing:
             shown.append(f"サーバーにいないため入れなかった {'・'.join(missing)}")
-        if any(alone):
-            shown.append(f"主担当がいないため入れなかった副担当 {'・'.join(n for n in alone if n)}")
         return lead, helping, kept, shown
 
     async def _approve(self, itx, access, c: CandidateRow) -> str:
@@ -715,7 +719,7 @@ class TaskScreening(commands.Cog):
                 await self._task(
                     self.tasks.update, Actor(user_id=user, operation_id=f"scr-undo-{c.id:08d}", source="discord"),
                     access.scope, c.task_number, task.version,
-                    {"status": "done", "description": _clip(task.description + UNDO_NOTE, 2000)}, confirmed=True)
+                    {"status": "done", "description": _with_note(task.description, UNDO_NOTE)}, confirmed=True)
         except BaseException:
             await self._store(self.store.transition, c.id, "undoing", "created")
             raise

@@ -93,12 +93,21 @@ describe('loans and returns', () => {
     expect(ctx.store.submit(meta, photos(), ACTOR).status).toBe('local_saved');
   });
 
-  it('rejects unreadable images, too few or too many photos, and oversized files', () => {
-    for (const images of [[RED], [Buffer.from('fake JPEG'), RED], Array.from({ length: 6 }, () => RED)]) {
+  it('rejects unreadable images, too many photos, and oversized files', () => {
+    for (const images of [[Buffer.from('fake JPEG'), RED], Array.from({ length: 21 }, () => RED)]) {
       expect(statusOf(() => ctx.store.submit(metadata(), images, ACTOR))).toBe(400);
     }
     expect(statusOf(() => checkPhoto(Buffer.alloc(MAX_PHOTO_BYTES + 1, 0x78)))).toBe(413);
     expect(ctx.store.item('IY-000123').version).toBe(0);
+  });
+
+  it('takes up to twenty photos, and serves each of them', () => {
+    const meta = metadata();
+    const images = Array.from({ length: 20 }, (_, i) => variant(`p${i + 1}`));
+    expect(ctx.store.submit(meta, images, ACTOR)).toMatchObject({ photos_count: 20 });
+    expect(ctx.store.loanPhoto(meta.operation_id, '1').data).toEqual(images[0]);
+    expect(ctx.store.loanPhoto(meta.operation_id, '20').data).toEqual(images[19]);
+    for (const index of ['0', '21', '01']) expect(statusOf(() => ctx.store.loanPhoto(meta.operation_id, index))).toBe(404);
   });
 
   it('enforces the pixel limit and rejects animated images', () => {
@@ -196,7 +205,7 @@ describe('planned borrowers', () => {
     const g = group();
     const assigned = ctx.store.preassign([entry('IY-000123', g, { name: '試用 延長コード' })], ACTOR);
     expect(statusOf(() => ctx.store.submit(metadata({ borrower: g.name }), photos(), ACTOR))).toBe(409);
-    expect(statusOf(() => ctx.store.submit(metadata({ item_version: assigned.items[0]!.version, borrower: g.name }), [RED], ACTOR))).toBe(400);
+    expect(statusOf(() => ctx.store.submit(metadata({ item_version: assigned.items[0]!.version, borrower: g.name }), [Buffer.from('fake JPEG')], ACTOR))).toBe(400);
     expect(ctx.store.item('IY-000123').planned_state).toBe('pending');
   });
 
@@ -225,12 +234,14 @@ describe('planned borrowers', () => {
 describe('photo skip and damage at the loan', () => {
   const archiveOf = (opId: unknown) => JSON.parse(String((ctx.store.db.prepare('SELECT metadata FROM operations WHERE id=?').get(opId as string) as { metadata: string }).metadata));
 
-  it('lends without photos only when the photo skip is chosen, and records that it was', () => {
-    expect(statusOf(() => ctx.store.submit(metadata(), [], ACTOR))).toBe(400);
+  it('lends an item without a set 区分 without photos, and records the photo skip when it is chosen', () => {
+    const plain = metadata({ item_code: 'IY-000124' });
+    expect(ctx.store.submit(plain, [], ACTOR)).toMatchObject({ status: 'local_saved', photos_count: 0 });
+    ctx.store.submit(metadata({ item_code: 'IY-000124', item_version: 1, action: 'return', borrower: '' }), [], ACTOR);
     const meta = metadata({ photo_skip: true });
     expect(ctx.store.submit(meta, [], ACTOR)).toMatchObject({ status: 'local_saved', photos_count: 0 });
     expect(archiveOf(meta.operation_id).photo_skip).toBe(true);
-    expect(statusOf(() => ctx.store.submit(metadata({ item_code: 'IY-000124', photo_skip: 'yes' }), [], ACTOR))).toBe(400);
+    expect(statusOf(() => ctx.store.submit(metadata({ item_code: 'IY-000124', item_version: 2, photo_skip: 'yes' }), [], ACTOR))).toBe(400);
     expect(statusOf(() => ctx.store.submit(metadata({ action: 'return', item_version: 1, borrower: '', photo_skip: true }), [], ACTOR))).toBe(400);
   });
 

@@ -165,11 +165,18 @@ class ParseTests(unittest.TestCase):
                               draft_input(), now=NOW)
         self.assertIsNone(one["parent"])
 
-    def test_limits_and_empty(self):
-        many = [{"title": f"仕事{i}", "tags": ["kaijo"]} for i in range(15)]
-        self.assertEqual(len(TD.parse_result(ai_output(items=many), draft_input(), now=NOW)["items"]), TD.MAX_ITEMS)
-        long_title = TD.parse_result(ai_output(items=[{"title": "あ" * 200 + "\n改行"}]), draft_input(), now=NOW)
-        self.assertEqual(len(long_title["items"][0]["title"]), 120)
+    def test_every_item_department_and_helper_is_kept(self):
+        roster = [person(f"discord-{n}", f"会場{n}", ["kaijo"]) for n in range(1, 6)]
+        many = [{"title": f"仕事{i}", "tags": ["kaijo", "kikaku", "koho", "shogai", "kaikei", "naimu"], "assignee": "P1",
+                 "helpers": ["P2", "P3", "P4", "P5"]} for i in range(25)]
+        draft = TD.parse_result(ai_output(items=many), draft_input(roster=roster), now=NOW)
+        self.assertEqual(len(draft["items"]), 25)
+        self.assertEqual(len(draft["items"][24]["tags"]), 6)
+        self.assertEqual(len(draft["items"][24]["helperIds"]), 4)
+
+    def test_long_and_empty_titles(self):
+        long_title = TD.parse_result(ai_output(items=[{"title": "あ" * 400 + "\n改行"}]), draft_input(), now=NOW)
+        self.assertEqual(len(long_title["items"][0]["title"]), 300)
         with self.assertRaises(ValueError):
             TD.parse_result(ai_output(items=[{"title": "  "}]), draft_input(), now=NOW)
         with self.assertRaises(ValueError):
@@ -219,7 +226,7 @@ class StoreWidenTests(unittest.TestCase):
         self.assertEqual([j.id for j in store.list_jobs(limit=10)[0]],
                          ["j_00000000000000000001", "j_00000000000000000000"])
         self.assertIsNotNone(store.get_file("j_00000000000000000001", "x.md"))
-        job, replayed = store.enqueue("discord-1", "a", "op-new", "taskdraft", None, {"overview": "x"}, max_active=3)
+        job, replayed = store.enqueue("discord-1", "a", "op-new", "taskdraft", None, {"overview": "x"})
         self.assertFalse(replayed)
         self.assertEqual(job.seq, 4)   # 消した行の番号(3)を使い回さない
         con = sqlite3.connect(self.path)
@@ -233,7 +240,7 @@ class StoreWidenTests(unittest.TestCase):
 
     def test_new_table_needs_no_rebuild(self):
         store = S.AssistantStore.open(self.path)
-        store.enqueue("discord-1", "a", "op-1", "taskdraft", None, {}, max_active=3)
+        store.enqueue("discord-1", "a", "op-1", "taskdraft", None, {})
         S.AssistantStore.open(self.path)
         self.assertEqual(store.count_active("discord-1"), 1)
 

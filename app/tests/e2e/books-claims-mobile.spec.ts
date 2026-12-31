@@ -278,6 +278,30 @@ test.describe('on a computer', () => {
     await expect(page.getByTestId('refund-form')).toBeVisible();
   });
 
+  test('会計課 chooses any member of the committee to save a 返金先 for, a claim of theirs or not (2026-12-31)', async ({ page, playwright, baseURL }) => {
+    await loginAs(page, 'u-editor-c');
+    await openTab(page, 'books');
+    await openBooksSection(page, 'claims-review');
+    await page.getByRole('button', { name: /^返金待ち/ }).click();
+    const any = page.getByTestId('refund-for-any');
+    await atLeast44(any);
+    await noSidewaysScroll(page);
+    await any.click();
+    const who = page.getByTestId('refund-for-member');
+    // Not oneself: that is on 立替の申請 › 返金先.
+    await expect(who.locator('option', { hasText: '編集担当C' })).toHaveCount(0);
+    await who.selectOption('u-admin');
+    const form = page.getByTestId('refund-form');
+    await expect(form.getByRole('heading', { level: 2 })).toContainText('の返金先を代わりに登録');
+    await noSidewaysScroll(page);
+    await form.getByTestId('refund-method-cash').check();
+    await form.getByTestId('refund-submit').click();
+    await expect(page.getByTestId('claims-notice')).toContainText('の返金先を代わりに登録しました（現金で受け取る）');
+    const admin = await as(playwright, baseURL!, 'u-admin');
+    expect((await (await admin.get('/api/books/refund-account')).json()).account).toMatchObject({ method: 'cash' });
+    await admin.dispose();
+  });
+
   test('会計課 saves a member’s 返金先 for them and pays them back no more; the member is told and corrects it; then the transfer file and 返金した口座', async ({ page, playwright, baseURL }) => {
     const member = await as(playwright, baseURL!, 'u-noaccess-d');
     const editor = await as(playwright, baseURL!, 'u-editor-c');

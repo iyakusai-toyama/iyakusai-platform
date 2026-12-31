@@ -34,8 +34,8 @@ from pathlib import Path
 
 from .screening_logic import (
     JST, Candidate, KnownTask, Limits, Message, NameBook, ReturnItem, Route, SourceRules, advance_cursor,
-    build_prompt, build_revision_prompt, chunk_inventory, decide, extract_json, extract_json_object,
-    parse_revisions, parse_ts,
+    _mail_body, build_prompt, build_revision_prompt, chunk_inventory, chunk_returns, clip_long, decide, extract_json,
+    extract_json_object, parse_revisions, parse_ts,
     read_discord, read_inventory, read_mail, select_batch, strip_source_tail, tags_label, validate,
 )
 from .screening_raci import (
@@ -58,7 +58,7 @@ ACTION_LABELS = {"auto": "自動起票", "ok": "起票", "ng": "不要", "return
 # 「完了済みとして閉じる」(2026-12-12)。台帳では不要と同じ閉じ方(rejected・ng)で、判定の記録の目印で分ける
 DONE_LABEL = "完了済み"
 DECISIONS_FILE = "判定記録.tsv"
-SOURCE_TEXT_MAX = 400
+SOURCE_TEXT_MAX = 10_000   # 根拠の本文を台帳に残す長さ(差し戻しの修正で AI に見せる)
 RUN_LOCK_WAIT_SEC = 300   # 抽出が差し戻しの処理の終わりを待つ上限(service の TimeoutStartSec 1200 の内側)
 
 
@@ -197,7 +197,7 @@ def ask_claude(prompt: str, conf: dict) -> str:
 def source_json(c: Candidate) -> str:
     # 本文の抜粋も残す(差し戻しの修正版を作るとき、AI に根拠を見せるため)
     return json.dumps([{"kind": m.kind, "source": m.source, "ts": m.ts.isoformat(), "author": m.author,
-                        "link": m.link, "text": m.text[:SOURCE_TEXT_MAX],
+                        "link": m.link, "text": clip_long(m.text, SOURCE_TEXT_MAX),
                         # 差し戻しの修正で RACI の案を作り直すとき、誰の発言かを確かめる(2026-12-27)
                         **({"author_id": m.author_id} if m.author_id else {})} for m in c.refs], ensure_ascii=False)
 
@@ -231,13 +231,13 @@ def _source_text(cfg: dict, src: dict) -> str:
                     with path.open(encoding="utf-8") as fh:
                         for line in fh:
                             if f'"{m.group(2)}"' in line:
-                                return str(json.loads(line).get("content") or "")[:SOURCE_TEXT_MAX]
+                                return clip_long(str(json.loads(line).get("content") or ""), SOURCE_TEXT_MAX)
         elif src.get("kind") == "inventory" and cfg.get("initial_inventory"):
             inv = cfg["initial_inventory"]
             for it in read_inventory(Path(inv["path"]), inv["rel"], datetime.fromisoformat(inv["as_of"]),
                                      tuple(inv.get("sections", INVENTORY_SECTIONS))):
                 if it.link == link:
-                    return it.text[:SOURCE_TEXT_MAX]
+                    return clip_long(it.text, SOURCE_TEXT_MAX)
         elif src.get("kind") == "mail" and cfg.get("mail_raw_dir"):
             mid = link.removeprefix("mail:")
             for path in sorted(Path(cfg["mail_raw_dir"]).glob("mail_*.jsonl"), reverse=True)[:3]:
@@ -245,7 +245,7 @@ def _source_text(cfg: dict, src: dict) -> str:
                     for line in fh:
                         if f'"{mid}"' in line:
                             rec = json.loads(line)
-                            return f"件名: {rec.get('subject', '')} {str(rec.get('body') or '')[:300]}"
+                            return clip_long(f"件名: {rec.get('subject', '')} {_mail_body(str(rec.get('body') or ''))}", SOURCE_TEXT_MAX)
     except (OSError, ValueError):
         pass
     return ""
@@ -257,7 +257,7 @@ def return_items(cfg: dict, store: ScreeningStore, routes: list[Route], book: Na
     n = 0
     for c in store.returned():
         refs = []
-        for s in c.source_list[:4]:
+        for s in c.source_list:
             n += 1
             refs.append(Message(ref=f"R{n}", kind=str(s.get("kind", "")), source=str(s.get("source", "")),
                                 trusted=False, ts=parse_ts(s.get("ts", "")) or datetime.now(timezone.utc),
@@ -309,9 +309,17 @@ def revised_raci(c: Candidate, it: ReturnItem, before: dict | None, roster: list
 def revise_returned(cfg: dict, store: ScreeningStore, routes: list[Route], book: NameBook,
                     now: datetime) -> tuple[int, int]:
     """差し戻された候補の修正版を AI に作らせ、承認待ちとして台帳に入れる。戻り値: (直した件数, 新しい候補数)。"""
-    items = return_items(cfg, store, routes, book)
-    if not items:
-        return 0, 0
+    revised = created = 0
+    # 1 回に渡せる量を超えるときは、分けて全部直す
+    for items in chunk_returns(return_items(cfg, store, routes, book), Limits.from_config(cfg.get("limits")).max_prompt_chars):
+        done, new = _revise_batch(cfg, store, routes, book, now, items)
+        revised += done
+        created += new
+    return revised, created
+
+
+def _revise_batch(cfg: dict, store: ScreeningStore, routes: list[Route], book: NameBook, now: datetime,
+                  items: list[ReturnItem]) -> tuple[int, int]:
     run_id = store.start_run()
     # RACI の案(2026-12-28): コメントが触れた役だけを直し、触れていない役は元の案を残す。名簿は、アプリが差し戻しに
     # 添えたもの → 前の抽出のもの → Discord の呼び名の順(差し戻しは抽出の何時間もあとに押される)
@@ -451,7 +459,7 @@ def write_report(report_dir: Path | None, now: datetime, batch: list[Message], c
                          f"・抜粋一致 {'○' if c.quote_verified else '×'}）")
             if c.duplicate_of:
                 lines.append(f"  - 重複先: {c.duplicate_of}")
-            refs = "、".join(f"{m.source} {m.ts.astimezone(JST):%m/%d %H:%M} {m.author}" for m in c.refs[:3])
+            refs = "、".join(f"{m.source} {m.ts.astimezone(JST):%m/%d %H:%M} {m.author}" for m in c.refs)
             lines.append(f"  - 出典: {refs}")
             if c.quote:
                 lines.append(f"  - 抜粋: 「{c.quote}」")
@@ -482,7 +490,6 @@ def run_inventory(cfg: dict, store: ScreeningStore, inv: dict, routes: list[Rout
     doc_ts = datetime.fromisoformat(inv["as_of"])
     items = read_inventory(path, inv["rel"], doc_ts, tuple(inv.get("sections", INVENTORY_SECTIONS)))
     chunks = chunk_inventory(items)
-    lim = replace(limits, max_candidates_per_run=int(inv.get("max_candidates_per_chunk", 40)))
     auto_left = int(inv.get("max_auto", 20))
     auto_total = review_total = 0
     ok = True
@@ -491,7 +498,7 @@ def run_inventory(cfg: dict, store: ScreeningStore, inv: dict, routes: list[Rout
     report_dir = Path(cfg["dry_run_report_dir"] if dry_run else cfg["report_dir"]) if cfg.get("report_dir") else None
     for n, chunk in enumerate(chunks, 1):
         run_id = None if dry_run else store.start_run()
-        prompt = build_prompt(chunk, routes, known, now, lim, cfg.get("calendar_note", ""), mode="inventory")
+        prompt = build_prompt(chunk, routes, known, now, limits, cfg.get("calendar_note", ""), mode="inventory")
         try:
             data = extract_json(ask_claude(prompt, cfg.get("claude", {})))
         except Exception as e:  # noqa: BLE001  1 つの塊の失敗で全体を止めない(次回の棚卸しでやり直せる)
@@ -501,7 +508,7 @@ def run_inventory(cfg: dict, store: ScreeningStore, inv: dict, routes: list[Rout
                 store.finish_run(run_id, "error", messages=len(chunk), note=f"棚卸し {n}/{len(chunks)}: {str(e)[:400]}")
             continue
         cands, notes = validate(data, chunk, routes, book, now)
-        cands = decide(cands, known, lim, now, bool(cfg.get("auto_enabled", False)), auto_budget=auto_left)
+        cands = decide(cands, known, limits, now, bool(cfg.get("auto_enabled", False)), auto_budget=auto_left)
         added: dict[str, int | None] = {}
         for c in cands:
             if c.decision in ("auto", "review"):
@@ -532,7 +539,7 @@ def run_inventory(cfg: dict, store: ScreeningStore, inv: dict, routes: list[Rout
 def run(cfg: dict, *, dry_run: bool, lookback_hours: int | None, print_prompt: bool,
         inventory: bool = False, followup_only: bool = False) -> int:
     now = datetime.now(timezone.utc)
-    limits = Limits(**cfg.get("limits", {}))
+    limits = Limits.from_config(cfg.get("limits"))
     if lookback_hours is not None:
         limits = replace(limits, initial_lookback_hours=lookback_hours)
     rules = SourceRules(exclude=tuple(cfg.get("exclude_sources", [])),

@@ -353,7 +353,7 @@ function addFiles(b: Book): void {
  */
 function addStatementLines(b: Book): void {
   const statements = new StatementsStore(b.store);
-  if (statements.imports(10_000).some((i) => i.label === STATEMENT_LABEL)) return;
+  if (statements.imports().some((i) => i.label === STATEMENT_LABEL)) return;
   const accountId = b.id('普通預金');
   const before = statements.linesOf(accountId);
   const last = before[before.length - 1];
@@ -403,7 +403,7 @@ const BANK_ONLY: readonly { remarks: string; signedYen: number }[] = [
  */
 export function demoBankLines(store: BooksStore, anchor: string, now: string): DemoStatementRow[] {
   const statements = new StatementsStore(store);
-  const seeded = new Set(statements.imports(10_000).filter((i) => i.label === STATEMENT_LABEL || i.label === DEMO_STATEMENT_LABEL).map((i) => i.id));
+  const seeded = new Set(statements.imports().filter((i) => i.label === STATEMENT_LABEL || i.label === DEMO_STATEMENT_LABEL).map((i) => i.id));
   const lines = statements.liveLines().filter((l) => seeded.has(l.importId) && l.balanceYen !== null);
   const last = lines.at(-1);
   if (!last) return [];

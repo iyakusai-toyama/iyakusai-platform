@@ -121,7 +121,7 @@ export function MailDraftList(props: { refresh: number; currentId: string | null
         <>
           <div className="list-bar">
             <p className="count" data-testid="draft-count">
-              {data.drafts.length} 件（{data.max} 件まで）
+              {data.drafts.length} 件
             </p>
           </div>
           {data.drafts.length === 0 ? (

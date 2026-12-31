@@ -164,7 +164,7 @@ describe('books a: over HTTP (the demo)', () => {
       expect(overview).not.toHaveProperty('refundAvailable');
       const claim = overview.submitted[0];
       expect((await call('u-editor-c', 'GET', `/api/books/claims/${claim.id}`)).json).not.toHaveProperty('refunds');
-      expect((await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`)).status).toBe(404);
+      expect((await call('u-editor-c', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] })).status).toBe(404);
     } finally {
       await app.close();
     }
@@ -193,7 +193,7 @@ describe('books a: over HTTP (the demo)', () => {
       expect(overview.refunds['u-viewer-b']).toEqual({ method: 'transfer', registered: true, unreadable: false, line: LINE, codesMissing: false, setBy: null, setByYou: false });
       expect((await call('u-viewer-b', 'GET', `/api/books/claims/${claim.id}`)).json.refunds['u-viewer-b'].line).toBe(LINE);
       // Not ready to pay back yet: the file names the claim and says why.
-      const early = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+      const early = await call('u-editor-c', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
       expect(early.status).toBe(422);
       expect(early.json.message).toContain('返金待ちではない');
 
@@ -211,13 +211,16 @@ describe('books a: over HTTP (the demo)', () => {
       expect(JSON.stringify(seen.refunds['u-editor-c'])).not.toContain('0123456');
 
       // The bank's file: Shift_JIS, no header, one line a member; 会計の確定 only; one's own claim refused.
-      const file = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+      const file = await call('u-editor-c', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
+      const olderClient = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+      expect(olderClient.status).toBe(200);
+      expect(olderClient.raw).toEqual(file.raw);
       expect(file.status).toBe(200);
       expect(String(file.headers['content-type'])).toContain('shift_jis');
       expect(String(file.headers['cache-control'])).toBe('no-store');
       expect(new TextDecoder('shift_jis').decode(file.raw)).toBe('0310,101,1,0123456,ｺﾞｳｾｲ ﾀﾛｳ,1980,,\r\n');
-      expect((await call('u-viewer-b', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`)).status).toBe(403);
-      const mine = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id},${own.json.claim.id}`);
+      expect((await call('u-viewer-b', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] })).status).toBe(403);
+      const mine = await call('u-editor-c', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id, own.json.claim.id] });
       expect(mine.status).toBe(422);
       expect(mine.json.message).toContain('ご自身の申請');
       // Making the file changes nothing: the claim still waits to be paid back.
@@ -225,7 +228,7 @@ describe('books a: over HTTP (the demo)', () => {
 
       // Taking the money in cash keeps the claim out of the file, with the reason.
       expect((await call('u-viewer-b', 'PUT', '/api/books/refund-account', { expectedVersion: 1, account: { method: 'cash' } })).status).toBe(200);
-      const cash = await call('u-editor-c', 'GET', `/api/books/claims/transfer-file?claims=${claim.id}`);
+      const cash = await call('u-editor-c', 'POST', '/api/books/claims/transfer-file', { claims: [claim.id] });
       expect(cash.status).toBe(422);
       expect(cash.json.message).toContain('現金で受け取る');
       expect((await call('u-editor-c', 'GET', '/api/books/claims')).json.refunds['u-viewer-b']).toEqual({ method: 'cash', registered: false, unreadable: false, line: null, codesMissing: false, setBy: null, setByYou: false });

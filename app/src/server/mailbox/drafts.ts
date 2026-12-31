@@ -13,7 +13,6 @@ import {
   MAIL_DRAFT_RECIPIENTS_MAX,
   MAIL_DRAFT_SUBJECT_MAX,
   MAIL_DRAFT_TOKEN_PATTERN,
-  MAIL_DRAFTS_MAX,
   type MailDraftContent,
   type MailDraftsResponse,
   type MailDraftView,
@@ -91,18 +90,9 @@ export class MailDraftStore {
   }
 
   create(authorId: string, content: MailDraftContent, now: string): MailDraftView {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const count = (this.db.prepare('SELECT count(*) AS n FROM drafts WHERE author_id=?').get(authorId) as { n: number }).n;
-      if (count >= MAIL_DRAFTS_MAX) throw new DomainError('validation', `下書きは ${MAIL_DRAFTS_MAX} 件まで保存できます。使わない下書きを「下書き」から破棄してください。`, { field: 'drafts' });
-      const id = `md_${randomBytes(8).toString('hex')}`;
-      this.db.prepare('INSERT INTO drafts(id,author_id,version,mailbox_id,content_json,created_at,updated_at) VALUES(?,?,1,?,?,?,?)').run(id, authorId, content.mailboxId, JSON.stringify(content), now, now);
-      this.db.exec('COMMIT');
-      return this.get(authorId, id)!;
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    const id = `md_${randomBytes(8).toString('hex')}`;
+    this.db.prepare('INSERT INTO drafts(id,author_id,version,mailbox_id,content_json,created_at,updated_at) VALUES(?,?,1,?,?,?,?)').run(id, authorId, content.mailboxId, JSON.stringify(content), now, now);
+    return this.get(authorId, id)!;
   }
 
   /** Replaces the content when the stored version is the one the screen saved last; otherwise 409 with the newer version. */
@@ -171,8 +161,8 @@ export const mailDraftContentSchema = z
   .strict();
 const createSchema = z.object({ content: mailDraftContentSchema }).strict();
 const updateSchema = z.object({ expectedVersion: z.number().int().min(1), content: mailDraftContentSchema }).strict();
-/** A body of the longest mail (100,000 characters of Japanese is about 300 KB) and the other fields fit; the app's default is 64 KB. */
-const bodyLimit = 1024 * 1024;
+/** The longest draft fits (200,000 characters of Japanese are about 600 KB, and the other fields); the app's default is 64 KB. */
+const bodyLimit = 2 * 1024 * 1024;
 
 export interface MailDraftRouteDeps {
   drafts: MailDraftStore;
@@ -213,7 +203,7 @@ export function registerMailDraftRoutes(app: FastifyInstance, deps: MailDraftRou
       attachments: d.content.attachments.length,
       updatedAt: d.updatedAt,
     }));
-    return { drafts, max: MAIL_DRAFTS_MAX };
+    return { drafts };
   });
 
   app.get('/api/mail/drafts/:id', async (request): Promise<MailDraftView> => {

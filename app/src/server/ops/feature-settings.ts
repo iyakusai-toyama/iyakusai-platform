@@ -4,7 +4,7 @@ import {
   cleanSenderDomain,
   FEATURE_SETTINGS_ITEM_LABELS,
   FEATURE_SETTINGS_LIMITS,
-  LINE_MONTHLY_LIMIT_SCREEN_MAX,
+  LINE_MONTHLY_LIMIT_MAX,
   MINUTES_RETENTION_SCREEN_MAX,
   monthlyLimitProblem,
   retentionDaysProblem,
@@ -21,9 +21,9 @@ import { safeConfigReason } from './feature-status.js';
 // 設定 › 機能の設定 (2026-12-11, ../../../docs/feature-settings.md): values of the optional features saved on the settings
 // screen, kept in `feature-settings.json` in the mail folder (the app's backup copies it), never in line-state.json,
 // minutes.sqlite3 or mail.sqlite3: a version from before does not know the file and simply uses the files' values again.
-// Until a value is saved here, the file's applies (line.json, minutes.json, mailbox.json). The screen may only make a
-// value stricter than the file's; what is in force is worked out on every read, so a file changed later (a lower
-// limit) still wins over a looser value saved before.
+// Until a value is saved here, the file's applies (line.json, minutes.json, mailbox.json); a saved one is used instead
+// of it, higher or lower. The days of the recordings are the exception: what is in force is worked out on every read and
+// is never above the file's, the number the people recorded were told.
 // The file is read once at start and replaced in memory by each save, so a save applies at once (the listeners carry it
 // to the official LINE's account and the mailbox). A file that cannot be read is not used at all: the files' values
 // apply and 期限と見張り says why. One value that cannot be used is left out by itself (the others apply). The next save
@@ -65,7 +65,7 @@ interface Stamp {
 interface Saved {
   version: number;
   lineMonthlyLimit?: Stamp & { value: number };
-  lineGroupSending?: Stamp & { stopped: true };
+  lineGroupSending?: Stamp & { stopped: boolean };
   minutesAudioRetentionDays?: Stamp & { value: number };
   restrictedSenderDomains?: Stamp & { added: string[] };
   history: FeatureSettingsHistoryEntry[];
@@ -78,7 +78,8 @@ export type FeatureSettingsPatch =
   | { kind: 'lineMonthlyLimit'; value: number | null }
   | { kind: 'lineGroupSending'; stopped: boolean }
   | { kind: 'minutesAudioRetentionDays'; value: number | null }
-  | { kind: 'restrictedSenderDomains'; add: string };
+  | { kind: 'restrictedSenderDomains'; add: string }
+  | { kind: 'restrictedSenderDomains'; remove: string };
 
 /** A save the screen cannot make: `conflict` (the version moved), or `invalid` with the reason in words. */
 export class FeatureSettingsError extends Error {
@@ -111,7 +112,7 @@ function historyOf(value: unknown): FeatureSettingsHistoryEntry[] {
 
 /**
  * The saved values in `text` and the parts that could not be used, or why the file cannot be read at all. A part is
- * checked for its form here; whether it is stricter than the file's value is decided when it is read (effective()).
+ * checked for its form here; the days of the recordings are held to the file's when they are read (effective()).
  */
 function parseSaved(text: string): { saved: Saved; problems: PartProblems } | string {
   let raw: unknown;
@@ -135,12 +136,13 @@ function parseSaved(text: string): { saved: Saved; problems: PartProblems } | st
     read(value, stamp);
   };
   part('lineMonthlyLimit', (o, stamp) => {
-    if (typeof o.value === 'number' && Number.isInteger(o.value) && o.value >= 1) saved.lineMonthlyLimit = { ...stamp, value: o.value };
-    else problems.lineMonthlyLimit = '保存した上限が 1 以上の整数ではありません。';
+    if (typeof o.value === 'number' && monthlyLimitProblem(o.value) === null) saved.lineMonthlyLimit = { ...stamp, value: o.value };
+    else problems.lineMonthlyLimit = `保存した上限が 1〜${LINE_MONTHLY_LIMIT_MAX} の整数ではありません。`;
   });
   part('lineGroupSending', (o, stamp) => {
-    if (o.stopped === true) saved.lineGroupSending = { ...stamp, stopped: true };
-    else problems.lineGroupSending = '保存した値（stopped）が true ではありません。';
+    // `stopped: false` (allowed although line.json stops them, 2026-12-31): a version from before leaves it out and uses line.json's.
+    if (typeof o.stopped === 'boolean') saved.lineGroupSending = { ...stamp, stopped: o.stopped };
+    else problems.lineGroupSending = '保存した値（stopped）が true / false ではありません。';
   });
   part('minutesAudioRetentionDays', (o, stamp) => {
     if (typeof o.value === 'number' && Number.isInteger(o.value) && o.value >= FEATURE_SETTINGS_LIMITS.minutesRetentionMin) saved.minutesAudioRetentionDays = { ...stamp, value: o.value };
@@ -158,7 +160,7 @@ function parseSaved(text: string): { saved: Saved; problems: PartProblems } | st
       if (typeof d === 'string' && d === cleanSenderDomain(d) && /^[a-z0-9.-]{1,190}\.[a-z]{2,}$/.test(d) && !added.includes(d)) added.push(d);
       else skipped += 1;
     }
-    saved.restrictedSenderDomains = { ...stamp, added: added.slice(0, FEATURE_SETTINGS_LIMITS.restrictedSenders) };
+    saved.restrictedSenderDomains = { ...stamp, added };
     if (skipped > 0) problems.restrictedSenderDomains = `保存した送信元のうち ${skipped} 件は形が正しくないため使っていません。`;
   });
   return { saved, problems };
@@ -189,26 +191,20 @@ export class FeatureSettings {
     this.load();
   }
 
-  /** The largest monthly limit the screen may set, or null without sending. */
-  lineMonthlyLimitMax(): number | null {
-    return this.base.line ? screenMax(this.base.line.monthlyLimit, LINE_MONTHLY_LIMIT_SCREEN_MAX) : null;
-  }
-
   /** The most days the screen may keep the recordings, or null without the minutes. */
   minutesRetentionMax(): number | null {
     return this.base.minutes ? screenMax(this.base.minutes.audioRetentionDays, MINUTES_RETENTION_SCREEN_MAX) : null;
   }
 
-  /** What is in force now: the files' values, made stricter by what was saved here (never looser). */
+  /** What is in force now: what was saved here, or else the files' values (the days of the recordings: the fewer of the two). */
   effective(): FeatureSettingsEffective {
     const s = this.saved;
-    const lineMax = this.lineMonthlyLimitMax();
     const minutesMax = this.minutesRetentionMax();
     return {
       line: this.base.line
         ? {
-            monthlyLimit: s?.lineMonthlyLimit ? Math.min(s.lineMonthlyLimit.value, lineMax!) : this.base.line.monthlyLimit,
-            allowGroups: this.base.line.allowGroups && !s?.lineGroupSending,
+            monthlyLimit: s?.lineMonthlyLimit?.value ?? this.base.line.monthlyLimit,
+            allowGroups: s?.lineGroupSending ? !s.lineGroupSending.stopped : this.base.line.allowGroups,
           }
         : null,
       minutes: this.base.minutes ? { audioRetentionDays: s?.minutesAudioRetentionDays ? Math.min(s.minutesAudioRetentionDays.value, minutesMax!) : this.base.minutes.audioRetentionDays } : null,
@@ -238,10 +234,6 @@ export class FeatureSettings {
     if (this.problems[item]) return this.problems[item]!;
     const s = this.saved;
     // A value of a feature this server no longer has is kept, unused (it applies again when the feature is back).
-    if (item === 'lineMonthlyLimit' && s?.lineMonthlyLimit && this.base.line) {
-      const max = this.lineMonthlyLimitMax()!;
-      if (s.lineMonthlyLimit.value > max) return `保存した上限（${s.lineMonthlyLimit.value} 通）が設定ファイルの上限より大きいため、${max} 通で動いています。`;
-    }
     if (item === 'minutesAudioRetentionDays' && s?.minutesAudioRetentionDays && this.base.minutes) {
       const max = this.minutesRetentionMax()!;
       if (s.minutesAudioRetentionDays.value > max) return `保存した日数（${s.minutesAudioRetentionDays.value} 日）が設定ファイルの日数より長いため、${max} 日で動いています。`;
@@ -290,10 +282,10 @@ export class FeatureSettings {
   }
 
   /**
-   * Sets one value, saved by `actor` (the app's user ID) at `at`. `expectedVersion` is the version the screen read. Only
-   * a value stricter than the file's is taken; going back to the file's value is always allowed (null, or stopped false),
-   * except for the senders, which are only added. Nothing is written when nothing changes, unless the file is unreadable
-   * (the save is how it is put right).
+   * Sets one value, saved by `actor` (the app's user ID) at `at`. `expectedVersion` is the version the screen read.
+   * Going back to the file's value (null; for the groups, what line.json says) drops the saved one. Of the senders, those
+   * added here are removed; mailbox.json's are not. Nothing is written when nothing changes, unless the file is
+   * unreadable (the save is how it is put right).
    */
   save(patch: FeatureSettingsPatch, actor: string, at: string, expectedVersion: number): FeatureSettingsEffective {
     const version = this.saved?.version ?? 0;
@@ -308,19 +300,19 @@ export class FeatureSettings {
       if (!this.base.line || !before.line) throw new FeatureSettingsError('unavailable', 'このサーバーでは公式LINE の送信が設定されていません。');
       if (patch.value === null) delete next.lineMonthlyLimit;
       else {
-        const problem = monthlyLimitProblem(patch.value, this.lineMonthlyLimitMax()!);
+        const problem = monthlyLimitProblem(patch.value);
         if (problem) throw new FeatureSettingsError('invalid', problem);
         next.lineMonthlyLimit = { ...stamp, value: patch.value };
       }
-      const after = next.lineMonthlyLimit ? Math.min(next.lineMonthlyLimit.value, this.lineMonthlyLimitMax()!) : this.base.line.monthlyLimit;
+      const after = next.lineMonthlyLimit?.value ?? this.base.line.monthlyLimit;
       if (after !== before.line.monthlyLimit || !!next.lineMonthlyLimit !== !!base.lineMonthlyLimit) change = { item: 'lineMonthlyLimit', before: String(before.line.monthlyLimit), after: String(after), reset: patch.value === null };
     } else if (patch.kind === 'lineGroupSending') {
       if (!this.base.line || !before.line) throw new FeatureSettingsError('unavailable', 'このサーバーでは公式LINE の送信が設定されていません。');
-      if (!this.base.line.allowGroups) throw new FeatureSettingsError('invalid', '設定ファイルでグループ・トークルームへの送信が無効のため、画面からは変更できません。');
-      if (patch.stopped) next.lineGroupSending = { ...stamp, stopped: true };
-      else delete next.lineGroupSending;
       const after = !patch.stopped;
-      if (after !== before.line.allowGroups || !!next.lineGroupSending !== !!base.lineGroupSending) change = { item: 'lineGroupSending', before: allowedText(before.line.allowGroups), after: allowedText(after), reset: !patch.stopped };
+      const reset = after === this.base.line.allowGroups;
+      if (reset) delete next.lineGroupSending;
+      else next.lineGroupSending = { ...stamp, stopped: patch.stopped };
+      if (after !== before.line.allowGroups || !!next.lineGroupSending !== !!base.lineGroupSending) change = { item: 'lineGroupSending', before: allowedText(before.line.allowGroups), after: allowedText(after), reset };
     } else if (patch.kind === 'minutesAudioRetentionDays') {
       if (!this.base.minutes || !before.minutes) throw new FeatureSettingsError('unavailable', 'このサーバーでは議事録が設定されていません。');
       if (patch.value === null) delete next.minutesAudioRetentionDays;
@@ -331,12 +323,17 @@ export class FeatureSettings {
       }
       const after = next.minutesAudioRetentionDays ? Math.min(next.minutesAudioRetentionDays.value, this.minutesRetentionMax()!) : this.base.minutes.audioRetentionDays;
       if (after !== before.minutes.audioRetentionDays || !!next.minutesAudioRetentionDays !== !!base.minutesAudioRetentionDays) change = { item: 'minutesAudioRetentionDays', before: String(before.minutes.audioRetentionDays), after: String(after), reset: patch.value === null };
+    } else if ('remove' in patch) {
+      const domain = cleanSenderDomain(patch.remove);
+      const added = base.restrictedSenderDomains?.added ?? [];
+      if (!added.includes(domain)) throw new FeatureSettingsError('invalid', this.base.restrictedSenderDomains.includes(domain) ? `「${domain}」は設定ファイルにあるため、この画面からは削除できません。` : `「${domain}」は一覧にありません。`);
+      next.restrictedSenderDomains = { ...stamp, added: added.filter((d) => d !== domain) };
+      change = { item: 'restrictedSenderDomains', before: domain, after: null, reset: false };
     } else {
       const domain = cleanSenderDomain(patch.add);
       const problem = senderDomainProblem(domain, this.base.ownDomains, before.restrictedSenderDomains);
       if (problem) throw new FeatureSettingsError('invalid', problem);
       const added = base.restrictedSenderDomains?.added ?? [];
-      if (added.length >= FEATURE_SETTINGS_LIMITS.restrictedSenders) throw new FeatureSettingsError('invalid', `画面から追加できる送信元は ${FEATURE_SETTINGS_LIMITS.restrictedSenders} 件までです。`);
       next.restrictedSenderDomains = { ...stamp, added: [...added, domain] };
       change = { item: 'restrictedSenderDomains', before: null, after: domain, reset: false };
     }

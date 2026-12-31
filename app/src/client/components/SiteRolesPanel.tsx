@@ -92,7 +92,7 @@ export function SiteRolesPanel({ onAvailable }: { onAvailable?: (ok: boolean) =>
             <details>
               <summary>最近の変更</summary>
               <ul>
-                {data.data.history.slice(0, 20).map((h, i) => (
+                {data.data.history.map((h, i) => (
                   <li key={i}>
                     {fmtDate(h.at)} {h.actorName} が {h.targetName} を {h.before ? SITE_ROLE_LABELS[h.before] : 'なし'} → {h.after ? SITE_ROLE_LABELS[h.after] : 'なし'}
                   </li>

@@ -112,15 +112,15 @@ describe('the title and the settings', () => {
     expect(defaultTitle('役員会')).toBe('');
   });
 
-  it('takes one line of up to 30 characters and an address or nothing', () => {
+  it('takes one line of up to 100 characters and an address or nothing', () => {
     expect(ownSignatureBody.parse({ title: ' 委員長 ', personalEmail: ' taro@committee.example ' })).toEqual({ title: '委員長', personalEmail: 'taro@committee.example' });
     expect(ownSignatureBody.parse({ title: '', personalEmail: '' })).toEqual({ title: '', personalEmail: '' });
-    expect(ownSignatureBody.safeParse({ title: 'あ'.repeat(31), personalEmail: '' }).success).toBe(false);
+    expect(ownSignatureBody.safeParse({ title: 'あ'.repeat(101), personalEmail: '' }).success).toBe(false);
     expect(ownSignatureBody.safeParse({ title: '委員長\n', personalEmail: '' }).success).toBe(true);
     expect(ownSignatureBody.safeParse({ title: '委\n員長', personalEmail: '' }).success).toBe(false);
     expect(ownSignatureBody.safeParse({ title: '', personalEmail: 'taro at example' }).success).toBe(false);
     expect(ownSignatureBody.safeParse({ title: '', personalEmail: '', extra: 1 }).success).toBe(false);
-    expect(committeeSignatureBody.safeParse({ address: 'あ'.repeat(81), contactEmail: '' }).success).toBe(false);
+    expect(committeeSignatureBody.safeParse({ address: 'あ'.repeat(301), contactEmail: '' }).success).toBe(false);
     expect(committeeSignatureBody.parse({ address: '〒000-0000 合成市', contactEmail: 'contact@committee.example' })).toEqual({ address: '〒000-0000 合成市', contactEmail: 'contact@committee.example' });
   });
 });

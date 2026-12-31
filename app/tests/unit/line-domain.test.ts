@@ -6,9 +6,11 @@ import { listThreads } from '../../src/server/domain/queries.js';
 import { syntheticCommitteeReader } from '../../src/server/domain/shared-mail-policy.js';
 import { SAMPLE_USERS } from '../../src/server/connector/fixtures.js';
 import { BOT, LINE_SHOP, LINE_SUPPORT, LINE_USER, UNSENT_TEXT, mockLineId } from '../../src/server/line/fixtures.js';
+import { beginBroadcast, previewBroadcast } from '../../src/server/line/broadcast.js';
+import { MAX_FILE_BYTES_TOTAL, MAX_FILES, registerAttachment } from '../../src/server/line/files.js';
 import { applyEventBatch, applyLegacyBatch } from '../../src/server/line/ingest.js';
 import { collectLineItems, lineConversationDetail, namesFrom } from '../../src/server/line/queries.js';
-import { beginSend, CONSENT_TTL_MS, discardDraft, evaluateTarget, MAX_CONSENTS, MAX_CONSENTS_PER_ACTOR, observeProfile, previewReply, RECENT_DM_WINDOW_MS, saveDraft } from '../../src/server/line/reply.js';
+import { beginSend, CONSENT_TTL_MS, discardDraft, evaluateTarget, observeProfile, previewReply, RECENT_DM_WINDOW_MS, saveDraft, USED_CONSENT_KEEP_MS } from '../../src/server/line/reply.js';
 import { createLineSeedState, releaseLineBatches } from '../../src/server/line/seed.js';
 import { isLineState, LineStore } from '../../src/server/line/store.js';
 import type { User } from '../../src/server/domain/types.js';
@@ -165,53 +167,128 @@ describe('LINE push eligibility (stored observations only)', () => {
   });
 });
 
-describe('LINE pending-consent limits', () => {
-  it('caps live unconsumed consents per actor without blocking other repliers; expiry, consume, discard and replacement free slots', () => {
-    const s = seed();
-    // Synthetic: a second authorized replier on the same account, and distinct eligible 1:1 conversations.
-    s.grants.find((g) => g.userId === VIEWER_B.id && g.accountId === LINE_SUPPORT)!.reply = true;
-    const convs = Array.from({ length: MAX_CONSENTS_PER_ACTOR + 3 }, (_, i) => {
+describe('LINE confirmations: open for a day, as many as there are replies', () => {
+  const people = (s: ReturnType<typeof seed>, count: number) =>
+    Array.from({ length: count }, (_, i) => {
       const id = mockLineId('U', `c1${i.toString(16).padStart(2, '0')}`);
       applyEventBatch(s, 'cap', [envelope(1200 + i, 'message', { message: { id: String(800_000_000_300 + i), type: 'text', text: `合成の問い合わせ ${i}` } }, { userId: id, timestamp: T0 })], T0);
       return s.conversations.find((c) => c.target.kind === 'messaging_api' && c.target.id === id)!.id;
     });
-    let now = Date.parse(T0);
-    const at = () => new Date(now).toISOString();
-    const preview = (u: User, conv: string) => {
-      const draft = saveDraft(s, u, conv, { body: `合成の返信 ${conv.slice(-4)}`, expectedVersion: s.drafts.find((d) => d.conversationId === conv && d.authorId === u.id)?.version ?? null }, at());
-      return previewReply(s, u, conv, { draftId: draft.id, draftVersion: draft.version }, at());
+  const preview = (s: ReturnType<typeof seed>, u: User, conv: string, at: string, body = `合成の返信 ${conv.slice(-4)}`) => {
+    const draft = saveDraft(s, u, conv, { body, expectedVersion: s.drafts.find((d) => d.conversationId === conv && d.authorId === u.id)?.version ?? null }, at);
+    return previewReply(s, u, conv, { draftId: draft.id, draftVersion: draft.version }, at);
+  };
+  const send = (s: ReturnType<typeof seed>, u: User, conv: string, p: ReturnType<typeof preview>, n: number, at: string, changes: Record<string, unknown> = {}) =>
+    beginSend(s, u, conv, { consentId: p.consentId, operationId: uuid(n), draftId: p.draftId, draftVersion: p.draftVersion, body: p.body, ...changes }, at);
+  const after = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+  const HOUR = 3_600_000;
+
+  it('does not limit how many wait; a new check replaces the one of the same draft, and used and expired ones go', () => {
+    const s = seed();
+    const convs = people(s, 120);
+    const all = convs.map((conv) => preview(s, EDITOR_C, conv, T0));
+    expect(s.consents).toHaveLength(120);
+
+    const again = preview(s, EDITOR_C, convs[0]!, T0);
+    expect(s.consents).toHaveLength(120);
+    expect(() => send(s, EDITOR_C, convs[0]!, all[0]!, 900, T0)).toThrow(/有効期限が切れています/);
+
+    // A used one answers a second press for a few minutes, then leaves with the next check.
+    send(s, EDITOR_C, convs[0]!, again, 901, T0);
+    expect(() => send(s, EDITOR_C, convs[0]!, again, 902, after(USED_CONSENT_KEEP_MS - 1))).toThrow(/二重送信はしません/);
+    preview(s, EDITOR_C, convs[1]!, after(USED_CONSENT_KEEP_MS));
+    expect(s.consents).toHaveLength(119);
+    expect(s.consents.some((c) => c.consumedByIntentId !== null)).toBe(false);
+
+    // The last one of the first round still works just before its day is over, and not after.
+    send(s, EDITOR_C, convs[119]!, all[119]!, 903, after(CONSENT_TTL_MS - 1));
+    expect(() => send(s, EDITOR_C, convs[118]!, all[118]!, 904, after(CONSENT_TTL_MS))).toThrow(/有効期限が切れています/);
+    expect(s.outbox.filter((o) => o.id.startsWith('lo_')).map((o) => o.operationId)).toEqual([uuid(901), uuid(903)]);
+    preview(s, EDITOR_C, convs[2]!, after(CONSENT_TTL_MS));
+    // Left: the one just made and the later check of convs[1]. The one just used went with its day.
+    expect(s.consents).toHaveLength(2);
+  });
+
+  it('hours later, sends only what was confirmed, to whom it was confirmed for, by someone who still may', () => {
+    const late = after(20 * HOUR);
+    const cases: [string, RegExp, (s: ReturnType<typeof seed>, conv: string) => void, Record<string, unknown>?][] = [
+      ['another text in the request', /本文が変更されています/, () => undefined, { body: '確認していない本文（合成）' }],
+      ['an empty text in the request', /本文が変更されています/, () => undefined, { body: '' }],
+      // Saving the draft again voids the confirmation of the earlier text.
+      ['the draft edited since', /有効期限が切れています/, (s, conv) => void saveDraft(s, EDITOR_C, conv, { body: '直した本文（合成）', expectedVersion: 1 }, late)],
+      ['the person unfollowed since', /友だち解除/, (s, conv) => {
+        const c = s.conversations.find((x) => x.id === conv)!;
+        applyEventBatch(s, 'gone', [envelope(1500, 'unfollow', {}, { userId: (c.target as { id: string }).id, timestamp: after(HOUR) })], after(HOUR));
+      }],
+      ['the conversation pointing elsewhere', /送信先の設定が変わりました/, (s, conv) => {
+        const c = s.conversations.find((x) => x.id === conv)!;
+        c.target = { kind: 'messaging_api', type: 'user', id: mockLineId('U', 'dead') };
+      }],
+      ['the account changed', /送信先の設定が変わりました/, (s) => {
+        s.accounts.find((a) => a.id === LINE_SUPPORT)!.destination = BOT.shop;
+      }],
+      ['the right to send taken away', /権限/, (s) => {
+        s.grants.find((g) => g.userId === EDITOR_C.id && g.accountId === LINE_SUPPORT)!.reply = false;
+      }],
+    ];
+    for (const [name, message, change, request] of cases) {
+      const s = seed();
+      const conv = people(s, 1)[0]!;
+      const p = preview(s, EDITOR_C, conv, T0);
+      change(s, conv);
+      expect(() => send(s, EDITOR_C, conv, p, 910, late, request), name).toThrow(message);
+      expect(s.outbox.some((o) => o.operationId === uuid(910)), name).toBe(false);
+    }
+    // Nothing changed: it goes.
+    const s = seed();
+    const conv = people(s, 1)[0]!;
+    const p = preview(s, EDITOR_C, conv, T0);
+    expect(send(s, EDITOR_C, conv, p, 911, late).replay).toBe(false);
+  });
+
+  it('a broadcast waits as long, and goes only while everyone it was confirmed for can still be sent to', () => {
+    const late = after(20 * HOUR);
+    const ctx = { imageBaseUrl: null };
+    const start = (change: (s: ReturnType<typeof seed>, convs: string[]) => void, body = '合成の一斉連絡') => {
+      const s = seed();
+      const convs = people(s, 2);
+      const p = previewBroadcast(s, EDITOR_C, LINE_SUPPORT, { recipients: convs, body: '合成の一斉連絡' }, T0, null, ctx);
+      change(s, convs);
+      const before = s.outbox.length;
+      return { go: () => beginBroadcast(s, EDITOR_C, { consentId: p.consentId, operationId: uuid(920), body }, late, ctx), added: () => s.outbox.length - before };
     };
-    const live = (u: User) => s.consents.filter((c) => c.actorId === u.id && c.consumedByIntentId === null && Date.parse(c.expiresAt) > now).length;
+    const other = start(() => undefined, '確認していない本文（合成）');
+    expect(other.go).toThrow(/本文が変更されています/);
+    const gone = start((s, convs) => {
+      const c = s.conversations.find((x) => x.id === convs[1])!;
+      applyEventBatch(s, 'gone', [envelope(1501, 'unfollow', {}, { userId: (c.target as { id: string }).id, timestamp: after(HOUR) })], after(HOUR));
+    });
+    expect(gone.go).toThrow(/宛先の状態が変わりました/);
+    expect([other.added(), gone.added()]).toEqual([0, 0]);
+    const same = start(() => undefined);
+    expect(same.go().intentIds).toHaveLength(2);
+    expect(same.added()).toBe(2);
+  });
 
-    for (const conv of convs.slice(0, MAX_CONSENTS_PER_ACTOR)) preview(EDITOR_C, conv);
-    expect(live(EDITOR_C)).toBe(MAX_CONSENTS_PER_ACTOR);
-    const limit = new RegExp(`1 人あたり ${MAX_CONSENTS_PER_ACTOR} 件まで`);
-    expect(() => preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR]!)).toThrow(limit);
+  it('keeps as many uploads as people make; only the disk they take together is bounded, and the refusal says how full it is', () => {
+    const s = seed();
+    const pdf = { file: 'x.pdf', name: '資料.pdf', type: 'application/pdf', bytes: 1000 };
+    for (let i = 0; i < 300; i += 1) registerAttachment(s, EDITOR_C, LINE_SUPPORT, pdf, T0);
+    expect(s.attachments).toHaveLength(300);
+    s.attachments![0]!.bytes = MAX_FILE_BYTES_TOTAL;
+    expect(() => registerAttachment(s, EDITOR_C, LINE_SUPPORT, pdf, T0)).toThrow(/置き場がいっぱいです（いま 300 個・1\.0 GB、上限 5,000 個・1\.0 GB）.*7 日/);
+    expect(s.attachments).toHaveLength(300);
+    // Full by the number of files: the refusal names that limit too, not only the space (which is nearly unused).
+    s.attachments = Array.from({ length: MAX_FILES }, () => ({ ...s.attachments![1]! }));
+    expect(() => registerAttachment(s, EDITOR_C, LINE_SUPPORT, pdf, T0)).toThrow(/いま 5,000 個・4\.8 MB、上限 5,000 個・1\.0 GB/);
+  });
 
-    // Another authorized replier is unaffected, and nobody's active confirmation was evicted.
-    expect(preview(VIEWER_B, convs[0]!).consentId).toBeTruthy();
-    expect(live(EDITOR_C)).toBe(MAX_CONSENTS_PER_ACTOR);
-    expect(MAX_CONSENTS).toBe(100);
-
-    // Re-previewing the same draft replaces the actor's own consent: no extra slot, still at the limit.
-    const replaced = preview(EDITOR_C, convs[0]!);
-    expect(live(EDITOR_C)).toBe(MAX_CONSENTS_PER_ACTOR);
-    expect(() => preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR]!)).toThrow(limit);
-
-    // Consuming a consent (send) frees its slot.
-    beginSend(s, EDITOR_C, convs[0]!, { consentId: replaced.consentId, operationId: uuid(901), draftId: replaced.draftId, draftVersion: replaced.draftVersion, body: replaced.body }, at());
-    preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR]!);
-    expect(() => preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR + 1]!)).toThrow(limit);
-
-    // Discarding a draft frees its slot.
-    discardDraft(s, EDITOR_C, convs[1]!);
-    preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR + 1]!);
-    expect(() => preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR + 2]!)).toThrow(limit);
-
-    // Expiry frees every slot.
-    now += CONSENT_TTL_MS;
-    preview(EDITOR_C, convs[MAX_CONSENTS_PER_ACTOR + 2]!);
-    expect(live(EDITOR_C)).toBe(1);
+  it('a discarded draft takes its confirmation with it', () => {
+    const s = seed();
+    const conv = people(s, 1)[0]!;
+    preview(s, EDITOR_C, conv, T0);
+    discardDraft(s, EDITOR_C, conv);
+    expect(s.consents).toEqual([]);
   });
 });
 

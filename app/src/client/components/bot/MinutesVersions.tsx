@@ -81,7 +81,7 @@ export function MinutesVersions({ m }: { m: MinutesDetail }) {
         {[...m.versions].reverse().map((v) => (
           <li key={v.no}>
             <p className="row-sub">
-              <strong>第{v.no}版</strong> {v.confirmedByName}（{fmtDate(v.confirmedAt)}）{v.no === 1 ? '最初の確定' : `訂正: ${v.note}`}
+              <strong>第{v.no}版</strong> {v.confirmedByName}（{fmtDate(v.confirmedAt)}）{v.no === 1 ? '最初の確定' : v.note ? `訂正: ${v.note}` : '訂正'}
             </p>
             <VersionRow meetingId={m.id} no={v.no} current={v.no === last} />
           </li>

@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { yen, type AccountView } from '../../../../shared/books';
-import { isHeldAccount, isSuspenseAccount, LEDGER_LIMITS, reclassSide, type TxSource } from '../../../../shared/books-ledger';
+import { isHeldAccount, isSuspenseAccount, reclassSide, type TxSource } from '../../../../shared/books-ledger';
 import type { TxDetailResponse, TxRevisionView, TxView } from '../../../../shared/books-ledger-tx';
 import { api, fmtDate } from '../../../api';
 import { useLoader } from '../../../useLoader';
@@ -14,7 +14,7 @@ import { accountsLine, categoriesLine, txAmount } from './txText';
 // One transaction of the single-entry book (版 '2', 担当 P1-4): what it is, the item it paid (未収・未払) and its
 // statement line, and what was changed, by whom and why. 直す・取り消す・取り消しを戻す are for what this screen made
 // (手入力) and what the switch converted (移行); a transaction of another screen says where it is changed, with the
-// buttons shown but not pressable. 科目を直す is for any transaction but a 移動. Every change asks for its reason.
+// buttons shown but not pressable. 科目を直す is for any transaction but a 移動. Only 取り消す needs a reason; the others may leave it.
 // 複製 (2026-12-11, R5) opens a new entry with its kind, amount, accounts, 科目, 相手先, 摘要 and 部局 (today's date,
 // no receipts), for any transaction, a withdrawn one too.
 // 清算済にする (2026-12-28): a 収入・支出 whose day has not come is put on the day it was paid (OpenItemActions SettleTxForm).
@@ -32,12 +32,6 @@ const CHANGED_ON: Partial<Record<TxSource, { key: BooksSection; label: string }[
   ],
   claim: [{ key: 'claims-review', label: '立替の確認・返金を開く' }],
   cash: [{ key: 'cash', label: '現金（金庫）を開く' }],
-};
-
-const REASON_ASKED: Record<'void' | 'restore' | 'recategorize', string> = {
-  void: '取り消す理由を書いてください。',
-  restore: '取り消しを戻す理由を書いてください。',
-  recategorize: '科目を変更する理由を書いてください。',
 };
 
 export function TxPane({
@@ -85,9 +79,10 @@ export function TxPane({
   };
   const act = async (path: 'void' | 'restore' | 'recategorize', body: Record<string, unknown>, done: string) => {
     if (busy) return;
-    // The button can be pressed with the field empty: it says why nothing happened, at the field (not a disabled button).
-    if (reason.trim() === '') {
-      setError({ message: REASON_ASKED[path], field: 'reason' });
+    // Only a withdrawal asks for its reason. The button can be pressed with the field empty: it says why nothing happened,
+    // at the field (not a disabled button).
+    if (path === 'void' && reason.trim() === '') {
+      setError({ message: '取り消す理由を書いてください。', field: 'reason' });
       return;
     }
     setBusy(true);
@@ -153,8 +148,8 @@ export function TxPane({
   const reasonField = (label: string): ReactNode => (
     <>
       <label>
-        {label}（記録に残ります）
-        <input type="text" value={reason} maxLength={LEDGER_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus={asking !== 'recategorize'} data-testid="tx-reason-input" />
+        {label}（{asking === 'void' ? '' : '任意・'}記録に残ります）
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus={asking !== 'recategorize'} data-testid="tx-reason-input" />
       </label>
       {fieldError('reason')}
     </>
@@ -426,7 +421,7 @@ export function TxPane({
         </section>
       )}
       {/* Its receipts (2026-12-05), as on a journal: added and taken off here by 会計の確定 while it stands. */}
-      <Receipts title="領収書・請求書" receipts={data.receipts} uploadUrl={`/api/books/ledger/tx/${encodeURIComponent(t.id)}/receipts`} canChange={canEdit && !t.voided} onChanged={() => { loader.retry(); onChanged(''); }} />
+      <Receipts title="領収書・請求書" receipts={data.receipts} uploadUrl={`/api/books/ledger/tx/${encodeURIComponent(t.id)}/receipts`} canChange={canEdit && !t.voided} onChanged={onChanged} />
       <Revisions items={data.revisions} />
     </div>
   );

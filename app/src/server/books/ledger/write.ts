@@ -1,8 +1,9 @@
-import { BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine } from '../../../shared/books.js';
+import { BOOKS_LIMITS, BooksValidationError, isCalendarDate, oneLine, overAtOnce } from '../../../shared/books.js';
 import {
   isSuspenseAccount,
   ITEM_ID,
   LEDGER_LIMITS,
+  optionalReason,
   reclassSide,
   TX_ID,
   validateItemInput,
@@ -196,7 +197,7 @@ export function createTx(ledger: LedgerStore, input: TxInput, opts: OwnedOptions
 export function updateTx(ledger: LedgerStore, id: string, expectedVersion: number, input: TxInput, reason: string, opts: OwnedOptions): Tx {
   return ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     const before = checkVersion(ledger.tx(id), expectedVersion);
     if (before.voided) refuse('voided');
     if (!mayChange(opts.by, before.source)) refuse('not_owner');
@@ -248,7 +249,7 @@ export function updateTx(ledger: LedgerStore, id: string, expectedVersion: numbe
 export function recategorizeTx(ledger: LedgerStore, id: string, expectedVersion: number, change: { categoryId?: string | null; toCategoryId?: string | null }, reason: string, opts: WriteOptions): Tx {
   return ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     const before = checkVersion(ledger.tx(id), expectedVersion);
     if (before.voided) refuse('voided');
     if (before.kind === 'move') refuse('category_kind');
@@ -293,7 +294,7 @@ export function voidTx(ledger: LedgerStore, id: string, expectedVersion: number,
 export function restoreTx(ledger: LedgerStore, id: string, expectedVersion: number, reason: string, opts: OwnedOptions): Tx {
   return ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     const before = checkVersion(ledger.tx(id), expectedVersion);
     if (!before.voided) refuse('not_voided');
     if (!mayChange(opts.by, before.source)) refuse('not_owner');
@@ -378,7 +379,7 @@ function dropItem(ledger: LedgerStore, before: Item, why: string, opts: WriteOpt
 export function updateItem(ledger: LedgerStore, id: string, expectedVersion: number, input: ItemInput, reason: string, opts: WriteOptions): Item {
   return ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     const before = checkVersion(ledger.item(id), expectedVersion);
     if (before.voided) refuse('voided');
     const after = changeItem(ledger, before, input, why, 'updated', opts);
@@ -454,7 +455,7 @@ export function settleItems(ledger: LedgerStore, entries: SettleEntry[], payment
       }
     }
     if (!Array.isArray(entries) || entries.length === 0) return invalid('entries', '返金・入金する項目を選んでください。');
-    if (entries.length > LEDGER_LIMITS.settleMax) refuse('too_many');
+    if (entries.length > LEDGER_LIMITS.settleMax) return invalid('entries', overAtOnce('返金・入金できる', LEDGER_LIMITS.settleMax, entries.length));
     if (typeof payment.date !== 'string' || !isCalendarDate(payment.date)) return invalid('date', '日付は 2026-11-30 の形（年-月-日）で入力してください。');
     moneyAccount(ledger, payment.accountId, opts.migrating === true);
     const memo = oneLine(payment.memo, BOOKS_LIMITS.memo, '摘要', 'memo');
@@ -603,7 +604,7 @@ function linkIn(ledger: LedgerStore, line: LineRef, txIds: string[], note: strin
   const sameKey = ledger.liveLinksOfKey(line.key);
   if (sameKey.length > 0) refuse(sameKey.some((r) => r.lineKind === line.kind && r.lineId === line.id) ? 'line_linked' : 'line_duplicate');
   if (ledger.liveLinksOfLine(line.kind, line.id).length > 0) refuse('line_linked');
-  if (txIds.length > LEDGER_LIMITS.settleMax) refuse('too_many');
+  if (txIds.length > LEDGER_LIMITS.settleMax) return invalid('txIds', overAtOnce('明細の行に結び付けられる', LEDGER_LIMITS.settleMax, txIds.length));
   let total = 0;
   let toward = 0;
   for (const id of txIds) {
@@ -647,11 +648,11 @@ export function linkLine(ledger: LedgerStore, line: LineRef, txIds: string[], no
   });
 }
 
-/** Unties a statement line (with the reason): its transactions can then be changed, and the line tied again. */
+/** Unties a statement line (with the reason, if any): its transactions can then be changed, and the line tied again. */
 export function unlinkLine(ledger: LedgerStore, lineKey: string, reason: string, opts: WriteOptions): void {
   ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     const rows = ledger.liveLinksOfKey(lineKey);
     if (rows.length === 0) refuse('not_linked');
     ledger.db.prepare('UPDATE ledger_line_links SET unlinked_at=?, unlinked_by=?, unlink_reason=? WHERE line_key=? AND unlinked_at IS NULL').run(opts.now, opts.actor, why, lineKey);
@@ -664,7 +665,7 @@ export function unlinkLine(ledger: LedgerStore, lineKey: string, reason: string,
 
 /**
  * Sets a money account's balance at the start of a day (期首・起点); its transactions start on that day.
- * `expectedVersion` 0: there is none yet. A change needs a reason.
+ * `expectedVersion` 0: there is none yet.
  */
 export function setOpening(ledger: LedgerStore, accountId: string, onDate: string, amountYen: number, expectedVersion: number, reason: string, opts: WriteOptions): OpeningRow {
   return ledger.run(() => {
@@ -674,7 +675,7 @@ export function setOpening(ledger: LedgerStore, accountId: string, onDate: strin
     if (!Number.isSafeInteger(amountYen) || Math.abs(amountYen) > BOOKS_LIMITS.amountMax) invalid('amountYen', '期首の残高は円の整数で入力してください。');
     const before = ledger.opening(accountId);
     if ((before?.version ?? 0) !== expectedVersion) refuse('conflict');
-    const why = before ? validateReason(reason) : oneLine(reason, LEDGER_LIMITS.reason, '理由', 'reason');
+    const why = optionalReason(reason);
     const earlier = Number(
       (ledger.db.prepare('SELECT count(*) AS n FROM ledger_tx WHERE voided=0 AND date<? AND (account_id=? OR to_account_id=?)').get(onDate, accountId, accountId) as { n: number }).n,
     );
@@ -694,7 +695,7 @@ export function setOpening(ledger: LedgerStore, accountId: string, onDate: strin
 export function setClosedThrough(ledger: LedgerStore, through: string | null, reason: string, opts: WriteOptions): void {
   ledger.run(() => {
     ledger.assertWritable();
-    const why = validateReason(reason);
+    const why = optionalReason(reason);
     if (through !== null && (typeof through !== 'string' || !isCalendarDate(through))) invalid('closedThrough', '締めの日は 2026-12-31 の形（年-月-日）で入力してください。');
     const before = ledger.closedThrough();
     ledger.books.setSetting('ledger.closedThrough', through);

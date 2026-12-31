@@ -52,6 +52,8 @@ export interface SettleSources {
   depositsLoose: Map<string, DepositRow[]>;
   /** Approved claims waiting to be paid back, approved first first. */
   claims: ClaimRow[];
+  /** The day in Japan each of them was approved (read once: every line of money out asks it). */
+  approvedOn: Map<string, string>;
   /** The claimants paid back in cash (their claims are not in a bank's 総合振込). */
   cashClaimants: Set<string>;
   /** 未収・未払 of 移行・弥生 still open (K1), the oldest first; none before the switch. */
@@ -112,6 +114,7 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
     .allClaims()
     .filter((c) => c.state === 'approved')
     .sort((a, b) => (a.approved_at ?? '').localeCompare(b.approved_at ?? '') || a.id.localeCompare(b.id));
+  const approvedOn = new Map(claims.flatMap((c) => (c.approved_at === null ? [] : [[c.id, tokyoDate(c.approved_at)] as const])));
   const refunds = refundAccountsStore(ctx.store);
   const cashClaimants = new Set(claims.map((c) => c.claimant_id).filter((id) => refunds.row(id)?.method === 'cash'));
   const items =
@@ -125,7 +128,7 @@ export function settleSources(ctx: BooksRouteContext, userId: string): SettleSou
     return a ? accountTitle(a) : '';
   };
   const depositMoneyAccountId = ctx.store.setting<string | null>('depositMoneyAccountId', null);
-  return { userId, invoices, depositsByKey, depositsLoose, claims, cashClaimants, items, unmatchedApart, depositMoneyAccountId, titleOf };
+  return { userId, invoices, depositsByKey, depositsLoose, claims, approvedOn, cashClaimants, items, unmatchedApart, depositMoneyAccountId, titleOf };
 }
 
 const apartDays = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
@@ -242,7 +245,8 @@ const claimView = (s: SettleSources, c: ClaimRow): StatementCandidateClaim => ({
 export function claimCandidates(s: SettleSources, line: StatementLineRow): StatementCandidate[] {
   if (line.direction !== 'out' || s.claims.length === 0) return [];
   // A refund comes after the approval: claims approved by the line's day (in Japan) only (AI の案).
-  const claims = s.claims.filter((c) => c.approved_at !== null && tokyoDate(c.approved_at) <= line.date);
+  const day = (c: ClaimRow) => s.approvedOn.get(c.id) ?? '';
+  const claims = s.claims.filter((c) => day(c) !== '' && day(c) <= line.date);
   const out: StatementCandidate[] = [];
   const offer = (rows: ClaimRow[], reasons: string[], onePress: boolean) => {
     const claims = rows.map((c) => claimView(s, c));
@@ -252,15 +256,23 @@ export function claimCandidates(s: SettleSources, line: StatementLineRow): State
   const same = claims.filter((x) => x.amount_yen === line.amountYen);
   for (const c of same.slice(0, LIMITS.claims)) offer([c], same.length === 1 ? ['承認済みの立替（返金待ち）と同じ金額'] : ['承認済みの立替（返金待ち）と同じ金額', '同じ金額の立替がほかにもあります'], same.length === 1);
   // A 総合振込's natural sets: every claim waiting (but the ones paid back in cash), by the day approved, by claimant.
-  const bank = claims.filter((c) => !s.cashClaimants.has(c.claimant_id)).slice(0, LIMITS.claimsForSum);
+  const bank = claims.filter((c) => !s.cashClaimants.has(c.claimant_id));
   const sets = new Map<string, { rows: ClaimRow[]; why: string }>();
   const add = (rows: ClaimRow[], why: string) => {
     const key = rows.map((c) => c.id).join(',');
     if (rows.length >= 2 && !sets.has(key) && rows.reduce((n, c) => n + c.amount_yen, 0) === line.amountYen) sets.set(key, { rows, why });
   };
   add(bank, '返金待ちの立替（振込）全部');
-  const groups = (by: (c: ClaimRow) => string) => [...bank.reduce((m, c) => m.set(by(c), [...(m.get(by(c)) ?? []), c]), new Map<string, ClaimRow[]>()).values()];
-  for (const rows of groups((c) => tokyoDate(c.approved_at!))) add(rows, `${tokyoDate(rows[0]!.approved_at!)} に承認した立替`);
+  const groups = (by: (c: ClaimRow) => string) => {
+    const m = new Map<string, ClaimRow[]>();
+    for (const c of bank) {
+      const g = m.get(by(c));
+      if (g) g.push(c);
+      else m.set(by(c), [c]);
+    }
+    return [...m.values()];
+  };
+  for (const rows of groups(day)) add(rows, `${day(rows[0]!)} に承認した立替`);
   for (const rows of groups((c) => c.claimant_id)) add(rows, `${rows[0]!.claimant_name} の立替`);
   for (const { rows, why } of [...sets.values()].slice(0, Math.max(0, LIMITS.claims - out.length))) {
     offer(rows, [`${why} ${rows.length} 件の合計が同じ金額（総合振込など）。開いて立替を確かめてください`], false);

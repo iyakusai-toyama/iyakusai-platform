@@ -13,8 +13,8 @@ export const DEPARTMENT_ROLE_LIMITS = {
   roles: 250,
   /** Names shown for each role, to tell the roles apart (the app does not know their names). */
   examples: 5,
-  /** Saves kept in the record. */
-  history: 30,
+  /** Saves kept in the record (2026-12-31; 30 before): years of them. */
+  history: 1000,
 } as const;
 
 export const DISCORD_ROLE_ID = /^[1-9]\d{16,19}$/;

@@ -323,6 +323,34 @@ describe('証憑: attaching to the books (版 1: journals)', () => {
     expect(c.candidates[0]).toMatchObject({ receipts: BOOKS_LIMITS.receipts, full: true });
   });
 
+  it('says how many entries there are to choose from, and gives as many as asked for (2026-12-31)', async () => {
+    on();
+    const tape = await byMemo('養生テープ');
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const id = (name: string) => books.accountNamed(name)!.id;
+    const tx = (amountYen: number, memo: string) =>
+      createTx(
+        LedgerStore.of(books),
+        { kind: 'expense', date: '2026-08-03', accrualDate: '2026-08-03', amountYen, accountId: id('現金'), toAccountId: null, categoryId: id('消耗品費'), toCategoryId: null, counterparty: '', memo, department: '', source: 'manual', sourceRef: null },
+        { by: 'manual', actor: EDITOR_C, now: T0 },
+      );
+    for (let i = 0; i < 25; i += 1) tx(3_300, `合成の同じ金額 ${i}`);
+    for (let i = 0; i < 5; i += 1) tx(100 + i, `合成の別の金額 ${i}`);
+    const ask = async (q: string) => (await call(EDITOR_C, 'GET', `/api/books/filebox/${tape.id}/candidates?${q}`)).json as FileboxCandidates;
+    const first = await ask('');
+    expect(first.basis).toBe('amount');
+    expect(first.total).toBeGreaterThanOrEqual(25);
+    expect(first.candidates).toHaveLength(20);
+    const more = await ask('limit=120');
+    expect(more.candidates).toHaveLength(more.total);
+    expect(more.candidates.slice(0, 20).map((c) => c.id)).toEqual(first.candidates.map((c) => c.id));
+    // Every one of the same amount at once, for the screen's word of 「同じ金額の取引」; a search has its own total.
+    expect((await ask('same=1')).candidates).toHaveLength(first.total);
+    const searched = await ask(`q=${encodeURIComponent('合成の別の金額')}&limit=3`);
+    expect(searched).toMatchObject({ basis: 'query', total: 5 });
+    expect(searched.candidates).toHaveLength(3);
+  });
+
   it('shows a receipt an earlier version marked removed on the books as 対象外, and puts it back', async () => {
     on();
     const tape = await byMemo('養生テープ');
@@ -390,6 +418,17 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
     expect((await list('open', EDITOR_C)).items).toHaveLength(0);
   });
 
+  it('attaches a long stack of receipts to one transaction (more than the 20 of before 2026-12-31)', async () => {
+    on();
+    setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
+    const files = fileboxStore(books);
+    const stack = Array.from({ length: 45 }, (_, i) => files.add({ name: `合成のレシート${i}.png`, type: 'image/png', data: demoReceiptPng(i) }, null, EDITOR_C, T0));
+    const tx = txFor(12_345);
+    const done = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: stack.map((f) => ({ id: f.id, expectedVersion: f.version })), target: { kind: 'tx', id: tx.id } });
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect(books.receipts('tx', tx.id)).toHaveLength(45);
+  });
+
   it('attaches none when one file cannot go on, and says which', async () => {
     on();
     setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
@@ -438,7 +477,7 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
     expect((await call(VIEWER_B, 'GET', `/api/books/filebox/bundle-candidates?ids=${ids}`)).status).toBe(403);
   });
 
-  it('is for 会計の確定 only, and refuses the same file twice or too many', async () => {
+  it('is for 会計の確定 only, and refuses the same file twice', async () => {
     on();
     setBookVersion(books, '2', '試験', { actor: EDITOR_C, now: T0 });
     const open = (await list('open', EDITOR_C)).items;
@@ -448,9 +487,6 @@ describe('証憑: まとめて記帳 (several files on one entry, 2026-12-19)', 
     const twice = await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: [...refs(open), refs(open)[0]!], target });
     expect(twice.status).toBeGreaterThanOrEqual(400);
     expect(twice.status).toBeLessThan(500);
-    const many = Array.from({ length: BOOKS_LIMITS.receipts + 1 }, (_, i) => ({ id: `fb_${(0xabc0000000000000n + BigInt(i)).toString(16)}`, expectedVersion: 1 }));
-    expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: many, target })).status).toBe(400);
-expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: many.slice(0, BOOKS_LIMITS.receipts), target })).status).toBe(404);
     expect((await call(EDITOR_C, 'POST', '/api/books/filebox/attach-many', { items: [], target })).status).toBeGreaterThanOrEqual(400);
     expect(books.receipts('tx', tx.id)).toHaveLength(0);
   });

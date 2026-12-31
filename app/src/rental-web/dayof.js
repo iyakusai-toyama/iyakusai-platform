@@ -34,11 +34,14 @@
   const dateFmt = (() => {
     try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }); } catch { return null; }
   })();
-  // The time, with the date in front for a notice of an earlier day (an open notice stays for the rest of the period).
+  // The time, with the date in front for a notice of an earlier day (an open notice stays for the rest of the period), and
+  // the year too for one of another year.
   const stamp = (iso, today) => {
     try {
       const day = dateFmt ? dateFmt.format(new Date(iso)) : today;
-      return day === today ? time(iso) : `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${time(iso)}`;
+      if (day === today) return time(iso);
+      const year = day.slice(0, 4) === today.slice(0, 4) ? '' : `${day.slice(0, 4)}/`;
+      return `${year}${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${time(iso)}`;
     } catch { return time(iso); }
   };
 
@@ -49,14 +52,33 @@
     return node;
   }
 
+  // A long text is folded (the same lengths as isLongDayOfText in shared/dayof.ts); what was opened stays open when the
+  // list is built again.
+  const unfolded = new Set();
+  function bodyOf(post) {
+    const body = el('p', 'dayof-n-body', post.body);
+    if ([...post.body].length <= 300 && post.body.split('\n').length <= 8) return [body];
+    const toggle = el('button', 'dayof-n-toggle');
+    toggle.type = 'button';
+    const show = () => {
+      const whole = unfolded.has(post.id);
+      body.classList.toggle('dayof-n-fold', !whole);
+      toggle.textContent = whole ? 'たたむ' : 'すべて表示';
+      toggle.setAttribute('aria-expanded', String(whole));
+    };
+    toggle.onclick = () => { if (!unfolded.delete(post.id)) unfolded.add(post.id); show(); };
+    show();
+    return [body, toggle];
+  }
+
   function item(post, fresh, today) {
     const li = el('li', `dayof-n-item dayof-n-${post.priority}${fresh ? ' dayof-n-fresh' : ''}`);
     const head = el('p', 'dayof-n-line');
     if (post.priority !== 'normal') head.append(el('span', `dayof-n-tag dayof-n-tag-${post.priority}`, LABELS[post.priority] || ''));
     if (fresh) head.append(el('span', 'dayof-n-tag dayof-n-tag-new', '新着'));
     // 直しあり: the same words as the home screen.
-    head.append(el('span', 'small', `${stamp(post.createdAt, today)}・${post.authorName}${post.edited ? '・編集あり' : ''}`));
-    li.append(head, el('p', 'dayof-n-body', post.body));
+    head.append(el('span', 'small', `${stamp(post.createdAt, today)}・${post.authorName}${post.edited ? (post.editedByName ? `・${post.editedByName}が編集` : '・編集あり') : ''}`));
+    li.append(head, ...bodyOf(post));
     const where = [post.place, ...(post.departments || [])].filter(Boolean).join('・');
     if (where) li.append(el('p', 'small dayof-n-where', `関係：${where}`));
     return li;

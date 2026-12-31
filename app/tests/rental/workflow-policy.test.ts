@@ -12,12 +12,12 @@ function item(scope: string, extra: Record<string, unknown> = {}) {
   return metadata({item_code:value.code,item_version:1,borrower:group.name});
 }
 describe('per-item photo and note requirements, with saved checks', () => {
-  it('requires an external photo for loans, returns and checks even with a forged skip flag', () => {
+  it('requires an external photo for the loan even with a forged skip flag, and not for a check or a return', () => {
     const loan = item('学外');
     expect(statusOf(() => ctx.store.submit({...loan,photo_skip:true}, [], ACTOR))).toBe(400);
     ctx.store.submit(loan, [RED], ACTOR);
-    for (const action of ['return','check']) expect(statusOf(() => ctx.store.submit(metadata({item_code:'IY-100001',item_version:2,action,borrower:''}), [], ACTOR))).toBe(400);
-    ctx.store.submit(metadata({item_code:'IY-100001',item_version:2,action:'return',borrower:''}), [RED], ACTOR);
+    ctx.store.submit(metadata({item_code:'IY-100001',item_version:2,action:'check',borrower:''}), [], ACTOR);
+    ctx.store.submit(metadata({item_code:'IY-100001',item_version:3,action:'return',borrower:''}), [], ACTOR);
     expect(ctx.store.item('IY-100001').status).toBe('ready');
   });
   it.each(['学内','委員会'])('accepts zero photos on all three operations for %s', (scope) => {
@@ -51,6 +51,12 @@ describe('per-item photo and note requirements, with saved checks', () => {
     const op = ctx.store.operationLog().find(o=>o.id===check.operation_id)!;
     expect(recordBytes({...op,action:'check',server_at:receipt.server_at,item_code:'IY-100001'}, []).toString()).toContain('随時チェック');
     expect(JSON.stringify(ledgerPayload(ctx.store,new Date()))).toContain('随時チェック');
+  });
+  it('lists every item left 要確認 for the home screen', () => {
+    const codes = Array.from({length:25},(_,i)=>`IY-2${String(i).padStart(5,'0')}`);
+    ctx.store.addItems(codes.map((code) => [code,'試験物品'] as [string, string]));
+    ctx.store.run("UPDATE items SET status='review' WHERE code LIKE 'IY-2%'");
+    expect(ctx.store.summary().review.map((r) => r.code)).toEqual(codes);
   });
   it('rejects conflicting requirements and persists the derived rule after reopening', () => {
     expect(() => item('学外',{photo_required:false})).toThrow();

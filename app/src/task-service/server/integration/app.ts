@@ -46,7 +46,8 @@ export async function buildIntegrationApp(options: IntegrationAppOptions): Promi
   const nonces = new NonceCache();
   const callers = new WeakMap<FastifyRequest, Caller>();
   const bridge = options.discord ? new DiscordBridge(service, options.discord) : null;
-  const app = Fastify({ logger: false, bodyLimit: 64 * 1024 });
+  // 説明と要件の 4 項目を上限の長さまで書いても入る大きさ（Bot ホストのタスク API と同じ）。
+  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
 
   // 署名は送られた本文そのものに対して確認するため、JSON は文字列のまま受け取ってから解析する。
   app.removeContentTypeParser(['application/json', 'text/plain']);

@@ -86,7 +86,7 @@ async function start(opts: { bank?: boolean; version?: '1' | '2'; on?: boolean; 
   const demo = openDemoBooks(path.join(dir, 'demo'), seed.users, T0, opts.version === '1' ? {} : { bookVersion: '2' })!;
   const books = demo.ledger;
   const statements = new StatementsStore(books);
-  for (const i of statements.imports(50)) statements.removeImport(i.id, 'test', T0);
+  for (const i of statements.imports()) statements.removeImport(i.id, 'test', T0);
   const account = (name: string) => books.accounts().find((a) => a.name === name && a.sub === '')!.id;
   const number = (accountId: string, value: string) => books.tx(() => setAccountNumber(books, accountId, value, EDITOR, T0));
   const bankAccount = account('普通預金');
@@ -189,7 +189,7 @@ describe('口座: the statement read from the bank', () => {
       ['2026-06-01', 'in', 'フリコミ ゴウセイシヨウジ', 30_000, 830_000],
       ['2026-06-02', 'out', 'フリコミテスウリヨウ', 440, 829_560],
     ]);
-    expect(statements.imports(1)[0]).toMatchObject({ id: done.importId, label: '銀行 API 2026-06-01〜2026-06-05', added: 2 });
+    expect(statements.imports()[0]).toMatchObject({ id: done.importId, label: '銀行 API 2026-06-01〜2026-06-05', added: 2 });
     expect(books.history('stmt_import', done.importId)[0]).toMatchObject({ action: 'statement_imported', detail: { inCount: 1, outCount: 1 } });
 
     // A line arrives between the preview and 取り込む: stopped, then read again with only the new line in it.

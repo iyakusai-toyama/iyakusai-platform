@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { yen } from '../../../../shared/books';
-import { CASH_LIMITS, CASH_STATE_LABELS, type CashEntryState, type CashPerson } from '../../../../shared/books-cash';
+import { CASH_STATE_LABELS, type CashCountView, type CashEntryState, type CashPerson } from '../../../../shared/books-cash';
+import { api } from '../../../api';
 import { failureOf, type Failure } from '../common';
 
 // Small parts of the 現金 section (担当 B): the state of a movement in words and colour (§4 of the screen rules: the
-// colour never stands alone), the person who watched, a short form that asks a reason before an action.
+// colour never stands alone), the person who watched, a short form that asks a reason before an action, and the reason
+// of a count's difference written later.
 
 const TONE: Record<CashEntryState, string> = { pending: 'partial', confirmed: 'paid', recorded: 'paid', returned: 'short', voided: '' };
 
@@ -22,12 +24,12 @@ export function signedCash(direction: 1 | -1 | 0, amountYen: number): string {
   return direction > 0 ? `＋${yen(amountYen)}` : `−${yen(amountYen)}`;
 }
 
-/** A field's name with 必須 or 任意 on the same line (a label of .pay-form is a grid: one line a child). */
-export function FieldName({ name, required, note = '任意' }: { name: string; required: boolean; note?: string }) {
+/** A field's name with 任意 on the same line (a label of .pay-form is a grid: one line a child). */
+export function FieldName({ name }: { name: string }) {
   return (
     <span className="cash-field-name">
       {name}
-      {required ? <span className="cash-required">（必須）</span> : <span className="cash-optional">{`（${note}）`}</span>}
+      <span className="cash-optional">（任意）</span>
     </span>
   );
 }
@@ -37,7 +39,6 @@ export function WitnessSelect({
   meId,
   value,
   onChange,
-  required,
   invalid,
   label = '立ち会った人',
   testId,
@@ -46,7 +47,6 @@ export function WitnessSelect({
   meId: string;
   value: string;
   onChange: (id: string) => void;
-  required: boolean;
   invalid: boolean;
   label?: string;
   testId: string;
@@ -54,9 +54,9 @@ export function WitnessSelect({
   const others = people.filter((p) => p.id !== meId);
   return (
     <label>
-      <FieldName name={label} required={required} />
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={invalid} aria-required={required} data-testid={testId}>
-        <option value="">{required ? '選んでください' : 'いない・あとで入力'}</option>
+      <FieldName name={label} />
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={invalid} data-testid={testId}>
+        <option value="">選ばない</option>
         {others.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -64,6 +64,68 @@ export function WitnessSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+/** The reason of a count's difference, written or changed after the count (実査の一覧). */
+export function CountReason({ count, onChanged }: { count: Pick<CashCountView, 'id' | 'reason'>; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState(count.reason);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Failure | null>(null);
+  if (!open) {
+    return (
+      <div className="cash-row-actions">
+        <button
+          type="button"
+          className="link-button pay-link"
+          onClick={() => {
+            setReason(count.reason);
+            setError(null);
+            setOpen(true);
+          }}
+          data-testid="cash-count-reason-open"
+        >
+          {count.reason ? '差の理由を編集' : '差の理由を入力'}
+        </button>
+      </div>
+    );
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', `/api/books/ledger/cash/counts/${count.id}/reason`, { expected: count.reason, reason });
+      setOpen(false);
+      onChanged();
+    } catch (err) {
+      setError(failureOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="cash-reason" onSubmit={(e) => void submit(e)} noValidate data-testid="cash-count-reason-form">
+      <label>
+        差の理由
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus data-testid="cash-count-reason-text" />
+      </label>
+      {error && (
+        <p className="field-error" role="alert">
+          {error.message}
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" disabled={busy} data-testid="cash-count-reason-save">
+          {busy ? '保存中…' : '保存'}
+        </button>
+        <button type="button" className="secondary" onClick={() => setOpen(false)} disabled={busy}>
+          キャンセル
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -108,7 +170,7 @@ export function ReasonAction({
     <form className="cash-reason" onSubmit={(e) => void submit(e)} noValidate data-testid={`${testId}-form`}>
       <label>
         理由
-        <input type="text" value={reason} maxLength={CASH_LIMITS.reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus data-testid={`${testId}-reason`} />
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={error?.field === 'reason'} autoFocus data-testid={`${testId}-reason`} />
         <span className="hint">{placeholderHint}</span>
       </label>
       {error && (

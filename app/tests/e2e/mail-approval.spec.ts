@@ -169,10 +169,11 @@ test('a member whose mail needs an approval asks for it from the compose form an
   const ask = compose.getByRole('button', { name: '承認を依頼する' });
   await expect(compose.getByRole('heading', { name: '依頼内容の確認' })).toBeVisible();
   await expect(compose.getByTestId('preview-note')).toHaveText('校閲者への申し送り：宛名の書き方を見てください。');
-  await expect(ask).toBeDisabled();
+  // Nothing to look at again: what will happen is said, and no tick is asked for.
+  await expect(compose.getByText('この宛先と内容で、承認を依頼します（校閲者が承認すると送信されます）')).toBeVisible();
+  await expect(compose.getByTestId('compose-confirm')).toHaveCount(0);
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-approval-ask-mobile.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、承認を依頼します（校閲者が承認すると送信されます）').check();
   await ask.click();
 
   // Nothing was sent: the window closes, says so, and opens the request, waiting, with what the author may do.
@@ -201,7 +202,7 @@ test('a member whose mail needs an approval asks for it from the compose form an
   expect(requests[0]!.state).toBe('withdrawn');
 });
 
-test('a reviewer opens the waiting mail from the side bar, changes it, and approves it after the confirmation tick', async ({ page }) => {
+test('a reviewer opens the waiting mail from the side bar, changes it, and approves it; another goes back with a reason', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { requests } = await mailbox(page, { reviewer: true, approvalFrom: false, requests: [request('ar_00000000000000a1', { note: '初めて書きました。' }), request('ar_00000000000000a2', { subject: '見積もりの件', message: { ...request('x').message, subject: '見積もりの件' } })] });
   await page.goto('/#/all');
@@ -217,7 +218,7 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await expect(detail.getByText('書いた人：合成 花子')).toBeVisible();
   await expect(detail.getByText('初めて書きました。')).toBeVisible();
   const approve = detail.getByRole('button', { name: '承認して送信' });
-  await expect(approve).toBeDisabled();
+  await expect(approve).toBeEnabled();
   await page.screenshot({ path: '.tmp/mail-approval-review-desktop.png', fullPage: true });
 
   // A change by the reviewer is saved first, and shown as changed.
@@ -228,7 +229,6 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await expect(detail.getByTestId('approval-changed')).toContainText('校閲者が修正した項目：件名');
   await expect(detail.getByRole('heading', { name: '【医薬祭】協賛のお願い' })).toBeVisible();
 
-  await detail.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await approve.click();
   await expect(detail.getByTestId('approval-message')).toHaveText('承認して送信しました。');
   await expect(detail.getByText('送信済みです（承認：合成 委員長')).toBeVisible();
@@ -240,8 +240,9 @@ test('a reviewer opens the waiting mail from the side bar, changes it, and appro
   await list.getByTestId('approval-review').getByTestId('approval-row').click();
   await detail.getByRole('button', { name: '差し戻す…' }).click();
   const send = detail.getByRole('button', { name: '差し戻す', exact: true });
-  await expect(send).toBeDisabled();
-  await detail.getByLabel('差し戻す理由（書いた人に見えます）').fill('金額の根拠を一文足してください。');
+  // The reason may be left out.
+  await expect(send).toBeEnabled();
+  await detail.getByLabel('差し戻す理由（任意・書いた人に見えます）').fill('金額の根拠を一文足してください。');
   await send.click();
   await expect(detail.getByTestId('approval-message')).toContainText('差し戻しました。');
   expect(requests[1]).toMatchObject({ state: 'returned', returnComment: '金額の根拠を一文足してください。' });
@@ -262,12 +263,12 @@ test('the author changes a returned mail in the compose form, keeps its file, an
 
   const compose = page.getByRole('region', { name: '差し戻されたメールを修正' });
   await expect(compose.getByTestId('compose-return-comment')).toContainText('宛名の敬称を「様」にしてください。');
-  await expect(compose.getByLabel('差出人')).toBeDisabled();
+  // The mailbox can be another one: the reviewers of that one decide then.
+  await expect(compose.getByLabel('差出人')).toBeEnabled();
   await expect(compose.getByLabel('件名')).toHaveValue('協賛のお願い');
   await expect(compose.getByText('申込書.pdf')).toBeVisible();
   await compose.getByLabel('本文').fill('取引先 様\n\nお世話になっております。\n\n合成 医学薬学祭実行委員会\n合成 太郎');
   await compose.getByRole('button', { name: '依頼内容を確認' }).click();
-  await compose.getByLabel(/承認を依頼します/).check();
   await compose.getByRole('button', { name: '承認を依頼する' }).click();
 
   await expect(page.getByTestId('approval-detail').getByText('校閲者の承認を待っています。')).toBeVisible();
@@ -326,7 +327,9 @@ test.describe('a time to send at', () => {
 
   test('a reviewer approves for the author’s time with words to the author, offers the last time again, and changes and cancels a scheduled mail', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 });
-    const wish = { ...request('x').message, sendAt: NEW_YEAR };
+    // A file is spoken of and none is attached: the checks point it out, so a tick is asked for.
+    const plain = request('x').message;
+    const wish = { ...plain, body: plain.body.replace('お世話になっております。', 'お世話になっております。申込書を添付します。'), sendAt: NEW_YEAR };
     const { requests, approvals } = await mailbox(page, { reviewer: true, approvalFrom: false, requests: [request('ar_00000000000000c1', { message: wish, sendAt: NEW_YEAR }), request('ar_00000000000000c2', { subject: '二通目' }), request('ar_00000000000000c3', { subject: '三通目', message: { ...wish, sendAt: '2020-01-01T00:00:00.000Z' }, sendAt: '2020-01-01T00:00:00.000Z' })] });
     await page.goto('/#/all?approval=ar_00000000000000c1');
     const list = page.getByTestId('approval-list');

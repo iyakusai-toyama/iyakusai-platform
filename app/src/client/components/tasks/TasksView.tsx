@@ -3,6 +3,7 @@ import {
   DEPARTMENT_WORKSPACE_PREFIX,
   departmentKey,
   isAssignedTo,
+  isUnassigned,
   REQUIREMENT_FIELDS,
   REQUIREMENT_LABELS,
   TASK_LIMITS,
@@ -23,7 +24,8 @@ import { useLoader } from '../../useLoader';
 import { HeldLine, HeldList } from '../HeldForms';
 import { LoadStatus } from '../LoadStatus';
 import { MailIcon } from '../MailIcons';
-import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentsOf, failureText, HelperPicker, newOperationId, sinceText, StatusChip, tasksToday, useMembers, without } from './common';
+import { OverLimit } from '../OverLimit';
+import { AssigneeSelect, assigneeText, deadlineInfo, DepartmentPicker, departmentsOf, failureText, HelperPicker, newOperationId, sinceText, StatusChip, tasksToday, taskTextTooLong, useMembers, without } from './common';
 import { coveredKeys, coversTask, DepartmentFilter, parseSelection, selectionLabel, selectionParam, storedSelection, storeSelection, topLevelKeys } from './DepartmentFilter';
 import { TaskBowtie } from './TaskBowtie';
 import { PeopleView } from './PeopleView';
@@ -84,7 +86,7 @@ function matchesDeadline(t: TaskView, f: DeadlineFilter, today: string): boolean
  */
 function matchesAssignee(t: TaskView, f: AssigneeFilter, me: string | null): boolean {
   if (f === '') return true;
-  if (f === 'none') return t.assigneeId === null;
+  if (f === 'none') return isUnassigned(t);
   if (f === 'me') return me !== null && isAssignedTo(t, me);
   if (f === ME_ACCOUNTABLE || f === ME_CONSULTED_INFORMED) return involves(t, f, me);
   return isAssignedTo(t, f);
@@ -484,7 +486,7 @@ export function TasksView({
   const createTags = parentOfNew?.tags?.length
     ? parentOfNew.tags
     : multi
-      ? selection.length === 1 || (!everything && selection.length <= TASK_LIMITS.tagsMax) ? selection : []
+      ? selection.length === 1 || !everything ? selection : []
       : ownKey && departments.some((d) => d.key === ownKey) ? [ownKey] : [];
   const startCreate = (parentId: string | null) => {
     setCreateParent(parentId);
@@ -768,7 +770,7 @@ export function TasksView({
             {userId && (
               <FilterChip label="自分の担当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && userId !== null && isAssignedTo(t, userId)).length : null} pressed={assignee === 'me'} onToggle={chooseMine} />
             )}
-            <FilterChip label="未割当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && t.assigneeId === null).length : null} pressed={assignee === 'none'} onToggle={(on) => setAssignee(on ? 'none' : '')} />
+            <FilterChip label="未割当" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && isUnassigned(t)).length : null} pressed={assignee === 'none'} onToggle={(on) => setAssignee(on ? 'none' : '')} />
             {userId && raciShown && (
               <>
                 <FilterChip label="自分が承認" count={loaded ? forChips.filter((t) => matchesDeadline(t, deadline, today) && involves(t, ME_ACCOUNTABLE, userId)).length : null} pressed={assignee === ME_ACCOUNTABLE} onToggle={(on) => setAssignee(on ? ME_ACCOUNTABLE : '')} />
@@ -1070,7 +1072,10 @@ function DepartmentOverview({
   // A helper's tasks count for them too, so a count matches the list its button filters to.
   const helping = tasks.some((t) => t.helperIds !== undefined);
   for (const t of open) {
-    const people = [{ id: t.assigneeId ?? 'none', name: t.assignee?.displayName ?? '未割当' }, ...(t.helpers ?? []).map((h) => ({ id: h.id, name: h.displayName }))];
+    const people = [
+      ...(t.assigneeId !== null || isUnassigned(t) ? [{ id: t.assigneeId ?? 'none', name: t.assignee?.displayName ?? '未割当' }] : []),
+      ...(t.helpers ?? []).map((h) => ({ id: h.id, name: h.displayName })),
+    ];
     for (const person of people) {
       const row = byPerson.get(person.id) ?? { name: person.name, n: 0, overdue: 0 };
       row.n++;
@@ -1101,7 +1106,7 @@ function DepartmentOverview({
             {stat('期限超過', count('overdue'), { deadline: 'overdue' }, 'tone-overdue')}
             {stat('今日まで', count('today'), { deadline: 'today' }, 'tone-today')}
             {stat('7日以内', count('week'), { deadline: 'week' })}
-            {stat('未割当', open.filter((t) => t.assigneeId === null).length, { assignee: 'none' }, 'tone-today')}
+            {stat('未割当', open.filter(isUnassigned).length, { assignee: 'none' }, 'tone-today')}
           </div>
           <section aria-labelledby="overview-people">
             <h3 id="overview-people">担当者別の未完了</h3>
@@ -1204,10 +1209,10 @@ function CreateTaskForm({
   const [title, setTitle] = useState(left?.title ?? '');
   const [assignee, setAssignee] = useState<string | null>(left?.assignee ?? null);
   const [helpers, setHelpers] = useState<string[]>(left?.helpers ?? []);
-  // A helper chosen as the assignee leaves the helpers; no assignee, no helpers.
+  // A helper chosen as the assignee leaves the helpers.
   const chooseAssignee = (value: string | null) => {
     setAssignee(value);
-    setHelpers((h) => (value === null ? [] : h.filter((v) => v !== value)));
+    setHelpers((h) => h.filter((v) => v !== value));
   };
   const [deadline, setDeadline] = useState(left?.deadline ?? '');
   const [reqs, setReqs] = useState<Requirements>(left?.reqs ?? EMPTY_REQS);
@@ -1229,6 +1234,11 @@ function CreateTaskForm({
     }
     if (tagging && tags.length === 0) {
       setError('部局を 1 つ以上選んでください。');
+      return;
+    }
+    const tooLong = taskTextTooLong(title, reqs);
+    if (tooLong) {
+      setError(tooLong);
       return;
     }
     const target = workspaceId ?? DEPARTMENT_WORKSPACE_PREFIX + (tags[0] ?? '');
@@ -1263,17 +1273,20 @@ function CreateTaskForm({
       </header>
       <HeldLine form={held} disabled={busy} onReset={hold.onReset} />
       <div className="form-grid">
-        <label className="field-wide">
-          タイトル（必須・{TASK_LIMITS.titleMax} 文字以内）
-          <input value={title} maxLength={TASK_LIMITS.titleMax} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
-        </label>
+        <div className="edit-field field-wide">
+          <label>
+            タイトル（必須）
+            <input value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <OverLimit label="タイトル" value={title.trim()} max={TASK_LIMITS.titleMax} />
+        </div>
         <label htmlFor="create-assignee">
           {helping ? '主担当' : '担当者'}
           <AssigneeSelect id="create-assignee" members={members} value={assignee} disabled={busy} onChange={chooseAssignee} />
         </label>
         {helping && (
           <div>
-            <label htmlFor="create-helpers">副担当（任意・{TASK_LIMITS.helpersMax} 人まで）</label>
+            <label htmlFor="create-helpers">副担当（任意）</label>
             <HelperPicker id="create-helpers" members={members} assignee={assignee} value={helpers} disabled={busy} onChange={setHelpers} />
           </div>
         )}
@@ -1315,10 +1328,13 @@ function CreateTaskForm({
         <p className="hint">引き継ぐ人が読んで分かるように、分かるところから書いてください。</p>
         <div className="form-grid">
           {REQUIREMENT_FIELDS.map((f) => (
-            <label key={f}>
-              {REQUIREMENT_LABELS[f]}（任意）
-              <textarea rows={3} maxLength={TASK_LIMITS.textMax} value={reqs[f]} disabled={busy} onChange={(e) => setReqs({ ...reqs, [f]: e.target.value })} />
-            </label>
+            <div key={f} className="edit-field">
+              <label>
+                {REQUIREMENT_LABELS[f]}（任意）
+                <textarea rows={3} value={reqs[f]} disabled={busy} onChange={(e) => setReqs({ ...reqs, [f]: e.target.value })} />
+              </label>
+              <OverLimit label={REQUIREMENT_LABELS[f]} value={reqs[f].trim()} max={TASK_LIMITS.textMax} />
+            </div>
           ))}
         </div>
       </section>

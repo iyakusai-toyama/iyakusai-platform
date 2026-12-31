@@ -56,7 +56,7 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 }
 
 /** POST (or PUT) of a form with files (multipart/form-data; the browser sets the boundary). */
-export async function apiForm<T>(url: string, form: FormData, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
+export async function apiForm<T>(url: string, form: FormData, method: 'POST' | 'PUT' | 'PATCH' = 'POST'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { method, credentials: 'same-origin', headers: { 'X-SMM-CSRF': '1' }, body: form });

@@ -24,7 +24,7 @@ const service = () => new WatchService({ dir, tlsTargets: [], backupDir: null, l
 it('外の期限を 6 件入れ、画面に段階（過ぎた・7 日以内・30 日以内・それより先）が混ざって出る', async () => {
   const watch = service();
   expect(addWatchDemoExtras(watch.deadlines, ctx)).toBe(true);
-  const view = await watch.view(true, (id) => (id === FULL_USER_ID ? FULL_USER.displayName : '（不明）'));
+  const view = await watch.view((id) => (id === FULL_USER_ID ? FULL_USER.displayName : '（不明）'));
   expect(view.deadlines.version).toBe(1);
   expect(view.deadlines.updatedByName).toBe(FULL_USER.displayName);
   const items = view.deadlines.items;

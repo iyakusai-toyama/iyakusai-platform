@@ -15,17 +15,16 @@ export const CALENDAR_KIND_LABELS: Record<CalendarKind, string> = {
 };
 
 export const CALENDAR_LIMITS = {
-  titleMax: 120,
-  memoMax: 2000,
-  departmentMax: 40,
-  departmentsMax: 10,
-  remindMax: 5,
-  remindDayMax: 60,
+  titleMax: 300,
+  memoMax: 10_000,
+  departmentMax: 100,
+  /** Half a year (2026-12-31; 60 days before): the home screen looks as far ahead as this. */
+  remindDayMax: 180,
   rangeDaysMax: 400,
 } as const;
 
 /** The reminder choices offered in the form: days before the date (0 = the day itself). */
-export const REMIND_CHOICES = [14, 7, 3, 1, 0] as const;
+export const REMIND_CHOICES = [180, 90, 60, 30, 14, 7, 3, 1, 0] as const;
 
 /** Tasks reach the home screen this many days before their deadline. Tasks have no setting of their own. */
 export const TASK_REMIND_DAYS = 7;
@@ -121,16 +120,20 @@ const CONTROL_SINGLE_LINE = /[\u0000-\u001f\u007f]/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
+// The length of a text is told below, with how long it is now.
 const eventSchema = z.strictObject({
-  title: z.string().max(CALENDAR_LIMITS.titleMax * 4),
+  title: z.string(),
   kind: z.enum(CALENDAR_KINDS),
   date: z.string().max(10),
   time: z.string().max(5).nullable(),
-  departments: z.array(z.string().max(CALENDAR_LIMITS.departmentMax * 4)).max(CALENDAR_LIMITS.departmentsMax),
-  memo: z.string().max(CALENDAR_LIMITS.memoMax * 4),
+  departments: z.array(z.string()),
+  memo: z.string(),
   yearly: z.boolean(),
-  remindDays: z.array(z.number().int().min(0).max(CALENDAR_LIMITS.remindDayMax)).max(CALENDAR_LIMITS.remindMax),
+  remindDays: z.array(z.number().int().min(0).max(CALENDAR_LIMITS.remindDayMax)),
 });
+
+const tooLong = (label: string, text: string, max: number): string | null =>
+  text.length > max ? `${label}は ${max.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。` : null;
 
 /**
  * Checks and normalizes an event from the screen or a copy. Throws CalendarValidationError with the field and a
@@ -141,25 +144,29 @@ export function validateCalendarEvent(input: unknown): CalendarEventInput {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const field = String(issue?.path[0] ?? '');
-    const message = field === 'kind' ? '種類を選んでください。' : field === 'departments' ? '部局は 10 件までです。' : field === 'remindDays' ? '知らせる日は 5 件までです。' : '入力内容を確認してください。';
+    const message = field === 'kind' ? '種類を選んでください。' : field === 'remindDays' ? `知らせる日は、当日から ${CALENDAR_LIMITS.remindDayMax} 日前までの中から選んでください。` : '入力内容を確認してください。';
     throw new CalendarValidationError(field || 'event', message);
   }
   const e = parsed.data;
   const title = e.title.trim();
   if (!title) throw new CalendarValidationError('title', '題名を入力してください。');
-  if ([...title].length > CALENDAR_LIMITS.titleMax || CONTROL_SINGLE_LINE.test(title)) throw new CalendarValidationError('title', `題名は ${CALENDAR_LIMITS.titleMax} 文字までで、改行は使えません。`);
+  if (CONTROL_SINGLE_LINE.test(title)) throw new CalendarValidationError('title', '題名に改行は使えません。');
+  const titleLong = tooLong('題名', title, CALENDAR_LIMITS.titleMax);
+  if (titleLong) throw new CalendarValidationError('title', titleLong);
   if (!isDateOnly(e.date)) throw new CalendarValidationError('date', '日付は 2026-04-01 のように、実在する日付で入力してください。');
   if (e.time !== null && !TIME_RE.test(e.time)) throw new CalendarValidationError('time', '時刻は 09:30 のように入力してください。');
   const departments: string[] = [];
   for (const raw of e.departments) {
     const name = raw.trim();
     if (!name) continue;
-    if ([...name].length > CALENDAR_LIMITS.departmentMax || CONTROL_SINGLE_LINE.test(name)) throw new CalendarValidationError('departments', `部局名は ${CALENDAR_LIMITS.departmentMax} 文字までで、改行は使えません。`);
+    if (CONTROL_SINGLE_LINE.test(name)) throw new CalendarValidationError('departments', '部局名に改行は使えません。');
+    const nameLong = tooLong('部局名', name, CALENDAR_LIMITS.departmentMax);
+    if (nameLong) throw new CalendarValidationError('departments', nameLong);
     if (!departments.includes(name)) departments.push(name);
   }
-  if (departments.length > CALENDAR_LIMITS.departmentsMax) throw new CalendarValidationError('departments', '部局は 10 件までです。');
   const memo = e.memo.replace(/\r\n?/g, '\n').trim();
-  if ([...memo].length > CALENDAR_LIMITS.memoMax) throw new CalendarValidationError('memo', `メモは ${CALENDAR_LIMITS.memoMax} 文字までです。`);
+  const memoLong = tooLong('メモ', memo, CALENDAR_LIMITS.memoMax);
+  if (memoLong) throw new CalendarValidationError('memo', memoLong);
   if (CONTROL.test(memo)) throw new CalendarValidationError('memo', 'メモに使えない文字が含まれています。');
   const remindDays = [...new Set(e.remindDays)].sort((a, b) => a - b);
   return { title, kind: e.kind, date: e.date, time: e.time, departments, memo, yearly: e.yearly, remindDays };
@@ -265,5 +272,5 @@ export function defaultRemindDays(kind: CalendarKind): number[] {
   return kind === 'deadline' || kind === 'procedure' ? [14, 3] : [];
 }
 
-/** The reminder choices as the form shows them. */
-export const REMIND_LABELS: Record<number, string> = { 14: '14日前', 7: '7日前', 3: '3日前', 1: '1日前', 0: '当日' };
+/** A reminder day as the form shows it. */
+export const remindLabel = (days: number): string => (days === 0 ? '当日' : `${days}日前`);

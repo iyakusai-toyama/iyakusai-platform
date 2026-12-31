@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { BOOKS_LIMITS, yen, type AccountView, type BooksHistoryView, type BooksMe, type ClaimsOverview, type ClaimView } from '../../../shared/books';
-import { api, apiForm, fmtDate } from '../../api';
+import { api, fmtDate } from '../../api';
 import { heldValues, useHeldForm } from '../../heldForms';
 import { useLoader } from '../../useLoader';
 import { HeldLine, HeldList } from '../HeldForms';
@@ -15,7 +15,9 @@ import { ClaimReceiptPicker } from './claims/ClaimReceiptPicker';
 import { ClaimRefund } from './claims/ClaimRefund';
 import { claimRuleText, daysText, daysToClaim, lateClaim, noReceiptText } from './claims/claimRule';
 import { RefundAccountForm, refundText } from './claims/RefundAccount';
-import { ClaimBadge, Facts, failureOf, History, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
+import { RefundMemberPick } from './claims/RefundMemberPick';
+import { ClaimBadge, Facts, failureOf, History, LateReceipts, newClientToken, parseYen, Receipts, todayInJapan, YearSelect } from './common';
+import { sendReceipts } from './receiptFiles';
 import { YenInput } from './YenInput';
 import { yenProblem } from './yenText';
 
@@ -29,7 +31,10 @@ import { yenProblem } from './yenText';
 // 立替の確認の決まり (2026-12-20): the days from the day paid and the words for a claim without a receipt (rules).
 type Overview = ClaimsOverview & { accounts: AccountView[]; departments: string[]; preapprovalAboveYen: number; moneyAccounts: AccountView[] | null } & ClaimsRulesExtra & Partial<ClaimsRefundExtra>;
 type Tab = 'mine' | 'submitted' | 'approved' | 'closed' | 'spot';
-/** refundFor: 返金先を代わりに登録 (2026-12-20, K2) for a member, opened from 返金待ち or from a claim (back to it). */
+/**
+ * refundFor: 返金先を代わりに登録 (2026-12-20, K2) for a member, opened from 返金待ち or from a claim (back to it); without
+ * one, the member is chosen there from the committee (2026-12-31: also one who has no claim yet).
+ */
 type Pane =
   | { kind: 'none' }
   | { kind: 'claim'; id: string }
@@ -38,7 +43,7 @@ type Pane =
   | { kind: 'refund' }
   /** spot: その場で返金した chosen at first (opened from 現金（金庫）). */
   | { kind: 'onBehalf'; spot?: boolean }
-  | { kind: 'refundFor'; member: { id: string; name: string }; from: string | null };
+  | { kind: 'refundFor'; member: { id: string; name: string } | null; from: string | null };
 
 const TAB_LABELS: Record<Tab, string> = { submitted: '確認待ち', approved: '返金待ち', closed: '返金済み・差し戻し', spot: 'その場で返金・未承認', mine: '自分の申請' };
 
@@ -189,6 +194,7 @@ export function ClaimsSection({
           <span>{c.payee}</span>
           <span>{c.number}</span>
           {receiptsOf(c)}
+          {tab !== 'mine' && <LateReceipts claim={c} />}
         </span>
       </button>
     </li>
@@ -198,17 +204,27 @@ export function ClaimsSection({
     if (!data) return null;
     if (tab === 'approved' && data.moneyAccounts) {
       return (
-        <ClaimPayBack
-          data={data}
-          onOpen={(id) => open({ kind: 'claim', id })}
-          current={pane.kind === 'claim' ? pane.id : null}
-          onPaid={(text) => {
-            reload();
-            setPane({ kind: 'none' });
-            setNotice(text);
-          }}
-          onRefundFor={(member) => open({ kind: 'refundFor', member, from: null })}
-        />
+        <>
+          <ClaimPayBack
+            data={data}
+            onOpen={(id) => open({ kind: 'claim', id })}
+            current={pane.kind === 'claim' ? pane.id : null}
+            onPaid={(text) => {
+              reload();
+              setPane({ kind: 'none' });
+              setNotice(text);
+            }}
+            onRefundFor={(member) => open({ kind: 'refundFor', member, from: null })}
+          />
+          {refundOn && me.canEdit && (
+            <div className="books-refund-any">
+              <span className="hint">この一覧に出ていない委員の返金先も、代わりに登録できます。</span>
+              <button type="button" className="secondary" onClick={() => open({ kind: 'refundFor', member: null, from: null })} data-testid="refund-for-any">
+                委員を選んで返金先を登録
+              </button>
+            </div>
+          )}
+        </>
       );
     }
     const items = listOf(tab);
@@ -273,13 +289,12 @@ export function ClaimsSection({
           <button type="button" className="back-link" onClick={back}>
             ← {pane.from ? '申請に戻る' : '一覧に戻る'}
           </button>
-          <RefundAccountForm
-            key={pane.member.id}
+          <RefundMemberPick
             member={pane.member}
-            onSaved={(account) => {
+            onSaved={(member, account) => {
               reload();
               back();
-              setNotice(`${pane.member.name}さんの返金先を代わりに登録しました（${account.method === 'cash' ? '現金で受け取る' : '振込'}）。${pane.member.name}さんへの返金は、ほかの「会計の確定」の人がします。`);
+              setNotice(`${member.name}さんの返金先を代わりに登録しました（${account.method === 'cash' ? '現金で受け取る' : '振込'}）。${member.name}さんへの返金は、ほかの「会計の確定」の人がします。`);
             }}
             onCancel={back}
           />
@@ -314,16 +329,19 @@ export function ClaimsSection({
       );
     }
     if (pane.kind === 'new' || pane.kind === 'edit') {
+      // A claim recorded for another member, changed by 会計課 (2026-12-31): not one's own 返金先 nor one's own list.
+      const other = pane.kind === 'edit' && !pane.claim.mine;
+      const done = pane.kind === 'new' ? '申請しました' : pane.claim.state === 'rejected' ? '修正して再提出しました' : '変更しました';
       return (
         <>
           {back}
           <ClaimForm
-            showRefund={refundOn}
+            showRefund={refundOn && !other}
             refundAsk={refundAsk}
             rule={claimRuleText(me.fiscalYear, me.fiscalStartMonth, data.rules.deadlineDays)}
             key={`${pane.kind === 'edit' ? pane.claim.id : 'new'}#${formTurn}`}
             hold={{
-              key: pane.kind === 'edit' ? `${HELD_PREFIX}edit:${pane.claim.id}:${pane.claim.version}` : `${HELD_PREFIX}new`,
+              key: pane.kind === 'edit' ? `${other ? HELD_PREFIX_OTHER : HELD_PREFIX}edit:${pane.claim.id}:${pane.claim.version}` : `${HELD_PREFIX}new`,
               context: pane,
               onReset: () => setFormTurn((n) => n + 1),
             }}
@@ -333,12 +351,14 @@ export function ClaimsSection({
             preapprovalAboveYen={data.preapprovalAboveYen}
             onSaved={(claim, uploadError) => {
               reload();
-              setTab('mine');
+              setTab(other ? 'submitted' : 'mine');
               setPane({ kind: 'claim', id: claim.id });
               setNotice(
                 uploadError
-                  ? `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}が、領収書を添付できませんでした（${uploadError}）。下の「写真・PDF を添付」からもう一度添付してください。`
-                  : `${claim.number} を${pane.kind === 'edit' ? '修正して再提出しました' : '申請しました'}。会計課が確認すると「返金待ち」になります。`,
+                  ? `${claim.number} を${done}が、領収書を添付できませんでした（${uploadError}）。下の「写真・PDF を添付」からもう一度添付してください。`
+                  : other
+                    ? `${claim.number}（${claim.claimantName}さん）を${done}。`
+                    : `${claim.number} を${done}。会計課が確認すると「返金待ち」になります。`,
               );
             }}
             onCancel={() => setPane(pane.kind === 'edit' ? { kind: 'claim', id: pane.claim.id } : { kind: 'none' })}
@@ -372,7 +392,7 @@ export function ClaimsSection({
           onChanged={(text) => {
             reload();
             setAdvanced(null);
-            if (text) setNotice(text);
+            setNotice(text || null);
           }}
           onDecided={(text, short) => decided(pane.id, text, short)}
           onEdit={(claim) => open({ kind: 'edit', claim })}
@@ -416,6 +436,7 @@ export function ClaimsSection({
       </div>
       {pane.kind !== 'claim' && noticeLine}
       {view !== 'review' && pane.kind !== 'new' && pane.kind !== 'edit' && <HeldList prefix={HELD_PREFIX} onResume={(e) => open(e.context as Pane)} />}
+      {view !== 'apply' && me.canEdit && pane.kind !== 'new' && pane.kind !== 'edit' && <HeldList prefix={HELD_PREFIX_OTHER} onResume={(e) => open(e.context as Pane)} />}
       {tabs.length > 1 && (
         <div className="pay-tabs filter-chips" role="group" aria-label="申請の切り替え">
           {tabs.map((t) => (
@@ -463,6 +484,8 @@ const CLAIM_FIELD_LABELS: Record<string, string> = { amountYen: '金額', spentO
 
 /** 書きかけ of 立替の申請 (heldForms.ts): the start of their keys, and what is kept of the form. 返金先 is not: it is saved by itself. */
 const HELD_PREFIX = 'books-claim:';
+/** Those of 会計課 changing a claim recorded for another member (listed in 立替の確認・返金). */
+const HELD_PREFIX_OTHER = 'books-claim-recorded:';
 interface ClaimHeld {
   spentOn: string;
   amount: string;
@@ -531,6 +554,8 @@ function ClaimForm({
   const choices = useMemo(() => accounts.filter((a) => a.active).sort((a, b) => a.title.localeCompare(b.title, 'ja')), [accounts]);
   const departmentOptions = useMemo(() => claimDepartmentOptions(editing?.department), [editing]);
   const accountNote = accountId ? (accounts.find((a) => a.id === accountId)?.note ?? '') : '';
+  // Sent back: it is filed again; still waiting: only changed.
+  const again = editing?.state === 'rejected';
   const shownRefusal = useRef(0);
   useEffect(() => {
     if (refused === shownRefusal.current) return;
@@ -574,19 +599,9 @@ function ClaimForm({
     }
     // Sent: left from here on (the files are still being sent), it is not offered to be written again.
     held.finish();
-    let uploadError: string | null = null;
-    for (const file of files) {
-      try {
-        const form = new FormData();
-        form.append('file', file, file.name);
-        await apiForm(`/api/books/claims/${encodeURIComponent(saved.id)}/receipts`, form);
-      } catch (err) {
-        uploadError = failureOf(err).message;
-        break;
-      }
-    }
+    const upload = await sendReceipts(`/api/books/claims/${encodeURIComponent(saved.id)}/receipts`, files);
     setBusy(false);
-    onSaved(saved, uploadError);
+    onSaved(saved, upload.error);
   };
 
   const fieldError = (field: string) =>
@@ -598,7 +613,7 @@ function ClaimForm({
 
   return (
     <form className="pay-form" ref={formRef} onSubmit={(e) => void submit(e)} noValidate data-testid="claim-form">
-      <h2>{editing ? `${editing.number} を修正して再提出` : '立替精算を申請する'}</h2>
+      <h2>{!editing ? '立替精算を申請する' : `${editing.number}${editing.mine ? '' : `（${editing.claimantName}さん）`} を${again ? '修正して再提出' : '編集'}`}</h2>
       <HeldLine form={held} disabled={busy} onReset={hold.onReset} />
       <p className="status info claim-rule" data-testid="claim-rule">
         {rule}
@@ -626,12 +641,12 @@ function ClaimForm({
       {fieldError('spentOn')}
       <label>
         払った先（店・サービス）
-        <input type="text" value={payee} maxLength={BOOKS_LIMITS.counterparty} onChange={(e) => setPayee(e.target.value)} required aria-invalid={error?.field === 'payee'} data-testid="claim-payee" />
+        <input type="text" value={payee} onChange={(e) => setPayee(e.target.value)} required aria-invalid={error?.field === 'payee'} data-testid="claim-payee" />
       </label>
       {fieldError('payee')}
       <label>
         何を、何のために
-        <input type="text" value={purpose} maxLength={BOOKS_LIMITS.purpose} onChange={(e) => setPurpose(e.target.value)} required aria-invalid={error?.field === 'purpose'} data-testid="claim-purpose" />
+        <input type="text" value={purpose} onChange={(e) => setPurpose(e.target.value)} required aria-invalid={error?.field === 'purpose'} data-testid="claim-purpose" />
         <span className="hint">例: 受付で使うペンとクリップ</span>
       </label>
       {fieldError('purpose')}
@@ -668,7 +683,7 @@ function ClaimForm({
         <>
           <label>
             事前の承認（{yen(preapprovalAboveYen)}を超える買い物）
-            <input type="text" value={preapproval} maxLength={BOOKS_LIMITS.note} onChange={(e) => setPreapproval(e.target.value)} aria-invalid={error?.field === 'preapproval'} />
+            <input type="text" value={preapproval} onChange={(e) => setPreapproval(e.target.value)} aria-invalid={error?.field === 'preapproval'} />
             <span className="hint">誰がいつ認めたか（例: 部長 10/1、役員会 10/3）。無ければ空のままで構いません。</span>
           </label>
           {fieldError('preapproval')}
@@ -682,12 +697,12 @@ function ClaimForm({
       )}
       {error && error.field !== null && (
         <p className="status error" data-testid="claim-form-refused">
-          申請していません。「{CLAIM_FIELD_LABELS[error.field] ?? error.field}」の欄を確認してください。
+          {editing && !again ? '変更を保存していません' : '申請していません'}。「{CLAIM_FIELD_LABELS[error.field] ?? error.field}」の欄を確認してください。
         </p>
       )}
       <div className="actions">
         <button type="submit" disabled={busy} data-testid="claim-submit">
-          {busy ? '送信中…' : editing ? '修正して再提出' : '申請する'}
+          {busy ? '送信中…' : !editing ? '申請する' : again ? '修正して再提出' : '変更を保存'}
         </button>
         <button
           type="button"
@@ -762,10 +777,12 @@ function ClaimPane({
   const refund = data.refunds?.[c.claimantId];
   const chosenAccount = accountId ?? c.accountId ?? '';
   const chosenNote = chosenAccount ? (accounts.find((a) => a.id === chosenAccount)?.note ?? '') : '';
-  // A claim recorded for its member (代わりに登録): 会計課 changes and withdraws it, its member follows it.
+  // Until it is approved, a claim is changed and withdrawn by its member; one recorded for them (代わりに登録) by 会計課
+  // too (2026-12-31). A receipt may still be added by its member afterwards, and taken off by 会計課 only.
   const recorded = Boolean(c.recordedByName);
-  const ownOpen = c.mine && !recorded && (c.state === 'submitted' || c.state === 'rejected');
-  const recordedOpen = recorded && me.canEdit && !c.mine && (c.state === 'submitted' || c.state === 'rejected');
+  const waiting = c.state === 'submitted' || c.state === 'rejected';
+  const ownOpen = c.mine && waiting;
+  const recordedOpen = recorded && me.canEdit && !c.mine && waiting;
   // The single-entry book (版 '2') keeps why an approval or a payment was taken back: the reason is required there.
   const ledger = me.bookMode === 'ledger';
 
@@ -792,14 +809,14 @@ function ClaimPane({
 
   // Where the claimant reads it and what comes back (2026-12-28, 練習場の声「差し戻しを受けた人はどこで確認？」).
   const rejectHint = recorded
-    ? `${c.claimantName}さんの「立替の申請」に、この理由が出ます。代わりに登録した立替なので、直すときは会計課が取り下げて、もう一度登録します。`
+    ? `${c.claimantName}さんのホームに「差し戻し」と出て、「立替の申請」で開くとこの理由が読めます。代わりに登録した立替なので、本人か会計課が修正して再提出すると、ここの確認待ちに戻ります。`
     : `${c.claimantName}さんのホームに「差し戻し」と出て、「立替の申請」で開くとこの理由が読めます。直して再提出されると、ここの確認待ちに戻ります。`;
 
   const reasonForm = (label: string, button: string, path: string, done: string, required: boolean, hint?: string) => (
     <div className="pay-row-extra">
       <label>
         {label}
-        <input type="text" value={note} maxLength={BOOKS_LIMITS.note} onChange={(e) => setNote(e.target.value)} aria-describedby={hint ? 'claim-reason-hint' : undefined} autoFocus />
+        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} aria-describedby={hint ? 'claim-reason-hint' : undefined} autoFocus />
       </label>
       {hint && (
         <p className="hint" id="claim-reason-hint" data-testid="claim-reason-hint">
@@ -826,13 +843,12 @@ function ClaimPane({
       {c.state === 'rejected' && c.note && (
         <p className="status warning" role="note">
           差し戻しの理由: {c.note}
-          {c.mine && !recorded && '（修正して再提出してください）'}
-          {recorded && '（代わりに登録した立替です。直すときは取り下げて、もう一度登録してください）'}
+          {c.mine ? '（修正して再提出してください）' : recorded && '（代わりに登録した立替です。本人か会計課が修正して再提出します）'}
         </p>
       )}
       {c.mine && recorded && (
         <p className="hint" data-testid="claim-recorded-note">
-          会計課が受け取ったレシートから、あなたの立替として登録しました。内容が違うときは会計課に連絡してください。
+          会計課が受け取ったレシートから、あなたの立替として登録しました。内容が違うときは{waiting ? '、承認されるまでは下の［編集］で変更できます。' : '会計課に連絡してください。'}
         </p>
       )}
       <Facts
@@ -870,7 +886,7 @@ function ClaimPane({
           ['返金', c.paidOn ? `${c.paidOn}・${c.paidFromTitle ?? ''}${c.paidOnTheSpot ? '（その場で返金）' : ''}` : ''],
         ]}
       />
-      <Receipts receipts={c.receipts} uploadUrl={`/api/books/claims/${encodeURIComponent(c.id)}/receipts`} canChange={ownOpen || (me.canEdit && !(c.mine && recorded))} onChanged={() => { loader.retry(); onChanged(null); }} />
+      <Receipts receipts={c.receipts} uploadUrl={`/api/books/claims/${encodeURIComponent(c.id)}/receipts`} canChange={ownOpen || me.canEdit} canAdd={me.canEdit || (c.mine && c.state !== 'withdrawn')} onChanged={onChanged} />
 
       {error && (
         <p className="status error" role="alert">
@@ -953,7 +969,7 @@ function ClaimPane({
             </>
           ) : (
             <p className="hint" data-testid="claim-spot-waiting">
-              その場で返金した立替です。ほかの「会計の確定」の人が承認するまで、その月は締められません。
+              その場で返金した立替です。承認は、ほかの「会計の確定」の人が行います。承認されるまで、月次締めの「確認待ちの立替」に残りとして出ます。
             </p>
           )}
         </section>
@@ -994,11 +1010,11 @@ function ClaimPane({
         </section>
       )}
 
-      {recordedOpen && (
-        <section className="pay-section" aria-label="代わりに登録した立替">
+      {(ownOpen || recordedOpen) && (
+        <section className="pay-section" aria-label={ownOpen ? '自分の申請' : '代わりに登録した立替'}>
           {asking === 'withdraw' ? (
             <div className="pay-row-extra">
-              <p>この立替を取り下げます。取り下げた立替は元に戻せません。証憑から付けた領収書は証憑の「未処理」に戻ります。</p>
+              <p>この申請を取り下げます。取り下げた申請は元に戻せません。{recorded && '証憑から付けた領収書は証憑の「未処理」に戻ります。'}</p>
               <div className="actions">
                 <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', { expectedVersion: c.version }, `${c.number} を取り下げました。`)}>
                   取り下げる
@@ -1010,35 +1026,10 @@ function ClaimPane({
             </div>
           ) : (
             <div className="actions">
-              <span className="hint">代わりに登録した立替は編集できません。直すときは取り下げて、もう一度登録してください。</span>
-              <button type="button" className="secondary" onClick={() => setAsking('withdraw')} data-testid="claim-onbehalf-withdraw">
-                取り下げる…
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-
-      {ownOpen && (
-        <section className="pay-section" aria-label="自分の申請">
-          {asking === 'withdraw' ? (
-            <div className="pay-row-extra">
-              <p>この申請を取り下げます。取り下げた申請は元に戻せません。</p>
-              <div className="actions">
-                <button type="button" className="danger" disabled={busy} onClick={() => void act('withdraw', { expectedVersion: c.version }, `${c.number} を取り下げました。`)}>
-                  取り下げる
-                </button>
-                <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(null)}>
-                  戻る
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="actions">
-              <button type="button" onClick={() => onEdit(c)}>
+              <button type="button" className={ownOpen ? undefined : 'secondary'} onClick={() => onEdit(c)} data-testid="claim-edit">
                 {c.state === 'rejected' ? '修正して再提出' : '編集'}
               </button>
-              <button type="button" className="secondary" onClick={() => setAsking('withdraw')}>
+              <button type="button" className="secondary" onClick={() => setAsking('withdraw')} data-testid="claim-withdraw">
                 取り下げる…
               </button>
             </div>

@@ -33,7 +33,6 @@ class AssistantSettings:
     share_channel_id: int | None = None   # アプリ発の ask/doc を投稿する #bottest
     reminder_channel_ids: list[int] = field(default_factory=list)   # 先頭が既定
     poll_sec: int = 2
-    max_active_per_user: int = 3
     # アプリの「画像」(2026-10-14 再開)。true でも [image] が有効で /image が使える構成のときだけ受ける
     image_enabled: bool = False
     # false(2026-11-21): アプリ発の ask/doc/image を #bottest に投稿しない。結果はジョブ表(アプリの履歴)に残る
@@ -52,8 +51,9 @@ class ImageSettings:
     work_dir: Path | None = None          # 変換の作業場所(空の resources_dir を作る)。絶対パス・共有データの外
     render_python: str = ""               # resvg_py を入れた python。空 = Bot と同じ python
     render_timeout_sec: int = 60
-    daily_limit_per_user: int = 20        # 1 人 1 日(日本時間)の枚数。Discord とアプリの合計
-    max_concurrent: int = 1               # 同時に作る枚数(AI の枠と Pi のメモリを /ask と分け合う)
+    # 1 人 1 日(日本時間)の枚数。Discord とアプリの合計。None = 上限なし(設定に行が無ければこれ)
+    daily_limit_per_user: int | None = None
+    max_concurrent: int = 2               # 同時に作る枚数(AI の枠を /ask と分け合う)
 
 
 @dataclass
@@ -203,6 +203,7 @@ def _as_float(value, where: str, default: float) -> float:
 
 # ---- 統合アプリの「Bot」タブ(2026-10-14 追加)----
 
+# max_active_per_user(1 人の同時受付の上限)はやめた。書いてある設定でも起動できるように、名前だけ受けて使わない
 _ASSISTANT_KEYS = {"enabled", "store_path", "files_dir", "share_channel_id", "reminder_channel_ids",
                    "poll_sec", "image_enabled", "max_active_per_user", "post_to_discord", "history_dir"}
 
@@ -215,7 +216,7 @@ def _as_bool(value, where: str, default: bool) -> bool:
     return value
 
 
-def _bounded_int(value, where: str, low: int, high: int, default: int) -> int:
+def _bounded_int(value, where: str, low: int, high: int, default: int | None) -> int | None:
     if value is None:
         return default
     if type(value) is not int or not low <= value <= high:
@@ -289,8 +290,6 @@ def _assistant_settings(raw: dict, roots) -> AssistantSettings:
         share_channel_id=_snowflake(section.get("share_channel_id"), "assistant.share_channel_id"),
         reminder_channel_ids=[_snowflake(v, "assistant.reminder_channel_ids") for v in channels],
         poll_sec=_bounded_int(section.get("poll_sec"), "assistant.poll_sec", 1, 60, 2),
-        max_active_per_user=_bounded_int(section.get("max_active_per_user"),
-                                         "assistant.max_active_per_user", 1, 10, 3),
         image_enabled=_as_bool(section.get("image_enabled"), "assistant.image_enabled", False),
         post_to_discord=_as_bool(section.get("post_to_discord"), "assistant.post_to_discord", True),
         history_dir=history_dir,
@@ -357,8 +356,8 @@ def _image_settings(raw: dict, roots) -> ImageSettings:
         render_python=str(Path(render_python).expanduser()) if render_python else "",
         render_timeout_sec=_bounded_int(section.get("render_timeout_sec"), "image.render_timeout_sec", 5, 300, 60),
         daily_limit_per_user=_bounded_int(section.get("daily_limit_per_user"),
-                                          "image.daily_limit_per_user", 1, 200, 20),
-        max_concurrent=_bounded_int(section.get("max_concurrent"), "image.max_concurrent", 1, 2, 1),
+                                          "image.daily_limit_per_user", 1, 1_000_000, None),
+        max_concurrent=_bounded_int(section.get("max_concurrent"), "image.max_concurrent", 1, 2, 2),
     )
 
 

@@ -823,9 +823,9 @@ export function recordLedgerImport(
         const part = parts.find((x) => x.itemRef === ref)!;
         return { itemId: itemIds.get(ref)!, amountYen: part.amountYen, sourceRef: part.sourceRef };
       });
-      // settleItems takes at most 50 items at once (LEDGER_LIMITS.settleMax), as the switch does.
-      for (let i = 0; i < entries.length; i += 50) {
-        const chunk = entries.slice(i, i + 50).map((e) => ({ ...e, expectedVersion: ledger.item(e.itemId)!.version }));
+      // settleItems takes at most settleMax items at once, as the switch does.
+      for (let i = 0; i < entries.length; i += LEDGER_LIMITS.settleMax) {
+        const chunk = entries.slice(i, i + LEDGER_LIMITS.settleMax).map((e) => ({ ...e, expectedVersion: ledger.item(e.itemId)!.version }));
         add(t.journalRef, 'txs', settleItems(ledger, chunk, { date: t.date, accountId: id(t.accountId!) }, { ...opts, by: 'yayoi' }).map((x) => x.id));
       }
     }

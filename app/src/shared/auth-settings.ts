@@ -8,19 +8,20 @@
  */
 
 export const AUTH_SETTINGS_LIMITS = {
-  /** Longest the bulk issue may be opened from the screen, in hours (open for good, it is a way to mass-issue codes). */
-  bulkHours: 72,
-  /** Shared accounts kept at most. */
-  sharedAccounts: 50,
+  /**
+   * Longest the bulk issue may be opened from the screen, in days (open for good, it is a way to mass-issue codes): as
+   * long as one of its codes may last (BULK_CODE_MAX_MS).
+   */
+  bulkDays: 8,
   /** Characters of the note on a shared account. */
-  note: 40,
+  note: 1_000,
   /**
    * Numbers in a temporary staff range at most: a tenth of the eight-digit numbers. Ranges of a million numbers and more
    * are in use; what keeps members out is the check of their login IDs and student IDs, not the size.
    */
   staffRangeSize: 10_000_000,
-  /** Changes kept in the record. */
-  history: 30,
+  /** Changes kept in the record (2026-12-31; 30 before): years of them. */
+  history: 1000,
 } as const;
 
 export const DISCORD_USER_ID = /^[1-9]\d{16,19}$/;
@@ -35,7 +36,7 @@ export const cleanSharedNote = (typed: string): string => typed.normalize('NFC')
 
 /** Why `note` (already cleaned) cannot be kept, or null. An empty note is fine. */
 export function sharedNoteProblem(note: string): string | null {
-  if (note.length > AUTH_SETTINGS_LIMITS.note) return `メモは ${AUTH_SETTINGS_LIMITS.note} 文字までです。`;
+  if (note.length > AUTH_SETTINGS_LIMITS.note) return `メモは ${AUTH_SETTINGS_LIMITS.note.toLocaleString('ja-JP')} 文字までです（いま ${note.length.toLocaleString('ja-JP')} 文字）。`;
   if (UNUSABLE.test(note)) return 'メモに改行や使えない文字が入っています。';
   return null;
 }

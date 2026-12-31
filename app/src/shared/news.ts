@@ -42,6 +42,7 @@ export const NEWS_LINKS = [
 export const newsLinkLabel = (href: string): string | null => NEWS_LINKS.find((l) => l.href === href)?.label ?? null;
 
 export const NEWS_LIMITS = {
+  /** What the Bot is asked to keep to: an administrator's correction may be longer (NEWS_EDIT_LIMITS). */
   title: 60,
   /** The whole text, its paragraphs together. */
   body: 500,
@@ -64,6 +65,9 @@ export const NEWS_LIMITS = {
   page: 100,
   countMax: 1000,
 } as const;
+
+/** What a correction may take (2026-12-31): far over what an item needs, and as many paragraphs as wanted. */
+export const NEWS_EDIT_LIMITS = { title: 300, body: 10_000 } as const;
 
 export const NEWS_ID = /^nw_[0-9a-f]{16}$/;
 
@@ -139,16 +143,24 @@ export function newsDayLabel(at: string): string {
 // eslint-disable-next-line no-control-regex
 const CONTROLS = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
-/** Why an item cannot be put on as written (its length and form), or null. The rules for anyone who writes one. */
+/** Why a text is over what a correction may take, with how long it is now. */
+const tooLong = (label: string, text: string, max: number): string | null =>
+  text.length > max ? `${label}は ${max.toLocaleString('ja-JP')} 文字までです（いま ${text.length.toLocaleString('ja-JP')} 文字）。` : null;
+
+/** Why an item cannot be put on as written (its form), or null. The rules for anyone who writes one. */
 export function newsFormProblem(item: NewsInput): string | null {
   if (!item.title.trim()) return '題がありません。';
-  if (item.title.length > NEWS_LIMITS.title) return `題が長すぎます（${NEWS_LIMITS.title}字まで）。`;
   if (/\n/.test(item.title) || CONTROLS.test(item.title) || CONTROLS.test(item.body)) return '使えない文字が入っています。';
-  const paragraphs = newsParagraphs(item.body);
-  if (paragraphs.length === 0) return '本文がありません。';
-  if (paragraphs.length > NEWS_LIMITS.paragraphs) return `段落が多すぎます（${NEWS_LIMITS.paragraphs}つまで）。`;
-  if (item.body.length > NEWS_LIMITS.body) return `本文が長すぎます（${NEWS_LIMITS.body}字まで）。`;
+  if (newsParagraphs(item.body).length === 0) return '本文がありません。';
   if (item.href !== null && newsLinkLabel(item.href) === null) return 'リンク先が一覧にありません。';
+  return tooLong('題', item.title, NEWS_EDIT_LIMITS.title) ?? tooLong('本文', item.body, NEWS_EDIT_LIMITS.body);
+}
+
+/** Why an item the Bot wrote is longer than it was asked to keep to, or null. */
+function newsLengthProblem(item: NewsInput): string | null {
+  if (item.title.length > NEWS_LIMITS.title) return `題が長すぎます（${NEWS_LIMITS.title}字まで）。`;
+  if (newsParagraphs(item.body).length > NEWS_LIMITS.paragraphs) return `段落が多すぎます（${NEWS_LIMITS.paragraphs}つまで）。`;
+  if (item.body.length > NEWS_LIMITS.body) return `本文が長すぎます（${NEWS_LIMITS.body}字まで）。`;
   return null;
 }
 
@@ -168,9 +180,9 @@ const UNFIT: readonly [RegExp, string][] = [
   [/`|\*\*|^#{1,6} /m, '書式の記号'],
 ];
 
-/** Why an item the Bot wrote is not put on, or null: its form, and words that are not for every member. */
+/** Why an item the Bot wrote is not put on, or null: its form and length, and words that are not for every member. */
 export function newsTextProblem(item: NewsInput): string | null {
-  const form = newsFormProblem(item);
+  const form = newsFormProblem(item) ?? newsLengthProblem(item);
   if (form) return form;
   const text = `${item.title}\n${item.body}`;
   const found = UNFIT.find(([pattern]) => pattern.test(text));

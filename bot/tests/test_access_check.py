@@ -341,6 +341,34 @@ class CommandBodyAuditTests(AuditedCase):
         asyncio.run(REMINDERS.Reminders.done.callback(obj, itx, 999))
         self.assertEqual(self.pairs(), [("remind.done", "accepted", None), ("remind.done", "failed", "NOT_FOUND")])
 
+    def test_any_member_may_finish_and_delete_a_reminder(self):
+        store = STORAGE.ReminderStore(self.dir / "data")
+        rem = store.add({"text": "資料を出す", "due": NOW.isoformat(), "creator_id": 1, "target_id": 2, "channel_id": 3,
+                         "repeat": "none", "flags": {}, "last_ping": None, "created_at": NOW.isoformat(), "done": False})
+        obj = SimpleNamespace(store=store)
+        itx = fake_itx(member(900000000000000001, "委員"), command_name="remind")
+        asyncio.run(REMINDERS.Reminders.done.callback(obj, itx, rem["id"]))
+        self.assertTrue(store.get(rem["id"])["done"])
+        asyncio.run(REMINDERS.Reminders.delete.callback(obj, itx, rem["id"]))
+        self.assertIsNone(store.get(rem["id"]))
+        # だれがしたかは、監査の記録とチャンネルに出る応答(本人だけの返事にしない)に残る
+        self.assertEqual([(r["cmd"], r["result"], r["actor"]) for r in self.rows()],
+                         [("remind.done", "ok", 900000000000000001), ("remind.delete", "ok", 900000000000000001)])
+        self.assertFalse(any(kwargs.get("ephemeral") for _, kwargs in itx.response.sent))
+
+    def test_a_long_reminder_list_is_shown_and_attached_whole(self):
+        store = STORAGE.ReminderStore(self.dir / "data")
+        for n in range(30):
+            store.add({"text": f"{n}番 " + "長い用件" * 40, "due": (NOW + timedelta(hours=n)).isoformat(), "creator_id": 1,
+                       "target_id": 2, "channel_id": 3, "repeat": "none", "flags": {}, "last_ping": None,
+                       "created_at": NOW.isoformat(), "done": False})
+        itx = fake_itx(member(900000000000000001, "委員"), command_name="remind")
+        asyncio.run(REMINDERS.Reminders.list_.callback(SimpleNamespace(store=store), itx))
+        text, kwargs = itx.response.sent[-1]
+        self.assertLessEqual(len(text), 2000)
+        self.assertIn("全部で 30 件", text)
+        self.assertIn("29番", kwargs["file"].fp.read().decode("utf-8"))
+
     def test_remind_add_with_an_unreadable_due_is_failed_with_validation(self):
         itx = fake_itx(member(900000000000000001, "委員"), command_name="remind")
         AC.enforce_for("remind.add", itx)

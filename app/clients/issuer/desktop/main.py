@@ -1055,7 +1055,8 @@ class App(tk.Tk):
         footer.pack(side='bottom', fill='x', pady=(10, 0))
         confirmation = tk.StringVar()
         required = preview.get('confirmation_code') or ('連番と重複防止を含めて初期化' if mode == 'force_reset_all' else '物品台帳を強制リセット' if mode == 'force_reset' else '物品台帳をリセット' if resetting else '上書きを実行' if mode == 'overwrite' else '変更を反映')
-        ack = tk.BooleanVar(value=False)
+        # Only a reset asks for confirmation; adding or updating items applies straight from this preview.
+        ack = tk.BooleanVar(value=mode != 'force_reset_all')
         if mode == 'force_reset_all':
             ttk.Checkbutton(footer, text='全PCの発行を停止した。未完了の発行予約も退避して初期化する', variable=ack).pack(anchor='w')
         if resetting:
@@ -1065,10 +1066,10 @@ class App(tk.Tk):
             entry = ttk.Entry(footer, textvariable=confirmation, width=8 if short_code else 40)
             entry.pack(side='left', fill='x', expand=not short_code, padx=(0, 12))
             entry.focus_set()
-        else:
-            ttk.Checkbutton(footer, text='変更するNo.と内容を確認した', variable=ack).pack(side='left')
+        def allowed():
+            return not preview['blocked_count'] and (not resetting or confirmation.get() == required) and ack.get()
         def apply():
-            if preview['blocked_count'] or (resetting and confirmation.get() != required) or (not resetting and not ack.get()) or (mode == 'force_reset_all' and not ack.get()):
+            if not allowed():
                 return
             dialog.destroy()
             def job():
@@ -1084,10 +1085,10 @@ class App(tk.Tk):
         apply_button.pack(side='right')
         ttk.Button(footer, text='キャンセル', command=dialog.destroy).pack(side='right', padx=8)
         def toggle(*_):
-            allowed = not preview['blocked_count'] and (confirmation.get() == required if resetting else ack.get()) and (mode != 'force_reset_all' or ack.get())
-            apply_button.configure(state='normal' if allowed else 'disabled')
+            apply_button.configure(state='normal' if allowed() else 'disabled')
         confirmation.trace_add('write', toggle)
         ack.trace_add('write', toggle)
+        toggle()
         details = tk.Text(outer, height=4, wrap='word', state='disabled', font=('Meiryo UI', 9))
         details.pack(side='bottom', fill='x', pady=(8, 0))
         frame = ttk.Frame(outer)

@@ -44,7 +44,7 @@ test('editor sees email and LINE on their own tabs, previews the exact reply, ed
   await expect(reply.getByTestId('line-reply-target')).toHaveText('顧客サンプルL1（1:1 トーク・ID …c001）');
   const box = reply.getByRole('textbox', { name: '本文' });
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
-  await expect(reply.locator('#line-reply-body-error')).toHaveText('本文を入力してください。');
+  await expect(reply.locator('#line-reply-body-error')).toHaveText('本文を入力するか、画像かファイルを付けてください。');
   await box.fill('E2E の返信（合成）。2026年11月13日（木）に伺います。');
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
   const preview = page.getByTestId('line-reply-preview');
@@ -68,7 +68,8 @@ test('editor sees email and LINE on their own tabs, previews the exact reply, ed
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(page.getByTestId('preview-body')).toHaveText('E2E の返信（合成・修正）');
   await expect(preview.getByTestId('line-screen')).toContainText('気になる点は見つかりませんでした');
-  await page.getByLabel('この送信先と内容で送信します').check();
+  // Nothing to look at again: no tick is asked for.
+  await expect(preview.getByTestId('line-reply-confirm')).toHaveCount(0);
   await page.getByRole('button', { name: '模擬送信する' }).dblclick();
 
   await expect(page.getByTestId('line-reply-message')).toContainText('受付済み（模擬）');
@@ -222,7 +223,7 @@ test('a LINE reply starts with the committee short signature, which alone is not
   const signature = 'ーーー\n合成 医学薬学祭実行委員会\n内務部 合成 次郎';
   await expect(box).toHaveValue(`\n\n${signature}`);
   await reply.getByRole('button', { name: '送信内容を確認' }).click();
-  await expect(reply.locator('#line-reply-body-error')).toHaveText('本文を入力してください。');
+  await expect(reply.locator('#line-reply-body-error')).toHaveText('本文を入力するか、画像かファイルを付けてください。');
 
   await box.fill(`ご連絡ありがとうございます。\n\n${signature}`);
   await reply.getByRole('button', { name: '送信内容を確認' }).click();

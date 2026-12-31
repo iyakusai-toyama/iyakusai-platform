@@ -399,6 +399,13 @@ def _person(names: dict[str, str], uid) -> str:
     return names.get(str(uid)) or UNKNOWN_PERSON
 
 
+def _holders(names: dict[str, str], task) -> str:
+    """担当の表示。主担当のいないタスクに副担当がいれば、その名前を出す(「未定」と書かない)。"""
+    if task.assignee_id is None and task.helpers:
+        return "主担当なし(副担当: " + "・".join(_person(names, u) for u in task.helpers) + ")"
+    return _person(names, task.assignee_id)
+
+
 def _dept_label(tags: Iterable[str]) -> str:
     labels = [ALL_DEPARTMENTS[t][0] for t in tags if t in ALL_DEPARTMENTS]
     return "・".join(labels) if labels else "(部局なし)"
@@ -449,7 +456,7 @@ def render_tasks(views: list, names: dict[str, str], now: datetime, interval_min
             due += "(今日が期限)"
         out.append(f"### #{t.number} {_one_line(t.title)}")
         out.append(f"- 状態: {STATUS_LABELS.get(t.status, t.status)} / 期限: {due} / 部局: {_dept_label(t.tags)}"
-                   f" / 担当: {_person(names, t.assignee_id)}")
+                   f" / 担当: {_holders(names, t)}")
         if t.description.strip():
             out.append(f"- 説明: {_block(t.description)}")
         for f in REQUIREMENT_FIELDS:
@@ -464,7 +471,7 @@ def render_tasks(views: list, names: dict[str, str], now: datetime, interval_min
         out.append("- (完了したタスクはない)")
     for v in sorted(done_views, key=lambda v: (v.task.updated_at, v.task.number), reverse=True):
         t = v.task
-        out.append(f"- #{t.number} {_one_line(t.title)} / 部局: {_dept_label(t.tags)} / 担当: {_person(names, t.assignee_id)}"
+        out.append(f"- #{t.number} {_one_line(t.title)} / 部局: {_dept_label(t.tags)} / 担当: {_holders(names, t)}"
                    f" / 完了(最終更新): {_jst(t.updated_at)} JST({_person(names, t.updated_by)})")
     return "\n".join(out) + "\n"
 

@@ -15,8 +15,11 @@ const ATTACHMENT_ID_RE = /^A-[0-9a-f]{32}$/;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const MAX_QTY = 9999;
-export const MAX_ATTACHMENTS_PER_OWNER = 30;
-export const MAX_LINES = 60;
+// Far above what one item or one loan has (2026-12-31; 30 and 60 before): only so a request cannot grow without end.
+export const MAX_ATTACHMENTS_PER_OWNER = 300;
+export const MAX_LINES = 1000;
+/** A note on an item, a line or a check (2026-12-31; 200 before). */
+export const MAX_MEMO = 1000;
 
 export function obj(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Buffer.isBuffer(value)) {
@@ -45,7 +48,7 @@ export function line(value: unknown, label: string, max: number, required = true
   if (typeof value !== 'string') throw new RentalError(400, `${label}を文字で入力してください。`);
   const text = pyStrip(value);
   if (required && !text) throw new RentalError(400, `${label}を入力してください。`);
-  if ([...text].length > max) throw new RentalError(400, `${label}は${max}文字以内で入力してください。`);
+  if ([...text].length > max) throw new RentalError(400, `${label}は${max.toLocaleString('ja-JP')}文字以内で入力してください（いま${[...text].length.toLocaleString('ja-JP')}文字）。`);
   if ([...text].some((ch) => ch.codePointAt(0)! < 32 || ch.codePointAt(0) === 127)) {
     throw new RentalError(400, `${label}に改行や制御文字は使えません。`);
   }
@@ -57,7 +60,7 @@ export function note(value: unknown, label: string, max: number): string {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw new RentalError(400, `${label}を文字で入力してください。`);
   const text = pyStrip(value);
-  if ([...text].length > max) throw new RentalError(400, `${label}は${max}文字以内で入力してください。`);
+  if ([...text].length > max) throw new RentalError(400, `${label}は${max.toLocaleString('ja-JP')}文字以内で入力してください（いま${[...text].length.toLocaleString('ja-JP')}文字）。`);
   if ([...text].some((ch) => { const c = ch.codePointAt(0)!; return c < 32 && c !== 10 && c !== 9 || c === 127; })) {
     throw new RentalError(400, `${label}に使えない文字が含まれています。`);
   }

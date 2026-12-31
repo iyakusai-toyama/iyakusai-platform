@@ -198,7 +198,7 @@ describe('the switch', () => {
     expect(ledger.txBySource('migration', 'J-000008#1')).toMatchObject({ date: '2026-03-20', accrualDate: '2026-03-05', counterparty: '委員イ', accountId: a.cash });
     // The old journals are read only from now on.
     expect(() => books.insertJournal({ ...setupJournal(a), date: '2026-12-01' }, null, ACTOR, NOW)).toThrow();
-    expect(books.history('conversion', 'books', 10).map((h) => h.action)).toContain('conversion_switched');
+    expect(books.history('conversion', 'books').map((h) => h.action)).toContain('conversion_switched');
   });
 
   it('refuses a plan other than the previewed one, and writes nothing', () => {
@@ -611,7 +611,7 @@ describe('the journals’ receipts at the switch (receipts-move.ts, 2026-12-05)'
     expect(ownerOf(r.split)).toEqual(['tx', ledger.txBySource('migration', 'J-000008#1')!.id]);
     expect(ownerOf(r.deposit)).toEqual(['tx', ledger.txBySource('payments', 'dp_00000000000000a1')!.id]);
     expect(books.receipts('journal', deposit)).toEqual([]);
-    expect(books.history('tx', ledger.txBySource('migration', 'J-000004')!.id, 10).map((h) => h.action)).toContain('receipt_moved');
+    expect(books.history('tx', ledger.txBySource('migration', 'J-000004')!.id).map((h) => h.action)).toContain('receipt_moved');
   });
 
   it('takes a file attached from 証憑 along: it reads as attached to the transaction, and to the journal again after the way back', () => {

@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { cleanText, type AssistantJob, type AssistantMeta } from '../../shared/assistant';
-import { composeMailRequest, MAIL_LIMITS, MAIL_RELATIONS, splitMailDraft, type MailRelation } from '../../shared/mailDraft';
+import { composeMailRequest, MAIL_LIMITS, MAIL_RELATIONS, namesWithin, splitMailDraft, type MailRelation } from '../../shared/mailDraft';
 import { addresseeName, type BotReplyRequest } from '../../shared/mailHandoff';
 import { api, toFailure, type ApiFailure } from '../api';
+import { overLimit } from '../textLimit';
 import { BotText } from './bot/BotText';
 import { ErrorLine, operationFor, settleOperation, type OperationSlots } from './bot/common';
 import { JobPanel } from './bot/JobPanel';
@@ -18,7 +19,7 @@ type Field = 'to' | 'purpose' | 'received';
  */
 function firstTo(reply: BotReplyRequest | null, toNames: string[]): string {
   const named = toNames.filter((n) => n !== '（名前なし）').map(addresseeName).filter(Boolean);
-  if (named.length > 0) return named.join('、').slice(0, MAIL_LIMITS.toMax);
+  if (named.length > 0) return namesWithin(named, MAIL_LIMITS.toMax);
   return reply && !reply.to.includes('@') ? reply.to : '';
 }
 
@@ -138,9 +139,11 @@ export function MailDraftAsk({
     const receivedText = cleanText(received);
     const answering = !!reply && !!receivedText;
     if (!toText && !answering) return refuse('to', '相手を入力してください。');
+    const toOver = overLimit('相手', toText, MAIL_LIMITS.toMax);
+    if (toOver) return refuse('to', toOver);
     if (!purposeText && !answering) return refuse('purpose', '要件を入力してください。');
-    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax} 字までです。短くしてから依頼してください。`);
-    if (receivedText.length > MAIL_LIMITS.receivedMax) return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax} 字までです。質問や依頼の部分だけを残してください。`);
+    if (purposeText.length > MAIL_LIMITS.purposeMax) return refuse('purpose', `要件は ${MAIL_LIMITS.purposeMax.toLocaleString('ja-JP')} 字までです（いま ${purposeText.length.toLocaleString('ja-JP')} 字）。短くしてから依頼してください。`);
+    if (receivedText.length > MAIL_LIMITS.receivedMax) return refuse('received', `返信先のメール本文は ${MAIL_LIMITS.receivedMax.toLocaleString('ja-JP')} 字までです（いま ${receivedText.length.toLocaleString('ja-JP')} 字）。質問や依頼の部分だけを残してください。`);
     setFormMessage(null);
     setError(null);
     const request = requestOf(toText, purposeText, receivedText);
@@ -188,7 +191,7 @@ export function MailDraftAsk({
       </p>
       {reply?.cut && (
         <p className="status info" role="status" data-testid="compose-bot-cut">
-          届いたメールが長いので、最初の {MAIL_LIMITS.receivedMax} 字だけを渡します。質問や依頼の部分が入っているか、「詳細」で確認してください。
+          届いたメールが長いので、最初の {MAIL_LIMITS.receivedMax.toLocaleString('ja-JP')} 字だけを渡します。質問や依頼の部分が入っているか、「詳細」で確認してください。
         </p>
       )}
       <label htmlFor={`${idPrefix}-to`}>相手</label>
@@ -199,7 +202,6 @@ export function MailDraftAsk({
         id={`${idPrefix}-to`}
         ref={toField}
         type="text"
-        maxLength={MAIL_LIMITS.toMax}
         value={to}
         onChange={(e) => setTo(e.target.value)}
         onKeyDown={enterAsks}
@@ -225,7 +227,7 @@ export function MailDraftAsk({
         data-testid="compose-bot-purpose"
       />
       <p id={`${idPrefix}-purpose-count`} className={`counter ${purpose.length > MAIL_LIMITS.purposeMax ? 'over' : ''}`}>
-        {purpose.length}／{MAIL_LIMITS.purposeMax}字
+        {purpose.length.toLocaleString('ja-JP')}／{MAIL_LIMITS.purposeMax.toLocaleString('ja-JP')}字
       </p>
       {message('purpose')}
       <details className="bot-details" ref={details} data-testid="compose-bot-details">
@@ -250,7 +252,7 @@ export function MailDraftAsk({
               data-testid="compose-bot-received"
             />
             <p id={`${idPrefix}-received-count`} className={`counter ${received.length > MAIL_LIMITS.receivedMax ? 'over' : ''}`}>
-              {received.length}／{MAIL_LIMITS.receivedMax}字
+              {received.length.toLocaleString('ja-JP')}／{MAIL_LIMITS.receivedMax.toLocaleString('ja-JP')}字
             </p>
             {message('received')}
           </>

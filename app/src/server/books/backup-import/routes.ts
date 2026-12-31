@@ -148,7 +148,7 @@ export function registerBackupImportRoutes(app: FastifyInstance, ctx: BooksRoute
     return { plan: open(user, reading).plan, view: view() };
   });
 
-  app.post('/api/books/backup-import', async (request): Promise<BackupImportResult> => {
+  app.post('/api/books/backup-import', { bodyLimit: 8 * 1024 * 1024 }, async (request): Promise<BackupImportResult> => {
     ctx.requireFeature(BACKUP_IMPORT_FEATURE);
     const user = ctx.editor(request);
     const body = deps.parse(importBody, request.body);

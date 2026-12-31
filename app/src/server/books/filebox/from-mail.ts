@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { ReceiptView } from '../../../shared/api.js';
 import { BOOKS_LIMITS, receiptName, sniffReceiptType } from '../../../shared/books.js';
-import { FILEBOX_FEATURE, FILEBOX_LIMITS, type FileboxFields, type MailFileboxSent, type MailFileboxSentResponse, type MailFileboxView } from '../../../shared/books-filebox.js';
+import { FILEBOX_FEATURE, type FileboxFields, type MailFileboxSent, type MailFileboxSentResponse, type MailFileboxView } from '../../../shared/books-filebox.js';
 import { DomainError, type User } from '../../domain/types.js';
 import type { BooksRouteContext } from '../context.js';
 import { fileboxPdfPages } from './pdf.js';
@@ -38,10 +38,17 @@ const cut = (text: string, max: number) => {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
 };
 
-/** 「件名」（差出人） of the mail, within the memo's length. The address is left out: the memo is read by more people than the mail. */
+/** The most of a subject and of a sender's name in the memo: far more than a mail has, and together under FILEBOX_LIMITS.memo. */
+const SUBJECT_MAX = 1500;
+const SENDER_MAX = 200;
+
+/**
+ * 「件名」（差出人） of the mail, whole (one longer than any real one ends with 「…」). The address is left out: the memo is
+ * read by more people than the mail.
+ */
 export function mailMemo(mail: Pick<ReceiptView, 'subject' | 'from' | 'originalFrom'>): string {
-  const sender = cut((mail.originalFrom ?? mail.from).name ?? '', 40);
-  return `メール「${cut(mail.subject, 70)}」${sender ? `（${sender}）` : ''}の添付`.slice(0, FILEBOX_LIMITS.memo);
+  const sender = cut((mail.originalFrom ?? mail.from).name ?? '', SENDER_MAX);
+  return `メール「${cut(mail.subject, SUBJECT_MAX)}」${sender ? `（${sender}）` : ''}の添付`;
 }
 
 export function registerFileboxFromMailRoutes(app: FastifyInstance, ctx: BooksRouteContext, h: FromMailHelpers): void {

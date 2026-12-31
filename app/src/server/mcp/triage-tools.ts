@@ -49,7 +49,7 @@ export function registerTriageTools({ server, run, mail, reader, clock }: Triage
         version,
         status: z.enum(HANDLING_STATUSES).optional(),
         assigneeId: z.string().min(1).max(40).nullable().optional().describe('担当の委員の assigneeId。me は接続した委員、null は担当なし'),
-        labels: z.array(z.string().min(1).max(LIMITS.labelMaxLength)).max(50).optional(),
+        labels: z.array(z.string().min(1).max(LIMITS.labelMaxLength)).optional(),
       }),
       annotations: WRITES,
     },

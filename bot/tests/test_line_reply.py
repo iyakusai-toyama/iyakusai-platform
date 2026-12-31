@@ -29,7 +29,7 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(L.LineReplySettings.from_mapping({"app_url": "http://iyakusai-app:5178"}).configured)
 
     def test_complete_values_are_configured(self):
-        s = L.LineReplySettings.from_mapping({"app_url": "http://iyakusai-app:5178/", "key_file": "/srv/k.key",
+        s = L.LineReplySettings.from_mapping({"app_url": "http://iyakusai-app:5178/", "key_file": str(Path.cwd() / "k.key"),
                                               "forum_channel_id": FORUM})
         self.assertTrue(s.configured)
         self.assertEqual(s.app_url, "http://iyakusai-app:5178")
@@ -118,7 +118,7 @@ class ParseTests(unittest.TestCase):
     NOW = datetime(2026, 11, 5, 3, 0, tzinfo=timezone.utc)
 
     def test_preview_ok_never_waits_longer_than_the_app(self):
-        later = (self.NOW + timedelta(hours=1)).isoformat()
+        later = (self.NOW + L.CONSENT_TTL + timedelta(hours=1)).isoformat()
         p = L.parse_preview(200, {"ok": True, "consentId": "c1", "orgName": "団体A", "recipients": 2,
                                   "expiresAt": later}, now=self.NOW)
         self.assertIsInstance(p, L.Preview)

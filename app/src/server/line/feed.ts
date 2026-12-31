@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { LineIngestReport } from '../../shared/line.js';
 import type { Fetch } from './messaging-api.js';
 import { applyEventBatch } from './ingest.js';
-import type { LineEventEnvelope } from './normalize.js';
+import { LINE_TEXT_MAX, type LineEventEnvelope } from './normalize.js';
 import type { LineStore } from './store.js';
 import type { LineMessage } from './types.js';
 
@@ -82,7 +82,7 @@ export function envelopeOf(record: FeedRecord, account: { id: string; destinatio
     case 'message': {
       const type = typeof record.message_type === 'string' && MESSAGE_TYPES.has(record.message_type) ? (record.message_type as 'text') : null;
       if (!type || !messageId) return null;
-      const text = type === 'text' && typeof record.text === 'string' ? record.text.slice(0, 5000) : undefined;
+      const text = type === 'text' && typeof record.text === 'string' ? record.text.slice(0, LINE_TEXT_MAX) : undefined;
       return { ...base, type: 'message', message: { id: messageId, type, ...(text !== undefined ? { text } : {}) } };
     }
     case 'unsend':
@@ -115,7 +115,7 @@ export interface FeedOptions {
 
 const PAGE = 200;
 const MAX_PAGES = 50;
-/** 200 records of at most 5,000 characters of text each, with room for the other fields. */
+/** 200 records of at most 20,000 characters of text each, with room for the other fields. */
 const MAX_PAGE_CHARS = 8_000_000;
 
 export const feedCursorKey = (accountId: string) => `receiver:${accountId}`;

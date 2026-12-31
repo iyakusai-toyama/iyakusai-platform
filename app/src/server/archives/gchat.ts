@@ -146,14 +146,14 @@ export class GchatArchive {
     return all.slice(Math.max(0, start - 1), Math.max(0, start - 1) + count).map(publicOf);
   }
 
-  /** Messages containing every word of the query (NFKC, any case), newest first. */
-  search(query: string, limit: number): { hits: ArchiveMessage[]; more: boolean } {
+  /** Messages containing every word of the query (NFKC, any case), newest first: `limit` of them after the first `skip`. */
+  search(query: string, limit: number, skip = 0): { hits: ArchiveMessage[]; more: boolean } {
     const words = normalizeQuery(query).split(/\s+/).filter(Boolean);
     if (words.length === 0) return { hits: [], more: false };
     const found: Stored[] = [];
     for (const list of this.bySpace.values()) for (const m of list) if (words.every((w) => m.haystack.includes(w))) found.push(m);
     found.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    return { hits: found.slice(0, limit).map(publicOf), more: found.length > limit };
+    return { hits: found.slice(skip, skip + limit).map(publicOf), more: found.length > skip + limit };
   }
 
   /** An attachment's bytes and name, or null when there is no such attachment or its file cannot be read. */

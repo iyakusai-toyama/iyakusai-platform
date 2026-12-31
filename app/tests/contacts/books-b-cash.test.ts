@@ -3,18 +3,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enterCash } from '../../src/server/books/cash/enter.js';
+import { CashStore } from '../../src/server/books/cash/store.js';
 import { LedgerStore, moneyBalance, setClosedThrough } from '../../src/server/books/ledger/index.js';
 import type { BooksStore } from '../../src/server/books/store.js';
 import { StateStore } from '../../src/server/domain/store.js';
 import { buildApp, SESSION_COOKIE } from '../../src/server/http/app.js';
 import { openDemoBooks } from '../../src/server/payments/demo.js';
+import { CASH_LIMITS } from '../../src/shared/books-cash.js';
 import { seedState, T0, TEST_HOST, TEST_PORT } from '../helpers.js';
 
 // 現金出納帳・金庫 (担当 B): the routes under /api/books/ledger/cash on the demo's books after the switch (版 '2').
 // The order of the checks (the switch 404, the permission 403, the version 409), a movement written as a transaction
 // of the book at once (source 'cash'), the second person's check from the line on (a setting; the line of the time
-// is kept), not by the person who put it in, a sending back and a withdrawal (the transaction is withdrawn with the
-// reason), and a count of the safe against moneyBalance with the reason of a difference. Synthetic names and amounts
+// is kept), by anyone else who can see the books, a sending back and a withdrawal (the transaction is withdrawn with
+// the reason), and a count of the safe against moneyBalance, its difference's reason optional and written later. Synthetic names and amounts
 // only; the demo's personas (u-editor-c: 会計の確定, u-viewer-b: 会計を見る, u-editor-a: a member without either).
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -84,7 +87,7 @@ async function demoApp(opts: { version?: '1' | '2'; on?: boolean } = {}) {
       clientToken,
       entry: { kind: 'income', date: TODAY, accountId: cash, toAccountId: null, categoryId: idOf(books, '雑収入'), counterparty: '合成の相手先', memo: '合成の摘要', department: '', witnessId: null, ...e },
     });
-  return { books, ledger, call, switchOn, cash, bank, balance, entry };
+  return { demo, books, ledger, call, switchOn, cash, bank, balance, entry };
 }
 
 describe('the order of the checks', () => {
@@ -174,13 +177,10 @@ describe('a movement of cash', () => {
 });
 
 describe('the second person’s check', () => {
-  it('waits from the line on for the person who watched, not the person who put it in', async () => {
+  it('waits from the line on for another person than the one who put it in', async () => {
     const { call, entry, ledger, balance, books } = await demoApp();
     const start = balance();
-    // Under the line (99,999): no one has to watch. On the line (100,000): someone must, and not oneself.
-    const noWitness = await entry(EDITOR, { amountYen: 100_000 });
-    expect([noWitness.status, noWitness.json.details?.field]).toEqual([422, 'witnessId']);
-    expect(noWitness.json.message).toContain('100,000円以上');
+    // Naming the one who watched is optional; oneself and a person without 会計を見る cannot be named.
     const self = await entry(EDITOR, { amountYen: 100_000, witnessId: EDITOR });
     expect([self.status, self.json.details?.field]).toEqual([422, 'witnessId']);
     const cannotSee = await entry(EDITOR, { amountYen: 100_000, witnessId: MEMBER });
@@ -196,13 +196,13 @@ describe('the second person’s check', () => {
     expect(balance()).toBe(start + 100_000);
     const summary = await call(VIEWER, 'GET', '/api/books/summary?fiscalYear=2026');
     expect(summary.json.sectionCounts.cash).toBe(1);
-    // 現金の立ち会い確認 (2026-12-21): the count of what waits for the asking member's own check; not for the one who put it in.
+    // The count of what the asking member can check; not for the one who put it in.
     expect(summary.json.sectionCounts.cashWitness).toBe(1);
     expect((await call(EDITOR, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts.cashWitness).toBe(0);
     const seen = await call(VIEWER, 'GET', '/api/books/ledger/cash');
     expect(seen.json.pending).toEqual([expect.objectContaining({ id: e.id, canConfirm: true, canVoid: false })]);
 
-    // The person who put it in cannot check it (本人以外の確認), nor can anyone but the person named.
+    // The person who put it in cannot check it (本人以外の確認), nor can one without 会計を見る.
     const own = await call(EDITOR, 'POST', `/api/books/ledger/cash/entries/${e.id}/confirm`, { expectedVersion: e.version });
     expect(own.status).toBe(403);
     expect(own.json.message).toContain('自分で登録した出し入れ');
@@ -219,6 +219,44 @@ describe('the second person’s check', () => {
     expect(actions).toEqual([`cash_entered:${EDITOR}`, `cash_confirmed:${VIEWER}`]);
   });
 
+  it('is checked by anyone else who can see the books, with no one named or when the one named is another person', async () => {
+    const { call, entry, books, demo } = await demoApp();
+    demo.payments.setAccess(demo.payments.accessRevision(), { kind: 'user', id: MEMBER }, 'accounting.view', true, 'test', T0);
+    // No one named: it waits, and any of the others can check it or send it back.
+    const none = (await entry(EDITOR, { amountYen: 100_000 })).json.entry;
+    expect(none).toMatchObject({ state: 'pending', needsCheck: true, witnessId: null, witnessName: '', canConfirm: false });
+    // Another person than the one named.
+    const named = (await entry(EDITOR, { amountYen: 150_000, witnessId: VIEWER })).json.entry;
+    for (const who of [VIEWER, MEMBER]) {
+      const seen = await call(who, 'GET', '/api/books/ledger/cash');
+      expect(seen.json.pending.map((e: { id: string; canConfirm: boolean }) => [e.id, e.canConfirm]).sort()).toEqual([[none.id, true], [named.id, true]].sort());
+      expect((await call(who, 'GET', '/api/books/summary?fiscalYear=2026')).json.sectionCounts.cashWitness).toBe(2);
+    }
+    expect((await call(EDITOR, 'POST', `/api/books/ledger/cash/entries/${none.id}/confirm`, { expectedVersion: none.version })).status).toBe(403);
+    expect((await call(MEMBER, 'POST', `/api/books/ledger/cash/entries/${none.id}/confirm`, { expectedVersion: none.version })).json.entry).toMatchObject({ state: 'confirmed', witnessId: null });
+    const back = await call(MEMBER, 'POST', `/api/books/ledger/cash/entries/${named.id}/return`, { expectedVersion: named.version, reason: '合成の理由' });
+    expect(back.json.entry).toMatchObject({ state: 'returned', witnessId: VIEWER, voidReason: '合成の理由' });
+    // The history tells whether it was the person named.
+    const detail = (id: string) => books.db.prepare("SELECT detail_json FROM history WHERE subject='cash' AND subject_id=? ORDER BY id DESC LIMIT 1").get(id) as { detail_json: string };
+    expect(JSON.parse(detail(none.id).detail_json)).toMatchObject({ witness: false });
+    expect(JSON.parse(detail(named.id).detail_json)).toMatchObject({ witness: false, reason: '合成の理由' });
+  });
+
+  it('lists every movement of the year', async () => {
+    const { call, ledger, entry, books, cash } = await demoApp();
+    const store = new CashStore(books);
+    const category = idOf(books, '雑収入');
+    ledger.run(() => {
+      for (let i = 0; i < 520; i += 1) {
+        enterCash(ledger, store, { kind: 'income', date: '2026-05-01', accountId: cash, toAccountId: null, categoryId: category, amountYen: 100 + i, counterparty: '合成', memo: '合成', department: '', witnessId: null }, { clientToken: null, checkYen: 100_000, actor: EDITOR, now: T0 });
+      }
+    });
+    const last = (await entry(EDITOR, { amountYen: 1 })).json.entry;
+    const list = (await call(VIEWER, 'GET', '/api/books/ledger/cash?fiscalYear=2026')).json.entries as { id: string }[];
+    expect(list).toHaveLength(521);
+    expect(list[0]!.id).toBe(last.id);
+  });
+
   it('takes the line from the settings, and keeps the line of the time on each movement', async () => {
     const { call, entry, cash } = await demoApp();
     const before = await entry(EDITOR, { amountYen: 60_000 });
@@ -229,18 +267,16 @@ describe('the second person’s check', () => {
     expect([bad.status, bad.json.details?.field]).toEqual([422, 'checkYen']);
     const set = await call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: 1, settings: { checkYen: 50_000, accountIds: [cash] } });
     expect(set.status).toBe(200);
-    // A screen of before K3 sends no closeRule: the one kept (the default, stop) stays.
-    expect(set.json.settings).toEqual({ checkYen: 50_000, accountIds: [cash], closeRule: 'stop', version: 2 });
+    expect(set.json.settings).toEqual({ checkYen: 50_000, accountIds: [cash], version: 2 });
     expect((await call(EDITOR, 'PUT', '/api/books/ledger/cash/settings', { expectedVersion: 1, settings: { checkYen: 70_000, accountIds: [cash] } })).status).toBe(409);
     // From now on 50,000 needs a check; 49,999 does not; the movement of before keeps its line.
     expect((await entry(EDITOR, { amountYen: 49_999 })).json.entry).toMatchObject({ state: 'recorded', checkYen: 50_000 });
-    expect((await entry(EDITOR, { amountYen: 50_000 })).json.details?.field).toBe('witnessId');
-    expect((await entry(EDITOR, { amountYen: 50_000, witnessId: VIEWER })).json.entry).toMatchObject({ state: 'pending', checkYen: 50_000 });
+    expect((await entry(EDITOR, { amountYen: 50_000 })).json.entry).toMatchObject({ state: 'pending', checkYen: 50_000 });
     const list = (await call(VIEWER, 'GET', '/api/books/ledger/cash')).json.entries as { id: string; state: string; checkYen: number }[];
     expect(list.find((x) => x.id === before.json.entry.id)).toMatchObject({ state: 'recorded', checkYen: 100_000 });
   });
 
-  it('is sent back by the person who watched, with a reason: the transaction is withdrawn', async () => {
+  it('is sent back by another person, with a reason: the transaction is withdrawn', async () => {
     const { call, entry, ledger, balance } = await demoApp();
     const start = balance();
     const e = (await entry(EDITOR, { amountYen: 120_000, witnessId: VIEWER })).json.entry;
@@ -320,7 +356,7 @@ describe('more than one cash account', () => {
 });
 
 describe('counting the safe (実査)', () => {
-  it('compares the pieces with the book’s balance of the day, and asks the reason of a difference', async () => {
+  it('compares the pieces with the book’s balance of the day; the reason of a difference is optional', async () => {
     const { call, cash, bank, balance } = await demoApp();
     const book = balance();
     const count = (persona: string, c: Record<string, unknown>, clientToken = newToken()) =>
@@ -328,19 +364,19 @@ describe('counting the safe (実査)', () => {
     const at = await call(VIEWER, 'GET', `/api/books/ledger/cash/balance?accountId=${cash}&date=${TODAY}`);
     expect(at.json).toEqual({ accountId: cash, date: TODAY, bookYen: book, pendingCount: 0 });
 
-    // The pieces add up to 1,000 yen less than the book: refused without a reason, kept with it.
+    // The pieces add up to 1,000 yen less than the book: kept as it is, with a reason or without one.
     const tenThousands = Math.floor((book - 1_000) / 10_000);
     const rest = book - 1_000 - tenThousands * 10_000;
     const pieces = { '10000': tenThousands, '1': rest };
     const short = await count(EDITOR, { denominations: pieces });
-    expect([short.status, short.json.details?.field]).toEqual([422, 'reason']);
-    expect(short.json.message).toContain('1,000円 違います');
+    expect(short.status).toBe(201);
+    expect(short.json.count).toMatchObject({ differenceYen: -1_000, reason: '' });
     const token = newToken();
     const kept = await count(EDITOR, { denominations: { ...pieces, '500': 0 }, witnessId: VIEWER, reason: '原因を調べる（合成）' }, token);
     expect(kept.status).toBe(201);
     expect(kept.json.count).toMatchObject({ countedYen: book - 1_000, bookYen: book, differenceYen: -1_000, reason: '原因を調べる（合成）', countedByName: '編集担当C', witnessName: '閲覧担当B', denominations: pieces });
     expect((await count(EDITOR, { countedYen: 1 }, token)).json.count.id).toBe(kept.json.count.id);
-    // The same as the book: no reason needed.
+    // The same as the book.
     const even = await count(EDITOR, { countedYen: book });
     expect(even.status).toBe(201);
     expect(even.json.count.differenceYen).toBe(0);
@@ -353,7 +389,29 @@ describe('counting the safe (実査)', () => {
     const earlier = await count(EDITOR, { countedOn: '2026-07-14', countedYen: balance(cash, '2026-07-14') });
     expect(earlier.json.count.differenceYen).toBe(0);
     const list = (await call(VIEWER, 'GET', '/api/books/ledger/cash?fiscalYear=2026')).json.counts as { id: string }[];
-    expect(list.map((c) => c.id)).toEqual([even.json.count.id, kept.json.count.id, earlier.json.count.id]);
+    expect(list.map((c) => c.id)).toEqual([even.json.count.id, kept.json.count.id, short.json.count.id, earlier.json.count.id]);
+  });
+
+  it('takes the reason of a difference after the count, and keeps what it was before in the history', async () => {
+    const { call, cash, balance, books } = await demoApp();
+    const made = (await call(EDITOR, 'POST', '/api/books/ledger/cash/counts', { clientToken: newToken(), count: { accountId: cash, countedOn: TODAY, denominations: null, countedYen: balance() - 300, witnessId: null, reason: '' } })).json.count;
+    const write = (persona: string, expected: string, reason: string) => call(persona, 'POST', `/api/books/ledger/cash/counts/${made.id}/reason`, { expected, reason });
+    expect((await write(VIEWER, '', '合成の理由')).status).toBe(403);
+    const first = await write(EDITOR, '', '  釣り銭の渡し間違い（合成）  ');
+    expect([first.status, first.json.count.reason]).toEqual([200, '釣り銭の渡し間違い（合成）']);
+    // The figures of the count stay.
+    expect(first.json.count).toMatchObject({ id: made.id, countedYen: made.countedYen, bookYen: made.bookYen, differenceYen: -300 });
+    // Someone wrote it meanwhile: refused, and nothing is lost.
+    expect((await write(EDITOR, '', '別の理由')).status).toBe(409);
+    // Longer than the field holds: said, not cut.
+    const long = await write(EDITOR, '釣り銭の渡し間違い（合成）', '長'.repeat(CASH_LIMITS.reason + 1));
+    expect([long.status, long.json.details?.field]).toEqual([422, 'reason']);
+    // It can be taken away again.
+    expect((await write(EDITOR, '釣り銭の渡し間違い（合成）', '')).json.count.reason).toBe('');
+    const history = books.db.prepare("SELECT action, detail_json FROM history WHERE subject='cash' AND subject_id=? ORDER BY id").all(made.id) as { action: string; detail_json: string }[];
+    expect(history.map((h) => h.action)).toEqual(['cash_counted', 'cash_count_reason', 'cash_count_reason']);
+    expect(JSON.parse(history[1]!.detail_json)).toEqual({ before: '', after: '釣り銭の渡し間違い（合成）' });
+    expect(JSON.parse(history[2]!.detail_json)).toEqual({ before: '釣り銭の渡し間違い（合成）', after: '' });
   });
 
   it('says how many movements on the account still wait for their check', async () => {

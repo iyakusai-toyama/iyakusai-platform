@@ -108,7 +108,7 @@ function TimelineRow({ entry: e, accountName }: { entry: TimelineEntry; accountN
         {e.o.broadcastId ? ' ・ 一斉送信' : ''}
         {e.o.via === 'discord' ? ' ・ Discord から' : ''}
       </span>
-      <span className="line-text">{e.o.body}</span>
+      {e.o.body && <span className="line-text">{e.o.body}</span>}
       {sentImages(e.o).map((img, i) => (
         <img key={img.previewUrl} className="line-image-thumb" src={img.previewUrl} alt={`送信した画像 ${i + 1}`} />
       ))}
@@ -173,7 +173,7 @@ function OutboxItem({ item, canRetry, onChanged }: { item: OutboxView; canRetry:
         {item.statusLabel}
       </strong>
       <span className="hint">{item.statusNote}</span>
-      <pre className="mail-text">{item.body}</pre>
+      {item.body && <pre className="mail-text">{item.body}</pre>}
       <details>
         <summary>試行の記録（{item.attempts.length} 回）</summary>
         <ul>

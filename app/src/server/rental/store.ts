@@ -3,7 +3,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } fr
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkPhoto, type CheckedPhoto } from './image-probe.js';
-import { BORROWER_ID_RE, borrowerName, canonical, itemCode, MAX_PHOTOS, MIN_BORROW_PHOTOS, operationUuid, RentalError, textField, utcNow, validateMetadata, type IrregularDetails } from './validate.js';
+import { BORROWER_ID_RE, borrowerName, canonical, itemCode, MAX_PHOTOS, operationUuid, RentalError, textField, utcNow, validateMetadata, type IrregularDetails } from './validate.js';
 import { removals } from './item-removal.js';
 import { openWal } from '../sqlite-wal.js';
 
@@ -31,7 +31,7 @@ export interface RentalSummary {
   /** Ready items that already have a planned group (lent when the group comes). */
   planned: number;
   loanedByGroup: { borrower: string; loaned: number; since: string }[];
-  /** Items returned with a problem, up to 20. */
+  /** Items returned with a problem, by code. */
   review: { code: string; name: string }[];
 }
 
@@ -414,7 +414,7 @@ export class RentalStore {
     }
     return {
       generated_at: utcNow(), item,
-      ...(item.card_kind === 'irregular' ? { irregular_history: this.all('SELECT id,metadata FROM operations WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC LIMIT 50', String(item.code), this.ledgerGeneration()).map((r) => {
+      ...(item.card_kind === 'irregular' ? { irregular_history: this.all('SELECT id,metadata FROM operations WHERE item_code=? AND ledger_generation=? ORDER BY server_at DESC,rowid DESC', String(item.code), this.ledgerGeneration()).map((r) => {
         const a = this.correctedArchive(String(r.id), JSON.parse(String(r.metadata)) as Row, fix);
         const previous = a.previous_loan as Row | null | undefined;
         const loanFix = previous?.operation_id ? fix.borrowers.get(String(previous.operation_id)) : undefined;
@@ -436,7 +436,7 @@ export class RentalStore {
   /** Validated photo access for signed-in rental staff; operation JSON is never served here. */
   loanPhoto(opId: unknown, index: unknown) {
     const id = operationUuid(opId);
-    if (typeof index !== 'string' || !/^[1-5]$/.test(index)) throw new RentalError(404, 'この写真は記録されていません。', 'not_found');
+    if (typeof index !== 'string' || !/^[1-9]\d?$/.test(index) || Number(index) > MAX_PHOTOS) throw new RentalError(404, 'この写真は記録されていません。', 'not_found');
     if (!this.get('SELECT id FROM operations WHERE id=?', id)) throw new RentalError(404, '写真は記録されていません。', 'not_found');
     return this.spooledFile(id, Number(index));
   }
@@ -459,7 +459,7 @@ export class RentalStore {
       if (at && (!g.since || at < g.since)) g.since = at;
       groups.set(borrower, g);
     }
-    const review = this.all("SELECT code,name FROM items WHERE archived_at IS NULL AND status='review' ORDER BY code LIMIT 20").map((r) => ({ code: String(r.code), name: String(r.name) }));
+    const review = this.all("SELECT code,name FROM items WHERE archived_at IS NULL AND status='review' ORDER BY code").map((r) => ({ code: String(r.code), name: String(r.name) }));
     return {
       total,
       counts,
@@ -596,7 +596,7 @@ export class RentalStore {
 
   submit(rawMeta: unknown, photoBytes: Buffer[], actor: Actor): Receipt {
     const meta = validateMetadata(rawMeta);
-    if (photoBytes.length > MAX_PHOTOS) throw new RentalError(400, '写真は最大5枚です。');
+    if (photoBytes.length > MAX_PHOTOS) throw new RentalError(400, `写真は最大${MAX_PHOTOS}枚です。`);
     const photos: CheckedPhoto[] = photoBytes.map((p) => checkPhoto(p));
     const descriptor = photos.map((p) => ({ sha256: p.sha256, size: p.size, mime: p.mime }));
     const fingerprint = sha256(canonical({ metadata: meta, photos: descriptor }));
@@ -623,8 +623,8 @@ export class RentalStore {
       if (isIrregular && meta.action !== 'borrow' && (!activeDetails || row.status !== 'loaned')) throw new RentalError(409, 'このカードは貸出中ではありません。過去の内容は履歴で確認してください。');
       const details = isIrregular ? (meta.action === 'borrow' ? meta.irregular : activeDetails) : undefined;
       const photoRequired = details ? details.item_scope === '学外' : row.photo_required == null ? null : row.photo_required === 1;
-      if (photoRequired && photoBytes.length < 1) throw new RentalError(400, '学外物品は写真を1枚以上登録してください。', 'photo_required');
-      if (photoRequired == null && meta.action === 'borrow' && !meta.photo_skip && photoBytes.length < MIN_BORROW_PHOTOS) throw new RentalError(400, '区分未設定の旧物品は、貸出写真2枚または写真省略の明示が必要です。');
+      // The state at the loan is the evidence for an item borrowed from outside; a return or a check may go without photos.
+      if (photoRequired && meta.action === 'borrow' && photoBytes.length < 1) throw new RentalError(400, '学外物品の貸出には、写真を1枚以上追加してください。', 'photo_required');
       if (Number(row.version) !== meta.item_version) throw new RentalError(409, '物品の状態が更新されています。読み取り直してください。', 'version_conflict');
       const expected = meta.action === 'borrow' ? 'ready' : 'loaned';
       if (meta.action !== 'check' && row.status !== expected) throw new RentalError(409, 'この物品は現在この操作を受け付けられません。', 'state_conflict');

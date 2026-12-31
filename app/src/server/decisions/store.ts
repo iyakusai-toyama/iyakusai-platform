@@ -298,8 +298,8 @@ export class DecisionsStore {
     return (this.db.prepare("SELECT * FROM decisions WHERE supersedes=? AND status='revoked' ORDER BY created_at, id").all(id) as unknown as RawRow[]).map(DecisionsStore.row);
   }
 
-  history(id: string, limit = 100): HistoryRow[] {
-    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM decision_history WHERE decision_id=? ORDER BY id DESC LIMIT ?').all(id, limit) as { at: string; actor_id: string; action: string; changed_json: string }[];
+  history(id: string): HistoryRow[] {
+    const rows = this.db.prepare('SELECT at, actor_id, action, changed_json FROM decision_history WHERE decision_id=? ORDER BY id DESC').all(id) as { at: string; actor_id: string; action: string; changed_json: string }[];
     return rows.map((r) => ({ at: r.at, actorId: r.actor_id, action: r.action as DecisionAction, changed: JSON.parse(r.changed_json) as string[] }));
   }
 

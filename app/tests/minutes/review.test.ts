@@ -58,8 +58,8 @@ describe('sending the draft back to the AI', () => {
     const id = drafted();
     expect(store.get(id)).toMatchObject({ version: 2, draftRound: 0 });
     store.updateBody(id, 2, store.get(id)!.body.replace('（記入してください）', '合成 太郎、合成 花子'), 'u2', iso(T0));
-    expect(store.sendBack(id, 2, '期限を足して', 10, 'u2', iso(T0))).toBe('conflict');
-    const sent = store.sendBack(id, 3, '協賛の期限は11/20と言っていました', 10, 'u2', iso(T0 + 1000));
+    expect(store.sendBack(id, 2, '期限を足して', 'u2', iso(T0))).toBe('conflict');
+    const sent = store.sendBack(id, 3, '協賛の期限は11/20と言っていました', 'u2', iso(T0 + 1000));
     expect(sent).toMatchObject({ stage: 'summarize_wait', version: 4 });
     // While the AI works, the body is not open to edits.
     expect(store.updateBody(id, 4, 'x', 'u2', iso(T0))).toBe('locked');
@@ -81,13 +81,13 @@ describe('sending the draft back to the AI', () => {
 
   it('goes back to the draft as it was when the AI fails or runs out of time', () => {
     const id = drafted();
-    store.sendBack(id, 2, '一つ目', 10, 'u1', iso(T0));
+    store.sendBack(id, 2, '一つ目', 'u1', iso(T0));
     const job = store.claim(['summarize'], T0, iso(T0))!;
     expect(store.fail(id, job.leaseToken, 'summarize', 'Claude CLI が異常終了', iso(T0))).toBe(true);
     expect(store.get(id)).toMatchObject({ stage: 'draft', draft: draft, version: 3 });
     expect(store.reviews(id)).toMatchObject([{ status: 'failed', error: 'Claude CLI が異常終了' }]);
 
-    store.sendBack(id, 3, '二つ目', 10, 'u1', iso(T0));
+    store.sendBack(id, 3, '二つ目', 'u1', iso(T0));
     let at = T0;
     for (let i = 1; i <= MAX_ATTEMPTS; i++) {
       expect(store.claim(['summarize'], at, iso(at))?.row.attempts).toBe(i);
@@ -98,16 +98,16 @@ describe('sending the draft back to the AI', () => {
     expect(store.reviews(id).map((r) => r.status)).toEqual(['failed', 'failed']);
   });
 
-  it('takes at most the limit of comments that were not failed', () => {
+  it('takes comments as many times as they are sent', () => {
     const id = drafted();
     let v = 2;
-    for (let i = 0; i < 2; i++) {
-      store.sendBack(id, v, `コメント${i}`, 2, 'u1', iso(T0));
+    for (let i = 0; i < 12; i++) {
+      expect(store.sendBack(id, v, `コメント${i}`, 'u1', iso(T0))).toMatchObject({ stage: 'summarize_wait' });
       const job = store.claim(['summarize'], T0, iso(T0))!;
       store.completeRevision(id, job.leaseToken, store.pendingReview(id)!.id, draft, 'b', 'ok', iso(T0));
       v = store.get(id)!.version;
     }
-    expect(store.sendBack(id, v, 'もう一回', 2, 'u1', iso(T0))).toBe('limit');
+    expect(store.reviews(id)).toHaveLength(12);
   });
 });
 
@@ -144,7 +144,7 @@ describe('listening again', () => {
 });
 
 describe('corrections after confirmation', () => {
-  it('keeps every confirmed version, needs a note for a correction, and goes back on discard', () => {
+  it('keeps every confirmed version, a correction with or without its note, and goes back on discard', () => {
     const id = drafted();
     expect(store.confirm(id, 2, '', 'u1', iso(T0 + 1000))).toMatchObject({ stage: 'confirmed', firstConfirmedAt: iso(T0 + 1000), version: 3 });
     expect(store.versions(id)).toMatchObject([{ no: 1, confirmedBy: 'u1', note: '', draftRound: 0 }]);
@@ -153,7 +153,7 @@ describe('corrections after confirmation', () => {
     expect(store.flags().versioned.has(id)).toBe(true);
 
     // AI and listening again work during the correction.
-    store.sendBack(id, 4, '期限を足して', 10, 'u2', iso(T0));
+    store.sendBack(id, 4, '期限を足して', 'u2', iso(T0));
     const job = store.claim(['summarize'], T0, iso(T0))!;
     store.completeRevision(id, job.leaseToken, store.pendingReview(id)!.id, revised, '# 直した\n', '足しました', iso(T0));
     expect(store.get(id)).toMatchObject({ stage: 'draft', draftRound: 1, version: 6 });
@@ -164,14 +164,16 @@ describe('corrections after confirmation', () => {
 
     store.reopen(id, 7, 'u2', iso(T0));
     store.updateBody(id, 8, '# 役員会\n訂正した本文\n', 'u2', iso(T0));
-    expect(store.confirm(id, 9, '', 'u2', iso(T0))).toBe('note');
     expect(store.confirm(id, 9, '決定事項の期限を直した', 'u2', iso(T0 + 9000))).toMatchObject({ stage: 'confirmed', confirmedBy: 'u2', firstConfirmedAt: iso(T0 + 1000) });
     expect(store.versions(id)).toMatchObject([
       { no: 1, note: '' },
       { no: 2, note: '決定事項の期限を直した', body: '# 役員会\n訂正した本文\n', confirmedBy: 'u2' },
     ]);
+    store.reopen(id, 10, 'u2', iso(T0));
+    expect(store.confirm(id, 11, '', 'u2', iso(T0 + 9500))).toMatchObject({ stage: 'confirmed' });
+    expect(store.versions(id)).toMatchObject([{ no: 1 }, { no: 2 }, { no: 3, note: '' }]);
     const actions = (store.db.prepare("SELECT action FROM meeting_history WHERE meeting_id=? AND actor_id<>'worker' ORDER BY id").all(id) as { action: string }[]).map((r) => r.action);
-    expect(actions).toEqual(['create', 'confirm', 'reopen', 'review', 'discard', 'reopen', 'edit', 'confirm']);
+    expect(actions).toEqual(['create', 'confirm', 'reopen', 'review', 'discard', 'reopen', 'edit', 'confirm', 'reopen', 'confirm']);
   });
 
   it('deletes the audio by the first confirmation, also while a correction goes on', () => {
@@ -183,7 +185,7 @@ describe('corrections after confirmation', () => {
 
   it('deletes the comments and the versions with the meeting', () => {
     const id = drafted();
-    store.sendBack(id, 2, 'c', 10, 'u1', iso(T0));
+    store.sendBack(id, 2, 'c', 'u1', iso(T0));
     const job = store.claim(['summarize'], T0, iso(T0))!;
     store.fail(id, job.leaseToken, 'summarize', 'x', iso(T0));
     store.confirm(id, 3, '', 'u1', iso(T0));

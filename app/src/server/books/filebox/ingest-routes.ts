@@ -58,7 +58,7 @@ export interface FileboxIngestHelpers {
   itemFields: (row: FileboxRow) => Omit<FileboxItemView, 'canEdit' | 'canIgnore' | 'canAttach' | 'canOpenFile' | 'canFillThumb' | 'canSplit'>;
   view: (row: FileboxRow, user: User) => FileboxItemView;
   mayEdit: (user: User, row: FileboxRow) => boolean;
-  candidatesFor: (row: FileboxRow, query: string | undefined, withClaims?: boolean) => FileboxCandidates;
+  candidatesFor: (row: FileboxRow, asked: { query?: string; limit?: number; withClaims?: boolean }) => FileboxCandidates;
   refusing: <T>(fn: () => T) => T;
 }
 
@@ -102,10 +102,10 @@ function decoded(text: string | undefined, max: number): Buffer | null {
   return bytes.length > 0 && bytes.length <= max ? bytes : null;
 }
 
-const itemsBody = z.strictObject({ ref: z.string().regex(REF), name: z.string().min(1).max(200), data: z.string(), thumb: z.string().optional(), fields: z.unknown().optional() });
+const itemsBody = z.strictObject({ ref: z.string().regex(REF), name: z.string().min(1).max(BOOKS_LIMITS.receiptName), data: z.string(), thumb: z.string().optional(), fields: z.unknown().optional() });
 const listBody = z.strictObject({ state: z.enum(['all', ...FILEBOX_STATES]).default('all'), page: z.number().int().min(1).max(10_000).default(1), ref: z.string().regex(REF).optional() });
 const updateBody = z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1), fields: z.unknown() });
-const candidatesBody = z.strictObject({ id: z.string().regex(FILEBOX_ID), q: z.string().max(FILEBOX_LIMITS.query).optional() });
+const candidatesBody = z.strictObject({ id: z.string().regex(FILEBOX_ID), q: z.string().max(FILEBOX_LIMITS.query).optional(), limit: z.number().int().min(1).max(100_000).default(FILEBOX_LIMITS.candidates) });
 const target = z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('journal'), id: z.string().regex(JOURNAL_ID) }), z.strictObject({ kind: z.literal('tx'), id: z.string().regex(TX_ID) })]);
 const attachBody = z.strictObject({ id: z.string().regex(FILEBOX_ID), expectedVersion: z.number().int().min(1), target });
 
@@ -203,7 +203,7 @@ export function registerFileboxIngestRoutes(app: FastifyInstance, ctx: BooksRout
       if (!mayAttach(key, member)) throw new Refusal(403, 'forbidden', `鍵「${key.id}」には帳簿へ添付する許可がありません。`);
       const b = parse(candidatesBody, body);
       // Journals and transactions only: this API does not attach to a claim (its target is journal or tx).
-      return { ...h.candidatesFor(rowOf(member, b.id), b.q, false) };
+      return { ...h.candidatesFor(rowOf(member, b.id), { query: b.q, limit: b.limit, withClaims: false }) };
     },
     attach: (key, member, body) => {
       if (!mayAttach(key, member)) throw new Refusal(403, 'forbidden', `鍵「${key.id}」には帳簿へ添付する許可がありません。`);

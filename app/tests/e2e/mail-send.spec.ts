@@ -118,11 +118,12 @@ test('a member with a send grant replies from the thread after checking what wil
 
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   const send = compose.getByRole('button', { name: '送信する' });
-  await expect(send).toBeDisabled();
+  // Nothing to look at again: what will happen is said, and no tick is asked for.
+  await expect(compose.getByText('この宛先と内容で、委員会のアドレスから送信します')).toBeVisible();
+  await expect(compose.getByTestId('compose-confirm')).toHaveCount(0);
   await expect(compose.getByTestId('preview-to')).toHaveText('取引先 <sender@partner.example>');
   mkdirSync('.tmp', { recursive: true });
   await page.screenshot({ path: '.tmp/mail-send-reply-mobile.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await send.click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。スレッドを「完了」にしました。');
   await expect(compose).toBeHidden();
@@ -300,7 +301,6 @@ test('new mail can name a reply-to address other than From; it shows when checki
   await expect(compose.getByTestId('preview-reply-to')).toContainText('contact@committee.example');
   await expect(compose.getByTestId('compose-screen')).not.toContainText('返信先');
   await page.screenshot({ path: '.tmp/mail-send-reply-to.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect(page.getByTestId('dock-notice')).toContainText('送信しました。');
   expect(sent).toHaveLength(1);
@@ -728,7 +728,6 @@ test('with the committee signature: a reply and new mail start with it, another 
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
   await page.screenshot({ path: '.tmp/mail-send-signature.png', fullPage: true });
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(SIGNED_TEXT);
@@ -789,7 +788,6 @@ test('one\'s own signatures (2026-12-07): written in the settings, the one to st
   await compose.getByLabel('件名').fill('協賛のお願い');
   await compose.getByRole('button', { name: '送信内容を確認' }).click();
   await expect(compose.getByTestId('compose-screen')).not.toContainText('署名が見当たりません');
-  await compose.getByLabel('この宛先と内容で、委員会のアドレスから送信します').check();
   await compose.getByRole('button', { name: '送信する' }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.message.body).toContain(own);

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX } from '../../shared/mailbox.js';
+import { MAIL_APPROVAL_COMMENT_MAX, MAIL_APPROVAL_NOTE_MAX, MAIL_APPROVALS_DONE_STEP, MAIL_ATTACHMENTS_MAX, MAIL_BODY_MAX, MAIL_SUBJECT_MAX, RECIPIENT_MAX } from '../../shared/mailbox.js';
 import { DUE_DATE_PATTERN } from '../../shared/mailDue.js';
 import type { User } from '../domain/types.js';
 import { attachmentDisposition } from '../http/content-disposition.js';
@@ -24,7 +24,11 @@ export interface ApprovalRouteDeps {
 
 const requestParams = z.strictObject({ id: z.string().regex(/^ar_[0-9a-f]{16}$/) });
 const attachmentParams = z.strictObject({ id: z.string().regex(/^ar_[0-9a-f]{16}$/), idx: z.coerce.number().int().min(0).max(MAIL_ATTACHMENTS_MAX - 1) });
-const recipientList = z.array(z.string().max(400)).max(100);
+/** 「続きを読む」 asks for the finished ones again, with more of them. */
+const listQuery = z.strictObject({ done: z.coerce.number().int().min(1).max(100_000).default(MAIL_APPROVALS_DONE_STEP) });
+// The size of a request, as in routes.ts: how many recipients one mail may have is said by the send's own check.
+const recipientList = z.array(z.string().max(RECIPIENT_MAX)).max(1000);
+const keptAttachments = z.array(z.number().int().min(0).max(MAIL_ATTACHMENTS_MAX - 1)).max(MAIL_ATTACHMENTS_MAX).optional();
 const mail = {
   to: recipientList,
   cc: recipientList,
@@ -43,15 +47,16 @@ const submitBody = z.strictObject({
   mailboxId: z.string().min(1).max(40).regex(/^[a-z0-9-]+$/),
   replyToReceiptId: z.string().regex(/^rc_[0-9a-f]{16}$/).nullable(),
   markThreadDone: z.boolean(),
-  replyTo: z.string().max(400).nullable().optional(),
+  replyTo: z.string().max(RECIPIENT_MAX).nullable().optional(),
   replyDue: z.string().regex(DUE_DATE_PATTERN).nullable().optional(),
   sendAt: sendAtBody.nullable().optional(),
   privateSend: privateSendBody.nullable().optional(),
   note: z.string().max(MAIL_APPROVAL_NOTE_MAX * 2),
   expectedVersion: version.optional(),
-  keepAttachments: z.array(z.number().int().min(0).max(MAIL_ATTACHMENTS_MAX - 1)).max(MAIL_ATTACHMENTS_MAX).optional(),
+  keepAttachments: keptAttachments,
+  direct: z.boolean().optional(),
 });
-const editBody = z.strictObject({ ...mail, expectedVersion: version, replyTo: z.string().max(400).nullable(), replyDue: z.string().regex(DUE_DATE_PATTERN).nullable() });
+const editBody = z.strictObject({ ...mail, expectedVersion: version, replyTo: z.string().max(RECIPIENT_MAX).nullable(), replyDue: z.string().regex(DUE_DATE_PATTERN).nullable(), keepAttachments: keptAttachments });
 const versionBody = z.strictObject({ expectedVersion: version });
 // sendAt is absent from a screen opened before the scheduled send (2026-12-31).
 const approveBody = z.strictObject({ expectedVersion: version, sendAt: sendAtBody.nullable().optional(), comment: z.string().max(MAIL_APPROVAL_COMMENT_MAX * 2).optional() });
@@ -63,7 +68,10 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalRoute
   const { approvals, reader, parse } = deps;
   const at = () => new Date(deps.now());
 
-  app.get('/api/mail/approvals', async (request) => approvals.list(reader(request, true), at()));
+  app.get('/api/mail/approvals', async (request) => {
+    const user = reader(request, true);
+    return approvals.list(user, at(), parse(listQuery, request.query).done);
+  });
 
   app.get('/api/mail/approvals/:id', async (request) => {
     const user = reader(request, true);
@@ -79,11 +87,6 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalRoute
     reply.header('Content-Disposition', attachmentDisposition(file.filename, 'attachment.bin'));
     reply.header('Content-Security-Policy', "default-src 'none'; sandbox");
     return reply.send(file.content);
-  });
-
-  app.patch('/api/mail/approvals/:id', async (request) => {
-    const user = reader(request, true);
-    return approvals.edit(user, parse(requestParams, request.params).id, parse(editBody, request.body), at());
   });
 
   app.post('/api/mail/approvals/:id/approve', async (request) => {
@@ -115,7 +118,7 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalRoute
   });
 }
 
-/** The two routes that carry files: registered in the scope that has the multipart parser (routes.ts). */
+/** The routes that carry files: registered in the scope that has the multipart parser (routes.ts). */
 export function registerApprovalFormRoutes(scope: FastifyInstance, deps: ApprovalRouteDeps, bodyLimit: number): void {
   const { approvals, reader, parse } = deps;
 
@@ -136,5 +139,13 @@ export function registerApprovalFormRoutes(scope: FastifyInstance, deps: Approva
     const detail = await approvals.resubmit(user, id, body, files, new Date(deps.now()));
     deps.onAsked?.(user, body.clientToken);
     return detail;
+  });
+
+  // A reviewer's change: JSON when no file is added (the only form until 2026-12-31), else the same form as above.
+  scope.patch('/api/mail/approvals/:id', { bodyLimit }, async (request) => {
+    const user = reader(request, true);
+    const { id } = parse(requestParams, request.params);
+    const { message, files } = request.isMultipart() ? await deps.readForm(request) : { message: request.body, files: [] };
+    return approvals.edit(user, id, parse(editBody, message), files, new Date(deps.now()));
   });
 }

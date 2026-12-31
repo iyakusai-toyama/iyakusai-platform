@@ -139,16 +139,23 @@ class BoardCandidatesCog(commands.Cog):
         batches, backlog = B.rounds(messages)
         known, items, read = list(search["known"]), [], 0
         problem = None
-        for i, batch in enumerate(batches):
+        full = False
+        for batch in batches:
             fresh = sum(not m.context for m in batch)
-            if problem is None and len(items) < limits["items"]:
+            found = None
+            if problem is None and not full:
                 found, problem = await self._ask(batch, search, limits, known, now)
-            else:
-                found = None
-            if found is None:
+            if found is not None:
+                more, more_known = B.add_found(items, known, found)
+                # アプリが 1 回に受け取る数に入らない回は、捨てずに次の依頼で読み直す
+                full = len(more) > limits["items"]
+                if full and not items:
+                    # 1 回目だけで入りきらない。入る分を渡し、読んだ所は進めない(渡した分は、次は「すでにある候補」になる)
+                    items = more[:limits["items"]]
+            if found is None or full:
                 backlog += fresh        # 読めなかった分は、次の依頼で続きから読む
                 continue
-            items, known = B.add_found(items, known, found, limits["items"])
+            items, known = more, more_known
             cursor = B.advance(cursor, batch)
             read += fresh
         if problem is not None and read == 0:

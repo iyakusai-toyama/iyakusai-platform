@@ -48,6 +48,7 @@
 .gchat-hit:hover { background: var(--hover-strong); }
 .gchat-hit-head { font-size: 13px; color: var(--muted); }
 .gchat-hit-text { overflow-wrap: anywhere; }
+.gchat-hit-whole { white-space: pre-wrap; }
 
 /* システムの更新 (2026-12-12): the time on the left, the change on the right; one column on a phone. */
 .update-targets { flex-wrap: wrap; }

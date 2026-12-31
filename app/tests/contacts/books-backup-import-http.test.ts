@@ -192,7 +192,7 @@ describe('after it', () => {
     b.type(2, spending({ date: '2026-12-10', amount: 2_000 }));
     b.type(3, spending({ date: null, amount: 3_000 }));
     const plan = await b.read();
-    expect(await check('2026-11')).toMatchObject({ state: 'unknown', text: expect.stringContaining('締めは止めません'), parts: [{ text: expect.stringMatching(/^2 件/) }] });
+    expect(await check('2026-11')).toMatchObject({ state: 'unknown', text: expect.stringContaining('まだ取り込まれていません'), parts: [{ text: expect.stringMatching(/^2 件/) }] });
     expect((await b.take(plan, [{ number: 'H-001', choice: 'import' }, { number: 'H-003', choice: 'skip', reason: '日付の無い練習' }])).status).toBe(200);
     expect(await check('2026-11')).toMatchObject({ state: 'ok' });
     // The row of December waits: the month it is in is said, and a reading before a month's end is not the last word.

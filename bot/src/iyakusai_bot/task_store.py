@@ -843,9 +843,9 @@ class TaskStore:
         views = [to_view(task, today) for _, task in tasks]
         if status is not None:
             views = [v for v in views if v.task.status == status]
-        # 担当者で絞るときは副担当のタスクも含める。None(未割当)は主担当のいないタスク。
+        # 担当者で絞るときは副担当のタスクも含める。None(未割当)は主担当も副担当もいないタスク。
         if assignee is None:
-            views = [v for v in views if v.task.assignee_id is None]
+            views = [v for v in views if v.task.is_unassigned]
         elif assignee is not ANY:
             views = [v for v in views if v.task.is_assigned_to(assignee)]
         if deadline == "none":
@@ -903,7 +903,7 @@ class TaskStore:
                helpers=(), raci: dict | None = None,
                budget: Budget | None = None) -> Mutation:
         """タスクを作る。番号はギルドの通し番号、tags(部局)は 1 つ以上必須。parent は親タスクの番号(任意)。
-        helpers は副担当のユーザー ID(任意。主担当がいるときだけ)。状態は未着手で始まる。
+        helpers は副担当のユーザー ID(任意)。状態は未着手で始まる。
         raci は {役: 組}(承認・相談・報告。任意。clean_raci の形)。入った人には知らせを積む。"""
         reqs = {f: clean_text((requirements or {}).get(f, "")) for f in REQUIREMENT_FIELDS}
         payload = {"title": clean_title(title), "description": clean_text(description),
@@ -951,19 +951,14 @@ class TaskStore:
         return self._mutate(actor, scope, "create-task", None, payload, apply, budget)
 
     def update(self, actor: Actor, scope: Scope, number: int, expected_version: int, changes: dict,
-               *, confirmed: bool = False, budget: Budget | None = None) -> Mutation:
+               *, confirmed: bool = True, budget: Budget | None = None) -> Mutation:
+        """項目を変える。confirmed は 1 つ前の版の連携口が渡してくるので受けるだけ(完了に確認は要らない)。"""
         cleaned = clean_changes(changes)
         version = self._check_expected(expected_version)
 
         def apply(con, now: str) -> int:
             task_id, task = self._require(con, scope, number)
             self._check_version(task, version)
-            # 完了への変更は明示確認の後だけ(完了条件が空でも禁止はせず警告する)。
-            if cleaned.get("status") == "done" and task.status != "done" and not confirmed:
-                open_children = con.execute("SELECT COUNT(*) FROM tasks WHERE parent_id=? AND status<>'done'",
-                                            (task_id,)).fetchone()[0]
-                raise TaskError("CONFIRM_REQUIRED", _done_confirmation(task, open_children),
-                                current=to_view(task, self._today()))
             parent_id = None
             if cleaned.get("parent") is not None and cleaned["parent"] != task.parent:
                 parent_id = self._parent_id(con, scope, task_id, cleaned["parent"])
@@ -996,7 +991,8 @@ class TaskStore:
                             {"changes": cleaned, "expected_version": version}, apply, budget)
 
     def reopen(self, actor: Actor, scope: Scope, number: int, expected_version: int,
-               *, confirmed: bool = False, budget: Budget | None = None) -> Mutation:
+               *, confirmed: bool = True, budget: Budget | None = None) -> Mutation:
+        """完了したタスクを未着手に戻す。confirmed は update と同じく受けるだけ。"""
         version = self._check_expected(expected_version)
 
         def apply(con, now: str) -> int:
@@ -1004,10 +1000,6 @@ class TaskStore:
             self._check_version(task, version)
             if task.status != "done":
                 raise TaskError("INVALID_TRANSITION", "再開できるのは完了したタスクだけです。")
-            if not confirmed:
-                raise TaskError("CONFIRM_REQUIRED",
-                                f"「{task.title}」を未着手に戻します。よければ `確認:True` を付けて再実行してください。",
-                                current=to_view(task, self._today()))
             cur = con.execute(
                 "UPDATE tasks SET status='todo', version=version+1, updated_at=?, updated_by=? "
                 "WHERE id=? AND guild_id=? AND version=?",
@@ -1149,13 +1141,3 @@ class TaskStore:
                     "LIMIT 1 OFFSET ?)", (MAX_OPERATION_RECORDS,))
             task = self._load_by_id(con, scope, task_id)
         return Mutation(to_view(task, self._today()), replayed=False)
-
-
-def _done_confirmation(task: Task, open_children: int = 0) -> str:
-    text = (f"「{task.title}」を完了にします。完了後の変更は `/todo reopen` から行います。"
-            "よければ `確認:True` を付けて再実行してください。")
-    if task.requirements["completion_criteria"] == "":
-        text += "\n⚠ 完了条件が未入力です。完了にしてよいか確認してください。"
-    if open_children:
-        text += f"\n⚠ 未完了の子タスクが {open_children} 件あります（子タスクは完了になりません）。"
-    return text

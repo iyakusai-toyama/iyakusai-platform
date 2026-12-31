@@ -60,6 +60,8 @@ _MAIL_CHECK_NOTE = "-# 宛先・日時・金額などの事実は、送る前に
 _REVIEW_NOTE = ("-# 誤り・食い違い・書いてはいけない情報・決まっていない約束など、このまま送ると困る点を挙げています"
                 "(好みの言い換えは挙げません)。直したら、送る前にもう一度頼めます。")
 _CURRENT_YEAR_DOCS = 2   # メールの草案で、今年度のフォルダから先頭に足す文書の数
+_OPTION_MAX = 6000       # Discord のコマンドの文字の引数の上限(統合アプリの画面からは mail_draft の上限まで書ける)
+_SEARCH_CHARS = 6000     # 資料を探すのに使う依頼文の長さ(AI には全文を渡す)
 
 
 def _current_year_first(kb, query: str, excerpts: list) -> list:
@@ -128,8 +130,8 @@ class Documents(commands.Cog):
         self,
         itx: discord.Interaction,
         相手: app_commands.Range[str, 1, mail_draft.MAX_TO],
-        要件: app_commands.Range[str, 1, mail_draft.MAX_PURPOSE],
-        届いたメール: app_commands.Range[str, 1, mail_draft.MAX_RECEIVED] | None = None,
+        要件: app_commands.Range[str, 1, min(mail_draft.MAX_PURPOSE, _OPTION_MAX)],
+        届いたメール: app_commands.Range[str, 1, min(mail_draft.MAX_RECEIVED, _OPTION_MAX)] | None = None,
         差出人: app_commands.Range[str, 1, mail_draft.MAX_SENDER] | None = None,
         やりとり: app_commands.Choice[str] | None = None,
         資料参照: bool = True,
@@ -165,7 +167,7 @@ class Documents(commands.Cog):
         elif review is not None:
             query = mail_review.search_text(review)
         else:
-            query = 内容
+            query = 内容[:_SEARCH_CHARS]
 
         context = ""
         search_note = ""

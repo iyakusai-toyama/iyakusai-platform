@@ -121,9 +121,9 @@ test('mail: the mail being answered is under 詳細; over the limit it is refuse
   await details.locator('summary').click();
   await expect(page.getByLabel('返信先のメール本文')).toBeVisible();
   await expect(page.locator('#mail-received-hint')).toHaveText('返信するときは、届いたメールの本文を貼り付けます。');
-  const long = 'あ'.repeat(801);
+  const long = 'あ'.repeat(30_001);
   await page.getByTestId('mail-received').fill(long);
-  await expect(page.locator('#mail-received-count')).toHaveText('801／800字');
+  await expect(page.locator('#mail-received-count')).toHaveText('30,001／30,000字');
   await expect(page.locator('#mail-received-count')).toHaveClass(/over/);
   // Closed again, the summary still says a mail is pasted.
   await details.locator('summary').click();
@@ -131,7 +131,7 @@ test('mail: the mail being answered is under 詳細; over the limit it is refuse
   await expect(details.locator('summary')).toContainText('返信先のメールあり');
   await page.getByTestId('mail-submit').click();
   await expect(details).toHaveAttribute('open', '');
-  await expect(page.locator('#mail-received-error')).toHaveText('返信先のメール本文は 800 字までです。質問や依頼の部分だけを残してください。');
+  await expect(page.locator('#mail-received-error')).toHaveText('返信先のメール本文は 30,000 文字までです（いま 30,001 文字）。質問や依頼の部分だけを残してください。');
   await expect(page.getByTestId('mail-received')).toBeFocused();
   await expect(page.getByTestId('mail-received')).toHaveValue(long);
   expect(fake.calls.filter((c) => c === 'POST /jobs')).toHaveLength(0);
@@ -346,8 +346,8 @@ test('candidates: 副担当 and the names of a return are shown, and a return as
   expect(fake.bodies['POST /candidates/3/return']).toEqual({ clientOperationId: expect.any(String), comment: '副担当は委員Eさんで', withRoster: true, withPosts: true });
 });
 
-// A 副担当 goes in only beside a 主担当 (2026-12-28): the screen says so before 起票する, not after.
-test('candidates: a 副担当 without a 主担当 is pointed out', async ({ page }) => {
+// A 副担当 goes in without a 主担当 too (2026-12-31): nothing asks for one.
+test('candidates: a 副担当 goes in without a 主担当', async ({ page }) => {
   const fake = await start(page);
   const person = (role: string, n: number, name: string) => ({ key: `${role}:user:discord-100000000000000000${n}`, kind: 'user', id: `discord-100000000000000000${n}`, name, facts: null, basis: ['comment'], details: ['差し戻しで指定'] });
   fake.candidates = fake.candidates.map((c) => (c.id === 3 ? { ...c, assigneeName: '知らない人', assigneeKnown: false, raci: { responsible: null, helpers: [person('H', 1, '編集担当A')], accountable: [], consulted: [], informed: [], missed: [{ role: 'R', name: '知らない人', why: 'none' }] } } : c));
@@ -356,12 +356,14 @@ test('candidates: a 副担当 without a 主担当 is pointed out', async ({ page
   await expect(row).toContainText('起票しても主担当は未割当です');
   await expect(row.getByTestId('candidate-raci-missed')).toHaveCount(0);
   const helper = row.getByRole('checkbox', { name: /副担当（R補） 編集担当A/ });
-  await expect(row.getByText('主担当も選んでください')).toBeVisible();
-  await helper.uncheck();
+  await expect(helper).toBeChecked();
   await expect(row.getByText('主担当も選んでください')).toHaveCount(0);
   // An older Bot says nothing about the roster: the return is sent as before.
   await row.getByRole('button', { name: 'コメントして差し戻す' }).click();
   await expect(row.getByText('担当や RACI も直せます')).toHaveCount(0);
+  await row.getByRole('button', { name: 'キャンセル' }).click();
+  await row.getByRole('button', { name: '起票する' }).click();
+  await expect.poll(() => fake.bodies['POST /candidates/3/ok']).toEqual({ clientOperationId: expect.any(String), raci: { skip: [] } });
 });
 
 // Only the candidates not made into a task yet (2026-12-07): the open list without the automatic tasks.
@@ -469,6 +471,22 @@ test('a Bot host that does not answer keeps the waiting jobs visible and says so
   await page.getByTestId('ask-submit').click();
   await expect(page.getByTestId('bot-waiting').getByTestId('waiting-job')).toContainText('受付の時間を確認したい');
   expect(fake.calls).toContain('GET /jobs?mine=1&limit=20');
+});
+
+test('every waiting request is listed, however many there are, the next one to be handled included', async ({ page }) => {
+  const fake = await start(page, { alive: false });
+  for (let n = 1; n <= 45; n += 1) {
+    const id = `j_w${String(n).padStart(19, '0')}`;
+    fake.jobs.set(id, {
+      id, kind: 'ask', state: 'queued', polls: 0, input: { question: `待っている質問 ${n} 番` }, actor: { id: 'discord-1000000000000000001', name: '合成 編集者' },
+      createdAt: '2026-12-31T09:00:00+00:00', result: null, progress: null, discordUrl: null, error: null, startedAt: null, finishedAt: null, op: null,
+    });
+  }
+  await page.goto('/#/bot/ask');
+  const waiting = page.getByTestId('bot-waiting').getByTestId('waiting-job');
+  await expect(waiting).toHaveCount(45);
+  await expect(waiting.first()).toContainText('待っている質問 45 番');
+  await expect(waiting.last()).toContainText('待っている質問 1 番');
 });
 
 test('home: one request for the Bot card, its counts, and the link into the Bot tab', async ({ page }) => {

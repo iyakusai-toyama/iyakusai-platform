@@ -26,7 +26,7 @@ from .kiban import KibanFetchError, KibanSettings
 from .mirror import _looks_auth, _sanitize_body
 from .news import post_signed
 from .screening_logic import (
-    _ADDR, _clip, _fmt_ts, _mail_body, JST, Message, SourceRules, channel_label, extract_json_object, normalize,
+    _ADDR, _clip, _fmt_ts, _mail_body, JST, Message, SourceRules, channel_label, clip_long, extract_json_object, normalize,
     parse_ts, scrub,
 )
 
@@ -41,13 +41,12 @@ MAIL_RULES = SourceRules()
 FIRST_LOOKBACK_DAYS = 14       # はじめて抽出するとき・新しいチャンネルでさかのぼる日数
 MAX_LOOKBACK_DAYS = 30         # 長く抽出しなかったとき。これより古い連絡は掲示板に出しても遅い
 CONTEXT_MESSAGES = 3           # 新着の直前の発言(話の流れを読むため)
-TEXT_CHARS = 1500              # 1 件あたり AI に渡す長さ。告知は長いので、タスク候補(700)より多く読む
+TEXT_CHARS = 20_000            # 1 件あたり AI に渡す長さ。Discord の発言は全文が入る。これより長いメールは、切ったことを書いて渡す
 ROUND_CHARS = 45_000           # AI に 1 回で渡す資料の長さ(時間切れにならない大きさ)
 MAX_ROUNDS = 4                 # 1 回の依頼で AI を呼ぶ回数の上限。残りは次の依頼で読む
-EXCERPT_CHARS = 600            # 画面に出す元の記録の長さ
-MAX_SOURCES = 4                # 1 件の候補に付ける元の記録の数
-ORIGIN_CHARS = 8000            # 差し戻しで読み直す 1 件の長さ。「途中で切れている」と言われても直せるよう、長めに読む
-NOTE_CHARS = 400               # 差し戻しで、どう直したかの説明
+# 1 件の候補に付ける元の記録の数・画面に出す長さ・差し戻しでどう直したかの説明の長さ。アプリが受け取れる大きさを
+# limits で知らせてくる(知らせてこない前の版のアプリには、これだけにして渡す)
+OLD_APP_LIMITS = {"sources": 4, "excerpt": 600, "note": 400}
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +67,10 @@ def _check(data) -> dict:
     if not isinstance(data, dict) or data.get("version") != 1:
         raise bad
     search, limits, taken = data.get("search"), data.get("limits"), data.get("taken")
-    if not (isinstance(limits, dict) and all(type(limits.get(k)) is int and limits[k] > 0 for k in ("items", "title", "body", "reason"))):
+    if not isinstance(limits, dict):
+        raise bad
+    limits = {**OLD_APP_LIMITS, **limits}
+    if not all(type(limits.get(k)) is int and limits[k] > 0 for k in ("items", "title", "body", "reason", *OLD_APP_LIMITS)):
         raise bad
     if search is not None:
         if not (isinstance(search, dict) and type(search.get("id")) is int and isinstance(search.get("cursor"), dict)
@@ -148,8 +150,7 @@ def _rows(path: Path, now: datetime) -> list[tuple[datetime, dict]]:
     return sorted(rows, key=lambda r: r[0])
 
 
-def _post(row: tuple[datetime, dict], label: str, cid: str, guild_id: int | None, own_id: str, *, context: bool,
-          chars: int = TEXT_CHARS) -> Message | None:
+def _post(row: tuple[datetime, dict], label: str, cid: str, guild_id: int | None, own_id: str, *, context: bool) -> Message | None:
     """記録の 1 行 → AI に渡す形。本文の無いもの・この Bot の投稿は None。"""
     ts, rec = row
     text = str(rec.get("content") or "").strip()
@@ -158,7 +159,7 @@ def _post(row: tuple[datetime, dict], label: str, cid: str, guild_id: int | None
     files = rec.get("attachments") or []
     return Message(
         ref="", kind="discord", source=f"#{label}", trusted=True, ts=ts, author=str(rec.get("author") or "?"),
-        text=_clip(text, chars) + (f"\n(添付 {len(files)} 件)" if files else ""),
+        text=clip_long(text, TEXT_CHARS) + (f"\n(添付 {len(files)} 件)" if files else ""),
         link=f"https://discord.com/channels/{guild_id}/{cid}/{rec.get('id', '')}" if guild_id else "",
         file_key=cid, context=context)
 
@@ -167,8 +168,7 @@ _FORWARDED = re.compile(r"^\s*(fwd?|転送)\s*[:：]", re.I)
 _QUOTE_MARK = re.compile(r"^(?:>\s?)+", re.M)
 
 
-def read_mail(mail_dir: Path, cursor: dict[str, str], now: datetime, *, since: datetime | None = None,
-              chars: int = TEXT_CHARS) -> list[Message]:
+def read_mail(mail_dir: Path, cursor: dict[str, str], now: datetime, *, since: datetime | None = None) -> list[Message]:
     """前回の続き(since があればそのあと)からの委員会メール。認証情報の兆候があるものは読まない。
 
     返信の引用は落とすが、転送は引用の中が本文なので残す(学務課からの周知の依頼は、転送で届く)。
@@ -205,7 +205,7 @@ def read_mail(mail_dir: Path, cursor: dict[str, str], now: datetime, *, since: d
                 out[mid] = Message(
                     ref="", kind="mail", source="委員会メール", trusted=False, ts=ts,
                     author=_ADDR.sub(" ", sender).strip().strip('"') or "(差出人不明)",
-                    text=f"件名: {_sanitize_body(subject)}\n{_clip(body, chars)}"
+                    text=f"件名: {_sanitize_body(subject)}\n{clip_long(body, TEXT_CHARS)}"
                          + (f"\n(添付 {len(files)} 件)" if files else ""),
                     link="", file_key="mail")
     return sorted(out.values(), key=lambda m: m.ts)
@@ -218,7 +218,9 @@ def rounds(messages: list[Message]) -> tuple[list[list[Message]], int]:
     used = left = 0
     for m in sorted(messages, key=lambda m: (m.ts, m.kind)):
         cost = len(m.text) + len(m.source) + len(m.author) + 40
-        if current and used + cost > ROUND_CHARS:
+        # 読んだ所は時刻で覚えるので、同じ場所・同じ時刻のもの(同じ秒に届いたメールなど)は分けない
+        same = bool(current) and (current[-1].file_key, current[-1].ts) == (m.file_key, m.ts)
+        if current and not same and used + cost > ROUND_CHARS:
             out.append(current)
             current, used = [], 0
         if len(out) >= MAX_ROUNDS:
@@ -277,7 +279,7 @@ INSTRUCTIONS = """\
 - 個人の事情(体調・成績・人間関係・家庭)、人への批判や苦情、「まだ言わないで」など内密と分かること
 - 資料やファイルを置いた・共有したというだけの連絡、覚え書き、1 つの課の中のやりとりだけで済むこと
 - [番号|文脈] の付いた古い発言だけに出てくること
-迷ったら出さない。無理に作らない。多くても {items} 件で、大事な順に並べる。
+迷ったら出さない。無理に作らない。件数の上限は無いので、当てはまるものは全部出し、大事な順に並べる。
 
 【書き方】
 - 1 件に用件は 1 つ。1 つの投稿に別々の用件があれば分ける。同じ用件が何度も出ていたら 1 件にまとめ、新しい内容を採る
@@ -307,7 +309,7 @@ def build_prompt(batch: list[Message], search: dict, limits: dict, known: list[d
     head = INSTRUCTIONS.format(
         committee=org.name(), now=f"{today:%Y-%m-%d %H:%M}", weekday="月火水木金土日"[today.weekday()],
         known="\n".join(f"- K{i} {k['title']}({k['state']})" for i, k in enumerate(known, 1)) or "(なし)",
-        items=limits["items"], title=limits["title"], body=min(limits["body"], 1000), reason=limits["reason"],
+        title=limits["title"], body=limits["body"], reason=limits["reason"],
         departments="、".join(search["departments"]) or "(部局の指定はできません)")
     return f"{head}\n【資料】\n{_material(batch, '文脈')}"
 
@@ -353,10 +355,10 @@ def _known_links(body: str, given: str) -> str:
     return _URL.sub(lambda m: m.group(0) if m.group(0).rstrip("/.,") in given else "(リンクは元の投稿を確認)", body)
 
 
-def _sources(messages: list[Message]) -> list[dict]:
+def _sources(messages: list[Message], limits: dict) -> list[dict]:
     """候補に付ける元の記録(画面に出る。AI の文ではなく記録から作る)。"""
     return [{"kind": m.kind, "label": m.source, "author": m.author[:60], "at": m.ts.isoformat(),
-             "excerpt": _clip(scrub(m.text), EXCERPT_CHARS), "url": m.link or None} for m in messages[:MAX_SOURCES]]
+             "excerpt": _clip(scrub(m.text), limits["excerpt"]), "url": m.link or None} for m in messages[:limits["sources"]]]
 
 
 def parse_items(text: str, batch: list[Message], search: dict, limits: dict, known: list[dict], now: datetime) -> list[dict]:
@@ -389,17 +391,17 @@ def parse_items(text: str, batch: list[Message], search: dict, limits: dict, kno
             "title": title, "body": body, "important": raw.get("important") is True,
             "departments": [d for d in search["departments"] if d in wanted],
             "endsOn": ends_on, "reason": _text(raw.get("reason"), limits["reason"], one_line=True), "replaces": replaces,
-            "sources": _sources(sources),
+            "sources": _sources(sources, limits),
         })
     if len(out) < len(raw_items):
         log.info("お知らせの候補: %d 件のうち %d 件を落とした(根拠・日付・重複)", len(raw_items), len(raw_items) - len(out))
     return out
 
 
-def add_found(items: list[dict], known: list[dict], found: list[dict], limit: int) -> tuple[list[dict], list[dict]]:
+def add_found(items: list[dict], known: list[dict], found: list[dict]) -> tuple[list[dict], list[dict]]:
     """この回の候補を足す。同じ依頼の前の回で作った候補を置き換えるときは、古いほうを出さない。
 
-    前の回の候補はまだアプリに無いので、known では仮の id("#件名")で指す。limit を超える分は後ろを落とす。
+    前の回の候補はまだアプリに無いので、known では仮の id("#件名")で指す。
     """
     items, known = list(items), list(known)
     earlier = {i["_id"] for i in items}
@@ -413,8 +415,6 @@ def add_found(items: list[dict], known: list[dict], found: list[dict], limit: in
             items.remove(old)
             x = {**x, "replaces": old["replaces"]}
             known = [k for k in known if k.get("id") != ref]
-        if len(items) >= limit:
-            break
         x = {**x, "_id": f"#{x['title']}"}
         items.append(x)
         known.append({"id": x["_id"], "title": x["title"], "state": "候補"})
@@ -443,7 +443,7 @@ def _subject(m: Message) -> str:
 def read_origin(raw_dir: Path, mail_dir: Path, sources: list[dict], now: datetime, guild_id: int | None, own_id: str = "") -> list[Message]:
     """差し戻された下書きの元の記録を読み直す。前後の発言・同じ件名のあとのメールも文脈として付け、番号を振る。
 
-    下書きを作ったときより長く読む。そのあとの発言に、変更や詳しいことが書かれていることがある。記録に見つからない元
+    そのあとの発言に、変更や詳しいことが書かれていることがある。記録に見つからない元
     (消された・期間が古い)は、アプリに残っている抜粋を使う。
     """
     cited: list[Message] = []
@@ -461,12 +461,12 @@ def read_origin(raw_dir: Path, mail_dir: Path, sources: list[dict], now: datetim
         if not at and cid not in posts:
             continue
         for i in range(max(0, at[0] - CONTEXT_MESSAGES) if at else 0, len(rows)):
-            m = _post(rows[i], label, cid, guild_id, own_id, context=i not in at, chars=TEXT_CHARS if i not in at else ORIGIN_CHARS)
+            m = _post(rows[i], label, cid, guild_id, own_id, context=i not in at)
             if m is not None:
                 (around if m.context else cited).append(m)
     mails = [parse_ts(s["at"]) for s in sources if s["kind"] == "mail"]
     if mails:
-        got = read_mail(mail_dir, {}, now, since=min(mails) - timedelta(seconds=1), chars=ORIGIN_CHARS)
+        got = read_mail(mail_dir, {}, now, since=min(mails) - timedelta(seconds=1))
         # アプリに渡した時刻はミリ秒まで
         origin = [m for m in got if any(abs(m.ts - ts) < timedelta(seconds=1) for ts in mails)
                   and any(m.author[:60] == s["author"] for s in sources if s["kind"] == "mail")]
@@ -587,11 +587,14 @@ def parse_revision(text: str, batch: list[Message], order: dict, limits: dict, n
             "title": title, "body": _known_links(_text(raw.get("body"), limits["body"]), given), "important": raw.get("important") is True,
             "departments": [d for d in order["departments"] if d in wanted], "endsOn": None if over else ends_on,
             "reason": (draft["reason"] if first else "") or _text(raw.get("reason"), limits["reason"], one_line=True), "replaces": None,
-            "sources": _sources(sources) or draft["sources"],
+            "sources": _sources(sources, limits) or draft["sources"],
         })
     if data["items"] and not out:
         raise ValueError("書き直した下書きを読み取れません")
-    return out[:limits["items"]], _text(data.get("note"), NOTE_CHARS, one_line=True)
+    note = _text(data.get("note"), limits["note"], one_line=True)
+    if len(out) > limits["items"]:
+        note = _clip(f"分けた下書きのうち、入りきらない {len(out) - limits['items']} 件は入れていません。{note}", limits["note"])
+    return out[:limits["items"]], note
 
 
 def revised(order: dict, outcome: str, *, items: list[dict] | None = None, note: str | None = None, reason: str | None = None) -> dict:

@@ -98,7 +98,7 @@ class WeeklyService:
                 if await asyncio.to_thread(self.store.followup_state, number) is not None:
                     continue   # 1 回だけ。送った・閉じたタスクは二度と見ない
                 view = await self.get_view(number)
-                if view is None or view.task.status == "done" or view.task.assignee_id is not None:
+                if view is None or view.task.status == "done" or not view.task.is_unassigned:
                     await asyncio.to_thread(self.store.mark_followup, number, "closed", now.isoformat())
                     continue
                 if all_views is None:
