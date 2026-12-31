@@ -324,7 +324,7 @@ export function registerRecordsTools({ server, run, read }: RecordsToolDeps): vo
         return {
           notice: BANK_NOTICE,
           invoice: { ...invoiceRow(d.invoice), ...(d.invoice.shortAccepted ? { shortAcceptedBecause: d.invoice.shortNote } : {}), ...(d.invoice.voidNote ? { withdrawnBecause: d.invoice.voidNote } : {}), updatedAt: d.invoice.updatedAt, updatedBy: d.invoice.updatedByName },
-          deposits: d.allocations.map((a) => ({ bookedOn: a.bookedOn, description: a.description, amountYen: a.amountYen, confirmedAt: a.confirmedAt, confirmedBy: a.confirmedByName })),
+          deposits: d.allocations.map((a) => ({ depositId: a.transactionId, bookedOn: a.bookedOn, description: a.description, amountYen: a.amountYen, confirmedAt: a.confirmedAt, confirmedBy: a.confirmedByName })),
           candidates: d.candidates.slice(0, 5).map((c) => ({ ...depositRow(c.deposit), reasons: c.reasons })),
           candidatesTotal: d.candidatesTotal,
           history: d.history.map((h) => ({ at: h.at, by: h.actorName, text: h.text })),

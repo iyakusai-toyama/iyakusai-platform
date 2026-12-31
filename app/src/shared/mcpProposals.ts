@@ -8,7 +8,7 @@ import type { InvoiceInput } from './payments.js';
 // press is their own browser's ordinary request to the route the screen always uses (proposalRequest), so the
 // permissions, the confirmations and the versions are that route's, and the server never acts on a proposal by itself.
 
-export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen', 'invoice_create', 'invoice_update', 'invoice_void', 'invoice_restore'] as const;
+export const PROPOSAL_KINDS = ['board_post', 'mail_approve', 'mail_return', 'claim_approve', 'claim_reject', 'claims_pay', 'claim_unapprove', 'claim_unpay', 'tx_update', 'tx_void', 'month_close', 'month_reopen', 'invoice_create', 'invoice_update', 'invoice_void', 'invoice_restore', 'invoice_unreceive', 'line_invoice', 'line_claims', 'line_item', 'line_planned', 'line_deposit', 'line_unlink'] as const;
 export type McpProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
@@ -28,6 +28,13 @@ export const PROPOSAL_KIND_LABELS: Record<McpProposalKind, string> = {
   invoice_update: '請求の変更',
   invoice_void: '請求の取り消し',
   invoice_restore: '取り消した請求を戻す',
+  invoice_unreceive: '入金の確定の解除',
+  line_invoice: '銀行の入金を、請求と結び付ける',
+  line_claims: '銀行の出金を、立替の返金と結び付ける',
+  line_item: '銀行の行で、未収・未払を清算する',
+  line_planned: '銀行の行を、支払予定と結び付ける',
+  line_deposit: '確定済みの入金を、帳簿に記帳する',
+  line_unlink: '銀行明細の結び付けの解除',
 };
 
 export type McpProposalBody =
@@ -52,7 +59,27 @@ export type McpProposalBody =
   /** `invoice`: the whole invoice as it would be. */
   | { kind: 'invoice_update'; invoiceId: string; expectedVersion: number; invoice: InvoiceInput }
   | { kind: 'invoice_void'; invoiceId: string; expectedVersion: number; note: string }
-  | { kind: 'invoice_restore'; invoiceId: string; expectedVersion: number };
+  | { kind: 'invoice_restore'; invoiceId: string; expectedVersion: number }
+  /** One deposit taken off an invoice. `voidBooked`: what the books made of it is withdrawn too. */
+  | { kind: 'invoice_unreceive'; invoiceId: string; expectedVersion: number; depositId: string; voidBooked: boolean; reason: string }
+  /** `short`: how a deposit of less than what remains is taken; null: it is the amount. */
+  | { kind: 'line_invoice'; line: McpLineRef; invoiceId: string; invoiceVersion: number; categoryId: string; short: null | { as: 'partial' } | { as: 'accepted'; note: string; fee: boolean } }
+  | { kind: 'line_claims'; line: McpLineRef; claims: { id: string; expectedVersion: number }[] }
+  | { kind: 'line_item'; line: McpLineRef; itemId: string; itemVersion: number }
+  | { kind: 'line_planned'; line: McpLineRef; txId: string; txVersion: number }
+  | { kind: 'line_deposit'; line: McpLineRef; depositId: string; categoryId: string; fee: boolean }
+  | { kind: 'line_unlink'; line: McpLineRef; reason: string };
+
+/** A line of the bank's statement. `accountId` and `date` only find it again for the screen; they are not sent. */
+export interface McpLineRef {
+  lineId: string;
+  expectedVersion: number;
+  accountId: string;
+  date: string;
+}
+
+/** Whether taking the line's tie back withdraws this transaction: the line made it (books/statements/book-routes.ts unlink). */
+export const madeByLine = (t: { source: string; sourceRef: string | null; voided: unknown }, lineId: string): boolean => !t.voided && ((t.source === 'statement' && t.sourceRef === lineId) || t.source === 'payments');
 
 /** What a person may change of a transaction. */
 export type McpTxDraft = Omit<TxInput, 'source' | 'sourceRef'>;
@@ -103,6 +130,8 @@ export type McpPaybackProposal = Extract<McpProposalBody, { kind: 'claims_pay' }
 export type McpTxProposal = Extract<McpProposalBody, { kind: 'tx_update' | 'tx_void' }>;
 export type McpMonthProposal = Extract<McpProposalBody, { kind: 'month_close' | 'month_reopen' }>;
 export type McpInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_update' | 'invoice_void' | 'invoice_restore' }>;
+export type McpUnreceiveProposal = Extract<McpProposalBody, { kind: 'invoice_unreceive' }>;
+export type McpLineProposal = Extract<McpProposalBody, { line: McpLineRef }>;
 export type McpNewInvoiceProposal = Extract<McpProposalBody, { kind: 'invoice_create' }>;
 
 /** How long one waits. After that it is as if it had never been made. */
@@ -131,6 +160,9 @@ export interface McpProposalsResponse {
 
 export const PROPOSAL_OUTCOMES = ['done', 'dismissed'] as const;
 export type McpProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number];
+
+const LINES = '/api/books/ledger/statements';
+const lineOf = (b: { line: McpLineRef }) => ({ lineId: b.line.lineId, expectedVersion: b.line.expectedVersion });
 
 /** The request the press sends: the screen's own route, with what was shown and nothing else. */
 export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { method: 'POST' | 'PUT'; url: string; body: Record<string, unknown> } {
@@ -170,5 +202,23 @@ export function proposalRequest(p: Pick<McpProposalView, 'id' | 'body'>): { meth
       return { method: 'POST', url: `/api/payments/invoices/${encodeURIComponent(b.invoiceId)}/void`, body: { expectedVersion: b.expectedVersion, note: b.note } };
     case 'invoice_restore':
       return { method: 'POST', url: `/api/payments/invoices/${encodeURIComponent(b.invoiceId)}/restore`, body: { expectedVersion: b.expectedVersion } };
+    case 'invoice_unreceive':
+      return { method: 'POST', url: '/api/books/ledger/invoices/unconfirm', body: { invoiceId: b.invoiceId, expectedVersion: b.expectedVersion, depositIds: [b.depositId], voidBooked: b.voidBooked, reason: b.reason } };
+    case 'line_invoice':
+      return {
+        method: 'POST',
+        url: `${LINES}/match-invoice`,
+        body: { ...lineOf(b), invoiceId: b.invoiceId, invoiceVersion: b.invoiceVersion, categoryId: b.categoryId, ...(b.short?.as === 'partial' ? { allowPartial: true } : b.short?.as === 'accepted' ? { acceptShortNote: b.short.note, feeAsExpense: b.short.fee } : {}) },
+      };
+    case 'line_claims':
+      return { method: 'POST', url: `${LINES}/match-claims`, body: { ...lineOf(b), claims: b.claims } };
+    case 'line_item':
+      return { method: 'POST', url: `${LINES}/match-item`, body: { ...lineOf(b), itemId: b.itemId, itemVersion: b.itemVersion } };
+    case 'line_planned':
+      return { method: 'POST', url: `${LINES}/match-planned`, body: { ...lineOf(b), txId: b.txId, txVersion: b.txVersion } };
+    case 'line_deposit':
+      return { method: 'POST', url: `${LINES}/match-deposit`, body: { ...lineOf(b), depositId: b.depositId, categoryId: b.categoryId, ...(b.fee ? { feeAsExpense: true } : {}) } };
+    case 'line_unlink':
+      return { method: 'POST', url: `${LINES}/unlink`, body: { ...lineOf(b), reason: b.reason } };
   }
 }
