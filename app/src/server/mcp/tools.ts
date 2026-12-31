@@ -36,6 +36,7 @@ import type { TaskRuntime } from '../tasks/routes.js';
 import { registerOutgoingMailTools } from './outgoing-tools.js';
 import { registerOfficeTools } from './office-tools.js';
 import { registerContactTools, registerLineTools } from './people-tools.js';
+import { registerRecordsTools } from './records-tools.js';
 import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refusalOf, urlOf, type ToolResult } from './tool-kit.js';
 
 // The tools an AI assistant is given (2026-12-18, ../../../docs/mcp.md). Each acts as the member who made the
@@ -61,6 +62,7 @@ import { DRAFT_MARK, MAIL_NOTICE, READ_ONLY, WRITES, clip, madeByAssistant, refu
 // member wrote on the screen, to read (mail:outgoing); and the text of a mail that waits for an approval, to change
 // before its reviewer approves it on the screen (mail:revise).
 //
+// 会計の帳簿 (books:records, 2027-01-01) is in records-tools.ts: 出納帳, 現金, 仕訳帳, 総勘定元帳, 月の締め and 請求と入金, read-only.
 // 連絡先と団体 (contacts:read) and 公式LINE (line:read) are in people-tools.ts, both read-only (2027-01-01).
 // 事務 (office:read, 2027-01-01) is in office-tools.ts: the board, News, the decision register, the calendar and the
 // minutes, to read, through the screens' own routes.
@@ -1019,6 +1021,8 @@ export function buildMcpServer(member: McpMember, deps: McpToolDeps): McpServer 
     );
     }
   }
+
+  if (deps.books && has('books:records')) registerRecordsTools({ server, run, read: member.read });
 
   if (deps.books && has('books:write')) {
     // Through the screens' own write routes (BOOKS_WRITES, the gate's list), as the member: the route checks 会計の
