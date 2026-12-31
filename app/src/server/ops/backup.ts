@@ -183,6 +183,30 @@ async function main(): Promise<void> {
     manifest.files['mailbox/mail-drafts.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
   }
 
+  // 差し込み送信 (2026-12-31): connect.sqlite3 next to mail.sqlite3, with every message of each batch, its result and history.
+  const connectDb = path.join(data, 'mailbox', 'connect.sqlite3');
+  if (existsSync(connectDb)) {
+    const dest = path.join(target, 'mailbox', 'connect.sqlite3');
+    mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const source = new DatabaseSync(connectDb, { readOnly: true });
+    try {
+      await backup(source, dest);
+    } finally {
+      source.close();
+    }
+    const copy = new DatabaseSync(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+      if (check.integrity_check !== 'ok') throw new Error('差し込み送信の複製の整合性を確認できませんでした。');
+      for (const table of ['batches', 'batch_items', 'batch_files', 'batch_history']) {
+        manifest.counts[`connect.${table}`] = Number((copy.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
+      }
+    } finally {
+      copy.close();
+    }
+    manifest.files['mailbox/connect.sqlite3'] = { bytes: readFileSync(dest).length, sha256: sha256(readFileSync(dest)) };
+  }
+
   // Where each person last read each official LINE conversation (2026-11-13; kept here from 2026-12-11):
   // line-reads.sqlite3 beside line-state.json (line/reads.ts). Its meta row "since" is when unread counts began.
   const lineReadsDb = path.join(data, 'mailbox', 'line-reads.sqlite3');

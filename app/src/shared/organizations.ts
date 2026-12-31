@@ -326,11 +326,12 @@ export interface CsvRecord {
 }
 
 /**
- * RFC 4180 style: quotes around a cell (doubled quotes inside), CRLF or LF. Each record keeps the physical line it
+ * RFC 4180 style: quotes around a cell (doubled quotes inside), CRLF or LF; `separator` is a tab for cells copied from
+ * a spreadsheet (2026-12-31, shared/connect.ts). Each record keeps the physical line it
  * starts on, so the row numbers the screen shows match the sheet even after blank lines or line breaks in a cell.
  * Empty records are left out.
  */
-export function parseCsvRecords(text: string): CsvRecord[] {
+export function parseCsvRecords(text: string, separator: ',' | '\t' = ','): CsvRecord[] {
   const src = text.replace(/^\ufeff/, '');
   const records: CsvRecord[] = [];
   let row: string[] = [];
@@ -363,7 +364,7 @@ export function parseCsvRecords(text: string): CsvRecord[] {
     }
     if (ch === '"' && cell === '') {
       quoted = true;
-    } else if (ch === ',') {
+    } else if (ch === separator) {
       row.push(cell);
       cell = '';
     } else if (ch === '\r' || ch === '\n') {
