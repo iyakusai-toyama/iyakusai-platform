@@ -22,7 +22,7 @@ import { READ_ONLY, WRITES, refusalOf, type RunTool } from './tool-kit.js';
 // member. It posts, approves, returns and sends nothing, and no tool presses.
 
 const PRESS = `委員が、アプリのホームの「AI からの確認待ち」で内容を確かめて押すまで、何も起きません（${PROPOSAL_HOURS} 時間で消えます）。「実行しました」とは伝えず、画面で押すよう利用者（委員）に伝えてください。`;
-const STATE_LABELS: Record<McpProposalState, string> = { waiting: '確認待ち', expired: '時間切れ', done: '委員が実行した', dismissed: '委員が取りやめた' };
+const STATE_LABELS: Record<McpProposalState, string> = { waiting: '確認待ち', changed: '対象がもう済んだか、変わった（画面には出ない）', expired: '時間切れ', done: '委員が実行した', dismissed: '委員が取りやめた' };
 
 export interface ConfirmToolDeps {
   server: McpServer;

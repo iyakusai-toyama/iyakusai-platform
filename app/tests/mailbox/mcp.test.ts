@@ -3126,25 +3126,45 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     expect(await state(id)).toMatchObject({ state: 'scheduled', sendAt: new Date(at).toISOString(), decidedByName: '合成 太郎' });
     expect(sent).toHaveLength(0);
 
-    // Changed on the screen after it was prepared: the route refuses the press, and the member puts it away.
+    // Changed on the screen after it was prepared: the route refuses the press of a list read before, and it is not shown any more.
     const other = await ask(author, { subject: '合成の件名 2' });
     await prepare({ approvalId: other, expectedVersion: 1, decision: 'approve', sendAt: null });
+    const [stale] = await mine(session);
     const m = (await state(other)).message;
     expect((await call('PATCH', `/api/mail/approvals/${other}`, { cookie: session, body: { expectedVersion: 1, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: '画面で直した本文', replyTo: null, replyDue: null } })).status).toBe(200);
-    const [stale] = await mine(session);
     expect((await press(session, stale!)).status).toBe(409);
     expect(sent).toHaveLength(0);
-    expect((await call('POST', `/api/mcp/proposals/${stale!.id}/settle`, { cookie: session, body: { outcome: 'dismissed' } })).status).toBe(200);
+    expect(await mine(session)).toEqual([]);
+    expect(jsonOf(await client.callTool({ name: 'confirm_list' })).confirmations[0]).toMatchObject({ confirmId: stale!.id, state: expect.stringContaining('変わった') });
 
     jsonOf(await prepare({ approvalId: other, expectedVersion: 2, decision: 'return', comment: '日付を直してください' }));
     const [back] = await mine(session);
     expect((await press(session, back!)).status).toBe(200);
     expect(await state(other)).toMatchObject({ state: 'returned', returnComment: '日付を直してください' });
 
+    // Approved on the mail screen instead (the New Year's mails, 2027-01-01): nothing is left on the home screen.
+    const elsewhere = await ask(author, { subject: '合成の件名 4' });
+    jsonOf(await prepare({ approvalId: elsewhere, expectedVersion: 1, decision: 'approve', sendAt: local(at) }));
+    expect(await mine(session)).toHaveLength(1);
+    expect((await call('POST', `/api/mail/approvals/${elsewhere}/approve`, { cookie: session, body: { expectedVersion: 1, sendAt: new Date(at).toISOString(), comment: '' } })).status).toBe(200);
+    expect(await mine(session)).toEqual([]);
+    expect(await state(elsewhere)).toMatchObject({ state: 'scheduled' });
+
     const last = await ask(author, { subject: '合成の件名 3' });
     jsonOf(await prepare({ approvalId: last, expectedVersion: 1, decision: 'approve', sendAt: null }));
     const [now] = await mine(session);
     expect((await press(session, now!)).status).toBe(200);
+    expect(sent).toHaveLength(1);
+
+    // Several put away at once: only the member's own, and only those named.
+    for (const n of [5, 6, 7]) jsonOf(await prepare({ approvalId: await ask(author, { subject: `合成の件名 ${n}` }), expectedVersion: 1, decision: 'approve', sendAt: null }));
+    const [five, six, seven] = await mine(session);
+    const dismiss = async (cookie: string, ids: unknown) => call('POST', '/api/mcp/proposals/dismiss', { cookie, body: { ids } });
+    expect((await dismiss(author, [five!.id, six!.id])).json).toEqual({ dismissed: 0 });
+    for (const bad of [undefined, 'x', ['x'], [1]]) expect((await dismiss(session, bad)).status).toBe(400);
+    expect((await dismiss(session, [five!.id, six!.id])).json).toEqual({ dismissed: 2 });
+    expect((await mine(session)).map((p) => p.id)).toEqual([seven!.id]);
+    expect((await dismiss(session, [five!.id, seven!.id])).json).toEqual({ dismissed: 1 });
     expect(sent).toHaveLength(1);
     // The assistant cannot decide on what its member does not review: their own mail.
     const own = await ask(session, { subject: '自分の依頼' });
@@ -3208,8 +3228,12 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     expect(made).toMatchObject({ what: '立替の承認', state: '確認待ち', claim: { number: one!.number, amountYen: one!.amountYen }, category: category.title });
     expect(await detail(one!.claimId)).toMatchObject({ state: 'submitted', version: one!.version });
 
-    const [approve] = await mine(session);
+    // Two on one claim: the press of either leaves nothing for the other to do, so it goes.
+    jsonOf(await prepare('claims_prepare_decision', { ...ask_, decision: 'return', reason: '別の理由' }));
+    const [approve, ...second] = await mine(session);
+    expect(second).toHaveLength(1);
     expect((await press(session, approve!)).status).toBe(200);
+    expect(await mine(session)).toEqual([]);
     expect(await detail(one!.claimId)).toMatchObject({ state: 'approved', accountId: category.id, approvedByName: '合成 太郎' });
     // Pressed again, the route refuses: it is decided.
     const again = proposalRequest(approve!);
@@ -3283,9 +3307,12 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
       { field: '科目', before: t.categoryTitle, after: other.title },
     ]);
     expect((await screen(`/api/books/ledger/tx/${t.id}`)).tx.version).toBe(t.version);
-    const [change] = await mine(session);
+    jsonOf(await prepare('books_prepare_void', { txId: t.id, expectedVersion: t.version, reason: '合成の理由' }));
+    const [change, ...second] = await mine(session);
+    expect(second).toHaveLength(1);
     const res = await press(session, change!);
     expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(await mine(session)).toEqual([]);
     expect((await screen(`/api/books/ledger/tx/${t.id}`)).tx).toMatchObject({ amountYen: t.amountYen + 100, categoryId: other.accountId, memo: t.memo, counterparty: t.counterparty, date: t.date, accrualDate: t.accrualDate, accountId: t.accountId, source: t.source });
   });
 
@@ -3356,8 +3383,11 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     expect(textOf(await prepare('invoices_prepare_change', { ...ref, expectedVersion: 99, amountYen: 1 }))).toContain('読んだあとに変わっています');
     expect(textOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 50000 }))).toContain('変わる項目がありません');
     expect(jsonOf(await prepare('invoices_prepare_change', { ...ref, amountYen: 60000, dueOn: null })).changes).toEqual([{ field: '請求額', before: '50,000円', after: '60,000円' }, { field: '支払の期限', before: '2027-01-31', after: '' }]);
-    const [change] = await mine(session);
+    jsonOf(await prepare('invoices_prepare_withdraw', { ...ref, what: 'withdraw', reason: '合成の理由' }));
+    const [change, ...second] = await mine(session);
+    expect(second).toHaveLength(1);
     expect((await press(session, change!)).status).toBe(200);
+    expect(await mine(session)).toEqual([]);
     expect((await live())[0]).toMatchObject({ number: first!.number, amountYen: 60000, dueOn: null, memo: '合成のメモ' });
 
     const now = async () => ({ invoiceId: first!.id, expectedVersion: (await screen(`/api/payments/invoices/${first!.id}`)).invoice.version as number });
@@ -3501,7 +3531,10 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
     expect((await lines()).find((l) => l.amountYen === 55_551)).toMatchObject({ state: 'open' });
     // The claim's own payment is not the line's: untied, it stays paid.
     expect(jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(one.amountYen)), reason: '行の選び違い' }))).toMatchObject({ withdraws: [], keeps: [expect.any(String)] });
+    jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(one.amountYen)), reason: '別の理由' }));
+    expect(await mine(session)).toHaveLength(2);
     await pressed();
+    expect(await mine(session)).toEqual([]);
     expect(await claimNow()).toMatchObject({ state: 'paid' });
   });
 

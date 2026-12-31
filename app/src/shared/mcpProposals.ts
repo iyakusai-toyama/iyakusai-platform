@@ -201,9 +201,14 @@ export interface McpProposalView {
   expiresAt: string;
 }
 
-/** GET /api/mcp/proposals: the member's own, oldest first. */
+/** GET /api/mcp/proposals: the member's own, oldest first. Not those whose target was done or changed since. */
 export interface McpProposalsResponse {
   proposals: McpProposalView[];
+}
+
+/** POST /api/mcp/proposals/dismiss ({ ids }): how many of them were put away. */
+export interface McpProposalsDismissed {
+  dismissed: number;
 }
 
 export const PROPOSAL_OUTCOMES = ['done', 'dismissed'] as const;
