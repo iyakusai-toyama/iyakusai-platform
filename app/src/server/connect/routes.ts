@@ -44,6 +44,8 @@ const version = z.number().int().min(1);
 const batchParams = z.strictObject({ id: z.string().regex(BATCH_ID_PATTERN) });
 const itemParams = z.strictObject({ id: z.string().regex(BATCH_ID_PATTERN), idx: z.coerce.number().int().min(0).max(TABLE_ROWS_MAX) });
 const listQuery = z.strictObject({ kind: z.enum(['mail', 'line']) });
+/** `watch`: the screen looks again by itself while a batch goes out, which does not count as using the mail. */
+const detailQuery = z.strictObject({ watch: z.literal('1').optional() });
 const accountParams = z.strictObject({ accountId: shortId });
 const sheetBody = z.strictObject({ url: z.string().min(1).max(2000), tab: z.number().int().min(0).max(2 ** 31).optional() });
 const versionBody = z.strictObject({ expectedVersion: version });
@@ -96,12 +98,12 @@ export function registerConnectRoutes(app: FastifyInstance, deps: ConnectRouteDe
   });
 
   app.get('/api/connect/batches', async (request) => {
-    const user = reader(request, true);
+    const user = reader(request, false);
     return batches.list(user, parse(listQuery, request.query).kind);
   });
 
   app.get('/api/connect/batches/:id', async (request) => {
-    const user = reader(request, true);
+    const user = reader(request, parse(detailQuery, request.query).watch === undefined);
     return batches.get(user, parse(batchParams, request.params).id);
   });
 

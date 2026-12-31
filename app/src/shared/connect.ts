@@ -209,21 +209,25 @@ function lineNameKey(name: string): string {
 /**
  * The conversations a row's name means: those whose name, LINE name or label is that name (株式会社 and spaces do not
  * matter); several when several people of one group have it as their label. `near`: the ones whose name
- * only contains it (or the other way round), to be offered, never chosen by the app.
+ * only contains it (or the other way round), to be offered, never chosen by the app. The conversations' names are read
+ * once for all the rows.
  */
-export function matchLinePeople(name: string, people: readonly LinePerson[]): { exact: string[]; near: string[] } {
-  const key = lineNameKey(name);
-  if (!key) return { exact: [], near: [] };
-  const keysOf = (p: LinePerson) => [p.title, p.lineName ?? '', ...(p.labels ?? [])].map(lineNameKey).filter((k) => k !== '');
-  const exact: string[] = [];
-  const near: string[] = [];
-  for (const p of people) {
-    const keys = keysOf(p);
-    if (keys.includes(key)) exact.push(p.conversationId);
-    else if (key.length >= 2 && keys.some((k) => k.length >= 2 && (k.includes(key) || key.includes(k)))) near.push(p.conversationId);
-  }
-  return { exact, near };
+export function lineMatcher(people: readonly LinePerson[]): (name: string) => { exact: string[]; near: string[] } {
+  const known = people.map((p) => ({ id: p.conversationId, keys: [p.title, p.lineName ?? '', ...(p.labels ?? [])].map(lineNameKey).filter((k) => k !== '') }));
+  return (name) => {
+    const key = lineNameKey(name);
+    const exact: string[] = [];
+    const near: string[] = [];
+    if (!key) return { exact, near };
+    for (const p of known) {
+      if (p.keys.includes(key)) exact.push(p.id);
+      else if (key.length >= 2 && p.keys.some((k) => k.length >= 2 && (k.includes(key) || key.includes(k)))) near.push(p.id);
+    }
+    return { exact, near };
+  };
 }
+
+export const matchLinePeople = (name: string, people: readonly LinePerson[]) => lineMatcher(people)(name);
 
 // ---- what the screens ask for and what they show (/api/connect/…)
 

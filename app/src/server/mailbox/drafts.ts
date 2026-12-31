@@ -159,6 +159,7 @@ export const mailDraftContentSchema = z
     sendAt: text(40).optional(),
     clientToken: z.string().regex(MAIL_DRAFT_TOKEN_PATTERN),
     attachments: z.array(z.object({ filename: z.string().min(1).max(255), size: z.number().int().min(0).max(1024 * 1024 * 1024) }).strict()).max(MAIL_DRAFT_ATTACHMENT_NAMES_MAX),
+    table: z.object({ source: text(400), rows: z.number().int().min(0).max(1_000_000) }).strict().optional(),
     // A reply: only which message it answers (checked again when it is sent; the draft is read by its author alone).
     reply: z.object({ receiptId: z.string().min(1).max(200), threadId: z.string().min(1).max(200), mode: z.enum(['reply', 'replyAll']), markDone: z.boolean().optional() }).strict().optional(),
   })
