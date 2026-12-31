@@ -3,7 +3,8 @@ import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { ACCOUNT_ID, CLAIM_ID } from '../../shared/books.js';
-import { TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
+import { ITEM_ID, TX_ID, TX_KINDS } from '../../shared/books-ledger.js';
+import { STATEMENT_LINE_ID } from '../../shared/books-statements.js';
 import { MONTH } from '../../shared/books-month-close.js';
 import { PROPOSALS_MAX, PROPOSAL_HOURS, PROPOSAL_ID, PROPOSAL_KINDS, PROPOSAL_OUTCOMES, type McpProposalBody, type McpProposalOutcome, type McpProposalView } from '../../shared/mcpProposals.js';
 import { DomainError } from '../domain/types.js';
@@ -26,6 +27,8 @@ const approval = { approvalId: z.string().regex(/^ar_[0-9a-f]{16}$/), expectedVe
 const claim = { claimId: z.string().regex(CLAIM_ID), expectedVersion: z.number().int().min(1) };
 const invoiceRef = { invoiceId: z.string().regex(/^iv_[0-9a-f]{16}$/), expectedVersion: z.number().int().min(1) };
 const invoice = z.strictObject({ orgId: z.string().regex(/^og_[0-9a-f]{16}$/), number: z.string(), amountYen: z.number().int().min(1), issuedOn: date, dueOn: date, payerKana: z.string(), memo: z.string() });
+const line = z.strictObject({ lineId: z.string().regex(STATEMENT_LINE_ID), expectedVersion: z.number().int().min(1), accountId: z.string().regex(ACCOUNT_ID), date: day });
+const depositId = z.string().regex(/^dp_[0-9a-f]{16}$/);
 const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('board_post'), notice: z.strictObject({ title: z.string().min(1), body: z.string(), important: z.boolean(), departments: z.array(z.string()), startsOn: date, endsOn: date }) }),
   z.strictObject({ kind: z.literal('mail_approve'), ...approval, sendAt: z.string().nullable() }),
@@ -49,6 +52,20 @@ const bodySchema: z.ZodType<McpProposalBody> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('invoice_update'), ...invoiceRef, invoice }),
   z.strictObject({ kind: z.literal('invoice_void'), ...invoiceRef, note: z.string().min(1) }),
   z.strictObject({ kind: z.literal('invoice_restore'), ...invoiceRef }),
+  z.strictObject({ kind: z.literal('invoice_unreceive'), ...invoiceRef, depositId, voidBooked: z.boolean(), reason: z.string().min(1) }),
+  z.strictObject({
+    kind: z.literal('line_invoice'),
+    line,
+    invoiceId: invoiceRef.invoiceId,
+    invoiceVersion: z.number().int().min(1),
+    categoryId: z.string().regex(ACCOUNT_ID),
+    short: z.discriminatedUnion('as', [z.strictObject({ as: z.literal('partial') }), z.strictObject({ as: z.literal('accepted'), note: z.string(), fee: z.boolean() })]).nullable(),
+  }),
+  z.strictObject({ kind: z.literal('line_claims'), line, claims: z.array(z.strictObject({ id: claim.claimId, expectedVersion: claim.expectedVersion })).min(1) }),
+  z.strictObject({ kind: z.literal('line_item'), line, itemId: z.string().regex(ITEM_ID), itemVersion: z.number().int().min(1) }),
+  z.strictObject({ kind: z.literal('line_planned'), line, txId: z.string().regex(TX_ID), txVersion: z.number().int().min(1) }),
+  z.strictObject({ kind: z.literal('line_deposit'), line, depositId, categoryId: z.string().regex(ACCOUNT_ID), fee: z.boolean() }),
+  z.strictObject({ kind: z.literal('line_unlink'), line, reason: z.string().min(1) }),
 ]);
 const storedSchema = z.object({
   id: z.string().regex(PROPOSAL_ID),

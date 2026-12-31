@@ -33,7 +33,7 @@ import { mlDsaAvailable } from '../../src/server/ml-dsa.js';
 import { MailboxStore } from '../../src/server/mailbox/store.js';
 import { INTERNAL_TICKET_HEADER } from '../../src/server/discord-auth/http.js';
 import { claimsStore } from '../../src/server/books/claims/store.js';
-import { LedgerStore, setClosedThrough } from '../../src/server/books/ledger/index.js';
+import { LedgerStore, openItem, setClosedThrough } from '../../src/server/books/ledger/index.js';
 import { StatementsStore } from '../../src/server/books/statements/store.js';
 import { openDemoBooks, type DemoBooks } from '../../src/server/payments/demo.js';
 import { ClientDirectory } from '../../src/server/mcp/client-metadata.js';
@@ -2844,7 +2844,7 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
 
   /** 会計 on the single-entry book with the member as 会計の確定 (or `accounting.view`), and 月の締め switched on. */
   async function keeping(permission = 'accounting.confirm', scopes: string[] = ['books:read', 'confirm:prepare']) {
-    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'books:records', 'confirm:prepare'] } });
+    await build({ books: true, mcp: { scopes: ['mail:read', 'books:read', 'books:records', 'books:write', 'confirm:prepare'] } });
     const { session, memberId } = await people();
     const chair = `__Host-iy_session=${(await ctx.service.login({ loginId: '21110001', password: PASSWORD })).sessionToken}`;
     const allow = async (which: string, on: boolean) => {
@@ -3023,7 +3023,7 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
   it('makes, changes, withdraws and restores an invoice only when the member presses, with books:records', async () => {
     const { session, chair, client, prepare, screen } = await keeping('accounting.confirm', ['books:records', 'confirm:prepare']);
     const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.includes('prepare'));
-    expect(names).toEqual(['board_prepare_post', 'invoices_prepare_create', 'invoices_prepare_change', 'invoices_prepare_withdraw']);
+    expect(names).toEqual(['board_prepare_post', 'invoices_prepare_create', 'invoices_prepare_change', 'invoices_prepare_withdraw', 'invoices_prepare_undo_receipt']);
     const { fiscalYear } = await screen('/api/payments/overview');
     const { org } = (await call('POST', '/api/organizations', { cookie: chair, body: { kind: 'sponsor', fiscalYear, name: '合成商事', department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen: 50000, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
     const live = async () => (await screen(`/api/payments/organizations/${org.id}`)).detail.invoices as { id: string; number: string; version: number; state: string; amountYen: number; dueOn: string | null; memo: string }[];
@@ -3078,6 +3078,122 @@ describe('MCP: 確認待ちを作る（confirm:prepare、2027-01-01）', () => {
       expect(textOf(await prepare(name, args)), name).toContain('請求と入金の確定');
     }
     expect(await mine(session)).toEqual([]);
+  });
+
+  /** … with 銀行明細 on, and the bank's lines of today: [摘要, signed yen]. */
+  async function banking() {
+    const k = await keeping('accounting.confirm', ['books:read', 'books:write', 'books:records', 'confirm:prepare']);
+    const books = demoBooks!.ledger;
+    const at = () => new Date(ctx.clock.now).toISOString();
+    books.setSetting('features', { ...books.setting<Record<string, unknown>>('features', {}), statements: true });
+    const statements = new StatementsStore(books);
+    for (const i of statements.imports()) statements.removeImport(i.id, 'test', at());
+    const { accounts } = await k.screen('/api/books/settings');
+    const id = (title: string): string => accounts.find((a: { title: string }) => a.title === title).id;
+    const bank = id('普通預金');
+    const today = new Date(ctx.clock.now).toISOString().slice(0, 10);
+    const lines = async () => (await k.screen(`/api/books/ledger/statements/lines?accountId=${bank}&state=all`)).lines as { id: string; version: number; amountYen: number; state: string; booked: { txs: { number: string }[] } | null }[];
+    const importLines = async (cells: [string, number][]) => {
+      const rows = cells.map(([description, yen], i) => ({ line: i + 2, date: today, description, deposit: yen > 0 ? String(yen) : '', withdrawal: yen < 0 ? String(-yen) : '', balance: '' }));
+      const body = { accountId: bank, rows };
+      const preview = await call('POST', '/api/books/ledger/statements/import', { cookie: k.session, body: { ...body, dryRun: true } });
+      expect((await call('POST', '/api/books/ledger/statements/import', { cookie: k.session, body: { ...body, dryRun: false, planToken: preview.json.planToken } })).status).toBe(200);
+    };
+    /** The line of the amount as it is now, for a tool. */
+    const line = async (amountYen: number) => {
+      const l = (await lines()).find((x) => x.amountYen === amountYen)!;
+      return { accountId: bank, lineId: l.id, expectedVersion: l.version };
+    };
+    const candidates = async (amountYen: number) => {
+      const { accountId, lineId } = await line(amountYen);
+      return jsonOf(await k.client.callTool({ name: 'books_statement_candidates', arguments: { accountId, lineId } }));
+    };
+    const pressed = async () => {
+      const [p] = await mine(k.session);
+      const res = await press(k.session, p!);
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+    };
+    const { fiscalYear } = await k.screen('/api/payments/overview');
+    const invoice = async (name: string, amountYen: number) => {
+      const { org } = (await call('POST', '/api/organizations', { cookie: k.chair, body: { kind: 'sponsor', fiscalYear, name, department: '渉外課', ownerId: null, contactId: null, status: '依頼済み', amountYen, content: '', nextAction: '', nextDue: null, notes: '' } })).json;
+      return (await call('POST', '/api/payments/invoices', { cookie: k.session, body: { clientToken: `synthetic-line-${amountYen}`, invoice: { orgId: org.id, number: '', amountYen, issuedOn: null, dueOn: null, payerKana: '', memo: '' } } })).json.invoice as { id: string; number: string };
+    };
+    return { ...k, books, id, bank, today, lines, importLines, line, candidates, pressed, invoice };
+  }
+
+  it('confirms the payment of an invoice from its line of the bank only when the member presses, and takes it back', async () => {
+    const { prepare, screen, session, id, lines, importLines, line, candidates, pressed, invoice } = await banking();
+    const whole = await invoice('合成商事', 51_230);
+    const less = await invoice('合成工業', 61_230);
+    await importLines([['ｺﾞｳｾｲｼﾖｳｼﾞ', 51_230], ['ｺﾞｳｾｲｺｳｷﾞﾖｳ', 60_790]]);
+    const stateOf = async (i: { id: string }) => (await screen(`/api/payments/invoices/${i.id}`)).invoice;
+    const categoryId = id('協賛金');
+
+    const offered = (await candidates(51_230)).candidates.find((c: { kind: string }) => c.kind === 'invoice');
+    expect(offered).toMatchObject({ ref: `invoice:${whole.id}`, how: expect.stringContaining('books_prepare_line_match') });
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), expectedVersion: 99, candidate: offered.ref }))).toContain('読んだあとに変わっています');
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), candidate: 'invoice:iv_0000000000000000', categoryId }))).toContain('この請求がありません');
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(51_230)), candidate: offered.ref, categoryId }))).toMatchObject({ what: '銀行の入金を、請求と結び付ける', line: { amountYen: 51_230, direction: '入金' }, invoice: { number: whole.number, org: '合成商事' }, category: '協賛金' });
+    expect(await stateOf(whole)).toMatchObject({ state: 'open' });
+    await pressed();
+    expect(await stateOf(whole)).toMatchObject({ state: 'paid', paidYen: 51_230 });
+    expect((await lines()).find((l) => l.amountYen === 51_230)).toMatchObject({ state: 'booked' });
+
+    // The bank's fee taken off: how the shortfall is taken is asked, never assumed.
+    const open = (await candidates(60_790)).openInvoices.find((i: { number: string }) => i.number === less.number);
+    expect(open).toMatchObject({ ref: `invoice:${less.id}`, remainingYen: 61_230 });
+    const ask_ = { candidate: open.ref, categoryId };
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(60_790)), ...ask_ }))).toContain('440円 少ない');
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(60_790)), ...ask_, short: 'accepted' }))).toMatchObject({ shortYen: 440, short: expect.stringContaining('支払手数料に記帳') });
+    await pressed();
+    expect(await stateOf(less)).toMatchObject({ state: 'paid', paidYen: 60_790, shortAccepted: true, shortNote: '振込手数料差し引き' });
+    expect((await lines()).find((l) => l.amountYen === 60_790)!.booked!.txs).toHaveLength(2);
+
+    // The way back: the deposit off the invoice, with what the books made of it.
+    const read = async () => screen(`/api/payments/invoices/${less.id}`);
+    const { invoice: now, allocations } = await read();
+    const undo = { invoiceId: less.id, expectedVersion: now.version, depositId: allocations[0].transactionId, reason: '別の団体の入金' };
+    expect(textOf(await prepare('invoices_prepare_undo_receipt', { ...undo, depositId: 'dp_0000000000000000' }))).toContain('充てられていません');
+    expect(jsonOf(await prepare('invoices_prepare_undo_receipt', undo)).withdraws).toHaveLength(2);
+    await pressed();
+    expect((await read()).invoice).toMatchObject({ state: 'open', paidYen: 0 });
+    expect((await lines()).find((l) => l.amountYen === 60_790)).toMatchObject({ state: 'open' });
+    expect(await mine(session)).toEqual([]);
+  });
+
+  it('settles claims and an item from their lines of the bank, and unties a line, only when the member presses', async () => {
+    const { session, prepare, screen, books, id, today, lines, importLines, line, candidates, pressed } = await banking();
+    const { submitted, accounts } = await screen('/api/books/claims');
+    const one = submitted.find((c: { mine: boolean; recordedByMe?: boolean }) => !c.mine && !c.recordedByMe);
+    expect((await call('POST', `/api/books/claims/${one.id}/approve`, { cookie: session, body: { expectedVersion: one.version, accountId: accounts[0].id } })).status).toBe(200);
+    const ledger = LedgerStore.of(books);
+    const payable = openItem(ledger, { kind: 'payable', owner: 'migration', ownerRef: 'synthetic-line-item', accrualDate: today, dueDate: null, amountYen: 55_551, categoryId: id('賃借料'), counterparty: '合成音響サービス（例）', memo: '音響機材', department: '' }, { actor: 'test', now: new Date(ctx.clock.now).toISOString() });
+    await importLines([['ｺﾞｳｾｲ ﾊﾅｺ', -one.amountYen], ['ｺﾞｳｾｲｵﾝｷﾖｳ', -55_551]]);
+
+    const claims = (await candidates(one.amountYen)).candidates.find((c: { kind: string }) => c.kind === 'claims');
+    expect(claims.ref).toBe(`claims:${one.id}`);
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(one.amountYen)), candidate: claims.ref }))).toMatchObject({ totalYen: one.amountYen, line: { direction: '出金' } });
+    const claimNow = async () => (await screen(`/api/books/claims/${one.id}`)).claim;
+    expect(await claimNow()).toMatchObject({ state: 'approved' });
+    await pressed();
+    expect(await claimNow()).toMatchObject({ state: 'paid', paidOn: today });
+
+    const item = (await candidates(55_551)).candidates.find((c: { kind: string }) => c.kind === 'item');
+    expect(item.ref).toBe(`item:${payable.id}`);
+    expect(jsonOf(await prepare('books_prepare_line_match', { ...(await line(55_551)), candidate: item.ref }))).toMatchObject({ item: { kind: '未払', openYen: 55_551 } });
+    await pressed();
+    expect(ledger.item(payable.id)).toMatchObject({ state: 'settled' });
+
+    const [made] = (await lines()).find((l) => l.amountYen === 55_551)!.booked!.txs;
+    expect(textOf(await prepare('books_prepare_line_match', { ...(await line(55_551)), candidate: item.ref }))).toContain('未処理の行に');
+    expect(jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(55_551)), reason: '行の選び違い' }))).toMatchObject({ withdraws: [made!.number], keeps: [] });
+    await pressed();
+    expect(ledger.item(payable.id)).toMatchObject({ state: 'open', openYen: 55_551 });
+    expect((await lines()).find((l) => l.amountYen === 55_551)).toMatchObject({ state: 'open' });
+    // The claim's own payment is not the line's: untied, it stays paid.
+    expect(jsonOf(await prepare('books_prepare_line_unlink', { ...(await line(one.amountYen)), reason: '行の選び違い' }))).toMatchObject({ withdraws: [], keeps: [expect.any(String)] });
+    await pressed();
+    expect(await claimNow()).toMatchObject({ state: 'paid' });
   });
 
   it('prepares nothing for a mail in 個人情報送信モード: the assistant was not given its text', async () => {
