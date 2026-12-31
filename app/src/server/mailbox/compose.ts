@@ -50,9 +50,10 @@ const CONTENT_TYPE = /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/;
 export const isMessageId = (value: string): boolean => MESSAGE_ID.test(value);
 
 /** A new Message-ID on the sending address's own domain. */
-export function newMessageId(fromAddress: string): string {
+export function newMessageId(fromAddress: string, privateSend = false): string {
   const domain = fromAddress.slice(fromAddress.lastIndexOf('@') + 1);
-  return `${Date.now().toString(36)}.${randomBytes(12).toString('hex')}@${domain}`;
+  // The Drive collector recognises copies and delivery notices by this prefix before storing any content.
+  return `${privateSend ? 'p.' : ''}${Date.now().toString(36)}.${randomBytes(12).toString('hex')}@${domain}`;
 }
 
 function check(value: string, what: string): string {

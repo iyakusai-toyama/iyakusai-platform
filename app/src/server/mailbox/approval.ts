@@ -24,13 +24,16 @@ import type { CommitteeAddresses } from './addresses.js';
 import { APPROVAL_NOTICE_MAX_TARGETS, type ApprovalNoticeKind, type ApprovalNotifier } from './approval-notice.js';
 import {
   changeRequest,
+  cutOffPrivateRequests,
   cutOffRequests,
   dueRequests,
   failedCountOf,
   finishedRequestsOf,
   insertRequest,
+  messageJson,
   openRequestsOf,
   pendingForReview,
+  readMessage,
   requestAttachmentFiles,
   requestAttachments,
   requestById,
@@ -45,6 +48,7 @@ import {
 } from './approval-store.js';
 import type { OutgoingAttachment } from './compose.js';
 import type { MailboxDefinition } from './config.js';
+import { privateMemo } from './private-send.js';
 import { SendRefusedError, type MailSender } from './send.js';
 import type { MailboxService, People } from './service.js';
 import type { MailboxStore } from './store.js';
@@ -60,6 +64,8 @@ import type { MailboxStore } from './store.js';
 // and the reviewers may change the time, send it now or cancel it. A person who needs no approval schedules their own
 // mail the same way (`direct`, read by them alone). sendDue() sends what is due, called every few seconds
 // (routes.ts); a mail whose time passed while the app was down is sent when it is up again, however late.
+// 個人情報送信モード (2026-12-31, private-send.ts): such a mail can be asked for too, so its text and files are kept here
+// until it is sent or withdrawn; then they are deleted (approval-store.ts), and also when nobody knows whether it went out.
 
 const FINISHED_LIST = 30;
 /** A request still "sending" after this long was cut off (the app stopped): it may have gone out. */
@@ -87,6 +93,7 @@ function messageOf(request: Omit<MailSendRequest, 'clientToken' | 'mailboxId'>):
     replyToReceiptId: request.replyToReceiptId,
     markThreadDone: request.markThreadDone,
     sendAt: request.sendAt ?? null,
+    ...(request.privateSend ? { privateSend: { memo: privateMemo(request.privateSend) } } : {}),
   };
 }
 
@@ -154,7 +161,7 @@ export class MailApprovals {
       const told = kind === 'requested' ? this.reviewersOf(row) : [...(author && !own ? [author] : []), ...(also && also.id !== row.author_id ? [also] : [])];
       const targets = told.filter((u) => !u.disabled);
       if (targets.length === 0) return;
-      const message = JSON.parse(row.message_json) as MailApprovalMessage;
+      const message = readMessage(row.message_json);
       const schedule = scheduleOf(this.store, row.id);
       this.notifier({
         kind,
@@ -211,7 +218,7 @@ export class MailApprovals {
 
   private summary(user: User, row: SendRequestRow, now: Date): MailApprovalSummary {
     const box = this.mailboxOf(row);
-    const message = JSON.parse(row.message_json) as MailApprovalMessage;
+    const message = readMessage(row.message_json);
     const state = this.state(row, now);
     const schedule = scheduleOf(this.store, row.id);
     return {
@@ -231,12 +238,13 @@ export class MailApprovals {
       sendAt: state === 'scheduled' ? (schedule?.send_at ?? null) : ['pending', 'returned', 'stopped'].includes(state) ? (message.sendAt ?? null) : null,
       ...(schedule?.direct === 1 ? { direct: true } : {}),
       ...(state === 'scheduled' && schedule?.error ? { delayed: true } : {}),
+      ...(message.privateSend ? { privateSend: true as const } : {}),
     };
   }
 
   private detail(user: User, row: SendRequestRow, now: Date): MailApprovalDetail {
-    const message = JSON.parse(row.message_json) as MailApprovalMessage;
-    const submitted = JSON.parse(row.submitted_json) as MailApprovalMessage;
+    const message = readMessage(row.message_json);
+    const submitted = readMessage(row.submitted_json);
     const changedFields = MAIL_APPROVAL_EDIT_FIELDS.filter((f) => !sameField(message, submitted, f));
     const author = this.people.lookup(row.author_id);
     const holders = [user, ...(author ? [author] : [])];
@@ -253,7 +261,7 @@ export class MailApprovals {
       attachments: requestAttachments(this.store, row.id).map((a) => ({ idx: a.idx, filename: a.filename, contentType: a.content_type, size: a.size })),
       replyThread: message.replyToReceiptId ? this.replyThread(user, message.replyToReceiptId) : null,
       sentThreadId: row.sent_thread_id,
-      canSetDue: holders.some((u) => this.service.grantedMailboxes(u, 'edit').has(row.mailbox_id)),
+      canSetDue: !message.privateSend && holders.some((u) => this.service.grantedMailboxes(u, 'edit').has(row.mailbox_id)),
       history: requestHistory(this.store, row.id).map((h) => ({ at: h.at, actorName: this.name(h.actor_id), action: h.action, detail: h.detail })),
     };
   }
@@ -334,7 +342,7 @@ export class MailApprovals {
     const id = `ar_${randomBytes(8).toString('hex')}`;
     insertRequest(
       this.store,
-      { id, author_id: user.id, mailbox_id: from.id, message_json: JSON.stringify(messageOf({ ...request, sendAt })), note, submit_token: request.clientToken, send_token: randomBytes(24).toString('hex') },
+      { id, author_id: user.id, mailbox_id: from.id, message_json: messageJson(messageOf({ ...request, sendAt })), note, submit_token: request.clientToken, send_token: randomBytes(24).toString('hex') },
       stored(attachments),
       now.toISOString(),
     );
@@ -347,7 +355,7 @@ export class MailApprovals {
     const row = requestBySubmitToken(this.store, clientToken);
     if (!row || row.author_id !== user.id || !this.isDirect(row)) return null;
     if (row.state === 'stopped') throw keptUnsent();
-    return { status: 'scheduled', requestId: row.id, sendAt: scheduleOf(this.store, row.id)?.send_at ?? (JSON.parse(row.message_json) as MailApprovalMessage).sendAt ?? row.created_at };
+    return { status: 'scheduled', requestId: row.id, sendAt: scheduleOf(this.store, row.id)?.send_at ?? readMessage(row.message_json).sendAt ?? row.created_at };
   }
 
   /** Keeps the mail of a person who sends from this mailbox at once until its time (no approval). */
@@ -359,7 +367,7 @@ export class MailApprovals {
     const id = `ar_${randomBytes(8).toString('hex')}`;
     insertRequest(
       this.store,
-      { id, author_id: user.id, mailbox_id: from.id, message_json: JSON.stringify(messageOf({ ...request, sendAt })), note: '', submit_token: request.clientToken, send_token: randomBytes(24).toString('hex') },
+      { id, author_id: user.id, mailbox_id: from.id, message_json: messageJson(messageOf({ ...request, sendAt })), note: '', submit_token: request.clientToken, send_token: randomBytes(24).toString('hex') },
       stored(attachments),
       now.toISOString(),
       sendAt,
@@ -390,7 +398,7 @@ export class MailApprovals {
     const kept = requestAttachmentFiles(this.store, row.id).filter((a) => keep.has(a.idx));
     const files = [...kept.map(({ filename, content_type, size, content }) => ({ filename, content_type, size, content })), ...stored(attachments)];
     this.sender.check([user], from, request, files, new Date(sendAt ?? now));
-    const message = JSON.stringify(messageOf({ ...request, sendAt }));
+    const message = messageJson(messageOf({ ...request, sendAt }));
     const content: RequestChange = { message_json: message, submitted_json: message, note, submit_token: request.clientToken, attachments: files, schedule: { send_at: direct ? sendAt : null, direct: direct ? 1 : 0, error: null } };
     const done = changeRequest(
       this.store,
@@ -421,7 +429,7 @@ export class MailApprovals {
    */
   edit(user: User, id: string, change: MailApprovalEditRequest, now: Date, via: string | null = null): MailApprovalDetail {
     const row = this.reviewable(user, id, change.expectedVersion);
-    const current = JSON.parse(row.message_json) as MailApprovalMessage;
+    const current = readMessage(row.message_json);
     const next: MailApprovalMessage = { ...current, to: change.to, cc: change.cc, bcc: change.bcc, subject: change.subject.trim(), body: change.body, replyTo: change.replyTo?.trim() || null, replyDue: change.replyDue };
     const changed = MAIL_APPROVAL_EDIT_FIELDS.filter((f) => !sameField(current, next, f));
     if (changed.length === 0) return this.detail(user, row, now);
@@ -433,7 +441,7 @@ export class MailApprovals {
       row.id,
       row.version,
       ['pending'],
-      { message_json: JSON.stringify(next) },
+      { message_json: messageJson(next) },
       { actorId: user.id, action: 'edited', detail: `${changed.map((f) => MAIL_APPROVAL_FIELD_LABELS[f]).join('・')}${via ? `（${via}）` : ''}` },
       now.toISOString(),
     );
@@ -469,7 +477,9 @@ export class MailApprovals {
     const row = this.reviewable(user, id, request.expectedVersion);
     const author = this.people.lookup(row.author_id);
     if (!author || author.disabled) throw new DomainError('forbidden', '書いた人のアカウントが利用できないため、送信できません。差し戻すか、書いた人に確認してください。');
-    const message = JSON.parse(row.message_json) as MailApprovalMessage;
+    const message = readMessage(row.message_json);
+    // Its text would stay here until then, which this mode is there to avoid.
+    if (request.sendAt && message.privateSend) throw validation('個人情報送信モードのメールは、送信する日時を指定できません。「承認して送信」を選んでください。', 'sendAt');
     // A screen from before the scheduled send approves without a time: it does not show the author's wish, and would send now.
     if (request.sendAt === undefined && message.sendAt) throw new DomainError('conflict', '書いた人が、送信する日時を希望しています。画面を再読み込みして、日時を確認してから承認してください。');
     const comment = this.comment(request.comment ?? '', '申し送り') || null;
@@ -500,7 +510,7 @@ export class MailApprovals {
    * a mail that goes at its time was checked for that day, so its reply deadline does not stop it when it goes late.
    */
   private async transmit(row: SendRequestRow, author: User, approver: User | null, now: Date, dueFrom: Date = now): Promise<string | null> {
-    const message = JSON.parse(row.message_json) as MailApprovalMessage;
+    const message = readMessage(row.message_json);
     const files = requestAttachmentFiles(this.store, row.id).map((a) => ({ filename: a.filename, contentType: a.content_type, content: a.content }));
     const request = { ...message, clientToken: row.send_token, mailboxId: row.mailbox_id };
     const result = this.isDirect(row) ? await this.sender.sendMail(author, request, files, now, dueFrom) : await this.sender.sendApproved(author, approver, request, files, now, dueFrom);
@@ -543,10 +553,10 @@ export class MailApprovals {
     const at = now.toISOString();
     if (request.sendAt) {
       const sendAt = sendTime(request.sendAt, now);
-      const message = JSON.parse(row.message_json) as MailApprovalMessage;
+      const message = readMessage(row.message_json);
       this.sender.check([user, author, ...(approver ? [approver] : [])], this.sendableMailboxOf(row), { ...message, mailboxId: row.mailbox_id }, requestAttachmentFiles(this.store, row.id), new Date(sendAt));
       // Without an approval there is no wish beside the time: the form shows this one when its author cancels it.
-      const wish = this.isDirect(row) ? { message_json: JSON.stringify({ ...message, sendAt }) } : {};
+      const wish = this.isDirect(row) ? { message_json: messageJson({ ...message, sendAt }) } : {};
       if (!changeRequest(this.store, row.id, row.version, ['scheduled'], { ...wish, schedule: { send_at: sendAt, error: null } }, { actorId: user.id, action: 'rescheduled', detail: sendAt }, at)) throw conflict();
       this.retries.delete(row.id);
     } else {
@@ -604,6 +614,27 @@ export class MailApprovals {
       else if (outgoing.status === 'sent') {
         const threadId = outgoing.message_id ? (this.store.message(outgoing.message_id)?.thread_id ?? null) : null;
         changeRequest(this.store, row.id, row.version, ['sending'], { state: 'sent', sent_thread_id: threadId, dropAttachments: true, schedule: { error: null } }, { actorId, action: 'sent_on_time' }, at);
+      } else this.sendIsUnknown(row, at);
+    }
+    this.takeUpCutOffPrivate(now, at);
+  }
+
+  /**
+   * A mail in 個人情報送信モード that a reviewer sent at once when the app stopped. Any other such request only shows as
+   * 送信できたか不明 and keeps its files; the text and files of this one may not stay.
+   */
+  private takeUpCutOffPrivate(now: Date, at: string): void {
+    for (const row of cutOffPrivateRequests(this.store, new Date(now.getTime() - SENDING_STALE_MS).toISOString())) {
+      const actorId = row.decided_by ?? row.author_id;
+      const outgoing = this.store.outgoingByToken(row.send_token);
+      if (!outgoing || outgoing.status === 'failed') {
+        // Nothing went out: it waits for a reviewer again.
+        changeRequest(this.store, row.id, row.version, ['sending'], { state: 'pending', decided_by: null, decided_at: null }, { actorId, action: 'send_failed', detail: '送信の途中でシステムが止まりました。' }, at);
+        continue;
+      }
+      if (outgoing.status === 'sent') {
+        const threadId = outgoing.reply_to_id ? (this.store.message(outgoing.reply_to_id)?.thread_id ?? null) : null;
+        changeRequest(this.store, row.id, row.version, ['sending'], { state: 'sent', sent_thread_id: threadId, dropAttachments: true }, { actorId, action: 'sent' }, at);
       } else this.sendIsUnknown(row, at);
     }
   }

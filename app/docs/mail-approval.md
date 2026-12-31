@@ -104,7 +104,7 @@
 | `review_grants`・`department_review_grants` | 校閲の権限（委員・部局） |
 | `approval_required` | 承認必須の印 |
 | `send_requests` | 依頼。いま送る内容と、依頼したときの内容 |
-| `send_request_attachments` | 依頼の添付。送信・取り下げのあとは消します |
+| `send_request_attachments` | 依頼の添付。送信・取り下げのあとは消します（個人情報送信モードの依頼は、本文も消します。「送信できたか不明」になったときも同じ。[mail-private.md](mail-private.md)） |
 | `send_request_history` | 依頼の履歴（申し送りは「依頼」「再依頼」「承認」の行に入る。「依頼」と「再依頼」の行に入るのは 2026-12-31 の版から） |
 | `send_schedules` | 予約（2026-12-31）。送る日時、承認の要らない予約かどうか、送れなかった理由 |
 

@@ -18,7 +18,7 @@ import {
 } from '../../shared/mailbox';
 import { isDueDate, japaneseDay, jstDay } from '../../shared/mailDue';
 import { sendAtFromLocal, sendAtLabel, sendAtToLocal } from '../../shared/mailSchedule';
-import { screenMail } from '../../shared/mailScreen';
+import { screenMail, screenPrivateMail } from '../../shared/mailScreen';
 import { api, fmtDate, fmtListDate, toFailure } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
@@ -29,6 +29,8 @@ import { hasPassed, rememberSendTime, sendTimeProblem, SendTimeInput } from './S
 // requests) and one request with what a reviewer or its author can do. The list is in the mailbox's list column
 // and the request in its detail column, as a thread is. Since 2026-12-31 a mail is approved for now or for a time, with
 // words to its author, and mail that waits for its time (予約済み) is here too, with what can still be done to it.
+// A mail in 個人情報送信モード (2026-12-31, docs/mail-private.md) is only sent at once, and its text and files are gone from here
+// once it is sent, withdrawn, or nobody knows whether it went out.
 
 const fmtSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -66,6 +68,7 @@ function Row({ item, selectedId, onSelect, showAuthor }: { item: MailApprovalSum
         </span>
         <span className="row-meta">
           <span className="mailbox-badge">{item.mailbox.name}</span>
+          {item.privateSend && <span className="chip private-send">個人情報送信</span>}
           {showAuthor && <span>書いた人：{item.authorName}</span>}
           <span>宛先：{item.to.join('、')}</span>
         </span>
@@ -379,9 +382,15 @@ export function MailApprovalDetailView({
   if (!detail) return <LoadStatus loader={loader} what="依頼の内容" />;
 
   const m = detail.message;
+  // 個人情報送信モード: its text and files are kept until it is finished, and not after.
+  const privately = m.privateSend ?? null;
+  const wiped = !!privately && (detail.state === 'sent' || detail.state === 'withdrawn' || detail.state === 'unknown');
   const parsed = (values: string[]) => values.flatMap((v) => parseRecipient(v) ?? []);
   const findings = detail.canReview
-    ? screenMail({ subject: m.subject, body: m.body, to: parsed(m.to), cc: parsed(m.cc), replyTo: m.replyTo ? parseRecipient(m.replyTo) : null, fromAddress: detail.mailbox.address, fromName: options?.fromName ?? '', attachments: detail.attachments.length })
+    ? [
+        ...screenMail({ subject: m.subject, body: m.body, to: parsed(m.to), cc: parsed(m.cc), replyTo: m.replyTo ? parseRecipient(m.replyTo) : null, fromAddress: detail.mailbox.address, fromName: options?.fromName ?? '', attachments: detail.attachments.length }),
+        ...(privately ? screenPrivateMail(parsed([...m.to, ...m.cc, ...m.bcc]), options?.privateSend?.committeeDomains ?? []) : []),
+      ]
     : [];
   const warnings = findings.filter((f) => f.level === 'warning').length;
   const waitingMine = detail.mine && detail.state === 'pending';
@@ -410,6 +419,7 @@ export function MailApprovalDetailView({
         <h2 className="thread-title">{m.subject || '（件名なし）'}</h2>
         <p className="facts-line">
           <StateChip state={detail.state} />
+          {privately && <span className="chip private-send">個人情報送信</span>}
           <span className="mailbox-badge">{detail.mailbox.name}</span>
           <span>書いた人：{detail.authorName}</span>
           <span>依頼 {fmtDate(detail.createdAt)}</span>
@@ -459,19 +469,27 @@ export function MailApprovalDetailView({
           {mock ? '模擬送信済みです' : '送信済みです'}
           {!direct && `（承認：${detail.decidedByName ?? '校閲者'}${detail.decidedAt ? `・${fmtDate(detail.decidedAt)}` : ''}）`}。
           {mock && '相手には届いていません。送信箱に記録しました。'}
+          {wiped && '本文と添付はこのシステムから消しました。記録は送信箱で見られます。'}
           {detail.sentThreadId && !mock && (
             <button type="button" className="secondary" onClick={() => onOpenThread(detail.sentThreadId!)} data-testid="approval-open-sent">
-              送信したメールを開く
+              {privately ? '返信先のスレッドを開く' : '送信したメールを開く'}
             </button>
           )}
         </p>
       )}
       {detail.state === 'unknown' && (
         <p className="status warning" role="alert">
-          送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認し、届いていなければ新しく作成してください。
+          {privately
+            ? '送信できたか確認できませんでした。届いている可能性があるため、再送信せず相手に確認し、届いていなければ新しく作成してください。本文と添付はこのシステムから消しました。'
+            : '送信できたか確認できませんでした。届いている可能性があるため、再送信せず委員会の Gmail の送信済みか相手に確認し、届いていなければ新しく作成してください。'}
         </p>
       )}
-      {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。</p>}
+      {detail.state === 'withdrawn' && <p className="status info">書いた人が取り下げました。送信されていません。{wiped && '本文と添付はこのシステムから消しました。'}</p>}
+      {privately && !wiped && (
+        <p className="status info" role="note" data-testid="approval-private">
+          個人情報送信モードのメールです。本文と添付は委員会側に残さず、{verb}したときか取り下げたときにこのシステムから消します。宛先・件名・添付の個数・用件のメモは記録に残り、委員は送信箱で見られます。
+        </p>
+      )}
 
       {detail.approvalComment && (
         <section className="approval-note-box" aria-label="書いた人への申し送り" data-testid="approval-handover">
@@ -545,6 +563,12 @@ export function MailApprovalDetailView({
                 <dd data-testid="approval-wish">{sendAtLabel(m.sendAt)}</dd>
               </>
             )}
+            {privately && (
+              <>
+                <dt>用件</dt>
+                <dd data-testid="approval-private-memo">{privately.memo ? <span className="private-memo-text">{privately.memo}</span> : <span className="hint">（メモなし）</span>}</dd>
+              </>
+            )}
             {m.replyToReceiptId && (
               <>
                 <dt>返信元</dt>
@@ -561,9 +585,15 @@ export function MailApprovalDetailView({
               </>
             )}
           </dl>
-          <pre className="mail-text compose-preview-body" data-testid="approval-body">
-            {m.body}
-          </pre>
+          {wiped ? (
+            <p className="hint" data-testid="approval-wiped">
+              本文と添付は残していません。
+            </p>
+          ) : (
+            <pre className="mail-text compose-preview-body" data-testid="approval-body">
+              {m.body}
+            </pre>
+          )}
         </div>
       )}
 
@@ -608,38 +638,40 @@ export function MailApprovalDetailView({
             </form>
           ) : (
             <>
-              <fieldset className="approval-when">
-                <legend>送信する日時</legend>
-                <label>
-                  <input type="radio" name="approval-when" checked={!when.at} disabled={busy} onChange={() => choose({ at: false, local: when.local })} data-testid="approval-when-now" />
-                  承認したらすぐ
-                </label>
-                <label>
-                  <input type="radio" name="approval-when" checked={when.at} disabled={busy} onChange={() => choose({ at: true, local: when.local || wish })} data-testid="approval-when-at" />
-                  日時を指定
-                </label>
-                {when.at && (
-                  <>
-                    <label htmlFor="approval-send-at" className="sr-only">
-                      送信する日時
-                    </label>
-                    <SendTimeInput
-                      id="approval-send-at"
-                      value={when.local}
-                      onChange={(local) => choose({ at: true, local })}
-                      error={whenProblem && when.local === wish ? `書いた人が希望した日時（${sendAtLabel(m.sendAt!)}）を過ぎています。「承認したらすぐ」か、今より後の日時を選んでください。` : whenProblem}
-                      {...(when.local ? {} : { hint: '日付と時刻の両方を入力すると、承認できます。' })}
-                      disabled={busy}
-                      testId="approval-send-at"
-                    />
-                  </>
-                )}
-                {wish && when.local !== wish && (
-                  <button type="button" className="quiet approval-wish-back" disabled={busy} onClick={() => choose({ at: true, local: wish })}>
-                    書いた人の希望（{sendAtLabel(m.sendAt!)}）に戻す
-                  </button>
-                )}
-              </fieldset>
+              {!privately && (
+                <fieldset className="approval-when">
+                  <legend>送信する日時</legend>
+                  <label>
+                    <input type="radio" name="approval-when" checked={!when.at} disabled={busy} onChange={() => choose({ at: false, local: when.local })} data-testid="approval-when-now" />
+                    承認したらすぐ
+                  </label>
+                  <label>
+                    <input type="radio" name="approval-when" checked={when.at} disabled={busy} onChange={() => choose({ at: true, local: when.local || wish })} data-testid="approval-when-at" />
+                    日時を指定
+                  </label>
+                  {when.at && (
+                    <>
+                      <label htmlFor="approval-send-at" className="sr-only">
+                        送信する日時
+                      </label>
+                      <SendTimeInput
+                        id="approval-send-at"
+                        value={when.local}
+                        onChange={(local) => choose({ at: true, local })}
+                        error={whenProblem && when.local === wish ? `書いた人が希望した日時（${sendAtLabel(m.sendAt!)}）を過ぎています。「承認したらすぐ」か、今より後の日時を選んでください。` : whenProblem}
+                        {...(when.local ? {} : { hint: '日付と時刻の両方を入力すると、承認できます。' })}
+                        disabled={busy}
+                        testId="approval-send-at"
+                      />
+                    </>
+                  )}
+                  {wish && when.local !== wish && (
+                    <button type="button" className="quiet approval-wish-back" disabled={busy} onClick={() => choose({ at: true, local: wish })}>
+                      書いた人の希望（{sendAtLabel(m.sendAt!)}）に戻す
+                    </button>
+                  )}
+                </fieldset>
+              )}
               <div className="approval-handover">
                 <label htmlFor="approval-handover-text">書いた人への申し送り（任意）</label>
                 <textarea id="approval-handover-text" rows={2} value={handover} maxLength={MAIL_APPROVAL_COMMENT_MAX} disabled={busy} onChange={(e) => setHandover(e.target.value)} aria-describedby="approval-handover-hint" data-testid="approval-handover-text" />
@@ -652,9 +684,7 @@ export function MailApprovalDetailView({
                 {warnings > 0 ? `注意 ${warnings} 件を確認したうえで、` : ''}
                 {whenIso
                   ? `この宛先と内容で、${sendAtLabel(whenIso)} に${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`
-                  : mock
-                    ? 'この宛先と内容で、模擬送信します（外部には送られません）'
-                    : 'この宛先と内容で、委員会のアドレスから送信します'}
+                  : `この宛先と内容で、${privately ? '個人情報送信モードで' : ''}${mock ? '模擬送信します（外部には送られません）' : '委員会のアドレスから送信します'}`}
               </label>
               <div className="actions">
                 <button

@@ -125,6 +125,22 @@ export interface MailSendOptions {
    * The screens say 模擬送信. Absent on the committee mailbox.
    */
   mock?: true;
+  /**
+   * 個人情報送信モード (2026-12-31) can be used here; absent: this server has no way to send without a copy.
+   * `committeeDomains`: a recipient on one of them is the committee itself, where the mail would be kept.
+   */
+  privateSend?: { committeeDomains: string[] };
+}
+
+/**
+ * 個人情報送信モード (2026-12-31, docs/mail-private.md): a mail with a copy of an ID card or the like. Its text and its
+ * files are kept nowhere on the committee's side: no BCC to the archive, no copy in the account's sent mail, nothing in
+ * the mailbox. What is kept is that it was sent: when, by whom, from which mailbox, to whom, its subject, how many files,
+ * and this memo. Everyone who reads the committee mail sees that.
+ */
+export interface MailPrivateSend {
+  /** 用件のメモ: what it was for, in the sender's words; may be empty. Never sent to the other side. */
+  memo: string;
 }
 
 /** The "message" part of POST /api/mail/send (multipart/form-data; files are the "attachments" parts). */
@@ -151,6 +167,8 @@ export interface MailSendRequest {
    * author's wish: the reviewer chooses the time when approving.
    */
   sendAt?: string | null;
+  /** 個人情報送信モード: null or absent for any other mail. It has no `sendAt` and no `replyDue`. */
+  privateSend?: MailPrivateSend | null;
 }
 
 /** POST /api/mail/send with a `sendAt`: kept until then (予約送信, 2026-12-31). It is read under 承認待ち・予約. */
@@ -170,6 +188,8 @@ export interface MailSendResponse {
   replyWait?: 'none' | 'set' | 'failed';
   /** How many mails this person sent within the last hour, this one included; only above MANY_SENDS_AN_HOUR. */
   recentSends?: number;
+  /** Sent in 個人情報送信モード: no message is kept (receiptId is null; threadId is the thread it answers, if any). */
+  privateSend?: true;
 }
 
 /**
@@ -236,6 +256,8 @@ export interface MailApprovalMessage {
   markThreadDone: boolean;
   /** When the author wants it sent (an ISO instant, 2026-12-31); null or absent (older requests): once it is approved. */
   sendAt?: string | null;
+  /** 個人情報送信モード: its text (`body` is then empty) and files are deleted once it is sent or withdrawn. */
+  privateSend?: MailPrivateSend | null;
 }
 
 /** The fields a reviewer may change before approving (attachments stay the author's). */
@@ -276,6 +298,8 @@ export interface MailApprovalSummary {
   direct?: boolean;
   /** Its time came but the mail server did not take it: the server tries again on its own (2026-12-31). */
   delayed?: boolean;
+  /** Asked for in 個人情報送信モード (2026-12-31). */
+  privateSend?: true;
 }
 
 /** scheduled, rescheduled: detail is the time (ISO). submitted, resubmitted: detail is the author's words to the reviewers. approved: detail is the reviewer's words to the author. sent_on_time: sent by the server at the scheduled time. */
@@ -458,6 +482,11 @@ export interface MailSentItem {
   replyTo: { threadId: string; subject: string } | null;
   /** Why the mail server refused it (failed only), in words. */
   reason: string | null;
+  /**
+   * Sent in 個人情報送信モード: the addresses of all its recipients (BCC too), and the memo. `subject` and `attachments`
+   * are known; its text and files are kept nowhere, so there is nothing to open.
+   */
+  privateSend?: { to: string[]; cc: string[]; bcc: string[]; memo: string };
 }
 
 /**

@@ -4,10 +4,12 @@ import { MAIL_SENT_STATE_LABELS, REAUTH_REQUIRED, type MailSentItem, type MailSe
 import { api, fmtListDate } from '../api';
 import { useLoader } from '../useLoader';
 import { LoadStatus } from './LoadStatus';
+import { PrivateSentRow } from './MailPrivate';
 
 // 送信箱 (2026-11-23): mail the committee sent (from its mailboxes' addresses and members' own addresses), newest first, one row per message. A sent row opens
 // its thread (the partner's answers show there too). A send that did not go out, or may not have, has no subject or
-// text kept: its row says what to do, and opens the thread it answers when it was a reply.
+// text kept: its row says what to do, and opens the thread it answers when it was a reply. A mail sent in
+// 個人情報送信モード (2026-12-31) is a record only: MailPrivate.tsx.
 
 interface Filters {
   q: string;
@@ -48,6 +50,7 @@ function recipientsText(item: MailSentItem): string {
 }
 
 function SentRow({ item, selected, showMailbox, onOpen, openable }: { item: MailSentItem; selected: boolean; showMailbox: boolean; onOpen: (threadId: string) => void; openable: boolean }) {
+  if (item.privateSend) return <PrivateSentRow item={item} showMailbox={showMailbox} {...(openable ? { onOpenReply: onOpen } : {})} />;
   const meta = (
     <span className="row-meta">
       <span className="senders" title={item.to.join('、')}>
